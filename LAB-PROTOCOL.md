@@ -50,3 +50,16 @@ Each experiment writes `findings/0N-<name>.md` following
 `findings/TEMPLATE.md`, commits it on its own branch, and reports the branch.
 The manager merges findings into this branch so Mike has one place to read.
 Experiment code stays under `experiments/0N-<name>/` and is disposable.
+
+## Known automation limits (learned in the lab)
+
+- The Stream Deck app answers no accessibility queries while one of its pop-up
+  menus is open (the profile dropdown, the Preferences "+" button, the ≡ menu
+  next to a profile). Computer-use clicks are refused until a human picks an
+  item or presses Escape. Plan GUI steps so that pop-up menus are the human's
+  job: open the menu, then message the lab manager with the exact item to
+  click. Plain buttons and drag-and-drop work normally.
+- Photo Booth mirrors the camera feed. OBS Studio's preview does not; use it.
+- The Elgato CLI `create` wizard is interactive-only, and `npx`/`npm` fail
+  under this repo because the root `package.json` `devEngines` pins pnpm.
+  Install the CLI globally from outside the repo.
