@@ -9,16 +9,17 @@ This file is the lab manager's operating rules for the Phase 1 experiments in
   attached and visible to macOS. Mike's other decks are off-limits.
 - Elgato Stream Deck app is installed at `/Applications/Elgato Stream Deck.app`
   and running.
-- Cameras available to macOS: a Continuity iPhone camera, an LG UltraFine
-  display camera, the built-in MacBook camera, and OBS Virtual Camera. The feed
-  pointed at the deck is viewed through computer use; each experiment must
-  find the window itself and run the top-left-key orientation check before
-  trusting it.
+- Camera: the **"Mnorth iPhone Camera"** (Continuity Camera, device
+  model iPhone18,1) is physically pointed at the Stream Deck + XL and shows the
+  real keys, dials and touch strip. View it through computer use in Photo Booth
+  or OBS Studio (both are running) with that camera selected as the source. Do
+  not trust the LG display camera, the built-in MacBook camera or OBS Virtual
+  Camera; they do not point at the deck. Before trusting any observation, light
+  only the top-left key and confirm it appears top-left in the feed.
 - Node v24 is installed. `pnpm` is declared via `devEngines` in the root
   `package.json` and downloads itself. The Elgato `streamdeck` CLI is not
   installed globally; install it per experiment (`npm i -g @elgato/cli` or
   `npx @elgato/cli`).
-- Node 24 is installed. The Elgato CLI is not installed globally.
 
 ## One writer on the hardware
 
