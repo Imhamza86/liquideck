@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+minimumReleaseAgeExclude:
+  - '@microsoft/api-documenter@7.30.20'
+  - '@microsoft/api-extractor-model@7.33.16'
+  - '@microsoft/api-extractor@7.60.1'
+  - '@rushstack/node-core-library@5.25.2'
+  - '@rushstack/terminal@0.24.8'
+  - '@rushstack/ts-command-line@5.3.18'
+  - eslint@10.14.0

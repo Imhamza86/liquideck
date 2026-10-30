@@ -1,21 +1,66 @@
 {
   "name": "liquideck-workspace",
   "version": "0.0.0",
-  "description": "",
   "private": true,
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "description": "LiquiDeck workspace root: a free, open Stream Deck plugin where the user's agent owns their deck",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.12.0",
+  "engines": {
+    "node": "^24.0.0"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^24.0.0",
+      "onFail": "error"
+    },
     "packageManager": {
       "name": "pnpm",
-      "version": "^11.12.0",
-      "onFail": "download"
+      "version": "11.12.0",
+      "onFail": "error"
     }
   },
-  "type": "module"
+  "scripts": {
+    "build": "pnpm -r build",
+    "build:docs": "api-documenter markdown --input-folder temp/api --output-folder docs/api",
+    "check": "pnpm run build && concurrently --success all --names packages,workspace,test --prefix \"[{name}]\" \"pnpm run check:packages\" \"pnpm run check:workspace\" \"pnpm run test\"",
+    "check:packages": "pnpm -r --parallel --aggregate-output check",
+    "check:workspace": "concurrently --success all --names lint,types,depcruise,syncpack,publint,attw,rollup,no-major --prefix \"[{name}]\" \"pnpm run check:lint\" \"pnpm run check:types\" \"pnpm run check:depcruise\" \"pnpm run check:syncpack\" \"pnpm run check:publint\" \"pnpm run check:attw\" \"pnpm run check:declaration-rollup\" \"pnpm run check:no-major-changeset\"",
+    "check:lint": "eslint .",
+    "check:types": "tsc -p tsconfig.json",
+    "check:api-report": "pnpm -r --parallel --aggregate-output check:api-report",
+    "check:depcruise": "depcruise packages scripts --config .dependency-cruiser.js",
+    "check:syncpack": "syncpack lint",
+    "check:publint": "pnpm -r --parallel --aggregate-output exec publint --strict",
+    "check:attw": "pnpm -r --parallel --aggregate-output exec attw --pack . --profile esm-only",
+    "check:declaration-rollup": "node scripts/declaration-rollup/check.ts",
+    "check:no-major-changeset": "node scripts/no-major-changeset/check.ts",
+    "fix:lint": "eslint . --fix",
+    "fix:api-report": "pnpm -r fix:api-report",
+    "fix:syncpack": "syncpack fix",
+    "test": "vitest run",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "pnpm run build && changeset publish"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@changesets/cli": "3.0.3",
+    "@changesets/parse": "1.0.0",
+    "@eslint/js": "10.0.1",
+    "@microsoft/api-documenter": "7.30.20",
+    "@microsoft/api-extractor": "7.60.1",
+    "@types/node": "^24.19.2",
+    "concurrently": "10.0.6",
+    "dependency-cruiser": "18.7.0",
+    "eslint": "10.14.0",
+    "eslint-plugin-tsdoc": "0.5.4",
+    "jiti": "^2.7.0",
+    "publint": "0.3.25",
+    "syncpack": "15.3.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vitest": "5.0.5"
+  }
 }

@@ -151,3 +151,9 @@ vite.config.ts.timestamp-*
 scratch/
 *.local.*
 .DS_Store
+
+# Build output
+packages/*/types/
+packages/*/temp/
+/temp/
+docs/api/
