@@ -1,0 +1,55 @@
+# Continuous integration: every check from BRIEF.md as its own visible step.
+#
+# The steps mirror `pnpm run check`, which runs the same tools concurrently.
+# Here they run one at a time so each has its own name in the run's step list.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm run build
+      - name: Lint
+        run: pnpm run check:lint
+      - name: Type-check packages, including tests
+        run: pnpm -r --parallel --aggregate-output check:types
+      - name: Type-check workspace scripts
+        run: pnpm run check:types
+      - name: Test
+        run: pnpm run test
+      - name: API Extractor
+        run: pnpm run check:api-report
+      - name: Declaration rollup
+        run: pnpm run check:declaration-rollup
+      - name: dependency-cruiser
+        run: pnpm run check:depcruise
+      - name: syncpack
+        run: pnpm run check:syncpack
+      - name: publint
+        run: pnpm run check:publint
+      - name: Are The Types Wrong
+        run: pnpm run check:attw
+      - name: API Documenter
+        run: pnpm run build:docs
