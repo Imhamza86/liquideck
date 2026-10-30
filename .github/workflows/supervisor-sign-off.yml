@@ -1,0 +1,42 @@
+# Supervisor sign-off: a required status check that only the orchestrating
+# agent (the supervisor) turns green, so nothing merges before it has signed
+# off. See docs/process.md for the command the supervisor runs.
+#
+# The run resolves the pull request's current head commit and sets the
+# `supervisor-sign-off` commit status on it. Branch protection on main
+# requires that context, and a later push to the pull request creates a new
+# head commit with no status, so the sign-off has to be repeated.
+name: supervisor-sign-off
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to sign off
+        required: true
+        type: number
+
+permissions:
+  pull-requests: read
+  statuses: write
+
+jobs:
+  sign-off:
+    name: supervisor-sign-off
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set the supervisor-sign-off status on the pull request head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          head=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)
+          echo "Signing off $REPO#$PR at $head"
+          gh api --method POST "repos/$REPO/statuses/$head" \
+            -f state=success \
+            -f context=supervisor-sign-off \
+            -f description="Signed off by the supervisor for #$PR" \
+            -f target_url="$RUN_URL"
