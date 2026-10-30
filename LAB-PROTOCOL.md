@@ -9,8 +9,8 @@ This file is the lab manager's operating rules for the Phase 1 experiments in
   attached and visible to macOS. Mike's other decks are off-limits.
 - Elgato Stream Deck app is installed at `/Applications/Elgato Stream Deck.app`
   and running.
-- Camera: the **"Mnorth iPhone Camera"** (Continuity Camera, device
-  model iPhone18,1) is physically pointed at the Stream Deck + XL and shows the
+- Camera: the **"iPhone Camera"** (Continuity Camera; macOS may list it under a
+  longer name such as "Mnorth iPhone Camera") is physically pointed at the Stream Deck + XL and shows the
   real keys, dials and touch strip. View it through computer use in Photo Booth
   or OBS Studio (both are running) with that camera selected as the source. Do
   not trust the LG display camera, the built-in MacBook camera or OBS Virtual
