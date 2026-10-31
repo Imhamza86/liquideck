@@ -24,10 +24,42 @@ export function createButton<State>(definition: ButtonDefinition<State>): Button
 export function defineButton<State>(definition: ButtonDefinition<State>): ButtonDefinition<State>;
 
 // @public
+export interface DeviceFacts {
+    readonly dials: number;
+    readonly keyImageSize: number;
+    readonly keys: {
+        readonly columns: number;
+        readonly rows: number;
+    };
+    readonly name: string;
+    readonly strip: {
+        readonly slices: number;
+        readonly sliceWidth: number;
+        readonly sliceHeight: number;
+    };
+    readonly type: DeviceType;
+}
+
+// @public
+export function deviceFacts(type: DeviceType): DeviceFacts;
+
+// @public
+export type DeviceType = typeof STREAM_DECK_PLUS_XL;
+
+// @public
 export type InputEvent = TapEvent;
 
 // @public
+export interface KeySlot {
+    readonly column: number;
+    readonly row: number;
+}
+
+// @public
 export type RenderDescription = TextDescription;
+
+// @public
+export const STREAM_DECK_PLUS_XL = 13;
 
 // @public
 export interface TapEvent {
