@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - examples/*
 minimumReleaseAgeExclude:
   - '@microsoft/api-documenter@7.30.20'
   - '@microsoft/api-extractor-model@7.33.16'

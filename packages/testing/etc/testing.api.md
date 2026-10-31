@@ -4,4 +4,17 @@
 
 ```ts
 
+import type { ButtonDefinition } from '@liquideck/core';
+import type { InputEvent } from '@liquideck/core';
+import type { RenderDescription } from '@liquideck/core';
+
+// @public
+export function createHeadlessSurface<State>(definition: ButtonDefinition<State>): HeadlessSurface;
+
+// @public
+export interface HeadlessSurface {
+    deliver(event: InputEvent): RenderDescription;
+    readonly renders: readonly RenderDescription[];
+}
+
 ```
