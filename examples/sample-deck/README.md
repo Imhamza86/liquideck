@@ -8,14 +8,20 @@ proven with `@liquideck/testing`, with no device concept anywhere.
   the key.
 - `src/toggle.ts` defines the toggle button: a tap flips it between on and
   off.
+- `src/attention.ts` defines the attention key: a bell that pulses red (core's
+  `pulse` effect, with the colour and period set in this file) until a tap
+  acknowledges it; the next tap makes it pulse again.
 - `src/layout.ts` is the deck as plain data: the device, and which button sits
   on which key. Its default export is a `DeckLayout`; the counter is on the
-  top-left key and the toggle on the key beside it. Move a button by changing
-  its slot here.
+  top-left key, the toggle on the key beside it, and the attention key beside
+  that. Move a button by changing its slot here.
 - `test/counter.test.ts` mounts the counter on the headless surface, delivers
   two taps and asserts on the emitted render descriptions.
 - `test/toggle.test.ts` does the same for the toggle: off at mount, then on,
   then off.
+- `test/attention.test.ts` checks the attention key's descriptions: the pulse
+  effect at mount, a still bell after a tap, the pulse again after another.
+  How the pulse looks over time is proven once, in core, for the effect.
 - `test/simulator.test.ts` runs the layout on the in-memory simulator, clicks
   the counter's key and asserts on what the key shows.
 - `build:deck` (`liquideck-plugin pack src/layout.ts`) packs the layout into
@@ -49,5 +55,6 @@ from the workspace root builds the framework and runs this project's
 in, and `sample-deck.streamDeckProfile`, a Stream Deck + XL profile with the
 plugin's key on each placed slot. `open` the plugin file and click Install,
 then `open` the profile file and click Install: the deck switches to the
-profile, the counter appears top-left and the toggle beside it. After a change,
+profile, the counter appears top-left, the toggle beside it and the pulsing
+bell beside that. After a change,
 run `build:deck` and `open` the plugin file again; the app offers Update.
