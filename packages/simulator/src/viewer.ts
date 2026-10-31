@@ -4,15 +4,17 @@
  * It lays out the device from its facts (keys at their image size, one strip
  * slice and one dial per dial), turns a click on a key into
  * {@link Simulator.click}, and repaints keys from {@link Simulator.displayed}
- * whenever a tick delivers something. It keeps no state of its own: every
- * pixel it shows comes from the model, so what a test reads from the model is
- * what a person sees here.
+ * whenever a tick delivers something. Each key shows the very image core's
+ * key renderer would send to the real deck for that frame. It keeps no state
+ * of its own: every pixel it shows comes from the model, so what a test reads
+ * from the model is what a person sees here.
  *
  * Dials and the strip are drawn so the layout is true to the device; they
  * take no input and show nothing yet.
  */
 
-import type { KeySlot, RenderDescription } from "@liquideck/core";
+import { renderKeyImage } from "@liquideck/core";
+import type { FrameDescription, KeySlot } from "@liquideck/core";
 
 import type { Simulator } from "./simulator.js";
 
@@ -42,14 +44,13 @@ const STYLE = `
   padding: 0;
   border: 0;
   border-radius: 12px;
-  background: #000;
+  background: #000 center / cover no-repeat;
   color: inherit;
   font: inherit;
-  font-size: 48px;
   cursor: pointer;
 }
 .liquideck-key:active {
-  background: #2c2c2e;
+  filter: brightness(1.4);
 }
 .liquideck-strip {
   display: flex;
@@ -79,17 +80,18 @@ function slotOf(key: HTMLElement): KeySlot {
   return { row: Number(key.dataset["row"]), column: Number(key.dataset["column"]) };
 }
 
-/** The text a key shows for a description, or nothing for an empty key. */
-function labelFor(description: RenderDescription | undefined): string {
-  return description === undefined ? "" : description.text;
+/** The CSS background for a key showing a frame, or none for an empty key. */
+function backgroundFor(frame: FrameDescription | undefined, size: number): string {
+  return frame === undefined ? "" : `url("${renderKeyImage(frame, size)}")`;
 }
 
 /**
  * Draw a simulator into a DOM element and keep the drawing current.
  *
  * Clicking a key clicks the simulator's slot. A loop driven by
- * {@link Simulator.tick} delivers queued descriptions when they are due and
- * repaints the keys that changed, so a backlog in the FIFO is visible as lag,
+ * {@link Simulator.tick} runs the scheduler and the FIFO when they have
+ * something due and repaints the keys that changed, so an effect pulses at
+ * the scheduler's pace and a backlog in the FIFO would be visible as lag,
  * exactly as on the device.
  *
  * @param root - The element to draw into; its existing content is replaced.
@@ -153,9 +155,15 @@ export function mountViewer(root: HTMLElement, simulator: Simulator): void {
   deck.append(keys, strip, dials);
   root.replaceChildren(deck);
 
+  /** The image each key currently shows, so an unchanged key is not repainted. */
+  const painted = new Map<HTMLElement, string>();
   function paint(): void {
     for (const key of keyElements) {
-      key.textContent = labelFor(simulator.displayed(slotOf(key)));
+      const background = backgroundFor(simulator.displayed(slotOf(key)), device.keyImageSize);
+      if (painted.get(key) !== background) {
+        painted.set(key, background);
+        key.style.backgroundImage = background;
+      }
     }
   }
 

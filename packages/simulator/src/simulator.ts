@@ -3,22 +3,30 @@
  *
  * Like every surface it talks to buttons through two channels only: input
  * events in, render descriptions out. It adds what a surface with a physical
- * layout needs on top of that: slots to host buttons at, and the image FIFO
- * between a button's description and the key that shows it. The model has no
- * screen; the viewer draws it, and a test reads it directly.
+ * layout needs on top of that: slots to host buttons at, core's render
+ * scheduler to turn descriptions into paced frames, and the image FIFO
+ * between a frame and the key that shows it. The model has no screen; the
+ * viewer draws it, and a test reads it directly.
+ *
+ * The scheduler and the FIFO play different parts. The scheduler is the
+ * plugin's side: it holds the frame budget and decides when a frame goes
+ * out. The FIFO is the Stream Deck app's side: it takes whatever it is given,
+ * one image per service time, and never drops one. With the scheduler doing
+ * its job the FIFO is always nearly empty; if the scheduler ever over-sent,
+ * the FIFO would show it as lag, exactly as the device would.
  */
 
-import { createButton, deviceFacts } from "@liquideck/core";
-import type { Button, ButtonDefinition, DeckLayout, DeviceFacts, KeySlot, RenderDescription } from "@liquideck/core";
+import { KEY_IMAGE_MS, createButton, createRenderScheduler, deviceFacts } from "@liquideck/core";
+import type {
+  Button,
+  ButtonDefinition,
+  DeckLayout,
+  DeviceFacts,
+  FrameDescription,
+  KeySlot,
+} from "@liquideck/core";
 
 import { createImageFifo } from "./fifo.js";
-
-/**
- * The time the Stream Deck app spends delivering one key image, in ms.
- *
- * The midpoint of the 1.2–1.5 ms measured in Phase 1 (experiment 01).
- */
-const KEY_IMAGE_MS = 1.35;
 
 /**
  * What a simulator needs to stand in for a deck.
@@ -32,7 +40,7 @@ export interface SimulatorOptions {
    */
   readonly layout: DeckLayout;
   /**
-   * The clock the image FIFO runs on, in ms.
+   * The clock the scheduler and the image FIFO run on, in ms.
    *
    * Defaults to `performance.now`. A test passes its own so delivery times
    * are plain numbers it controls.
@@ -42,12 +50,12 @@ export interface SimulatorOptions {
 
 /**
  * A deck in memory: slots that host buttons, and keys that show what the
- * buttons emit once the image FIFO delivers it.
+ * buttons emit once the scheduler has sent it and the image FIFO delivered it.
  *
  * Input goes in through {@link Simulator.click}; what each key shows comes out
- * through {@link Simulator.displayed}. Between them a description waits in the
- * FIFO like a real key image, and {@link Simulator.tick} moves the ones that
- * are due onto their keys.
+ * through {@link Simulator.displayed}. Between them a description becomes
+ * frames in the scheduler, each frame waits in the FIFO like a real key
+ * image, and {@link Simulator.tick} moves both along.
  *
  * @public
  */
@@ -58,7 +66,7 @@ export interface Simulator {
   /**
    * Mount a button definition at a key slot.
    *
-   * The button starts at its `initialState` and its first render is queued
+   * The button starts at its `initialState` and its first frame is queued
    * for the key at once. Placing on an occupied slot replaces the button
    * there with a fresh mount.
    *
@@ -71,32 +79,41 @@ export interface Simulator {
   /**
    * Click a key, the way a finger presses it on the real deck.
    *
-   * The button hosted at the slot receives one tap, and the description it
-   * emits in response is queued for the key. A click on an empty slot does
-   * nothing, as on a deck.
+   * The button hosted at the slot receives one tap, and the frame for the
+   * description it emits is queued for the key. A click on an empty slot
+   * does nothing, as on a deck.
    *
    * @param slot - The key that was clicked.
    */
   click(slot: KeySlot): void;
 
   /**
-   * What a key shows right now: the last description the FIFO delivered to
-   * it, or `undefined` for a key nothing has reached yet.
+   * What a key shows right now: the last frame the FIFO delivered to it, or
+   * `undefined` for a key nothing has reached yet.
    *
    * @param slot - The key to read.
    */
-  displayed(slot: KeySlot): RenderDescription | undefined;
+  displayed(slot: KeySlot): FrameDescription | undefined;
 
   /**
-   * Deliver every queued description whose time has come, and tell
-   * subscribers if any key changed.
+   * Whether the key at a slot is showing an effect rather than a still frame.
    *
-   * @returns How many ms until the next queued description is due, or
-   * `undefined` when the queue is empty.
+   * @param slot - The key to ask about.
+   */
+  isAnimating(slot: KeySlot): boolean;
+
+  /**
+   * Advance the deck to the current time: let the scheduler send the frames
+   * that are due into the FIFO, deliver every queued frame whose time has
+   * come, and tell subscribers if any key changed.
+   *
+   * @returns How many ms until the simulator next has something to do (a
+   * frame comes due in the scheduler or the FIFO), or `undefined` when no key
+   * is animating and the FIFO is empty.
    */
   tick(): number | undefined;
 
-  /** How many descriptions are still waiting in the FIFO. */
+  /** How many frames are still waiting in the FIFO. */
   readonly backlog: number;
 
   /**
@@ -108,10 +125,10 @@ export interface Simulator {
   subscribe(listener: () => void): () => void;
 }
 
-/** A description on its way to a key. */
+/** A frame on its way to a key. */
 interface KeyImage {
-  readonly slot: KeySlot;
-  readonly description: RenderDescription;
+  readonly key: string;
+  readonly frame: FrameDescription;
 }
 
 /** The map key for a slot, so slots compare by position rather than identity. */
@@ -123,7 +140,7 @@ function slotKey(slot: KeySlot): string {
  * Create a simulated deck from a layout.
  *
  * Every placement in the layout is mounted as if by {@link Simulator.place},
- * so each button's first render is already queued when this returns.
+ * so each button's first frame is already queued when this returns.
  *
  * @param options - The layout to simulate and, optionally, the clock.
  * @returns A deck model showing the layout once its first tick delivers.
@@ -136,9 +153,16 @@ export function createSimulator(options: SimulatorOptions): Simulator {
   const device = deviceFacts(options.layout.device);
   const now = options.now ?? (() => performance.now());
   const buttons = new Map<string, Button>();
-  const shown = new Map<string, RenderDescription>();
+  const shown = new Map<string, FrameDescription>();
   const fifo = createImageFifo<KeyImage>(KEY_IMAGE_MS);
   const listeners = new Set<() => void>();
+  /** The time of the tick in progress, so the scheduler's sink enqueues at it. */
+  let ticking = 0;
+  const scheduler = createRenderScheduler({
+    sink: (key, frame) => {
+      fifo.enqueue({ key, frame }, ticking);
+    },
+  });
 
   function assertInGrid(slot: KeySlot): void {
     const { rows, columns } = device.keys;
@@ -156,11 +180,25 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
   }
 
+  /**
+   * Hand a description to the scheduler and let it send what the budget
+   * allows right away, so a still frame enters the FIFO at the moment it is
+   * emitted, as the plugin's does; the budget still decides, so an effect's
+   * pace is unchanged.
+   */
+  function show(key: string, description: ReturnType<Button["render"]>): void {
+    scheduler.show(key, description);
+    ticking = now();
+    scheduler.tick(ticking);
+  }
+
   function place(slot: KeySlot, definition: ButtonDefinition<unknown>): void {
     assertInGrid(slot);
     const button = createButton(definition);
-    buttons.set(slotKey(slot), button);
-    fifo.enqueue({ slot, description: button.render() }, now());
+    const key = slotKey(slot);
+    buttons.set(key, button);
+    scheduler.forget(key);
+    show(key, button.render());
   }
 
   const taken = new Set<string>();
@@ -177,18 +215,21 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     device,
     place,
     click(slot) {
-      const button = buttons.get(slotKey(slot));
+      const key = slotKey(slot);
+      const button = buttons.get(key);
       if (button === undefined) {
         return;
       }
-      fifo.enqueue({ slot, description: button.deliver({ type: "tap" }) }, now());
+      show(key, button.deliver({ type: "tap" }));
     },
     displayed: (slot) => shown.get(slotKey(slot)),
+    isAnimating: (slot) => scheduler.isAnimating(slotKey(slot)),
     tick() {
-      const current = now();
-      const delivered = fifo.drain(current);
-      for (const { slot, description } of delivered) {
-        shown.set(slotKey(slot), description);
+      ticking = now();
+      const scheduled = scheduler.tick(ticking);
+      const delivered = fifo.drain(ticking);
+      for (const { key, frame } of delivered) {
+        shown.set(key, frame);
       }
       if (delivered.length > 0) {
         for (const listener of listeners) {
@@ -196,7 +237,11 @@ export function createSimulator(options: SimulatorOptions): Simulator {
         }
       }
       const due = fifo.nextDue();
-      return due === undefined ? undefined : Math.max(0, due - current);
+      const queued = due === undefined ? undefined : Math.max(0, due - ticking);
+      if (scheduled === undefined) {
+        return queued;
+      }
+      return queued === undefined ? scheduled : Math.min(scheduled, queued);
     },
     get backlog() {
       return fifo.pending;

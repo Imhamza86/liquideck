@@ -3,7 +3,7 @@
  * shows is what the FIFO has delivered to it, not what the button last
  * emitted.
  */
-import { STREAM_DECK_PLUS_XL, defineButton } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, defineButton, defineEffect } from "@liquideck/core";
 import type { InputEvent, KeyPlacement } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -14,6 +14,19 @@ const recorder = defineButton({
   initialState: [] as readonly InputEvent[],
   onInput: (seen, event) => [...seen, event],
   render: (seen) => ({ type: "text", text: seen.map((event) => event.type).join(",") }),
+});
+
+/** An effect whose text is the whole milliseconds since it started. */
+const ticker = defineEffect({
+  name: "ticker",
+  frame: (_params: Record<string, never>, timeMs) => ({ type: "text", text: String(Math.floor(timeMs)) }),
+});
+
+/** A button that always shows the ticker effect. */
+const animated = defineButton({
+  initialState: null,
+  onInput: (state) => state,
+  render: () => ({ type: "effect", effect: ticker, params: {} }),
 });
 
 /** A simulated + XL on a clock the test moves by hand, with the given keys. */
@@ -162,5 +175,32 @@ describe("createSimulator", () => {
       simulator.place({ row: 0.5, column: 0 }, recorder);
     }).toThrow(RangeError);
     expect(simulator.backlog).toBe(0);
+  });
+
+  it("animates a key showing an effect: new frames arrive at the scheduler's pace", () => {
+    const { clock, simulator } = plusXl([{ slot, button: animated }]);
+    expect(simulator.isAnimating(slot)).toBe(true);
+    const seen: string[] = [];
+    for (clock.now = 0; clock.now <= 1000; clock.now += 5) {
+      simulator.tick();
+      const frame = simulator.displayed(slot);
+      if (frame?.type === "text" && seen.at(-1) !== frame.text) {
+        seen.push(frame.text);
+      }
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(20);
+    expect(seen.length).toBeLessThanOrEqual(22);
+    expect(seen.slice(0, 3)).toEqual(["0", "50", "100"]);
+    expect(simulator.backlog).toBeLessThanOrEqual(1);
+  });
+
+  it("asks to be ticked again while a key animates, and not once it is still", () => {
+    const { clock, simulator } = plusXl([{ slot, button: animated }]);
+    clock.now = 10;
+    expect(simulator.tick()).toBeDefined();
+    simulator.place(slot, recorder);
+    expect(simulator.isAnimating(slot)).toBe(false);
+    clock.now = 20;
+    expect(simulator.tick()).toBeUndefined();
   });
 });

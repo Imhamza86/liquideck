@@ -4,12 +4,59 @@
  * is a base64 SVG. Proven against the fake SDK, which also fails on anything
  * the real app would get wrong silently.
  */
-import { STREAM_DECK_PLUS_XL, defineButton } from "@liquideck/core";
+import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, pulse } from "@liquideck/core";
 import type { DeckLayout, InputEvent } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { mountLayout } from "../src/adapter.js";
+import type { Ticker } from "../src/adapter.js";
 import { createFakeSdk } from "./fake-sdk.js";
+
+/** A button that pulses until tapped, like the sample deck's attention key. */
+const attention = defineButton({
+  initialState: true,
+  onInput: (asking) => !asking,
+  render: (asking) =>
+    asking
+      ? { type: "effect", effect: pulse, params: { icon: "bell", color: "#ff3b30", periodMs: 1200 } }
+      : { type: "icon", icon: "bell", color: "#ff3b30", glow: 0 },
+});
+
+/**
+ * A clock and timer a test moves by hand: `run(ms)` advances the clock in
+ * steps, firing due callbacks in order, so the adapter's ticks land at the
+ * same instants the fake deck's FIFO is judged against.
+ */
+function manualTicker(): Ticker & { readonly run: (ms: number, stepMs?: number) => void } {
+  let time = 0;
+  const due: { at: number; callback: () => void; live: boolean }[] = [];
+  return {
+    now: () => time,
+    after: (ms, callback) => {
+      const entry = { at: time + ms, callback, live: true };
+      due.push(entry);
+      return () => {
+        entry.live = false;
+      };
+    },
+    run: (ms, stepMs = 1) => {
+      const end = time + ms;
+      while (time < end) {
+        time = Math.min(end, time + stepMs);
+        for (const entry of due.splice(0).sort((a, b) => a.at - b.at)) {
+          if (!entry.live) {
+            continue;
+          }
+          if (entry.at <= time) {
+            entry.callback();
+          } else {
+            due.push(entry);
+          }
+        }
+      }
+    },
+  };
+}
 
 /** The same counter the sample user project defines, written here so this test owns its fixture. */
 const counter = defineButton({
@@ -221,5 +268,78 @@ describe("mountLayout on the fake deck", () => {
     sdk.appear(counterSlot);
     await Promise.resolve();
     expect(reported).toEqual([failure]);
+  });
+
+  describe("with the pulse running", () => {
+    const attentionSlot = { row: 0, column: 2 };
+    const layout: DeckLayout = { device: STREAM_DECK_PLUS_XL, keys: [{ slot: attentionSlot, button: attention }] };
+
+    it("redraws the key at the scheduler's pace, within the fake's frame budget", () => {
+      const ticker = manualTicker();
+      const sdk = createFakeSdk({ now: ticker.now });
+      mountLayout(sdk, layout, { ticker });
+      const context = sdk.appear(attentionSlot);
+
+      ticker.run(1200);
+
+      const images = sdk.calls.filter((call) => call.context === context).map((call) => call.image);
+      // 20 frames per second over one period, give or take the end points.
+      expect(images.length).toBeGreaterThanOrEqual(20);
+      expect(images.length).toBeLessThanOrEqual(26);
+      expect(new Set(images).size).toBeGreaterThan(10);
+      expect(svgOf(images[0])).toContain('stop-opacity="0"');
+      expect(images.some((image) => svgOf(image).includes('stop-opacity="1"'))).toBe(true);
+    });
+
+    it("stops redrawing once a tap settles the key, and resumes on the next tap", () => {
+      const ticker = manualTicker();
+      const sdk = createFakeSdk({ now: ticker.now });
+      mountLayout(sdk, layout, { ticker });
+      const context = sdk.appear(attentionSlot);
+      ticker.run(300);
+
+      sdk.tap(context);
+      const settledAt = sdk.calls.length;
+      ticker.run(1000);
+      expect(sdk.calls.length).toBeLessThanOrEqual(settledAt + 1);
+      expect(svgOf(sdk.imageAt(context))).toContain('stop-opacity="0"');
+
+      sdk.tap(context);
+      ticker.run(500);
+      expect(sdk.calls.length).toBeGreaterThan(settledAt + 5);
+    });
+
+    it("stops redrawing a key whose slot disappeared", () => {
+      const ticker = manualTicker();
+      const sdk = createFakeSdk({ now: ticker.now });
+      mountLayout(sdk, layout, { ticker });
+      const context = sdk.appear(attentionSlot);
+      ticker.run(300);
+      sdk.disappear(context);
+      const count = sdk.calls.length;
+      ticker.run(1000);
+      expect(sdk.calls.length).toBe(count);
+    });
+
+    it("keeps every key on a full deck of pulses inside the frame budget", () => {
+      const ticker = manualTicker();
+      const sdk = createFakeSdk({ now: ticker.now });
+      const keys = [];
+      for (let row = 0; row < 4; row += 1) {
+        for (let column = 0; column < 9; column += 1) {
+          keys.push({ slot: { row, column }, button: attention });
+        }
+      }
+      mountLayout(sdk, { device: STREAM_DECK_PLUS_XL, keys }, { ticker });
+      for (const { slot } of keys) {
+        sdk.appear(slot);
+      }
+
+      // The fake throws from setImage on any image that would wait over the
+      // backlog limit; the adapter reports rather than throws, so count.
+      ticker.run(2000, 0.5);
+      expect(sdk.calls.length).toBeLessThanOrEqual(2000 / KEY_IMAGE_MS + 50 / KEY_IMAGE_MS);
+      expect(sdk.calls.length).toBeGreaterThan(36 * 10);
+    });
   });
 });
