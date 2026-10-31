@@ -77,7 +77,10 @@ describe("pack", () => {
 
   it("bundles the sample layout so the plugin can import it beside itself", async () => {
     const loaded = (await import(pathToFileURL(join(result.stageDir, "bin", "layout.js")).href)) as { default: unknown };
-    expect(loaded.default).toMatchObject({ device: 13, keys: [{ slot: { row: 0, column: 0 } }] });
+    expect(loaded.default).toMatchObject({
+      device: 13,
+      keys: [{ slot: { row: 0, column: 0 } }, { slot: { row: 0, column: 1 } }],
+    });
   });
 
   it("bundles the runtime with the Elgato SDK inlined and the layout left as a sibling import", async () => {
