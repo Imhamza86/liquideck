@@ -72,4 +72,4 @@ Done during the Ticket 4 build (PR #30) with the production generator in `@liqui
 
 ### Addendum (Ticket 6)
 
-Importing the Mobile profile (no model string) a third time, with "sample-deck (Stream Deck Mobile)" and a "copy" of it already installed, showed no "which device" dialog: the app imported it silently as "... copy 1" and activated it on the phone. The Ticket 4 and 5 imports both asked. What decides whether the app asks is not known; a human click is still planned for.
+The third import of the Mobile profile (no model string), with "sample-deck (Stream Deck Mobile)" and a "copy" of it already installed, landed as "... copy 1" and activated on the phone. The agent saw no "which device" dialog, but Mike was at the keyboard and reports clicking it before the agent looked, so the dialog is still expected and a human click still planned for.
