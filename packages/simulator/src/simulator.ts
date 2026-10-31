@@ -88,10 +88,12 @@ export interface Simulator {
   click(slot: KeySlot): void;
 
   /**
-   * What a key shows right now: the last frame the FIFO delivered to it, or
-   * `undefined` for a key nothing has reached yet.
+   * What a key shows right now.
    *
    * @param slot - The key to read.
+   * @returns The last frame the FIFO delivered to the key, or `undefined` for
+   * a key nothing has reached yet, an empty slot, or a slot outside the key
+   * grid (no `RangeError`, unlike {@link Simulator.place}).
    */
   displayed(slot: KeySlot): FrameDescription | undefined;
 

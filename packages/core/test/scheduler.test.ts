@@ -171,6 +171,15 @@ describe("createRenderScheduler", () => {
     expect(scheduler.tick(120)).toBe(30);
   });
 
+  it("throws RangeError for an imageMs or frameIntervalMs that is not positive", () => {
+    const sink = (): void => undefined;
+    for (const bad of [0, -1, Number.NaN]) {
+      expect(() => createRenderScheduler({ sink, imageMs: bad })).toThrow(RangeError);
+      expect(() => createRenderScheduler({ sink, frameIntervalMs: bad })).toThrow(RangeError);
+    }
+    expect(() => createRenderScheduler({ sink })).not.toThrow();
+  });
+
   it("treats a clock that went backwards as no time passed", () => {
     const { frames, sink } = recordingSink();
     const scheduler = createRenderScheduler({ sink, imageMs: 10, frameIntervalMs: 10 });

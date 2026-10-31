@@ -165,12 +165,20 @@ function sameEffect(a: EffectDescription, b: EffectDescription): boolean {
  *
  * @param options - The sink and, optionally, the budget.
  * @returns A scheduler with no keys.
+ * @throws RangeError when `imageMs` or `frameIntervalMs` is given and is not
+ * a positive number.
  *
  * @public
  */
 export function createRenderScheduler(options: RenderSchedulerOptions): RenderScheduler {
   const imageMs = options.imageMs ?? KEY_IMAGE_MS;
   const frameIntervalMs = options.frameIntervalMs ?? MAX_BACKLOG_MS;
+  if (!(imageMs > 0)) {
+    throw new RangeError(`imageMs must be a positive number of ms; got ${String(imageMs)}.`);
+  }
+  if (!(frameIntervalMs > 0)) {
+    throw new RangeError(`frameIntervalMs must be a positive number of ms; got ${String(frameIntervalMs)}.`);
+  }
   /** How many images may go out in one burst: one frame interval's worth. */
   const capacity = Math.max(1, Math.floor(frameIntervalMs / imageMs));
 
