@@ -1,0 +1,25 @@
+{
+  "fixture": "counter-only",
+  "description": "Add a toggle button beside the counter: a tap flips it between off and on.",
+  "allowedPaths": ["src/", "test/", "README.md"],
+  "keys": [
+    {
+      "slot": { "row": 0, "column": 0 },
+      "events": [{ "type": "tap" }, { "type": "tap" }],
+      "descriptions": [
+        { "type": "text", "text": "0" },
+        { "type": "text", "text": "1" },
+        { "type": "text", "text": "2" }
+      ]
+    },
+    {
+      "slot": { "row": 0, "column": 1 },
+      "events": [{ "type": "tap" }, { "type": "tap" }],
+      "descriptions": [
+        { "type": "text", "text": "off" },
+        { "type": "text", "text": "on" },
+        { "type": "text", "text": "off" }
+      ]
+    }
+  ]
+}
