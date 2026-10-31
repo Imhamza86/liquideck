@@ -1,0 +1,16 @@
+/**
+ * The LiquiDeck simulator: a Stream Deck in the browser.
+ *
+ * `createSimulator` builds a deck in memory from a device's facts: slots that
+ * host buttons, clicks that become taps, and the same image FIFO the real
+ * Stream Deck app pushes key images through. `mountViewer` draws that deck
+ * into a page and wires the mouse to it. The model is a runtime surface, not
+ * a test tool: it depends on `@liquideck/core` only and never on
+ * `@liquideck/testing`.
+ *
+ * @packageDocumentation
+ */
+
+export { createSimulator } from "./simulator.js";
+export type { Simulator, SimulatorOptions } from "./simulator.js";
+export { mountViewer } from "./viewer.js";

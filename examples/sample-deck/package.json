@@ -8,14 +8,17 @@
   "scripts": {
     "check": "pnpm run check:types",
     "check:types": "tsc -p tsconfig.json",
+    "dev": "vite serve simulator --open",
     "test": "vitest run"
   },
   "dependencies": {
     "@liquideck/core": "workspace:^"
   },
   "devDependencies": {
+    "@liquideck/simulator": "workspace:^",
     "@liquideck/testing": "workspace:^",
     "typescript": "6.0.3",
+    "vite": "8.3.5",
     "vitest": "5.0.5"
   }
 }
