@@ -1,0 +1,161 @@
+# Fixtures and scenarios
+
+A fixture is a user project frozen at a starting point. A scenario is a
+fixture, a change, and the checks that decide whether the changed project is
+right. One command runs every scenario in seconds, and CI runs it on every
+pull request:
+
+```bash
+pnpm run check:fixtures
+```
+
+It is also part of `pnpm run check`. Work copies are left under `temp/` for
+inspection; nothing in `fixtures/` or `scenarios/` is modified by a run.
+
+## The fixture format
+
+`fixtures/<name>/` is a complete user project: `package.json`,
+`tsconfig.json`, `src/`, `test/`, `README.md`, laid out exactly like
+`examples/sample-deck`. Two things make it a fixture rather than an example:
+
+- It is a private workspace package (`fixtures/*` in `pnpm-workspace.yaml`)
+  whose framework dependencies are `workspace:^` links. The root
+  `pnpm install` that CI already runs installs it, so a scenario never
+  installs anything. The workspace checks (lint, `pnpm -r check:types`, the
+  root `vitest`) cover it like any package, so a fixture that stops building
+  against the current framework fails CI at once instead of rotting.
+- Its content is frozen. A fixture never tracks `examples/sample-deck`; it
+  is a snapshot of a project at a chosen point, and it changes only when a
+  framework change forces every user project to change, which is a
+  deliberate migration of the fixture. Only its framework dependencies float.
+
+The first fixture, `counter-only`, is the sample deck holding only the
+counter at the top-left key, with the counter's headless test and the
+simulator test.
+
+## The scenario format
+
+`scenarios/<name>/` holds `scenario.json` and `change/`.
+
+`scenario.json`:
+
+```json
+{
+  "fixture": "counter-only",
+  "description": "Add a toggle button beside the counter: a tap flips it between off and on.",
+  "allowedPaths": ["src/", "test/", "README.md"],
+  "keys": [
+    {
+      "slot": { "row": 0, "column": 1 },
+      "events": [{ "type": "tap" }, { "type": "tap" }],
+      "descriptions": [
+        { "type": "text", "text": "off" },
+        { "type": "text", "text": "on" },
+        { "type": "text", "text": "off" }
+      ]
+    }
+  ]
+}
+```
+
+- `fixture` names the directory under `fixtures/` the scenario starts from.
+- `description` is one line for people and reports.
+- `allowedPaths` lists where the change may touch the project, relative to
+  its root. An entry ending in `/` allows everything under that directory,
+  matched on a path segment boundary, so `src/` allows `src/toggle.ts` and
+  not `src-old/toggle.ts`. Any other entry allows exactly that file. The list
+  must not be empty; a scenario that allows nothing cannot have a change, and
+  there is no allow-all.
+- `remove` (optional) lists files the change deletes, relative to the
+  project root, applied after the overlay.
+- `keys` lists every key the finished deck must have, and nothing else: its
+  slot, the input events delivered to the button after it is mounted, and the
+  render descriptions it must emit: the first at mount, then one after each
+  event. A frame (text, icon) is written as core emits it. An effect is
+  written as `{ "type": "effect", "effect": "<name>", "params": { ... } }`:
+  the effect's name plus its parameters is its identity, so a scenario never
+  refers to code.
+
+`change/` mirrors the project and holds the after-state of every file the
+change adds or rewrites. Applying the change is copying `change/` over a copy
+of the fixture, then deleting the `remove` entries. The change is a set of
+file states, not a patch, because that is what a change produced by an agent
+is too: a scenario's expectations describe the outcome, never how the change
+was made, so the same checks can judge either.
+
+## How a scenario runs
+
+1. The fixture is copied to `temp/scenario-<name>/` and the copy's
+   `node_modules` is a symlink to the fixture's, so the framework packages
+   resolve without an install. Work copies sit directly under `temp/`, two
+   levels below the workspace root like the fixture itself, so the project's
+   relative `tsconfig.json` `extends` resolves the same way.
+2. `change/` is copied over it and `remove` is applied.
+3. The four checks run. Every check runs even when an earlier one failed, so
+   a report always carries all four verdicts.
+
+## How the checks decide
+
+Each verdict's message starts with the check's name.
+
+- **diff-in-scope.** The copy is diffed against the fixture file by file
+  (`node_modules/` and `dist/` ignored), before any check writes build
+  output. Every added, modified or deleted path must be allowed by
+  `allowedPaths`; the message lists the paths outside.
+- **descriptions.** The copy's `src/layout.ts` is bundled with esbuild, the
+  way `liquideck-plugin pack` bundles it, and imported. The layout must place
+  exactly the expected slots. Each button is mounted on `@liquideck/testing`'s
+  headless surface, the surface a user project's own tests use, so the check
+  and the project's tests share one code path from event to description; the
+  events are delivered and the emitted descriptions are compared field by
+  field with the expected ones, an effect by its name plus params. The
+  message names the first slot and step that differ, with both descriptions.
+- **profile.** The project's own `liquideck-plugin pack src/layout.ts` runs
+  in the copy and the `.streamDeckProfile` it writes to `dist/` is unzipped
+  and read. It must require exactly one plugin, hold one profile with one
+  page, and that page must place an action of that plugin on exactly the
+  expected slots. The profile's UUIDs are fresh on every pack, so it is
+  judged by structure, never by bytes.
+- **tests.** `tsc -p tsconfig.json` and `vitest run` run in the copy, the
+  commands behind the project's `check:types` and `test` scripts. The
+  message carries the tail of the failing tool's output.
+
+## Adding a fixture
+
+Create `fixtures/<name>/` as a complete project: copy an example or an
+existing fixture and trim it to the starting point you want. Keep
+`package.json` private with `workspace:^` framework dependencies and a
+`tsconfig.json` that extends `../../tsconfig.base.json`. Run `pnpm install`
+to link it, then `pnpm run check`: the fixture is now type-checked, linted
+and tested with the workspace.
+
+## Adding a scenario
+
+Create `scenarios/<name>/scenario.json` naming the fixture, the allowed
+paths and the expected keys, and `scenarios/<name>/change/` with the
+after-state of every file the change touches. Write the expected
+descriptions from what the deck should do, not from what the code emits.
+Then:
+
+```bash
+pnpm run check:fixtures <name>
+```
+
+The runner's own tests are in `scripts/fixtures/fixtures.test.ts`; a check
+that gains a rule gets a case there.
+
+## What the legibility phase will do with this
+
+The runner is three steps, exported from `scripts/fixtures/run.ts`:
+
+1. `prepareScenarioWorkdir` copies the fixture to a fresh work directory.
+2. `applyScenarioChange` applies the recorded `change/`.
+3. `runChecks` runs the four checks and returns the four verdicts.
+
+A recorded scenario uses all three. The legibility phase uses the first to
+hand an agent a fresh copy of a fixture, skips the second because the agent
+makes the change in that copy, and uses the third to judge the result against
+the same `scenario.json`. The checks never look at how the change arrived,
+only at the changed project, and they report all four verdicts rather than
+stopping at the first failure, so the same scenario file serves both the
+recorded run in CI and a run driven by an agent.
