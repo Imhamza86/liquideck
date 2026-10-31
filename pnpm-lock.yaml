@@ -255,6 +255,9 @@ importers:
         specifier: workspace:^
         version: link:../../packages/core
     devDependencies:
+      '@liquideck/simulator':
+        specifier: workspace:^
+        version: link:../../packages/simulator
       '@liquideck/testing':
         specifier: workspace:^
         version: link:../../packages/testing
@@ -272,6 +275,15 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:../core
+
+  packages/simulator:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../core
+      vite:
+        specifier: 8.3.5
+        version: 8.3.5(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1)
 
   packages/testing:
     dependencies:

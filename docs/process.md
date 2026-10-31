@@ -29,6 +29,17 @@ each is a named step. The pieces:
 | `pnpm run check:no-major-changeset` | No changeset declares a `major` release. |
 | `pnpm run build:docs` | API Documenter writes the API docs to `docs/api/` (generated, not committed). |
 
+## Seeing a deck in the browser
+
+```bash
+pnpm run dev
+```
+
+runs the sample user project's `dev` script, `liquideck-simulator
+src/layout.ts`, after a build. The `@liquideck/simulator` package serves its
+own page, loads the layout module named on the command line and opens the
+browser; the project contributes only its layout.
+
 ## Changing a public API
 
 API Extractor keeps a report of each package's public API in

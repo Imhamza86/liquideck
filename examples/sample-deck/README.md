@@ -6,8 +6,25 @@ proven with `@liquideck/testing`, with no device concept anywhere.
 
 - `src/counter.ts` defines the counter button: a tap adds one to the number on
   the key.
-- `test/counter.test.ts` mounts it on the headless surface, delivers two taps
-  and asserts on the emitted render descriptions.
+- `src/layout.ts` is the deck as plain data: the device, and which button sits
+  on which key. Its default export is a `DeckLayout`; the counter is on the
+  top-left key. Move a button by changing its slot here.
+- `test/counter.test.ts` mounts the counter on the headless surface, delivers
+  two taps and asserts on the emitted render descriptions.
+- `test/simulator.test.ts` runs the layout on the in-memory simulator, clicks
+  the counter's key and asserts on what the key shows.
 
 Run the tests from the workspace root with `pnpm run check`, which builds the
 framework packages first, or with `pnpm test` after a build.
+
+## Seeing the deck in a browser
+
+```bash
+pnpm run dev
+```
+
+from the workspace root (after a build) runs this project's `dev` script,
+`liquideck-simulator src/layout.ts`: the `@liquideck/simulator` package serves
+its own page, loads the layout module named on the command line, draws the
+device and opens the browser. The project carries no page or bootstrap of its
+own; the layout is all it contributes.
