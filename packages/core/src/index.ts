@@ -7,21 +7,33 @@
  * definition with `createButton` and drive it through those two
  * channels. A user project lays out its deck with `defineLayout`: the device
  * and which button sits at which `KeySlot`, as plain data every surface and
- * tool reads. A surface lays itself out from `deviceFacts`, and one that
- * paints pixels renders descriptions with `renderKeyImage`. Nothing here
- * knows how to talk to a device, and this package never imports the Elgato
- * SDK.
+ * tool reads. A key that changes over time emits an `EffectDescription`: an
+ * `Effect` (core ships `pulse`; a project writes its own with `defineEffect`)
+ * plus its parameters. Every surface routes descriptions through one
+ * `createRenderScheduler`, which holds the deck's frame budget and turns
+ * effects into `FrameDescription`s at a pace the deck can take. A surface
+ * lays itself out from `deviceFacts`, and one that paints pixels renders
+ * frames with `renderKeyImage`. Nothing here knows how to talk to a device,
+ * and this package never imports the Elgato SDK.
  *
  * @packageDocumentation
  */
 
+export { KEY_IMAGE_MS, MAX_BACKLOG_MS } from "./budget.js";
 export { createButton, defineButton } from "./button.js";
 export type { Button, ButtonDefinition } from "./button.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
+export { defineEffect } from "./effect.js";
+export type { Effect } from "./effect.js";
+export { pulse } from "./effects/pulse.js";
+export type { PulseParams } from "./effects/pulse.js";
 export type { InputEvent, TapEvent } from "./input.js";
 export { renderKeyImage } from "./key-image.js";
 export { defineLayout } from "./layout.js";
 export type { DeckLayout, KeyPlacement } from "./layout.js";
-export type { RenderDescription, TextDescription } from "./render.js";
+export type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
+export type { EffectDescription, RenderDescription } from "./render.js";
+export { createRenderScheduler } from "./scheduler.js";
+export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
 export type { KeySlot } from "./slot.js";

@@ -63,4 +63,24 @@ describe("renderKeyImage", () => {
     expect(fontSize("1")).toBeGreaterThan(fontSize("12345"));
     expect(fontSize("12345") * 5 * 0.6).toBeLessThanOrEqual(144);
   });
+
+  it("draws an icon in its colour with a halo whose opacity is the glow", () => {
+    const svg = decode(renderKeyImage({ type: "icon", icon: "bell", color: "#ff3b30", glow: 0.5 }, 144));
+    expect(svg).toContain('<path');
+    expect(svg).toContain('fill="#ff3b30"');
+    expect(svg).toContain('stop-opacity="0.5"');
+    expect(svg).not.toContain("<text");
+  });
+
+  it("gives each glow a different image and clamps glow to 0..1", () => {
+    const at = (glow: number): string => renderKeyImage({ type: "icon", icon: "warning", color: "gold", glow }, 144);
+    expect(at(0)).not.toBe(at(1));
+    expect(at(2)).toBe(at(1));
+    expect(at(-1)).toBe(at(0));
+  });
+
+  it("escapes a colour that would break the SVG", () => {
+    const svg = decode(renderKeyImage({ type: "icon", icon: "bell", color: '"><x', glow: 0 }, 144));
+    expect(svg).not.toContain("<x");
+  });
 });
