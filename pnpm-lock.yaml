@@ -209,6 +209,12 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.14.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:packages/core
+      '@liquideck/testing':
+        specifier: workspace:^
+        version: link:packages/testing
       '@microsoft/api-documenter':
         specifier: 7.30.20
         version: 7.30.20(@types/node@24.19.2)
@@ -224,12 +230,18 @@ importers:
       dependency-cruiser:
         specifier: 18.7.0
         version: 18.7.0
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: 10.14.0
         version: 10.14.0(jiti@2.7.0)(supports-color@10.2.2)
       eslint-plugin-tsdoc:
         specifier: 0.5.4
         version: 0.5.4(eslint@10.14.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       jiti:
         specifier: ^2.7.0
         version: 2.7.0
@@ -250,6 +262,28 @@ importers:
         version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   examples/sample-deck:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../../packages/core
+    devDependencies:
+      '@liquideck/plugin':
+        specifier: workspace:^
+        version: link:../../packages/plugin
+      '@liquideck/simulator':
+        specifier: workspace:^
+        version: link:../../packages/simulator
+      '@liquideck/testing':
+        specifier: workspace:^
+        version: link:../../packages/testing
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.0.5
+        version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  fixtures/counter-only:
     dependencies:
       '@liquideck/core':
         specifier: workspace:^

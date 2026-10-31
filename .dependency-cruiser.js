@@ -6,7 +6,8 @@
  *
  * 1. Runtime code is test-free. Nothing under a package's `src/` may import
  *    test code (`test/` directories, Vitest) or `@liquideck/testing`. The
- *    sample user projects under `examples/` follow the same rule.
+ *    sample user projects under `examples/` and the fixture user projects
+ *    under `fixtures/` follow the same rule.
  * 2. The simulator is runtime. When a `simulator` package exists it must never
  *    depend on `@liquideck/testing`, even from its own tests.
  * 3. The Elgato SDK appears only in `plugin`.
@@ -21,14 +22,14 @@ export default {
       name: "runtime-is-test-free",
       comment: "Runtime code (packages/*/src) must not import test code: test directories or Vitest.",
       severity: "error",
-      from: { path: "^(packages|examples)/[^/]+/src/" },
-      to: { path: ["^(packages|examples)/[^/]+/test/", "node_modules/(vitest|@vitest)/"] },
+      from: { path: "^(packages|examples|fixtures)/[^/]+/src/" },
+      to: { path: ["^(packages|examples|fixtures)/[^/]+/test/", "node_modules/(vitest|@vitest)/"] },
     },
     {
       name: "runtime-never-depends-on-testing",
       comment: "Only @liquideck/testing itself contains the test library; no other package's runtime code may depend on it.",
       severity: "error",
-      from: { path: "^(packages/(?!testing/)|examples/)[^/]+/src/" },
+      from: { path: "^(packages/(?!testing/)|examples/|fixtures/)[^/]+/src/" },
       to: { path: ["^packages/testing/", "(^|node_modules/)@liquideck/testing(/|$)"] },
     },
     {

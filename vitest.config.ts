@@ -13,6 +13,7 @@ export default defineConfig({
     projects: [
       "packages/*",
       "examples/*",
+      "fixtures/*",
       {
         test: {
           name: "workspace",
