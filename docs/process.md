@@ -40,6 +40,42 @@ src/layout.ts`, after a build. The `@liquideck/simulator` package serves its
 own page, loads the layout module named on the command line and opens the
 browser; the project contributes only its layout.
 
+## Putting a deck on the real Stream Deck
+
+```bash
+pnpm run build:deck
+```
+
+builds the framework packages, then runs the sample user project's
+`build:deck` script, `liquideck-plugin pack src/layout.ts`. The
+`@liquideck/plugin` package bundles the plugin runtime together with the
+project's layout module into `dist/com.liquideck.plugin.sdPlugin/`, zips it as
+`dist/com.liquideck.plugin.streamDeckPlugin`, and writes
+`dist/<project name>.streamDeckProfile`, a profile for the Stream Deck + XL
+that places the plugin's key action on every key the layout uses.
+
+Installing is two `open` commands, each answered with one click in the Stream
+Deck app:
+
+```bash
+open examples/sample-deck/dist/com.liquideck.plugin.streamDeckPlugin
+```
+
+installs the plugin (click **Install**), and
+
+```bash
+open examples/sample-deck/dist/sample-deck.streamDeckProfile
+```
+
+imports the profile (click **Install**); the app switches the deck to it at
+once. Because the layout is bundled into the plugin, a change to a button or
+the layout means running `build:deck` and installing again.
+
+To put the same layout on another device, name its type: `liquideck-plugin
+pack src/layout.ts --device 3` writes a profile for Stream Deck Mobile
+(`3`), with every placement checked against that device's key grid. Known
+types are listed in the command's usage text.
+
 ## Changing a public API
 
 API Extractor keeps a report of each package's public API in

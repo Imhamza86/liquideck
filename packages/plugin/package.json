@@ -1,7 +1,7 @@
 {
   "name": "@liquideck/plugin",
   "version": "0.0.0",
-  "description": "LiquiDeck plugin: the Stream Deck plugin, the only package that talks to the Elgato SDK",
+  "description": "LiquiDeck plugin: the Stream Deck plugin and the command that packs a user project for the deck; the only package that talks to the Elgato SDK",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -11,6 +11,9 @@
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
+  },
+  "bin": {
+    "liquideck-plugin": "./dist/cli.js"
   },
   "files": [
     "dist"
@@ -30,6 +33,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@liquideck/core": "workspace:^"
+    "@elgato/streamdeck": "3.0.4",
+    "@liquideck/core": "workspace:^",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.3"
   }
 }
