@@ -24,9 +24,12 @@ const SAMPLE_LAYOUT = new URL("../../../examples/sample-deck/src/layout.ts", imp
 describe("pack", () => {
   let outDir: string;
   let result: PackResult;
+  /** Whole seconds since the Unix epoch when the pack started, the floor of its default build number. */
+  let packedAt: number;
 
   beforeAll(async () => {
     outDir = await mkdtemp(join(tmpdir(), "liquideck-pack-"));
+    packedAt = Math.floor(Date.now() / 1000);
     result = await pack({ layoutModule: SAMPLE_LAYOUT, outDir, profileName: "Sample deck" });
   }, 60_000);
 
@@ -57,10 +60,15 @@ describe("pack", () => {
     );
   });
 
-  it("writes a manifest with the package's version, Node 24 and one keypad action", async () => {
+  it("writes a manifest with the package's version and the pack time as its build number, Node 24 and one keypad action", async () => {
     const manifest = JSON.parse(await readFile(join(result.stageDir, "manifest.json"), "utf8")) as Record<string, unknown>;
     const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(manifest["Version"]).toBe(manifestVersion(packageJson.version));
+    // The default build number is the pack time in whole seconds, so a later
+    // pack always carries a higher version and the app offers to update.
+    const build = Number(String(manifest["Version"]).split(".")[3]);
+    expect(build).toBeGreaterThanOrEqual(packedAt);
+    expect(build).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+    expect(manifest["Version"]).toBe(manifestVersion(packageJson.version, build));
     expect(manifest["UUID"]).toBe("com.liquideck.plugin");
     expect(manifest["CodePath"]).toBe("bin/plugin.js");
     expect(manifest["Nodejs"]).toEqual({ Version: "24" });
@@ -77,7 +85,10 @@ describe("pack", () => {
 
   it("bundles the sample layout so the plugin can import it beside itself", async () => {
     const loaded = (await import(pathToFileURL(join(result.stageDir, "bin", "layout.js")).href)) as { default: unknown };
-    expect(loaded.default).toMatchObject({ device: 13, keys: [{ slot: { row: 0, column: 0 } }] });
+    expect(loaded.default).toMatchObject({
+      device: 13,
+      keys: [{ slot: { row: 0, column: 0 } }, { slot: { row: 0, column: 1 } }],
+    });
   });
 
   it("bundles the runtime with the Elgato SDK inlined and the layout left as a sibling import", async () => {

@@ -6,11 +6,16 @@ proven with `@liquideck/testing`, with no device concept anywhere.
 
 - `src/counter.ts` defines the counter button: a tap adds one to the number on
   the key.
+- `src/toggle.ts` defines the toggle button: a tap flips it between on and
+  off.
 - `src/layout.ts` is the deck as plain data: the device, and which button sits
   on which key. Its default export is a `DeckLayout`; the counter is on the
-  top-left key. Move a button by changing its slot here.
+  top-left key and the toggle on the key beside it. Move a button by changing
+  its slot here.
 - `test/counter.test.ts` mounts the counter on the headless surface, delivers
   two taps and asserts on the emitted render descriptions.
+- `test/toggle.test.ts` does the same for the toggle: off at mount, then on,
+  then off.
 - `test/simulator.test.ts` runs the layout on the in-memory simulator, clicks
   the counter's key and asserts on what the key shows.
 - `build:deck` (`liquideck-plugin pack src/layout.ts`) packs the layout into
@@ -42,6 +47,7 @@ from the workspace root builds the framework and runs this project's
 `build:deck` script. It writes two files into `dist/`:
 `com.liquideck.plugin.streamDeckPlugin`, the plugin with this layout bundled
 in, and `sample-deck.streamDeckProfile`, a Stream Deck + XL profile with the
-plugin's key on the counter's slot. `open` the plugin file and click Install,
+plugin's key on each placed slot. `open` the plugin file and click Install,
 then `open` the profile file and click Install: the deck switches to the
-profile and the counter appears top-left.
+profile, the counter appears top-left and the toggle beside it. After a change,
+run `build:deck` and `open` the plugin file again; the app offers Update.
