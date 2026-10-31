@@ -21,7 +21,16 @@ export interface ButtonDefinition<State> {
 export function createButton<State>(definition: ButtonDefinition<State>): Button;
 
 // @public
+export interface DeckLayout {
+    readonly device: DeviceType;
+    readonly keys: readonly KeyPlacement[];
+}
+
+// @public
 export function defineButton<State>(definition: ButtonDefinition<State>): ButtonDefinition<State>;
+
+// @public
+export function defineLayout(layout: DeckLayout): DeckLayout;
 
 // @public
 export interface DeviceFacts {
@@ -48,6 +57,12 @@ export type DeviceType = typeof STREAM_DECK_PLUS_XL;
 
 // @public
 export type InputEvent = TapEvent;
+
+// @public
+export interface KeyPlacement {
+    readonly button: ButtonDefinition<unknown>;
+    readonly slot: KeySlot;
+}
 
 // @public
 export interface KeySlot {
