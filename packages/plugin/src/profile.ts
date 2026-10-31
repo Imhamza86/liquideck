@@ -1,0 +1,185 @@
+/**
+ * The profile generator: a layout turned into a `.streamDeckProfile`.
+ *
+ * A profile is how LiquiDeck takes over a deck. The Stream Deck app only
+ * places actions where a profile says, so for every key the layout uses the
+ * profile places the plugin's key action at that key's `"column,row"`. Mike
+ * imports the file with one click and the app switches the deck to it at
+ * once, after which every press on those keys reaches the plugin.
+ *
+ * The file format is the one a Stream Deck app 7.6 export has (Phase 1,
+ * experiment 05): a zip holding a `package.json` and one
+ * `Profiles/<PROFILE>.sdProfile/` tree with the profile manifest and one
+ * manifest per page. Folder names are upper-case UUIDs and the same ids are
+ * lower-case inside the manifests. The exported `Device.UUID` is omitted:
+ * the profile is for a device model, not for one unit.
+ */
+
+import { deviceFacts } from "@liquideck/core";
+import type { DeckLayout } from "@liquideck/core";
+import { zipSync } from "fflate";
+
+/**
+ * The plugin a profile's actions belong to, as the profile names it.
+ */
+export interface ProfilePlugin {
+  /** The plugin's manifest UUID; also listed under `RequiredPlugins`. */
+  readonly uuid: string;
+  /** The plugin's name, as the app shows it. */
+  readonly name: string;
+  /** The plugin's four-part manifest version. */
+  readonly version: string;
+  /** The UUID of the action placed on each key. */
+  readonly actionUuid: string;
+  /** The action's name, as the app shows it. */
+  readonly actionName: string;
+}
+
+/**
+ * What a profile is generated from.
+ */
+export interface ProfileOptions {
+  /** The layout whose keys the profile places. */
+  readonly layout: DeckLayout;
+  /** The profile's name, as the app lists it. */
+  readonly name: string;
+  /** The plugin whose action goes on each key. */
+  readonly plugin: ProfilePlugin;
+  /**
+   * The source of fresh UUIDs for the profile, its pages and each placement.
+   *
+   * Defaults to `crypto.randomUUID`. A test passes its own to get a
+   * reproducible file.
+   */
+  readonly uuid?: () => string;
+}
+
+/**
+ * The Stream Deck app version whose export format this generator writes.
+ *
+ * `AppVersion` records which app wrote a profile; the format here is the one
+ * that app exports, so the field says so. Imports did not depend on it.
+ */
+const EXPORT_FORMAT_APP_VERSION = "7.6.0.23012";
+
+/** The host operating system the export format names. */
+const EXPORT_FORMAT_OS = { OSType: "macOS", OSVersion: "27.2.0" } as const;
+
+/** The all-zero UUID the app writes for a profile's `Pages.Current`. */
+const NO_CURRENT_PAGE = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * The key-state appearance the app exported for a plugin action on a key.
+ *
+ * These are the app's defaults; the plugin draws whole key images, so none
+ * of them show, but the app expects the fields to be present.
+ */
+const KEY_STATE = {
+  FontFamily: "",
+  FontSize: 12,
+  FontStyle: "",
+  FontUnderline: false,
+  OutlineThickness: 2,
+  ShowTitle: true,
+  TitleAlignment: "middle",
+  TitleColor: "#ffffff",
+} as const;
+
+/** One controller's slice of a page manifest. */
+interface ControllerManifest {
+  readonly Type: "Keypad" | "Encoder";
+  /** Placements keyed `"column,row"`, or `null` when the controller is empty. */
+  readonly Actions: Record<string, unknown> | null;
+}
+
+/**
+ * The files of a profile, by path inside the zip, as JSON text.
+ *
+ * Exposed separately from {@link generateProfile} so a test can assert on
+ * the structure without unzipping.
+ *
+ * @param options - The layout, name and plugin.
+ * @returns Path to JSON text for every file in the profile.
+ */
+export function profileFiles(options: ProfileOptions): Map<string, string> {
+  const uuid = options.uuid ?? (() => crypto.randomUUID());
+  const device = deviceFacts(options.layout.device);
+  const profileId = uuid();
+  const pageId = uuid();
+  const defaultPageId = uuid();
+
+  const keys: Record<string, unknown> = {};
+  for (const placement of options.layout.keys) {
+    keys[`${String(placement.slot.column)},${String(placement.slot.row)}`] = {
+      ActionID: uuid().toLowerCase(),
+      LinkedTitle: true,
+      Name: options.plugin.actionName,
+      Plugin: { Name: options.plugin.name, UUID: options.plugin.uuid, Version: options.plugin.version },
+      Resources: null,
+      Settings: {},
+      State: 0,
+      States: [KEY_STATE],
+      UUID: options.plugin.actionUuid,
+    };
+  }
+
+  const page = (controllers: readonly ControllerManifest[]): string =>
+    JSON.stringify({ Controllers: controllers, Icon: "", Name: "" });
+
+  const profileDir = `Profiles/${profileId.toUpperCase()}.sdProfile`;
+  return new Map([
+    [
+      "package.json",
+      JSON.stringify({
+        AppVersion: EXPORT_FORMAT_APP_VERSION,
+        DeviceModel: device.profileModel,
+        DeviceSettings: null,
+        FormatVersion: 1,
+        ...EXPORT_FORMAT_OS,
+        RequiredPlugins: [options.plugin.uuid],
+      }),
+    ],
+    [
+      `${profileDir}/manifest.json`,
+      JSON.stringify({
+        Device: { Model: device.profileModel },
+        Name: options.name,
+        Pages: {
+          Current: NO_CURRENT_PAGE,
+          Default: defaultPageId.toLowerCase(),
+          Pages: [pageId.toLowerCase()],
+        },
+        Version: "3.0",
+      }),
+    ],
+    [
+      `${profileDir}/Profiles/${pageId.toUpperCase()}/manifest.json`,
+      page([
+        { Type: "Keypad", Actions: Object.keys(keys).length === 0 ? null : keys },
+        { Type: "Encoder", Actions: null },
+      ]),
+    ],
+    [
+      `${profileDir}/Profiles/${defaultPageId.toUpperCase()}/manifest.json`,
+      page([
+        { Type: "Keypad", Actions: null },
+        { Type: "Encoder", Actions: null },
+      ]),
+    ],
+  ]);
+}
+
+/**
+ * Generate a `.streamDeckProfile` for a layout.
+ *
+ * @param options - The layout, name and plugin.
+ * @returns The zip file's bytes, ready to write to disk.
+ */
+export function generateProfile(options: ProfileOptions): Uint8Array {
+  const encoder = new TextEncoder();
+  const entries: Record<string, Uint8Array> = {};
+  for (const [path, text] of profileFiles(options)) {
+    entries[path] = encoder.encode(text);
+  }
+  return zipSync(entries);
+}

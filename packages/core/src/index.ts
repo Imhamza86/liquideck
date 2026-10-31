@@ -7,7 +7,8 @@
  * definition with `createButton` and drive it through those two
  * channels. A user project lays out its deck with `defineLayout`: the device
  * and which button sits at which `KeySlot`, as plain data every surface and
- * tool reads. A surface lays itself out from `deviceFacts`. Nothing here
+ * tool reads. A surface lays itself out from `deviceFacts`, and one that
+ * paints pixels renders descriptions with `renderKeyImage`. Nothing here
  * knows how to talk to a device, and this package never imports the Elgato
  * SDK.
  *
@@ -19,6 +20,7 @@ export type { Button, ButtonDefinition } from "./button.js";
 export { STREAM_DECK_PLUS_XL, deviceFacts } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export type { InputEvent, TapEvent } from "./input.js";
+export { renderKeyImage } from "./key-image.js";
 export { defineLayout } from "./layout.js";
 export type { DeckLayout, KeyPlacement } from "./layout.js";
 export type { RenderDescription, TextDescription } from "./render.js";

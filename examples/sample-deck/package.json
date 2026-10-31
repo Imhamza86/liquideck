@@ -9,12 +9,14 @@
     "check": "pnpm run check:types",
     "check:types": "tsc -p tsconfig.json",
     "dev": "liquideck-simulator src/layout.ts",
+    "build:deck": "liquideck-plugin pack src/layout.ts",
     "test": "vitest run"
   },
   "dependencies": {
     "@liquideck/core": "workspace:^"
   },
   "devDependencies": {
+    "@liquideck/plugin": "workspace:^",
     "@liquideck/simulator": "workspace:^",
     "@liquideck/testing": "workspace:^",
     "typescript": "6.0.3",

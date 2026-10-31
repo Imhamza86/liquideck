@@ -9,3 +9,7 @@ minimumReleaseAgeExclude:
   - '@rushstack/terminal@0.24.8'
   - '@rushstack/ts-command-line@5.3.18'
   - eslint@10.14.0
+# esbuild ships its binary as an optional platform package; its install script
+# only double-checks that, so it is not needed.
+allowBuilds:
+  esbuild: false

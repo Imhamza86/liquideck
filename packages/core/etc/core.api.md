@@ -41,6 +41,7 @@ export interface DeviceFacts {
         readonly rows: number;
     };
     readonly name: string;
+    readonly profileModel: string;
     readonly strip: {
         readonly slices: number;
         readonly sliceWidth: number;
@@ -72,6 +73,9 @@ export interface KeySlot {
 
 // @public
 export type RenderDescription = TextDescription;
+
+// @public
+export function renderKeyImage(description: RenderDescription, size: number): string;
 
 // @public
 export const STREAM_DECK_PLUS_XL = 13;

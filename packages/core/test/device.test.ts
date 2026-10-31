@@ -1,7 +1,8 @@
 /**
  * Device facts come from a lookup keyed on the device type the Stream Deck app
  * reports. The values below are hardware facts from the Phase 1 experiments
- * (`findings/02-slot-and-device-discovery.md`, `findings/03-dials-and-touch-strip.md`),
+ * (`findings/02-slot-and-device-discovery.md`, `findings/03-dials-and-touch-strip.md`,
+ * `findings/05-generated-profile.md`),
  * written here by hand, not read back from the lookup.
  */
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,10 @@ describe("deviceFacts", () => {
     const facts = deviceFacts(STREAM_DECK_PLUS_XL);
     expect(facts.keys).toEqual({ columns: 9, rows: 4 });
     expect(facts.keyImageSize).toBe(144);
+  });
+
+  it("names the + XL's profile model string 20GBX9901, as the app exports it", () => {
+    expect(deviceFacts(STREAM_DECK_PLUS_XL).profileModel).toBe("20GBX9901");
   });
 
   it("gives the + XL six dials and a strip of six 200 by 100 slices", () => {

@@ -41,6 +41,16 @@ export interface DeviceFacts {
   readonly type: DeviceType;
   /** The model's marketing name, for a human reading a surface or a log. */
   readonly name: string;
+  /**
+   * The model string the Stream Deck app writes into profile files for this
+   * device (`Device.Model` in a profile manifest, `DeviceModel` in its
+   * `package.json`).
+   *
+   * The app never reports this string to a plugin; it was read from a profile
+   * the app exported for the device (Phase 1, experiment 05). A generated
+   * profile must carry it to be offered for the right device.
+   */
+  readonly profileModel: string;
   /** The key grid: how many columns and rows of keys the device has. */
   readonly keys: {
     readonly columns: number;
@@ -68,12 +78,14 @@ export interface DeviceFacts {
  * The facts for every known device type.
  *
  * Sources: the Stream Deck app's device report (type, name, key grid) and the
- * Phase 1 hardware experiments (dials, strip slices, key image size).
+ * Phase 1 hardware experiments (dials, strip slices, key image size, profile
+ * model string).
  */
 const FACTS: Readonly<Record<DeviceType, DeviceFacts>> = {
   [STREAM_DECK_PLUS_XL]: {
     type: STREAM_DECK_PLUS_XL,
     name: "Stream Deck + XL",
+    profileModel: "20GBX9901",
     keys: { columns: 9, rows: 4 },
     keyImageSize: 144,
     dials: 6,

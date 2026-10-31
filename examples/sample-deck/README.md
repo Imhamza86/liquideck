@@ -13,6 +13,9 @@ proven with `@liquideck/testing`, with no device concept anywhere.
   two taps and asserts on the emitted render descriptions.
 - `test/simulator.test.ts` runs the layout on the in-memory simulator, clicks
   the counter's key and asserts on what the key shows.
+- `build:deck` (`liquideck-plugin pack src/layout.ts`) packs the layout into
+  the installable Stream Deck plugin and the profile that places it; see
+  below.
 
 Run the tests from the workspace root with `pnpm run check`, which builds the
 framework packages first, or with `pnpm test` after a build.
@@ -28,3 +31,17 @@ from the workspace root (after a build) runs this project's `dev` script,
 its own page, loads the layout module named on the command line, draws the
 device and opens the browser. The project carries no page or bootstrap of its
 own; the layout is all it contributes.
+
+## Putting the deck on the real Stream Deck
+
+```bash
+pnpm run build:deck
+```
+
+from the workspace root builds the framework and runs this project's
+`build:deck` script. It writes two files into `dist/`:
+`com.liquideck.plugin.streamDeckPlugin`, the plugin with this layout bundled
+in, and `sample-deck.streamDeckProfile`, a Stream Deck + XL profile with the
+plugin's key on the counter's slot. `open` the plugin file and click Install,
+then `open` the profile file and click Install: the deck switches to the
+profile and the counter appears top-left.
