@@ -49,4 +49,5 @@ from the workspace root builds the framework and runs this project's
 in, and `sample-deck.streamDeckProfile`, a Stream Deck + XL profile with the
 plugin's key on each placed slot. `open` the plugin file and click Install,
 then `open` the profile file and click Install: the deck switches to the
-profile, the counter appears top-left and the toggle beside it.
+profile, the counter appears top-left and the toggle beside it. After a change,
+run `build:deck` and `open` the plugin file again; the app offers Update.

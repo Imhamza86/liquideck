@@ -69,7 +69,10 @@ open examples/sample-deck/dist/sample-deck.streamDeckProfile
 
 imports the profile (click **Install**); the app switches the deck to it at
 once. Because the layout is bundled into the plugin, a change to a button or
-the layout means running `build:deck` and installing again.
+the layout means running `build:deck` and opening the plugin file again. Each
+pack stamps the manifest with a build number taken from the pack time, so the
+app sees a newer version of the installed plugin and offers **Update**; a
+plugin with the version the app already has is refused as already installed.
 
 To put the same layout on another device, name its type: `liquideck-plugin
 pack src/layout.ts --device 3` writes a profile for Stream Deck Mobile

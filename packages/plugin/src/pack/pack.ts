@@ -41,6 +41,15 @@ export interface PackOptions {
    * device.
    */
   readonly device?: DeviceType;
+  /**
+   * The manifest's build number, the fourth part of its version.
+   *
+   * Defaults to the pack time in whole seconds since the Unix epoch, so each
+   * pack carries a higher version than the last and the Stream Deck app
+   * offers to update an installed copy instead of refusing it as already
+   * installed. A test passes a fixed number.
+   */
+  readonly build?: number;
 }
 
 /**
@@ -112,7 +121,7 @@ function safeFileName(name: string): string {
  * @returns The paths written.
  */
 export async function pack(options: PackOptions): Promise<PackResult> {
-  const version = manifestVersion(packageVersion());
+  const version = manifestVersion(packageVersion(), options.build ?? Math.floor(Date.now() / 1000));
   const stageDir = join(options.outDir, `${PLUGIN_UUID}.sdPlugin`);
 
   await rm(stageDir, { recursive: true, force: true });
