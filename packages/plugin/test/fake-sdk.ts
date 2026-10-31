@@ -90,6 +90,16 @@ export interface FakeSdk extends DeckSdk {
   appear(slot: KeySlot, controller?: SlotController): string;
 
   /**
+   * Make a key slot appear on a device of another type, as when the user put
+   * the profile on a deck the layout was not written for.
+   *
+   * @param slot - Where the slot is; not checked against any grid.
+   * @param deviceType - The type number the app would report.
+   * @returns The context the app would have assigned.
+   */
+  appearOnDevice(slot: KeySlot, deviceType: number): string;
+
+  /**
    * Make a slot appear inside a multi-action, which has no coordinates.
    *
    * @returns The context the app would have assigned.
@@ -166,10 +176,10 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
     return nextContext.toString(16).padStart(32, "0");
   }
 
-  function show(controller: SlotController, coordinates: KeySlot | undefined): string {
+  function show(controller: SlotController, coordinates: KeySlot | undefined, deviceType: number = device.type): string {
     const context = newContext();
     visible.set(context, { controller, coordinates });
-    requireListeners().slotAppeared({ context, controller, coordinates });
+    requireListeners().slotAppeared({ context, controller, deviceType, coordinates });
     return context;
   }
 
@@ -216,6 +226,10 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
         throw new RangeError(`Dial ${String(slot.column)} does not exist on the ${device.name}.`);
       }
       return show(controller, slot);
+    },
+
+    appearOnDevice(slot, deviceType) {
+      return show("Keypad", slot, deviceType);
     },
 
     appearInMultiAction() {

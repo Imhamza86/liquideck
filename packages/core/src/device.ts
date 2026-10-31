@@ -18,15 +18,38 @@
 export const STREAM_DECK_PLUS_XL = 13;
 
 /**
- * The device types LiquiDeck knows the facts for.
- *
- * The value is the `type` number the Stream Deck app reports for a device.
- * Today the only member is the Stream Deck + XL; other models join this union
- * when a surface needs them.
+ * The device type the Stream Deck app reports for Stream Deck Mobile, the
+ * phone app that acts as a deck.
  *
  * @public
  */
-export type DeviceType = typeof STREAM_DECK_PLUS_XL;
+export const STREAM_DECK_MOBILE = 3;
+
+/**
+ * The device types LiquiDeck knows the facts for.
+ *
+ * The value is the `type` number the Stream Deck app reports for a device.
+ * Other models join this union when a surface needs them.
+ *
+ * @public
+ */
+export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
+
+/**
+ * Whether a device type number the Stream Deck app reported is one this
+ * lookup knows.
+ *
+ * A surface uses this to tell a device it can lay out from one it can only
+ * host by the coordinates the app reports.
+ *
+ * @param type - A device type number from the app.
+ * @returns `true` when `deviceFacts` has an entry for it.
+ *
+ * @public
+ */
+export function isDeviceType(type: number): type is DeviceType {
+  return type === STREAM_DECK_PLUS_XL || type === STREAM_DECK_MOBILE;
+}
 
 /**
  * The fixed geometry of one Stream Deck model.
@@ -44,13 +67,13 @@ export interface DeviceFacts {
   /**
    * The model string the Stream Deck app writes into profile files for this
    * device (`Device.Model` in a profile manifest, `DeviceModel` in its
-   * `package.json`).
+   * `package.json`), or absent when no exported profile has shown one.
    *
-   * The app never reports this string to a plugin; it was read from a profile
+   * The app never reports this string to a plugin; it is read from a profile
    * the app exported for the device (Phase 1, experiment 05). A generated
-   * profile must carry it to be offered for the right device.
+   * profile carries it when known and omits the field otherwise.
    */
-  readonly profileModel: string;
+  readonly profileModel?: string;
   /** The key grid: how many columns and rows of keys the device has. */
   readonly keys: {
     readonly columns: number;
@@ -90,6 +113,19 @@ const FACTS: Readonly<Record<DeviceType, DeviceFacts>> = {
     keyImageSize: 144,
     dials: 6,
     strip: { slices: 6, sliceWidth: 200, sliceHeight: 100 },
+  },
+  // Stream Deck Mobile: the key grid is what the Stream Deck app draws for
+  // the device (5 by 3, shown rotated on a phone in portrait). Without a
+  // subscription the phone unlocks only the six keys at rows 0 to 1, columns
+  // 0 to 2. No exported profile has shown a model string yet, and the key
+  // image size is the + XL's, which the phone scales (Ticket 4 live check).
+  [STREAM_DECK_MOBILE]: {
+    type: STREAM_DECK_MOBILE,
+    name: "Stream Deck Mobile",
+    keys: { columns: 5, rows: 3 },
+    keyImageSize: 144,
+    dials: 0,
+    strip: { slices: 0, sliceWidth: 0, sliceHeight: 0 },
   },
 };
 

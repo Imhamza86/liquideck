@@ -60,3 +60,12 @@ All under `experiments/05-generated-profile/`:
 - What does the app do with a profile whose `RequiredPlugins` are not installed (prompt, Marketplace redirect, or silent empty keys)?
 - Does `Pages.Current` or a non-empty `Settings` need anything special when generating multi-page profiles? Only one visible page was exercised.
 - Can import be triggered without the "Install" confirmation (e.g. a URL scheme or CLI), or is one click the floor?
+
+## Addendum (2026-10-30, Ticket 4): Stream Deck Mobile, and a profile with no model string
+
+Done during the Ticket 4 build (PR #30) with the production generator in `@liquideck/plugin`, Stream Deck app 7.6.0.23012, the "Stream Deck Mobile" phone app paired to it, seen and tapped through macOS iPhone Mirroring. No physical deck was attached.
+
+- **A profile with `Device.Model` and `DeviceModel` omitted imports.** `open` on it raised one dialog, "On which device do you want to use this profile?", with a device dropdown preselected to "Stream Deck Mobile" (the only device paired at the time) and Cancel / **Install**. After Install the profile appeared under its `Name` and the phone switched to it at once, so the model string is not needed for import; omitting it costs one extra choice in the dialog instead of the direct "Are you sure you want to install this profile?" prompt a model-bearing profile gets. Evidence: `docs/images/mobile-profile-import-dialog.jpg`. That dialog's Install button is not exposed to accessibility and the click tool refused the window; a human clicked it. The dropdown is a pop-up menu, so it is also a human's job.
+- **Stream Deck Mobile (device type 3)**: the app's canvas draws a 5 by 3 key grid for it, shown rotated on the phone in portrait (app row 0 is the phone's right-hand column, app column 0 the phone's top row). Without a subscription the phone unlocks only six keys, app rows 0–1 × columns 0–2; the rest carry a padlock. A 144 px base64 SVG key image renders fine on it. The device's `Device.Model` string is still unknown (no export taken); core's `deviceFacts(STREAM_DECK_MOBILE)` records the grid and leaves `profileModel` absent.
+- **The counter worked end to end**: plugin installed by `open` (one Install click), profile imported as above, key (0,0) showed `0` on the phone and in the app, one tap showed `1`. Evidence: `docs/images/mobile-counter-0.jpg`, `docs/images/mobile-counter-1.jpg`.
+- Left on the phone afterwards: the imported "sample-deck (Stream Deck Mobile)" profile, since switching back to "Default Profile" is a pop-up menu. The plugin stays installed.

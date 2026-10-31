@@ -78,7 +78,12 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
         if (event.action.isKey()) {
           keys.set(event.action.id, event.action);
         }
-        listeners.slotAppeared({ context: event.action.id, controller, coordinates: coordinatesOf(event) });
+        listeners.slotAppeared({
+          context: event.action.id,
+          controller,
+          deviceType: event.action.device.type,
+          coordinates: coordinatesOf(event),
+        });
       });
       sdk.actions.onWillDisappear((event) => {
         if (event.action.manifestId !== actionUuid) {

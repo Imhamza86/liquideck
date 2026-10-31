@@ -7,6 +7,13 @@
  * output channel is a key image, which it renders from the description with
  * core's key renderer and sends through the {@link DeckSdk} seam.
  *
+ * The adapter hosts by coordinates, not by device: a placement at row 0,
+ * column 0 is drawn on whichever key the app reports at that position, on
+ * whatever device the user put the profile on. The layout's device decides
+ * the key grid the placements must fit and the key image size; a device the
+ * app reports that core has no facts for is logged once and otherwise
+ * treated the same.
+ *
  * The adapter owns the buttons. Each placement in the layout is mounted once,
  * when the layout is, and lives for the life of the plugin; a slot appearing
  * or disappearing only changes which app context, if any, currently shows
@@ -15,7 +22,7 @@
  * the deck.
  */
 
-import { createButton, deviceFacts, renderKeyImage } from "@liquideck/core";
+import { createButton, deviceFacts, isDeviceType, renderKeyImage } from "@liquideck/core";
 import type { Button, DeckLayout, KeySlot } from "@liquideck/core";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
@@ -32,6 +39,11 @@ export interface MountOptions {
    * Defaults to `console.error`.
    */
   readonly report?: (error: unknown) => void;
+  /**
+   * Where notes about the deck go, such as a device type core has no facts
+   * for. Defaults to `console.warn`.
+   */
+  readonly log?: (message: string) => void;
 }
 
 /** The map key for a slot, so slots compare by position rather than identity. */
@@ -94,6 +106,11 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     ((error: unknown) => {
       console.error(error);
     });
+  const log =
+    options.log ??
+    ((message: string) => {
+      console.warn(message);
+    });
 
   /** The live button for each placed slot. */
   const buttons = new Map<string, Button>();
@@ -107,6 +124,9 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
   /** Contexts whose key is currently held down. */
   const pressed = new Set<string>();
 
+  /** Device types the app has reported that core has no facts for, each noted once. */
+  const unknownDevices = new Set<number>();
+
   function draw(context: string, button: Button, look: ReturnType<Button["render"]>): void {
     sdk.setImage(context, renderKeyImage(look, device.keyImageSize)).catch(report);
     shown.set(context, button);
@@ -114,6 +134,12 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
 
   sdk.listen({
     slotAppeared(slot: SlotAppearance) {
+      if (!isDeviceType(slot.deviceType) && !unknownDevices.has(slot.deviceType)) {
+        unknownDevices.add(slot.deviceType);
+        log(
+          `The Stream Deck app reports a device of type ${String(slot.deviceType)}, which LiquiDeck has no facts for; hosting its keys by the coordinates the app reports, with ${device.name} key images.`,
+        );
+      }
       if (slot.controller !== "Keypad" || slot.coordinates === undefined) {
         return;
       }

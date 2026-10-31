@@ -71,6 +71,11 @@ imports the profile (click **Install**); the app switches the deck to it at
 once. Because the layout is bundled into the plugin, a change to a button or
 the layout means running `build:deck` and installing again.
 
+To put the same layout on another device, name its type: `liquideck-plugin
+pack src/layout.ts --device 3` writes a profile for Stream Deck Mobile
+(`3`), with every placement checked against that device's key grid. Known
+types are listed in the command's usage text.
+
 ## Changing a public API
 
 API Extractor keeps a report of each package's public API in

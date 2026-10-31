@@ -17,7 +17,7 @@
 
 export { createButton, defineButton } from "./button.js";
 export type { Button, ButtonDefinition } from "./button.js";
-export { STREAM_DECK_PLUS_XL, deviceFacts } from "./device.js";
+export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export type { InputEvent, TapEvent } from "./input.js";
 export { renderKeyImage } from "./key-image.js";

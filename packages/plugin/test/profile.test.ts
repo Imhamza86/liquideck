@@ -6,7 +6,7 @@
  *
  * @see ../../../findings/05-generated-profile.md
  */
-import { STREAM_DECK_PLUS_XL, defineButton } from "@liquideck/core";
+import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, defineButton } from "@liquideck/core";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
@@ -134,6 +134,23 @@ describe("profileFiles", () => {
     const empty = profileFiles({ ...options, layout: { device: STREAM_DECK_PLUS_XL, keys: [] }, uuid: fixedUuids() });
     const page = json(empty, `${PAGE_DIR}/manifest.json`) as { Controllers: { Actions: unknown }[] };
     expect(page.Controllers[0]?.Actions).toBeNull();
+  });
+
+  it("places the same layout on another device when asked, and omits the model string when none is known", () => {
+    const mobile = profileFiles({
+      ...options,
+      layout: { device: STREAM_DECK_PLUS_XL, keys: [{ slot: { row: 0, column: 0 }, button }] },
+      device: STREAM_DECK_MOBILE,
+      uuid: fixedUuids(),
+    });
+    expect(json(mobile, "package.json")).not.toHaveProperty("DeviceModel");
+    expect(json(mobile, `${PROFILE_DIR}/manifest.json`)).toMatchObject({ Device: {}, Version: "3.0" });
+    const page = json(mobile, `${PAGE_DIR}/manifest.json`) as { Controllers: { Actions: Record<string, unknown> | null }[] };
+    expect(Object.keys(page.Controllers[0]?.Actions ?? {})).toEqual(["0,0"]);
+  });
+
+  it("refuses a placement outside the target device's key grid", () => {
+    expect(() => profileFiles({ ...options, device: STREAM_DECK_MOBILE, uuid: fixedUuids() })).toThrow(RangeError);
   });
 
   it("uses fresh ids by default", () => {

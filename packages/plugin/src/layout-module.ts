@@ -8,7 +8,7 @@
  * before it is trusted as a `DeckLayout`.
  */
 
-import { STREAM_DECK_PLUS_XL } from "@liquideck/core";
+import { isDeviceType } from "@liquideck/core";
 import type { DeckLayout } from "@liquideck/core";
 
 /**
@@ -60,7 +60,7 @@ export function isDeckLayout(value: unknown): value is DeckLayout {
     return false;
   }
   const { device, keys } = value;
-  return device === STREAM_DECK_PLUS_XL && Array.isArray(keys) && keys.every(isKeyPlacement);
+  return typeof device === "number" && isDeviceType(device) && Array.isArray(keys) && keys.every(isKeyPlacement);
 }
 
 /**

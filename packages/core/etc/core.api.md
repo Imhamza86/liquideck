@@ -41,7 +41,7 @@ export interface DeviceFacts {
         readonly rows: number;
     };
     readonly name: string;
-    readonly profileModel: string;
+    readonly profileModel?: string;
     readonly strip: {
         readonly slices: number;
         readonly sliceWidth: number;
@@ -54,10 +54,13 @@ export interface DeviceFacts {
 export function deviceFacts(type: DeviceType): DeviceFacts;
 
 // @public
-export type DeviceType = typeof STREAM_DECK_PLUS_XL;
+export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
 
 // @public
 export type InputEvent = TapEvent;
+
+// @public
+export function isDeviceType(type: number): type is DeviceType;
 
 // @public
 export interface KeyPlacement {
@@ -76,6 +79,9 @@ export type RenderDescription = TextDescription;
 
 // @public
 export function renderKeyImage(description: RenderDescription, size: number): string;
+
+// @public
+export const STREAM_DECK_MOBILE = 3;
 
 // @public
 export const STREAM_DECK_PLUS_XL = 13;

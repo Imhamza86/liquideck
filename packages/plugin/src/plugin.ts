@@ -22,6 +22,9 @@ mountLayout(connectElgatoSdk(streamDeck, KEY_ACTION_UUID), layout, {
   report: (error: unknown) => {
     streamDeck.logger.error("Failed to set a key image", error);
   },
+  log: (message: string) => {
+    streamDeck.logger.warn(message);
+  },
 });
 
 await streamDeck.connect();

@@ -16,7 +16,7 @@
  */
 
 import { deviceFacts } from "@liquideck/core";
-import type { DeckLayout } from "@liquideck/core";
+import type { DeckLayout, DeviceType } from "@liquideck/core";
 import { zipSync } from "fflate";
 
 /**
@@ -41,6 +41,13 @@ export interface ProfilePlugin {
 export interface ProfileOptions {
   /** The layout whose keys the profile places. */
   readonly layout: DeckLayout;
+  /**
+   * The device the profile is for, when not the layout's own.
+   *
+   * Lets one layout be placed on another deck, such as a phone running
+   * Stream Deck Mobile, as long as every placement fits its key grid.
+   */
+  readonly device?: DeviceType;
   /** The profile's name, as the app lists it. */
   readonly name: string;
   /** The plugin whose action goes on each key. */
@@ -100,10 +107,21 @@ interface ControllerManifest {
  *
  * @param options - The layout, name and plugin.
  * @returns Path to JSON text for every file in the profile.
+ * @throws RangeError when a placement lies outside the device's key grid.
  */
 export function profileFiles(options: ProfileOptions): Map<string, string> {
   const uuid = options.uuid ?? (() => crypto.randomUUID());
-  const device = deviceFacts(options.layout.device);
+  const device = deviceFacts(options.device ?? options.layout.device);
+  for (const { slot } of options.layout.keys) {
+    if (slot.row < 0 || slot.row >= device.keys.rows || slot.column < 0 || slot.column >= device.keys.columns) {
+      throw new RangeError(
+        `Slot ${String(slot.row)},${String(slot.column)} is outside the ${String(device.keys.columns)}x${String(device.keys.rows)} key grid of the ${device.name}.`,
+      );
+    }
+  }
+  /** `Device.Model` and `DeviceModel`, present only when the model string is known. */
+  const model = device.profileModel === undefined ? {} : { Model: device.profileModel };
+  const deviceModel = device.profileModel === undefined ? {} : { DeviceModel: device.profileModel };
   const profileId = uuid();
   const pageId = uuid();
   const defaultPageId = uuid();
@@ -132,7 +150,7 @@ export function profileFiles(options: ProfileOptions): Map<string, string> {
       "package.json",
       JSON.stringify({
         AppVersion: EXPORT_FORMAT_APP_VERSION,
-        DeviceModel: device.profileModel,
+        ...deviceModel,
         DeviceSettings: null,
         FormatVersion: 1,
         ...EXPORT_FORMAT_OS,
@@ -142,7 +160,7 @@ export function profileFiles(options: ProfileOptions): Map<string, string> {
     [
       `${profileDir}/manifest.json`,
       JSON.stringify({
-        Device: { Model: device.profileModel },
+        Device: model,
         Name: options.name,
         Pages: {
           Current: NO_CURRENT_PAGE,

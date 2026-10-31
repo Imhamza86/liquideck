@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { DeviceType } from "@liquideck/core";
 import { build } from "esbuild";
 import { zipSync } from "fflate";
 
@@ -34,6 +35,12 @@ export interface PackOptions {
   readonly outDir: string;
   /** The profile's name, as the app lists it. */
   readonly profileName: string;
+  /**
+   * The device the profile is for, when not the layout's own; every
+   * placement must fit its key grid. The plugin itself is the same for every
+   * device.
+   */
+  readonly device?: DeviceType;
 }
 
 /**
@@ -94,7 +101,7 @@ async function filesUnder(dir: string): Promise<string[]> {
 
 /** A file name the profile can be saved under. */
 function safeFileName(name: string): string {
-  const safe = name.replaceAll(/[^A-Za-z0-9._ -]+/g, "-").trim();
+  const safe = name.replaceAll(/[^A-Za-z0-9._() -]+/g, "-").trim();
   return safe === "" ? "liquideck" : safe;
 }
 
@@ -135,6 +142,7 @@ export async function pack(options: PackOptions): Promise<PackResult> {
     profileFile,
     generateProfile({
       layout,
+      ...(options.device === undefined ? {} : { device: options.device }),
       name: options.profileName,
       plugin: { uuid: PLUGIN_UUID, name: PLUGIN_NAME, version, actionUuid: KEY_ACTION_UUID, actionName: KEY_ACTION_NAME },
     }),

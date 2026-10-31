@@ -31,6 +31,13 @@ export interface SlotAppearance {
   /** Whether the slot is a key or a dial. */
   readonly controller: SlotController;
   /**
+   * The type number of the device the slot is on, as the app reports it.
+   *
+   * It may name a device core has no facts for; the adapter still hosts the
+   * slot by its coordinates.
+   */
+  readonly deviceType: number;
+  /**
    * Where the slot is on the device, or `undefined` for a slot inside a
    * multi-action, which has no position of its own.
    */

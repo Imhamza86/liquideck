@@ -179,6 +179,35 @@ describe("mountLayout on the fake deck", () => {
     }).toThrow(RangeError);
   });
 
+  it("hosts a slot on a device core has no facts for, by coordinates, and logs it once", () => {
+    const sdk = createFakeSdk();
+    const logged: string[] = [];
+    mountLayout(sdk, sampleLayout, {
+      log: (message) => {
+        logged.push(message);
+      },
+    });
+    const first = sdk.appearOnDevice(counterSlot, 7);
+    sdk.appearOnDevice({ row: 1, column: 1 }, 7);
+    sdk.tap(first);
+    expect(svgOf(sdk.imageAt(first))).toContain(">1</text>");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("type 7");
+  });
+
+  it("logs nothing for a device core knows", () => {
+    const sdk = createFakeSdk();
+    const logged: string[] = [];
+    mountLayout(sdk, sampleLayout, {
+      log: (message) => {
+        logged.push(message);
+      },
+    });
+    sdk.appear(counterSlot);
+    sdk.appearOnDevice(counterSlot, 3);
+    expect(logged).toEqual([]);
+  });
+
   it("reports a failed image command instead of throwing", async () => {
     const sdk = createFakeSdk();
     const failure = new Error("socket closed");
