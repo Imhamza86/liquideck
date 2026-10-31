@@ -1,20 +1,19 @@
 /**
- * The counter on the simulator, in memory: a click on the counter's slot
- * becomes a tap, and once the image FIFO delivers the resulting description
- * the key shows `1`. This is the same description the viewer draws.
+ * The sample deck on the simulator, in memory: the layout puts the counter on
+ * the top-left key, a click on that slot becomes a tap, and once the image
+ * FIFO delivers the resulting description the key shows `1`. This is the same
+ * description the viewer draws.
  */
-import { STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
 import { createSimulator } from "@liquideck/simulator";
 import { describe, expect, it } from "vitest";
 
-import { counter } from "../src/counter.js";
+import layout from "../src/layout.js";
 
-describe("counter on the simulator", () => {
-  it("shows 1 on its key after one click", () => {
+describe("the sample deck on the simulator", () => {
+  it("shows 1 on the counter's key after one click", () => {
     const clock = { now: 0 };
-    const simulator = createSimulator({ device: deviceFacts(STREAM_DECK_PLUS_XL), now: () => clock.now });
+    const simulator = createSimulator({ layout, now: () => clock.now });
     const slot = { row: 0, column: 0 };
-    simulator.place(slot, counter);
 
     clock.now = 10;
     simulator.tick();

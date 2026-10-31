@@ -3,8 +3,8 @@
  * shows is what the FIFO has delivered to it, not what the button last
  * emitted.
  */
-import { STREAM_DECK_PLUS_XL, defineButton, deviceFacts } from "@liquideck/core";
-import type { InputEvent } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, defineButton } from "@liquideck/core";
+import type { InputEvent, KeyPlacement } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createSimulator } from "../src/index.js";
@@ -16,10 +16,10 @@ const recorder = defineButton({
   render: (seen) => ({ type: "text", text: seen.map((event) => event.type).join(",") }),
 });
 
-/** A simulated + XL on a clock the test moves by hand. */
-function plusXl() {
+/** A simulated + XL on a clock the test moves by hand, with the given keys. */
+function plusXl(keys: readonly KeyPlacement[] = []) {
   const clock = { now: 0 };
-  const simulator = createSimulator({ device: deviceFacts(STREAM_DECK_PLUS_XL), now: () => clock.now });
+  const simulator = createSimulator({ layout: { device: STREAM_DECK_PLUS_XL, keys }, now: () => clock.now });
   return { clock, simulator };
 }
 
@@ -28,9 +28,36 @@ const slot = { row: 1, column: 2 };
 describe("createSimulator", () => {
   it("shows nothing on a key before anything is placed or delivered", () => {
     const { simulator } = plusXl();
+    expect(simulator.device.name).toBe("Stream Deck + XL");
     expect(simulator.displayed(slot)).toBeUndefined();
     expect(simulator.backlog).toBe(0);
     expect(simulator.tick()).toBeUndefined();
+  });
+
+  it("mounts every placement in the layout and queues its first render", () => {
+    const other = { row: 3, column: 8 };
+    const { clock, simulator } = plusXl([
+      { slot, button: recorder },
+      { slot: other, button: recorder },
+    ]);
+    expect(simulator.backlog).toBe(2);
+    clock.now = 5;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "" });
+    expect(simulator.displayed(other)).toEqual({ type: "text", text: "" });
+  });
+
+  it("refuses a layout that places two buttons on one slot", () => {
+    expect(() =>
+      plusXl([
+        { slot, button: recorder },
+        { slot: { row: 1, column: 2 }, button: recorder },
+      ]),
+    ).toThrow(RangeError);
+  });
+
+  it("refuses a layout with a slot outside the key grid", () => {
+    expect(() => plusXl([{ slot: { row: 4, column: 0 }, button: recorder }])).toThrow(RangeError);
   });
 
   it("queues the first render when a button is placed and shows it once delivered", () => {

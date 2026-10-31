@@ -1,7 +1,7 @@
 {
   "name": "@liquideck/simulator",
   "version": "0.0.0",
-  "description": "LiquiDeck simulator: a browser viewer that draws a Stream Deck and runs a user project's buttons on it",
+  "description": "LiquiDeck simulator: a browser viewer that draws a Stream Deck and runs a user project's layout on it",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -11,6 +11,9 @@
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
+  },
+  "bin": {
+    "liquideck-simulator": "./dist/cli.js"
   },
   "files": [
     "dist"
@@ -30,6 +33,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@liquideck/core": "workspace:^"
+    "@liquideck/core": "workspace:^",
+    "vite": "8.3.5"
   }
 }

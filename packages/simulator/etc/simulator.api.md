@@ -5,6 +5,7 @@
 ```ts
 
 import type { ButtonDefinition } from '@liquideck/core';
+import type { DeckLayout } from '@liquideck/core';
 import type { DeviceFacts } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
 import type { RenderDescription } from '@liquideck/core';
@@ -28,7 +29,7 @@ export interface Simulator {
 
 // @public
 export interface SimulatorOptions {
-    readonly device: DeviceFacts;
+    readonly layout: DeckLayout;
     readonly now?: () => number;
 }
 

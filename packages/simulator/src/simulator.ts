@@ -8,8 +8,8 @@
  * screen; the viewer draws it, and a test reads it directly.
  */
 
-import { createButton } from "@liquideck/core";
-import type { Button, ButtonDefinition, DeviceFacts, KeySlot, RenderDescription } from "@liquideck/core";
+import { createButton, deviceFacts } from "@liquideck/core";
+import type { Button, ButtonDefinition, DeckLayout, DeviceFacts, KeySlot, RenderDescription } from "@liquideck/core";
 
 import { createImageFifo } from "./fifo.js";
 
@@ -26,8 +26,11 @@ const KEY_IMAGE_MS = 1.35;
  * @public
  */
 export interface SimulatorOptions {
-  /** The device to simulate; the layout and the valid slots come from here. */
-  readonly device: DeviceFacts;
+  /**
+   * The deck to simulate: the device, whose facts give the layout and the
+   * valid slots, and the buttons to mount on its keys at creation.
+   */
+  readonly layout: DeckLayout;
   /**
    * The clock the image FIFO runs on, in ms.
    *
@@ -117,15 +120,20 @@ function slotKey(slot: KeySlot): string {
 }
 
 /**
- * Create a simulated deck with every slot empty.
+ * Create a simulated deck from a layout.
  *
- * @param options - The device to simulate and, optionally, the clock.
- * @returns A deck model ready for {@link Simulator.place}.
+ * Every placement in the layout is mounted as if by {@link Simulator.place},
+ * so each button's first render is already queued when this returns.
+ *
+ * @param options - The layout to simulate and, optionally, the clock.
+ * @returns A deck model showing the layout once its first tick delivers.
+ * @throws RangeError when a placement's slot is outside the device's key
+ * grid, or two placements name the same slot.
  *
  * @public
  */
 export function createSimulator(options: SimulatorOptions): Simulator {
-  const { device } = options;
+  const device = deviceFacts(options.layout.device);
   const now = options.now ?? (() => performance.now());
   const buttons = new Map<string, Button>();
   const shown = new Map<string, RenderDescription>();
@@ -148,14 +156,26 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
   }
 
+  function place(slot: KeySlot, definition: ButtonDefinition<unknown>): void {
+    assertInGrid(slot);
+    const button = createButton(definition);
+    buttons.set(slotKey(slot), button);
+    fifo.enqueue({ slot, description: button.render() }, now());
+  }
+
+  const taken = new Set<string>();
+  for (const placement of options.layout.keys) {
+    const key = slotKey(placement.slot);
+    if (taken.has(key)) {
+      throw new RangeError(`Slot ${key} is placed twice in the layout.`);
+    }
+    taken.add(key);
+    place(placement.slot, placement.button);
+  }
+
   return {
     device,
-    place(slot, definition) {
-      assertInGrid(slot);
-      const button = createButton(definition);
-      buttons.set(slotKey(slot), button);
-      fifo.enqueue({ slot, description: button.render() }, now());
-    },
+    place,
     click(slot) {
       const button = buttons.get(slotKey(slot));
       if (button === undefined) {
