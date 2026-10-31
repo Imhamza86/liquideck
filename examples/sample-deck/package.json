@@ -1,0 +1,21 @@
+{
+  "name": "sample-deck",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A sample LiquiDeck user project: the example buttons, written the way a user's agent would write them",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "check": "pnpm run check:types",
+    "check:types": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@liquideck/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@liquideck/testing": "workspace:^",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}
