@@ -88,7 +88,16 @@ pnpm run fix:api-report
 ```
 
 then commit the updated report. Any change to a public API needs Mike's
-approval, or an API-review agent's when one exists.
+approval, or the API reviewer's. The supervisor runs it on the pull request
+before signing off:
+
+```bash
+/api-review <n>
+```
+
+It leaves a pending review on the pull request for Mike and never approves on
+its own. `docs/api-review.md` has what it checks and why it runs where it
+does.
 
 ## Changesets
 
@@ -109,7 +118,8 @@ head commit: `ci` and `supervisor-sign-off`. CI reports on its own. The
 sign-off is a commit status that only the orchestrating agent sets, so nothing
 merges before it has signed off.
 
-To sign off pull request `<n>`, the supervisor runs:
+To sign off pull request `<n>`, the supervisor first runs the API review
+(above) if the pull request changed any `etc/*.api.md` report, and then runs:
 
 ```bash
 gh workflow run supervisor-sign-off --repo mike-north/liquideck -f pr=<n>
