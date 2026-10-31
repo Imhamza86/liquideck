@@ -1,0 +1,133 @@
+# API review
+
+How a change to a published package's public API gets its review. The rule is
+in `BRIEF.md` (Toolchain): any change to the public API needs Mike's approval,
+or an API-review agent's when one exists, and that reviewer is strict about
+naming and documentation. This page is the reviewer.
+
+## What triggers it
+
+A pull request whose diff touches any committed API Extractor report,
+`packages/<name>/etc/<name>.api.md`. Those files change only when a package's
+public API changes (`pnpm run fix:api-report`), so they are the trigger, not
+`src/`.
+
+The supervisor runs the review before signing off such a pull request:
+
+```bash
+/api-review <n>
+```
+
+`/api-review <n> --dry-run` reviews without posting. Mike can run either too.
+A push to the pull request moves its head, so the review runs again before the
+sign-off is repeated.
+
+The deterministic part is a workspace script. It tells the reviewer whether
+there is anything to review and lays the material out:
+
+```bash
+node scripts/api-review/material.ts --pr <n>
+```
+
+prints `api-review: #<n> changes no API report; nothing to review.` when no
+report changed, and otherwise one Markdown document: the exported symbols each
+report change touches with their line numbers at the head commit, the report
+diff, each changed symbol's TSDoc as written in source at head, the pull
+request description, the ticket it closes, and every package's full report at
+head. `scripts/api-review/api-review.ts` is the parsing, with its tests beside
+it; `material.ts` only talks to `gh` and `git`.
+
+## Where it runs, and why
+
+The reviewer is a Claude Code agent (`.claude/agents/api-reviewer.md`) run by
+a skill (`.claude/skills/api-review/SKILL.md`) in a Claude Code session on the
+supervisor's machine. There is no GitHub Actions workflow for it.
+
+The alternative was a workflow that invokes Claude on every pull request
+touching a report. It loses on each of the three counts that mattered:
+
+- **Secrets.** A workflow needs an Anthropic API key (or a Claude OAuth token)
+  as a repository secret, billed per run, plus a token with
+  `pull-requests: write`. The session needs nothing new: it runs on the Claude
+  subscription that already pays for the build agents and the `gh` login the
+  supervisor already uses for the sign-off. The repository today has no
+  secrets at all, and this keeps it that way.
+- **Standing infrastructure.** A workflow is a runner, a secret to rotate, an
+  action version to track, and private-repository minutes. The session is
+  three files in the repository and one script.
+- **How Mike reads it.** A workflow can only post as the Actions bot, as a
+  comment or a submitted review. A pending review created by a bot token is
+  visible to nobody but the bot. The session posts a **pending** review from
+  Mike's own account, inline on the report lines, so it appears in his review
+  panel as a drafted review he adopts, edits or discards with one click. That
+  matches how he has approved API changes so far: by reading the "Public API
+  added" section and the report diff himself.
+
+The cost is that the review is a step the supervisor runs, not something the
+repository enforces. The build process (`docs/process.md`) makes it part of
+the sign-off, and the supervisor is already the only thing that can sign off,
+so the gate is the same one.
+
+## What it checks
+
+Only the public API: the symbols the report diff touches, their shapes, names
+and TSDoc. Four questions, each strict:
+
+1. **Naming.** The brief's vocabulary (button, input event, render
+   description, effect, frame, surface, key, dial, touch strip, slice, slot,
+   layout, device facts, scheduler) and the patterns the existing API set:
+   `defineX` authors data, `createX` mounts a live instance, `readonly`
+   interfaces for data, discriminated unions on `type` with `<Kind>Event` and
+   `<Kind>Description` members, `row` and `column` zero-indexed from the top
+   left, sizes in device pixels, methods in the domain's voice. A synonym for
+   a word the brief already fixed, or an Elgato SDK name for a concept the
+   brief names differently, is a finding.
+2. **TSDoc.** Every exported symbol and every member has a doc comment that
+   says what the type cannot: meaning in the deck's terms, units and ranges,
+   invariants and what happens on misuse (`@throws`), defaults for optionals,
+   `@param` and `@returns` that add something, `@example` where a user project
+   would copy the call, and the Phase 1 fact a value comes from. A comment
+   that restates the type is a finding.
+3. **Leaked internals.** Nothing exported that only the package's own modules
+   use; no third-party or implementation type in a public shape (no Vite, no
+   Elgato SDK, no DOM type in core); no `any`, `unknown`, index signature or
+   mutable field in public data without a reason in the TSDoc; no class where
+   an interface plus `createX` is the pattern.
+4. **Nothing ahead of need.** Every added symbol, member, parameter, option
+   and union member traces to the ticket the pull request closes or to its
+   proving test. An option nobody passes or an event kind nothing produces is
+   a finding that names the ticket text it fails to match.
+
+A removed or changed symbol is a breaking change for user projects; the pull
+request must say why and carry a changeset.
+
+Severities are `critical`, `important` and `suggestion`. The verdict is
+**changes requested** when any finding is critical or important, otherwise
+**clean**. The reviewer never approves: clean means it found nothing Mike
+needs to see before he approves.
+
+## What it posts
+
+In record mode the findings go through the `code-review` plugin's review
+pipeline (`record-finding.mjs`, `merge-findings.mjs`, `post-review.mjs`),
+which posts one pending review on the pull request: an inline thread on each
+report line a finding anchors to, and a body with the verdict and summary.
+The poster refuses to touch a pending review it did not create, and refuses
+to post when the pull request's head has moved since the material was read.
+When the plugin is not installed, or with `--dry-run`, the reviewer's Markdown
+is saved to `scratch/api-review/pr-<n>/review.md` and shown instead; it is
+never posted by another route.
+
+## What it never does
+
+- Approve, merge, sign off, or set a commit status.
+- Edit source, reports or anything in the checkout.
+- Post through `gh api` or a hand-made request.
+- Review anything other than the public API change.
+
+## Settings and secrets
+
+None. The reviewer needs a Claude Code session with the `code-review` plugin
+installed (for posting) and `gh` signed in as the account that will own the
+pending review. Making the review a required status check would mean a
+workflow and a secret; it is deliberately not one.
