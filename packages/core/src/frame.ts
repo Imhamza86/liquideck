@@ -34,7 +34,7 @@ export interface TextDescription {
  *
  * @public
  */
-export type IconName = "bell" | "warning";
+export type IconName = "bell";
 
 /**
  * A key that shows an icon in a colour, with a glow around it.
@@ -42,7 +42,10 @@ export type IconName = "bell" | "warning";
  * The icon is drawn in `color` on the key's black background. `glow` is how
  * strongly a halo of the same colour lights up behind it, from `0` (none; the
  * icon at rest) to `1` (the brightest the surface draws). An effect animates
- * a key by emitting icon frames whose `glow` changes over time.
+ * a key by emitting icon frames whose `glow` changes over time. A value
+ * outside 0–1 is clamped when drawn, but an effect should stay inside the
+ * range: frames are compared field by field, so a glow of `1.2` and one of
+ * `1` draw alike yet count as different frames.
  *
  * @public
  */
@@ -53,7 +56,10 @@ export interface IconDescription {
   readonly icon: IconName;
   /** The icon's colour, as a CSS colour string such as `"#ff3b30"`. */
   readonly color: string;
-  /** The halo's strength behind the icon, from `0` (none) to `1` (brightest). */
+  /**
+   * The halo's strength behind the icon, from `0` (none) to `1` (brightest).
+   * Clamped to that range when drawn.
+   */
   readonly glow: number;
 }
 

@@ -194,6 +194,12 @@ describe("createSimulator", () => {
     expect(simulator.backlog).toBeLessThanOrEqual(1);
   });
 
+  it("answers false for an empty slot or one outside the grid, with no RangeError", () => {
+    const { simulator } = plusXl([{ slot, button: animated }]);
+    expect(simulator.isAnimating({ row: 0, column: 0 })).toBe(false);
+    expect(simulator.isAnimating({ row: 9, column: 9 })).toBe(false);
+  });
+
   it("asks to be ticked again while a key animates, and not once it is still", () => {
     const { clock, simulator } = plusXl([{ slot, button: animated }]);
     clock.now = 10;

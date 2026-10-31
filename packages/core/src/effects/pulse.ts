@@ -12,7 +12,7 @@ import { defineEffect } from "../effect.js";
 import type { IconName } from "../frame.js";
 
 /**
- * What a pulse looks like.
+ * The parameters of {@link pulse}: what a pulse looks like.
  *
  * @public
  */
@@ -23,7 +23,7 @@ export interface PulseParams {
   readonly color: string;
   /**
    * How long one breath takes, in ms: the time from rest, through the
-   * brightest glow, back to rest. Must be positive.
+   * brightest glow, back to rest. Must be positive; `frame` throws otherwise.
    */
   readonly periodMs: number;
 }
@@ -43,6 +43,9 @@ const GLOW_STEPS = 100;
  * `1` at half, `0` again at the full period, and so on. The icon and colour
  * are passed through unchanged.
  *
+ * `frame` throws `RangeError` when `periodMs` is not a positive number,
+ * rather than yield a frame with a `NaN` or infinite glow.
+ *
  * @example
  * ```ts
  * pulse.frame({ icon: "bell", color: "#ff3b30", periodMs: 1200 }, 600);
@@ -54,6 +57,9 @@ const GLOW_STEPS = 100;
 export const pulse = defineEffect({
   name: "pulse",
   frame: (params: PulseParams, timeMs) => {
+    if (!(params.periodMs > 0)) {
+      throw new RangeError(`A pulse needs a positive periodMs; got ${String(params.periodMs)}.`);
+    }
     const phase = (2 * Math.PI * timeMs) / params.periodMs;
     const glow = Math.round((0.5 - 0.5 * Math.cos(phase)) * GLOW_STEPS) / GLOW_STEPS;
     return { type: "icon", icon: params.icon, color: params.color, glow };

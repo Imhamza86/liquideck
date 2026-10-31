@@ -24,12 +24,11 @@ const FOREGROUND = "#ffffff";
 /**
  * The icons, as SVG path data on a 24 by 24 canvas.
  *
- * Shapes from Material Symbols (Apache 2.0): `notifications` and `warning`.
- * A placeholder set for the examples; see `IconName`.
+ * Shape from Material Symbols (Apache 2.0): `notifications`. A placeholder
+ * set for the examples; see `IconName`.
  */
 const ICON_PATHS: Readonly<Record<IconName, string>> = {
   bell: "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z",
-  warning: "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z",
 };
 
 /** The side of the icon's 24-unit canvas. */

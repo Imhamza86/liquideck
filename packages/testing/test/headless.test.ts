@@ -53,7 +53,6 @@ describe("createHeadlessSurface", () => {
 
   it("starts its clock at 0 with no frames until time advances", () => {
     const surface = createHeadlessSurface(tally);
-    expect(surface.now).toBe(0);
     expect(surface.frames).toEqual([]);
     surface.advance(0);
     expect(surface.frames).toEqual([{ type: "text", text: "0" }]);
@@ -65,12 +64,23 @@ describe("createHeadlessSurface", () => {
     surface.advance(0);
     surface.advance(50);
     surface.advance(50);
-    expect(surface.now).toBe(100);
     expect(surface.frames).toEqual([
       { type: "text", text: "0" },
       { type: "text", text: "50" },
       { type: "text", text: "100" },
     ]);
+  });
+
+  it("refuses to move the clock backwards", () => {
+    const surface = createHeadlessSurface(blinker);
+    surface.advance(10);
+    expect(() => {
+      surface.advance(-1);
+    }).toThrow(RangeError);
+    expect(() => {
+      surface.advance(Number.NaN);
+    }).toThrow(RangeError);
+    expect(surface.frames).toHaveLength(1);
   });
 
   it("keeps renders as the controller's record and frames as the viewer's", () => {

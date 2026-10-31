@@ -73,7 +73,7 @@ describe("renderKeyImage", () => {
   });
 
   it("gives each glow a different image and clamps glow to 0..1", () => {
-    const at = (glow: number): string => renderKeyImage({ type: "icon", icon: "warning", color: "gold", glow }, 144);
+    const at = (glow: number): string => renderKeyImage({ type: "icon", icon: "bell", color: "gold", glow }, 144);
     expect(at(0)).not.toBe(at(1));
     expect(at(2)).toBe(at(1));
     expect(at(-1)).toBe(at(0));

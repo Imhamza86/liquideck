@@ -87,7 +87,7 @@ export interface IconDescription {
 }
 
 // @public
-export type IconName = "bell" | "warning";
+export type IconName = "bell";
 
 // @public
 export type InputEvent = TapEvent;
@@ -142,7 +142,7 @@ export interface RenderScheduler {
 export interface RenderSchedulerOptions {
     readonly frameIntervalMs?: number;
     readonly imageMs?: number;
-    sink(key: string, frame: FrameDescription): void;
+    readonly sink: (key: string, frame: FrameDescription) => void;
 }
 
 // @public

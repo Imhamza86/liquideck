@@ -29,8 +29,10 @@ export const KEY_IMAGE_MS = 1.35;
  * The app's own FIFO never fails, it only lags (experiment 01 saw backlogs
  * of seconds); this is the lag LiquiDeck promises never to cause. It is one
  * frame interval at the scheduler's fastest pace, so a burst that fills one
- * interval is the most the deck ever has queued. The plugin's test double
- * fails any image that would wait longer.
+ * interval is the most the deck ever has queued. Measured against it: the
+ * render scheduler's burst capacity (one interval of images), and the
+ * simulator's `backlog`, which stays within one interval's worth while the
+ * scheduler does its job.
  *
  * @public
  */

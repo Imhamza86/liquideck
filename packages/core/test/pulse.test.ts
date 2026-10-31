@@ -46,8 +46,14 @@ describe("pulse", () => {
   });
 
   it("passes the icon and colour through unchanged", () => {
-    const frame = pulse.frame({ icon: "warning", color: "gold", periodMs: 1000 }, 250);
-    expect(frame).toMatchObject({ type: "icon", icon: "warning", color: "gold" });
+    const frame = pulse.frame({ icon: "bell", color: "gold", periodMs: 1000 }, 250);
+    expect(frame).toMatchObject({ type: "icon", icon: "bell", color: "gold" });
+  });
+
+  it("throws RangeError for a period that is not positive, instead of a NaN glow", () => {
+    for (const periodMs of [0, -1200, Number.NaN]) {
+      expect(() => pulse.frame({ ...params, periodMs }, 100)).toThrow(RangeError);
+    }
   });
 
   it("quantises the glow to hundredths so nearby times give equal frames", () => {

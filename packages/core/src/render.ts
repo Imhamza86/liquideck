@@ -33,7 +33,11 @@ import type { FrameDescription } from "./frame.js";
  * description again (same effect name, equal params) continues the running
  * effect rather than restarting it.
  *
- * @typeParam Params - The effect's parameters.
+ * @typeParam Params - The effect's parameters. Defaults to `unknown`, which
+ * is what a button's `render` emits and what surfaces see: like
+ * `KeyPlacement.button`, the description erases the parameter type, because a
+ * surface hands `params` back to `effect.frame` without reading them. A
+ * consumer that needs the real type narrows by `effect.name`.
  *
  * @public
  */

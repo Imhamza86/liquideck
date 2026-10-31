@@ -17,7 +17,6 @@ export interface HeadlessSurface {
     advance(ms: number): void;
     deliver(event: InputEvent): RenderDescription;
     readonly frames: readonly FrameDescription[];
-    readonly now: number;
     readonly renders: readonly RenderDescription[];
 }
 

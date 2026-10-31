@@ -51,12 +51,6 @@ export interface HeadlessSurface {
   readonly frames: readonly FrameDescription[];
 
   /**
-   * The surface's clock, in ms. Starts at `0` when the surface is created and
-   * moves only through {@link HeadlessSurface.advance}.
-   */
-  readonly now: number;
-
-  /**
    * Deliver one input event to the button.
    *
    * @param event - The input to deliver.
@@ -69,11 +63,14 @@ export interface HeadlessSurface {
   /**
    * Move the clock forward and let the scheduler send what is due.
    *
-   * Ticks the scheduler at the new time once, so an effect's frames land at
-   * the times a test asks for; advance in steps no larger than the pace
-   * interval to see every frame in between.
+   * The clock starts at `0` when the surface is created and moves only
+   * through this call. It ticks the scheduler at the new time once, so an
+   * effect's frames land at the times a test asks for; advance in steps no
+   * larger than the pace interval to see every frame in between.
    *
-   * @param ms - How far to move the clock, in ms; `0` ticks at the current time.
+   * @param ms - How far to move the clock, in ms; must not be negative. `0`
+   * ticks at the current time.
+   * @throws RangeError when `ms` is negative: the clock never goes backwards.
    */
   advance(ms: number): void;
 }
@@ -120,11 +117,11 @@ export function createHeadlessSurface<State>(definition: ButtonDefinition<State>
   return {
     renders,
     frames,
-    get now() {
-      return now;
-    },
     deliver: (event) => emit(button.deliver(event)),
     advance(ms) {
+      if (!(ms >= 0)) {
+        throw new RangeError(`advance needs a non-negative number of ms; got ${String(ms)}.`);
+      }
       now += ms;
       scheduler.tick(now);
     },

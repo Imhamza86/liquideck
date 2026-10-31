@@ -29,29 +29,32 @@ import type { EffectDescription, RenderDescription } from "./render.js";
  */
 export interface RenderSchedulerOptions {
   /**
-   * Receives each frame the moment the scheduler decides to send it.
+   * Receives each frame the moment the scheduler decides to send it, with
+   * the key the frame is for (as it was passed to `show`) and what the key
+   * shows next.
    *
    * A surface draws the frame on the key, or hands it to whatever stands
    * between it and the key (the simulator's FIFO, the plugin's `setImage`).
    * Called only from `tick`, never from `show`.
-   *
-   * @param key - The key the frame is for, as it was passed to `show`.
-   * @param frame - What the key shows next.
    */
-  sink(key: string, frame: FrameDescription): void;
+  readonly sink: (key: string, frame: FrameDescription) => void;
 
   /**
-   * The time the deck spends on one key image, in ms. The scheduler sends at
-   * most one image per this interval, averaged over a frame interval.
-   * Defaults to {@link KEY_IMAGE_MS}.
+   * The time the deck spends on one key image, in ms; must be positive. The
+   * scheduler sends at most one image per this interval, averaged over a
+   * frame interval. Defaults to {@link KEY_IMAGE_MS}, the measured cost on
+   * the real deck. A surface leaves it alone; a test sets it to watch pacing
+   * with round numbers.
    */
   readonly imageMs?: number;
 
   /**
    * The shortest time between two frames on one key, in ms, and the longest
-   * burst the scheduler ever lets the deck queue, also in ms. Defaults to
-   * {@link MAX_BACKLOG_MS}: 20 frames per second on a key, and a backlog of
-   * at most one such interval.
+   * burst the scheduler ever lets the deck queue, also in ms; must be
+   * positive. Defaults to {@link MAX_BACKLOG_MS}: 20 frames per second on a
+   * key, and a backlog of at most one such interval. A surface leaves it
+   * alone, so the deck never queues more than `MAX_BACKLOG_MS` of images; a
+   * test shrinks it to see more frames in less simulated time.
    */
   readonly frameIntervalMs?: number;
 }

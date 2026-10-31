@@ -99,6 +99,9 @@ export interface Simulator {
    * Whether the key at a slot is showing an effect rather than a still frame.
    *
    * @param slot - The key to ask about.
+   * @returns `true` while the button there is showing an effect; `false` for
+   * a still key, an empty slot, or a slot outside the key grid (no
+   * `RangeError`, unlike {@link Simulator.place}).
    */
   isAnimating(slot: KeySlot): boolean;
 
