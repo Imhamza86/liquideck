@@ -4,4 +4,40 @@
 
 ```ts
 
+// @public
+export interface Button {
+    deliver(event: InputEvent): RenderDescription;
+    render(): RenderDescription;
+}
+
+// @public
+export interface ButtonDefinition<State> {
+    readonly initialState: State;
+    onInput(state: State, event: InputEvent): State;
+    render(state: State): RenderDescription;
+}
+
+// @public
+export function createButton<State>(definition: ButtonDefinition<State>): Button;
+
+// @public
+export function defineButton<State>(definition: ButtonDefinition<State>): ButtonDefinition<State>;
+
+// @public
+export type InputEvent = TapEvent;
+
+// @public
+export type RenderDescription = TextDescription;
+
+// @public
+export interface TapEvent {
+    readonly type: "tap";
+}
+
+// @public
+export interface TextDescription {
+    readonly text: string;
+    readonly type: "text";
+}
+
 ```
