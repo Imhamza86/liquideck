@@ -21,6 +21,9 @@ export interface ButtonDefinition<State> {
 export function createButton<State>(definition: ButtonDefinition<State>): Button;
 
 // @public
+export function createRenderScheduler(options: RenderSchedulerOptions): RenderScheduler;
+
+// @public
 export interface DeckLayout {
     readonly device: DeviceType;
     readonly keys: readonly KeyPlacement[];
@@ -28,6 +31,9 @@ export interface DeckLayout {
 
 // @public
 export function defineButton<State>(definition: ButtonDefinition<State>): ButtonDefinition<State>;
+
+// @public
+export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;
 
 // @public
 export function defineLayout(layout: DeckLayout): DeckLayout;
@@ -57,10 +63,40 @@ export function deviceFacts(type: DeviceType): DeviceFacts;
 export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
 
 // @public
+export interface Effect<Params> {
+    frame(params: Params, timeMs: number): FrameDescription;
+    readonly name: string;
+}
+
+// @public
+export interface EffectDescription<Params = unknown> {
+    readonly effect: Effect<Params>;
+    readonly params: Params;
+    readonly type: "effect";
+}
+
+// @public
+export type FrameDescription = TextDescription | IconDescription;
+
+// @public
+export interface IconDescription {
+    readonly color: string;
+    readonly glow: number;
+    readonly icon: IconName;
+    readonly type: "icon";
+}
+
+// @public
+export type IconName = "bell";
+
+// @public
 export type InputEvent = TapEvent;
 
 // @public
 export function isDeviceType(type: number): type is DeviceType;
+
+// @public
+export const KEY_IMAGE_MS = 1.35;
 
 // @public
 export interface KeyPlacement {
@@ -75,10 +111,39 @@ export interface KeySlot {
 }
 
 // @public
-export type RenderDescription = TextDescription;
+export const MAX_BACKLOG_MS = 50;
 
 // @public
-export function renderKeyImage(description: RenderDescription, size: number): string;
+export const pulse: Effect<PulseParams>;
+
+// @public
+export interface PulseParams {
+    readonly color: string;
+    readonly icon: IconName;
+    readonly periodMs: number;
+}
+
+// @public
+export type RenderDescription = FrameDescription | EffectDescription;
+
+// @public
+export function renderKeyImage(frame: FrameDescription, size: number): string;
+
+// @public
+export interface RenderScheduler {
+    forget(key: string): void;
+    isAnimating(key: string): boolean;
+    readonly pending: number;
+    show(key: string, description: RenderDescription): void;
+    tick(now: number): number | undefined;
+}
+
+// @public
+export interface RenderSchedulerOptions {
+    readonly frameIntervalMs?: number;
+    readonly imageMs?: number;
+    readonly sink: (key: string, frame: FrameDescription) => void;
+}
 
 // @public
 export const STREAM_DECK_MOBILE = 3;

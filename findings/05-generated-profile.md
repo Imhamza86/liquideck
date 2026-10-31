@@ -69,3 +69,7 @@ Done during the Ticket 4 build (PR #30) with the production generator in `@liqui
 - **Stream Deck Mobile (device type 3)**: the app's canvas draws a 5 by 3 key grid for it, shown rotated on the phone in portrait (app row 0 is the phone's right-hand column, app column 0 the phone's top row). Without a subscription the phone unlocks only six keys, app rows 0–1 × columns 0–2; the rest carry a padlock. A 144 px base64 SVG key image renders fine on it. The device's `Device.Model` string is still unknown (no export taken); core's `deviceFacts(STREAM_DECK_MOBILE)` records the grid and leaves `profileModel` absent.
 - **The counter worked end to end**: plugin installed by `open` (one Install click), profile imported as above, key (0,0) showed `0` on the phone and in the app, one tap showed `1`. Evidence: `docs/images/mobile-counter-0.jpg`, `docs/images/mobile-counter-1.jpg`.
 - Left on the phone afterwards: the imported "sample-deck (Stream Deck Mobile)" profile, since switching back to "Default Profile" is a pop-up menu. The plugin stays installed.
+
+### Addendum (Ticket 6)
+
+The third import of the Mobile profile (no model string), with "sample-deck (Stream Deck Mobile)" and a "copy" of it already installed, landed as "... copy 1" and activated on the phone. The agent saw no "which device" dialog, but Mike was at the keyboard and reports clicking it before the agent looked, so the dialog is still expected and a human click still planned for.

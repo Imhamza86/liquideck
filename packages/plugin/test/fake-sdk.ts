@@ -19,7 +19,7 @@
  * projects test against `@liquideck/testing`, never against this.
  */
 
-import { STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
+import { KEY_IMAGE_MS, MAX_BACKLOG_MS, STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
 import type { DeviceFacts, DeviceType, KeySlot } from "@liquideck/core";
 
 import type { DeckListeners, DeckSdk, SlotController } from "../src/sdk.js";
@@ -65,7 +65,8 @@ export interface FakeSdkOptions {
   /**
    * The longest an image may wait in the modelled FIFO before the fake
    * fails, in ms. The app's own FIFO never fails, it only lags; this is the
-   * lag the plugin promises never to cause. Defaults to 50.
+   * lag the plugin promises never to cause. Defaults to core's
+   * `MAX_BACKLOG_MS`.
    */
   readonly maxBacklogMs?: number;
 }
@@ -129,12 +130,6 @@ export interface FakeSdk extends DeckSdk {
   setFeedbackLayout(context: string, layout: StripLayout): void;
 }
 
-/**
- * The time the app spends on one key image, in ms: the midpoint of the
- * 1.2 to 1.5 ms measured in Phase 1 (experiment 01).
- */
-const KEY_IMAGE_MS = 1.35;
-
 /** The one image encoding the app is known to draw. */
 const BASE64_IMAGE = /^data:image\/(svg\+xml|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 
@@ -147,7 +142,7 @@ const BASE64_IMAGE = /^data:image\/(svg\+xml|png|jpeg);base64,[A-Za-z0-9+/]+=*$/
 export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
   const device = deviceFacts(options.device ?? STREAM_DECK_PLUS_XL);
   const now = options.now ?? (() => 0);
-  const maxBacklogMs = options.maxBacklogMs ?? 50;
+  const maxBacklogMs = options.maxBacklogMs ?? MAX_BACKLOG_MS;
 
   const calls: RecordedCall[] = [];
   const visible = new Map<string, { controller: SlotController; coordinates: KeySlot | undefined }>();

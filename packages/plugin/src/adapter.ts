@@ -4,8 +4,12 @@
  * Like every surface it talks to buttons through two channels only: input
  * events in, render descriptions out. On the real deck the input channel is
  * the key going down and up, which this module turns into one tap, and the
- * output channel is a key image, which it renders from the description with
- * core's key renderer and sends through the {@link DeckSdk} seam.
+ * output channel is a key image. Every description goes through core's render
+ * scheduler, which holds the deck's frame budget and turns it into paced
+ * frames; each frame is rendered with core's key renderer and sent through
+ * the {@link DeckSdk} seam. The scheduler is ticked from a timer whenever it
+ * has something due, so a pulsing key is redrawn at the scheduler's pace and
+ * a still key is drawn once.
  *
  * The adapter hosts by coordinates, not by device: a placement at row 0,
  * column 0 is drawn on whichever key the app reports at that position, on
@@ -22,10 +26,37 @@
  * the deck.
  */
 
-import { createButton, deviceFacts, isDeviceType, renderKeyImage } from "@liquideck/core";
-import type { Button, DeckLayout, KeySlot } from "@liquideck/core";
+import { createButton, createRenderScheduler, deviceFacts, isDeviceType, renderKeyImage } from "@liquideck/core";
+import type { Button, DeckLayout, KeySlot, RenderDescription } from "@liquideck/core";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
+
+/**
+ * The clock and timer the adapter paces frames with.
+ *
+ * The runtime uses the real ones; a test passes its own so the scheduler's
+ * ticks happen at the times the test chooses.
+ */
+export interface Ticker {
+  /** The current time in ms, on any monotonic clock. */
+  readonly now: () => number;
+  /**
+   * Run a callback after a delay. Takes the delay in ms and what to run,
+   * and returns a function that cancels the callback if it has not run.
+   */
+  readonly after: (ms: number, callback: () => void) => () => void;
+}
+
+/** The real clock and timer. */
+const REAL_TICKER: Ticker = {
+  now: () => performance.now(),
+  after: (ms, callback) => {
+    const handle = setTimeout(callback, ms);
+    return () => {
+      clearTimeout(handle);
+    };
+  },
+};
 
 /**
  * Choices for mounting a layout.
@@ -44,6 +75,11 @@ export interface MountOptions {
    * for. Defaults to `console.warn`.
    */
   readonly log?: (message: string) => void;
+  /**
+   * The clock and timer that pace the render scheduler. Defaults to
+   * `performance.now` and `setTimeout`.
+   */
+  readonly ticker?: Ticker;
 }
 
 /** The map key for a slot, so slots compare by position rather than identity. */
@@ -87,14 +123,16 @@ function assertValidLayout(layout: DeckLayout): void {
  * Host a layout on a deck.
  *
  * Mounts one live button per placement, then listens to the deck: when a
- * key slot with a placement appears its button's current look is drawn on
+ * key slot with a placement appears its button's current look is shown on
  * it, and each key-down/key-up pair on it becomes one tap, whose resulting
- * description is drawn in turn. Slots without a placement, dials, and slots
+ * description is shown in turn. Showing goes through the render scheduler,
+ * so an effect keeps the key animating until the slot disappears or the
+ * button emits a still frame. Slots without a placement, dials, and slots
  * inside multi-actions are left alone.
  *
  * @param sdk - The deck, real or fake.
  * @param layout - The user project's layout.
- * @param options - Where to report failed image commands.
+ * @param options - Where to report failed image commands, and the ticker.
  * @throws RangeError when a placement's slot is outside the device's key
  * grid, or two placements name the same slot.
  */
@@ -127,9 +165,33 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
   /** Device types the app has reported that core has no facts for, each noted once. */
   const unknownDevices = new Set<number>();
 
-  function draw(context: string, button: Button, look: ReturnType<Button["render"]>): void {
-    sdk.setImage(context, renderKeyImage(look, device.keyImageSize)).catch(report);
+  const ticker = options.ticker ?? REAL_TICKER;
+  const scheduler = createRenderScheduler({
+    sink: (context, frame) => {
+      sdk.setImage(context, renderKeyImage(frame, device.keyImageSize)).catch(report);
+    },
+  });
+
+  /** Cancels the pending tick, if one is scheduled. */
+  let cancelTick: (() => void) | undefined;
+
+  /**
+   * Tick the scheduler now and arrange the next tick for when it next has
+   * something due. One timer at a time, however many events arrive.
+   */
+  function pump(): void {
+    cancelTick?.();
+    cancelTick = undefined;
+    const wait = scheduler.tick(ticker.now());
+    if (wait !== undefined) {
+      cancelTick = ticker.after(wait, pump);
+    }
+  }
+
+  function show(context: string, button: Button, look: RenderDescription): void {
     shown.set(context, button);
+    scheduler.show(context, look);
+    pump();
   }
 
   sdk.listen({
@@ -147,11 +209,13 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       if (button === undefined) {
         return;
       }
-      draw(slot.context, button, button.render());
+      show(slot.context, button, button.render());
     },
     slotDisappeared(context) {
       shown.delete(context);
       pressed.delete(context);
+      scheduler.forget(context);
+      pump();
     },
     keyDown(context) {
       if (shown.has(context)) {
@@ -166,7 +230,7 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       if (button === undefined) {
         return;
       }
-      draw(context, button, button.deliver({ type: "tap" }));
+      show(context, button, button.deliver({ type: "tap" }));
     },
   });
 }

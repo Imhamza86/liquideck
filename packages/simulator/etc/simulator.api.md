@@ -7,8 +7,8 @@
 import type { ButtonDefinition } from '@liquideck/core';
 import type { DeckLayout } from '@liquideck/core';
 import type { DeviceFacts } from '@liquideck/core';
+import type { FrameDescription } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
-import type { RenderDescription } from '@liquideck/core';
 
 // @public
 export function createSimulator(options: SimulatorOptions): Simulator;
@@ -21,7 +21,8 @@ export interface Simulator {
     readonly backlog: number;
     click(slot: KeySlot): void;
     readonly device: DeviceFacts;
-    displayed(slot: KeySlot): RenderDescription | undefined;
+    displayed(slot: KeySlot): FrameDescription | undefined;
+    isAnimating(slot: KeySlot): boolean;
     place<State>(slot: KeySlot, definition: ButtonDefinition<State>): void;
     subscribe(listener: () => void): () => void;
     tick(): number | undefined;

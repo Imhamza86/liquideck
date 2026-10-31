@@ -4,8 +4,8 @@
  * Surfaces that paint real pixels (the plugin on the deck, and any viewer
  * that wants to show exactly what the deck shows) need one agreed picture for
  * each description. This module is that agreement. It is pure: the same
- * description and size always produce the same image, so a test can compare
- * images byte for byte and a scheduler can coalesce identical frames.
+ * frame and size always produce the same image, so a test can compare images
+ * byte for byte.
  *
  * The image is an SVG document, encoded as a base64 `data:` URL. Phase 1
  * (experiment 03) found that the Stream Deck app renders base64 SVG but not
@@ -13,13 +13,36 @@
  * needs no DOM and no canvas, which keeps it inside core's dependency rules.
  */
 
-import type { RenderDescription } from "./render.js";
+import type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
 
 /** The background behind every key image. */
 const BACKGROUND = "#000000";
 
 /** The colour of text on a key. */
 const FOREGROUND = "#ffffff";
+
+/**
+ * The icons, as SVG path data on a 24 by 24 canvas.
+ *
+ * Shape from Material Symbols (Apache 2.0): `notifications`. A placeholder
+ * set for the examples; see `IconName`.
+ */
+const ICON_PATHS: Readonly<Record<IconName, string>> = {
+  bell: "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z",
+};
+
+/** The side of the icon's 24-unit canvas. */
+const ICON_CANVAS = 24;
+
+/** How much of the key an icon spans, as a fraction of the key's side. */
+const ICON_SCALE = 0.5;
+
+/**
+ * How far the glow's halo reaches from the key's centre, as a fraction of
+ * the key's side. Past the key's edge, so the halo fills the corners at full
+ * glow rather than showing as a disc.
+ */
+const GLOW_RADIUS = 0.7;
 
 /**
  * Typefaces for text on a key, in order of preference.
@@ -96,32 +119,69 @@ function base64(text: string): string {
 }
 
 /**
- * The SVG document for a description.
+ * The SVG body for a text frame: the text centred, sized to fit.
  *
- * @param description - What the key should show.
+ * @param description - The text to show.
  * @param size - The key image's width and height, in pixels.
- * @returns A complete SVG document.
+ * @returns SVG elements to place over the background.
  */
-function svgFor(description: RenderDescription, size: number): string {
+function textBody(description: TextDescription, size: number): string {
   const fontSize = fontSizeFor(description.text, size);
   const centre = size / 2;
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${String(size)}" height="${String(size)}" viewBox="0 0 ${String(size)} ${String(size)}">` +
-    `<rect width="${String(size)}" height="${String(size)}" fill="${BACKGROUND}"/>` +
     `<text x="${String(centre)}" y="${String(centre)}" font-family="${FONT_FAMILY}" font-size="${String(fontSize)}" font-weight="bold" fill="${FOREGROUND}" text-anchor="middle" dominant-baseline="central">` +
     escapeXml(description.text) +
-    `</text>` +
+    `</text>`
+  );
+}
+
+/**
+ * The SVG body for an icon frame: a radial halo whose opacity is the glow,
+ * then the icon in its colour, centred.
+ *
+ * @param description - The icon, colour and glow to show.
+ * @param size - The key image's width and height, in pixels.
+ * @returns SVG elements to place over the background.
+ */
+function iconBody(description: IconDescription, size: number): string {
+  const colour = escapeXml(description.color);
+  const glow = Math.min(1, Math.max(0, description.glow));
+  const centre = size / 2;
+  const scale = (size * ICON_SCALE) / ICON_CANVAS;
+  const offset = centre - (ICON_CANVAS * scale) / 2;
+  return (
+    `<defs><radialGradient id="glow"><stop offset="0" stop-color="${colour}" stop-opacity="${String(glow)}"/><stop offset="1" stop-color="${colour}" stop-opacity="0"/></radialGradient></defs>` +
+    `<circle cx="${String(centre)}" cy="${String(centre)}" r="${String(size * GLOW_RADIUS)}" fill="url(#glow)"/>` +
+    `<path transform="translate(${String(offset)} ${String(offset)}) scale(${String(scale)})" d="${ICON_PATHS[description.icon]}" fill="${colour}"/>`
+  );
+}
+
+/**
+ * The SVG document for a frame.
+ *
+ * @param frame - What the key should show.
+ * @param size - The key image's width and height, in pixels.
+ * @returns A complete SVG document.
+ */
+function svgFor(frame: FrameDescription, size: number): string {
+  const body = frame.type === "text" ? textBody(frame, size) : iconBody(frame, size);
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${String(size)}" height="${String(size)}" viewBox="0 0 ${String(size)} ${String(size)}">` +
+    `<rect width="${String(size)}" height="${String(size)}" fill="${BACKGROUND}"/>` +
+    body +
     `</svg>`
   );
 }
 
 /**
- * Render a description to the image a key should show.
+ * Render a frame to the image a key should show.
  *
  * The result is a `data:image/svg+xml;base64,…` URL: a square SVG of the
- * given size with the description drawn on a black background. Text is
- * centred in white and sized to fit. The same description and size always
- * give the same string.
+ * given size with the frame drawn on a black background. Text is centred in
+ * white and sized to fit; an icon is drawn in its colour over a halo of the
+ * same colour whose opacity is the frame's glow. The same frame and size
+ * always give the same string. An effect description has no single image;
+ * the render scheduler turns it into frames first.
  *
  * @example
  * ```ts
@@ -129,12 +189,12 @@ function svgFor(description: RenderDescription, size: number): string {
  * // image starts with "data:image/svg+xml;base64,"
  * ```
  *
- * @param description - What the key should show.
+ * @param frame - What the key should show.
  * @param size - The key image's width and height, in pixels; keys are square.
  * @returns The image as a base64 SVG data URL.
  *
  * @public
  */
-export function renderKeyImage(description: RenderDescription, size: number): string {
-  return `data:image/svg+xml;base64,${base64(svgFor(description, size))}`;
+export function renderKeyImage(frame: FrameDescription, size: number): string {
+  return `data:image/svg+xml;base64,${base64(svgFor(frame, size))}`;
 }

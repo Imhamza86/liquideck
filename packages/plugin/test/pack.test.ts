@@ -87,7 +87,7 @@ describe("pack", () => {
     const loaded = (await import(pathToFileURL(join(result.stageDir, "bin", "layout.js")).href)) as { default: unknown };
     expect(loaded.default).toMatchObject({
       device: 13,
-      keys: [{ slot: { row: 0, column: 0 } }, { slot: { row: 0, column: 1 } }],
+      keys: [{ slot: { row: 0, column: 0 } }, { slot: { row: 0, column: 1 } }, { slot: { row: 0, column: 2 } }],
     });
   });
 
