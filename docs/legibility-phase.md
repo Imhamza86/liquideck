@@ -17,9 +17,10 @@ supervisor's and can be overturned.
   the framework. Each plumbing line gets one test: if the framework took
   this concern away from the agent, would a deck lose any capability? If
   not, the framework absorbs it and the line becomes a ticket.
-- **Reading test.** A fresh agent is shown the code and asked what an
-  interaction will do and render; the headless surface says whether it was
-  right. A wrong answer is a legibility failure.
+- **Reading test.** A fresh agent, barred from running anything or seeing
+  the simulator, is shown the code and asked what an interaction will do
+  and render; the headless surface or the simulator frame says whether it
+  was right. A wrong answer is a legibility failure.
 - **Scale.** The bar is held at a whole deck, seventy keys across layers,
   not three OmniFocus buttons. The OmniFocus keys only calibrate the rubric.
 - **Structure.** A user project has four layers: sources and actions, UI
@@ -351,13 +352,19 @@ explain them.
   the code, is shown the project and asked, for a set of interactions,
   what will happen and what will render: "the user long-presses the
   overdue key", "the source reports stale", "the dial is pressed twice".
-  Its answers are compared with what the headless surface actually does
-  when the same events are delivered. A wrong answer means the code is not
-  legible enough, whatever the intent share says, and the place it misread
-  is a finding. Call: the questions live in `scenario.json` as events with
-  no expected answer written by hand; the runner derives the truth from the
-  headless surface, so this score is mechanical from the start and lands
-  with ticket 11. At whole-deck scale the questions cross layers and
+  Its answers are compared with what actually happens when the same
+  events are delivered: the headless surface's render description, or the
+  simulator's rendered frame when the question is about what the deck
+  looks like (Mike's). The subject reads code only. It is barred from
+  running the project, the headless surface and the simulator, and from
+  seeing the browser frame the truth is taken from, so a right answer can
+  only come from the code being legible. A wrong answer means the code is
+  not legible enough, whatever the intent share says, and the place it
+  misread is a finding. Call: the questions live in `scenario.json` as
+  events with no expected answer written by hand; the runner derives the
+  truth from the headless surface or the simulator, so this score is
+  mechanical from the start and lands with ticket 11. The subject's
+  denied tools are part of its subagent definition in deck-kit. At whole-deck scale the questions cross layers and
   flows on purpose, since that is where a reader loses the thread.
 - **Arc checkpoints**, pass or fail, a gate rather than a score: researched
   the Marketplace, GitHub and npm and the guide; did not obtain
