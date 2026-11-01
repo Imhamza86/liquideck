@@ -202,3 +202,29 @@ describe("profileFiles with a flow on a dial", () => {
     expect(() => profileFiles({ ...withDial, device: STREAM_DECK_MOBILE })).toThrow(RangeError);
   });
 });
+
+describe("profileFiles with a flow on keys", () => {
+  const flow = defineFlow({ initialState: 0, onEvent: (n) => n, surface: () => ({}) });
+  const onKeys: ProfileOptions = {
+    ...options,
+    layout: {
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot: { row: 1, column: 5 }, button }],
+      flows: [{ flow, home: { row: 1, column: 3 }, region: { from: { row: 1, column: 4 }, to: { row: 1, column: 6 } }, actions: {} }],
+    },
+    uuid: fixedUuids(),
+  };
+
+  it("places the action on the home key and every region slot, the key under the region once", () => {
+    const page = json(profileFiles(onKeys), `${PAGE_DIR}/manifest.json`) as {
+      Controllers: { Type: string; Actions: Record<string, Record<string, unknown>> | null }[];
+    };
+    // `"column,row"`: home at column 3, region columns 4 to 6, all on row 1.
+    expect(Object.keys(page.Controllers[0]?.Actions ?? {}).sort()).toEqual(["3,1", "4,1", "5,1", "6,1"]);
+    expect(page.Controllers[1]?.Actions).toBeNull();
+  });
+
+  it("refuses a region outside the target device's key grid", () => {
+    expect(() => profileFiles({ ...onKeys, device: STREAM_DECK_MOBILE })).toThrow(RangeError);
+  });
+});

@@ -16,7 +16,12 @@
  * one `press`, and the flow's surface is the image on the strip slice above
  * the dial, sent through the same scheduler and rendered with core's slice
  * renderer. A flow's actions reach the sinks the layout bound to them; the
- * deck supplies no stand-ins.
+ * deck supplies no stand-ins. A flow on keys is hosted by its home key and
+ * region: the adapter tracks which app context shows each slot, resolves
+ * what a slot shows through core's overlay (the flow's frame while it
+ * borrows the slot, the button underneath otherwise), and routes a key-up
+ * on a borrowed slot to the flow by the name of the key shown there. A
+ * covered button stays mounted and fed and is simply not drawn.
  *
  * The adapter hosts by coordinates, not by device: a placement at row 0,
  * column 0 is drawn on whichever key the app reports at that position, on
@@ -40,18 +45,21 @@
  */
 
 import {
+  BLANK_KEY,
   bindActions,
   bindSources,
   createButton,
   createFlow,
+  createOverlay,
   createRenderScheduler,
   createSourcePoller,
   deviceFacts,
   isDeviceType,
+  placedSlots,
   renderKeyImage,
   renderSliceImage,
 } from "@liquideck/core";
-import type { Button, DeckLayout, Flow, FlowSurface, KeySlot, RenderDescription, SourceLog } from "@liquideck/core";
+import type { Button, DeckLayout, Flow, FlowSurface, KeySlot, RegionPlacement, RenderDescription, SourceLog } from "@liquideck/core";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
 
@@ -162,15 +170,18 @@ function assertValidLayout(layout: DeckLayout): void {
  * or the button emits a still frame. A dial slot with a flow placed on it
  * shows the flow's surface on its strip slice, and each turn and each
  * dial-down/dial-up pair on it becomes a `rotate` or a `press` for the flow.
- * Slots without a placement and slots inside multi-actions are left alone.
+ * A key slot a flow on keys uses, its home or one of its region, shows what
+ * the overlay says is there, and a tap on it reaches the flow by its key's
+ * name, or the button underneath when the slot is not borrowed. Slots
+ * without a placement and slots inside multi-actions are left alone.
  *
  * @param sdk - The deck, real or fake.
  * @param layout - The user project's layout.
  * @param options - Where to report failed image commands, where logs go, and
  * the ticker.
  * @throws RangeError when a placement's slot is outside the device's key
- * grid, two placements name the same slot, a flow sits on a dial the device
- * lacks, or two flows sit on one dial.
+ * grid, two placements name the same slot, or a flow's dial, home or region
+ * fails the checks core's `bindActions` makes.
  */
 export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOptions = {}): void {
   assertValidLayout(layout);
@@ -194,12 +205,29 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
 
   /** The live flow for each dial a flow is placed on. */
   const flows = new Map<number, Flow>();
+  /** The live flow for each flow placed on keys, by its placement. */
+  const regionFlows = new Map<RegionPlacement, Flow>();
   for (const [placement, sinks] of bindActions(layout)) {
-    flows.set(placement.dial, createFlow(placement.flow, sinks));
+    const flow = createFlow(placement.flow, sinks);
+    if ("dial" in placement) {
+      flows.set(placement.dial, flow);
+    } else {
+      regionFlows.set(placement, flow);
+    }
   }
+  const overlay = createOverlay(layout);
+  // Each flow on keys holds its slots from the start, so a slot that appears
+  // shows what the flow shows there, not the button it covers.
+  for (const [placement, flow] of regionFlows) {
+    overlay.apply(placement, flow.surface());
+  }
+  /** Every key slot the layout uses, as `slotKey`s: the only ones the adapter draws on. */
+  const placed = new Set(placedSlots(layout).map(slotKey));
 
-  /** The button each visible app context currently shows. */
-  const shown = new Map<string, Button>();
+  /** The app context currently showing each placed slot, by `slotKey`, while it is on screen. */
+  const contextOf = new Map<string, string>();
+  /** The slot each visible key context shows. */
+  const slotOf = new Map<string, KeySlot>();
 
   /** The flow each visible dial context currently shows. */
   const shownFlows = new Map<string, Flow>();
@@ -242,9 +270,36 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     }
   }
 
-  function show(context: string, button: Button, look: RenderDescription): void {
-    shown.set(context, button);
-    scheduler.show(context, look);
+  /**
+   * What a placed slot shows right now: the flow's frame while a flow holds
+   * the slot, otherwise the button there as it is now, or a blank key for a
+   * region slot with nothing under it.
+   */
+  function lookOf(slot: KeySlot): RenderDescription {
+    return overlay.at(slot)?.frame ?? buttons.get(slotKey(slot))?.render() ?? BLANK_KEY;
+  }
+
+  /** Draw a slot's current look on the context showing it, if it is on screen. */
+  function draw(slot: KeySlot): void {
+    const context = contextOf.get(slotKey(slot));
+    if (context !== undefined) {
+      scheduler.show(context, lookOf(slot));
+    }
+  }
+
+  /** A button emitted: draw it unless a flow is borrowing its slot. */
+  function showButton(slot: KeySlot): void {
+    if (overlay.at(slot) === undefined) {
+      draw(slot);
+      pump();
+    }
+  }
+
+  /** A flow on keys produced a surface: lay it over the deck and draw every slot it changed. */
+  function showOnKeys(placement: RegionPlacement, surface: FlowSurface): void {
+    for (const { slot } of overlay.apply(placement, surface)) {
+      draw(slot);
+    }
     pump();
   }
 
@@ -258,18 +313,37 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
   }
 
   for (const [placement, source] of bound) {
-    const button = buttons.get(slotKey(placement.slot));
-    if (button === undefined) {
-      continue;
-    }
-    source.subscribe((event) => {
-      const look = button.deliver(event);
-      for (const [context, visible] of shown) {
-        if (visible === button) {
-          show(context, button, look);
-        }
+    if ("slot" in placement) {
+      const button = buttons.get(slotKey(placement.slot));
+      if (button === undefined) {
+        continue;
       }
-    });
+      source.subscribe((event) => {
+        button.deliver(event);
+        showButton(placement.slot);
+      });
+    } else if ("home" in placement) {
+      const flow = regionFlows.get(placement);
+      if (flow === undefined) {
+        continue;
+      }
+      source.subscribe((event) => {
+        showOnKeys(placement, flow.deliver(event));
+      });
+    } else {
+      const flow = flows.get(placement.dial);
+      if (flow === undefined) {
+        continue;
+      }
+      source.subscribe((event) => {
+        const surface = flow.deliver(event);
+        for (const [context, visible] of shownFlows) {
+          if (visible === flow) {
+            showFlow(context, flow, surface);
+          }
+        }
+      });
+    }
   }
 
   sdk.listen({
@@ -290,21 +364,28 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
         }
         return;
       }
-      const button = buttons.get(slotKey(slot.coordinates));
-      if (button === undefined) {
+      const key = slotKey(slot.coordinates);
+      if (!placed.has(key)) {
         return;
       }
-      show(slot.context, button, button.render());
+      contextOf.set(key, slot.context);
+      slotOf.set(slot.context, slot.coordinates);
+      draw(slot.coordinates);
+      pump();
     },
     slotDisappeared(context) {
-      shown.delete(context);
+      const slot = slotOf.get(context);
+      if (slot !== undefined && contextOf.get(slotKey(slot)) === context) {
+        contextOf.delete(slotKey(slot));
+      }
+      slotOf.delete(context);
       shownFlows.delete(context);
       pressed.delete(context);
       scheduler.forget(context);
       pump();
     },
     keyDown(context) {
-      if (shown.has(context)) {
+      if (slotOf.has(context)) {
         pressed.add(context);
       }
     },
@@ -312,11 +393,25 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       if (!pressed.delete(context)) {
         return;
       }
-      const button = shown.get(context);
+      const slot = slotOf.get(context);
+      if (slot === undefined) {
+        return;
+      }
+      const held = overlay.at(slot);
+      if (held !== undefined) {
+        // The flow's key, by name; a blank slot of a borrowed region swallows the tap.
+        const flow = regionFlows.get(held.placement);
+        if (held.key !== undefined && flow !== undefined) {
+          showOnKeys(held.placement, flow.deliver({ type: "tap", key: held.key }));
+        }
+        return;
+      }
+      const button = buttons.get(slotKey(slot));
       if (button === undefined) {
         return;
       }
-      show(context, button, button.deliver({ type: "tap" }));
+      button.deliver({ type: "tap" });
+      showButton(slot);
     },
     dialRotated(context, ticks) {
       const flow = shownFlows.get(context);
