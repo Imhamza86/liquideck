@@ -7,8 +7,8 @@
  */
 import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
-import { counter } from "./counter.js";
-import { toggle } from "./toggle.js";
+import { counter } from "./buttons/counter.js";
+import { toggle } from "./buttons/toggle.js";
 
 /**
  * The deck: the counter on the top-left key, and the toggle beside it.

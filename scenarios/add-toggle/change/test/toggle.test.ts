@@ -6,7 +6,7 @@
 import { createHeadlessSurface } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
-import { toggle } from "../src/toggle.js";
+import { toggle } from "../src/buttons/toggle.js";
 
 describe("toggle", () => {
   it("starts off before any tap", () => {

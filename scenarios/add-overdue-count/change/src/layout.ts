@@ -10,8 +10,8 @@
  */
 import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
-import { counter } from "./counter.js";
-import { overdueCount } from "./overdue-count.js";
+import { counter } from "./buttons/counter.js";
+import { overdueCount } from "./buttons/overdue-count.js";
 import { taskCounts } from "./sources/task-counts.js";
 
 /**

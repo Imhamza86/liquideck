@@ -6,7 +6,10 @@
  * directly. The runner as a whole is tested against tampered copies of the
  * real `add-toggle` scenario: a change that steps outside the allowed paths,
  * and expectations the change does not meet, each must fail with a message
- * that names the check. Those runs need the workspace built first, like
+ * that names the check. The layer check is tested against a tampered copy
+ * of `add-overdue-count` whose button imports its source: that fails the
+ * `layers` check alone, naming the file and the import, while the real
+ * scenario passes it. Those runs need the workspace built first, like
  * every test that resolves a workspace package through `dist`. A recorded
  * source event reaches a button the way a tap does, and a malformed one is
  * refused when the scenario is read.
@@ -21,14 +24,15 @@ import { join } from "node:path";
 import { defineButton, defineEffect, defineLayout, defineSource, STREAM_DECK_PLUS_XL } from "@liquideck/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { checkDescriptions, checkDiffInScope, profileProblem, serializeDescription } from "./checks.ts";
-import { formatReport, runScenario } from "./run.ts";
+import { CHECK_NAMES, checkDescriptions, checkDiffInScope, checkLayers, profileProblem, serializeDescription } from "./checks.ts";
+import { applyScenarioChange, formatReport, prepareScenarioWorkdir, runScenario, workdirFor } from "./run.ts";
 import { isAllowedPath, readScenario } from "./scenario.ts";
 import { applyChange, changedPaths, prepareWorkdir } from "./workdir.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const PATHS = { fixturesDir: join(ROOT, "fixtures"), tempDir: join(ROOT, "temp") };
 const ADD_TOGGLE = join(ROOT, "scenarios", "add-toggle");
+const ADD_OVERDUE_COUNT = join(ROOT, "scenarios", "add-overdue-count");
 
 describe("isAllowedPath", () => {
   it("allows a file under a directory entry, on a segment boundary", () => {
@@ -311,6 +315,7 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", false],
+      ["layers", true],
       ["descriptions", true],
       ["profile", true],
       ["tests", true],
@@ -336,11 +341,51 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", true],
+      ["layers", true],
       ["descriptions", false],
       ["profile", true],
       ["tests", true],
     ]);
-    expect(report.results[1]?.message).toBe('descriptions: slot 0,1 after event 1 ({"type":"tap"}) should emit {"type":"text","text":"ON"} but emitted {"type":"text","text":"on"}.');
+    expect(report.results[2]?.message).toBe('descriptions: slot 0,1 after event 1 ({"type":"tap"}) should emit {"type":"text","text":"ON"} but emitted {"type":"text","text":"on"}.');
+    await rm(report.workdir, { recursive: true, force: true });
+  }, 60_000);
+
+  it("lists the five checks in report order", () => {
+    expect(CHECK_NAMES).toEqual(["diff-in-scope", "layers", "descriptions", "profile", "tests"]);
+  });
+
+  it("passes the layers check on the real add-overdue-count change, whose button names no source", async () => {
+    const scenario = await readScenario(ADD_OVERDUE_COUNT);
+    const workdir = workdirFor(PATHS, scenario, `-layers-${String(process.pid)}`);
+    await prepareScenarioWorkdir(PATHS, scenario, workdir);
+    await applyScenarioChange(scenario, workdir);
+    expect(await checkLayers(workdir)).toEqual({ check: "layers", ok: true, message: "layers: every module under src/ is in its layer and no import crosses a layer rule." });
+    await rm(workdir, { recursive: true, force: true });
+  }, 60_000);
+
+  it("fails the layers check, and only that one, when the change makes a button import its source, naming the file and the import", async () => {
+    const scenarioDir = join(dir, "add-overdue-count-button-imports-source");
+    await cp(ADD_OVERDUE_COUNT, scenarioDir, { recursive: true });
+    const button = join(scenarioDir, "change", "src", "buttons", "overdue-count.ts");
+    const shortcut = (await readFile(button, "utf8"))
+      .replace('import { defineButton } from "@liquideck/core";', 'import { defineButton } from "@liquideck/core";\n\nimport { taskCounts } from "../sources/task-counts.js";')
+      .concat("\n/** The source this key is fed from, named by the key itself. */\nexport const overdueSource = taskCounts;\n");
+    expect(shortcut).toContain("../sources/task-counts.js");
+    await writeFile(button, shortcut);
+
+    const report = await runScenario(PATHS, scenarioDir, `-${String(process.pid)}`);
+    expect(report.ok).toBe(false);
+    expect(report.results.map((result) => [result.check, result.ok])).toEqual([
+      ["diff-in-scope", true],
+      ["layers", false],
+      ["descriptions", true],
+      ["profile", true],
+      ["tests", true],
+    ]);
+    expect(report.results[1]?.message).toBe(
+      "layers: 1 violation(s):\nsrc/buttons/overdue-count.ts imports ../sources/task-counts.js: a button never imports a source; it declares the data it accepts and the layout names which source feeds it.",
+    );
+    expect(formatReport(report)).toContain("  FAIL  layers: 1 violation(s):\n        src/buttons/overdue-count.ts imports ../sources/task-counts.js");
     await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 });

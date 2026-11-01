@@ -5,7 +5,7 @@
 import { createHeadlessSurface } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
-import { counter } from "../src/counter.js";
+import { counter } from "../src/buttons/counter.js";
 
 describe("counter", () => {
   it("shows 1 then 2 after two taps", () => {
