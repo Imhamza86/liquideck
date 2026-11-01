@@ -5,20 +5,35 @@
 ```ts
 
 import type { ButtonDefinition } from '@liquideck/core';
+import type { DeckLayout } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
 import type { InputEvent } from '@liquideck/core';
+import type { KeySlot } from '@liquideck/core';
 import type { RenderDescription } from '@liquideck/core';
 import type { Source } from '@liquideck/core';
 import type { SourceDefinition } from '@liquideck/core';
 import type { SourceLog } from '@liquideck/core';
 
 // @public
-export function createHeadlessSurface<State>(definition: ButtonDefinition<State>): HeadlessSurface;
+export function createHeadlessDeck(layout: DeckLayout, options?: HeadlessDeckOptions): HeadlessDeck;
+
+// @public
+export function createHeadlessSurface<State, Data>(definition: ButtonDefinition<State, Data>): HeadlessSurface;
+
+// @public
+export interface HeadlessDeck {
+    key(slot: KeySlot): HeadlessSurface;
+}
+
+// @public
+export interface HeadlessDeckOptions {
+    readonly sources?: readonly Source<unknown>[];
+}
 
 // @public
 export interface HeadlessSurface {
     advance(ms: number): void;
-    deliver(event: InputEvent): RenderDescription;
+    deliver(event: InputEvent<unknown>): RenderDescription;
     readonly frames: readonly FrameDescription[];
     readonly renders: readonly RenderDescription[];
 }

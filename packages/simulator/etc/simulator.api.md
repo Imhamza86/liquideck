@@ -9,6 +9,7 @@ import type { DeckLayout } from '@liquideck/core';
 import type { DeviceFacts } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
+import type { Source } from '@liquideck/core';
 
 // @public
 export function createSimulator(options: SimulatorOptions): Simulator;
@@ -32,6 +33,7 @@ export interface Simulator {
 export interface SimulatorOptions {
     readonly layout: DeckLayout;
     readonly now?: () => number;
+    readonly sources?: readonly Source<unknown>[];
 }
 
 ```

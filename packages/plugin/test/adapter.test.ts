@@ -4,7 +4,7 @@
  * is a base64 SVG. Proven against the fake SDK, which also fails on anything
  * the real app would get wrong silently.
  */
-import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, pulse } from "@liquideck/core";
+import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, defineSource, pulse } from "@liquideck/core";
 import type { DeckLayout, InputEvent } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -201,6 +201,20 @@ describe("mountLayout on the fake deck", () => {
     sdk.tap(a);
     expect(svgOf(sdk.imageAt(a))).toContain(">tap</text>");
     expect(svgOf(sdk.imageAt(b))).toContain("></text>");
+  });
+
+  it("hosts a placement that names a source, showing the button's look at mount", () => {
+    const taskCounts = defineSource({ name: "task-counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 3 }) });
+    const overdueCount = defineButton({
+      accepts: { overdue: "integer" },
+      initialState: "?",
+      onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : shown),
+      render: (shown) => ({ type: "text", text: shown }),
+    });
+    const sdk = createFakeSdk();
+    mountLayout(sdk, { device: STREAM_DECK_PLUS_XL, keys: [{ slot: counterSlot, button: overdueCount, source: taskCounts }] });
+    const context = sdk.appear(counterSlot);
+    expect(svgOf(sdk.imageAt(context))).toContain(">?</text>");
   });
 
   it("refuses a layout with a slot outside the key grid", () => {

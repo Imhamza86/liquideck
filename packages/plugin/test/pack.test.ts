@@ -83,11 +83,16 @@ describe("pack", () => {
     expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   });
 
-  it("bundles the sample layout so the plugin can import it beside itself", async () => {
+  it("bundles the sample layout, source bindings included, so the plugin can import it beside itself", async () => {
     const loaded = (await import(pathToFileURL(join(result.stageDir, "bin", "layout.js")).href)) as { default: unknown };
     expect(loaded.default).toMatchObject({
       device: 13,
-      keys: [{ slot: { row: 0, column: 0 } }, { slot: { row: 0, column: 1 } }, { slot: { row: 0, column: 2 } }],
+      keys: [
+        { slot: { row: 0, column: 0 } },
+        { slot: { row: 0, column: 1 } },
+        { slot: { row: 0, column: 2 } },
+        { slot: { row: 0, column: 3 }, button: { accepts: { overdue: "integer" } }, source: { name: "task-counts" } },
+      ],
     });
   });
 

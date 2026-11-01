@@ -5,8 +5,11 @@
  * events in, render descriptions out. It adds what a surface with a physical
  * layout needs on top of that: slots to host buttons at, core's render
  * scheduler to turn descriptions into paced frames, and the image FIFO
- * between a frame and the key that shows it. The model has no screen; the
- * viewer draws it, and a test reads it directly.
+ * between a frame and the key that shows it. A key the layout feeds from a
+ * source receives that source's events as input too, from the live source
+ * supplied at creation or, failing that, from the definition mounted as the
+ * real client. The model has no screen; the viewer draws it, and a test
+ * reads it directly.
  *
  * The scheduler and the FIFO play different parts. The scheduler is the
  * plugin's side: it holds the frame budget and decides when a frame goes
@@ -16,7 +19,7 @@
  * the FIFO would show it as lag, exactly as the device would.
  */
 
-import { KEY_IMAGE_MS, createButton, createRenderScheduler, deviceFacts } from "@liquideck/core";
+import { KEY_IMAGE_MS, bindSources, createButton, createRenderScheduler, deviceFacts } from "@liquideck/core";
 import type {
   Button,
   ButtonDefinition,
@@ -24,6 +27,7 @@ import type {
   DeviceFacts,
   FrameDescription,
   KeySlot,
+  Source,
 } from "@liquideck/core";
 
 import { createImageFifo } from "./fifo.js";
@@ -46,6 +50,13 @@ export interface SimulatorOptions {
    * are plain numbers it controls.
    */
   readonly now?: () => number;
+  /**
+   * Live sources standing in for source definitions the layout names,
+   * matched by name, such as a mock in a test. A definition no supplied
+   * source stands in for is mounted as the real client. Nothing here
+   * refreshes a source; whoever holds it does.
+   */
+  readonly sources?: readonly Source<unknown>[];
 }
 
 /**
@@ -145,12 +156,16 @@ function slotKey(slot: KeySlot): string {
  * Create a simulated deck from a layout.
  *
  * Every placement in the layout is mounted as if by {@link Simulator.place},
- * so each button's first frame is already queued when this returns.
+ * so each button's first frame is already queued when this returns, and
+ * every placement that names a source is subscribed to the live source
+ * standing in for it, so a source's events reach the key as a click does.
  *
- * @param options - The layout to simulate and, optionally, the clock.
+ * @param options - The layout to simulate and, optionally, the clock and the
+ * live sources.
  * @returns A deck model showing the layout once its first tick delivers.
  * @throws RangeError when a placement's slot is outside the device's key
- * grid, or two placements name the same slot.
+ * grid, two placements name the same slot, or a supplied source has a name
+ * the layout never feeds a key from.
  *
  * @public
  */
@@ -214,6 +229,16 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
     taken.add(key);
     place(placement.slot, placement.button);
+  }
+
+  for (const [placement, source] of bindSources(options.layout, options.sources)) {
+    const key = slotKey(placement.slot);
+    source.subscribe((event) => {
+      const button = buttons.get(key);
+      if (button !== undefined) {
+        show(key, button.deliver(event));
+      }
+    });
   }
 
   return {
