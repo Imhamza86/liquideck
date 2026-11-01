@@ -14,7 +14,9 @@ supervisor's and can be overturned.
 
 - **Standard.** Read the code the agent leaves. Of the lines a reviewer
   would stop on, a high share must express the customization, not serve
-  the framework. Plumbing lines are framework failures and become tickets.
+  the framework. Each plumbing line gets one test: if the framework took
+  this concern away from the agent, would a deck lose any capability? If
+  not, the framework absorbs it and the line becomes a ticket.
 - **Scale.** The bar is held at a whole deck, seventy keys across layers,
   not three OmniFocus buttons. The OmniFocus keys only calibrate the rubric.
 - **Structure.** A user project has four layers: sources and actions, UI
@@ -349,8 +351,13 @@ explain it.
 - **Distance findings**, free text with a location: every plumbing line
   from the share above, every place the agent worked around the API or
   hid design in a helper, and every question the guide should have
-  answered. Each becomes a framework ticket or a guide change, and the
-  scenario is rerun after.
+  answered. Each is put to one test (Mike's): did the agent need to
+  articulate this, and if the framework collapsed the concern so the agent
+  could not, would a deck built on LiquiDeck lose any power or capability?
+  When the answer is no, the concern is absorbed into the framework and
+  the line becomes a ticket. When the answer is yes, the line is a real
+  degree of freedom and stays, and the finding records why. The scenario
+  is rerun after the tickets land.
 
 Scale (Mike's): the OmniFocus count keys are the first run, a calibration
 of the rubric, and a passing run there declares nothing. Call: the phase
