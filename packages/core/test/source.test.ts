@@ -1,0 +1,136 @@
+/**
+ * The source base: a live source turns each refresh into exactly one event
+ * for its subscribers, a data event when the client's fetch delivers data
+ * inside its schema and a failure event otherwise, and logs each outcome in
+ * one shape. Nothing a client's fetch does, throwing included, reaches a
+ * subscriber as anything but an event.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createSource, defineSource } from "../src/index.js";
+import type { SourceDefinition, SourceEvent, SourceLogEntry } from "../src/index.js";
+
+/** A client whose fetch is scripted per test. */
+function client(fetch: () => Promise<{ readonly overdue: number }>): SourceDefinition<{ readonly overdue: number }> {
+  return defineSource({ name: "overdue", shape: { overdue: "integer" }, fetch });
+}
+
+/** A log sink that keeps every entry. */
+function recordingLog(): { readonly entries: SourceLogEntry[]; readonly log: (entry: SourceLogEntry) => void } {
+  const entries: SourceLogEntry[] = [];
+  return { entries, log: (entry) => entries.push(entry) };
+}
+
+describe("defineSource", () => {
+  it("keeps the client's name and fetch beside the published schema", async () => {
+    const definition = client(() => Promise.resolve({ overdue: 4 }));
+
+    expect(definition.name).toBe("overdue");
+    expect(definition.schema.type).toBe("object");
+    await expect(definition.fetch()).resolves.toEqual({ overdue: 4 });
+  });
+});
+
+describe("createSource", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("turns a fetch into one data event, delivered to subscribers and returned", async () => {
+    const { entries, log } = recordingLog();
+    const source = createSource(
+      client(() => Promise.resolve({ overdue: 4 })),
+      { log },
+    );
+    const heard: SourceEvent<{ readonly overdue: number }>[] = [];
+    source.subscribe((event) => heard.push(event));
+
+    const event = await source.refresh();
+
+    expect(event).toEqual({ type: "data", data: { overdue: 4 } });
+    expect(heard).toEqual([event]);
+    expect(entries).toEqual([{ source: "overdue", event }]);
+  });
+
+  it("turns a rejected fetch into a failure event carrying the error's message, never a throw", async () => {
+    const { entries, log } = recordingLog();
+    const error = new Error("OmniFocus is not running");
+    const source = createSource(
+      client(() => Promise.reject(error)),
+      { log },
+    );
+    const heard: SourceEvent<{ readonly overdue: number }>[] = [];
+    source.subscribe((event) => heard.push(event));
+
+    const event = await source.refresh();
+
+    expect(event).toEqual({ type: "failure", message: "OmniFocus is not running" });
+    expect(heard).toEqual([event]);
+    expect(entries).toEqual([{ source: "overdue", event, cause: error }]);
+  });
+
+  it("catches a fetch that throws synchronously too", async () => {
+    const source = createSource(
+      client(() => {
+        throw new TypeError("no bridge");
+      }),
+      { log: () => undefined },
+    );
+
+    await expect(source.refresh()).resolves.toEqual({ type: "failure", message: "no bridge" });
+  });
+
+  it("describes a thrown non-Error as text", async () => {
+    const source = createSource(
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the point is a client that throws something other than an Error
+      client(() => Promise.reject("just a string")),
+      { log: () => undefined },
+    );
+
+    await expect(source.refresh()).resolves.toEqual({ type: "failure", message: "just a string" });
+  });
+
+  it("turns data outside the client's own schema into a failure naming the violation", async () => {
+    const { entries, log } = recordingLog();
+    const source = createSource(
+      client(() => Promise.resolve({ overdue: Number.NaN })),
+      { log },
+    );
+
+    const event = await source.refresh();
+
+    expect(event).toEqual({
+      type: "failure",
+      message: "overdue returned data outside its schema: $.overdue: expected an integer, got NaN",
+    });
+    expect(entries).toEqual([{ source: "overdue", event, cause: ["$.overdue: expected an integer, got NaN"] }]);
+  });
+
+  it("stops delivering to a listener once it unsubscribes", async () => {
+    const source = createSource(
+      client(() => Promise.resolve({ overdue: 1 })),
+      { log: () => undefined },
+    );
+    const heard: SourceEvent<{ readonly overdue: number }>[] = [];
+    const unsubscribe = source.subscribe((event) => heard.push(event));
+
+    await source.refresh();
+    unsubscribe();
+    await source.refresh();
+
+    expect(heard).toHaveLength(1);
+  });
+
+  it("logs to the console when no log is given", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ok = createSource(client(() => Promise.resolve({ overdue: 1 })));
+    const broken = createSource(client(() => Promise.reject(new Error("down"))));
+
+    await ok.refresh();
+    await broken.refresh();
+
+    expect(debug).toHaveBeenCalledWith("[liquideck] source overdue delivered data");
+    expect(error).toHaveBeenCalledWith("[liquideck] source overdue failed: down", expect.any(Error));
+  });
+});

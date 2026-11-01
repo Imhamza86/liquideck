@@ -13,8 +13,12 @@
  * `createRenderScheduler`, which holds the deck's frame budget and turns
  * effects into `FrameDescription`s at a pace the deck can take. A surface
  * lays itself out from `deviceFacts`, and one that paints pixels renders
- * frames with `renderKeyImage`. Nothing here knows how to talk to a device,
- * and this package never imports the Elgato SDK.
+ * frames with `renderKeyImage`. A user project reaches the outside world only
+ * through a source built on `defineSource`: the client names its data's shape
+ * and how to fetch it, and the base gives it a published JSON Schema,
+ * logging, one failure shape and a mock-shaped `Source` that `createSource`
+ * mounts. Nothing here knows how to talk to a device, and this package never
+ * imports the Elgato SDK.
  *
  * @packageDocumentation
  */
@@ -36,4 +40,18 @@ export type { FrameDescription, IconDescription, IconName, TextDescription } fro
 export type { EffectDescription, RenderDescription } from "./render.js";
 export { createRenderScheduler } from "./scheduler.js";
 export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
+export { schemaViolations } from "./schema.js";
+export type { DataOf, DataSchema, DataShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
 export type { KeySlot } from "./slot.js";
+export { createSource, defineSource } from "./source.js";
+export type {
+  DataEvent,
+  FailureEvent,
+  Source,
+  SourceClient,
+  SourceDefinition,
+  SourceEvent,
+  SourceLog,
+  SourceLogEntry,
+  SourceOptions,
+} from "./source.js";
