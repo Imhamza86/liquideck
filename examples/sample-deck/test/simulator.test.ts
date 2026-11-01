@@ -2,13 +2,16 @@
  * The sample deck on the simulator, in memory: the layout puts the counter on
  * the top-left key, a click on that slot becomes a tap, and once the image
  * FIFO delivers the resulting description the key shows `1`. The attention
- * key on the third slot pulses: its frames change as the clock moves. These
- * are the same frames the viewer draws.
+ * key on the third slot pulses: its frames change as the clock moves. The
+ * overdue key on the fourth shows the count a mock supplied to the simulator
+ * delivers. These are the same frames the viewer draws.
  */
 import { createSimulator } from "@liquideck/simulator";
+import { mockSource } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import layout from "../src/layout.js";
+import { taskCounts } from "../src/sources/task-counts.js";
 
 describe("the sample deck on the simulator", () => {
   it("shows 1 on the counter's key after one click", () => {
@@ -41,5 +44,24 @@ describe("the sample deck on the simulator", () => {
       simulator.tick();
     }
     expect(simulator.displayed(slot)).toMatchObject({ type: "icon", icon: "bell", glow: 1 });
+  });
+
+  it("shows the overdue count from the mock supplied in place of the task counts", async () => {
+    const clock = { now: 0 };
+    const tasks = mockSource(taskCounts, { seed: 1, log: () => undefined });
+    const simulator = createSimulator({ layout, now: () => clock.now, sources: [tasks] });
+    const slot = { row: 0, column: 3 };
+
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "…" });
+
+    const delivered = await tasks.refresh();
+    if (delivered.type !== "data") {
+      throw new Error("the mock was expected to deliver data");
+    }
+    clock.now = 20;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: String(delivered.data.overdue) });
   });
 });

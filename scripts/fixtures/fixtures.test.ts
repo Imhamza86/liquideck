@@ -7,7 +7,9 @@
  * real `add-toggle` scenario: a change that steps outside the allowed paths,
  * and expectations the change does not meet, each must fail with a message
  * that names the check. Those runs need the workspace built first, like
- * every test that resolves a workspace package through `dist`.
+ * every test that resolves a workspace package through `dist`. A recorded
+ * source event reaches a button the way a tap does, and a malformed one is
+ * refused when the scenario is read.
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/manifest for the
  * plugin and action UUID forms the profile rules rely on.
@@ -16,7 +18,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { defineButton, defineEffect, defineLayout, STREAM_DECK_PLUS_XL } from "@liquideck/core";
+import { defineButton, defineEffect, defineLayout, defineSource, STREAM_DECK_PLUS_XL } from "@liquideck/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { checkDescriptions, checkDiffInScope, profileProblem, serializeDescription } from "./checks.ts";
@@ -78,26 +80,61 @@ describe("checkDescriptions", () => {
     onInput: (state) => state,
     render: () => ({ type: "effect", effect: blink, params: { text: "hi" } }),
   });
+  /** A key showing the last count it was fed, `?` before any, with `!` once the source has failed. */
+  const count = defineButton({
+    accepts: { overdue: "integer" },
+    initialState: "?",
+    onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : event.type === "failure" ? `${shown}!` : shown),
+    render: (shown) => ({ type: "text", text: shown }),
+  });
+  const taskCounts = defineSource({ name: "task-counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 1 }) });
   const layout = defineLayout({
     device: STREAM_DECK_PLUS_XL,
     keys: [
       { slot: { row: 0, column: 0 }, button: counter },
       { slot: { row: 1, column: 0 }, button: blinker },
+      { slot: { row: 2, column: 0 }, button: count, source: taskCounts },
     ],
   });
+  /** The expectations for the blinker and the count keys, which the counter cases do not vary. */
+  const otherKeys = [
+    { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "hi" } }] },
+    { slot: { row: 2, column: 0 }, events: [], descriptions: [{ type: "text", text: "?" }] },
+  ];
 
   it("passes when every key emits the expected descriptions, comparing effects by name plus params", () => {
     const result = checkDescriptions(layout, [
       { slot: { row: 0, column: 0 }, events: [{ type: "tap" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "1" }] },
-      { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "hi" } }] },
+      ...otherKeys,
     ]);
-    expect(result).toEqual({ check: "descriptions", ok: true, message: "descriptions: 2 key(s) placed as expected, 3 description(s) matched." });
+    expect(result).toEqual({ check: "descriptions", ok: true, message: "descriptions: 3 key(s) placed as expected, 4 description(s) matched." });
+  });
+
+  it("delivers a recorded data or failure event to the key in place of its source", () => {
+    const result = checkDescriptions(layout, [
+      { slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
+      { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "hi" } }] },
+      {
+        slot: { row: 2, column: 0 },
+        events: [
+          { type: "data", data: { overdue: 4 } },
+          { type: "failure", message: "gone" },
+        ],
+        descriptions: [
+          { type: "text", text: "?" },
+          { type: "text", text: "4" },
+          { type: "text", text: "4!" },
+        ],
+      },
+    ]);
+    expect(result).toMatchObject({ check: "descriptions", ok: true });
+    expect(result.message).toContain("5 description(s) matched");
   });
 
   it("fails, naming the check, the slot and the step, when a description differs", () => {
     const result = checkDescriptions(layout, [
       { slot: { row: 0, column: 0 }, events: [{ type: "tap" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "9" }] },
-      { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "hi" } }] },
+      ...otherKeys,
     ]);
     expect(result).toMatchObject({ check: "descriptions", ok: false });
     expect(result.message).toBe('descriptions: slot 0,0 after event 1 ({"type":"tap"}) should emit {"type":"text","text":"9"} but emitted {"type":"text","text":"1"}.');
@@ -107,6 +144,7 @@ describe("checkDescriptions", () => {
     const result = checkDescriptions(layout, [
       { slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
       { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "bye" } }] },
+      { slot: { row: 2, column: 0 }, events: [], descriptions: [{ type: "text", text: "?" }] },
     ]);
     expect(result.ok).toBe(false);
     expect(result.message).toContain("slot 1,0 at mount");
@@ -115,14 +153,14 @@ describe("checkDescriptions", () => {
   it("fails when the layout places other keys than expected", () => {
     const result = checkDescriptions(layout, [{ slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] }]);
     expect(result.ok).toBe(false);
-    expect(result.message).toBe("descriptions: the layout should place exactly slot(s) 0,0, but unexpected button(s) at slot(s) 1,0.");
+    expect(result.message).toBe("descriptions: the layout should place exactly slot(s) 0,0, but unexpected button(s) at slot(s) 1,0; 2,0.");
 
     const missing = checkDescriptions(layout, [
       { slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
-      { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
+      ...otherKeys,
       { slot: { row: 2, column: 2 }, events: [], descriptions: [{ type: "text", text: "0" }] },
     ]);
-    expect(missing.message).toBe("descriptions: the layout should place exactly slot(s) 0,0; 1,0; 2,2, but no button at slot(s) 2,2.");
+    expect(missing.message).toBe("descriptions: the layout should place exactly slot(s) 0,0; 1,0; 2,0; 2,2, but no button at slot(s) 2,2.");
   });
 
   it("serializes an effect description by the effect's name", () => {
@@ -233,6 +271,13 @@ describe("readScenario", () => {
   it("rejects a key whose descriptions do not number one more than its events", async () => {
     const keys = [{ slot: { row: 0, column: 0 }, events: [{ type: "tap" }], descriptions: [{ type: "text", text: "0" }] }];
     await expect(readScenario(await scenarioWith({ keys }))).rejects.toThrow(/keys\[0\] needs one description per event plus one for the mount/);
+  });
+
+  it("rejects a data event without its data and a failure event without its message", async () => {
+    const dataless = [{ slot: { row: 0, column: 0 }, events: [{ type: "data" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "0" }] }];
+    await expect(readScenario(await scenarioWith({ keys: dataless }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a data event, so "data" must carry/);
+    const mute = [{ slot: { row: 0, column: 0 }, events: [{ type: "failure" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "0" }] }];
+    await expect(readScenario(await scenarioWith({ keys: mute }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a failure event, so "message" must say/);
   });
 
   it("rejects allowedPaths and remove entries that are not clean relative paths", async () => {

@@ -33,6 +33,10 @@ The first fixture, `counter-only`, is the sample deck holding only the
 counter at the top-left key, with the counter's headless test and the
 simulator test.
 
+Two scenarios start from it: `add-toggle` adds the toggle beside the counter,
+and `add-overdue-count` adds a key fed from a source, with the source's events
+recorded in the scenario.
+
 ## The scenario format
 
 `scenarios/<name>/` holds `scenario.json` and `change/`.
@@ -76,6 +80,32 @@ simulator test.
   the effect's name plus its parameters is its identity, so a scenario never
   refers to code.
 
+An event is a tap, `{ "type": "tap" }`, or a source's event recorded in place
+of the source. A key the layout feeds from a source receives that source's
+events as input beside taps, and a scenario writes them as core's source base
+emits them: `{ "type": "data", "data": { ... } }` with the data in the
+source's own shape, or `{ "type": "failure", "message": "..." }`. The runner
+delivers a recorded event to the button exactly as a live source would, so
+the scenario needs no source at all and installs no integration; a scenario
+that bundles a layout with a source still never refreshes it. A data event
+without `data`, or a failure event without a `message`, is refused when the
+scenario is read.
+
+```json
+{
+  "slot": { "row": 0, "column": 1 },
+  "events": [
+    { "type": "data", "data": { "overdue": 3, "dueToday": 5 } },
+    { "type": "failure", "message": "OmniFocus is not running" }
+  ],
+  "descriptions": [
+    { "type": "text", "text": "…" },
+    { "type": "text", "text": "3" },
+    { "type": "text", "text": "3 (stale)" }
+  ]
+}
+```
+
 `change/` mirrors the project and holds the after-state of every file the
 change adds or rewrites. Applying the change is copying `change/` over a copy
 of the fixture, then deleting the `remove` entries. The change is a set of
@@ -104,12 +134,13 @@ Each verdict's message starts with the check's name.
   `allowedPaths`; the message lists the paths outside.
 - **descriptions.** The copy's `src/layout.ts` is bundled with esbuild, the
   way `liquideck-plugin pack` bundles it, and imported. The layout must place
-  exactly the expected slots. Each button is mounted on `@liquideck/testing`'s
-  headless surface, the surface a user project's own tests use, so the check
-  and the project's tests share one code path from event to description; the
-  events are delivered and the emitted descriptions are compared field by
-  field with the expected ones, an effect by its name plus params. The
-  message names the first slot and step that differ, with both descriptions.
+  exactly the expected slots. Each button is mounted alone on
+  `@liquideck/testing`'s headless surface, the surface a user project's own
+  tests use, so the check and the project's tests share one code path from
+  event to description; the events are delivered, taps and recorded source
+  events alike, and the emitted descriptions are compared field by field
+  with the expected ones, an effect by its name plus params. The message
+  names the first slot and step that differ, with both descriptions.
 - **profile.** The project's own `liquideck-plugin pack src/layout.ts` runs
   in the copy and the `.streamDeckProfile` it writes to `dist/` is unzipped
   and read. It must require exactly one plugin, hold one profile with one

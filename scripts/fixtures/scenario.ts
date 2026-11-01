@@ -29,12 +29,16 @@ export type SerializedDescription =
   | { readonly type: string; readonly [field: string]: unknown };
 
 /**
- * An input event as a scenario writes it.
+ * An input event as a scenario writes it: a tap, or a source's event recorded
+ * in place of the source.
  *
- * The runner passes events through to the button untouched, so the scenario
- * format need not know the event vocabulary; a `type` core does not know is
- * simply an event the button ignores or mishandles, which the descriptions
- * then show.
+ * A `data` event carries the `data` the source would have delivered, in the
+ * source's own shape; a `failure` event carries the `message`. The runner
+ * passes events through to the button untouched, so a scenario's data event
+ * reaches the button exactly as a live source's would and the scenario
+ * installs no integration. Beyond those two, the format need not know the
+ * event vocabulary; a `type` core does not know is simply an event the
+ * button ignores or mishandles, which the descriptions then show.
  */
 export interface SerializedEvent {
   readonly type: string;
@@ -152,6 +156,14 @@ function parseExpectedKey(value: unknown, index: number): ExpectedKey | string {
   }
   if (!Array.isArray(events) || !events.every(isTyped)) {
     return `${where}.events must be a list of events, each with a string type.`;
+  }
+  for (const [i, event] of events.entries()) {
+    if (event.type === "data" && !("data" in event)) {
+      return `${where}.events[${String(i)}] is a data event, so "data" must carry what the source would have delivered.`;
+    }
+    if (event.type === "failure" && typeof event["message"] !== "string") {
+      return `${where}.events[${String(i)}] is a failure event, so "message" must say why there was no data.`;
+    }
   }
   if (!Array.isArray(descriptions) || !descriptions.every(isTyped)) {
     return `${where}.descriptions must be a list of render descriptions, each with a string type.`;
