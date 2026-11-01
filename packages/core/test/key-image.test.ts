@@ -85,6 +85,88 @@ describe("renderKeyImage", () => {
   });
 });
 
+describe("a ring frame", () => {
+  const ring = { type: "ring", color: "#ff3b30", text: "3", label: "past due", glow: 1 } as const;
+
+  /** The SVG `<text>` element carrying the ring's label: the one set in small caps. */
+  function labelElement(svg: string): string {
+    const match = /<text[^>]*font-variant="small-caps"[^>]*>/.exec(svg);
+    expect(match).not.toBeNull();
+    return match?.[0] ?? "";
+  }
+
+  /** The numeric value of an attribute on one SVG element. */
+  function attribute(element: string, name: string): number {
+    return Number(new RegExp(`${name}="([\\d.]+)"`).exec(element)?.[1]);
+  }
+
+  it("draws a circle stroked in the colour, with the text inside and the label beneath", () => {
+    const svg = decode(renderKeyImage(ring, 144));
+    expect(svg).toMatch(/<circle[^>]*stroke="#ff3b30"[^>]*fill="none"/);
+    expect(svg).toContain(">3</text>");
+    expect(svg).toContain(">past due</text>");
+    expect(svg).not.toContain("<path");
+  });
+
+  it("sets the label in small caps, smaller than the count", () => {
+    const svg = decode(renderKeyImage(ring, 144));
+    const sizes = [...svg.matchAll(/font-size="(\d+)"/g)].map((match) => Number(match[1]));
+    expect(sizes).toHaveLength(2);
+    expect(attribute(labelElement(svg), "font-size")).toBe(sizes[1]);
+    expect(sizes[1]).toBeLessThan(sizes[0] ?? 0);
+  });
+
+  it("puts the label below the ring", () => {
+    const svg = decode(renderKeyImage(ring, 144));
+    const ringElement = /<circle[^>]*stroke="#ff3b30"[^>]*>/.exec(svg)?.[0] ?? "";
+    expect(attribute(labelElement(svg), "y")).toBeGreaterThan(attribute(ringElement, "cy") + attribute(ringElement, "r"));
+  });
+
+  it("lights a halo of the colour whose opacity is the glow, and none at rest", () => {
+    expect(decode(renderKeyImage(ring, 144))).toContain('stop-color="#ff3b30" stop-opacity="1"');
+    expect(decode(renderKeyImage({ ...ring, glow: 0.25 }, 144))).toContain('stop-opacity="0.25"');
+    expect(decode(renderKeyImage({ ...ring, glow: 0 }, 144))).toContain('stop-opacity="0"');
+  });
+
+  it("draws the ring dimmer at rest than lit, and clamps glow to 0..1", () => {
+    const opacityOf = (glow: number): number => {
+      const match = /<g opacity="([\d.]+)"/.exec(decode(renderKeyImage({ ...ring, glow }, 144)));
+      expect(match).not.toBeNull();
+      return Number(match?.[1]);
+    };
+    expect(opacityOf(0)).toBeLessThan(opacityOf(1));
+    expect(opacityOf(0)).toBeGreaterThan(0);
+    expect(opacityOf(1)).toBe(1);
+    expect(renderKeyImage({ ...ring, glow: 2 }, 144)).toBe(renderKeyImage({ ...ring, glow: 1 }, 144));
+    expect(renderKeyImage({ ...ring, glow: -1 }, 144)).toBe(renderKeyImage({ ...ring, glow: 0 }, 144));
+  });
+
+  it("shrinks a long count so it stays inside the ring", () => {
+    const countSize = (text: string): number => {
+      const svg = decode(renderKeyImage({ ...ring, text }, 144));
+      return Number(/font-size="(\d+)"/.exec(svg)?.[1]);
+    };
+    expect(countSize("1234")).toBeLessThan(countSize("3"));
+  });
+
+  it("shrinks a long label so it fits the key", () => {
+    const labelSize = (label: string): number => attribute(labelElement(decode(renderKeyImage({ ...ring, label }, 144))), "font-size");
+    expect(labelSize("past due (stale)")).toBeLessThan(labelSize("past due"));
+  });
+
+  it("escapes the text, the label and the colour", () => {
+    const svg = decode(renderKeyImage({ type: "ring", color: '"><x', text: "<1>", label: "a & b", glow: 0 }, 144));
+    expect(svg).not.toContain("<x");
+    expect(svg).toContain(">&lt;1&gt;</text>");
+    expect(svg).toContain(">a &amp; b</text>");
+  });
+
+  it("is sized by the slice's height and centred in its width on a slice", () => {
+    const svg = decode(renderSliceImage(ring, 200, 100));
+    expect(svg).toMatch(/<circle[^>]*cx="100"[^>]*stroke="#ff3b30"/);
+  });
+});
+
 describe("multi-line text", () => {
   it("puts each line of the text on its own line, centred", () => {
     const svg = decode(renderKeyImage({ type: "text", text: "volume\n55" }, 144));

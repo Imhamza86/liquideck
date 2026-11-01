@@ -74,6 +74,7 @@ export interface HeadlessSurface {
 // @public
 export interface MockSource<Data> extends Source<Data> {
     fail(message?: string): void;
+    serve(data: Data): void;
 }
 
 // @public

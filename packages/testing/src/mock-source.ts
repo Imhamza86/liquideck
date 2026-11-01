@@ -11,7 +11,8 @@
  * does: its fetch rejects, and the base turns that into a failure event. It
  * keeps the client's cadence too, so a deck polls the mock exactly as it
  * would the client. A test that must know the data (which task is on which
- * key) hands the mock fixed data to serve instead; the schema check stays.
+ * key) hands the mock fixed data to serve instead, and can hand it new data
+ * mid-test to see a key change; the schema check stays.
  */
 
 import { createSource } from "@liquideck/core";
@@ -62,6 +63,17 @@ export interface MockSource<Data> extends Source<Data> {
    * @param message - Why the mock is failing; defaults to naming the mock.
    */
   fail(message?: string): void;
+
+  /**
+   * Serve this data on every refresh from now on, as a client whose app's
+   * numbers have moved would: in place of the generated data or the fixed
+   * data it was created with, and in place of a failure it was told to
+   * produce, so a mock told to fail answers again. Still checked against
+   * the client's schema by the base.
+   *
+   * @param data - The data the next refreshes deliver.
+   */
+  serve(data: Data): void;
 }
 
 /**
@@ -74,6 +86,8 @@ export interface MockSource<Data> extends Source<Data> {
  * await mock.refresh();          // a data event conforming to taskCounts.schema
  * mock.fail("OmniFocus is not running");
  * await mock.refresh();          // { type: "failure", message: "OmniFocus is not running" }
+ * mock.serve({ overdue: 0, dueToday: 2 });
+ * await mock.refresh();          // { type: "data", data: { overdue: 0, dueToday: 2 } }
  * ```
  *
  * @param definition - The client to stand in for; only its name, schema and
@@ -87,7 +101,7 @@ export interface MockSource<Data> extends Source<Data> {
  */
 export function mockSource<Data>(definition: SourceDefinition<Data>, options: MockSourceOptions<Data> = {}): MockSource<Data> {
   const random = seededRandom(options.seed ?? 0);
-  const fixed = options.data;
+  let fixed = options.data;
   let failure: string | undefined;
 
   const source = createSource<Data>(
@@ -111,6 +125,10 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
     ...source,
     fail(message = `${definition.name} was told to fail`) {
       failure = message;
+    },
+    serve(data) {
+      fixed = data;
+      failure = undefined;
     },
   };
 }

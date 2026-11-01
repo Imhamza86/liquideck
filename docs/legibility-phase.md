@@ -372,6 +372,60 @@ ceremony than the annotation it would remove.
 The pure function from state to a render description. No events, no time,
 no data access. The headless surface tests it as it does today.
 
+Decided (ticket 15), the ring frame: `{ type: "ring", color, text, label,
+glow }` joins text and icon in `FrameDescription`. Its fields are the four
+things the OmniFocus design names and nothing else: the colour of the ring,
+the short text inside it (the count), the label beneath it, and how lit it
+is. Ring thickness, type sizes, the label's small caps and where the ring
+sits on the key are the renderer's, so a button never says them and every
+surface draws the same ring. `glow` is the icon's 0 to 1 scale with the
+same halo behind it, so a glow of `0.5` lights a bell and a ring alike. The
+renderer draws a ring at `0` dim (the ring, its count and its label at
+reduced opacity, no halo) and brightens it with the glow, which is how a
+count of zero sits dim beside a lit one without the button saying "dim": a
+button writes the glow it means and the look is the surface's. Not verified
+on hardware: the label's small caps are SVG `font-variant`, which the
+Stream Deck app's rasteriser may ignore (the label would then read in
+lower case); the simulator, which is this ticket's ground truth, honours it.
+
+Decided (ticket 15), the pulse is generalised rather than given a sibling:
+`PulseParams` is `{ frame, periodMs }`, where `frame` is an `UnlitFrame`,
+any `GlowingFrame` kind (icon, ring) with its `glow` left off, and the pulse
+produces that frame with the glow it computes. Its cosine, its quantisation
+and its period check are untouched; only what it breathes changed from a
+fixed icon to a frame given at rest. The alternative, a `ringPulse` beside
+`pulse`, would have copied the breathing to say the same thing twice and
+left a third glowing kind needing a third copy. The attention key moved to
+the new shape (`frame: { type: "icon", icon: "bell", color }`), which also
+let its still bell be `{ ...attentionPulse.frame, glow: 0 }` instead of
+naming the icon and colour a second time. An effect still never becomes
+state: a breathing ring is the pulse over a ring frame the button builds
+from its count, and the still ring at a chosen glow is a frame.
+
+Decided (ticket 15), what the three keys say: a count of zero is a ring at
+glow `0`; a count is a ring at glow `1`; past due with a count is the pulse
+over the ring. Stale goes in the label (`past due (stale)`), as the overdue
+key and the cascade's home put it in their text, because the count inside
+the ring must stay the count and a dimmed ring already means zero. Before
+the first count a key shows `…` in a dim ring. The mock gained `serve(data)`
+so the proving test can move the counts mid-test and see the keys change;
+it also answers again after `fail`, as a client whose app came back would.
+
+Finding (ticket 15), recorded, not absorbed: the three buttons differ in
+their colour, their label, the field they read, and whether a count
+breathes, which is everything the design says differs. They also repeat
+four lines the design does not call for: `accepts: { field: "integer" }`,
+`initialState: undefined as number | undefined`, `onInput: (count, event)
+=> (event.type === "data" ? event.data.field : count)`, and the `…` before
+the first count. Those lines say "this key shows one field of its source
+and nothing else", once per key, and the overdue key says them a fourth
+time. A button whose state is the data it accepts, with no `initialState`
+and no `onInput`, would make each of these a `render` alone; that is a
+framework change with its own ticket, filed to the parking lot rather than
+hidden in a local helper here. The past-due button also writes one `as
+const` on the ring it builds, so the same ring can go to the pulse and be
+the still frame; recorded as ceremony.
+
 ### 4. Layout and wiring
 
 Which button or flow sits where, which source feeds what, which action a
@@ -678,6 +732,13 @@ reorder.
 7. **Ring icon and data-driven glow.** The frame vocabulary grows what the
    OmniFocus design needs. Proof: the three keys render in the simulator
    from mocked counts.
+   Decided: the `ring` frame kind (`color`, `text`, `label`, `glow`), drawn
+   dim at rest and lit by its glow through the same SVG path as text and
+   icons; `pulse` generalised to breathe any frame that carries a glow,
+   given as `{ frame, periodMs }`; zero dim and still, a count lit, past
+   due with a count breathing; stale in the label; `mockSource.serve` for
+   the proving test. The three buttons repeat the one-field-of-a-source
+   lines, recorded as a finding for the parking lot.
 8. **Press gestures.** Short and long press as distinct events, honouring
    what experiment 02 and the SDK offer. Proof: a headless test and a live
    check on Mobile.

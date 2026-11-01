@@ -17,7 +17,7 @@
  * it inside core's dependency rules.
  */
 
-import type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
+import type { FrameDescription, IconDescription, IconName, RingDescription, TextDescription } from "./frame.js";
 
 /** The background behind every key image. */
 const BACKGROUND = "#000000";
@@ -47,6 +47,41 @@ const ICON_SCALE = 0.5;
  * glow rather than showing as a disc.
  */
 const GLOW_RADIUS = 0.7;
+
+/** The ring's radius to the middle of its stroke, as a fraction of the key's shorter side. */
+const RING_RADIUS = 0.3;
+
+/** The ring's stroke width, as a fraction of the key's shorter side. */
+const RING_STROKE = 0.065;
+
+/**
+ * How far above the image's centre the ring's centre sits, as a fraction of
+ * the key's shorter side, so the label fits beneath it.
+ */
+const RING_LIFT = 0.09;
+
+/** The largest font size for the text inside the ring, as a fraction of the key's shorter side. */
+const RING_TEXT_SIZE = 0.32;
+
+/**
+ * The widest the text inside the ring may be, as a fraction of the ring's
+ * inner diameter, before its font shrinks to fit.
+ */
+const RING_TEXT_WIDTH = 0.8;
+
+/** The largest font size for the label beneath the ring, as a fraction of the key's shorter side. */
+const RING_LABEL_SIZE = 0.115;
+
+/** The gap between the ring's outer edge and the middle of the label, as a fraction of the key's shorter side. */
+const RING_LABEL_GAP = 0.1;
+
+/**
+ * How bright a ring is drawn at rest, as the opacity of the ring, its text
+ * and its label at a glow of `0`. At a glow of `1` they are drawn in full;
+ * between, the opacity rises with the glow, so a ring that breathes dims and
+ * brightens as a whole and a ring at rest reads as dim beside a lit one.
+ */
+const RING_REST_OPACITY = 0.45;
 
 /**
  * Typefaces for text on a key, in order of preference.
@@ -108,10 +143,21 @@ function escapeXml(text: string): string {
 function fontSizeFor(lines: readonly string[], width: number, height: number): number {
   const blockLines = 1 + (lines.length - 1) * LINE_HEIGHT;
   const byHeight = (height * MAX_TEXT_HEIGHT) / blockLines;
-  const segmenter = new Intl.Segmenter();
-  const glyphs = Math.max(1, ...lines.map((line) => Array.from(segmenter.segment(line)).length));
-  const byWidth = (width * MAX_TEXT_WIDTH) / (glyphs * GLYPH_WIDTH_RATIO);
+  const widest = Math.max(...lines.map(glyphs));
+  const byWidth = (width * MAX_TEXT_WIDTH) / (widest * GLYPH_WIDTH_RATIO);
   return Math.floor(Math.min(byHeight, byWidth));
+}
+
+/**
+ * How many glyphs a line of text shows, counting each user-perceived
+ * character once however many code units it takes; never fewer than one,
+ * so an empty line still gets a size.
+ *
+ * @param line - One line of text.
+ * @returns The number of glyphs to make room for.
+ */
+function glyphs(line: string): number {
+  return Math.max(1, Array.from(new Intl.Segmenter().segment(line)).length);
 }
 
 /**
@@ -155,6 +201,26 @@ function textBody(description: TextDescription, width: number, height: number): 
 }
 
 /**
+ * The halo behind a glowing frame: a radial gradient of the colour, centred
+ * where the frame is, whose opacity at the centre is the glow and which
+ * fades to nothing past the key's edge. Icons and rings share it, so a glow
+ * of `0.5` lights a bell and a ring alike.
+ *
+ * @param colour - The halo's colour, already escaped.
+ * @param glow - The glow, already clamped to 0–1.
+ * @param centreX - The halo's centre, in pixels from the left.
+ * @param centreY - The halo's centre, in pixels from the top.
+ * @param side - The image's shorter side, in pixels.
+ * @returns The gradient definition and the circle that uses it.
+ */
+function halo(colour: string, glow: number, centreX: number, centreY: number, side: number): string {
+  return (
+    `<defs><radialGradient id="glow"><stop offset="0" stop-color="${colour}" stop-opacity="${String(glow)}"/><stop offset="1" stop-color="${colour}" stop-opacity="0"/></radialGradient></defs>` +
+    `<circle cx="${String(centreX)}" cy="${String(centreY)}" r="${String(side * GLOW_RADIUS)}" fill="url(#glow)"/>`
+  );
+}
+
+/**
  * The SVG body for an icon frame: a radial halo whose opacity is the glow,
  * then the icon in its colour, centred. The icon is sized by the image's
  * shorter side, so it reads the same on a key and in a slice.
@@ -174,9 +240,44 @@ function iconBody(description: IconDescription, width: number, height: number): 
   const offsetX = centreX - (ICON_CANVAS * scale) / 2;
   const offsetY = centreY - (ICON_CANVAS * scale) / 2;
   return (
-    `<defs><radialGradient id="glow"><stop offset="0" stop-color="${colour}" stop-opacity="${String(glow)}"/><stop offset="1" stop-color="${colour}" stop-opacity="0"/></radialGradient></defs>` +
-    `<circle cx="${String(centreX)}" cy="${String(centreY)}" r="${String(side * GLOW_RADIUS)}" fill="url(#glow)"/>` +
+    halo(colour, glow, centreX, centreY, side) +
     `<path transform="translate(${String(offsetX)} ${String(offsetY)}) scale(${String(scale)})" d="${ICON_PATHS[description.icon]}" fill="${colour}"/>`
+  );
+}
+
+/**
+ * The SVG body for a ring frame: the halo whose opacity is the glow, then
+ * the ring stroked in its colour above the image's centre, the text inside
+ * it in white, sized to stay inside the ring, and the label beneath it in
+ * white small caps, sized to fit the width. The whole drawing is dimmed at
+ * rest and brightens with the glow. The ring is sized by the image's shorter
+ * side, so it reads the same on a key and in a slice.
+ *
+ * @param description - The ring's colour, text, label and glow.
+ * @param width - The image's width, in pixels.
+ * @param height - The image's height, in pixels.
+ * @returns SVG elements to place over the background.
+ */
+function ringBody(description: RingDescription, width: number, height: number): string {
+  const colour = escapeXml(description.color);
+  const glow = Math.min(1, Math.max(0, description.glow));
+  const side = Math.min(width, height);
+  const centreX = width / 2;
+  const centreY = height / 2 - side * RING_LIFT;
+  const radius = side * RING_RADIUS;
+  const stroke = side * RING_STROKE;
+  const innerWidth = (2 * radius - stroke) * RING_TEXT_WIDTH;
+  const textSize = Math.floor(Math.min(side * RING_TEXT_SIZE, innerWidth / (glyphs(description.text) * GLYPH_WIDTH_RATIO)));
+  const labelSize = Math.floor(Math.min(side * RING_LABEL_SIZE, (width * MAX_TEXT_WIDTH) / (glyphs(description.label) * GLYPH_WIDTH_RATIO)));
+  const labelY = centreY + radius + stroke / 2 + side * RING_LABEL_GAP;
+  const opacity = RING_REST_OPACITY + (1 - RING_REST_OPACITY) * glow;
+  return (
+    halo(colour, glow, centreX, centreY, side) +
+    `<g opacity="${String(opacity)}">` +
+    `<circle cx="${String(centreX)}" cy="${String(centreY)}" r="${String(radius)}" stroke="${colour}" stroke-width="${String(stroke)}" fill="none"/>` +
+    `<text x="${String(centreX)}" y="${String(centreY)}" font-family="${FONT_FAMILY}" font-size="${String(textSize)}" font-weight="bold" fill="${FOREGROUND}" text-anchor="middle" dominant-baseline="central">${escapeXml(description.text)}</text>` +
+    `<text x="${String(centreX)}" y="${String(labelY)}" font-family="${FONT_FAMILY}" font-size="${String(labelSize)}" font-weight="bold" font-variant="small-caps" letter-spacing="${String(labelSize * 0.06)}" fill="${FOREGROUND}" text-anchor="middle" dominant-baseline="central">${escapeXml(description.label)}</text>` +
+    `</g>`
   );
 }
 
@@ -189,7 +290,8 @@ function iconBody(description: IconDescription, width: number, height: number): 
  * @returns A complete SVG document.
  */
 function svgFor(frame: FrameDescription, width: number, height: number): string {
-  const body = frame.type === "text" ? textBody(frame, width, height) : iconBody(frame, width, height);
+  const body =
+    frame.type === "text" ? textBody(frame, width, height) : frame.type === "icon" ? iconBody(frame, width, height) : ringBody(frame, width, height);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}" viewBox="0 0 ${String(width)} ${String(height)}">` +
     `<rect width="${String(width)}" height="${String(height)}" fill="${BACKGROUND}"/>` +
@@ -204,7 +306,9 @@ function svgFor(frame: FrameDescription, width: number, height: number): string 
  * The result is a `data:image/svg+xml;base64,…` URL: a square SVG of the
  * given size with the frame drawn on a black background. Text is centred in
  * white and sized to fit, one line per newline; an icon is drawn in its
- * colour over a halo of the same colour whose opacity is the frame's glow.
+ * colour over a halo of the same colour whose opacity is the frame's glow; a
+ * ring is stroked in its colour over the same halo, its text inside and its
+ * label beneath in white small caps, the whole dimmed at rest.
  * The same frame and size always give the same string. An effect
  * description has no single image; the render scheduler turns it into
  * frames first.

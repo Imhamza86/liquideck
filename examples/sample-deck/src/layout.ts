@@ -16,11 +16,15 @@ import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
 import { attention } from "./buttons/attention.js";
 import { counter } from "./buttons/counter.js";
+import { dueSoon } from "./buttons/due-soon.js";
+import { dueToday } from "./buttons/due-today.js";
 import { overdueCount } from "./buttons/overdue-count.js";
+import { pastDue } from "./buttons/past-due.js";
 import { avDial } from "./flows/av-dial.js";
 import { taskCascade } from "./flows/task-cascade.js";
 import { setVolume } from "./sources/audio.js";
 import { setBrightness } from "./sources/display.js";
+import { omnifocusCounts } from "./sources/omnifocus-counts.js";
 import { taskCounts } from "./sources/task-counts.js";
 import { completeTask, taskList } from "./sources/tasks.js";
 import { toggle } from "./buttons/toggle.js";
@@ -31,8 +35,10 @@ import { toggle } from "./buttons/toggle.js";
  * the task counts; on the second row a counter and a toggle, with the task
  * cascade's home key to their left and its region over them and the keys to
  * their right, fed from the task list, its `complete` bound to the task
- * action; the AV dial on the first dial, its volume level bound to the
- * audio control and its brightness level to the display control.
+ * action; on the third row the three OmniFocus rings, past due, due today
+ * and due soon, all fed from the OmniFocus counts; the AV dial on the first
+ * dial, its volume level bound to the audio control and its brightness
+ * level to the display control.
  */
 export default defineLayout({
   device: STREAM_DECK_PLUS_XL,
@@ -43,6 +49,9 @@ export default defineLayout({
     { slot: { row: 0, column: 3 }, button: overdueCount, source: taskCounts },
     { slot: { row: 1, column: 4 }, button: counter },
     { slot: { row: 1, column: 6 }, button: toggle },
+    { slot: { row: 2, column: 0 }, button: pastDue, source: omnifocusCounts },
+    { slot: { row: 2, column: 1 }, button: dueToday, source: omnifocusCounts },
+    { slot: { row: 2, column: 2 }, button: dueSoon, source: omnifocusCounts },
   ],
   flows: [
     { flow: avDial, dial: 0, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } },

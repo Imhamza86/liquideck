@@ -36,8 +36,9 @@ no configuration for them.
 - `src/buttons/toggle.ts` defines the toggle button: a tap flips it between
   on and off.
 - `src/buttons/attention.ts` defines the attention key: a bell that pulses
-  red (core's `pulse` effect, with the colour and period set in this file)
-  until a tap acknowledges it; the next tap makes it pulse again.
+  red (core's `pulse` effect over the bell, with the colour and period set
+  in this file) until a tap acknowledges it; the next tap makes it pulse
+  again.
 - `src/sources/task-counts.ts` defines the task counts source on core's source
   base: its name, the shape of its data (`overdue` and `dueToday` counts) and
   a fetch, which for now answers with fixed counts.
@@ -68,6 +69,18 @@ no configuration for them.
   first, and `3 (stale)` while the deck marks that count stale because the
   source has stopped delivering. It names no source and knows nothing about
   failures; the layout names the source and the runtime owns freshness.
+- `src/sources/omnifocus-counts.ts` defines the OmniFocus counts source: its
+  name, the shape of its data (`pastDue`, `dueToday` and `dueSoon` counts)
+  and a fetch, which for now answers with fixed counts (3, 0 and 7).
+- `src/buttons/past-due.ts`, `src/buttons/due-today.ts` and
+  `src/buttons/due-soon.ts` define the three OmniFocus keys, in the style of
+  OmniFocus's Apple Watch complications: a ring in red, orange or yellow
+  with the count inside and a small-caps label beneath (core's `ring`
+  frame). Each declares the one count it accepts. A count of zero sits dim
+  and still; a count lights the ring up; past due with a count breathes
+  (core's `pulse` over the ring). Before the first count a key shows `…`,
+  dim, and while the source has stopped delivering the label reads `past
+  due (stale)` with the last count kept inside the ring.
 - `src/layout.ts` is the deck as plain data: the device, which button sits
   on which key, which source feeds which button, which flow sits on which
   dial or home key, which region a flow may borrow, and which sink each of
@@ -93,6 +106,16 @@ no configuration for them.
   source and moves the deck's clock: past one cadence the overdue key shows
   the generated count with nobody calling `refresh`, and once the mock fails
   and another cadence passes it shows the same count marked stale.
+- `test/omnifocus-counts.test.ts` mounts the whole layout on the headless
+  deck with a mock of the OmniFocus counts serving 3, 0 and 7 and asserts,
+  by hand from the three buttons as written, what each key renders: dim
+  rings reading `…` before the first counts; then the pulse over a red
+  `3` ring labelled `past due`, a dim orange `0` ring labelled `due today`
+  and a lit yellow `7` ring labelled `due soon`, the past-due ring's frames
+  at rest when the count lands and brightest half a breath later; new
+  counts served by the mock change the keys (past due stops breathing at
+  zero, due today lights up at two); and once the mock fails each key keeps
+  its count with its label marked stale.
 - `test/av-dial.test.ts` mounts the whole layout on the headless deck with
   recorders supplied in place of the audio and display controls, turns and
   presses the dial, and asserts on the strip surfaces and the values the
@@ -135,7 +158,9 @@ the slice to `brightness 80`. On the second row, the key reading `4 tasks`
 is the cascade's home: a click lays the four tasks over the keys to its
 right, a click on a task shows it with `done` beside it, and `done` or a
 second click on the home key gives the row back, the counter and the toggle
-under it as they were.
+under it as they were. The third row shows the three OmniFocus rings: a red
+`3` labelled `past due`, breathing; a dim orange `0` labelled `due today`;
+a lit yellow `7` labelled `due soon`.
 
 ## Putting the deck on the real Stream Deck
 
@@ -158,5 +183,7 @@ marked stale. The strip slice above the first dial reads `volume 50`;
 turning the dial changes the number and logs the value the audio control
 was given, pressing it switches the slice to `brightness 80`. The profile
 also places the action on the cascade's home key and every key of its
-region, so the second row works as it does in the simulator. After a change, run `build:deck` and `open` the plugin file
+region, so the second row works as it does in the simulator, and on the
+three OmniFocus ring keys of the third row, which show their counts once
+the plugin's first poll of the OmniFocus counts answers. After a change, run `build:deck` and `open` the plugin file
 again; the app offers Update.

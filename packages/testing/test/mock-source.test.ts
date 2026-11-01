@@ -110,6 +110,34 @@ describe("mockSource", () => {
     expect(logged[0]?.cause).toEqual(["$.overdue: expected an integer, got 2.5"]);
   });
 
+  it("serves new data from the next refresh once told to serve it, replacing generated or fixed data", async () => {
+    const mock = mockSource(taskCounts, { data: { overdue: 7, dueToday: 2 } });
+    const [before] = await collect(mock, 1);
+    mock.serve({ overdue: 0, dueToday: 9 });
+    const [after] = await collect(mock, 1);
+    expect(before).toEqual({ type: "data", data: { overdue: 7, dueToday: 2 } });
+    expect(after).toEqual({ type: "data", data: { overdue: 0, dueToday: 9 } });
+  });
+
+  it("answers again once told to serve after it was told to fail", async () => {
+    const mock = mockSource(taskCounts, { log: () => undefined });
+    mock.fail("gone");
+    const [failed] = await collect(mock, 1);
+    mock.serve({ overdue: 1, dueToday: 1 });
+    const [recovered] = await collect(mock, 1);
+    expect(failed).toEqual({ type: "failure", message: "gone" });
+    expect(recovered).toEqual({ type: "data", data: { overdue: 1, dueToday: 1 } });
+  });
+
+  it("still checks data it is told to serve against the schema", async () => {
+    const logged: SourceLogEntry[] = [];
+    const mock = mockSource(taskCounts, { log: (entry) => logged.push(entry) });
+    mock.serve({ overdue: 2.5, dueToday: 2 });
+    const [event] = await collect(mock, 1);
+    expect(event?.type).toBe("failure");
+    expect(logged[0]?.cause).toEqual(["$.overdue: expected an integer, got 2.5"]);
+  });
+
   it("generates a list of one to four items for a list field, each conforming to the item schema", async () => {
     const taskList = defineSource({
       name: "task-list",
