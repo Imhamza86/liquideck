@@ -2,9 +2,11 @@
  * The LiquiDeck simulator: a Stream Deck in the browser.
  *
  * `createSimulator` builds a deck in memory from a user project's layout:
- * slots that host buttons, clicks that become taps, and the same image FIFO
- * the real Stream Deck app pushes key images through. `mountViewer` draws
- * that deck into a page and wires the mouse to it. The `liquideck-simulator`
+ * slots that host buttons, clicks that become taps, dials whose turns and
+ * presses reach the flows on them, strip slices that show those flows'
+ * surfaces, and the same image FIFO the real Stream Deck app pushes images
+ * through. `mountViewer` draws that deck into a page and wires the mouse
+ * and the wheel to it. The `liquideck-simulator`
  * command serves the package's own page for a project's layout module. The
  * model is a runtime surface, not a test tool: it depends on
  * `@liquideck/core` only and never on `@liquideck/testing`.

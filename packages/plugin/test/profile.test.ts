@@ -6,7 +6,7 @@
  *
  * @see ../../../findings/05-generated-profile.md
  */
-import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, defineButton } from "@liquideck/core";
+import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, defineButton, defineFlow } from "@liquideck/core";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
@@ -167,5 +167,38 @@ describe("generateProfile", () => {
     const files = profileFiles({ ...options, uuid: fixedUuids() });
     expect(Object.keys(zipped).sort()).toEqual([...files.keys()].sort());
     expect(new TextDecoder().decode(zipped["package.json"])).toBe(files.get("package.json"));
+  });
+});
+
+describe("profileFiles with a flow on a dial", () => {
+  const flow = defineFlow({ initialState: 0, onEvent: (n) => n, surface: () => ({}) });
+  const withDial: ProfileOptions = {
+    ...options,
+    layout: { device: STREAM_DECK_PLUS_XL, keys: [{ slot: { row: 0, column: 0 }, button }], flows: [{ flow, dial: 2, actions: {} }] },
+    uuid: fixedUuids(),
+  };
+
+  it("places the action at the dial's \"dial,0\" on the encoder controller, shaped as a key placement", () => {
+    const page = json(profileFiles(withDial), `${PAGE_DIR}/manifest.json`) as {
+      Controllers: { Type: string; Actions: Record<string, Record<string, unknown>> | null }[];
+    };
+    const dials = page.Controllers[1]?.Actions ?? {};
+    expect(Object.keys(dials)).toEqual(["2,0"]);
+    expect(dials["2,0"]).toEqual({
+      ActionID: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+      LinkedTitle: true,
+      Name: "Key",
+      Plugin: { Name: "LiquiDeck", UUID: "com.liquideck.plugin", Version: "0.0.0.0" },
+      Resources: null,
+      Settings: {},
+      State: 0,
+      States: [expect.any(Object) as unknown],
+      UUID: "com.liquideck.plugin.key",
+    });
+    expect(page.Controllers[0]?.Actions?.["0,0"]).toBeDefined();
+  });
+
+  it("refuses a flow on a dial the target device lacks", () => {
+    expect(() => profileFiles({ ...withDial, device: STREAM_DECK_MOBILE })).toThrow(RangeError);
   });
 });

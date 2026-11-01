@@ -56,11 +56,12 @@ describe("pack", () => {
         "com.liquideck.plugin.sdPlugin/imgs/plugin@2x.png",
         "com.liquideck.plugin.sdPlugin/imgs/category.svg",
         "com.liquideck.plugin.sdPlugin/imgs/key.svg",
+        "com.liquideck.plugin.sdPlugin/layouts/slice.json",
       ].sort(),
     );
   });
 
-  it("writes a manifest with the package's version and the pack time as its build number, Node 24 and one keypad action", async () => {
+  it("writes a manifest with the package's version and the pack time as its build number, Node 24 and one action for keys and dials", async () => {
     const manifest = JSON.parse(await readFile(join(result.stageDir, "manifest.json"), "utf8")) as Record<string, unknown>;
     const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
     // The default build number is the pack time in whole seconds, so a later
@@ -74,8 +75,18 @@ describe("pack", () => {
     expect(manifest["Nodejs"]).toEqual({ Version: "24" });
     expect(manifest["SDKVersion"]).toBe(3);
     expect(manifest["Actions"]).toEqual([
-      expect.objectContaining({ UUID: "com.liquideck.plugin.key", Controllers: ["Keypad"], States: [{ Image: "imgs/key" }] }),
+      expect.objectContaining({
+        UUID: "com.liquideck.plugin.key",
+        Controllers: ["Keypad", "Encoder"],
+        Encoder: expect.objectContaining({ layout: "layouts/slice.json" }) as unknown,
+        States: [{ Image: "imgs/key" }],
+      }),
     ]);
+  });
+
+  it("writes the slice layout the manifest names: one pixmap filling the 200x100 slice", async () => {
+    const layout = JSON.parse(await readFile(join(result.stageDir, "layouts", "slice.json"), "utf8")) as { items: { key: string; type: string; rect: number[] }[] };
+    expect(layout.items).toEqual([expect.objectContaining({ key: "image", type: "pixmap", rect: [0, 0, 200, 100] })]);
   });
 
   it("writes a PNG plugin icon", async () => {

@@ -4,7 +4,18 @@
  * emitted. A key fed from a source is fed by the model's own polling: the
  * source is refreshed at the first tick and once per cadence after that.
  */
-import { DEFAULT_CADENCE_MS, KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, createSource, defineButton, defineEffect, defineSource } from "@liquideck/core";
+import {
+  DEFAULT_CADENCE_MS,
+  KEY_IMAGE_MS,
+  STREAM_DECK_PLUS_XL,
+  createSource,
+  defineButton,
+  defineEffect,
+  defineFlow,
+  defineLayout,
+  defineSource,
+  level,
+} from "@liquideck/core";
 import type { InputEvent, KeyPlacement, Source } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -355,5 +366,130 @@ describe("createSimulator with sources", () => {
   it("refuses a supplied source the layout never names", () => {
     const stray = createSource(defineSource({ name: "stray", shape: {}, fetch: () => Promise.resolve({}) }));
     expect(() => plusXl([{ slot, button: recorder }], [stray])).toThrow(RangeError);
+  });
+});
+
+describe("createSimulator with flows", () => {
+  /** Which level the dial turns. */
+  type Mode = "volume" | "brightness";
+  const startMode = "volume" as Mode;
+  const avDial = defineFlow({
+    children: { volume: level({ from: 50 }), brightness: level({ from: 80 }) },
+    initialState: startMode,
+    onEvent: (mode, event) => (event.type === "press" ? (mode === "volume" ? "brightness" : "volume") : mode),
+    route: (mode) => mode,
+    surface: (mode, levels) => ({ strip: { type: "text", text: `${mode} ${String(levels[mode])}` } }),
+  });
+  const noop = (value: number): number => value;
+
+  /** A Plus XL with the dial flow on dial 1 and recorders where the layout's sinks would be. */
+  function withDial() {
+    const fired: string[] = [];
+    const record = (name: string) => (value: number) => {
+      fired.push(`${name} ${String(value)}`);
+    };
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [{ flow: avDial, dial: 1, actions: { volume: { set: noop }, brightness: { set: noop } } }],
+    });
+    const clock = { now: 0 };
+    const simulator = createSimulator({
+      layout,
+      now: () => clock.now,
+      actions: [{ dial: 1, actions: { volume: { set: record("volume") }, brightness: { set: record("brightness") } } }],
+    });
+    return { clock, simulator, fired };
+  }
+
+  it("queues the flow's first surface for its slice and shows it once delivered", () => {
+    const { clock, simulator } = withDial();
+    expect(simulator.displayedSlice(1)).toBeUndefined();
+    clock.now = 2;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 50" });
+    expect(simulator.displayedSlice(0)).toBeUndefined();
+  });
+
+  it("delivers a turn as one rotate carrying the ticks, and fires the stand-in sink", () => {
+    const { clock, simulator, fired } = withDial();
+    simulator.rotate(1, 3);
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 53" });
+    expect(fired).toEqual(["volume 53"]);
+  });
+
+  it("delivers a press and routes the next turn to the other level", () => {
+    const { clock, simulator, fired } = withDial();
+    simulator.pressDial(1);
+    simulator.rotate(1, -2);
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "brightness 78" });
+    expect(fired).toEqual(["brightness 78"]);
+  });
+
+  it("shows a slice frame one key image time after the turn, through the same FIFO as a key", () => {
+    const { clock, simulator } = withDial();
+    clock.now = 10;
+    simulator.tick();
+    simulator.rotate(1, 1);
+    clock.now = 11;
+    expect(simulator.tick()).toBeCloseTo(0.35);
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 50" });
+    clock.now = 11.35;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 51" });
+  });
+
+  it("ignores a turn or press of a dial no flow sits on, and a turn of zero ticks", () => {
+    const { clock, simulator, fired } = withDial();
+    simulator.rotate(0, 3);
+    simulator.pressDial(5);
+    simulator.rotate(1, 0);
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayedSlice(0)).toBeUndefined();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 50" });
+    expect(fired).toEqual([]);
+  });
+
+  it("fires the layout's own sinks when no stand-in is supplied", () => {
+    const fired: number[] = [];
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [
+        {
+          flow: avDial,
+          dial: 0,
+          actions: {
+            volume: {
+              set: (value: number) => {
+                fired.push(value);
+              },
+            },
+            brightness: { set: noop },
+          },
+        },
+      ],
+    });
+    const simulator = createSimulator({ layout, now: () => 0 });
+    simulator.rotate(0, 4);
+    expect(fired).toEqual([54]);
+  });
+
+  it("refuses a flow on a dial the device lacks, and sinks for a dial no flow sits on", () => {
+    const actions = { volume: { set: noop }, brightness: { set: noop } };
+    expect(() => createSimulator({ layout: { device: STREAM_DECK_PLUS_XL, keys: [], flows: [{ flow: avDial, dial: 9, actions }] } })).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      createSimulator({
+        layout: { device: STREAM_DECK_PLUS_XL, keys: [], flows: [{ flow: avDial, dial: 0, actions }] },
+        actions: [{ dial: 3, actions }],
+      }),
+    ).toThrow(RangeError);
   });
 });

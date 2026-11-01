@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { IMAGES, KEY_ACTION_UUID, PLUGIN_UUID, buildManifest, manifestVersion } from "../src/manifest.js";
+import { IMAGES, KEY_ACTION_UUID, PLUGIN_UUID, buildManifest, manifestVersion, SLICE_IMAGE_KEY, SLICE_LAYOUT_PATH, buildSliceLayout } from "../src/manifest.js";
 
 describe("manifestVersion", () => {
   it("appends the build number to a three-part version", () => {
@@ -43,6 +43,11 @@ describe("buildManifest", () => {
     expect(manifest.Actions.map((action) => action.UUID)).toEqual([KEY_ACTION_UUID]);
   });
 
+  it("offers the action on keys and dials, with the full-slice layout for the strip", () => {
+    expect(manifest.Actions[0]?.Controllers).toEqual(["Keypad", "Encoder"]);
+    expect(manifest.Actions[0]?.Encoder?.layout).toBe(SLICE_LAYOUT_PATH);
+  });
+
   it("names images without extensions", () => {
     for (const image of [manifest.Icon, manifest.CategoryIcon, ...manifest.Actions.map((action) => action.Icon)]) {
       expect(image).not.toMatch(/\.(png|svg)$/i);
@@ -53,5 +58,14 @@ describe("buildManifest", () => {
   it("runs on the app's Node 24 from bin/plugin.js", () => {
     expect(manifest.Nodejs).toEqual({ Version: "24" });
     expect(manifest.CodePath).toBe("bin/plugin.js");
+  });
+});
+
+describe("buildSliceLayout", () => {
+  it("places one pixmap covering the slice exactly, under the key setFeedback uses", () => {
+    expect(buildSliceLayout(200, 100)).toEqual({
+      id: expect.any(String) as unknown,
+      items: [{ key: SLICE_IMAGE_KEY, type: "pixmap", rect: [0, 0, 200, 100], zOrder: 0 }],
+    });
   });
 });

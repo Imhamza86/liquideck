@@ -1,25 +1,32 @@
 /**
- * The deck: which button sits on which key of the Stream Deck + XL, and which
- * source feeds which button.
+ * The deck: which button sits on which key of the Stream Deck + XL, which
+ * source feeds which button, which flow sits on which dial, and which action
+ * each flow's sinks reach.
  *
  * This is plain data. The simulator runs it (`pnpm run dev`), and the profile
- * generator reads the same object to place the same buttons on the real
- * deck. To move a button, change its slot here. A key that shows data names
- * its source here and nowhere else; whatever mounts the layout supplies the
- * live source, so the tests feed the same key from a mock.
+ * generator reads the same object to place the same buttons and dials on the
+ * real deck. To move a button, change its slot here. A key that shows data
+ * names its source here and nowhere else; whatever mounts the layout
+ * supplies the live source, so the tests feed the same key from a mock. A
+ * flow's actions are bound here and nowhere else, so the tests supply
+ * recorders where the audio and display controls would be.
  */
 import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
 import { attention } from "./buttons/attention.js";
 import { counter } from "./buttons/counter.js";
 import { overdueCount } from "./buttons/overdue-count.js";
+import { avDial } from "./flows/av-dial.js";
+import { setVolume } from "./sources/audio.js";
+import { setBrightness } from "./sources/display.js";
 import { taskCounts } from "./sources/task-counts.js";
 import { toggle } from "./buttons/toggle.js";
 
 /**
  * The sample deck: the counter on the top-left key, the toggle beside it,
  * the attention key beside that, and the overdue count beside that, fed from
- * the task counts.
+ * the task counts; the AV dial on the first dial, its volume level bound to
+ * the audio control and its brightness level to the display control.
  */
 export default defineLayout({
   device: STREAM_DECK_PLUS_XL,
@@ -29,4 +36,5 @@ export default defineLayout({
     { slot: { row: 0, column: 2 }, button: attention },
     { slot: { row: 0, column: 3 }, button: overdueCount, source: taskCounts },
   ],
+  flows: [{ flow: avDial, dial: 0, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } }],
 });

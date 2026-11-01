@@ -26,7 +26,16 @@
  * which refreshes each on its client's cadence (`DEFAULT_CADENCE_MS` unless
  * the client names one), and the live button turns a failure into the
  * `Freshness` its `render` is handed, so a key keeps its last data marked
- * stale and no button writes how. Nothing here knows how to talk to a
+ * stale and no button writes how. State that changes what an input does
+ * lives in a flow, authored with `defineFlow`: a reducer over `FlowEvent`s
+ * (the dial's `rotate` and `press`, and data for a flow that accepts it)
+ * with a pure `surface` for the dial's strip slice, firing `actions` it
+ * declares by name through a recorded `act`, and composing child reducers
+ * (`defineReducer`; core ships `level`) whose state the runtime holds. The
+ * layout places a flow on a dial and binds a sink to each action, checked at
+ * compile time like sources, and the surface supplies the sinks through
+ * `bindActions` and mounts the flow with `createFlow`; a strip slice is
+ * rendered with `renderSliceImage`. Nothing here knows how to talk to a
  * device, and this package never imports the Elgato SDK.
  *
  * @packageDocumentation
@@ -41,10 +50,33 @@ export { defineEffect } from "./effect.js";
 export type { Effect } from "./effect.js";
 export { pulse } from "./effects/pulse.js";
 export type { PulseParams } from "./effects/pulse.js";
+export { createFlow, defineFlow, defineReducer } from "./flow.js";
+export type {
+  Act,
+  ActionShape,
+  ActionSink,
+  ActionSinks,
+  ChildStates,
+  Children,
+  DialEvent,
+  Flow,
+  FlowDefinition,
+  FlowEvent,
+  FlowInput,
+  FlowSinks,
+  FlowSurface,
+  NoEntries,
+  PayloadOf,
+  PressEvent,
+  Reducer,
+  RotateEvent,
+} from "./flow.js";
+export { level } from "./flows/level.js";
+export type { LevelOptions } from "./flows/level.js";
 export type { InputEvent, KeyInput, TapEvent } from "./input.js";
-export { renderKeyImage } from "./key-image.js";
+export { renderKeyImage, renderSliceImage } from "./key-image.js";
 export { defineLayout } from "./layout.js";
-export type { BoundKeys, DeckLayout, KeyPlacement } from "./layout.js";
+export type { BoundFlows, BoundKeys, DeckLayout, FlowPlacement, KeyPlacement } from "./layout.js";
 export type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
 export type { EffectDescription, RenderDescription } from "./render.js";
 export { createSourcePoller } from "./polling.js";
@@ -66,4 +98,5 @@ export type {
   SourceLogEntry,
   SourceOptions,
 } from "./source.js";
-export { bindSources } from "./wiring.js";
+export { bindActions, bindSources } from "./wiring.js";
+export type { ActionStandIn } from "./wiring.js";

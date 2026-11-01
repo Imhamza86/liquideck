@@ -21,7 +21,7 @@ const layout = await loadLayoutModule(new URL("./layout.js", import.meta.url));
 
 mountLayout(connectElgatoSdk(streamDeck, KEY_ACTION_UUID), layout, {
   report: (error: unknown) => {
-    streamDeck.logger.error("Failed to set a key image", error);
+    streamDeck.logger.error("Failed to set a key or slice image", error);
   },
   log: (message: string) => {
     streamDeck.logger.warn(message);

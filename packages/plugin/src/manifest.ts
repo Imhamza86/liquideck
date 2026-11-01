@@ -21,15 +21,48 @@ export const PLUGIN_UUID = "com.liquideck.plugin";
 export const PLUGIN_NAME = "LiquiDeck";
 
 /**
- * The UUID of the plugin's one action: a key the user project's layout fills.
+ * The UUID of the plugin's one action: a slot the user project's layout
+ * fills, on a key or on a dial.
  *
- * A profile places this action on every key the layout uses; the runtime
- * routes that key's presses to the button placed there.
+ * A profile places this action on every key and dial the layout uses; the
+ * runtime routes a key's presses to the button placed there and a dial's
+ * turns and presses to the flow placed there. The UUID keeps its original
+ * name from when the action served keys alone, so profiles made then still
+ * resolve.
  */
 export const KEY_ACTION_UUID = `${PLUGIN_UUID}.key`;
 
-/** The key action's name as the app shows it in its action list. */
+/** The action's name as the app shows it in its action list. */
 export const KEY_ACTION_NAME = "Key";
+
+/**
+ * The path, inside the `.sdPlugin` folder, of the touch-strip layout the
+ * action uses on a dial: one pixmap filling the slice.
+ */
+export const SLICE_LAYOUT_PATH = "layouts/slice.json";
+
+/**
+ * The key of the slice layout's one item. A `setFeedback` under this key
+ * replaces the whole slice image.
+ */
+export const SLICE_IMAGE_KEY = "image";
+
+/**
+ * Build the touch-strip layout a dial's slice is drawn with: one pixmap
+ * item covering the slice exactly. An item past the slice edge makes the
+ * app drop the whole layout silently (`findings/03-dials-and-touch-strip.md`),
+ * so the rect is the slice's own size and nothing else is placed.
+ *
+ * @param sliceWidth - The slice's width, in pixels.
+ * @param sliceHeight - The slice's height, in pixels.
+ * @returns The layout, ready to be written as JSON at {@link SLICE_LAYOUT_PATH}.
+ */
+export function buildSliceLayout(sliceWidth: number, sliceHeight: number): { readonly id: string; readonly items: readonly unknown[] } {
+  return {
+    id: "liquideck-slice",
+    items: [{ key: SLICE_IMAGE_KEY, type: "pixmap", rect: [0, 0, sliceWidth, sliceHeight], zOrder: 0 }],
+  };
+}
 
 /** The path, inside the `.sdPlugin` folder, of the script the app runs. */
 export const CODE_PATH = "bin/plugin.js";
@@ -97,8 +130,12 @@ export function buildManifest(version: string): Manifest {
         Name: KEY_ACTION_NAME,
         UUID: KEY_ACTION_UUID,
         Icon: IMAGES.key,
-        Tooltip: "A key your agent's layout fills.",
-        Controllers: ["Keypad"],
+        Tooltip: "A key or dial your agent's layout fills.",
+        Controllers: ["Keypad", "Encoder"],
+        Encoder: {
+          layout: SLICE_LAYOUT_PATH,
+          TriggerDescription: { Rotate: "Adjust", Push: "Switch" },
+        },
         States: [{ Image: IMAGES.key }],
         SupportedInMultiActions: false,
         UserTitleEnabled: false,

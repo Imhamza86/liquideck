@@ -15,6 +15,9 @@ const silent: DeckListeners = {
   slotDisappeared: () => undefined,
   keyDown: () => undefined,
   keyUp: () => undefined,
+  dialRotated: () => undefined,
+  dialDown: () => undefined,
+  dialUp: () => undefined,
 };
 
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
@@ -95,5 +98,60 @@ describe("createFakeSdk", () => {
   it("refuses events before anything listens", () => {
     const sdk = createFakeSdk();
     expect(() => sdk.appear({ row: 0, column: 0 })).toThrow(/mount a layout first/);
+  });
+});
+
+describe("createFakeSdk dials", () => {
+  it("records a slice image sent to a visible dial, and refuses one for a key", async () => {
+    const sdk = createFakeSdk();
+    sdk.listen(silent);
+    const dial = sdk.appear({ row: 0, column: 2 }, "Encoder");
+    const key = sdk.appear({ row: 0, column: 0 });
+    await sdk.setFeedback(dial, GOOD_IMAGE);
+    expect(sdk.calls).toEqual([{ method: "setFeedback", context: dial, image: GOOD_IMAGE }]);
+    expect(sdk.imageAt(dial)).toBe(GOOD_IMAGE);
+    expect(() => sdk.setFeedback(key, GOOD_IMAGE)).toThrow(/only dials/);
+    expect(() => sdk.setImage(dial, GOOD_IMAGE)).toThrow(/is a dial/);
+  });
+
+  it("fails on inline SVG for a slice, which the app does not render", () => {
+    const sdk = createFakeSdk();
+    sdk.listen(silent);
+    const dial = sdk.appear({ row: 0, column: 0 }, "Encoder");
+    expect(() => sdk.setFeedback(dial, '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
+  });
+
+  it("delivers turns and presses to the listeners for a dial, and refuses them for a key", () => {
+    const seen: string[] = [];
+    const sdk = createFakeSdk();
+    sdk.listen({
+      ...silent,
+      dialRotated: (context, ticks) => {
+        seen.push(`rotate ${context} ${String(ticks)}`);
+      },
+      dialDown: (context) => {
+        seen.push(`down ${context}`);
+      },
+      dialUp: (context) => {
+        seen.push(`up ${context}`);
+      },
+    });
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    const key = sdk.appear({ row: 0, column: 0 });
+    sdk.rotate(dial, -3);
+    sdk.pressDial(dial);
+    expect(seen).toEqual([`rotate ${dial} -3`, `down ${dial}`, `up ${dial}`]);
+    expect(() => {
+      sdk.rotate(key, 1);
+    }).toThrow(/cannot turn/);
+    expect(() => {
+      sdk.pressDial(key);
+    }).toThrow(/not a dial/);
+  });
+
+  it("fails on a dial the device lacks", () => {
+    const sdk = createFakeSdk();
+    sdk.listen(silent);
+    expect(() => sdk.appear({ row: 0, column: 6 }, "Encoder")).toThrow(RangeError);
   });
 });

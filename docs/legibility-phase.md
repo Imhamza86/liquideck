@@ -28,10 +28,11 @@ supervisor's and can be overturned.
   keeps the layers apart.
 - **Instrument.** Deck-kit, a Claude Code plugin with a designer and a
   curator, through which the user's agent works.
-- **Sequence.** Thirteen tickets: source base, data events, live sources,
-  layer lint, UI state spike then layer, ring glow, press gestures,
-  integrations guide, deck-kit, OmniFocus run, the tickets it produces,
-  and the whole-deck run that closes the phase.
+- **Sequence.** Fourteen tickets: source base, data events, live sources,
+  layer lint, UI state spike, then the layer with the dial, then the
+  cascade, ring glow, press gestures, integrations guide, deck-kit,
+  OmniFocus run, the tickets it produces, and the whole-deck run that
+  closes the phase.
 
 ## Intent
 
@@ -91,7 +92,8 @@ Scope of the probe in this phase (Mike's): the three count keys with
 press-to-open, counts only. The cascade stays in the arc as something the
 designer proposes, and in the parking lot as the phase's second scenario;
 the eval does not score building it. The UI state layer still ships
-(spike in ticket 5, layer in ticket 6) and proves itself on the mode-switching dial and a two-step
+(spike in ticket 5, the layer and the dial in ticket 6, the cascade in
+ticket 6b) and proves itself on the mode-switching dial and a two-step
 cascade on the simulator, so the layer exists before the scenario that
 needs it.
 
@@ -267,6 +269,58 @@ functions of parameters and time, so animation never becomes state; and
 sources remain outside, delivering data as events, so the state layer never
 performs I/O and can be driven entirely from recorded or generated events.
 
+Decided (ticket 6), the shape: a flow is a reducer plus a pure
+`surface(state, children)`, written with `defineFlow`, as the spike's
+account shaped it. One event union reaches `onEvent`: `rotate` with the
+dial's signed ticks, `press`, and `data` for a flow that declares an
+`accepts` shape; `tap` with a key's identity waits for the cascade, which
+is the first flow with keys. A flow declares the actions it fires by name
+and payload kind (`actions: { set: "number" }`, the kinds a source's shape
+uses), the layout binds a sink to each, and `onEvent` fires them through
+`act`; the calls are recorded while the reducer runs and performed after
+it returns, so a reducer is still a function of its arguments and a test
+runs it with a recorder in the sinks' place. A flow composes reducers as
+`children`: the runtime holds each child's state, `route(state, event,
+children)` names which child a dial event goes to, and the children's
+states are handed to `onEvent` and `surface` to read. A child's sinks are
+bound under the child's name, so a reducer says `act.set(next)` and never
+knows it is the volume. Core ships `level`, the clamped number a dial
+turns that tells its sink when it changes, as it ships `pulse` among the
+effects: every deck with a dial wants one, and its shape (ignore what is
+not a turn, clamp, fire on change) is the pattern a project's own reducers
+follow. Payload kinds rather than names alone because the layout's check
+has to know what a sink takes; an action with no payload is not yet
+expressible and is left for the first flow that needs one.
+
+Decided (ticket 6), locality: the event a flow routes to a child reaches
+the child first and then the flow's own `onEvent`, the same event, with the
+child's new state already in `children`. So a parent hears a child's
+change by reading the child's state, never as a second event; a child
+cannot emit upward; and a child cannot be shielded from an event the
+parent routes to it, which is why a reducer returns its state unchanged
+for an event that is not its own. Data is the flow's own and is never
+routed to a child. This holds for a cascade whose task keys are child
+buttons: the parent sees the tap and the child's new state in one call,
+which is what it needs to decide whether the cascade is finished. Left
+open until a flow needs them: a child emitting upward (a level reaching
+its limit and wanting the parent to know), and a parent withholding an
+event from a child it would otherwise route to.
+
+Decided (ticket 6), rate: nothing in the runtime coalesces what a flow
+fires, and time never enters reducer state. The device already batches a
+fast turn into one `rotate` with up to seven ticks per 50 ms event, so a
+level tells its sink at most once per event, twenty times a second at the
+worst; a sink that cannot take that rate bounds itself where it is bound,
+in the sources and actions layer, and the layout binds the bounded sink.
+Coalescing by action name in the runtime would silently drop a call for an
+action that is not idempotent, and a rate limit inside a reducer would
+need a clock in its state, which is the thing this layer keeps out.
+
+Decided (ticket 6), what a flow's surface will get later: when the
+cascade comes, a flow's `surface` is handed `Freshness` as a button's
+`render` is, so a flow that shows data marks it stale the same way; until
+a flow shows data from a source, the argument stays out of the signature.
+
 ### 3. Presentation
 
 The pure function from state to a render description. No events, no time,
@@ -329,6 +383,25 @@ lines for all this, the dev dependency and a `check:layers` script that is
 the command alone; the configuration lives in the framework and is never
 copied. The fixture runner's fifth check, `layers`, runs the same function
 on every scenario's changed work copy.
+
+Decided (ticket 6): a flow is placed on a dial beside the keys, `flows:
+[{ flow, dial, actions }]`, and `defineLayout` checks `actions` as it
+checks `source`: every action the flow and its children declare must have
+a sink taking the declared payload, nested under the child's name, so a
+missing or mistyped sink is a compile error at the `actions` line.
+`bindActions` is the sibling of `bindSources`: the surface may supply
+sinks for a dial in place of the layout's, so the sample deck's test
+mounts the real layout with recorders where the audio and display sinks
+would be. No `region` on a placement yet; the cascade's ticket adds it
+with the first flow that borrows keys. The dial's input is shaped as the
+device reports it (`findings/03-dials-and-touch-strip.md`): `rotate`
+carries the batched signed ticks, and `press` is one event for a down and
+an up until the press-gesture ticket splits short from long. The strip
+slice above the dial is drawn through the same path as a key image, a
+base64 SVG rendered by `renderSliceImage` in the slice's shape, on the
+simulator as on the deck, so what the viewer shows is the image the deck
+would show and the screenshot proves the same thing a key screenshot
+does.
 
 ## The instrument: a LiquiDeck plugin for the user's agent
 
@@ -494,10 +567,25 @@ reorder.
    written account of what the shape got right and wrong. Nothing from it
    is kept; the ticket's outcome is the account. Proof: both flows run on
    the simulator and the account is filed as a finding.
-6. **UI state layer and the first flow.** The reducer shape, composition
-   with locality, and a flow that borrows a region and gives it back,
-   informed by the spike. Proof: the mode-switching dial on the simulator,
-   with a headless test of the transitions.
+6. **UI state layer and the mode-switching dial.** The reducer shape,
+   composition with locality, actions bound at the layout, dial input and
+   the strip slice on every surface, informed by the spike. Proof: the
+   mode-switching dial on the simulator, with a headless test of the
+   transitions.
+   Decided: `defineFlow` (a reducer, `children`, `route`, declared
+   `actions` fired through a recorded `act`, a pure `surface`),
+   `defineReducer` and the shipped `level`; `flows: [{ flow, dial,
+   actions }]` on the layout with the compile-time check extended to
+   sinks; `rotate` and `press` as the dial's events; a rendered strip
+   slice on the simulator and the deck. Split from the cascade so that
+   each ticket has one visible outcome: this one is the layer and the
+   dial, the next is the first flow that borrows keys.
+6b. **The cascade.** A flow that borrows a region and gives it back:
+   `region` on a flow placement, an overlay over keys, the home slot, lists
+   in `DataShape` for the tasks it shows, `tap` with a key's identity in
+   the event union, and `Freshness` for a flow's `surface`. Proof: the
+   two-step cascade on the simulator, with a headless test that the keys
+   are returned.
 7. **Ring icon and data-driven glow.** The frame vocabulary grows what the
    OmniFocus design needs. Proof: the three keys render in the simulator
    from mocked counts.
