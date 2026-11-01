@@ -10,12 +10,15 @@ import { describe, expect, it } from "vitest";
 import { pulse } from "../src/index.js";
 import type { FrameDescription } from "../src/index.js";
 
-const params = { icon: "bell", color: "#ff3b30", periodMs: 1200 } as const;
+const params = { frame: { type: "icon", icon: "bell", color: "#ff3b30" }, periodMs: 1200 } as const;
 
-/** The glow of a frame, which for the pulse is always an icon frame. */
+/** A ring at rest, for the pulse to breathe. */
+const ring = { type: "ring", color: "#ff9500", text: "3", label: "past due" } as const;
+
+/** The glow of a frame, which for the pulse is always a frame that carries one. */
 function glowOf(frame: FrameDescription): number {
-  expect(frame.type).toBe("icon");
-  return frame.type === "icon" ? frame.glow : Number.NaN;
+  expect(frame.type).not.toBe("text");
+  return frame.type === "text" ? Number.NaN : frame.glow;
 }
 
 describe("pulse", () => {
@@ -46,8 +49,21 @@ describe("pulse", () => {
   });
 
   it("passes the icon and colour through unchanged", () => {
-    const frame = pulse.frame({ icon: "bell", color: "gold", periodMs: 1000 }, 250);
-    expect(frame).toMatchObject({ type: "icon", icon: "bell", color: "gold" });
+    const frame = pulse.frame({ frame: { type: "icon", icon: "bell", color: "gold" }, periodMs: 1000 }, 250);
+    expect(frame).toEqual({ type: "icon", icon: "bell", color: "gold", glow: 0.5 });
+  });
+
+  it("breathes a ring the same way, passing its colour, text and label through", () => {
+    const frames = [0, 600, 1200].map((timeMs) => pulse.frame({ frame: ring, periodMs: 1200 }, timeMs));
+    expect(frames).toEqual([
+      { type: "ring", color: "#ff9500", text: "3", label: "past due", glow: 0 },
+      { type: "ring", color: "#ff9500", text: "3", label: "past due", glow: 1 },
+      { type: "ring", color: "#ff9500", text: "3", label: "past due", glow: 0 },
+    ]);
+  });
+
+  it("never carries the period into the frame it produces", () => {
+    expect(Object.keys(pulse.frame({ frame: ring, periodMs: 1200 }, 0))).toEqual(["type", "color", "text", "label", "glow"]);
   });
 
   it("throws RangeError for a period that is not positive, instead of a NaN glow", () => {

@@ -8,8 +8,9 @@
  * A user project lays out its deck with `defineLayout`: the device, which
  * button sits at which `KeySlot`, and which source feeds which button, as
  * plain data every surface and tool reads. A key that changes over time
- * emits an `EffectDescription`: an `Effect` (core ships `pulse`; a project
- * writes its own with `defineEffect`) plus its parameters. Every surface
+ * emits an `EffectDescription`: an `Effect` (core ships `pulse`, which
+ * breathes any `GlowingFrame`; a project writes its own with `defineEffect`)
+ * plus its parameters. Every surface
  * routes descriptions through one `createRenderScheduler`, which holds the
  * deck's frame budget and turns effects into `FrameDescription`s at a pace
  * the deck can take. A surface lays itself out from `deviceFacts`, and one
@@ -99,7 +100,7 @@ export type {
 } from "./layout.js";
 export { BLANK_KEY, createOverlay } from "./overlay.js";
 export type { HeldSlot, Overlay, OverlayChange } from "./overlay.js";
-export type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
+export type { FrameDescription, GlowingFrame, IconDescription, IconName, RingDescription, TextDescription, UnlitFrame } from "./frame.js";
 export type { EffectDescription, RenderDescription } from "./render.js";
 export { createSourcePoller } from "./polling.js";
 export type { SourcePoller, SourcePollerOptions } from "./polling.js";

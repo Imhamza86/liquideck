@@ -10,12 +10,11 @@
 import { defineButton, pulse } from "@liquideck/core";
 
 /**
- * How the attention key pulses: the icon it shows, the colour of its glow,
- * and how long one breath takes, in milliseconds.
+ * How the attention key pulses: the bell it breathes, in its colour, and how
+ * long one breath takes, in milliseconds.
  */
 export const attentionPulse = {
-  icon: "bell",
-  color: "#ff3b30",
+  frame: { type: "icon", icon: "bell", color: "#ff3b30" },
   periodMs: 1200,
 } as const;
 
@@ -29,5 +28,5 @@ export const attention = defineButton({
   render: (asking) =>
     asking
       ? { type: "effect", effect: pulse, params: attentionPulse }
-      : { type: "icon", icon: attentionPulse.icon, color: attentionPulse.color, glow: 0 },
+      : { ...attentionPulse.frame, glow: 0 },
 });

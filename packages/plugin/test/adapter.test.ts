@@ -20,7 +20,7 @@ const attention = defineButton({
   onInput: (asking) => !asking,
   render: (asking) =>
     asking
-      ? { type: "effect", effect: pulse, params: { icon: "bell", color: "#ff3b30", periodMs: 1200 } }
+      ? { type: "effect", effect: pulse, params: { frame: { type: "icon", icon: "bell", color: "#ff3b30" }, periodMs: 1200 } }
       : { type: "icon", icon: "bell", color: "#ff3b30", glow: 0 },
 });
 

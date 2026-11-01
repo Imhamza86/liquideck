@@ -288,12 +288,15 @@ export interface FlowSurface {
 }
 
 // @public
-export type FrameDescription = TextDescription | IconDescription;
+export type FrameDescription = TextDescription | IconDescription | RingDescription;
 
 // @public
 export interface Freshness {
     readonly stale: boolean;
 }
+
+// @public
+export type GlowingFrame = IconDescription | RingDescription;
 
 // @public
 export interface HeldSlot {
@@ -414,8 +417,7 @@ export const pulse: Effect<PulseParams>;
 
 // @public
 export interface PulseParams {
-    readonly color: string;
-    readonly icon: IconName;
+    readonly frame: UnlitFrame;
     readonly periodMs: number;
 }
 
@@ -465,6 +467,15 @@ export interface RenderSchedulerOptions {
 
 // @public
 export function renderSliceImage(frame: FrameDescription, width: number, height: number): string;
+
+// @public
+export interface RingDescription {
+    readonly color: string;
+    readonly glow: number;
+    readonly label: string;
+    readonly text: string;
+    readonly type: "ring";
+}
 
 // @public
 export interface RotateEvent {
@@ -553,5 +564,8 @@ export interface TextDescription {
     readonly text: string;
     readonly type: "text";
 }
+
+// @public
+export type UnlitFrame = Omit<IconDescription, "glow"> | Omit<RingDescription, "glow">;
 
 ```
