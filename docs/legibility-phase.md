@@ -413,8 +413,9 @@ reorder.
 
 1. **Source base and mock.** A client base in core with logging, an error
    shape and a JSON Schema for its data; a mock in the testing package that
-   serves generated data. Proof: a headless test drives a key from a mocked
-   source.
+   serves generated data. Proof: a headless test subscribes to a mock built
+   on the base and sees schema-conforming events, a repeatable seed, and a
+   logged failure in the base's shape. No key yet; that is ticket 2.
 2. **Data events into buttons.** A source's data arrives at a button as an
    input event alongside taps, wired at the layout boundary, and a
    scenario can record data events. Proof: the sample deck shows a count
