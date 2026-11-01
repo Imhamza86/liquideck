@@ -1,6 +1,6 @@
 /**
  * Running a scenario: prepare a work copy of its fixture, apply the change,
- * run the four checks, report.
+ * run the five checks, report.
  *
  * The three steps are exported separately on purpose. A recorded scenario
  * uses all three. A later agent eval uses the first to hand an agent a fresh
@@ -10,7 +10,7 @@
 
 import { join } from "node:path";
 
-import { checkDescriptions, checkDiffInScope, checkProfile, checkTests, loadLayout } from "./checks.ts";
+import { checkDescriptions, checkDiffInScope, checkLayers, checkProfile, checkTests, loadLayout } from "./checks.ts";
 import type { CheckResult } from "./checks.ts";
 import { CHANGE_DIR, readScenario } from "./scenario.ts";
 import type { Scenario } from "./scenario.ts";
@@ -59,10 +59,11 @@ export async function applyScenarioChange(scenario: Scenario, workdir: string): 
 }
 
 /**
- * Step 3: the four checks on the changed copy, every one run regardless of
+ * Step 3: the five checks on the changed copy, every one run regardless of
  * the others.
  *
- * The diff is computed first, before the profile check writes `dist/`.
+ * The diff is computed first, before the profile check writes `dist/`; the
+ * layer check follows it, reading the sources before anything builds them.
  *
  * @returns The verdicts in report order.
  */
@@ -71,6 +72,7 @@ export async function runChecks(paths: WorkspacePaths, scenario: Scenario, workd
   const results: CheckResult[] = [];
 
   results.push(checkDiffInScope(await changedPaths(fixtureDir, workdir), scenario.allowedPaths));
+  results.push(await checkLayers(workdir));
 
   try {
     const layout = await loadLayout(workdir, `${workdir}.layout.mjs`);

@@ -41,6 +41,8 @@ jobs:
         run: pnpm run test
       - name: Fixture scenarios
         run: pnpm run check:fixtures
+      - name: Layer convention in the user projects
+        run: pnpm -r --parallel --aggregate-output run check:layers
       - name: API Extractor
         run: pnpm run check:api-report
       - name: Declaration rollup

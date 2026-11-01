@@ -1,12 +1,14 @@
 /**
- * The four checks a scenario runs on a changed work copy.
+ * The five checks a scenario runs on a changed work copy.
  *
  * Each check judges one thing and returns a {@link CheckResult} whose message
  * starts with the check's name, so a report says which check failed without
  * reading further. The checks are independent: every one runs even when an
- * earlier one failed, so a report (and later an eval) sees all four verdicts.
+ * earlier one failed, so a report (and later an eval) sees all five verdicts.
  *
  * - `diff-in-scope`: every path the change touched is allowed by the scenario.
+ * - `layers`: every module under `src/` sits in its layer and no import
+ *   crosses a layer rule, by the framework's own rules (`@liquideck/layers`).
  * - `descriptions`: the layout places exactly the expected keys, and each
  *   button emits the expected render descriptions for the given events.
  * - `profile`: the project's own pack command produces a profile that places
@@ -16,7 +18,8 @@
  * Deterministic by construction: descriptions are data compared field by
  * field (an effect by name plus params, never by reference); the profile is
  * compared by structure, since its UUIDs are fresh on every pack; the diff is
- * computed before any check writes build output.
+ * computed before any check writes build output; the layer check reads the
+ * sources and nothing else.
  */
 
 import { execFile } from "node:child_process";
@@ -26,6 +29,7 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, promisify } from "node:util";
 
 import type { ButtonDefinition, DeckLayout, KeyInput, RenderDescription } from "@liquideck/core";
+import { findLayerViolations, formatLayerViolation } from "@liquideck/layers";
 import { createHeadlessSurface } from "@liquideck/testing";
 import { build } from "esbuild";
 import { unzipSync } from "fflate";
@@ -35,9 +39,9 @@ import type { ExpectedKey, SerializedDescription } from "./scenario.ts";
 import type { ChangedPaths } from "./workdir.ts";
 
 /** The names of the checks, in the order a report lists them. */
-export const CHECK_NAMES = ["diff-in-scope", "descriptions", "profile", "tests"] as const;
+export const CHECK_NAMES = ["diff-in-scope", "layers", "descriptions", "profile", "tests"] as const;
 
-/** One of the four checks. */
+/** One of the five checks. */
 export type CheckName = (typeof CHECK_NAMES)[number];
 
 /**
@@ -108,6 +112,30 @@ export function checkDiffInScope(changes: ChangedPaths, allowedPaths: readonly s
     ok: true,
     message: `diff-in-scope: ${String(touched.length)} file(s) changed, all within the allowed paths${summary.length > 0 ? ` (${summary.join("; ")})` : ""}.`,
   };
+}
+
+/**
+ * Check that the project keeps to the layer convention.
+ *
+ * Runs the framework's own rules (`findLayerViolations` from
+ * `@liquideck/layers`, the same check the project's `check:layers` script
+ * runs) on the work copy's `src/`. A failure names each offending file and,
+ * for an import, the import as the author wrote it, so nobody has to read
+ * the code to see which button reached for a source.
+ *
+ * @param workdir - The work copy, after the change.
+ * @returns The verdict, one line per violation.
+ */
+export async function checkLayers(workdir: string): Promise<CheckResult> {
+  const violations = await findLayerViolations(workdir);
+  if (violations.length > 0) {
+    return {
+      check: "layers",
+      ok: false,
+      message: `layers: ${String(violations.length)} violation(s):\n${violations.map((violation) => formatLayerViolation(violation)).join("\n")}`,
+    };
+  }
+  return { check: "layers", ok: true, message: "layers: every module under src/ is in its layer and no import crosses a layer rule." };
 }
 
 /** Whether a value has the shape of a key placement: a slot and a button definition. */
