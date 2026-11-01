@@ -294,11 +294,41 @@ never inside an eval project, and a scenario still installs nothing.
 
 Call: a user project has a prescribed directory shape, one directory per
 architectural layer plus `src/layout.ts`, and the framework ships
-dependency-cruiser rules for it ("nothing under `ui/` imports from
-`sources/`"). The four layers are then enforced by a lint, not only
-described in a guide, and the fixture runner can run that lint as a
-check. The point is that nobody reads this code; an architecture that is
-only documented drifts the first time a designer agent takes a shortcut.
+dependency-cruiser rules for it. The four layers are then enforced by a
+lint, not only described in a guide, and the fixture runner runs that lint
+as a check. The point is that nobody reads this code; an architecture that
+is only documented drifts the first time a designer agent takes a shortcut.
+
+Decided (ticket 4): the places are `src/sources/`, `src/flows/`,
+`src/buttons/` and `src/layout.ts`. The two new names are chosen the way
+`sources/` already was, after what an agent puts there rather than after
+the layer's role, because under the standard the name is read on every
+import and in every listing and should say what the deck has, not what the
+framework calls it: `buttons/counter.ts` is the counter button;
+`presentation/counter.ts` is framework vocabulary. `flows/` for UI state
+also makes the design's rule a filing rule (a value a key shows is a
+button; a mode that changes what an input does is a flow in `flows/`), and
+it does not invite the thing the anti-goals forbid the way `state/` would
+(`state/store.ts`). The cost accepted: when a later ticket adds a
+presentation that is not a button (a dial face, a strip panel), the
+directory's name is revisited then, as a framework migration. `flows/` may
+be absent until ticket 6 fills it; the rules tolerate a missing layer
+directory.
+
+The rules ship in a new dev-time package, `@liquideck/layers`, not in core
+(a check is not runtime) and not in testing (a check is not a test
+library): `LAYERS` names the places, `layerRules` is the dependency-cruiser
+configuration, `findLayerViolations` runs it on a project, and the
+`liquideck-layers` command is that check for the project it runs in. The
+rules: a button or a flow never imports a source (the layout names which
+source feeds a key); a source imports no button, flow or layout; nothing
+imports the layout; every module under `src/` sits in a layer; `test/` may
+import anything. Flows and buttons importing each other is not ruled on
+until ticket 6 shows what a flow is made of. A user project writes two
+lines for all this, the dev dependency and a `check:layers` script that is
+the command alone; the configuration lives in the framework and is never
+copied. The fixture runner's fifth check, `layers`, runs the same function
+on every scenario's changed work copy.
 
 ## The instrument: a LiquiDeck plugin for the user's agent
 
@@ -451,6 +481,13 @@ reorder.
    user project, its dependency-cruiser rules, and a fifth fixture check
    that enforces them. Proof: a scenario change that imports a source from
    a button fails the check.
+   Decided: `src/sources/`, `src/flows/`, `src/buttons/`, `src/layout.ts`,
+   named after what goes in them; the rules in a new dev-time package,
+   `@liquideck/layers`, consumed through its `liquideck-layers` command
+   and `findLayerViolations`, never copied; the fixture runner's `layers`
+   check runs them on the work copy and names the file and the import. The
+   sample deck, the `counter-only` fixture and both scenarios moved into
+   the shape as the framework migration `docs/fixtures.md` allows.
 5. **UI state spike.** A throwaway build on the simulator (Mike's): the
    mode-switching dial and a two-step cascade that borrows a region and
    gives it back, written against a candidate reducer shape, with a

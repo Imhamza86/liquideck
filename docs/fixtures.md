@@ -16,7 +16,9 @@ inspection; nothing in `fixtures/` or `scenarios/` is modified by a run.
 
 `fixtures/<name>/` is a complete user project: `package.json`,
 `tsconfig.json`, `src/`, `test/`, `README.md`, laid out exactly like
-`examples/sample-deck`. Two things make it a fixture rather than an example:
+`examples/sample-deck`, in the layer shape every user project has
+(`src/sources/`, `src/flows/`, `src/buttons/`, `src/layout.ts`; see the
+sample deck's README). Two things make it a fixture rather than an example:
 
 - It is a private workspace package (`fixtures/*` in `pnpm-workspace.yaml`)
   whose framework dependencies are `workspace:^` links. The root
@@ -28,6 +30,9 @@ inspection; nothing in `fixtures/` or `scenarios/` is modified by a run.
   is a snapshot of a project at a chosen point, and it changes only when a
   framework change forces every user project to change, which is a
   deliberate migration of the fixture. Only its framework dependencies float.
+  The layer convention was one such migration: when the framework prescribed
+  `src/buttons/`, the fixture's `src/counter.ts` moved there, and so did
+  every scenario's change, in one commit that says so.
 
 The first fixture, `counter-only`, is the sample deck holding only the
 counter at the top-left key, with the counter's headless test and the
@@ -66,8 +71,8 @@ recorded in the scenario.
 - `description` is one line for people and reports.
 - `allowedPaths` lists where the change may touch the project, relative to
   its root. An entry ending in `/` allows everything under that directory,
-  matched on a path segment boundary, so `src/` allows `src/toggle.ts` and
-  not `src-old/toggle.ts`. Any other entry allows exactly that file. The list
+  matched on a path segment boundary, so `src/` allows `src/buttons/toggle.ts`
+  and not `src-old/buttons/toggle.ts`. Any other entry allows exactly that file. The list
   must not be empty; a scenario that allows nothing cannot have a change, and
   there is no allow-all.
 - `remove` (optional) lists files the change deletes, relative to the
@@ -123,8 +128,8 @@ was made, so the same checks can judge either.
    levels below the workspace root like the fixture itself, so the project's
    relative `tsconfig.json` `extends` resolves the same way.
 2. `change/` is copied over it and `remove` is applied.
-3. The four checks run. Every check runs even when an earlier one failed, so
-   a report always carries all four verdicts.
+3. The five checks run. Every check runs even when an earlier one failed, so
+   a report always carries all five verdicts.
 
 ## How the checks decide
 
@@ -134,6 +139,16 @@ Each verdict's message starts with the check's name.
   (`node_modules/` and `dist/` ignored), before any check writes build
   output. Every added, modified or deleted path must be allowed by
   `allowedPaths`; the message lists the paths outside.
+- **layers.** The copy's `src/` is checked against the framework's layer
+  rules, the same `findLayerViolations` from `@liquideck/layers` that the
+  project's own `check:layers` script runs: every module under `src/` sits
+  in `src/sources/`, `src/flows/`, `src/buttons/` or is `src/layout.ts`; a
+  button or a flow never imports a source; a source imports no button, flow
+  or layout; nothing imports the layout. `test/` may import anything. The
+  message carries one line per violation, each naming the file and, for an
+  import, the import as the author wrote it: `src/buttons/overdue-count.ts
+  imports ../sources/task-counts.js: a button never imports a source; …`.
+  Nothing is built or run; the check reads the sources.
 - **descriptions.** The copy's `src/layout.ts` is bundled with esbuild, the
   way `liquideck-plugin pack` bundles it, and imported. The layout must place
   exactly the expected slots. Each button is mounted alone on
@@ -183,12 +198,12 @@ The runner is three steps, exported from `scripts/fixtures/run.ts`:
 
 1. `prepareScenarioWorkdir` copies the fixture to a fresh work directory.
 2. `applyScenarioChange` applies the recorded `change/`.
-3. `runChecks` runs the four checks and returns the four verdicts.
+3. `runChecks` runs the five checks and returns the five verdicts.
 
 A recorded scenario uses all three. The legibility phase uses the first to
 hand an agent a fresh copy of a fixture, skips the second because the agent
 makes the change in that copy, and uses the third to judge the result against
 the same `scenario.json`. The checks never look at how the change arrived,
-only at the changed project, and they report all four verdicts rather than
+only at the changed project, and they report all five verdicts rather than
 stopping at the first failure, so the same scenario file serves both the
 recorded run in CI and a run driven by an agent.
