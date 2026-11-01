@@ -8,6 +8,9 @@ import type { ButtonDefinition } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
 import type { InputEvent } from '@liquideck/core';
 import type { RenderDescription } from '@liquideck/core';
+import type { Source } from '@liquideck/core';
+import type { SourceDefinition } from '@liquideck/core';
+import type { SourceLog } from '@liquideck/core';
 
 // @public
 export function createHeadlessSurface<State>(definition: ButtonDefinition<State>): HeadlessSurface;
@@ -18,6 +21,20 @@ export interface HeadlessSurface {
     deliver(event: InputEvent): RenderDescription;
     readonly frames: readonly FrameDescription[];
     readonly renders: readonly RenderDescription[];
+}
+
+// @public
+export interface MockSource<Data> extends Source<Data> {
+    fail(message?: string): void;
+}
+
+// @public
+export function mockSource<Data>(definition: SourceDefinition<Data>, options?: MockSourceOptions): MockSource<Data>;
+
+// @public
+export interface MockSourceOptions {
+    readonly log?: SourceLog;
+    readonly seed?: number;
 }
 
 ```
