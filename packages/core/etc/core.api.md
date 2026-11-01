@@ -24,6 +24,28 @@ export function createButton<State>(definition: ButtonDefinition<State>): Button
 export function createRenderScheduler(options: RenderSchedulerOptions): RenderScheduler;
 
 // @public
+export function createSource<Data>(definition: SourceDefinition<Data>, options?: SourceOptions): Source<Data>;
+
+// @public
+export interface DataEvent<Data> {
+    readonly data: Data;
+    readonly type: "data";
+}
+
+// @public
+export type DataOf<Shape extends DataShape> = {
+    readonly [Field in keyof Shape]: Shape[Field] extends "integer" | "number" ? number : Shape[Field] extends "string" ? string : Shape[Field] extends "boolean" ? boolean : Shape[Field] extends DataShape ? DataOf<Shape[Field]> : never;
+};
+
+// @public
+export type DataSchema = ScalarSchema | ObjectSchema;
+
+// @public
+export interface DataShape {
+    readonly [field: string]: ScalarKind | DataShape;
+}
+
+// @public
 export interface DeckLayout {
     readonly device: DeviceType;
     readonly keys: readonly KeyPlacement[];
@@ -37,6 +59,9 @@ export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;
 
 // @public
 export function defineLayout(layout: DeckLayout): DeckLayout;
+
+// @public
+export function defineSource<const Shape extends DataShape>(client: SourceClient<Shape>): SourceDefinition<DataOf<Shape>>;
 
 // @public
 export interface DeviceFacts {
@@ -73,6 +98,12 @@ export interface EffectDescription<Params = unknown> {
     readonly effect: Effect<Params>;
     readonly params: Params;
     readonly type: "effect";
+}
+
+// @public
+export interface FailureEvent {
+    readonly message: string;
+    readonly type: "failure";
 }
 
 // @public
@@ -114,6 +145,14 @@ export interface KeySlot {
 export const MAX_BACKLOG_MS = 50;
 
 // @public
+export interface ObjectSchema {
+    readonly additionalProperties: false;
+    readonly properties: Readonly<Record<string, DataSchema>>;
+    readonly required: readonly string[];
+    readonly type: "object";
+}
+
+// @public
 export const pulse: Effect<PulseParams>;
 
 // @public
@@ -143,6 +182,57 @@ export interface RenderSchedulerOptions {
     readonly frameIntervalMs?: number;
     readonly imageMs?: number;
     readonly sink: (key: string, frame: FrameDescription) => void;
+}
+
+// @public
+export type ScalarKind = "integer" | "number" | "string" | "boolean";
+
+// @public
+export interface ScalarSchema {
+    readonly type: ScalarKind;
+}
+
+// @public
+export function schemaViolations(schema: DataSchema, value: unknown): readonly string[];
+
+// @public
+export interface Source<Data> {
+    readonly name: string;
+    refresh(): Promise<SourceEvent<Data>>;
+    readonly schema: ObjectSchema;
+    subscribe(listener: (event: SourceEvent<Data>) => void): () => void;
+}
+
+// @public
+export interface SourceClient<Shape extends DataShape> {
+    fetch(): Promise<DataOf<Shape>>;
+    readonly name: string;
+    readonly shape: Shape;
+}
+
+// @public
+export interface SourceDefinition<Data> {
+    fetch(): Promise<Data>;
+    readonly name: string;
+    readonly schema: ObjectSchema;
+}
+
+// @public
+export type SourceEvent<Data> = DataEvent<Data> | FailureEvent;
+
+// @public
+export type SourceLog = (entry: SourceLogEntry) => void;
+
+// @public
+export interface SourceLogEntry {
+    readonly cause?: unknown;
+    readonly event: SourceEvent<unknown>;
+    readonly source: string;
+}
+
+// @public
+export interface SourceOptions {
+    readonly log?: SourceLog;
 }
 
 // @public
