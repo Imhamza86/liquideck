@@ -18,8 +18,9 @@ proven with `@liquideck/testing`, with no device concept anywhere.
   button imports one.
 - `src/overdue-count.ts` defines the overdue key: it declares that it accepts
   an `overdue` count and shows the last count it was fed, `…` before the
-  first, and `3 (stale)` once the source has failed. It names no source; the
-  layout does.
+  first, and `3 (stale)` while the deck marks that count stale because the
+  source has stopped delivering. It names no source and knows nothing about
+  failures; the layout names the source and the runtime owns freshness.
 - `src/layout.ts` is the deck as plain data: the device, which button sits
   on which key, and which source feeds which button. Its default export is a
   `DeckLayout`; the counter is on the top-left key, the toggle on the key
@@ -34,11 +35,13 @@ proven with `@liquideck/testing`, with no device concept anywhere.
   How the pulse looks over time is proven once, in core, for the effect.
 - `test/overdue-count.test.ts` mounts the whole layout on the headless deck
   with a `mockSource` of the task counts supplied in place of the real
-  source, refreshes the mock, and asserts that the overdue key shows the
-  generated count, then the same count marked stale after the mock fails.
+  source and moves the deck's clock: past one cadence the overdue key shows
+  the generated count with nobody calling `refresh`, and once the mock fails
+  and another cadence passes it shows the same count marked stale.
 - `test/simulator.test.ts` runs the layout on the in-memory simulator, clicks
   the counter's key and asserts on what the key shows; it also supplies the
-  mock to the simulator and sees the overdue count appear.
+  mock to the simulator and sees the overdue count the simulator's own
+  polling fetched appear.
 - `build:deck` (`liquideck-plugin pack src/layout.ts`) packs the layout into
   the installable Stream Deck plugin and the profile that places it; see
   below.
@@ -71,6 +74,9 @@ in, and `sample-deck.streamDeckProfile`, a Stream Deck + XL profile with the
 plugin's key on each placed slot. `open` the plugin file and click Install,
 then `open` the profile file and click Install: the deck switches to the
 profile, the counter appears top-left, the toggle beside it, the pulsing
-bell beside that and the overdue key beside that (showing `…`: nothing
-refreshes a source on the deck yet). After a change,
-run `build:deck` and `open` the plugin file again; the app offers Update.
+bell beside that and the overdue key beside that, which shows `…` until the
+plugin's first poll of the task counts answers, then `3`: the deck polls
+each source at the cadence it declares (30 s unless the source says
+otherwise), and a key whose source stops answering keeps its last count
+marked stale. After a change, run `build:deck` and `open` the plugin file
+again; the app offers Update.

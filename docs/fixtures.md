@@ -82,14 +82,16 @@ recorded in the scenario.
 
 An event is a tap, `{ "type": "tap" }`, or a source's event recorded in place
 of the source. A key the layout feeds from a source receives that source's
-events as input beside taps, and a scenario writes them as core's source base
-emits them: `{ "type": "data", "data": { ... } }` with the data in the
-source's own shape, or `{ "type": "failure", "message": "..." }`. The runner
-delivers a recorded event to the button exactly as a live source would, so
-the scenario needs no source at all and installs no integration; a scenario
-that bundles a layout with a source still never refreshes it. A data event
-without `data`, or a failure event without a `message`, is refused when the
-scenario is read.
+events, and a scenario writes them as core's source base emits them:
+`{ "type": "data", "data": { ... } }` with the data in the source's own
+shape, or `{ "type": "failure", "message": "..." }`. The runner delivers a
+recorded event to the key exactly as a live source would: data reaches the
+button as input, a failure never does, it marks the last data stale and the
+button's `render` sees the flag. So a recorded failure proves the stale look
+the same way a source going dark on the deck does, the scenario needs no
+source at all and installs no integration, and a scenario that bundles a
+layout with a source still never polls it. A data event without `data`, or a
+failure event without a `message`, is refused when the scenario is read.
 
 ```json
 {

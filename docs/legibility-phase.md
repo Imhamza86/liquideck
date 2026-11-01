@@ -221,6 +221,25 @@ hand-written `osascript`; the `macts` in-process work is under way in its
 own thread and nothing here blocks on it. Publishing the client as a
 shared package is a later option, not a requirement.
 
+Call: the runtime polls, not the client and not the button. Each surface
+that mounts a layout (the plugin, the simulator, the headless deck) ticks
+one core poller on the same clock it already renders on, so tests move
+that clock and the deck refreshes with nobody calling `refresh`. The
+cadence is the source's: a client says how often its data is worth
+fetching (`cadenceMs`, 30 s unless it says otherwise), because a task
+count and a stock price are stale at different rates and the key that
+shows either has no business knowing which. Only the source's author
+writes that one number; every surface honours it.
+
+Call: freshness is the runtime's, not the button's. A failed refresh never
+reaches a button's reducer. The framework keeps the last data it delivered
+and marks it stale until the next data arrives, and a button's `render`
+receives that flag beside its state. A data button therefore writes what
+stale looks like and nothing about how it got that way: no `stale` field
+in its state, no failure branch in its reducer, no way to lose the count
+and show a zero the source never delivered. A taps-only button is
+untouched: its input is taps, its freshness is always fresh.
+
 ### 2. UI state
 
 One flexible layer for UI state that scales from a count inside a key to a
@@ -424,6 +443,10 @@ reorder.
    loop: who polls, at what cadence, how a failure becomes a stale marker
    rather than a zero, in the plugin and the simulator alike. Proof: a
    mocked source that starts failing turns the key stale on Mobile.
+   Decided: every surface ticks one core poller on its render clock, at
+   the cadence the source declares; a failed refresh never reaches the
+   button, the runtime marks the last data stale and hands that flag to
+   `render`. A data button writes only what stale looks like.
 4. **Layer convention and check.** The prescribed directory shape for a
    user project, its dependency-cruiser rules, and a fifth fixture check
    that enforces them. Proof: a scenario change that imports a source from

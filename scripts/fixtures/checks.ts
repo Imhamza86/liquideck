@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, promisify } from "node:util";
 
-import type { ButtonDefinition, DeckLayout, InputEvent, RenderDescription } from "@liquideck/core";
+import type { ButtonDefinition, DeckLayout, KeyInput, RenderDescription } from "@liquideck/core";
 import { createHeadlessSurface } from "@liquideck/testing";
 import { build } from "esbuild";
 import { unzipSync } from "fflate";
@@ -219,11 +219,12 @@ export function checkDescriptions(layout: DeckLayout, keys: readonly ExpectedKey
       continue;
     }
     // Events pass through untouched: a tap as a tap, a recorded source event
-    // in place of the source. The scenario format carries any `type` and the
-    // button decides what to make of it.
+    // in place of the source, so a recorded failure turns the key stale the
+    // way a live source's would. The scenario format carries any `type` and
+    // the live button decides what to make of it.
     const surface = createHeadlessSurface(button);
     for (const event of key.events) {
-      surface.deliver(event as InputEvent);
+      surface.deliver(event as KeyInput);
     }
     const actual = surface.renders.map(serializeDescription);
     for (const [step, expected] of key.descriptions.entries()) {
