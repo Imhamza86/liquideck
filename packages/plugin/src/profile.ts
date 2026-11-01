@@ -2,9 +2,10 @@
  * The profile generator: a layout turned into a `.streamDeckProfile`.
  *
  * A profile is how LiquiDeck takes over a deck. The Stream Deck app only
- * places actions where a profile says, so for every key the layout uses the
- * profile places the plugin's action at that key's `"column,row"`, and for
- * every dial a flow sits on, at `"dial,0"` on the encoder controller. Mike
+ * places actions where a profile says, so for every key the layout uses
+ * (a button's, or a flow's home key or a slot of its region) the profile
+ * places the plugin's action at that key's `"column,row"`, and for every
+ * dial a flow sits on, at `"dial,0"` on the encoder controller. Mike
  * imports the file with one click and the app switches the deck to it at
  * once, after which every press on those keys reaches the plugin.
  *
@@ -16,7 +17,7 @@
  * the profile is for a device model, not for one unit.
  */
 
-import { deviceFacts } from "@liquideck/core";
+import { deviceFacts, placedSlots } from "@liquideck/core";
 import type { DeckLayout, DeviceType } from "@liquideck/core";
 import { zipSync } from "fflate";
 
@@ -108,21 +109,22 @@ interface ControllerManifest {
  *
  * @param options - The layout, name and plugin.
  * @returns Path to JSON text for every file in the profile.
- * @throws RangeError when a placement lies outside the device's key grid, or
- * a flow sits on a dial the device lacks.
+ * @throws RangeError when a slot the layout uses lies outside the device's
+ * key grid, or a flow sits on a dial the device lacks.
  */
 export function profileFiles(options: ProfileOptions): Map<string, string> {
   const uuid = options.uuid ?? (() => crypto.randomUUID());
   const device = deviceFacts(options.device ?? options.layout.device);
-  for (const { slot } of options.layout.keys) {
+  const slots = placedSlots(options.layout);
+  for (const slot of slots) {
     if (slot.row < 0 || slot.row >= device.keys.rows || slot.column < 0 || slot.column >= device.keys.columns) {
       throw new RangeError(
         `Slot ${String(slot.row)},${String(slot.column)} is outside the ${String(device.keys.columns)}x${String(device.keys.rows)} key grid of the ${device.name}.`,
       );
     }
   }
-  const flows = options.layout.flows ?? [];
-  for (const { dial } of flows) {
+  const dials = (options.layout.flows ?? []).flatMap((placement) => ("dial" in placement ? [placement.dial] : []));
+  for (const dial of dials) {
     if (!Number.isInteger(dial) || dial < 0 || dial >= device.dials) {
       throw new RangeError(
         `A flow sits on dial ${String(dial)}, but ${device.name} has ${device.dials === 0 ? "no dials" : `dials 0 to ${String(device.dials - 1)}`}.`,
@@ -150,12 +152,12 @@ export function profileFiles(options: ProfileOptions): Map<string, string> {
   });
 
   const keys: Record<string, unknown> = {};
-  for (const placement of options.layout.keys) {
-    keys[`${String(placement.slot.column)},${String(placement.slot.row)}`] = action();
+  for (const slot of slots) {
+    keys[`${String(slot.column)},${String(slot.row)}`] = action();
   }
-  const dials: Record<string, unknown> = {};
-  for (const placement of flows) {
-    dials[`${String(placement.dial)},0`] = action();
+  const encoders: Record<string, unknown> = {};
+  for (const dial of dials) {
+    encoders[`${String(dial)},0`] = action();
   }
 
   const page = (controllers: readonly ControllerManifest[]): string =>
@@ -191,7 +193,7 @@ export function profileFiles(options: ProfileOptions): Map<string, string> {
       `${profileDir}/Profiles/${pageId.toUpperCase()}/manifest.json`,
       page([
         { Type: "Keypad", Actions: Object.keys(keys).length === 0 ? null : keys },
-        { Type: "Encoder", Actions: Object.keys(dials).length === 0 ? null : dials },
+        { Type: "Encoder", Actions: Object.keys(encoders).length === 0 ? null : encoders },
       ]),
     ],
     [

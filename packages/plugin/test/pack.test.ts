@@ -103,7 +103,10 @@ describe("pack", () => {
         { slot: { row: 0, column: 1 } },
         { slot: { row: 0, column: 2 } },
         { slot: { row: 0, column: 3 }, button: { accepts: { overdue: "integer" } }, source: { name: "task-counts" } },
+        { slot: { row: 1, column: 4 } },
+        { slot: { row: 1, column: 6 } },
       ],
+      flows: [{ dial: 0 }, { home: { row: 1, column: 3 }, region: { from: { row: 1, column: 4 }, to: { row: 1, column: 8 } }, source: { name: "task-list" } }],
     });
   });
 

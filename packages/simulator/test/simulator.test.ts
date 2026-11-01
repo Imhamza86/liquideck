@@ -493,3 +493,133 @@ describe("createSimulator with flows", () => {
     ).toThrow(RangeError);
   });
 });
+
+describe("createSimulator with a flow on keys", () => {
+  /** A one-step cascade over a fixed list: home toggles the row, a task key completes the task. */
+  interface Task {
+    readonly id: string;
+    readonly title: string;
+  }
+  interface Cascade {
+    readonly tasks: readonly Task[];
+    readonly open: boolean;
+  }
+  const taskList = defineSource({
+    name: "task-list",
+    shape: { tasks: [{ id: "string", title: "string" }] },
+    fetch: () => Promise.resolve({ tasks: [{ id: "t1", title: "Pay rent" }, { id: "t2", title: "Call mum" }] }),
+  });
+  const closed: Cascade = { tasks: [], open: false };
+  const cascade = defineFlow({
+    accepts: { tasks: [{ id: "string", title: "string" }] },
+    actions: { complete: "string" },
+    initialState: closed,
+    onEvent: (state, event, act) => {
+      if (event.type === "data") return { ...state, tasks: event.data.tasks };
+      if (event.type !== "tap") return state;
+      if (event.key === "home") return { ...state, open: !state.open };
+      act.complete(event.key);
+      return { tasks: state.tasks.filter((task) => task.id !== event.key), open: false };
+    },
+    surface: ({ tasks, open }) => ({
+      home: { type: "text", text: open ? "close" : `${String(tasks.length)} tasks` },
+      keys: open ? tasks.map((task, column) => ({ at: { row: 0, column }, key: task.id, show: { type: "text", text: task.title } })) : [],
+    }),
+  });
+  const HOME = { row: 1, column: 3 };
+  const REGION = { from: { row: 1, column: 4 }, to: { row: 1, column: 6 } };
+  const COUNTER = { row: 1, column: 5 };
+  const counter = defineButton({
+    initialState: 0,
+    onInput: (count) => count + 1,
+    render: (count) => ({ type: "text", text: String(count) }),
+  });
+
+  /** The cascade mounted with the counter under the region, fed from the definition itself, ticked to show its first frames and the task list. */
+  async function withCascade() {
+    const completed: string[] = [];
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot: COUNTER, button: counter }],
+      flows: [{ flow: cascade, home: HOME, region: REGION, source: taskList, actions: { complete: () => undefined } }],
+    });
+    const clock = { now: 0 };
+    const simulator = createSimulator({
+      layout,
+      now: () => clock.now,
+      actions: [
+        {
+          home: HOME,
+          actions: {
+            complete: (id: string) => {
+              completed.push(id);
+            },
+          },
+        },
+      ],
+    });
+    /** Tick, let any refresh deliver, and tick again after a key image time so the FIFO shows it. */
+    async function settle(): Promise<void> {
+      simulator.tick();
+      await simulator.settled();
+      clock.now += KEY_IMAGE_MS * 4;
+      simulator.tick();
+    }
+    await settle();
+    return { clock, simulator, completed, settle };
+  }
+
+  it("shows the home key fed from the flow's source, and the counter under the region as itself", async () => {
+    const { simulator } = await withCascade();
+    expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "2 tasks" });
+    expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "0" });
+    expect(simulator.displayed({ row: 1, column: 4 })).toBeUndefined();
+  });
+
+  it("lays the tasks over the region on a home click, blank where no task is, and gives it back on the next", async () => {
+    const { simulator, settle } = await withCascade();
+    simulator.click(HOME);
+    await settle();
+    expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "close" });
+    expect(simulator.displayed({ row: 1, column: 4 })).toEqual({ type: "text", text: "Pay rent" });
+    expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "Call mum" });
+    expect(simulator.displayed({ row: 1, column: 6 })).toEqual({ type: "text", text: "" });
+    simulator.click(HOME);
+    await settle();
+    expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "2 tasks" });
+    expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "0" });
+    expect(simulator.displayed({ row: 1, column: 4 })).toEqual({ type: "text", text: "" });
+  });
+
+  it("routes a click on a borrowed slot to the flow by the key's name, never to the covered button", async () => {
+    const { simulator, settle, completed } = await withCascade();
+    simulator.click(COUNTER);
+    await settle();
+    expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "1" });
+    simulator.click(HOME);
+    await settle();
+    simulator.click(COUNTER);
+    await settle();
+    expect(completed).toEqual(["t2"]);
+    // The flow closed on completion; the counter is back with the count it kept.
+    expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "1" });
+    expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "1 tasks" });
+  });
+
+  it("swallows a click on a blank slot of the region", async () => {
+    const { simulator, settle, completed } = await withCascade();
+    simulator.click(HOME);
+    await settle();
+    simulator.click({ row: 1, column: 6 });
+    await settle();
+    expect(completed).toEqual([]);
+    expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "close" });
+  });
+
+  it("refuses to place a button on a flow's home key", async () => {
+    const { simulator } = await withCascade();
+    expect(() => {
+      simulator.place(HOME, counter);
+    }).toThrow(/Slot 1,3 is a flow's home key/);
+  });
+});

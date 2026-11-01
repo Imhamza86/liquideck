@@ -15,8 +15,12 @@
  * with its sinks, the supplied stand-ins or the layout's own, receives the
  * dial's turns and presses as events, and shows its surface on the strip
  * slice above the dial through the same scheduler and FIFO as a key image.
- * The model has no screen; the viewer draws it, and a test reads it
- * directly.
+ * A flow the layout places on a home key with a region is mounted the same
+ * way and fed from its source like a key; its keys are laid over the region
+ * through core's overlay, so a click on the region reaches the flow by the
+ * key's name while the buttons underneath stay mounted, fed and undrawn
+ * until the flow gives their slots back. The model has no screen; the
+ * viewer draws it, and a test reads it directly.
  *
  * The scheduler and the FIFO play different parts. The scheduler is the
  * plugin's side: it holds the frame budget and decides when a frame goes
@@ -27,11 +31,13 @@
  */
 
 import {
+  BLANK_KEY,
   KEY_IMAGE_MS,
   bindActions,
   bindSources,
   createButton,
   createFlow,
+  createOverlay,
   createRenderScheduler,
   createSourcePoller,
   deviceFacts,
@@ -46,6 +52,8 @@ import type {
   FlowSurface,
   FrameDescription,
   KeySlot,
+  RegionPlacement,
+  RenderDescription,
   Source,
 } from "@liquideck/core";
 
@@ -77,9 +85,9 @@ export interface SimulatorOptions {
    */
   readonly sources?: readonly Source<unknown>[];
   /**
-   * Sinks standing in for those the layout binds to a dial's flow, by dial,
-   * such as recorders in a test. A flow no stand-in names fires the layout's
-   * own sinks.
+   * Sinks standing in for those the layout binds to a flow, by its dial or
+   * home key, such as recorders in a test. A flow no stand-in names fires
+   * the layout's own sinks.
    */
   readonly actions?: readonly ActionStandIn[];
 }
@@ -103,21 +111,27 @@ export interface Simulator {
    * Mount a button definition at a key slot.
    *
    * The button starts at its `initialState` and its first frame is queued
-   * for the key at once. Placing on an occupied slot replaces the button
-   * there with a fresh mount.
+   * for the key at once, unless a flow is borrowing the slot, in which case
+   * the button waits covered until the slot is given back. Placing on an
+   * occupied slot replaces the button there with a fresh mount.
    *
-   * @param slot - Where to host the button; must lie inside the device's key grid.
+   * @param slot - Where to host the button; must lie inside the device's
+   * key grid and not be a flow's home key.
    * @param definition - The button to mount.
-   * @throws RangeError when the slot is outside the key grid.
+   * @throws RangeError when the slot is outside the key grid, or is the home
+   * key of a flow, which is the flow's alone.
    */
   place<State>(slot: KeySlot, definition: ButtonDefinition<State>): void;
 
   /**
    * Click a key, the way a finger presses it on the real deck.
    *
-   * The button hosted at the slot receives one tap, and the frame for the
-   * description it emits is queued for the key. A click on an empty slot
-   * does nothing, as on a deck.
+   * If a flow is showing one of its keys at the slot, the flow receives one
+   * tap by that key's name and the frames for the surface it produces are
+   * queued for every slot it changed. Otherwise the button hosted at the
+   * slot receives one tap, and the frame for the description it emits is
+   * queued for the key. A click on an empty slot, or on a blank slot of a
+   * borrowed region, does nothing, as on a deck.
    *
    * @param slot - The key that was clicked.
    */
@@ -239,19 +253,20 @@ function sliceKey(dial: number): string {
  *
  * Every placement in the layout is mounted as if by {@link Simulator.place},
  * so each button's first frame is already queued when this returns, and
- * every placement that names a source is subscribed to the live source
- * standing in for it, so a source's events reach the key as a click does.
- * The sources are polled from {@link Simulator.tick}; nothing is refreshed
- * until the first tick.
+ * every placement that names a source, key or flow, is subscribed to the
+ * live source standing in for it, so a source's events reach it as a click
+ * does. Each flow's first surface is queued too: its strip slice, or its
+ * home key and whatever it lays over its region. The sources are polled
+ * from {@link Simulator.tick}; nothing is refreshed until the first tick.
  *
  * @param options - The layout to simulate and, optionally, the clock and the
  * live sources.
  * @returns A deck model showing the layout once its first tick delivers.
  * @throws RangeError when a placement's slot is outside the device's key
  * grid, two placements name the same slot, a supplied source has a name
- * the layout never feeds a key from, a flow sits on a dial the device lacks
- * or on the same dial as another, or sinks are supplied for a dial no flow
- * sits on.
+ * the layout never feeds anything from, a flow's dial, home or region fails
+ * the checks core's `bindActions` makes, or sinks are supplied for a dial or
+ * home no flow sits on.
  *
  * @public
  */
@@ -298,13 +313,34 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     scheduler.tick(ticking);
   }
 
+  const overlay = createOverlay(options.layout);
+  const actions = bindActions(options.layout, options.actions);
+  /** The flow placements on keys, by their home key, to refuse a button there. */
+  const homes = new Set([...actions.keys()].flatMap((placement) => ("home" in placement ? [slotKey(placement.home)] : [])));
+
+  /**
+   * Show a button's description on its slot, unless a flow is borrowing the
+   * slot: a covered button keeps its state and is drawn when the slot is
+   * given back.
+   */
+  function showButton(slot: KeySlot, description: RenderDescription): void {
+    if (overlay.at(slot) === undefined) {
+      show(slotKey(slot), description);
+    }
+  }
+
   function place(slot: KeySlot, definition: ButtonDefinition<unknown>): void {
     assertInGrid(slot);
-    const button = createButton(definition);
     const key = slotKey(slot);
+    if (homes.has(key)) {
+      throw new RangeError(`Slot ${key} is a flow's home key; no button can be placed on it.`);
+    }
+    const button = createButton(definition);
     buttons.set(key, button);
-    scheduler.forget(key);
-    show(key, button.render());
+    if (overlay.at(slot) === undefined) {
+      scheduler.forget(key);
+    }
+    showButton(slot, button.render());
   }
 
   const taken = new Set<string>();
@@ -325,29 +361,64 @@ export function createSimulator(options: SimulatorOptions): Simulator {
 
   /** The live flow on each dial, by dial index. */
   const flows = new Map<number, Flow>();
+  /** The live flow on each home key, by its placement. */
+  const regionFlows = new Map<RegionPlacement, Flow>();
   /** Show a flow's surface: its strip frame on the slice above its dial. */
   function showFlow(dial: number, surface: FlowSurface): void {
     if (surface.strip !== undefined) {
       show(sliceKey(dial), surface.strip);
     }
   }
-  for (const [placement, sinks] of bindActions(options.layout, options.actions)) {
+  /**
+   * Show a flow's surface on keys: every slot the overlay says, and for a
+   * slot given back the button underneath as it is now, or a blank key.
+   */
+  function showOnKeys(placement: RegionPlacement, surface: FlowSurface): void {
+    for (const { slot, frame } of overlay.apply(placement, surface)) {
+      const key = slotKey(slot);
+      show(key, frame ?? buttons.get(key)?.render() ?? BLANK_KEY);
+    }
+  }
+  for (const [placement, sinks] of actions) {
     const flow = createFlow(placement.flow, sinks);
-    flows.set(placement.dial, flow);
-    showFlow(placement.dial, flow.surface());
+    if ("dial" in placement) {
+      flows.set(placement.dial, flow);
+      showFlow(placement.dial, flow.surface());
+    } else {
+      regionFlows.set(placement, flow);
+      showOnKeys(placement, flow.surface());
+    }
   }
 
   const bound = bindSources(options.layout, options.sources);
   const poller = createSourcePoller(bound.values());
   for (const [placement, source] of bound) {
-    const key = slotKey(placement.slot);
-    source.subscribe((event) => {
-      const button = buttons.get(key);
-      if (button !== undefined) {
-        show(key, button.deliver(event));
-        notify();
-      }
-    });
+    if ("slot" in placement) {
+      const { slot } = placement;
+      source.subscribe((event) => {
+        const button = buttons.get(slotKey(slot));
+        if (button !== undefined) {
+          showButton(slot, button.deliver(event));
+          notify();
+        }
+      });
+    } else if ("home" in placement) {
+      source.subscribe((event) => {
+        const flow = regionFlows.get(placement);
+        if (flow !== undefined) {
+          showOnKeys(placement, flow.deliver(event));
+          notify();
+        }
+      });
+    } else {
+      source.subscribe((event) => {
+        const flow = flows.get(placement.dial);
+        if (flow !== undefined) {
+          showFlow(placement.dial, flow.deliver(event));
+          notify();
+        }
+      });
+    }
   }
 
   /** The smaller of two waits, where `undefined` means nothing to wait for. */
@@ -362,12 +433,19 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     device,
     place,
     click(slot) {
-      const key = slotKey(slot);
-      const button = buttons.get(key);
+      const held = overlay.at(slot);
+      if (held !== undefined) {
+        const flow = regionFlows.get(held.placement);
+        if (held.key !== undefined && flow !== undefined) {
+          showOnKeys(held.placement, flow.deliver({ type: "tap", key: held.key }));
+        }
+        return;
+      }
+      const button = buttons.get(slotKey(slot));
       if (button === undefined) {
         return;
       }
-      show(key, button.deliver({ type: "tap" }));
+      showButton(slot, button.deliver({ type: "tap" }));
     },
     displayed: (slot) => shown.get(slotKey(slot)),
     rotate(dial, ticks) {

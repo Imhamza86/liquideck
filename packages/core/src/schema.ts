@@ -5,9 +5,11 @@
  * delivers, so that a mock can generate conforming data mechanically and a
  * test can check an event against it, with no fixture written by hand. This
  * module holds the small, hand-written subset of JSON Schema the framework
- * uses: four scalar kinds and closed objects of them, nested as deep as a
- * client likes. It is deliberately not a general JSON Schema implementation;
- * the subset grows only when a client's data needs a keyword it lacks.
+ * uses: four scalar kinds, closed objects of them nested as deep as a client
+ * likes, and lists of such objects. It is deliberately not a general JSON
+ * Schema implementation; the subset grows only when a client's data needs a
+ * keyword it lacks, as the list did when the first flow showed one key per
+ * record of a source's data.
  *
  * A client author never writes the schema itself. They write a
  * {@link DataShape}, the shorthand `{ overdue: "integer" }`, and
@@ -26,8 +28,21 @@
 export type ScalarKind = "integer" | "number" | "string" | "boolean";
 
 /**
+ * The shorthand for a list of records: the record's shape in square
+ * brackets, as a JSON example of the list would be written with one element.
+ * `{ tasks: [{ id: "string", title: "string" }] }` is a field holding any
+ * number of tasks, each with an id and a title.
+ *
+ * Only records can be listed, because a list exists to put one key per
+ * record on the deck; a list of bare scalars has had no need yet.
+ *
+ * @public
+ */
+export type ListShape = readonly [DataShape];
+
+/**
  * The shorthand a client author writes for the shape of its data: a field
- * name to a scalar kind, or to a nested shape.
+ * name to a scalar kind, to a nested shape, or to a list of records.
  *
  * Every field named is required, and no other field may appear; a shape
  * says exactly what a data event carries. Two counts are described whole by
@@ -36,8 +51,8 @@ export type ScalarKind = "integer" | "number" | "string" | "boolean";
  * @public
  */
 export interface DataShape {
-  /** A field's kind, or the shape of the object it holds. */
-  readonly [field: string]: ScalarKind | DataShape;
+  /** A field's kind, the shape of the object it holds, or the shape of the records it lists. */
+  readonly [field: string]: ScalarKind | DataShape | ListShape;
 }
 
 /**
@@ -56,9 +71,11 @@ export type DataOf<Shape extends DataShape> = {
       ? string
       : Shape[Field] extends "boolean"
         ? boolean
-        : Shape[Field] extends DataShape
-          ? DataOf<Shape[Field]>
-          : never;
+        : Shape[Field] extends readonly [infer Item extends DataShape]
+          ? readonly DataOf<Item>[]
+          : Shape[Field] extends DataShape
+            ? DataOf<Shape[Field]>
+            : never;
 };
 
 /**
@@ -90,14 +107,36 @@ export interface ObjectSchema {
 }
 
 /**
- * The subset of JSON Schema a source's data is described in: a scalar, or a
- * closed object of scalars and objects. A document in this subset is a valid
- * JSON Schema any standard tool can read; the framework's own validator and
- * mock read nothing more than this.
+ * A JSON Schema for a list of records: any number of items, each a closed
+ * object. This is what a {@link ListShape} compiles to.
  *
  * @public
  */
-export type DataSchema = ScalarSchema | ObjectSchema;
+export interface ArraySchema {
+  /** Discriminates a list from a scalar and an object. */
+  readonly type: "array";
+  /** The schema every item conforms to. */
+  readonly items: ObjectSchema;
+}
+
+/**
+ * The subset of JSON Schema a source's data is described in: a scalar, a
+ * closed object of scalars, objects and lists, or a list of such objects. A
+ * document in this subset is a valid JSON Schema any standard tool can read;
+ * the framework's own validator and mock read nothing more than this.
+ *
+ * @public
+ */
+export type DataSchema = ScalarSchema | ObjectSchema | ArraySchema;
+
+/**
+ * Whether a field's shape is a list: the one-item tuple, as against the
+ * object a nested shape is. `Array.isArray` alone cannot narrow a readonly
+ * tuple, so the check is named here.
+ */
+function isListShape(kind: DataShape | ListShape): kind is ListShape {
+  return Array.isArray(kind);
+}
 
 /**
  * Compile a client's shorthand shape into the JSON Schema it publishes.
@@ -109,7 +148,7 @@ export type DataSchema = ScalarSchema | ObjectSchema;
 export function schemaFor(shape: DataShape): ObjectSchema {
   const properties: Record<string, DataSchema> = {};
   for (const [field, kind] of Object.entries(shape)) {
-    properties[field] = typeof kind === "string" ? { type: kind } : schemaFor(kind);
+    properties[field] = typeof kind === "string" ? { type: kind } : isListShape(kind) ? { type: "array", items: schemaFor(kind[0]) } : schemaFor(kind);
   }
   return {
     type: "object",
@@ -123,8 +162,9 @@ export function schemaFor(shape: DataShape): ObjectSchema {
  * Check a value against a schema and name every way it departs from it.
  *
  * Each violation names the place in the value (`$` is the root, `$.a.b` a
- * nested field) and what was expected there, so a failure message can quote
- * the list as it is. A conforming value yields an empty list.
+ * nested field, `$.a[2]` the third item of a list) and what was expected
+ * there, so a failure message can quote the list as it is. A conforming
+ * value yields an empty list.
  *
  * @example
  * ```ts
@@ -169,6 +209,16 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
         violations.push(`${path}.${field}: not in the schema`);
       }
     }
+    return;
+  }
+  if (schema.type === "array") {
+    if (!Array.isArray(value)) {
+      violations.push(`${path}: expected a list, got ${show(value)}`);
+      return;
+    }
+    value.forEach((item: unknown, index) => {
+      collectViolations(schema.items, item, `${path}[${String(index)}]`, violations);
+    });
     return;
   }
   if (!isScalar(schema.type, value)) {

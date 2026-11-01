@@ -69,7 +69,7 @@ describe("createHeadlessDeck", () => {
     const deck = createHeadlessDeck(layout, { sources: [mockSource(taskCounts)] });
     expect(deck.key(COUNTER).renders).toEqual([{ type: "text", text: "0" }]);
     expect(deck.key(COUNT).renders).toEqual([{ type: "text", text: "?" }]);
-    expect(() => deck.key({ row: 3, column: 3 })).toThrow(new RangeError("The layout places nothing at slot 3,3."));
+    expect(() => deck.key({ row: 3, column: 3 })).toThrow(new RangeError("The layout places no button at slot 3,3."));
   });
 
   it("polls a supplied mock on its cadence as the clock advances, with nobody calling refresh", async () => {

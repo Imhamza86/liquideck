@@ -10,7 +10,8 @@
  * that passed once passes again. Told to fail, it fails the way a real client
  * does: its fetch rejects, and the base turns that into a failure event. It
  * keeps the client's cadence too, so a deck polls the mock exactly as it
- * would the client.
+ * would the client. A test that must know the data (which task is on which
+ * key) hands the mock fixed data to serve instead; the schema check stays.
  */
 
 import { createSource } from "@liquideck/core";
@@ -21,7 +22,7 @@ import type { DataSchema, Source, SourceDefinition, SourceLog } from "@liquideck
  *
  * @public
  */
-export interface MockSourceOptions {
+export interface MockSourceOptions<Data = unknown> {
   /**
    * The seed the generated data is derived from; an integer. The same seed
    * on the same schema always gives the same sequence of events. Defaults to
@@ -34,6 +35,15 @@ export interface MockSourceOptions {
    * logged. Defaults to the console, as for a real source.
    */
   readonly log?: SourceLog;
+
+  /**
+   * Data to serve on every refresh in place of generated data, for a test
+   * that must know what a key will show: the tasks whose titles it asserts
+   * on, say. Still checked against the client's schema by the base, so a
+   * fixture the client could not have served fails as a client's bad data
+   * would. Absent, data is generated from the schema and the seed.
+   */
+  readonly data?: Data;
 }
 
 /**
@@ -68,13 +78,16 @@ export interface MockSource<Data> extends Source<Data> {
  *
  * @param definition - The client to stand in for; only its name, schema and
  * cadence are used, never its fetch.
- * @param options - The seed and where the log goes.
- * @returns A live source serving generated data, with `fail` beside it.
+ * @param options - The seed, fixed data to serve instead, and where the log
+ * goes.
+ * @returns A live source serving generated or fixed data, with `fail`
+ * beside it.
  *
  * @public
  */
-export function mockSource<Data>(definition: SourceDefinition<Data>, options: MockSourceOptions = {}): MockSource<Data> {
+export function mockSource<Data>(definition: SourceDefinition<Data>, options: MockSourceOptions<Data> = {}): MockSource<Data> {
   const random = seededRandom(options.seed ?? 0);
+  const fixed = options.data;
   let failure: string | undefined;
 
   const source = createSource<Data>(
@@ -84,8 +97,12 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
       cadenceMs: definition.cadenceMs,
       // The generator follows the schema, which is exactly what `Data` describes;
       // the base checks the result against the schema before delivering it.
-      fetch: () =>
-        failure === undefined ? Promise.resolve(generate(definition.schema, random) as Data) : Promise.reject(new Error(failure)),
+      fetch: () => {
+        if (failure !== undefined) {
+          return Promise.reject(new Error(failure));
+        }
+        return Promise.resolve(fixed ?? (generate(definition.schema, random) as Data));
+      },
     },
     options.log === undefined ? {} : { log: options.log },
   );
@@ -98,6 +115,9 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
   };
 }
 
+/** The most items a generated list holds; the fewest is one, so a list key always has something to show. */
+const MAX_LIST_ITEMS = 4;
+
 /** A few short words, so generated text reads on a key. */
 const WORDS = ["alpha", "bravo", "cedar", "delta", "ember", "fjord", "gamma", "haven", "iris", "jade", "kite", "lumen"] as const;
 
@@ -105,7 +125,9 @@ const WORDS = ["alpha", "bravo", "cedar", "delta", "ember", "fjord", "gamma", "h
  * Generate one value conforming to a schema. Each field draws from the random
  * sequence in schema order, so the output depends only on the schema and the
  * seed. Integers are small and non-negative and numbers have two decimals,
- * since generated data ends up on keys and should read as a count would.
+ * since generated data ends up on keys and should read as a count would; a
+ * list holds one to a few items, so a row of keys made from it is neither
+ * empty nor overflowing.
  */
 function generate(schema: DataSchema, random: () => number): unknown {
   switch (schema.type) {
@@ -118,6 +140,10 @@ function generate(schema: DataSchema, random: () => number): unknown {
         }
       }
       return value;
+    }
+    case "array": {
+      const count = 1 + Math.floor(random() * MAX_LIST_ITEMS);
+      return Array.from({ length: count }, () => generate(schema.items, random));
     }
     case "integer":
       return Math.floor(random() * 100);

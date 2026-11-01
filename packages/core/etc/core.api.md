@@ -23,31 +23,37 @@ export interface ActionSinks {
 }
 
 // @public
-export interface ActionStandIn {
-    readonly actions: ActionSinks;
-    readonly dial: number;
+export type ActionStandIn = DialStandIn | RegionStandIn;
+
+// @public
+export interface ArraySchema {
+    readonly items: ObjectSchema;
+    readonly type: "array";
 }
 
 // @public
 export function bindActions(layout: DeckLayout, supplied?: readonly ActionStandIn[]): ReadonlyMap<FlowPlacement, ActionSinks>;
 
 // @public
-export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[], options?: SourceOptions): ReadonlyMap<KeyPlacement, Source<unknown>>;
+export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[], options?: SourceOptions): ReadonlyMap<Placement, Source<unknown>>;
+
+// @public
+export const BLANK_KEY: FrameDescription;
 
 // @public
 export type BoundFlows<Flows extends readonly FlowPlacement[]> = {
-    readonly [Index in keyof Flows]: Flows[Index] extends {
-        readonly flow: FlowDefinition<unknown, unknown, infer Actions, infer C>;
-    } ? [Actions] extends [never] ? [C] extends [never] ? Flows[Index] : string extends keyof C ? Flows[Index] : Flows[Index] extends {
-        readonly actions: FlowSinks<Actions, C>;
-    } ? Flows[Index] : {
-        readonly actions: FlowSinks<Actions, C>;
-    } : string extends keyof Actions ? Flows[Index] : Flows[Index] extends {
-        readonly actions: FlowSinks<Actions, C>;
-    } ? Flows[Index] : {
-        readonly actions: FlowSinks<Actions, C>;
-    } : Flows[Index];
+    readonly [Index in keyof Flows]: BoundFlowSource<Flows[Index]> extends Flows[Index] ? BoundSinks<Flows[Index]> : BoundFlowSource<Flows[Index]>;
 };
+
+// @public
+export type BoundFlowSource<P> = P extends {
+    readonly flow: FlowDefinition<unknown, infer Accepted, ActionShape, Children>;
+    readonly source: SourceDefinition<infer Served>;
+} ? unknown extends Accepted ? P : [Accepted] extends [never] ? {
+    readonly source: "this flow accepts no data: give it an `accepts` shape before feeding it from a source";
+} : [Served] extends [Accepted] ? P : {
+    readonly source: SourceDefinition<Accepted>;
+} : P;
 
 // @public
 export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
@@ -60,6 +66,19 @@ export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
         readonly source: SourceDefinition<Accepted>;
     } : Keys[Index];
 };
+
+// @public
+export type BoundSinks<P> = P extends {
+    readonly flow: FlowDefinition<unknown, unknown, infer Actions, infer C>;
+} ? [Actions] extends [never] ? [C] extends [never] ? P : string extends keyof C ? P : P extends {
+    readonly actions: FlowSinks<Actions, C>;
+} ? P : {
+    readonly actions: FlowSinks<Actions, C>;
+} : string extends keyof Actions ? P : P extends {
+    readonly actions: FlowSinks<Actions, C>;
+} ? P : {
+    readonly actions: FlowSinks<Actions, C>;
+} : P;
 
 // @public
 export interface Button {
@@ -84,10 +103,16 @@ export type ChildStates<C extends Children> = [C] extends [never] ? NoEntries : 
 };
 
 // @public
+export type ControlEvent = DialEvent | KeyTapEvent;
+
+// @public
 export function createButton<State, Data>(definition: ButtonDefinition<State, Data>): Button;
 
 // @public
 export function createFlow<State, Data, Actions extends ActionShape, C extends Children>(definition: FlowDefinition<State, Data, Actions, C>, sinks?: ActionSinks): Flow;
+
+// @public
+export function createOverlay(layout: DeckLayout): Overlay;
 
 // @public
 export function createRenderScheduler(options: RenderSchedulerOptions): RenderScheduler;
@@ -106,15 +131,15 @@ export interface DataEvent<Data> {
 
 // @public
 export type DataOf<Shape extends DataShape> = {
-    readonly [Field in keyof Shape]: Shape[Field] extends "integer" | "number" ? number : Shape[Field] extends "string" ? string : Shape[Field] extends "boolean" ? boolean : Shape[Field] extends DataShape ? DataOf<Shape[Field]> : never;
+    readonly [Field in keyof Shape]: Shape[Field] extends "integer" | "number" ? number : Shape[Field] extends "string" ? string : Shape[Field] extends "boolean" ? boolean : Shape[Field] extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Shape[Field] extends DataShape ? DataOf<Shape[Field]> : never;
 };
 
 // @public
-export type DataSchema = ScalarSchema | ObjectSchema;
+export type DataSchema = ScalarSchema | ObjectSchema | ArraySchema;
 
 // @public
 export interface DataShape {
-    readonly [field: string]: ScalarKind | DataShape;
+    readonly [field: string]: ScalarKind | DataShape | ListShape;
 }
 
 // @public
@@ -181,6 +206,17 @@ export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
 export type DialEvent = RotateEvent | PressEvent;
 
 // @public
+export interface DialPlacement extends FlowPlacementBase {
+    readonly dial: number;
+}
+
+// @public
+export interface DialStandIn {
+    readonly actions: ActionSinks;
+    readonly dial: number;
+}
+
+// @public
 export interface Effect<Params> {
     frame(params: Params, timeMs: number): FrameDescription;
     readonly name: string;
@@ -212,21 +248,31 @@ export interface FlowDefinition<State, Data = never, Actions extends ActionShape
     readonly children?: C;
     readonly initialState: State;
     onEvent(state: State, event: FlowEvent<Data>, act: Act<Actions>, children: ChildStates<C>): State;
-    route?(state: State, event: DialEvent, children: ChildStates<C>): (keyof C & string) | undefined;
-    surface(state: State, children: ChildStates<C>): FlowSurface;
+    route?(state: State, event: ControlEvent, children: ChildStates<C>): (keyof C & string) | undefined;
+    surface(state: State, children: ChildStates<C>, freshness: Freshness): FlowSurface;
 }
 
 // @public
-export type FlowEvent<Data = never> = DialEvent | ([Data] extends [never] ? never : DataEvent<Data>);
+export type FlowEvent<Data = never> = ControlEvent | ([Data] extends [never] ? never : DataEvent<Data>);
 
 // @public
-export type FlowInput = DialEvent | DataEvent<unknown>;
+export type FlowInput = ControlEvent | SourceEvent<unknown>;
 
 // @public
-export interface FlowPlacement {
+export interface FlowKey {
+    readonly at: KeySlot;
+    readonly key: string;
+    readonly show: FrameDescription;
+}
+
+// @public
+export type FlowPlacement = DialPlacement | RegionPlacement;
+
+// @public
+export interface FlowPlacementBase {
     readonly actions: ActionSinks;
-    readonly dial: number;
     readonly flow: FlowDefinition<unknown, unknown, ActionShape, Children>;
+    readonly source?: SourceDefinition<unknown>;
 }
 
 // @public
@@ -236,6 +282,8 @@ export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actio
 
 // @public
 export interface FlowSurface {
+    readonly home?: FrameDescription;
+    readonly keys?: readonly FlowKey[];
     readonly strip?: FrameDescription;
 }
 
@@ -246,6 +294,16 @@ export type FrameDescription = TextDescription | IconDescription;
 export interface Freshness {
     readonly stale: boolean;
 }
+
+// @public
+export interface HeldSlot {
+    readonly frame: FrameDescription;
+    readonly key: string | undefined;
+    readonly placement: RegionPlacement;
+}
+
+// @public
+export const HOME_KEY = "home";
 
 // @public
 export interface IconDescription {
@@ -278,9 +336,21 @@ export interface KeyPlacement {
 }
 
 // @public
+export interface KeyRegion {
+    readonly from: KeySlot;
+    readonly to: KeySlot;
+}
+
+// @public
 export interface KeySlot {
     readonly column: number;
     readonly row: number;
+}
+
+// @public
+export interface KeyTapEvent {
+    readonly key: string;
+    readonly type: "tap";
 }
 
 // Warning: (ae-forgotten-export) The symbol "LEVEL_ACTIONS" needs to be exported by the entry point index.d.ts
@@ -294,6 +364,9 @@ export interface LevelOptions {
     readonly max?: number;
     readonly min?: number;
 }
+
+// @public
+export type ListShape = readonly [DataShape];
 
 // @public
 export const MAX_BACKLOG_MS = 50;
@@ -310,7 +383,26 @@ export interface ObjectSchema {
 }
 
 // @public
+export interface Overlay {
+    apply(placement: RegionPlacement, surface: FlowSurface): readonly OverlayChange[];
+    at(slot: KeySlot): HeldSlot | undefined;
+    find(placement: RegionPlacement, key: string): KeySlot | undefined;
+}
+
+// @public
+export interface OverlayChange {
+    readonly frame: FrameDescription | undefined;
+    readonly slot: KeySlot;
+}
+
+// @public
 export type PayloadOf<Kind> = Kind extends "integer" | "number" ? number : Kind extends "string" ? string : Kind extends "boolean" ? boolean : Kind extends DataShape ? DataOf<Kind> : never;
+
+// @public
+export function placedSlots(layout: DeckLayout): readonly KeySlot[];
+
+// @public
+export type Placement = KeyPlacement | FlowPlacement;
 
 // @public
 export interface PressEvent {
@@ -332,6 +424,21 @@ export interface Reducer<State, Actions extends ActionShape = never> {
     readonly actions?: Actions;
     readonly initialState: State;
     onEvent(state: State, event: FlowEvent, act: Act<Actions>): State;
+}
+
+// @public
+export interface RegionPlacement extends FlowPlacementBase {
+    readonly home: KeySlot;
+    readonly region: KeyRegion;
+}
+
+// @public
+export function regionSlots(region: KeyRegion): readonly KeySlot[];
+
+// @public
+export interface RegionStandIn {
+    readonly actions: ActionSinks;
+    readonly home: KeySlot;
 }
 
 // @public

@@ -595,3 +595,132 @@ describe("mountLayout with a flow on a dial", () => {
     }).toThrow(RangeError);
   });
 });
+
+describe("mountLayout with a flow on keys", () => {
+  /** A one-step cascade over a fixed list: home toggles the row, a task key completes the task. */
+  interface Task {
+    readonly id: string;
+    readonly title: string;
+  }
+  interface Cascade {
+    readonly tasks: readonly Task[];
+    readonly open: boolean;
+  }
+  /** Two tasks to start with, closed; no source here, so the flow owns its list. */
+  const twoTasks: Cascade = { tasks: [{ id: "t1", title: "Pay rent" }, { id: "t2", title: "Call mum" }], open: false };
+  const cascade = defineFlow({
+    actions: { complete: "string" },
+    initialState: twoTasks,
+    onEvent: (state, event, act) => {
+      if (event.type !== "tap") return state;
+      if (event.key === "home") return { ...state, open: !state.open };
+      act.complete(event.key);
+      return { tasks: state.tasks.filter((task) => task.id !== event.key), open: false };
+    },
+    surface: ({ tasks, open }) => ({
+      home: { type: "text", text: open ? "close" : `${String(tasks.length)} tasks` },
+      keys: open ? tasks.map((task, column) => ({ at: { row: 0, column }, key: task.id, show: { type: "text", text: task.title } })) : [],
+    }),
+  });
+  const HOME = { row: 1, column: 3 };
+  const REGION = { from: { row: 1, column: 4 }, to: { row: 1, column: 6 } };
+  const COVERED = { row: 1, column: 5 };
+
+  /** The cascade on row 1 with a counter under the middle of its region and one outside; every slot on screen. */
+  function withCascade() {
+    const completed: string[] = [];
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        { slot: counterSlot, button: counter },
+        { slot: COVERED, button: counter },
+      ],
+      flows: [
+        {
+          flow: cascade,
+          home: HOME,
+          region: REGION,
+          actions: {
+            complete: (id: string) => {
+              completed.push(id);
+            },
+          },
+        },
+      ],
+    });
+    const ticker = manualTicker();
+    const sdk = createFakeSdk({ now: ticker.now });
+    mountLayout(sdk, layout, { ticker });
+    const home = sdk.appear(HOME);
+    const region = [4, 5, 6].map((column) => sdk.appear({ row: 1, column }));
+    const [left = "", middle = "", right = ""] = region;
+    return { sdk, ticker, completed, home, left, middle, right };
+  }
+
+  /** Press and release a key. */
+  function tap(sdk: ReturnType<typeof createFakeSdk>, context: string): void {
+    sdk.keyDown(context);
+    sdk.keyUp(context);
+  }
+
+  /** Whether a key image is a blank key: black with one empty line of text. */
+  function isBlank(image: string | undefined): boolean {
+    return /<tspan[^>]*><\/tspan>/.test(svgOf(image));
+  }
+
+  it("draws the home key, the covered button as itself, and a blank on an empty region slot when their slots appear", () => {
+    const { sdk, home, left, middle } = withCascade();
+    expect(svgOf(sdk.imageAt(home))).toContain(">2 tasks</tspan>");
+    expect(svgOf(sdk.imageAt(middle))).toContain(">0</tspan>");
+    // The profile put the plugin's action there, so the slot is drawn blank rather than left with the app's default icon.
+    expect(isBlank(sdk.imageAt(left))).toBe(true);
+  });
+
+  it("lays the tasks over the region on a home tap, blank where no task is, and gives it back on the next", () => {
+    const { sdk, home, left, middle, right } = withCascade();
+    tap(sdk, home);
+    expect(svgOf(sdk.imageAt(home))).toContain(">close</tspan>");
+    expect(svgOf(sdk.imageAt(left))).toContain(">Pay rent</tspan>");
+    expect(svgOf(sdk.imageAt(middle))).toContain(">Call mum</tspan>");
+    expect(isBlank(sdk.imageAt(right))).toBe(true);
+    tap(sdk, home);
+    expect(svgOf(sdk.imageAt(home))).toContain(">2 tasks</tspan>");
+    expect(svgOf(sdk.imageAt(middle))).toContain(">0</tspan>");
+    expect(isBlank(sdk.imageAt(left))).toBe(true);
+  });
+
+  it("routes a tap on a borrowed slot to the flow by the key's name, and the covered button keeps its count", () => {
+    const { sdk, completed, home, middle } = withCascade();
+    tap(sdk, middle);
+    expect(svgOf(sdk.imageAt(middle))).toContain(">1</tspan>");
+    tap(sdk, home);
+    tap(sdk, middle);
+    expect(completed).toEqual(["t2"]);
+    expect(svgOf(sdk.imageAt(middle))).toContain(">1</tspan>");
+    expect(svgOf(sdk.imageAt(home))).toContain(">1 tasks</tspan>");
+  });
+
+  it("swallows a tap on a blank slot of the region", () => {
+    const { sdk, completed, home, right } = withCascade();
+    tap(sdk, home);
+    const before = sdk.calls.length;
+    tap(sdk, right);
+    expect(completed).toEqual([]);
+    expect(sdk.calls).toHaveLength(before);
+  });
+
+  it("draws the flow's current keys on a region slot that appears while the flow is open", () => {
+    const { sdk, home, left } = withCascade();
+    sdk.disappear(left);
+    tap(sdk, home);
+    const back = sdk.appear({ row: 1, column: 4 });
+    expect(svgOf(sdk.imageAt(back))).toContain(">Pay rent</tspan>");
+  });
+
+  it("leaves the key outside the region alone", () => {
+    const { sdk, home } = withCascade();
+    const outside = sdk.appear(counterSlot);
+    tap(sdk, home);
+    expect(svgOf(sdk.imageAt(outside))).toContain(">0</tspan>");
+  });
+});

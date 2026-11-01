@@ -2,12 +2,13 @@
  * Wiring binds a layout's placements to live sources: a supplied stand-in
  * with a definition's name takes that definition's place, a definition with
  * no stand-in is mounted as the real client, and a stand-in the layout never
- * names is refused.
+ * names is refused. It binds sinks to flows the same way, and checks where
+ * the layout puts each flow against the device.
  */
 import { describe, expect, it } from "vitest";
 
 import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, bindActions, bindSources, createSource, defineButton, defineFlow, defineLayout, defineSource, level } from "../src/index.js";
-import type { KeyPlacement, SourceLogEntry } from "../src/index.js";
+import type { KeyPlacement, RegionPlacement, SourceLogEntry } from "../src/index.js";
 
 const taskCounts = defineSource({
   name: "task-counts",
@@ -96,10 +97,39 @@ describe("bindSources", () => {
     expect(own.map((entry) => entry.source)).toEqual(["task-counts"]);
   });
 
+  it("binds a flow placement to its source like a key, sharing the live source with keys naming the same definition", () => {
+    const counted = defineFlow({
+      accepts: { overdue: "integer" },
+      initialState: 0,
+      onEvent: (n, event) => (event.type === "data" ? event.data.overdue : n),
+      surface: () => ({}),
+    });
+    const placement = { flow: counted, home: { row: 3, column: 0 }, region: { from: { row: 3, column: 1 }, to: { row: 3, column: 2 } }, source: taskCounts, actions: {} } as const;
+    const withFlow = defineLayout({ ...layout, flows: [placement] });
+    const mock = createSource(taskCounts);
+    const bound = bindSources(withFlow, [mock]);
+    expect(bound.get(placement)).toBe(mock);
+    expect(bound.get(firstCountKey)).toBe(mock);
+    expect(bound.size).toBe(4);
+  });
+
+  it("accepts a supplied source only a flow names", () => {
+    const shown = defineFlow({
+      accepts: { celsius: "number" },
+      initialState: 0,
+      onEvent: (n, event) => (event.type === "data" ? event.data.celsius : n),
+      surface: () => ({}),
+    });
+    const placement = { flow: shown, dial: 0, source: weather, actions: {} } as const;
+    const onlyFlow = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
+    const mock = createSource(weather);
+    expect(bindSources(onlyFlow, [mock]).get(placement)).toBe(mock);
+  });
+
   it("refuses a supplied source the layout feeds no key from", () => {
     const stray = createSource(defineSource({ name: "stray", shape: {}, fetch: () => Promise.resolve({}) }));
     expect(() => bindSources(layout, [stray])).toThrow(
-      new RangeError('A source named "stray" was supplied, but the layout feeds no key from a source of that name (it names "task-counts", "weather").'),
+      new RangeError('A source named "stray" was supplied, but the layout feeds nothing from a source of that name (it names "task-counts", "weather").'),
     );
   });
 });
@@ -157,5 +187,89 @@ describe("bindActions", () => {
   it("refuses a stand-in for a dial no flow sits on", () => {
     const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [{ flow: avDial, dial: 1, actions: bound }] });
     expect(() => bindActions(layout, [{ dial: 3, actions: bound }])).toThrow(/dial 3, but no flow sits on it \(flows sit on 1\)/);
+  });
+});
+
+describe("bindActions for flows on keys", () => {
+  const complete = (id: string): string => id;
+  const cascade = defineFlow({
+    actions: { complete: "string" },
+    initialState: null,
+    onEvent: (state, event, act) => {
+      if (event.type === "tap") act.complete(event.key);
+      return state;
+    },
+    surface: () => ({}),
+  });
+  const home = { row: 1, column: 3 };
+  const region = { from: { row: 1, column: 4 }, to: { row: 1, column: 8 } };
+  const onKeys = (placement: Partial<Pick<RegionPlacement, "home" | "region">>, keys: readonly KeyPlacement[] = []) =>
+    defineLayout({ device: STREAM_DECK_PLUS_XL, keys, flows: [{ flow: cascade, home, region, actions: { complete }, ...placement }] });
+
+  it("binds a flow on keys to the layout's sinks, or a stand-in named by its home key", () => {
+    const placement = { flow: cascade, home, region, actions: { complete } } as const;
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
+    expect(bindActions(layout).get(placement)).toBe(placement.actions);
+    const standIn = { complete };
+    expect(bindActions(layout, [{ home: { row: 1, column: 3 }, actions: standIn }]).get(placement)).toBe(standIn);
+  });
+
+  it("refuses a stand-in for a home key no flow has", () => {
+    expect(() => bindActions(onKeys({}), [{ home: { row: 0, column: 0 }, actions: { complete } }])).toThrow(/home key 0,0, but no flow has that home/);
+  });
+
+  it("allows buttons under the region: they are covered, not displaced", () => {
+    const layout = onKeys({}, [{ slot: { row: 1, column: 5 }, button: counter }]);
+    expect(bindActions(layout).size).toBe(1);
+  });
+
+  it("refuses a home or region outside the key grid", () => {
+    expect(() => bindActions(onKeys({ home: { row: 4, column: 0 } }))).toThrow(/home key 4,0 is outside the 9x4 key grid/);
+    expect(() => bindActions(onKeys({ region: { from: { row: 1, column: 4 }, to: { row: 1, column: 9 } } }))).toThrow(/region from 1,4 to 1,9 is outside/);
+  });
+
+  it("refuses a region whose corners are not top-left to bottom-right", () => {
+    expect(() => bindActions(onKeys({ region: { from: { row: 1, column: 8 }, to: { row: 1, column: 4 } } }))).toThrow(/not top-left to bottom-right/);
+  });
+
+  it("refuses a home inside its own region", () => {
+    expect(() => bindActions(onKeys({ home: { row: 1, column: 6 } }))).toThrow(/home key 1,6 lies inside the region/);
+  });
+
+  it("refuses a button on the home key", () => {
+    expect(() => bindActions(onKeys({}, [{ slot: home, button: counter }]))).toThrow(/home key 1,3 has a button placed on it/);
+  });
+
+  it("refuses two flows claiming one key, as home or region", () => {
+    const first = { flow: cascade, home, region, actions: { complete } };
+    const overlapping = { ...first, home: { row: 2, column: 0 }, region: { from: { row: 1, column: 8 }, to: { row: 2, column: 8 } } };
+    expect(() => bindActions(defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [first, overlapping] }))).toThrow(
+      /Two flows claim key 1,8: one as its region, another as its region/,
+    );
+    const homeInRegion = { ...first, home: { row: 1, column: 5 }, region: { from: { row: 3, column: 0 }, to: { row: 3, column: 1 } } };
+    expect(() => bindActions(defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [first, homeInRegion] }))).toThrow(
+      /Two flows claim key 1,5: one as its region, another as its home key/,
+    );
+  });
+
+  it("checks a flow on keys and one on a dial side by side", () => {
+    const noop = (value: number): number => value;
+    const startMode = "volume" as "volume" | "brightness";
+    const avDial = defineFlow({
+      children: { volume: level({ from: 50 }), brightness: level({ from: 80 }) },
+      initialState: startMode,
+      onEvent: (mode) => mode,
+      route: (mode) => mode,
+      surface: () => ({}),
+    });
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [
+        { flow: avDial, dial: 0, actions: { volume: { set: noop }, brightness: { set: noop } } },
+        { flow: cascade, home, region, actions: { complete } },
+      ],
+    });
+    expect(bindActions(layout).size).toBe(2);
   });
 });

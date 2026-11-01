@@ -50,6 +50,19 @@ no configuration for them.
   one a turn goes to, a press that switches the mode, and a strip surface
   that shows the mode and its value. The levels tell their `set` sinks when
   they change; the flow names no control.
+- `src/sources/tasks.ts` defines the task list source (a list of tasks,
+  each an id and a title, served from a list kept in the file) and the
+  `completeTask` action, which removes a task from that list and logs it,
+  until a client for a real task app replaces both.
+- `src/flows/task-cascade.ts` defines the task cascade flow: a home key
+  that reads how many tasks are open (`4 tasks`, `4 tasks (stale)` when
+  the list has stopped answering) and, when tapped, lays one key per task
+  over the region the layout lends it; a tap on a task shows that task
+  alone with a `done` key beside it, `done` fires `complete` with the
+  task's id and the row goes away, and a tap on the home key or on the
+  task again closes the row. The flow places its keys relative to the
+  region and hears taps by the names it gave them, so it names no slot,
+  no source and no sink.
 - `src/buttons/overdue-count.ts` defines the overdue key: it declares that it accepts
   an `overdue` count and shows the last count it was fed, `…` before the
   first, and `3 (stale)` while the deck marks that count stale because the
@@ -57,13 +70,17 @@ no configuration for them.
   failures; the layout names the source and the runtime owns freshness.
 - `src/layout.ts` is the deck as plain data: the device, which button sits
   on which key, which source feeds which button, which flow sits on which
-  dial, and which sink each of its actions reaches. Its default export is a
-  `DeckLayout`; the counter is on the top-left key, the toggle on the key
-  beside it, the attention key beside that, and the overdue key beside that,
-  fed from the task counts; the AV dial is on the first dial, its volume
-  level bound to `setVolume` and its brightness level to `setBrightness`.
-  Move a button by changing its slot here; move the dial by changing its
-  index.
+  dial or home key, which region a flow may borrow, and which sink each of
+  its actions reaches. Its default export is a `DeckLayout`; the counter is
+  on the top-left key, the toggle on the key beside it, the attention key
+  beside that, and the overdue key beside that, fed from the task counts;
+  on the second row a counter and a toggle sit under the task cascade's
+  region (columns 4 to 8), with the cascade's home key at column 3, fed
+  from the task list and its `complete` bound to `completeTask`; the AV
+  dial is on the first dial, its volume level bound to `setVolume` and its
+  brightness level to `setBrightness`. Move a button by changing its slot
+  here; move the dial by changing its index; move the cascade by changing
+  its home and region.
 - `test/counter.test.ts` mounts the counter on the headless surface, delivers
   two taps and asserts on the emitted render descriptions.
 - `test/toggle.test.ts` does the same for the toggle: off at mount, then on,
@@ -82,6 +99,14 @@ no configuration for them.
   recorders heard: volume from 50 by the turn's ticks, brightness from 80
   after a press, volume again where it was left after another, and nothing
   said to a control whose level did not change.
+- `test/task-cascade.test.ts` mounts the whole layout on the headless deck
+  with a mock of the task list serving four known tasks and a recorder in
+  place of `completeTask`, and asserts by hand from the flow as written:
+  the home key reads `4 tasks` and the counter and toggle under the region
+  show themselves; a home tap lays the four titles over the region with
+  the fifth slot blank; a task tap shows that task and `done`, and `done`
+  fires `complete` with its id; and once the row closes every covered key
+  shows what it showed before, the counter with the count it kept.
 - `test/simulator.test.ts` runs the layout on the in-memory simulator, clicks
   the counter's key and asserts on what the key shows; it also supplies the
   mock to the simulator and sees the overdue count the simulator's own
@@ -106,7 +131,11 @@ device and opens the browser. The project carries no page or bootstrap of its
 own; the layout is all it contributes. The first dial is the AV dial: the
 strip slice above it reads `volume 50`; the wheel over the knob, or the
 arrows beside it, turn it, and a click on the knob presses it and switches
-the slice to `brightness 80`.
+the slice to `brightness 80`. On the second row, the key reading `4 tasks`
+is the cascade's home: a click lays the four tasks over the keys to its
+right, a click on a task shows it with `done` beside it, and `done` or a
+second click on the home key gives the row back, the counter and the toggle
+under it as they were.
 
 ## Putting the deck on the real Stream Deck
 
@@ -127,5 +156,7 @@ each source at the cadence it declares (30 s unless the source says
 otherwise), and a key whose source stops answering keeps its last count
 marked stale. The strip slice above the first dial reads `volume 50`;
 turning the dial changes the number and logs the value the audio control
-was given, pressing it switches the slice to `brightness 80`. After a change, run `build:deck` and `open` the plugin file
+was given, pressing it switches the slice to `brightness 80`. The profile
+also places the action on the cascade's home key and every key of its
+region, so the second row works as it does in the simulator. After a change, run `build:deck` and `open` the plugin file
 again; the app offers Update.
