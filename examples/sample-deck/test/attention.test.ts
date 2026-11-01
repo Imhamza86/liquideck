@@ -9,7 +9,7 @@ import { pulse } from "@liquideck/core";
 import { createHeadlessSurface } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
-import { attention, attentionPulse } from "../src/attention.js";
+import { attention, attentionPulse } from "../src/buttons/attention.js";
 
 describe("attention", () => {
   it("asks for attention with the pulse effect before any tap", () => {

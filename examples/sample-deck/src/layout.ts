@@ -10,11 +10,11 @@
  */
 import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
-import { attention } from "./attention.js";
-import { counter } from "./counter.js";
-import { overdueCount } from "./overdue-count.js";
+import { attention } from "./buttons/attention.js";
+import { counter } from "./buttons/counter.js";
+import { overdueCount } from "./buttons/overdue-count.js";
 import { taskCounts } from "./sources/task-counts.js";
-import { toggle } from "./toggle.js";
+import { toggle } from "./buttons/toggle.js";
 
 /**
  * The sample deck: the counter on the top-left key, the toggle beside it,

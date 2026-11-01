@@ -7,7 +7,7 @@
  */
 import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
-import { counter } from "./counter.js";
+import { counter } from "./buttons/counter.js";
 
 /**
  * The deck: the counter on the top-left key.

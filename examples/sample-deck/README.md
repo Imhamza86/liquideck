@@ -4,19 +4,43 @@ A sample LiquiDeck user project: the folder a user's agent would own. It holds
 the example buttons, written against the `@liquideck/core` authoring API and
 proven with `@liquideck/testing`, with no device concept anywhere.
 
-- `src/counter.ts` defines the counter button: a tap adds one to the number on
-  the key.
-- `src/toggle.ts` defines the toggle button: a tap flips it between on and
-  off.
-- `src/attention.ts` defines the attention key: a bell that pulses red (core's
-  `pulse` effect, with the colour and period set in this file) until a tap
-  acknowledges it; the next tap makes it pulse again.
+## The shape of the project
+
+`src/` has one place for each layer of the deck, and a module goes in the
+layer it belongs to:
+
+- `src/sources/`: sources and actions, the clients that reach outside the
+  project (a task app's counts). A source knows nothing about keys or pixels
+  and imports no button, flow or layout.
+- `src/flows/`: UI state, a flow for each mode that changes what an input
+  does (a dial that adjusts volume until pressed, then brightness). Empty
+  until the deck has one; the directory may be absent.
+- `src/buttons/`: presentation, one button per file, state in and a render
+  description out. A button never imports a source: it declares the data it
+  accepts, and the layout names which source feeds it.
+- `src/layout.ts`: layout and wiring, the one module that imports buttons
+  and sources together and says which sits where and what feeds what.
+  Nothing imports the layout.
+
+`test/` may import anything. `pnpm run check:layers` (the `liquideck-layers`
+command from `@liquideck/layers`) checks the project against these rules and
+names the file and the import of anything that crosses them; it is part of
+`pnpm run check`. The rules live in the framework, so this project carries
+no configuration for them.
+
+## What is here
+
+- `src/buttons/counter.ts` defines the counter button: a tap adds one to the
+  number on the key.
+- `src/buttons/toggle.ts` defines the toggle button: a tap flips it between
+  on and off.
+- `src/buttons/attention.ts` defines the attention key: a bell that pulses
+  red (core's `pulse` effect, with the colour and period set in this file)
+  until a tap acknowledges it; the next tap makes it pulse again.
 - `src/sources/task-counts.ts` defines the task counts source on core's source
   base: its name, the shape of its data (`overdue` and `dueToday` counts) and
-  a fetch, which for now answers with fixed counts. Sources live in their own
-  directory: they are the only layer that reaches outside the project, and no
-  button imports one.
-- `src/overdue-count.ts` defines the overdue key: it declares that it accepts
+  a fetch, which for now answers with fixed counts.
+- `src/buttons/overdue-count.ts` defines the overdue key: it declares that it accepts
   an `overdue` count and shows the last count it was fed, `…` before the
   first, and `3 (stale)` while the deck marks that count stale because the
   source has stopped delivering. It names no source and knows nothing about
