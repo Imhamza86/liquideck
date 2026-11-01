@@ -3,23 +3,37 @@
  *
  * It lays out the device from its facts (keys at their image size, one strip
  * slice and one dial per dial), turns a click on a key into
- * {@link Simulator.click}, and repaints keys from {@link Simulator.displayed}
- * whenever a tick delivers something. Each key shows the very image core's
- * key renderer would send to the real deck for that frame. It keeps no state
- * of its own: every pixel it shows comes from the model, so what a test reads
- * from the model is what a person sees here.
+ * {@link Simulator.click}, a click on a dial into {@link Simulator.pressDial}
+ * and the wheel over a dial, or its arrow buttons, into
+ * {@link Simulator.rotate}, and repaints keys and slices from
+ * {@link Simulator.displayed} and {@link Simulator.displayedSlice} whenever a
+ * tick delivers something. Each key and each slice shows the very image
+ * core's renderer would send to the real deck for that frame. It keeps no
+ * deck state of its own: every pixel it shows comes from the model, so what
+ * a test reads from the model is what a person sees here. The one thing it
+ * remembers is how far each knob has been turned, to draw its notch.
  *
- * Dials and the strip are drawn so the layout is true to the device; they
- * take no input and show nothing yet.
+ * Wheel ticks within one device grid interval are batched into one `rotate`
+ * event, as the device batches a fast turn, so a flow on the simulator sees
+ * the same shape of input as on the deck.
  */
 
-import { renderKeyImage } from "@liquideck/core";
+import { renderKeyImage, renderSliceImage } from "@liquideck/core";
 import type { FrameDescription, KeySlot } from "@liquideck/core";
 
 import type { Simulator } from "./simulator.js";
 
 /** The gap between keys and between dials, in CSS px. */
 const GAP = 16;
+
+/**
+ * How long wheel ticks on a dial are gathered before one `rotate` event is
+ * delivered, in ms: the device's input grid (`findings/03-dials-and-touch-strip.md`).
+ */
+const ROTATE_BATCH_MS = 50;
+
+/** How far a knob's notch turns per tick, in degrees. */
+const DEGREES_PER_TICK = 15;
 
 /** The viewer's look, attached once per document. */
 const STYLE = `
@@ -67,11 +81,44 @@ const STYLE = `
   align-self: stretch;
 }
 .liquideck-dial {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.liquideck-knob {
+  position: relative;
   width: 72px;
   height: 72px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
   background: #3a3a3c;
   box-shadow: inset 0 0 0 6px #2c2c2e;
+  cursor: pointer;
+}
+.liquideck-knob:active {
+  filter: brightness(1.4);
+}
+.liquideck-notch {
+  position: absolute;
+  top: 8px;
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 14px;
+  border-radius: 3px;
+  background: #f2f2f7;
+  transform-origin: 3px 28px;
+}
+.liquideck-turn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #2c2c2e;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 `;
 
@@ -85,16 +132,23 @@ function backgroundFor(frame: FrameDescription | undefined, size: number): strin
   return frame === undefined ? "" : `url("${renderKeyImage(frame, size)}")`;
 }
 
+/** The CSS background for a strip slice showing a frame, or none for an empty slice. */
+function sliceBackgroundFor(frame: FrameDescription | undefined, width: number, height: number): string {
+  return frame === undefined ? "" : `url("${renderSliceImage(frame, width, height)}")`;
+}
+
 /**
  * Draw a simulator into a DOM element and keep the drawing current.
  *
- * Clicking a key clicks the simulator's slot. A loop driven by
- * {@link Simulator.tick} runs the scheduler, the source poller and the FIFO
- * when they have something due and repaints the keys that changed, so an
- * effect pulses at the scheduler's pace, a source's data appears on its key
- * once per cadence, and a backlog in the FIFO would be visible as lag,
- * exactly as on the device. A click, or a source delivering between ticks,
- * wakes the loop at once rather than waiting out the current sleep.
+ * Clicking a key clicks the simulator's slot; clicking a knob presses its
+ * dial; the wheel over a knob, or the arrow buttons beside it, turn the
+ * dial. A loop driven by {@link Simulator.tick} runs the scheduler, the
+ * source poller and the FIFO when they have something due and repaints the
+ * keys and slices that changed, so an effect pulses at the scheduler's
+ * pace, a source's data appears on its key once per cadence, and a backlog
+ * in the FIFO would be visible as lag, exactly as on the device. A click, a
+ * turn, or a source delivering between ticks, wakes the loop at once rather
+ * than waiting out the current sleep.
  *
  * @param root - The element to draw into; its existing content is replaced.
  * @param simulator - The deck model to draw and drive.
@@ -137,12 +191,48 @@ export function mountViewer(root: HTMLElement, simulator: Simulator): void {
 
   const strip = doc.createElement("div");
   strip.className = "liquideck-strip";
+  const sliceElements: HTMLElement[] = [];
   for (let index = 0; index < device.strip.slices; index += 1) {
     const slice = doc.createElement("div");
     slice.className = "liquideck-slice";
     slice.style.width = `${String(device.strip.sliceWidth)}px`;
     slice.style.height = `${String(device.strip.sliceHeight)}px`;
+    slice.setAttribute("aria-label", `Strip slice ${String(index)}`);
     strip.append(slice);
+    sliceElements.push(slice);
+  }
+
+  /**
+   * Turn a dial by some ticks, batched: ticks arriving within one grid
+   * interval of the first are delivered together as one `rotate`, as the
+   * device delivers a fast turn. The knob's notch turns at once.
+   */
+  const pending = new Map<number, { ticks: number; timer: ReturnType<typeof setTimeout> }>();
+  const turned = new Map<number, number>();
+  const notches = new Map<number, HTMLElement>();
+  function turn(index: number, ticks: number): void {
+    const angle = (turned.get(index) ?? 0) + ticks;
+    turned.set(index, angle);
+    const notch = notches.get(index);
+    if (notch !== undefined) {
+      notch.style.transform = `rotate(${String(angle * DEGREES_PER_TICK)}deg)`;
+    }
+    const batch = pending.get(index);
+    if (batch !== undefined) {
+      batch.ticks += ticks;
+      return;
+    }
+    pending.set(index, {
+      ticks,
+      timer: setTimeout(() => {
+        const due = pending.get(index);
+        pending.delete(index);
+        if (due !== undefined && due.ticks !== 0) {
+          simulator.rotate(index, due.ticks);
+          wake();
+        }
+      }, ROTATE_BATCH_MS),
+    });
   }
 
   const dials = doc.createElement("div");
@@ -150,23 +240,67 @@ export function mountViewer(root: HTMLElement, simulator: Simulator): void {
   for (let index = 0; index < device.dials; index += 1) {
     const dial = doc.createElement("div");
     dial.className = "liquideck-dial";
-    dial.setAttribute("aria-label", `Dial ${String(index)}`);
+
+    const left = doc.createElement("button");
+    left.type = "button";
+    left.className = "liquideck-turn";
+    left.textContent = "\u21BA";
+    left.setAttribute("aria-label", `Turn dial ${String(index)} counter-clockwise`);
+    left.addEventListener("click", () => {
+      turn(index, -1);
+    });
+
+    const knob = doc.createElement("button");
+    knob.type = "button";
+    knob.className = "liquideck-knob";
+    knob.setAttribute("aria-label", `Dial ${String(index)}`);
+    const notch = doc.createElement("span");
+    notch.className = "liquideck-notch";
+    knob.append(notch);
+    notches.set(index, notch);
+    knob.addEventListener("click", () => {
+      simulator.pressDial(index);
+      wake();
+    });
+    knob.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const ticks = Math.sign(event.deltaY);
+      if (ticks !== 0) {
+        turn(index, ticks);
+      }
+    });
+
+    const right = doc.createElement("button");
+    right.type = "button";
+    right.className = "liquideck-turn";
+    right.textContent = "\u21BB";
+    right.setAttribute("aria-label", `Turn dial ${String(index)} clockwise`);
+    right.addEventListener("click", () => {
+      turn(index, 1);
+    });
+
+    dial.append(left, knob, right);
     dials.append(dial);
   }
 
   deck.append(keys, strip, dials);
   root.replaceChildren(deck);
 
-  /** The image each key currently shows, so an unchanged key is not repainted. */
+  /** The image each key and slice currently shows, so an unchanged one is not repainted. */
   const painted = new Map<HTMLElement, string>();
+  function repaint(element: HTMLElement, background: string): void {
+    if (painted.get(element) !== background) {
+      painted.set(element, background);
+      element.style.backgroundImage = background;
+    }
+  }
   function paint(): void {
     for (const key of keyElements) {
-      const background = backgroundFor(simulator.displayed(slotOf(key)), device.keyImageSize);
-      if (painted.get(key) !== background) {
-        painted.set(key, background);
-        key.style.backgroundImage = background;
-      }
+      repaint(key, backgroundFor(simulator.displayed(slotOf(key)), device.keyImageSize));
     }
+    sliceElements.forEach((slice, index) => {
+      repaint(slice, sliceBackgroundFor(simulator.displayedSlice(index), device.strip.sliceWidth, device.strip.sliceHeight));
+    });
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -11,8 +11,12 @@
  * real client, and the model polls those sources on its clock through
  * core's poller, as the real deck does: a source is refreshed at the first
  * tick and then once per cadence, so `pnpm run dev` shows live data with
- * nobody calling `refresh`. The model has no screen; the viewer draws it,
- * and a test reads it directly.
+ * nobody calling `refresh`. A flow the layout places on a dial is mounted
+ * with its sinks, the supplied stand-ins or the layout's own, receives the
+ * dial's turns and presses as events, and shows its surface on the strip
+ * slice above the dial through the same scheduler and FIFO as a key image.
+ * The model has no screen; the viewer draws it, and a test reads it
+ * directly.
  *
  * The scheduler and the FIFO play different parts. The scheduler is the
  * plugin's side: it holds the frame budget and decides when a frame goes
@@ -22,12 +26,24 @@
  * the FIFO would show it as lag, exactly as the device would.
  */
 
-import { KEY_IMAGE_MS, bindSources, createButton, createRenderScheduler, createSourcePoller, deviceFacts } from "@liquideck/core";
+import {
+  KEY_IMAGE_MS,
+  bindActions,
+  bindSources,
+  createButton,
+  createFlow,
+  createRenderScheduler,
+  createSourcePoller,
+  deviceFacts,
+} from "@liquideck/core";
 import type {
+  ActionStandIn,
   Button,
   ButtonDefinition,
   DeckLayout,
   DeviceFacts,
+  Flow,
+  FlowSurface,
   FrameDescription,
   KeySlot,
   Source,
@@ -60,6 +76,12 @@ export interface SimulatorOptions {
    * every bound source, supplied or mounted, on its clock.
    */
   readonly sources?: readonly Source<unknown>[];
+  /**
+   * Sinks standing in for those the layout binds to a dial's flow, by dial,
+   * such as recorders in a test. A flow no stand-in names fires the layout's
+   * own sinks.
+   */
+  readonly actions?: readonly ActionStandIn[];
 }
 
 /**
@@ -110,6 +132,41 @@ export interface Simulator {
    * grid (no `RangeError`, unlike {@link Simulator.place}).
    */
   displayed(slot: KeySlot): FrameDescription | undefined;
+
+  /**
+   * Turn a dial, the way a finger turns it on the real deck.
+   *
+   * The flow on the dial receives one `rotate` event carrying the ticks,
+   * signed as the device signs them: clockwise positive. A fast turn on the
+   * device arrives as one event with several ticks, so a driver that
+   * batches turns within the device's 50 ms grid models it faithfully. A
+   * turn of a dial no flow sits on does nothing, as on a deck without a
+   * profile for it.
+   *
+   * @param dial - The dial, counted from the left starting at zero.
+   * @param ticks - How far it turned: clockwise positive, counter-clockwise negative.
+   */
+  rotate(dial: number, ticks: number): void;
+
+  /**
+   * Press and release a dial.
+   *
+   * The flow on the dial receives one `press` event. A press on a dial no
+   * flow sits on does nothing.
+   *
+   * @param dial - The dial, counted from the left starting at zero.
+   */
+  pressDial(dial: number): void;
+
+  /**
+   * What the touch-strip slice above a dial shows right now.
+   *
+   * @param dial - The dial whose slice to read.
+   * @returns The last frame the FIFO delivered to the slice, or `undefined`
+   * for a slice nothing has reached yet, a dial no flow sits on, or a dial
+   * the device lacks.
+   */
+  displayedSlice(dial: number): FrameDescription | undefined;
 
   /**
    * Whether the key at a slot is showing an effect rather than a still frame.
@@ -170,6 +227,14 @@ function slotKey(slot: KeySlot): string {
 }
 
 /**
+ * The map key for a dial's strip slice. A slice shares the scheduler and the
+ * FIFO with the keys, so it needs a name no slot can have.
+ */
+function sliceKey(dial: number): string {
+  return `dial:${String(dial)}`;
+}
+
+/**
  * Create a simulated deck from a layout.
  *
  * Every placement in the layout is mounted as if by {@link Simulator.place},
@@ -183,8 +248,10 @@ function slotKey(slot: KeySlot): string {
  * live sources.
  * @returns A deck model showing the layout once its first tick delivers.
  * @throws RangeError when a placement's slot is outside the device's key
- * grid, two placements name the same slot, or a supplied source has a name
- * the layout never feeds a key from.
+ * grid, two placements name the same slot, a supplied source has a name
+ * the layout never feeds a key from, a flow sits on a dial the device lacks
+ * or on the same dial as another, or sinks are supplied for a dial no flow
+ * sits on.
  *
  * @public
  */
@@ -256,6 +323,20 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
   }
 
+  /** The live flow on each dial, by dial index. */
+  const flows = new Map<number, Flow>();
+  /** Show a flow's surface: its strip frame on the slice above its dial. */
+  function showFlow(dial: number, surface: FlowSurface): void {
+    if (surface.strip !== undefined) {
+      show(sliceKey(dial), surface.strip);
+    }
+  }
+  for (const [placement, sinks] of bindActions(options.layout, options.actions)) {
+    const flow = createFlow(placement.flow, sinks);
+    flows.set(placement.dial, flow);
+    showFlow(placement.dial, flow.surface());
+  }
+
   const bound = bindSources(options.layout, options.sources);
   const poller = createSourcePoller(bound.values());
   for (const [placement, source] of bound) {
@@ -289,6 +370,19 @@ export function createSimulator(options: SimulatorOptions): Simulator {
       show(key, button.deliver({ type: "tap" }));
     },
     displayed: (slot) => shown.get(slotKey(slot)),
+    rotate(dial, ticks) {
+      const flow = flows.get(dial);
+      if (flow !== undefined && ticks !== 0) {
+        showFlow(dial, flow.deliver({ type: "rotate", ticks }));
+      }
+    },
+    pressDial(dial) {
+      const flow = flows.get(dial);
+      if (flow !== undefined) {
+        showFlow(dial, flow.deliver({ type: "press" }));
+      }
+    },
+    displayedSlice: (dial) => shown.get(sliceKey(dial)),
     isAnimating: (slot) => scheduler.isAnimating(slotKey(slot)),
     tick() {
       ticking = now();

@@ -4,6 +4,7 @@
 
 ```ts
 
+import type { ActionStandIn } from '@liquideck/core';
 import type { ButtonDefinition } from '@liquideck/core';
 import type { DeckLayout } from '@liquideck/core';
 import type { DeviceFacts } from '@liquideck/core';
@@ -23,8 +24,11 @@ export interface Simulator {
     click(slot: KeySlot): void;
     readonly device: DeviceFacts;
     displayed(slot: KeySlot): FrameDescription | undefined;
+    displayedSlice(dial: number): FrameDescription | undefined;
     isAnimating(slot: KeySlot): boolean;
     place<State>(slot: KeySlot, definition: ButtonDefinition<State>): void;
+    pressDial(dial: number): void;
+    rotate(dial: number, ticks: number): void;
     settled(): Promise<void>;
     subscribe(listener: () => void): () => void;
     tick(): number | undefined;
@@ -32,6 +36,7 @@ export interface Simulator {
 
 // @public
 export interface SimulatorOptions {
+    readonly actions?: readonly ActionStandIn[];
     readonly layout: DeckLayout;
     readonly now?: () => number;
     readonly sources?: readonly Source<unknown>[];
