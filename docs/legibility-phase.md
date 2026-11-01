@@ -357,7 +357,11 @@ explain them.
   the code, the supervisor's included, since that reading can be wrong in
   the same way the subject's can (Mike's). For behaviour it is the
   headless surface's render description; for what ends up on the keys it
-  is the simulator's rendered frame. The subject reads code only. It is barred from
+  is the simulator's rendered frame. Neither is infallible, the simulator
+  least of all yet; the principle is that the truth is an observed result,
+  not a judgment, and when a prediction and the simulator disagree the
+  first question is which one is wrong, with a simulator bug filed as such.
+  The subject reads code only. It is barred from
   running the project, the headless surface and the simulator, and from
   seeing the browser frame the truth is taken from, so a right answer can
   only come from the code being legible. A wrong answer means the code is
