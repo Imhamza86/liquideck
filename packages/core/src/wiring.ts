@@ -14,15 +14,22 @@
  * it ticks on its clock.
  *
  * Flows are wired the same way from the other side: a layout binds sinks to
- * each flow's actions, and a surface may hand in stand-ins for a dial's
- * sinks (a recorder in a test) that take the place of the layout's. Nothing
- * here mounts a flow: the surface does, with `createFlow`, because only the
- * surface knows where the flow's strip slice is shown.
+ * each flow's actions, and a surface may hand in stand-ins for a flow's
+ * sinks (a recorder in a test) that take the place of the layout's, named
+ * by the dial or the home key the flow sits on. A flow that shows data names
+ * its source like a key does and is bound to a live one the same way. This
+ * module also checks the placements against the device: dials the device
+ * has, regions inside the key grid, no two flows on one dial or one key.
+ * Nothing here mounts a flow: the surface does, with `createFlow`, because
+ * only the surface knows where the flow's strip slice or keys are shown.
  */
 
 import { deviceFacts } from "./device.js";
+import type { DeviceFacts } from "./device.js";
 import type { ActionSinks } from "./flow.js";
-import type { DeckLayout, FlowPlacement, KeyPlacement } from "./layout.js";
+import type { DeckLayout, DialPlacement, FlowPlacement, Placement, RegionPlacement } from "./layout.js";
+import { inRegion, regionSlots, sameSlot, slotKey } from "./slot.js";
+import type { KeySlot } from "./slot.js";
 import { createSource } from "./source.js";
 import type { Source, SourceOptions } from "./source.js";
 
@@ -32,12 +39,13 @@ import type { Source, SourceOptions } from "./source.js";
  * One live source per distinct source definition, found by the definition's
  * name: a supplied source with that name stands in for the definition, and a
  * definition no supplied source names is mounted as the real client. Two
- * placements that name the same definition share one live source.
+ * placements that name the same definition share one live source, whether
+ * they are keys or flows.
  *
  * @param layout - The layout being mounted.
  * @param supplied - Live sources standing in for definitions the layout
  * names, such as mocks in a test. Each must have the name of some source the
- * layout feeds a key from.
+ * layout feeds a key or a flow from.
  * @param options - How the definitions nobody stands in for are mounted as
  * real clients: where their log goes. A supplied source keeps its own.
  * @returns The live source for each placement that names a source, keyed by
@@ -51,18 +59,19 @@ export function bindSources(
   layout: DeckLayout,
   supplied: readonly Source<unknown>[] = [],
   options: SourceOptions = {},
-): ReadonlyMap<KeyPlacement, Source<unknown>> {
-  const named = new Set(layout.keys.flatMap((placement) => (placement.source === undefined ? [] : [placement.source.name])));
+): ReadonlyMap<Placement, Source<unknown>> {
+  const placements: readonly Placement[] = [...layout.keys, ...(layout.flows ?? [])];
+  const named = new Set(placements.flatMap((placement) => (placement.source === undefined ? [] : [placement.source.name])));
   for (const source of supplied) {
     if (!named.has(source.name)) {
       throw new RangeError(
-        `A source named ${JSON.stringify(source.name)} was supplied, but the layout feeds no key from a source of that name${named.size === 0 ? "" : ` (it names ${[...named].map((name) => JSON.stringify(name)).join(", ")})`}.`,
+        `A source named ${JSON.stringify(source.name)} was supplied, but the layout feeds nothing from a source of that name${named.size === 0 ? "" : ` (it names ${[...named].map((name) => JSON.stringify(name)).join(", ")})`}.`,
       );
     }
   }
   const live = new Map<string, Source<unknown>>(supplied.map((source) => [source.name, source]));
-  const bound = new Map<KeyPlacement, Source<unknown>>();
-  for (const placement of layout.keys) {
+  const bound = new Map<Placement, Source<unknown>>();
+  for (const placement of placements) {
     if (placement.source === undefined) {
       continue;
     }
@@ -77,13 +86,12 @@ export function bindSources(
 }
 
 /**
- * Sinks a surface supplies for one dial's flow, in place of those the layout
- * binds: a recorder in a test, or a stand-in for the thing the real sinks
- * drive.
+ * Sinks a surface supplies for the flow on one dial, in place of those the
+ * layout binds.
  *
  * @public
  */
-export interface ActionStandIn {
+export interface DialStandIn {
   /** The dial whose flow's sinks these replace. */
   readonly dial: number;
   /** The sinks, in the shape the layout binds for that flow. */
@@ -91,27 +99,86 @@ export interface ActionStandIn {
 }
 
 /**
+ * Sinks a surface supplies for the flow with one home key, in place of
+ * those the layout binds.
+ *
+ * @public
+ */
+export interface RegionStandIn {
+  /** The home key of the flow whose sinks these replace. */
+  readonly home: KeySlot;
+  /** The sinks, in the shape the layout binds for that flow. */
+  readonly actions: ActionSinks;
+}
+
+/**
+ * Sinks a surface supplies for one flow, in place of those the layout binds:
+ * a recorder in a test, or a stand-in for the thing the real sinks drive.
+ * The flow is named the way the layout places it: by its dial, or by its
+ * home key.
+ *
+ * @public
+ */
+export type ActionStandIn = DialStandIn | RegionStandIn;
+
+/**
  * Bind a layout's flow placements to the sinks their actions reach.
  *
- * Each placement's sinks are the stand-in supplied for its dial, or else the
- * sinks the layout binds. This also checks the placements against the
- * device: every dial must be one the device has, and no two flows may sit on
- * the same dial.
+ * Each placement's sinks are the stand-in supplied for its dial or home key,
+ * or else the sinks the layout binds. This also checks the placements
+ * against the device: every dial must be one the device has, and no two
+ * flows may sit on the same dial; every home key and region must lie in the
+ * key grid, a home outside its own region and every other flow's, no button
+ * under a home, and no two regions sharing a key.
  *
  * @param layout - The layout being mounted.
- * @param supplied - Sinks standing in for those the layout binds, by dial.
- * Each must name a dial some flow sits on.
+ * @param supplied - Sinks standing in for those the layout binds, by dial or
+ * home key. Each must name a dial or home key some flow sits on.
  * @returns The sinks for each flow placement, keyed by the placement itself.
- * @throws RangeError when a placement names a dial the device lacks, two
- * placements name the same dial, or a stand-in names a dial no flow sits on.
+ * @throws RangeError when a placement fails a check above, or a stand-in
+ * names a dial or home key no flow sits on.
  *
  * @public
  */
 export function bindActions(layout: DeckLayout, supplied: readonly ActionStandIn[] = []): ReadonlyMap<FlowPlacement, ActionSinks> {
   const flows = layout.flows ?? [];
   const facts = deviceFacts(layout.device);
+  const dials = flows.filter((placement): placement is DialPlacement => "dial" in placement);
+  const regions = flows.filter((placement): placement is RegionPlacement => "home" in placement);
+  checkDials(dials, facts);
+  checkRegions(regions, layout, facts);
+
+  const takenDials = new Set(dials.map((placement) => placement.dial));
+  const takenHomes = new Set(regions.map((placement) => slotKey(placement.home)));
+  const replacedDials = new Map<number, ActionSinks>();
+  const replacedHomes = new Map<string, ActionSinks>();
+  for (const standIn of supplied) {
+    if ("dial" in standIn) {
+      if (!takenDials.has(standIn.dial)) {
+        throw new RangeError(
+          `Sinks were supplied for dial ${String(standIn.dial)}, but no flow sits on it${takenDials.size === 0 ? "" : ` (flows sit on ${[...takenDials].map(String).join(", ")})`}.`,
+        );
+      }
+      replacedDials.set(standIn.dial, standIn.actions);
+    } else {
+      if (!takenHomes.has(slotKey(standIn.home))) {
+        throw new RangeError(`Sinks were supplied for a flow with home key ${describe(standIn.home)}, but no flow has that home.`);
+      }
+      replacedHomes.set(slotKey(standIn.home), standIn.actions);
+    }
+  }
+  return new Map(
+    flows.map((placement) => [
+      placement,
+      ("dial" in placement ? replacedDials.get(placement.dial) : replacedHomes.get(slotKey(placement.home))) ?? placement.actions,
+    ]),
+  );
+}
+
+/** Every dial a flow sits on is one the device has, and no two flows share one. */
+function checkDials(dials: readonly DialPlacement[], facts: DeviceFacts): void {
   const taken = new Set<number>();
-  for (const placement of flows) {
+  for (const placement of dials) {
     if (!Number.isInteger(placement.dial) || placement.dial < 0 || placement.dial >= facts.dials) {
       throw new RangeError(
         `A flow sits on dial ${String(placement.dial)}, but ${facts.name} has ${facts.dials === 0 ? "no dials" : `dials 0 to ${String(facts.dials - 1)}`}.`,
@@ -122,13 +189,59 @@ export function bindActions(layout: DeckLayout, supplied: readonly ActionStandIn
     }
     taken.add(placement.dial);
   }
-  for (const standIn of supplied) {
-    if (!taken.has(standIn.dial)) {
+}
+
+/**
+ * Every flow on keys has a home in the grid outside its region, a region in
+ * the grid with its corners in order, no button under its home, and no key
+ * in common with another flow's home or region.
+ */
+function checkRegions(regions: readonly RegionPlacement[], layout: DeckLayout, facts: DeviceFacts): void {
+  /** Which flow holds each key, as "home" or "region", to say what collides. */
+  const held = new Map<string, string>();
+  for (const placement of regions) {
+    const { home, region } = placement;
+    if (!inGrid(home, facts)) {
+      throw new RangeError(`A flow's home key ${describe(home)} is outside the ${gridOf(facts)} key grid of the ${facts.name}.`);
+    }
+    if (region.to.row < region.from.row || region.to.column < region.from.column) {
+      throw new RangeError(`A flow's region runs from ${describe(region.from)} to ${describe(region.to)}, which is not top-left to bottom-right.`);
+    }
+    if (!inGrid(region.from, facts) || !inGrid(region.to, facts)) {
       throw new RangeError(
-        `Sinks were supplied for dial ${String(standIn.dial)}, but no flow sits on it${taken.size === 0 ? "" : ` (flows sit on ${[...taken].map(String).join(", ")})`}.`,
+        `A flow's region from ${describe(region.from)} to ${describe(region.to)} is outside the ${gridOf(facts)} key grid of the ${facts.name}.`,
       );
     }
+    if (inRegion(region, home)) {
+      throw new RangeError(`A flow's home key ${describe(home)} lies inside the region it borrows.`);
+    }
+    if (layout.keys.some((key) => sameSlot(key.slot, home))) {
+      throw new RangeError(`A flow's home key ${describe(home)} has a button placed on it; the home key is the flow's alone.`);
+    }
+    for (const [slot, what] of [[home, "home key"] as const, ...regionSlots(region).map((slot) => [slot, "region"] as const)]) {
+      const other = held.get(slotKey(slot));
+      if (other !== undefined) {
+        throw new RangeError(`Two flows claim key ${describe(slot)}: one as its ${other}, another as its ${what}.`);
+      }
+    }
+    held.set(slotKey(home), "home key");
+    for (const slot of regionSlots(region)) {
+      held.set(slotKey(slot), "region");
+    }
   }
-  const replaced = new Map(supplied.map((standIn) => [standIn.dial, standIn.actions]));
-  return new Map(flows.map((placement) => [placement, replaced.get(placement.dial) ?? placement.actions]));
+}
+
+/** Whether a slot lies in the device's key grid. */
+function inGrid(slot: KeySlot, facts: DeviceFacts): boolean {
+  return slot.row >= 0 && slot.row < facts.keys.rows && slot.column >= 0 && slot.column < facts.keys.columns;
+}
+
+/** The grid's size as the other checks word it, columns by rows. */
+function gridOf(facts: DeviceFacts): string {
+  return `${String(facts.keys.columns)}x${String(facts.keys.rows)}`;
+}
+
+/** A slot as an error names it. */
+function describe(slot: KeySlot): string {
+  return `${String(slot.row)},${String(slot.column)}`;
 }

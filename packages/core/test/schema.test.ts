@@ -4,7 +4,8 @@
  * every place the value departs from it.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-validation for the
- * keywords used: `type`, `properties`, `required`, `additionalProperties`.
+ * keywords used: `type`, `properties`, `required`, `additionalProperties`,
+ * `items`.
  */
 import { describe, expect, it } from "vitest";
 
@@ -64,6 +65,40 @@ describe("defineSource's published schema", () => {
     expect(source.schema.properties["load"]).toEqual({ type: "number" });
   });
 
+  it("compiles a list shape into an array schema of closed objects", () => {
+    const source = defineSource({
+      name: "tasks",
+      shape: { tasks: [{ id: "string", title: "string" }] },
+      fetch: () => Promise.resolve({ tasks: [{ id: "t1", title: "Pay rent" }] }),
+    });
+
+    // JSON Schema validation §10.3.1.2: `items` applies to every element.
+    expect(source.schema.properties["tasks"]).toEqual({
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: { type: "string" }, title: { type: "string" } },
+        required: ["id", "title"],
+        additionalProperties: false,
+      },
+    });
+  });
+
+  it("types a list field as a readonly array of the item shape", () => {
+    defineSource({
+      name: "tasks",
+      shape: { tasks: [{ id: "string" }] },
+      // @ts-expect-error a list field holds an array, not one item
+      fetch: () => Promise.resolve({ tasks: { id: "t1" } }),
+    });
+    defineSource({
+      name: "tasks",
+      shape: { tasks: [{ id: "string" }] },
+      // @ts-expect-error every item carries every field of the item shape
+      fetch: () => Promise.resolve({ tasks: [{}] }),
+    });
+  });
+
   it("types the fetched data from the shape", () => {
     defineSource({
       name: "typed",
@@ -79,6 +114,16 @@ describe("defineSource's published schema", () => {
     });
   });
 });
+
+/** A schema with one list of closed objects. */
+const taskList: DataSchema = {
+  type: "object",
+  properties: {
+    tasks: { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false } },
+  },
+  required: ["tasks"],
+  additionalProperties: false,
+};
 
 describe("schemaViolations", () => {
   it("finds nothing wrong with a conforming value", () => {
@@ -113,6 +158,19 @@ describe("schemaViolations", () => {
     expect(schemaViolations(everyKind, null)).toEqual(["$: expected an object, got null"]);
     expect(schemaViolations(everyKind, [1])).toEqual(["$: expected an object, got [1]"]);
     expect(schemaViolations(everyKind, undefined)).toEqual(["$: expected an object, got undefined"]);
+  });
+
+  it("accepts a conforming list, including an empty one", () => {
+    expect(schemaViolations(taskList, { tasks: [] })).toEqual([]);
+    expect(schemaViolations(taskList, { tasks: [{ id: "t1" }, { id: "t2" }] })).toEqual([]);
+  });
+
+  it("rejects a non-array where a list is expected", () => {
+    expect(schemaViolations(taskList, { tasks: { id: "t1" } })).toEqual(['$.tasks: expected a list, got {"id":"t1"}']);
+  });
+
+  it("names the item a violation is in, by its index", () => {
+    expect(schemaViolations(taskList, { tasks: [{ id: "t1" }, { id: 2 }] })).toEqual(["$.tasks[1].id: expected a string, got 2"]);
   });
 
   it("rejects non-finite numbers, which JSON cannot carry", () => {

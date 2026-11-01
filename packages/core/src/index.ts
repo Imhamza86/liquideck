@@ -32,11 +32,16 @@
  * with a pure `surface` for the dial's strip slice, firing `actions` it
  * declares by name through a recorded `act`, and composing child reducers
  * (`defineReducer`; core ships `level`) whose state the runtime holds. The
- * layout places a flow on a dial and binds a sink to each action, checked at
- * compile time like sources, and the surface supplies the sinks through
- * `bindActions` and mounts the flow with `createFlow`; a strip slice is
- * rendered with `renderSliceImage`. Nothing here knows how to talk to a
- * device, and this package never imports the Elgato SDK.
+ * layout places a flow on a dial, or on a home key with a `KeyRegion` it may
+ * borrow, and binds a sink to each action, checked at compile time like
+ * sources; the surface supplies the sinks through `bindActions` and mounts
+ * the flow with `createFlow`; a strip slice is rendered with
+ * `renderSliceImage`. A flow on keys hears a `tap` by the name it gave the
+ * key (`HOME_KEY` for its home), and shows `FlowKey`s over its region; every
+ * surface resolves those to slots through one `createOverlay`, which keeps
+ * the covered buttons mounted and gives their slots back exactly as they
+ * were. Nothing here knows how to talk to a device, and this package never
+ * imports the Elgato SDK.
  *
  * @packageDocumentation
  */
@@ -50,7 +55,7 @@ export { defineEffect } from "./effect.js";
 export type { Effect } from "./effect.js";
 export { pulse } from "./effects/pulse.js";
 export type { PulseParams } from "./effects/pulse.js";
-export { createFlow, defineFlow, defineReducer } from "./flow.js";
+export { HOME_KEY, createFlow, defineFlow, defineReducer } from "./flow.js";
 export type {
   Act,
   ActionShape,
@@ -58,13 +63,16 @@ export type {
   ActionSinks,
   ChildStates,
   Children,
+  ControlEvent,
   DialEvent,
   Flow,
   FlowDefinition,
   FlowEvent,
   FlowInput,
+  FlowKey,
   FlowSinks,
   FlowSurface,
+  KeyTapEvent,
   NoEntries,
   PayloadOf,
   PressEvent,
@@ -75,8 +83,22 @@ export { level } from "./flows/level.js";
 export type { LevelOptions } from "./flows/level.js";
 export type { InputEvent, KeyInput, TapEvent } from "./input.js";
 export { renderKeyImage, renderSliceImage } from "./key-image.js";
-export { defineLayout } from "./layout.js";
-export type { BoundFlows, BoundKeys, DeckLayout, FlowPlacement, KeyPlacement } from "./layout.js";
+export { defineLayout, placedSlots } from "./layout.js";
+export type {
+  BoundFlowSource,
+  BoundFlows,
+  BoundKeys,
+  BoundSinks,
+  DeckLayout,
+  DialPlacement,
+  FlowPlacement,
+  FlowPlacementBase,
+  KeyPlacement,
+  Placement,
+  RegionPlacement,
+} from "./layout.js";
+export { BLANK_KEY, createOverlay } from "./overlay.js";
+export type { HeldSlot, Overlay, OverlayChange } from "./overlay.js";
 export type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
 export type { EffectDescription, RenderDescription } from "./render.js";
 export { createSourcePoller } from "./polling.js";
@@ -84,8 +106,9 @@ export type { SourcePoller, SourcePollerOptions } from "./polling.js";
 export { createRenderScheduler } from "./scheduler.js";
 export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
 export { schemaViolations } from "./schema.js";
-export type { DataOf, DataSchema, DataShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
-export type { KeySlot } from "./slot.js";
+export type { ArraySchema, DataOf, DataSchema, DataShape, ListShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
+export { regionSlots } from "./slot.js";
+export type { KeyRegion, KeySlot } from "./slot.js";
 export { DEFAULT_CADENCE_MS, createSource, defineSource } from "./source.js";
 export type {
   DataEvent,
@@ -99,4 +122,4 @@ export type {
   SourceOptions,
 } from "./source.js";
 export { bindActions, bindSources } from "./wiring.js";
-export type { ActionStandIn } from "./wiring.js";
+export type { ActionStandIn, DialStandIn, RegionStandIn } from "./wiring.js";

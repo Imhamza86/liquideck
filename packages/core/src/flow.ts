@@ -23,11 +23,12 @@
  *   event goes to, and the children's states are handed to `onEvent` and
  *   `surface` to read. A child's sinks are bound under the child's name, so
  *   a level says `act.set(next)` and never knows it is the volume.
- * - **A surface.** `surface(state, children)` is the pure function from the
- *   flow's state to what it shows: for a flow on a dial, the frame on the
- *   dial's touch-strip slice.
+ * - **A surface.** `surface(state, children, freshness)` is the pure
+ *   function from the flow's state to what it shows: for a flow on a dial,
+ *   the frame on the dial's touch-strip slice; for a flow on keys, the frame
+ *   on its home key and the keys it lays over the region it borrows.
  *
- * Event locality, decided for the dial and meant to hold for a cascade: an
+ * Event locality, decided for the dial and holding for the cascade: an
  * event the flow routes to a child reaches the child first and then the
  * flow's own `onEvent`, the same event, with the child's new state already
  * in `children`. A parent therefore hears a child's change by reading the
@@ -35,15 +36,24 @@
  * a child cannot be shielded from an event the parent routes to it, so a
  * reducer returns its state unchanged for an event that is not its own.
  *
+ * A flow on keys hears a tap as the name it gave the key, never as a slot:
+ * where its keys lie on the deck is the layout's region, and the flow reads
+ * the same whether the layout puts it on the top row or the bottom. The
+ * home key, the one the flow always has, is named {@link HOME_KEY}.
+ *
  * Sources stay outside this layer: data arrives as an event like a turn
- * does. Time stays outside too: nothing here owns a timer, and a sink that
- * cannot take the device's rate (one event per 50 ms at most, with the
- * ticks of a fast turn batched into it) bounds itself where it is bound.
+ * does, and as with a button the runtime, not the flow, keeps whether that
+ * data is still fresh and hands the mark to `surface`. Time stays outside
+ * too: nothing here owns a timer, and a sink that cannot take the device's
+ * rate (one event per 50 ms at most, with the ticks of a fast turn batched
+ * into it) bounds itself where it is bound.
  */
 
+import type { Freshness } from "./button.js";
 import type { FrameDescription } from "./frame.js";
 import type { DataOf, DataShape, ScalarKind } from "./schema.js";
-import type { DataEvent } from "./source.js";
+import type { KeySlot } from "./slot.js";
+import type { DataEvent, SourceEvent } from "./source.js";
 
 /**
  * The dial turned.
@@ -84,26 +94,71 @@ export interface PressEvent {
 export type DialEvent = RotateEvent | PressEvent;
 
 /**
- * Every kind of event a flow's `onEvent` can receive: the dial's events, or
- * new data from a source for a flow that accepts data.
+ * One of a flow's keys was tapped.
+ *
+ * A flow on keys names each key it shows ({@link FlowKey.key}), and a tap
+ * comes back as that name: the task's id for a key that stands for a task,
+ * {@link HOME_KEY} for the flow's home key. The flow never learns the slot,
+ * because where its keys lie is the layout's business, and a flow that read
+ * slots would stop reading the same on another deck.
+ *
+ * @public
+ */
+export interface KeyTapEvent {
+  /** Discriminates a tap from the other kinds of flow event. */
+  readonly type: "tap";
+  /** The name the flow gave the key that was tapped. */
+  readonly key: string;
+}
+
+/**
+ * What the deck's controls do to a flow: a dial turns or is pressed, or a
+ * key is tapped. Everything a flow hears that is not data; what `route` may
+ * hand to a child.
+ *
+ * @public
+ */
+export type ControlEvent = DialEvent | KeyTapEvent;
+
+/**
+ * Every kind of event a flow's `onEvent` can receive: the controls' events,
+ * or new data from a source for a flow that accepts data.
  *
  * `Data` is the shape of data the flow accepts, declared by its `accepts`
- * shape. A flow that declares none receives the dial's events alone:
- * `FlowEvent` with no type argument is {@link DialEvent}.
+ * shape. A flow that declares none receives the controls' events alone:
+ * `FlowEvent` with no type argument is {@link ControlEvent}.
  *
  * @typeParam Data - The data the flow accepts; `never` for a flow that
  * accepts none.
  *
  * @public
  */
-export type FlowEvent<Data = never> = DialEvent | ([Data] extends [never] ? never : DataEvent<Data>);
+export type FlowEvent<Data = never> = ControlEvent | ([Data] extends [never] ? never : DataEvent<Data>);
 
 /**
- * Everything a surface can hand a live flow: a dial event, or new data.
+ * Everything a surface can hand a live flow: a control's event, or an event
+ * of the source the layout feeds it from, data or failure, exactly as the
+ * source emitted it. The live flow decides what the definition sees of it:
+ * a control's event and new data reach `onEvent`; a failure reaches it not
+ * at all and instead marks the data the flow already shows as stale.
  *
  * @public
  */
-export type FlowInput = DialEvent | DataEvent<unknown>;
+export type FlowInput = ControlEvent | SourceEvent<unknown>;
+
+/**
+ * The name of a flow's home key, as a tap on it reaches `onEvent`.
+ *
+ * A flow on keys has one key that is always its own, the one the layout
+ * names as `home`; it is where a cascade is opened and closed from, and
+ * what shows that the cascade is open. The flow's other keys are named by
+ * its surface; the home key is named here, once, so a flow writes
+ * `event.key === "home"` and nothing else. A key the surface names `"home"`
+ * is refused when the surface is placed, so the name is never ambiguous.
+ *
+ * @public
+ */
+export const HOME_KEY = "home";
 
 /**
  * The actions a reducer fires, by name, each with the kind of payload it
@@ -173,7 +228,7 @@ export type NoEntries = Readonly<Record<string, never>>;
  * composed as a child of a flow.
  *
  * The runtime holds its state; the flow that composes it routes events to
- * it and reads its state. It receives the dial's events, never data.
+ * it and reads its state. It receives the controls' events, never data.
  *
  * @typeParam State - The data the reducer keeps between events.
  * @typeParam Actions - The actions it fires; none by default.
@@ -196,7 +251,7 @@ export interface Reducer<State, Actions extends ActionShape = never> {
    * from arriving.
    *
    * @param state - The state before the event.
-   * @param event - The dial event the flow routed here.
+   * @param event - The control's event the flow routed here.
    * @param act - The actions, to fire by name. Calls are recorded and
    * performed once the reducer has returned.
    * @returns The state after the event.
@@ -246,16 +301,51 @@ export type ChildStates<C extends Children> = [C] extends [never]
     };
 
 /**
+ * One key a flow on keys shows inside the region it borrows.
+ *
+ * The position is relative to the region's top-left slot, so the flow is
+ * written without knowing where on the deck the layout put it. The name is
+ * what a tap on the key comes back as ({@link KeyTapEvent.key}); a flow that
+ * shows one key per record of its data names each key by the record's id, so
+ * the tap says which record was meant.
+ *
+ * @public
+ */
+export interface FlowKey {
+  /** Where the key sits inside the region, from the region's top-left slot at row 0, column 0. */
+  readonly at: KeySlot;
+  /**
+   * The key's name within the flow, unique among the keys the surface shows
+   * and never {@link HOME_KEY}; what a tap on it carries.
+   */
+  readonly key: string;
+  /** What the key shows. */
+  readonly show: FrameDescription;
+}
+
+/**
  * What a flow shows at one step.
  *
  * For a flow on a dial: the frame on the dial's touch-strip slice, or no
- * frame to leave the slice as it is.
+ * frame to leave the slice as it is. For a flow on keys: the frame on its
+ * home key, and the keys it lays over its region. A surface that lists no
+ * keys has given the region back: the keys the layout placed under it show
+ * themselves again, with the state they kept while covered.
  *
  * @public
  */
 export interface FlowSurface {
   /** What the dial's strip slice shows. */
   readonly strip?: FrameDescription;
+  /** What the flow's home key shows; a blank key when absent. */
+  readonly home?: FrameDescription;
+  /**
+   * The keys the flow lays over its region, each at a position inside it.
+   * While any are listed the whole region is the flow's, and a slot of it
+   * no key is listed on is blank. None, or an empty list, gives the region
+   * back.
+   */
+  readonly keys?: readonly FlowKey[];
 }
 
 /**
@@ -294,9 +384,9 @@ export interface FlowDefinition<State, Data = never, Actions extends ActionShape
   readonly initialState: State;
 
   /**
-   * Which child, if any, a dial event goes to before the flow's own
+   * Which child, if any, a control's event goes to before the flow's own
    * `onEvent` sees it. Data is the flow's own and is never routed, so a
-   * child receives dial events alone.
+   * child receives the controls' events alone.
    *
    * Pure. Absent for a flow with no children, or one that routes nothing.
    *
@@ -306,7 +396,7 @@ export interface FlowDefinition<State, Data = never, Actions extends ActionShape
    * @returns The name of the child to hand the event to first, or
    * `undefined` to keep it for the flow alone.
    */
-  route?(state: State, event: DialEvent, children: ChildStates<C>): (keyof C & string) | undefined;
+  route?(state: State, event: ControlEvent, children: ChildStates<C>): (keyof C & string) | undefined;
 
   /**
    * How an event changes the flow's own state, and which of its own actions
@@ -327,13 +417,16 @@ export interface FlowDefinition<State, Data = never, Actions extends ActionShape
   /**
    * What the flow shows for a state.
    *
-   * Pure: the same states always give the same surface.
+   * Pure: the same states and freshness always give the same surface.
    *
    * @param state - The flow's state.
    * @param children - The children's states.
+   * @param freshness - Whether the data the flow shows is current or stale,
+   * as the runtime knows it. A flow that shows no data, or one with one
+   * look for both, leaves it unread.
    * @returns What the surface should show for the flow.
    */
-  surface(state: State, children: ChildStates<C>): FlowSurface;
+  surface(state: State, children: ChildStates<C>, freshness: Freshness): FlowSurface;
 }
 
 /**
@@ -421,7 +514,8 @@ export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actio
 
 /**
  * A live flow: one mounted instance of a {@link FlowDefinition} with its own
- * state, its children's states, and the sinks its actions reach.
+ * state, its children's states, the sinks its actions reach, and the
+ * freshness of the data it shows.
  *
  * Surfaces drive it through two calls, as they drive a button:
  * {@link Flow.surface} for the first draw, then {@link Flow.deliver} for each
@@ -440,13 +534,17 @@ export interface Flow {
   /**
    * Apply an event and describe what the flow shows afterwards.
    *
-   * The event goes to the child `route` names, if any, then to the flow's
-   * own `onEvent`; the actions either fired are then performed, in the order
-   * they were fired. If a reducer throws, nothing is fired and no state
-   * changes.
+   * A control's event goes to the child `route` names, if any, then to the
+   * flow's own `onEvent`; the actions either fired are then performed, in
+   * the order they were fired. If a reducer throws, nothing is fired and no
+   * state changes. A source's data event reaches `onEvent` too, and marks
+   * the data fresh. A source's failure reaches `onEvent` not at all: the
+   * state is kept, and if data has arrived before, it is marked stale, so
+   * the flow keeps showing its last data with the look its surface gives
+   * stale data.
    *
-   * @param event - What arrived: a dial event, or data for a flow that
-   * accepts it.
+   * @param event - What arrived: a control's event, or an event of the
+   * source the layout feeds the flow from.
    * @returns The surface for the state afterwards.
    */
   deliver(event: FlowInput): FlowSurface;
@@ -523,6 +621,9 @@ export function createFlow<State, Data, Actions extends ActionShape, C extends C
   }
 
   let state: unknown = erased.initialState;
+  /** Whether a source has delivered data to this flow yet. */
+  let hasData = false;
+  let stale = false;
   const children = erased.children ?? {};
   const childStates: Record<string, unknown> = Object.fromEntries(
     Object.entries(children).map(([name, child]) => [name, child.initialState]),
@@ -546,14 +647,24 @@ export function createFlow<State, Data, Actions extends ActionShape, C extends C
     });
   }
 
-  const look = (): FlowSurface => erased.surface(state, childStates);
+  const look = (): FlowSurface => erased.surface(state, childStates, { stale });
 
   return {
     surface: look,
     deliver(event) {
+      if (event.type === "failure") {
+        // Nothing new to show: keep the last data, and mark it stale if
+        // there is any. Before the first data there is nothing to mark.
+        stale = hasData;
+        return look();
+      }
+      if (event.type === "data") {
+        hasData = true;
+        stale = false;
+      }
       const recorded: (() => void)[] = [];
       let nextChildStates = childStates;
-      // A child reduces the dial's events alone; data is the flow's own.
+      // A child reduces the controls' events alone; data is the flow's own.
       if (event.type !== "data") {
         const name = erased.route?.(state, event, childStates);
         if (name !== undefined) {

@@ -2,11 +2,12 @@
  * A layout is plain data: `defineLayout` adds nothing, and a placement erases
  * the button's state and data types so buttons of different kinds sit in one
  * list. What `defineLayout` does check is the binding of a source to a
- * button: the source's data must carry every field the button accepts.
+ * button or a flow (the source's data must carry every field the button or
+ * flow accepts) and of sinks to a flow's actions.
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource, level } from "../src/index.js";
+import { STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource, level, placedSlots } from "../src/index.js";
 import type { DeckLayout } from "../src/index.js";
 
 const numeric = defineButton({
@@ -130,6 +131,86 @@ describe("defineLayout flows", () => {
       // @ts-expect-error `set` carries a number, not a string.
       flows: [{ flow: avDial, dial: 0, actions: { volume: { set: (s: string) => s }, brightness: { set: setBrightness } } }],
     });
+  });
+
+  /** A flow on keys that shows a list of tasks. */
+  const taskCascade = defineFlow({
+    accepts: { tasks: [{ id: "string", title: "string" }] },
+    actions: { complete: "string" },
+    initialState: { tasks: [] as readonly { readonly id: string; readonly title: string }[] },
+    onEvent: (state, event, act) => {
+      if (event.type === "data") return { tasks: event.data.tasks };
+      if (event.type === "tap" && event.key !== "home") act.complete(event.key);
+      return state;
+    },
+    surface: ({ tasks }) => ({ keys: tasks.map((task, column) => ({ at: { row: 0, column }, key: task.id, show: { type: "text", text: task.title } })) }),
+  });
+  const taskList = defineSource({
+    name: "task-list",
+    shape: { tasks: [{ id: "string", title: "string", done: "boolean" }] },
+    fetch: () => Promise.resolve({ tasks: [] }),
+  });
+  const complete = (id: string): string => id;
+  const home = { row: 1, column: 3 };
+  const region = { from: { row: 1, column: 4 }, to: { row: 1, column: 8 } };
+
+  it("accepts a flow on a home key and region, fed from a source serving what it accepts", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [{ flow: taskCascade, home, region, source: taskList, actions: { complete } }],
+    });
+    expect(layout.flows?.[0]).toMatchObject({ home, region });
+  });
+
+  it("rejects a source whose list items lack a field the flow's items need", () => {
+    const bareList = defineSource({ name: "bare", shape: { tasks: [{ id: "string" }] }, fetch: () => Promise.resolve({ tasks: [] }) });
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      // @ts-expect-error `bare` serves tasks with no `title`.
+      flows: [{ flow: taskCascade, home, region, source: bareList, actions: { complete } }],
+    });
+  });
+
+  it("rejects a source bound to a flow that accepts no data", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      // @ts-expect-error The dial declares no `accepts` shape.
+      flows: [{ flow: avDial, dial: 0, source: taskList, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } }],
+    });
+  });
+
+  it("rejects a flow on keys missing a sink", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      // @ts-expect-error `complete` has no sink.
+      flows: [{ flow: taskCascade, home, region, source: taskList, actions: {} }],
+    });
+  });
+
+  it("lists every slot the layout uses once, keys and flows' homes and regions, in reading order", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        { slot: { row: 1, column: 5 }, button: numeric },
+        { slot: { row: 0, column: 8 }, button: numeric },
+      ],
+      flows: [
+        { flow: avDial, dial: 0, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } },
+        { flow: taskCascade, home, region: { from: { row: 1, column: 4 }, to: { row: 1, column: 6 } }, source: taskList, actions: { complete } },
+      ],
+    });
+    // Row 0 first; then row 1's home at column 3 and region columns 4 to 6, the key at column 5 once.
+    expect(placedSlots(layout)).toEqual([
+      { row: 0, column: 8 },
+      { row: 1, column: 3 },
+      { row: 1, column: 4 },
+      { row: 1, column: 5 },
+      { row: 1, column: 6 },
+    ]);
   });
 
   it("accepts a layout with no flows, as every layout before dials was", () => {

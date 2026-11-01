@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createFlow, defineFlow, defineReducer, level } from "../src/index.js";
+import { HOME_KEY, createFlow, defineFlow, defineReducer, level } from "../src/index.js";
 import type { ActionShape, Children, FlowDefinition } from "../src/index.js";
 
 /** Every action a flow fired, as a dotted name and its payload. */
@@ -218,6 +218,125 @@ describe("createFlow", () => {
   it("accepts a definition whose types are erased, as a layout holds it", () => {
     const erased: FlowDefinition<unknown, unknown, ActionShape, Children> = avDial;
     expect(createFlow(erased, recordingSinks([])).surface()).toEqual({ strip: { type: "text", text: "volume\n50" } });
+  });
+});
+
+describe("createFlow on keys", () => {
+  /** What one open task looks like to the cascade under test. */
+  interface Task {
+    readonly id: string;
+    readonly title: string;
+  }
+  /** Closed, or open with the task row showing. */
+  interface Cascade {
+    readonly tasks: readonly Task[];
+    readonly open: boolean;
+  }
+  const closed: Cascade = { tasks: [], open: false };
+  /** A one-step cascade: home toggles the row, a task key completes the task. */
+  const cascade = defineFlow({
+    accepts: { tasks: [{ id: "string", title: "string" }] },
+    actions: { complete: "string" },
+    initialState: closed,
+    onEvent: (state, event, act) => {
+      if (event.type === "data") return { ...state, tasks: event.data.tasks };
+      if (event.type !== "tap") return state;
+      if (event.key === "home") return { ...state, open: !state.open };
+      act.complete(event.key);
+      return { tasks: state.tasks.filter((task) => task.id !== event.key), open: false };
+    },
+    surface: ({ tasks, open }, _children, { stale }) => ({
+      home: { type: "text", text: `${String(tasks.length)}${stale ? " stale" : ""}` },
+      keys: open ? tasks.map((task, column) => ({ at: { row: 0, column }, key: task.id, show: { type: "text", text: task.title } })) : [],
+    }),
+  });
+  const twoTasks = { type: "data", data: { tasks: [{ id: "t1", title: "Pay rent" }, { id: "t2", title: "Call mum" }] } } as const;
+
+  it("hears a tap by the key's name and shows keys at positions inside its region", () => {
+    const flow = createFlow(cascade, { complete: () => undefined });
+    flow.deliver(twoTasks);
+    expect(flow.deliver({ type: "tap", key: "home" })).toEqual({
+      home: { type: "text", text: "2" },
+      keys: [
+        { at: { row: 0, column: 0 }, key: "t1", show: { type: "text", text: "Pay rent" } },
+        { at: { row: 0, column: 1 }, key: "t2", show: { type: "text", text: "Call mum" } },
+      ],
+    });
+  });
+
+  it("fires an action with the tapped key's name as the flow wrote it", () => {
+    const completed: string[] = [];
+    const flow = createFlow(cascade, {
+      complete: (id: string) => {
+        completed.push(id);
+      },
+    });
+    flow.deliver(twoTasks);
+    flow.deliver({ type: "tap", key: "home" });
+    expect(flow.deliver({ type: "tap", key: "t2" })).toEqual({ home: { type: "text", text: "1" }, keys: [] });
+    expect(completed).toEqual(["t2"]);
+  });
+
+  it("types a tap's key as a string, and names the home key by HOME_KEY", () => {
+    expect(HOME_KEY).toBe("home");
+    defineFlow({
+      initialState: "",
+      onEvent: (s, event) => (event.type === "tap" ? event.key : s),
+      surface: () => ({}),
+    });
+  });
+
+  it("marks the data stale on a source failure and fresh again on the next data", () => {
+    const flow = createFlow(cascade, { complete: () => undefined });
+    flow.deliver(twoTasks);
+    expect(flow.deliver({ type: "failure", message: "offline" })).toEqual({ home: { type: "text", text: "2 stale" }, keys: [] });
+    expect(flow.deliver(twoTasks)).toEqual({ home: { type: "text", text: "2" }, keys: [] });
+  });
+
+  it("marks nothing stale when a failure comes before any data, since there is nothing to keep", () => {
+    const flow = createFlow(cascade, { complete: () => undefined });
+    expect(flow.deliver({ type: "failure", message: "offline" })).toEqual({ home: { type: "text", text: "0" }, keys: [] });
+  });
+
+  it("never hands a failure to onEvent", () => {
+    const seen: string[] = [];
+    const watching = defineFlow({
+      accepts: { n: "integer" },
+      initialState: 0,
+      onEvent: (n, event) => {
+        seen.push(event.type);
+        return n;
+      },
+      surface: () => ({}),
+    });
+    const flow = createFlow(watching);
+    flow.deliver({ type: "failure", message: "offline" });
+    flow.deliver({ type: "data", data: { n: 1 } });
+    expect(seen).toEqual(["data"]);
+  });
+
+  it("routes a tap to a child like a dial's events", () => {
+    const taps: string[] = [];
+    const tapCounter = defineReducer({
+      initialState: 0,
+      onEvent: (n, event) => {
+        if (event.type === "tap") {
+          taps.push(event.key);
+          return n + 1;
+        }
+        return n;
+      },
+    });
+    const parent = defineFlow({
+      children: { taps: tapCounter },
+      initialState: null,
+      onEvent: (state) => state,
+      route: () => "taps",
+      surface: (_state, children) => ({ home: { type: "text", text: String(children.taps) } }),
+    });
+    const flow = createFlow(parent, { taps: {} });
+    expect(flow.deliver({ type: "tap", key: "x" })).toEqual({ home: { type: "text", text: "1" } });
+    expect(taps).toEqual(["x"]);
   });
 });
 
