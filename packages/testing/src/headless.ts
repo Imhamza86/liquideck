@@ -22,21 +22,29 @@
  * Flows are driven the same way. `createHeadlessFlow` mounts one flow alone
  * with recorders in place of its sinks, so a test turns and presses the dial
  * and reads the surfaces and the actions that came out. On a headless deck a
- * flow's dial is `deck.dial(index)`: the test may supply sinks for a dial in
- * place of the layout's, as it supplies mocks for sources, and every action
- * is recorded either way, so the layout is proven with the real audio and
- * display sinks swapped for recorders and nothing else changed.
+ * flow's dial is `deck.dial(index)` and a flow on keys is `deck.home(slot)`:
+ * the test may supply sinks for a flow in place of the layout's, as it
+ * supplies mocks for sources, and every action is recorded either way, so
+ * the layout is proven with the real audio and display sinks swapped for
+ * recorders and nothing else changed. A flow on keys is tapped by the names
+ * it gave its keys, and the deck lays its keys over the region through
+ * core's overlay exactly as the simulator and the real deck do: the buttons
+ * underneath stay mounted and fed, their slots show the flow's frames, and
+ * when the flow gives the region back each slot shows its button again.
  */
 
 import {
+  BLANK_KEY,
   STREAM_DECK_PLUS_XL,
   bindActions,
   bindSources,
   createButton,
   createFlow,
+  createOverlay,
   createRenderScheduler,
   createSourcePoller,
   deviceFacts,
+  placedSlots,
 } from "@liquideck/core";
 import type {
   ActionShape,
@@ -54,6 +62,7 @@ import type {
   FrameDescription,
   KeyInput,
   KeySlot,
+  RegionPlacement,
   RenderDescription,
   Source,
 } from "@liquideck/core";
@@ -83,13 +92,16 @@ export interface HeadlessSurface {
   readonly renders: readonly RenderDescription[];
 
   /**
-   * Every frame the render scheduler has sent to the key, oldest first: what
-   * a viewer would have drawn.
+   * Every frame the render scheduler has sent to the key's slot, oldest
+   * first: what a viewer would have drawn there.
    *
    * Frames are sent only when time advances, so this is empty until the
    * first {@link HeadlessSurface.advance}, even `advance(0)`. A still
    * description yields one frame; an effect yields a frame at each pace
    * interval the clock crosses, and none when the frame would not change.
+   * While a flow borrows the key's slot, the frames here are the flow's,
+   * since that is what the slot showed; the button's own emissions are in
+   * {@link HeadlessSurface.renders} throughout.
    */
   readonly frames: readonly FrameDescription[];
 
@@ -148,8 +160,9 @@ export interface FiredAction {
  * As with a key, two records are kept: {@link HeadlessFlow.surfaces} is the
  * controller's side, every surface the flow produced; {@link HeadlessFlow.frames}
  * is the view's side, every frame the render scheduler would have drawn on
- * the dial's strip slice. {@link HeadlessFlow.fired} is the third: every
- * action the flow fired, in order, whatever sink it reached.
+ * the flow's own slot: the dial's strip slice, or the home key of a flow on
+ * keys. {@link HeadlessFlow.fired} is the third: every action the flow
+ * fired, in order, whatever sink it reached.
  *
  * @public
  */
@@ -164,9 +177,10 @@ export interface HeadlessFlow {
   readonly surfaces: readonly FlowSurface[];
 
   /**
-   * Every frame the render scheduler has sent to the dial's strip slice,
-   * oldest first: what the slice would have shown. Empty until the first
-   * advance, as a key's frames are.
+   * Every frame the render scheduler has sent to the flow's own slot, oldest
+   * first: the dial's strip slice for a flow on a dial, the home key for a
+   * flow on keys. Empty until the first advance, as a key's frames are. What
+   * the region's slots showed is read from the deck, by slot.
    */
   readonly frames: readonly FrameDescription[];
 
@@ -195,8 +209,20 @@ export interface HeadlessFlow {
   press(): FlowSurface;
 
   /**
-   * Deliver any event to the flow: a dial event, or data for a flow that
-   * accepts it.
+   * Tap one of the flow's keys, by the name the flow gave it, as a person
+   * at the deck would tap the key showing it: `"home"` for the home key.
+   *
+   * @param key - The key's name within the flow.
+   * @returns The surface the flow produced in response.
+   * @throws RangeError when the flow sits on a dial, or shows no key of
+   * that name at the moment: a key that is not on the deck cannot be tapped.
+   */
+  tap(key: string): FlowSurface;
+
+  /**
+   * Deliver any event to the flow: a control's event, or an event of the
+   * source that feeds it. A tap delivered here reaches the flow whether or
+   * not it shows the key; {@link HeadlessFlow.tap} is the person's tap.
    *
    * @param event - What arrived.
    * @returns The surface the flow produced in response.
@@ -216,8 +242,8 @@ export interface HeadlessFlow {
 
 /**
  * A whole layout mounted headless: one recording surface per placed key and
- * one recording flow per placed dial, fed by the sources the test supplied
- * and firing into the sinks it supplied.
+ * one recording flow per placed dial or home key, fed by the sources the
+ * test supplied and firing into the sinks it supplied.
  *
  * @public
  */
@@ -227,7 +253,7 @@ export interface HeadlessDeck {
    *
    * @param slot - A slot the layout places a button on.
    * @returns That key's surface; the same object on every call.
-   * @throws RangeError when the layout places nothing at the slot.
+   * @throws RangeError when the layout places no button at the slot.
    */
   key(slot: KeySlot): HeadlessSurface;
 
@@ -240,6 +266,40 @@ export interface HeadlessDeck {
    * @throws RangeError when the layout places nothing on the dial.
    */
   dial(dial: number): HeadlessFlow;
+
+  /**
+   * The flow recording the flow whose home key is at a slot.
+   *
+   * @param slot - The home key of a flow the layout places on keys.
+   * @returns That flow; the same object on every call.
+   * @throws RangeError when no flow has its home at the slot.
+   */
+  home(slot: KeySlot): HeadlessFlow;
+
+  /**
+   * Tap a slot as a person at the deck would, and let the deck decide who
+   * hears it: the flow whose key is showing there, by that key's name, or
+   * else the button the layout placed there. A blank slot of a borrowed
+   * region swallows the tap, as the deck does.
+   *
+   * @param slot - The slot tapped.
+   * @throws RangeError when the layout places nothing at the slot and no
+   * flow holds it.
+   */
+  tap(slot: KeySlot): void;
+
+  /**
+   * Every frame the render scheduler has sent to a slot, oldest first,
+   * whoever drew it: the button placed there, or a flow borrowing it. Empty
+   * until the first advance, as a key's frames are. For a slot with a
+   * button this is the same list as that key's `frames`.
+   *
+   * @param slot - Any slot the layout uses: a key, a flow's home or a slot
+   * of a flow's region.
+   * @returns The frames shown there.
+   * @throws RangeError when the layout uses the slot for nothing.
+   */
+  shown(slot: KeySlot): readonly FrameDescription[];
 
   /**
    * Move the deck's clock forward; the same as `advance` on any of its keys.
@@ -265,10 +325,10 @@ export interface HeadlessDeckOptions {
    */
   readonly sources?: readonly Source<unknown>[];
   /**
-   * Sinks standing in for those the layout binds to a dial's flow, by dial,
-   * such as recorders where the real audio and display sinks would be. A
-   * flow no stand-in names fires the layout's own sinks. Every action is
-   * recorded on the dial's {@link HeadlessFlow.fired} either way.
+   * Sinks standing in for those the layout binds to a flow, by its dial or
+   * home key, such as recorders where the real audio and display sinks
+   * would be. A flow no stand-in names fires the layout's own sinks. Every
+   * action is recorded on the flow's {@link HeadlessFlow.fired} either way.
    */
   readonly actions?: readonly ActionStandIn[];
 }
@@ -371,23 +431,31 @@ function recordingSinks(
  * expect(deck.key({ row: 0, column: 3 }).renders.at(-1)).toEqual({ type: "text", text: String(served[0].data.overdue) });
  * ```
  *
- * Each flow placement is mounted on its dial with recorders over the sinks
- * the test supplied for that dial, or over the layout's own.
+ * Each flow placement is mounted on its dial or home key with recorders
+ * over the sinks the test supplied for it, or over the layout's own. A flow
+ * on keys is fed from its source like a key is, and its keys are laid over
+ * its region through core's overlay: a button under the region keeps
+ * emitting into its `renders` while covered, but its slot's frames are the
+ * flow's until the flow gives the slot back, when the button is drawn
+ * again from its current state.
  *
  * @param layout - The layout to mount.
  * @param options - The live sources and the sinks to supply.
  * @returns The mounted deck.
  * @throws RangeError when a placement's slot is outside the device's key
  * grid, two placements name the same slot, a supplied source has a name the
- * layout never feeds a key from, a flow sits on a dial the device lacks or
- * shares with another, or sinks are supplied for a dial no flow sits on.
+ * layout never feeds anything from, a flow's dial, home or region fails the
+ * checks `bindActions` makes, or sinks are supplied for a dial or home no
+ * flow sits on.
  *
  * @public
  */
 export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOptions = {}): HeadlessDeck {
   const device = deviceFacts(layout.device);
   const surfaces = new Map<string, HeadlessSurface>();
+  const buttons = new Map<string, Button>();
   const dials = new Map<number, HeadlessFlow>();
+  const homes = new Map<string, HeadlessFlow>();
   const framesByKey = new Map<string, FrameDescription[]>();
   let now = 0;
   const scheduler = createRenderScheduler({
@@ -397,6 +465,11 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
   });
   const bound = bindSources(layout, options.sources);
   const poller = createSourcePoller(bound.values());
+  const overlay = createOverlay(layout);
+  const actions = bindActions(layout, options.actions);
+  for (const slot of placedSlots(layout)) {
+    framesByKey.set(slotKey(slot), []);
+  }
 
   function advance(ms: number): Promise<void> {
     if (!(ms >= 0)) {
@@ -408,13 +481,18 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     return poller.settled();
   }
 
-  function mount(key: string, button: Button): HeadlessSurface {
+  function mount(slot: KeySlot, button: Button): HeadlessSurface {
+    const key = slotKey(slot);
     const renders: RenderDescription[] = [];
-    const frames: FrameDescription[] = [];
+    const frames = framesByKey.get(key) ?? [];
     framesByKey.set(key, frames);
     function emit(description: RenderDescription): RenderDescription {
       renders.push(description);
-      scheduler.show(key, description);
+      // A covered key keeps its state and its record, but the slot is the
+      // flow's to draw until it is given back.
+      if (overlay.at(slot) === undefined) {
+        scheduler.show(key, description);
+      }
       return description;
     }
     emit(button.render());
@@ -432,19 +510,29 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     if (surfaces.has(key)) {
       throw new RangeError(`Slot ${key} is placed twice in the layout.`);
     }
-    surfaces.set(key, mount(key, createButton(placement.button)));
+    const button = createButton(placement.button);
+    buttons.set(key, button);
+    surfaces.set(key, mount(slot, button));
   }
 
-  function mountFlow(dial: number, flow: Flow, fired: FiredAction[]): HeadlessFlow {
-    const key = sliceKey(dial);
+  /**
+   * Mount a flow with its surfaces drawn by `draw`: on a dial, the strip
+   * frame to the slice; on keys, the frames the overlay says, to their
+   * slots. `tap` is how a person's tap on one of its keys reaches it.
+   */
+  function mountFlow(
+    key: string,
+    flow: Flow,
+    fired: FiredAction[],
+    draw: (surface: FlowSurface) => void,
+    tap: (name: string, deliver: (event: FlowInput) => FlowSurface) => FlowSurface,
+  ): HeadlessFlow {
     const surfaceList: FlowSurface[] = [];
-    const frames: FrameDescription[] = [];
+    const frames = framesByKey.get(key) ?? [];
     framesByKey.set(key, frames);
     function emit(surface: FlowSurface): FlowSurface {
       surfaceList.push(surface);
-      if (surface.strip !== undefined) {
-        scheduler.show(key, surface.strip);
-      }
+      draw(surface);
       return surface;
     }
     emit(flow.surface());
@@ -455,22 +543,55 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       fired,
       rotate: (ticks) => deliver({ type: "rotate", ticks }),
       press: () => deliver({ type: "press" }),
+      tap: (name) => tap(name, deliver),
       deliver,
       advance,
     };
   }
 
-  for (const [placement, sinks] of bindActions(layout, options.actions)) {
+  /** Draw a flow on keys: its slots as the overlay resolves them, given-back slots from their buttons. */
+  function drawOnKeys(placement: RegionPlacement, surface: FlowSurface): void {
+    for (const { slot, frame } of overlay.apply(placement, surface)) {
+      scheduler.show(slotKey(slot), frame ?? buttons.get(slotKey(slot))?.render() ?? BLANK_KEY);
+    }
+  }
+
+  const flowsByPlacement = new Map<RegionPlacement, HeadlessFlow>();
+  for (const [placement, sinks] of actions) {
     const fired: FiredAction[] = [];
     const flow = createFlow(placement.flow, recordingSinks(placement.flow, sinks, fired));
-    dials.set(placement.dial, mountFlow(placement.dial, flow, fired));
+    if ("dial" in placement) {
+      const key = sliceKey(placement.dial);
+      const draw = (surface: FlowSurface): void => {
+        if (surface.strip !== undefined) {
+          scheduler.show(key, surface.strip);
+        }
+      };
+      const tap = (name: string): never => {
+        throw new RangeError(`The flow on dial ${String(placement.dial)} has no key ${JSON.stringify(name)} to tap; a flow on a dial has no keys.`);
+      };
+      dials.set(placement.dial, mountFlow(key, flow, fired, draw, tap));
+    } else {
+      const tap = (name: string, deliver: (event: FlowInput) => FlowSurface): FlowSurface => {
+        if (overlay.find(placement, name) === undefined) {
+          throw new RangeError(`The flow with home key ${slotKey(placement.home)} shows no key named ${JSON.stringify(name)} right now.`);
+        }
+        return deliver({ type: "tap", key: name });
+      };
+      const draw = (surface: FlowSurface): void => {
+        drawOnKeys(placement, surface);
+      };
+      const mounted = mountFlow(slotKey(placement.home), flow, fired, draw, tap);
+      homes.set(slotKey(placement.home), mounted);
+      flowsByPlacement.set(placement, mounted);
+    }
   }
 
   for (const [placement, source] of bound) {
-    const surface = surfaces.get(slotKey(placement.slot));
-    if (surface !== undefined) {
+    const target = "slot" in placement ? surfaces.get(slotKey(placement.slot)) : "home" in placement ? flowsByPlacement.get(placement) : dials.get(placement.dial);
+    if (target !== undefined) {
       source.subscribe((event) => {
-        surface.deliver(event);
+        target.deliver(event);
         // A refresh delivers between advances; draw what it brought at the
         // current time, as the deck does the moment an event arrives.
         scheduler.tick(now);
@@ -482,7 +603,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     key(slot) {
       const surface = surfaces.get(slotKey(slot));
       if (surface === undefined) {
-        throw new RangeError(`The layout places nothing at slot ${slotKey(slot)}.`);
+        throw new RangeError(`The layout places no button at slot ${slotKey(slot)}.`);
       }
       return surface;
     },
@@ -492,6 +613,34 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
         throw new RangeError(`The layout places nothing on dial ${String(dial)}.`);
       }
       return flow;
+    },
+    home(slot) {
+      const flow = homes.get(slotKey(slot));
+      if (flow === undefined) {
+        throw new RangeError(`No flow has its home key at slot ${slotKey(slot)}.`);
+      }
+      return flow;
+    },
+    tap(slot) {
+      const held = overlay.at(slot);
+      if (held !== undefined) {
+        if (held.key !== undefined) {
+          flowsByPlacement.get(held.placement)?.deliver({ type: "tap", key: held.key });
+        }
+        return;
+      }
+      const surface = surfaces.get(slotKey(slot));
+      if (surface === undefined) {
+        throw new RangeError(`The layout places nothing at slot ${slotKey(slot)}.`);
+      }
+      surface.deliver({ type: "tap" });
+    },
+    shown(slot) {
+      const frames = framesByKey.get(slotKey(slot));
+      if (frames === undefined) {
+        throw new RangeError(`The layout uses slot ${slotKey(slot)} for nothing.`);
+      }
+      return frames;
     },
     advance,
   };

@@ -39,7 +39,10 @@ export interface FiredAction {
 export interface HeadlessDeck {
     advance(ms: number): Promise<void>;
     dial(dial: number): HeadlessFlow;
+    home(slot: KeySlot): HeadlessFlow;
     key(slot: KeySlot): HeadlessSurface;
+    shown(slot: KeySlot): readonly FrameDescription[];
+    tap(slot: KeySlot): void;
 }
 
 // @public
@@ -57,6 +60,7 @@ export interface HeadlessFlow {
     press(): FlowSurface;
     rotate(ticks: number): FlowSurface;
     readonly surfaces: readonly FlowSurface[];
+    tap(key: string): FlowSurface;
 }
 
 // @public
@@ -73,10 +77,11 @@ export interface MockSource<Data> extends Source<Data> {
 }
 
 // @public
-export function mockSource<Data>(definition: SourceDefinition<Data>, options?: MockSourceOptions): MockSource<Data>;
+export function mockSource<Data>(definition: SourceDefinition<Data>, options?: MockSourceOptions<Data>): MockSource<Data>;
 
 // @public
-export interface MockSourceOptions {
+export interface MockSourceOptions<Data = unknown> {
+    readonly data?: Data;
     readonly log?: SourceLog;
     readonly seed?: number;
 }

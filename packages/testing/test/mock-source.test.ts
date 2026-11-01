@@ -5,8 +5,8 @@
  * failure shape and the failure is logged, all without a button in sight.
  *
  * @see https://json-schema.org/draft/2020-12/json-schema-validation for the
- * `type`, `properties`, `required` and `additionalProperties` keywords the
- * published schema uses.
+ * `type`, `properties`, `required`, `additionalProperties` and `items`
+ * keywords the published schema uses.
  */
 import { defineSource, schemaViolations } from "@liquideck/core";
 import type { Source, SourceEvent, SourceLogEntry } from "@liquideck/core";
@@ -94,6 +94,37 @@ describe("mockSource", () => {
     const events = await collect(mock, 2);
 
     expect(events.map((event) => event.type)).toEqual(["failure", "failure"]);
+  });
+
+  it("serves fixed data in place of generated data when a test hands it some, still checked against the schema", async () => {
+    const mock = mockSource(taskCounts, { data: { overdue: 7, dueToday: 2 } });
+    expect(await collect(mock, 2)).toEqual([
+      { type: "data", data: { overdue: 7, dueToday: 2 } },
+      { type: "data", data: { overdue: 7, dueToday: 2 } },
+    ]);
+    const logged: SourceLogEntry[] = [];
+    // A fixture the client could not serve: a fraction where an integer goes.
+    const wrong = mockSource(taskCounts, { data: { overdue: 2.5, dueToday: 2 }, log: (entry) => logged.push(entry) });
+    const [event] = await collect(wrong, 1);
+    expect(event?.type).toBe("failure");
+    expect(logged[0]?.cause).toEqual(["$.overdue: expected an integer, got 2.5"]);
+  });
+
+  it("generates a list of one to four items for a list field, each conforming to the item schema", async () => {
+    const taskList = defineSource({
+      name: "task-list",
+      shape: { tasks: [{ id: "string", title: "string" }] },
+      fetch: () => Promise.resolve({ tasks: [] }),
+    });
+    const heard = await collect(mockSource(taskList, { seed: 3 }), 8);
+    for (const event of heard) {
+      expect(event.type).toBe("data");
+      if (event.type === "data") {
+        expect(event.data.tasks.length).toBeGreaterThanOrEqual(1);
+        expect(event.data.tasks.length).toBeLessThanOrEqual(4);
+        expect(schemaViolations(taskList.schema, event.data)).toEqual([]);
+      }
+    }
   });
 
   it("carries the client's name and schema so downstream sees the same source", () => {
