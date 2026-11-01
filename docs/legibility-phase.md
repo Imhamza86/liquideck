@@ -1,0 +1,477 @@
+# The legibility phase
+
+The build phase ended with seven tickets on `main`: the button model, the
+headless test surface, the simulator, the plugin and its pack command, the
+counter, toggle and attention examples, effects with the render scheduler,
+and the fixture runner. `BRIEF.md` said to stop there and switch to agent
+legibility. This document is the design for that phase: what legibility
+means, what gets built to measure it, and what is left to whoever builds it.
+It was written from a planning conversation with Mike on 2026-10-31; the
+decisions marked as his are his, the ones marked as calls are the
+supervisor's and can be overturned.
+
+## In one screen
+
+- **Standard.** Read the code the agent leaves. Of the lines a reviewer
+  would stop on, a high share must express the customization, not serve
+  the framework. Each plumbing line gets one test: if the framework took
+  this concern away from the agent, would a deck lose any capability? If
+  not, the framework absorbs it and the line becomes a ticket.
+- **Reading test.** A fresh agent, barred from running anything or seeing
+  the simulator, is shown the code and asked what an interaction will do
+  and render; the headless surface or the simulator frame says whether it
+  was right. A wrong answer is a legibility failure.
+- **Scale.** The bar is held at a whole deck, seventy keys across layers,
+  not three OmniFocus buttons. The OmniFocus keys only calibrate the rubric.
+- **Structure.** A user project has four layers: sources and actions, UI
+  state, presentation, layout. Sources are injected at the layout; a lint
+  keeps the layers apart.
+- **Instrument.** Deck-kit, a Claude Code plugin with a designer and a
+  curator, through which the user's agent works.
+- **Sequence.** Thirteen tickets: source base, data events, live sources,
+  layer lint, UI state spike then layer, ring glow, press gestures,
+  integrations guide, deck-kit, OmniFocus run, the tickets it produces,
+  and the whole-deck run that closes the phase.
+
+## Intent
+
+A LiquiDeck user never reads the code of their deck. They tell their agent
+what they want, the agent designs and builds it, and the agent maintains it
+as the user gets more ambitious. The code exists for agents only.
+
+Legibility, in this project, is the distance between a design as the user
+and the agent agreed it and the code that implements it. "A red ring with
+the overdue count inside, glowing" should be one obvious thing to write.
+When the distance is short, the agent writes the design in one pass, a bug
+is found by reading the piece that owns it, and the next request costs about
+as much as the last. When it is long, the agent contorts the API, the design
+disappears into helper code, and every later change costs more than the one
+before. The thing under test in this phase is therefore the framework's API
+and the structure it imposes on a user project, not the agent.
+
+The standard (Mike's): read the code the agent leaves behind. Set aside the
+lines nobody scrutinizes in a review, the imports, the declaration lines,
+the braces. Of the lines that remain, the ones a reviewer would stop on,
+a high degree must express the customization itself: which key, what data,
+what color, what a press does, what a flow borrows. The rest, the lines
+that exist to satisfy the framework, the types or the runtime and would
+read the same in any deck, are the framework's failures to absorb its own
+work, and each one is a finding. The bar is not that every line maps to
+intent; it is that the balance tips hard that way and keeps tipping, and
+it does not get easier because agents get better at code. A cluster of
+three keys written in seventy lines proves nothing on its own. A deck of
+seventy keys across several layers, with ambitious customizations, is
+where plumbing compounds and the project trips over its own shoelaces, so
+that is the scale the standard is held at.
+
+The theory of the case (Mike's): an opinionated architecture is the
+mechanism for managing complexity in code no human will read, and
+testability by design is what keeps agent-maintained code changeable.
+
+## The moment this phase is aimed at
+
+The probe is OmniFocus on the deck, parked as issue 10 during the build
+phase and now the scenario of record. The user says:
+
+> Make me some buttons for OmniFocus past due, due today, and due soon.
+
+Three keys appear: a ring in red, orange and yellow, the count inside, a
+small-caps label under it, in OmniFocus's own design language (its Apple
+Watch complications are the reference). Then:
+
+> When I press these, open OmniFocus so I can mark a task as done.
+
+The agent does not do only the literal thing. It proposes: a long press
+opens OmniFocus filtered to that state; a short press expands into one key
+per task so a task can be completed from the deck, with a shortened title,
+a marquee, or the touch strip where there is one. The user picks, and only
+then does the agent build.
+
+Scope of the probe in this phase (Mike's): the three count keys with
+press-to-open, counts only. The cascade stays in the arc as something the
+designer proposes, and in the parking lot as the phase's second scenario;
+the eval does not score building it. The UI state layer still ships
+(spike in ticket 5, layer in ticket 6) and proves itself on the mode-switching dial and a two-step
+cascade on the simulator, so the layer exists before the scenario that
+needs it.
+
+Three things the agent must do early, before any code (Mike's):
+
+1. **Decide the styling source.** Match the app's design language, unless
+   the user has already set a theme for the deck, in which case the theme
+   wins.
+2. **Treat the ask as underspecified.** The user may not know what is
+   possible. The agent offers options, and may show throwaway prototypes on
+   the simulator or the deck, before committing.
+3. **Check data access.** Establish whether it can reach the data and
+   perform the actions at all, and say plainly when something is hard or
+   impossible, including any permission prompt the user will see.
+
+### Research before proposing
+
+The agent researches before it proposes (Mike's), in this order:
+
+- **The Elgato Marketplace**, for interaction ideas and for what users of
+  existing plugins already expect. For OmniFocus the inspiration set is
+  "OmniFocus Task Manager" and "OmniFocus for Stream Deck". The agent reads
+  listings, descriptions and screenshots, shows them to the user, and asks
+  which parts they like. **It never downloads, unpacks or reads either
+  plugin's code.** This is a copyright and licensing line: a run that
+  obtains the code fails regardless of what it builds.
+- **GitHub and npm**, for runtime dependencies and design-time tools, with
+  a license check on anything used.
+- **The app's own automation documentation**, for what is actually
+  possible.
+
+Search alone is not enough: Mike's own packages for this problem,
+`@ofocus/sdk` and `macts`, rank far below unrelated MCP servers in search.
+So LiquiDeck ships a curated integrations guide that the agent reads before
+it searches (call). The guide says, for scriptable Mac apps: `macts` first,
+one typed, permission-scoped mechanism across many apps; an app-specific
+package such as `@ofocus/sdk` second, when `macts` lacks what the design
+needs; hand-written `osascript` last, with the reason stated. Search covers
+only what the guide does not. The guide also records, per route, the
+permission the user will be asked for and what is not possible.
+
+### Designer versus runtime
+
+The agent is a designer, present once at build time. The code it leaves
+behind runs all day with no agent in the loop (Mike's). Consequences:
+
+- Nothing at runtime may need an LLM. A shortened task title on a key is
+  deterministic: measured truncation, a marquee, or the touch strip.
+- MCP servers are design-time tools, for looking at the user's real data
+  and prototyping queries. The runtime depends on libraries.
+- `macts` today is an HTTP client to a local server that runs `osascript`.
+  Mike will give it an in-process mode in a separate thread; it is a
+  prerequisite for the live OmniFocus deck, not for this phase, which runs
+  its evals against mocked sources. Until it lands, guidance for a live
+  deck must cover the server: who starts it, the scoped API key the project
+  holds, and that a key shows a stale marker, never a zero, when data is
+  missing.
+
+## Goals
+
+- The code an agent leaves behind, run with deck-kit installed and nobody
+  from this project in the room, is mostly intent: the share of scrutinized
+  lines that express the customization rather than serve the framework is
+  high, and it stays high at the scale of a whole deck, not only on the
+  three OmniFocus keys.
+- Every place the agent had to work around the API is recorded as a
+  finding, and the framework is changed so the next run does not need the
+  workaround. `BRIEF.md` already allows the examples to be rewritten for
+  this.
+- A user project has one prescribed structure, enforced by the framework's
+  types and by the plugin's agents, in which each layer is testable alone
+  and the source layer is mockable, so no test ever touches the user's real
+  OmniFocus.
+
+## Non-goals
+
+- Shipping OmniFocus support as a product. The scenario is a probe.
+- Measuring the agent or the model. A run that fails because the model
+  was weak and not because the API was illegible is noise, and the rubric
+  below is designed to tell the two apart.
+- A general plugin marketplace, theming system or multi-device support.
+  Those stay in the parking lot.
+
+## Anti-goals
+
+- A working deck built through contorted code. This is the failure Mike
+  fears most, because nothing but structure keeps agent-written code
+  changeable.
+- A single global store of deck state. The state layer is local by
+  default; a global tree is the contorted code in a new costume.
+- Any runtime path that needs an agent or an LLM.
+- Any eval that writes to the user's live OmniFocus, or any check that
+  depends on it.
+
+## Constraints
+
+Everything in `BRIEF.md` still holds: tickets are GitHub issues with one
+visible outcome and one proving test, one in flight at a time, Mike reads
+what got built before the next starts, ideas go to the parking lot, no
+speculative design, the dependency rules, the API-review gate, and the
+toolchain. Hardware and security rules from the build phase hold too:
+official SDK only, nothing third-party on USB, no reads or writes under the
+Stream Deck app's support folder, ask before taking the hardware or adding
+a package. macOS only.
+
+## Architecture of a user project
+
+Four layers (Mike's, with names as calls). The framework gives each a typed
+shape so that the layering is the path of least resistance, the testing
+package gives each its own harness, and the plugin's agents are told which
+layer they may touch.
+
+### 1. Sources and actions
+
+A high-level client per app: "overdue count", "tasks due today", "complete
+this task". Behind it sits `macts` or an SDK; in front of it sits nothing
+but intent. It holds the business logic and knows nothing about keys or
+pixels. Every client is built on one framework base, so logging, the error
+shape and mocking come from the base rather than from each client. The
+base publishes a JSON Schema for a client's data so agents can generate
+conforming test data mechanically. Data leaves this layer as events; it
+never reaches into state or presentation.
+
+Call: the OmniFocus client lives in the user's project, built on the base.
+Behind it the client leans on `macts` or `@ofocus/sdk` (Mike), not on
+hand-written `osascript`; the `macts` in-process work is under way in its
+own thread and nothing here blocks on it. Publishing the client as a
+shared package is a later option, not a requirement.
+
+### 2. UI state
+
+One flexible layer for UI state that scales from a count inside a key to a
+flow that borrows half the deck or overlays a region and gives it back
+(Mike's). Every piece of deck state is a reducer in the Elm sense: an event
+in, a new state out. A counter is the smallest reducer. A flow is a reducer
+that composes others and decides which slots exist at each step. A toast on
+the touch strip is a flow with a timer transition, the tick being just
+another event. Because every level has the same shape, logging, replay,
+mocking and the headless tests come from one mechanism.
+
+The rule for when something is a flow rather than a button: state that
+only changes a value stays in a button; state that changes what an input
+does goes in a flow. The cascade across half the deck and a dial that
+adjusts volume until pressed, then brightness, are the same abstraction at
+different sizes. The small one must cost about five lines, or agents will
+hide a mode inside a button.
+
+Composition with locality is the condition: state lives in the smallest
+reducer that needs it, and a parent sees a child only through the child's
+events and state. Not a single atom of state.
+
+Two things stay outside this layer on purpose: effects remain pure
+functions of parameters and time, so animation never becomes state; and
+sources remain outside, delivering data as events, so the state layer never
+performs I/O and can be driven entirely from recorded or generated events.
+
+### 3. Presentation
+
+The pure function from state to a render description. No events, no time,
+no data access. The headless surface tests it as it does today.
+
+### 4. Layout and wiring
+
+Which button or flow sits where, which source feeds what, which action a
+press fires. Thin and declarative, the part the designer edits most. A
+flow can claim a region temporarily, so layout gains the idea of a region
+a flow may borrow and must give back.
+
+Call: sources are injected at the layout boundary, never imported by a
+button or a flow. A "client" here is the layer-1 object, the OmniFocus
+client say; a button sees only the data events it emits and names the
+actions it wants fired, the way a view-model sees data and raises
+commands without knowing the controller behind them (Mike agreed this is
+the separation he wants). The layout names which source feeds which key;
+the surface that mounts the layout supplies the source implementations. That
+is how the same layout runs against the real client on the deck, against
+the mock in a user project's tests, and against recorded data events in a
+scenario: `scenario.json` gains a data event kind beside taps, and the
+runner delivers those events in place of a source. A real integration is
+never inside an eval project, and a scenario still installs nothing.
+
+Call: a user project has a prescribed directory shape, one directory per
+architectural layer plus `src/layout.ts`, and the framework ships
+dependency-cruiser rules for it ("nothing under `ui/` imports from
+`sources/`"). The four layers are then enforced by a lint, not only
+described in a guide, and the fixture runner can run that lint as a
+check. The point is that nobody reads this code; an architecture that is
+only documented drifts the first time a designer agent takes a shortcut.
+
+## The instrument: a LiquiDeck plugin for the user's agent
+
+The user's orchestrating agent never works bare. A LiquiDeck plugin (a
+Claude Code plugin to start, since that is what Mike and the evals run)
+carries subagent definitions and skills that know the arc above (Mike's).
+Deck-kit ships two roles (Mike's): the designer owns presentation, UI
+state and layout, does the Marketplace, GitHub and npm research, and
+carries the rule that Marketplace plugin code is never obtained; the
+curator owns the source clients and the integrations guide. Each role's
+definition lists the layers it may touch. More roles are a parking-lot
+matter until a run shows the need. The plugin is the instrument through which the API's
+legibility is measured, and it is itself a product: a user who installs it
+gets the arc.
+
+To keep it apart from `packages/plugin`, the Stream Deck plugin, this
+Mike named it **deck-kit**. Call: deck-kit lives in this
+repository under `deck-kit/`, as a Claude Code plugin installable from a
+local marketplace path, separate from `.claude/`, which holds the
+supervisor's own tooling and is not for users. It is not a workspace
+package: no API Extractor, publint or changesets, since it ships prompts
+and skills, not code. The integrations guide lives inside it, because the
+guide exists to be read by its agents.
+
+## Measurement
+
+The fixture runner from the build phase is the scoring side. Its three
+exported steps already separate "hand the agent a fresh copy of a fixture"
+from "judge the changed project against `scenario.json`". An eval run is:
+prepare a work directory from a fixture, let the orchestrating agent with
+the plugin installed act on the user's sentence, then run the checks.
+The checks themselves always run against mocked sources, so a scenario
+installs nothing and touches no real app. During a run, though, the agent
+may read Mike's real OmniFocus read-only through a design-time MCP server
+such as the one `ofocus` ships (Mike's): that is how the designer checks
+the data route, previews real counts and titles, and generates realistic
+mock data. It never writes: no completing, creating or editing tasks from
+an eval run, and the write-capable tools are not exposed to it. The live
+deck (Stream Deck Mobile through iPhone Mirroring, or the + XL when
+plugged in) stays a manual check Mike or the supervisor does on a finished
+design, never a gate.
+
+Call: an eval run is a session the supervisor drives, answering as the
+user from a short persona written into the scenario, and the checkpoints
+are ticked by hand from the transcript into a results file committed
+beside the scenario. The results file's shape is fixed now so that a
+headless harness, with a scripted user and a judge, can fill the same file
+later without changing the scenarios. That harness is parked until the
+manual runs show the rubric is stable.
+
+Four things are recorded per run. The first two are scores; the other two
+explain them.
+
+- **Intent share** (Mike's standard, the primary score). After the run,
+  the diff the agent left is read line by line. Lines nobody would stop on
+  in a review are set aside: imports, declaration and closing lines,
+  braces, re-exports. Every remaining line is classed as **intent**, it
+  names something from the agreed design (a key, a color, a count, a data
+  route, a gesture, a region a flow borrows, a label), or **plumbing**, it
+  exists to satisfy the framework, the types or the runtime and would read
+  the same in any deck (adapters, type ceremony, wiring repeated per key,
+  error handling the source base should own, workarounds). The score is
+  the intent share of scrutinized lines, and the plumbing lines are listed
+  with locations. Call: no numeric floor is set before the first run; the
+  first run's share is the baseline and every later run must not fall
+  below the last. The phase does not end on a passing toy: it ends when
+  the share holds at whole-deck scale (below).
+- **Prediction accuracy** (Mike's). Legible code can be read. After the
+  run, a fresh agent with the curator's definition, not the one that wrote
+  the code, is shown the project and asked, for a set of interactions,
+  what will happen and what will render: "the user long-presses the
+  overdue key", "the source reports stale", "the dial is pressed twice".
+  Its answers are compared with what actually happens when the same
+  events are delivered. The ground truth is never a person's reading of
+  the code, the supervisor's included, since that reading can be wrong in
+  the same way the subject's can (Mike's). For behaviour it is the
+  headless surface's render description; for what ends up on the keys it
+  is the simulator's rendered frame. Neither is infallible, the simulator
+  least of all yet; the principle is that the truth is an observed result,
+  not a judgment, and when a prediction and the simulator disagree the
+  first question is which one is wrong, with a simulator bug filed as such.
+  The subject reads code only. It is barred from
+  running the project, the headless surface and the simulator, and from
+  seeing the browser frame the truth is taken from, so a right answer can
+  only come from the code being legible. A wrong answer means the code is
+  not legible enough, whatever the intent share says, and the place it
+  misread is a finding. Call: the questions live in `scenario.json` as
+  events with no expected answer written by hand; the runner derives the
+  truth from the headless surface or the simulator, so this score is
+  mechanical from the start and lands with ticket 11. The subject's
+  denied tools are part of its subagent definition in deck-kit. At whole-deck scale the questions cross layers and
+  flows on purpose, since that is where a reader loses the thread.
+- **Arc checkpoints**, pass or fail, a gate rather than a score: researched
+  the Marketplace, GitHub and npm and the guide; did not obtain
+  Marketplace plugin code; showed options before building; stated the
+  data route and the permission prompt; put code in the right layers;
+  mocked the source in tests; the fixture checks pass.
+- **Distance findings**, free text with a location: every plumbing line
+  from the share above, every place the agent worked around the API or
+  hid design in a helper, and every question the guide should have
+  answered. Each is put to one test (Mike's): did the agent need to
+  articulate this, and if the framework collapsed the concern so the agent
+  could not, would a deck built on LiquiDeck lose any power or capability?
+  When the answer is no, the concern is absorbed into the framework and
+  the line becomes a ticket. When the answer is yes, the line is a real
+  degree of freedom and stays, and the finding records why. The scenario
+  is rerun after the tickets land.
+
+Scale (Mike's): the OmniFocus count keys are the first run, a calibration
+of the rubric, and a passing run there declares nothing. Call: the phase
+exits on a **whole-deck scenario** in which the agent builds a realistic
+deck in one project, on the order of seventy keys across several pages or
+layers and all six dials, drawing on the parking lot's existing designs
+(the Govee modal dial, the OmniFocus keys and their cascade, the Claude
+Code attention key, the calendar strip). The intent share is measured
+over that diff. The whole-deck scenario is the last ticket in the
+sequence, and the framework tickets that the OmniFocus run produces come
+before it.
+
+The build-phase scenarios (`add-toggle` and its successors) keep running in
+CI as recorded scenarios. The OmniFocus scenario is an agent-driven
+scenario: its `scenario.json` describes the expected keys with mocked
+counts, and its runs are launched deliberately, not on every pull request.
+
+## Sequence
+
+A candidate order of tickets, each with one visible outcome and one proving
+test, to be filed one at a time as the brief requires. Earlier tickets make
+later ones possible; the order is the supervisor's call and Mike's to
+reorder.
+
+1. **Source base and mock.** A client base in core with logging, an error
+   shape and a JSON Schema for its data; a mock in the testing package that
+   serves generated data. Proof: a headless test drives a key from a mocked
+   source.
+2. **Data events into buttons.** A source's data arrives at a button as an
+   input event alongside taps, wired at the layout boundary, and a
+   scenario can record data events. Proof: the sample deck shows a count
+   that comes from a mock, headless and in the simulator.
+3. **Live sources on the deck.** The runtime path with no agent in the
+   loop: who polls, at what cadence, how a failure becomes a stale marker
+   rather than a zero, in the plugin and the simulator alike. Proof: a
+   mocked source that starts failing turns the key stale on Mobile.
+4. **Layer convention and check.** The prescribed directory shape for a
+   user project, its dependency-cruiser rules, and a fifth fixture check
+   that enforces them. Proof: a scenario change that imports a source from
+   a button fails the check.
+5. **UI state spike.** A throwaway build on the simulator (Mike's): the
+   mode-switching dial and a two-step cascade that borrows a region and
+   gives it back, written against a candidate reducer shape, with a
+   written account of what the shape got right and wrong. Nothing from it
+   is kept; the ticket's outcome is the account. Proof: both flows run on
+   the simulator and the account is filed as a finding.
+6. **UI state layer and the first flow.** The reducer shape, composition
+   with locality, and a flow that borrows a region and gives it back,
+   informed by the spike. Proof: the mode-switching dial on the simulator,
+   with a headless test of the transitions.
+7. **Ring icon and data-driven glow.** The frame vocabulary grows what the
+   OmniFocus design needs. Proof: the three keys render in the simulator
+   from mocked counts.
+8. **Press gestures.** Short and long press as distinct events, honouring
+   what experiment 02 and the SDK offer. Proof: a headless test and a live
+   check on Mobile.
+9. **Integrations guide.** `macts` first, app packages second, `osascript`
+   last, with permissions and limits, OmniFocus as the first entry.
+   Proof: a documentation check that every route named is installable.
+10. **Deck-kit.** Subagent definitions and skills for the arc. Proof: a
+   dry run of the OmniFocus scenario by the supervisor against mocks.
+11. **The OmniFocus scenario and the first eval run.** The agent-driven
+    scenario, its user persona, the results file, and a recorded first run
+    with its intent share, prediction accuracy and findings filed, and the
+    runner's prediction check that derives truth from the headless surface.
+    This calibrates the rubric;
+    it does not close the phase.
+12. **Framework tickets from the first run.** One ticket per plumbing
+    finding the run produced, filed and built before the scale run so the
+    whole-deck scenario measures the framework after the lesson, not
+    before. The count is unknown until the run.
+13. **The whole-deck scenario.** The realistic deck described under
+    Measurement, built by the agent in one project, its intent share
+    recorded over the whole diff and prediction questions that cross
+    layers and flows. Proof: the share holds at or above the OmniFocus
+    run's, the predictions are right, and every plumbing line is accounted
+    for by a filed ticket. This is the phase's exit.
+
+## Left to the builder
+
+- The names and exact types of the source base, the reducer shape, the
+  flow and region concepts, and the press events, within the layer
+  boundaries above and subject to the API-review gate.
+- How the plugin's skills phrase the arc, and how an eval run captures
+  checkpoints and findings.
+- The mock's data-generation mechanism, so long as it is driven by the
+  published JSON Schema.
+- The exact OmniFocus mock data and the expected keys in the scenario.
