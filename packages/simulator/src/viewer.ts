@@ -89,10 +89,12 @@ function backgroundFor(frame: FrameDescription | undefined, size: number): strin
  * Draw a simulator into a DOM element and keep the drawing current.
  *
  * Clicking a key clicks the simulator's slot. A loop driven by
- * {@link Simulator.tick} runs the scheduler and the FIFO when they have
- * something due and repaints the keys that changed, so an effect pulses at
- * the scheduler's pace and a backlog in the FIFO would be visible as lag,
- * exactly as on the device.
+ * {@link Simulator.tick} runs the scheduler, the source poller and the FIFO
+ * when they have something due and repaints the keys that changed, so an
+ * effect pulses at the scheduler's pace, a source's data appears on its key
+ * once per cadence, and a backlog in the FIFO would be visible as lag,
+ * exactly as on the device. A click, or a source delivering between ticks,
+ * wakes the loop at once rather than waiting out the current sleep.
  *
  * @param root - The element to draw into; its existing content is replaced.
  * @param simulator - The deck model to draw and drive.
@@ -168,24 +170,38 @@ export function mountViewer(root: HTMLElement, simulator: Simulator): void {
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether a tick is in progress, so a notification from inside it does not start another. */
+  let ticking = false;
   function pump(): void {
     timer = undefined;
+    ticking = true;
     const wait = simulator.tick();
+    ticking = false;
     if (wait !== undefined) {
       timer = setTimeout(pump, wait);
     }
   }
 
-  simulator.subscribe(paint);
+  /** Tick now instead of at the scheduled time: something new has arrived. */
+  function wake(): void {
+    if (ticking) {
+      return;
+    }
+    clearTimeout(timer);
+    pump();
+  }
+
+  simulator.subscribe(() => {
+    paint();
+    wake();
+  });
   keys.addEventListener("click", (event) => {
     const key = (event.target as HTMLElement).closest<HTMLElement>(".liquideck-key");
     if (key === null) {
       return;
     }
     simulator.click(slotOf(key));
-    if (timer === undefined) {
-      pump();
-    }
+    wake();
   });
 
   paint();

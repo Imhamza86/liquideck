@@ -16,7 +16,10 @@
  * - logging of every refresh, data or failure, in one shape;
  * - mockability: anything downstream holds a {@link Source}, and the testing
  *   package's mock is a `Source` too, so the real client and the mock are
- *   interchangeable with no change downstream.
+ *   interchangeable with no change downstream;
+ * - a cadence: how often the deck refreshes the client, named by the client
+ *   when its data warrants one and {@link DEFAULT_CADENCE_MS} otherwise, so
+ *   that nobody downstream decides when to fetch.
  *
  * This module imports nothing from the button model, render descriptions or
  * layouts, and a source never will: data leaves this layer as events and the
@@ -44,6 +47,18 @@ export interface SourceClient<Shape extends DataShape> {
 
   /** The shape of the data each fetch delivers; see {@link DataShape}. */
   readonly shape: Shape;
+
+  /**
+   * How often the deck refreshes this client, in ms; must be positive.
+   *
+   * The cadence is the client's because it is a fact about the data: how
+   * fast it changes and what a fetch costs. A deck refreshes a source at
+   * this interval wherever it is bound, and a source two keys share is
+   * refreshed once. Most clients leave it out and get
+   * {@link DEFAULT_CADENCE_MS}; a client names one when its data moves
+   * faster than that or its fetch is too dear to make that often.
+   */
+  readonly cadenceMs?: number;
 
   /**
    * Get the data once from the outside world.
@@ -82,6 +97,12 @@ export interface SourceDefinition<Data> {
   readonly schema: ObjectSchema;
 
   /**
+   * How often the deck refreshes the client, in ms: the client's own cadence,
+   * or {@link DEFAULT_CADENCE_MS} when it named none.
+   */
+  readonly cadenceMs: number;
+
+  /**
    * The client's fetch, exactly as written. Callers other than the base
    * should prefer a live source's `refresh`, which adds the error shape and
    * the logging.
@@ -108,20 +129,41 @@ export interface SourceDefinition<Data> {
  * });
  * ```
  *
- * @param client - The client's name, data shape and fetch.
- * @returns The definition, with its schema published, ready to mount or mock.
+ * @param client - The client's name, data shape and fetch, and its cadence
+ * if the default will not do.
+ * @returns The definition, with its schema published and its cadence settled,
+ * ready to mount or mock.
+ * @throws RangeError when `cadenceMs` is given and is not a positive number.
  *
  * @public
  */
 export function defineSource<const Shape extends DataShape>(
   client: SourceClient<Shape>,
 ): SourceDefinition<DataOf<Shape>> {
+  const cadenceMs = client.cadenceMs ?? DEFAULT_CADENCE_MS;
+  if (!(cadenceMs > 0)) {
+    throw new RangeError(`Source ${JSON.stringify(client.name)} needs a positive number of ms as its cadence; got ${String(client.cadenceMs)}.`);
+  }
   return {
     name: client.name,
     schema: schemaFor(client.shape),
+    cadenceMs,
     fetch: () => client.fetch(),
   };
 }
+
+/**
+ * How often the deck refreshes a source whose client named no cadence: every
+ * thirty seconds.
+ *
+ * Chosen for the data a deck key usually shows, counts and states from apps
+ * on the same machine, which a person reads at a glance and does not expect
+ * to move by the second; a fetch that often costs nothing noticeable. A
+ * client whose data warrants another rate names its own `cadenceMs`.
+ *
+ * @public
+ */
+export const DEFAULT_CADENCE_MS = 30_000;
 
 /**
  * One delivery of data from a source.
@@ -210,8 +252,9 @@ export interface SourceOptions {
  * A live source: one mounted client, delivering events to its subscribers.
  *
  * This is the whole of what anything downstream of a source may hold, and the
- * mock in the testing package is one too. Who calls `refresh` and when is a
- * later concern (polling on the deck); here a refresh is simply asked for.
+ * mock in the testing package is one too. On the deck the surface's poller
+ * calls `refresh` on the source's cadence (see `createSourcePoller`); a test
+ * may call it directly to make a particular event happen now.
  *
  * @typeParam Data - The type of the data, as the source's shape describes it.
  *
@@ -223,6 +266,9 @@ export interface Source<Data> {
 
   /** The client's published JSON Schema. */
   readonly schema: ObjectSchema;
+
+  /** How often the deck refreshes this source, in ms; the definition's. */
+  readonly cadenceMs: number;
 
   /**
    * Hear every event the source emits from now on.
@@ -270,6 +316,7 @@ export function createSource<Data>(definition: SourceDefinition<Data>, options: 
   return {
     name: definition.name,
     schema: definition.schema,
+    cadenceMs: definition.cadenceMs,
     subscribe(listener) {
       listeners.add(listener);
       return () => {

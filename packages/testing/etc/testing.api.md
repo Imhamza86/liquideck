@@ -7,7 +7,7 @@
 import type { ButtonDefinition } from '@liquideck/core';
 import type { DeckLayout } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
-import type { InputEvent } from '@liquideck/core';
+import type { KeyInput } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
 import type { RenderDescription } from '@liquideck/core';
 import type { Source } from '@liquideck/core';
@@ -22,6 +22,7 @@ export function createHeadlessSurface<State, Data>(definition: ButtonDefinition<
 
 // @public
 export interface HeadlessDeck {
+    advance(ms: number): Promise<void>;
     key(slot: KeySlot): HeadlessSurface;
 }
 
@@ -32,8 +33,8 @@ export interface HeadlessDeckOptions {
 
 // @public
 export interface HeadlessSurface {
-    advance(ms: number): void;
-    deliver(event: InputEvent<unknown>): RenderDescription;
+    advance(ms: number): Promise<void>;
+    deliver(event: KeyInput): RenderDescription;
     readonly frames: readonly FrameDescription[];
     readonly renders: readonly RenderDescription[];
 }

@@ -1,11 +1,13 @@
 /**
  * The adapter hosts a layout on a deck: a key slot that appears gets its
- * button's image, a key-down/key-up pair on it is one tap, and every image
- * is a base64 SVG. Proven against the fake SDK, which also fails on anything
- * the real app would get wrong silently.
+ * button's image, a key-down/key-up pair on it is one tap, every image is a
+ * base64 SVG, and the layout's sources are polled on their cadences from the
+ * adapter's own timer, their data drawn on the keys that show them. Proven
+ * against the fake SDK, which also fails on anything the real app would get
+ * wrong silently.
  */
 import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, defineSource, pulse } from "@liquideck/core";
-import type { DeckLayout, InputEvent } from "@liquideck/core";
+import type { DeckLayout, InputEvent, SourceLogEntry } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { mountLayout } from "../src/adapter.js";
@@ -73,6 +75,13 @@ const recorder = defineButton({
 });
 
 const counterSlot = { row: 0, column: 0 };
+
+/** Let every pending refresh and image command settle. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
 
 /** The sample deck: the counter on the top-left key. */
 const sampleLayout: DeckLayout = { device: STREAM_DECK_PLUS_XL, keys: [{ slot: counterSlot, button: counter }] };
@@ -203,18 +212,135 @@ describe("mountLayout on the fake deck", () => {
     expect(svgOf(sdk.imageAt(b))).toContain("></text>");
   });
 
-  it("hosts a placement that names a source, showing the button's look at mount", () => {
-    const taskCounts = defineSource({ name: "task-counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 3 }) });
+  describe("with a placement that names a source", () => {
+    /** A key showing the count it was last fed, `?` before any, with `!` while the count is stale. */
     const overdueCount = defineButton({
       accepts: { overdue: "integer" },
-      initialState: "?",
-      onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : shown),
-      render: (shown) => ({ type: "text", text: shown }),
+      initialState: undefined as number | undefined,
+      onInput: (count, event) => (event.type === "data" ? event.data.overdue : count),
+      render: (count, { stale }) => ({ type: "text", text: `${count === undefined ? "?" : String(count)}${stale ? "!" : ""}` }),
     });
-    const sdk = createFakeSdk();
-    mountLayout(sdk, { device: STREAM_DECK_PLUS_XL, keys: [{ slot: counterSlot, button: overdueCount, source: taskCounts }] });
-    const context = sdk.appear(counterSlot);
-    expect(svgOf(sdk.imageAt(context))).toContain(">?</text>");
+
+    /** A client whose answers the test scripts: each fetch returns the next, a thrown Error failing it. */
+    function scripted(cadenceMs: number, answers: readonly (number | Error)[]) {
+      let fetches = 0;
+      const definition = defineSource({
+        name: "task-counts",
+        shape: { overdue: "integer" },
+        cadenceMs,
+        fetch: () => {
+          const answer = answers[Math.min(fetches, answers.length - 1)];
+          fetches += 1;
+          return answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ overdue: answer ?? 0 });
+        },
+      });
+      return { definition, fetches: () => fetches };
+    }
+
+    /** A deck on a manual clock hosting the overdue key fed from a scripted client, with its source log recorded. */
+    function hosted(answers: readonly (number | Error)[]) {
+      const ticker = manualTicker();
+      const sdk = createFakeSdk({ now: ticker.now });
+      const client = scripted(1_000, answers);
+      const logged: SourceLogEntry[] = [];
+      mountLayout(
+        sdk,
+        { device: STREAM_DECK_PLUS_XL, keys: [{ slot: counterSlot, button: overdueCount, source: client.definition }] },
+        {
+          ticker,
+          sourceLog: (entry) => {
+            logged.push(entry);
+          },
+        },
+      );
+      return { ticker, sdk, client, logged };
+    }
+
+    it("refreshes the source as soon as the layout is mounted, so a slot that appears later shows the data", async () => {
+      const { sdk, client } = hosted([3]);
+      await settle();
+      expect(client.fetches()).toBe(1);
+
+      const context = sdk.appear(counterSlot);
+
+      expect(svgOf(sdk.imageAt(context))).toContain(">3</text>");
+    });
+
+    it("draws what each refresh delivers on the visible key, once per cadence", async () => {
+      const { ticker, sdk, client } = hosted([3, 4, 5]);
+      const context = sdk.appear(counterSlot);
+      await settle();
+      expect(svgOf(sdk.imageAt(context))).toContain(">3</text>");
+
+      ticker.run(999, 999);
+      await settle();
+      expect(client.fetches()).toBe(1);
+      ticker.run(1, 1);
+      await settle();
+      expect(svgOf(sdk.imageAt(context))).toContain(">4</text>");
+
+      ticker.run(1_000, 1_000);
+      await settle();
+      expect(svgOf(sdk.imageAt(context))).toContain(">5</text>");
+      // The look at mount, then one image per delivery: nothing drawn between.
+      expect(sdk.calls).toHaveLength(4);
+    });
+
+    it("keeps the last count on the key marked stale once the source fails, and logs the failure", async () => {
+      const { ticker, sdk, logged } = hosted([3, new Error("OmniFocus is not running")]);
+      const context = sdk.appear(counterSlot);
+      await settle();
+
+      ticker.run(1_000, 1_000);
+      await settle();
+
+      expect(svgOf(sdk.imageAt(context))).toContain(">3!</text>");
+      expect(logged.map((entry) => entry.event)).toEqual([
+        { type: "data", data: { overdue: 3 } },
+        { type: "failure", message: "OmniFocus is not running" },
+      ]);
+    });
+
+    it("keeps polling while the slot is hidden and shows the current data when it reappears", async () => {
+      const { ticker, sdk, client } = hosted([3, 4]);
+      const first = sdk.appear(counterSlot);
+      await settle();
+      sdk.disappear(first);
+
+      ticker.run(1_000, 1_000);
+      await settle();
+      expect(client.fetches()).toBe(2);
+
+      const second = sdk.appear(counterSlot);
+      expect(svgOf(sdk.imageAt(second))).toContain(">4</text>");
+    });
+
+    it("reports a source whose subscriber threw instead of letting the rejection escape", async () => {
+      const ticker = manualTicker();
+      const sdk = createFakeSdk({ now: ticker.now });
+      const throwing = defineButton({
+        accepts: { overdue: "integer" },
+        initialState: 0,
+        onInput: (): number => {
+          throw new Error("the key's onInput threw");
+        },
+        render: (n) => ({ type: "text", text: String(n) }),
+      });
+      const reported: unknown[] = [];
+      mountLayout(
+        sdk,
+        { device: STREAM_DECK_PLUS_XL, keys: [{ slot: counterSlot, button: throwing, source: scripted(1_000, [3]).definition }] },
+        {
+          ticker,
+          sourceLog: () => undefined,
+          report: (error) => {
+            reported.push(error);
+          },
+        },
+      );
+      await settle();
+      expect(reported).toEqual([new Error("the key's onInput threw")]);
+    });
   });
 
   it("refuses a layout with a slot outside the key grid", () => {

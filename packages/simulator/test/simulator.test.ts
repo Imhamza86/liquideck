@@ -1,9 +1,10 @@
 /**
  * The deck model: slots host buttons, a click becomes a tap, and what a key
  * shows is what the FIFO has delivered to it, not what the button last
- * emitted.
+ * emitted. A key fed from a source is fed by the model's own polling: the
+ * source is refreshed at the first tick and once per cadence after that.
  */
-import { STREAM_DECK_PLUS_XL, createSource, defineButton, defineEffect, defineSource } from "@liquideck/core";
+import { DEFAULT_CADENCE_MS, KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, createSource, defineButton, defineEffect, defineSource } from "@liquideck/core";
 import type { InputEvent, KeyPlacement, Source } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -38,9 +39,16 @@ const taskCounts = defineSource({
 const overdueCount = defineButton({
   accepts: { overdue: "integer" },
   initialState: "?",
-  onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : event.type === "failure" ? `${shown}!` : shown),
-  render: (shown) => ({ type: "text", text: shown }),
+  onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : shown),
+  render: (shown, { stale }) => ({ type: "text", text: `${shown}${stale ? "!" : ""}` }),
 });
+
+/** Everything a source emits from now on, so a test can see what the model's own refreshes delivered. */
+function heard(source: Source<unknown>): unknown[] {
+  const events: unknown[] = [];
+  source.subscribe((event) => events.push(event));
+  return events;
+}
 
 /** A simulated + XL on a clock the test moves by hand, with the given keys and sources. */
 function plusXl(keys: readonly KeyPlacement[] = [], sources?: readonly Source<unknown>[]) {
@@ -229,26 +237,119 @@ describe("createSimulator", () => {
 });
 
 describe("createSimulator with sources", () => {
-  it("shows what a key's button emits for a supplied source's events, once the FIFO delivers it", async () => {
+  it("refreshes a supplied source at the first tick and shows its data once the FIFO delivers it", async () => {
     const standIn = createSource(taskCounts, { log: () => undefined });
+    const served = heard(standIn);
     const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }], [standIn]);
     clock.now = 10;
     simulator.tick();
     expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
 
-    await standIn.refresh();
+    await simulator.settled();
+    expect(served).toEqual([{ type: "data", data: { overdue: 7 } }]);
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
     clock.now = 20;
     simulator.tick();
     expect(simulator.displayed(slot)).toEqual({ type: "text", text: "7" });
   });
 
-  it("mounts the definition itself when no source is supplied for it", async () => {
+  it("refreshes again once the source's cadence has passed, and says how long until then", async () => {
+    let fetches = 0;
+    const counting = defineSource({
+      name: "counting",
+      shape: { overdue: "integer" },
+      cadenceMs: 1_000,
+      fetch: () => {
+        fetches += 1;
+        return Promise.resolve({ overdue: fetches });
+      },
+    });
+    const standIn = createSource(counting, { log: () => undefined });
+    const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: counting }], [standIn]);
+
+    expect(simulator.tick()).toBe(KEY_IMAGE_MS);
+    await simulator.settled();
+    clock.now = 10;
+    expect(simulator.tick()).toBe(990);
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "1" });
+
+    clock.now = 999;
+    simulator.tick();
+    await simulator.settled();
+    expect(fetches).toBe(1);
+    clock.now = 1_000;
+    simulator.tick();
+    await simulator.settled();
+    clock.now = 1_010;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "2" });
+    expect(fetches).toBe(2);
+  });
+
+  it("keeps the last data on the key marked stale once the source fails", async () => {
+    let failing = false;
+    const flaky = defineSource({
+      name: "flaky",
+      shape: { overdue: "integer" },
+      cadenceMs: 1_000,
+      fetch: () => (failing ? Promise.reject(new Error("OmniFocus is not running")) : Promise.resolve({ overdue: 7 })),
+    });
+    const standIn = createSource(flaky, { log: () => undefined });
+    const served = heard(standIn);
+    const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: flaky }], [standIn]);
+
+    simulator.tick();
+    await simulator.settled();
+    failing = true;
+    clock.now = 1_000;
+    simulator.tick();
+    await simulator.settled();
+    expect(served.at(-1)).toEqual({ type: "failure", message: "OmniFocus is not running" });
+    clock.now = 1_010;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "7!" });
+  });
+
+  it("tells subscribers when a source delivers between ticks, so a driver ticks again soon", async () => {
+    const standIn = createSource(taskCounts, { log: () => undefined });
+    const { simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }], [standIn]);
+    let notified = 0;
+    simulator.subscribe(() => {
+      notified += 1;
+    });
+    simulator.tick();
+    expect(notified).toBe(0);
+
+    await simulator.settled();
+
+    expect(notified).toBe(1);
+  });
+
+  it("settles at once when nothing is in flight", async () => {
+    const { simulator } = plusXl([{ slot, button: recorder }]);
+    await expect(simulator.settled()).resolves.toBeUndefined();
+  });
+
+  it("mounts the definition itself when no source is supplied for it, and polls that too", async () => {
     const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }]);
     clock.now = 10;
     simulator.tick();
     expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
-    await Promise.resolve();
-    expect(simulator.backlog).toBe(0);
+
+    await simulator.settled();
+    clock.now = 20;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "7" });
+  });
+
+  it("reports the default cadence as its wait when the deck is otherwise idle", async () => {
+    const standIn = createSource(taskCounts, { log: () => undefined });
+    const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }], [standIn]);
+    simulator.tick();
+    await simulator.settled();
+    clock.now = 100;
+    simulator.tick();
+    expect(simulator.tick()).toBe(DEFAULT_CADENCE_MS - 100);
   });
 
   it("refuses a supplied source the layout never names", () => {

@@ -25,6 +25,7 @@ export interface Simulator {
     displayed(slot: KeySlot): FrameDescription | undefined;
     isAnimating(slot: KeySlot): boolean;
     place<State>(slot: KeySlot, definition: ButtonDefinition<State>): void;
+    settled(): Promise<void>;
     subscribe(listener: () => void): () => void;
     tick(): number | undefined;
 }

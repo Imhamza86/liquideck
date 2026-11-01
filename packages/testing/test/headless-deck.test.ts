@@ -1,10 +1,12 @@
 /**
  * The headless deck mounts a whole layout and feeds its keys from the
  * sources a test supplies: a mock handed in under a definition's name stands
- * in for it, its refreshes reach the bound key as input, and the key's
- * descriptions record them beside taps. Keys share one clock.
+ * in for it, the deck polls it on its cadence as the test advances the clock,
+ * its events reach the bound key as input, and the key's descriptions record
+ * them beside taps. Keys share one clock.
  */
-import { STREAM_DECK_PLUS_XL, defineButton, defineEffect, defineLayout, defineSource } from "@liquideck/core";
+import { DEFAULT_CADENCE_MS, STREAM_DECK_PLUS_XL, defineButton, defineEffect, defineLayout, defineSource } from "@liquideck/core";
+import type { SourceEvent } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createHeadlessDeck, mockSource } from "../src/index.js";
@@ -16,22 +18,21 @@ const taskCounts = defineSource({
   fetch: () => Promise.resolve({ overdue: 3 }),
 });
 
-/** A key that shows the count it was last given, or `?` before any, and marks it once the source has failed. */
+/** A key that shows the count it was last given, or `?` before any, with `!` while the count is stale. */
 const overdueCount = defineButton({
   accepts: { overdue: "integer" },
-  initialState: { count: undefined as number | undefined, stale: false },
-  onInput: (state, event) => {
-    switch (event.type) {
-      case "data":
-        return { count: event.data.overdue, stale: false };
-      case "failure":
-        return { ...state, stale: true };
-      case "tap":
-        return state;
-    }
-  },
-  render: ({ count, stale }) => ({ type: "text", text: `${count === undefined ? "?" : String(count)}${stale ? "!" : ""}` }),
+  initialState: undefined as number | undefined,
+  onInput: (count, event) => (event.type === "data" ? event.data.overdue : count),
+  render: (count, { stale }) => ({ type: "text", text: `${count === undefined ? "?" : String(count)}${stale ? "!" : ""}` }),
 });
+
+/** The data a source's subscriber heard, narrowed to data; throws for a failure. */
+function dataOf(event: SourceEvent<{ readonly overdue: number }> | undefined): { readonly overdue: number } {
+  if (event?.type !== "data") {
+    throw new Error("the mock was expected to deliver data");
+  }
+  return event.data;
+}
 
 const counter = defineButton({
   initialState: 0,
@@ -71,22 +72,52 @@ describe("createHeadlessDeck", () => {
     expect(() => deck.key({ row: 3, column: 3 })).toThrow(new RangeError("The layout places nothing at slot 3,3."));
   });
 
-  it("delivers a supplied mock's data and failure events to the key the layout feeds from it", async () => {
+  it("polls a supplied mock on its cadence as the clock advances, with nobody calling refresh", async () => {
+    const tasks = mockSource(taskCounts, { seed: 2, log: () => undefined });
+    const served: SourceEvent<{ readonly overdue: number }>[] = [];
+    tasks.subscribe((event) => served.push(event));
+    const deck = createHeadlessDeck(layout, { sources: [tasks] });
+    expect(deck.key(COUNT).renders).toHaveLength(1);
+
+    await deck.advance(0);
+    expect(served).toHaveLength(1);
+    expect(deck.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: String(dataOf(served[0]).overdue) });
+
+    await deck.advance(DEFAULT_CADENCE_MS - 1);
+    expect(served).toHaveLength(1);
+    await deck.advance(1);
+    expect(served).toHaveLength(2);
+    expect(deck.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: String(dataOf(served[1]).overdue) });
+    expect(deck.key(COUNTER).renders).toHaveLength(1);
+  });
+
+  it("shows the last data marked stale once the mock fails, and nothing stale before any data", async () => {
+    const tasks = mockSource(taskCounts, { seed: 2, log: () => undefined });
+    const served: SourceEvent<{ readonly overdue: number }>[] = [];
+    tasks.subscribe((event) => served.push(event));
+    const deck = createHeadlessDeck(layout, { sources: [tasks] });
+
+    await deck.advance(0);
+    const first = dataOf(served[0]).overdue;
+    tasks.fail("OmniFocus is not running");
+    await deck.advance(DEFAULT_CADENCE_MS);
+    expect(served[1]).toEqual({ type: "failure", message: "OmniFocus is not running" });
+    expect(deck.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: `${String(first)}!` });
+
+    const failingFromTheStart = mockSource(taskCounts, { seed: 2, log: () => undefined });
+    failingFromTheStart.fail("never ran");
+    const other = createHeadlessDeck(layout, { sources: [failingFromTheStart] });
+    await other.advance(0);
+    expect(other.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: "?" });
+  });
+
+  it("draws what a refresh delivered at the time it arrived, before the advance resolves", async () => {
     const tasks = mockSource(taskCounts, { seed: 2, log: () => undefined });
     const deck = createHeadlessDeck(layout, { sources: [tasks] });
 
-    const delivered = await tasks.refresh();
-    if (delivered.type !== "data") {
-      throw new Error("the mock was expected to deliver data");
-    }
-    expect(deck.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: String(delivered.data.overdue) });
+    await deck.advance(0);
 
-    tasks.fail("OmniFocus is not running");
-    await tasks.refresh();
-    expect(deck.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: `${String(delivered.data.overdue)}!` });
-
-    expect(deck.key(COUNT).renders).toHaveLength(3);
-    expect(deck.key(COUNTER).renders).toHaveLength(1);
+    expect(deck.key(COUNT).frames).toEqual([{ type: "text", text: "?" }, deck.key(COUNT).renders.at(-1)]);
   });
 
   it("records taps and source events on one key in the order they arrived", async () => {
@@ -103,12 +134,13 @@ describe("createHeadlessDeck", () => {
     ]);
   });
 
-  it("mounts a definition no mock stands in for as the real client", async () => {
+  it("mounts a definition no mock stands in for as the real client, and polls it too", async () => {
     const deck = createHeadlessDeck(layout);
     expect(deck.key(COUNT).renders).toEqual([{ type: "text", text: "?" }]);
-    // Nothing refreshes the real client here, so the key keeps its mount look.
-    await Promise.resolve();
-    expect(deck.key(COUNT).renders).toHaveLength(1);
+
+    await deck.advance(0);
+
+    expect(deck.key(COUNT).renders.at(-1)).toEqual({ type: "text", text: "3" });
   });
 
   it("refuses a supplied source the layout never names", () => {
@@ -116,10 +148,10 @@ describe("createHeadlessDeck", () => {
     expect(() => createHeadlessDeck(layout, { sources: [stray] })).toThrow(RangeError);
   });
 
-  it("runs every key on one clock", () => {
-    const deck = createHeadlessDeck(layout, { sources: [mockSource(taskCounts)] });
-    deck.key(COUNTER).advance(0);
-    deck.key(COUNT).advance(50);
+  it("runs every key on one clock", async () => {
+    const deck = createHeadlessDeck(layout, { sources: [mockSource(taskCounts, { log: () => undefined })] });
+    await deck.key(COUNTER).advance(0);
+    await deck.key(COUNT).advance(50);
     expect(deck.key(ANIMATED).frames).toEqual([
       { type: "text", text: "0" },
       { type: "text", text: "50" },

@@ -8,15 +8,40 @@
  * Authors describe a button once, as a {@link ButtonDefinition}: an initial
  * state, how input changes the state, and how the state looks. A button that
  * shows data also declares the shape of data it accepts, and from then on a
- * source's events are input to it like taps; which source feeds it is the
+ * source's data is input to it like taps; which source feeds it is the
  * layout's business, never the button's. A live {@link Button} holds the
  * state and is what a surface drives. Think of the definition as the
  * component and the live button as one mounted instance.
+ *
+ * The live button also holds something the definition never writes: whether
+ * the data it shows is still fresh. When the source fails, the live button
+ * keeps the data and marks it stale, so the key keeps showing its last count
+ * rather than a zero or a blank; when data arrives again the mark clears.
+ * The definition is told the mark only when it renders, so a data button
+ * writes what stale looks like and nothing about how it came to be.
  */
 
-import type { InputEvent } from "./input.js";
+import type { InputEvent, KeyInput } from "./input.js";
 import type { RenderDescription } from "./render.js";
 import type { DataOf, DataShape } from "./schema.js";
+
+/**
+ * How current the data a button shows is, as the runtime knows it.
+ *
+ * Handed to `render` beside the state. A button that shows no data is always
+ * fresh.
+ *
+ * @public
+ */
+export interface Freshness {
+  /**
+   * `true` while the button's source has failed since it last delivered
+   * data, so the data shown is the last known rather than the current.
+   * `false` before any data has arrived, however the source is doing: there
+   * is nothing to be stale yet.
+   */
+  readonly stale: boolean;
+}
 
 /**
  * Everything that makes one kind of button behave the way it does.
@@ -57,7 +82,7 @@ export interface ButtonDefinition<State, Data = never> {
    *
    * @param state - The state before the event.
    * @param event - The input the surface delivered: a tap, or for a button
-   * that accepts data, a source's data or failure.
+   * that accepts data, new data from its source.
    * @returns The state after the event.
    */
   onInput(state: State, event: InputEvent<Data>): State;
@@ -65,12 +90,14 @@ export interface ButtonDefinition<State, Data = never> {
   /**
    * How a state looks on the key.
    *
-   * Pure: the same state always renders the same description.
+   * Pure: the same state and freshness always render the same description.
    *
    * @param state - The state to show.
+   * @param freshness - Whether the data shown is current or stale. A button
+   * that shows no data, or one with one look for both, leaves it unread.
    * @returns What the surface should draw.
    */
-  render(state: State): RenderDescription;
+  render(state: State, freshness: Freshness): RenderDescription;
 }
 
 /**
@@ -79,7 +106,7 @@ export interface ButtonDefinition<State, Data = never> {
  * This returns the definition unchanged; it exists so the state type is
  * inferred from `initialState`, the data type from `accepts`, and so a user
  * project reads as "this file defines a button" without any type annotation.
- * A button that declares `accepts` receives a source's events as input, typed
+ * A button that declares `accepts` receives a source's data as input, typed
  * by the shape; one that declares none receives taps alone.
  *
  * @example
@@ -94,7 +121,10 @@ export interface ButtonDefinition<State, Data = never> {
  *   accepts: { overdue: "integer" },
  *   initialState: undefined as number | undefined,
  *   onInput: (count, event) => (event.type === "data" ? event.data.overdue : count),
- *   render: (count) => ({ type: "text", text: count === undefined ? "…" : String(count) }),
+ *   render: (count, { stale }) => ({
+ *     type: "text",
+ *     text: count === undefined ? "…" : stale ? `${String(count)} (stale)` : String(count),
+ *   }),
  * });
  * ```
  *
@@ -114,7 +144,7 @@ export function defineButton<State, const Shape extends DataShape = never>(
 
 /**
  * A live button: one mounted instance of a {@link ButtonDefinition} with its
- * own state.
+ * own state and the freshness of the data it shows.
  *
  * Surfaces drive a live button through two calls: {@link Button.render} for
  * the first draw, then {@link Button.deliver} for each input. Nothing else
@@ -126,28 +156,34 @@ export interface Button {
   /**
    * Describe how the button looks right now, without changing it.
    *
-   * @returns The render description for the current state.
+   * @returns The render description for the current state and freshness.
    */
   render(): RenderDescription;
 
   /**
-   * Apply one input event and describe how the button looks afterwards.
+   * Apply what arrived at the key and describe how the button looks
+   * afterwards.
    *
-   * A surface delivers taps from the button's own key and the events of the
-   * one source the layout bound to it, so what arrives here is always input
-   * the definition was written for.
+   * A tap reaches the definition's `onInput`. A source's data event does too,
+   * and marks the data fresh. A source's failure reaches `onInput` not at
+   * all: the state is kept, and if data has arrived before, it is marked
+   * stale, so the key keeps showing its last data with the look the
+   * definition gives stale data. A surface delivers taps from the button's
+   * own key and the events of the one source the layout bound to it, so what
+   * arrives here is always input the definition was written for.
    *
-   * @param event - The input to apply.
-   * @returns The render description for the state after the event.
+   * @param event - What arrived at the key.
+   * @returns The render description for the state and freshness afterwards.
    */
-  deliver(event: InputEvent<unknown>): RenderDescription;
+  deliver(event: KeyInput): RenderDescription;
 }
 
 /**
  * Mount a button definition as a live button with fresh state.
  *
  * Each call creates an independent instance starting at the definition's
- * `initialState`; mounting the same definition twice shares nothing.
+ * `initialState`, with no data and so nothing stale; mounting the same
+ * definition twice shares nothing.
  *
  * @param definition - The button to mount.
  * @returns A live button a surface can drive.
@@ -156,13 +192,31 @@ export interface Button {
  */
 export function createButton<State, Data>(definition: ButtonDefinition<State, Data>): Button {
   let state = definition.initialState;
+  /** Whether a source has delivered data to this button yet. */
+  let hasData = false;
+  let stale = false;
+  const look = (): RenderDescription => definition.render(state, { stale });
   return {
-    render: () => definition.render(state),
+    render: look,
     deliver: (event) => {
-      // The layout's types hold that a button is fed only data it accepts;
-      // a live button is where that erasure is undone.
-      state = definition.onInput(state, event as InputEvent<Data>);
-      return definition.render(state);
+      switch (event.type) {
+        case "tap":
+          state = definition.onInput(state, event);
+          break;
+        case "data":
+          hasData = true;
+          stale = false;
+          // The layout's types hold that a button is fed only data it
+          // accepts; a live button is where that erasure is undone.
+          state = definition.onInput(state, event as InputEvent<Data>);
+          break;
+        case "failure":
+          // Nothing new to show: keep the last data, and mark it stale if
+          // there is any. Before the first data there is nothing to mark.
+          stale = hasData;
+          break;
+      }
+      return look();
     },
   };
 }

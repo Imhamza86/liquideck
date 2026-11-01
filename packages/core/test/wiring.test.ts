@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { STREAM_DECK_PLUS_XL, bindSources, createSource, defineButton, defineLayout, defineSource } from "../src/index.js";
-import type { KeyPlacement } from "../src/index.js";
+import type { KeyPlacement, SourceLogEntry } from "../src/index.js";
 
 const taskCounts = defineSource({
   name: "task-counts",
@@ -81,6 +81,19 @@ describe("bindSources", () => {
     expect(live?.name).toBe("weather");
     expect(bound.get(firstCountKey)).toBe(bound.get(secondCountKey));
     await expect(live?.refresh()).resolves.toEqual({ type: "data", data: { celsius: 21.5 } });
+  });
+
+  it("sends the log of the clients it mounts where the surface says, and leaves a supplied source's log alone", async () => {
+    const mounted: SourceLogEntry[] = [];
+    const own: SourceLogEntry[] = [];
+    const standIn = createSource(taskCounts, { log: (entry) => own.push(entry) });
+    const bound = bindSources(layout, [standIn], { log: (entry) => mounted.push(entry) });
+
+    await bound.get(weatherKey)?.refresh();
+    await bound.get(firstCountKey)?.refresh();
+
+    expect(mounted.map((entry) => entry.source)).toEqual(["weather"]);
+    expect(own.map((entry) => entry.source)).toEqual(["task-counts"]);
   });
 
   it("refuses a supplied source the layout feeds no key from", () => {

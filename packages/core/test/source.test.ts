@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createSource, defineSource } from "../src/index.js";
+import { DEFAULT_CADENCE_MS, createSource, defineSource } from "../src/index.js";
 import type { SourceDefinition, SourceEvent, SourceLogEntry } from "../src/index.js";
 
 /** A client whose fetch is scripted per test. */
@@ -28,6 +28,23 @@ describe("defineSource", () => {
     expect(definition.name).toBe("overdue");
     expect(definition.schema.type).toBe("object");
     await expect(definition.fetch()).resolves.toEqual({ overdue: 4 });
+  });
+
+  it("gives a client that names no cadence the default, and keeps the cadence a client names", () => {
+    const quiet = client(() => Promise.resolve({ overdue: 4 }));
+    const brisk = defineSource({ name: "brisk", shape: { overdue: "integer" }, cadenceMs: 5_000, fetch: () => Promise.resolve({ overdue: 4 }) });
+
+    expect(quiet.cadenceMs).toBe(DEFAULT_CADENCE_MS);
+    expect(brisk.cadenceMs).toBe(5_000);
+    expect(createSource(brisk).cadenceMs).toBe(5_000);
+  });
+
+  it("refuses a cadence that is not a positive number of ms", () => {
+    for (const cadenceMs of [0, -1, Number.NaN]) {
+      expect(() => defineSource({ name: "odd", shape: {}, cadenceMs, fetch: () => Promise.resolve({}) })).toThrow(
+        new RangeError(`Source "odd" needs a positive number of ms as its cadence; got ${String(cadenceMs)}.`),
+      );
+    }
   });
 });
 

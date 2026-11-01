@@ -14,16 +14,19 @@
  * layout, the way the simulator and the real deck do, and is where a test
  * supplies the live sources the layout's placements are fed from: a mock
  * handed in here takes the place of the real client, so a key that shows
- * data is proven against generated data and never against a real app.
+ * data is proven against generated data and never against a real app. The
+ * deck polls those sources exactly as the real deck does, on its clock: a
+ * test that advances past a source's cadence sees the key fed, with nobody
+ * calling `refresh`.
  */
 
-import { STREAM_DECK_PLUS_XL, bindSources, createButton, createRenderScheduler, deviceFacts } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, bindSources, createButton, createRenderScheduler, createSourcePoller, deviceFacts } from "@liquideck/core";
 import type {
   Button,
   ButtonDefinition,
   DeckLayout,
   FrameDescription,
-  InputEvent,
+  KeyInput,
   KeySlot,
   RenderDescription,
   Source,
@@ -65,30 +68,36 @@ export interface HeadlessSurface {
   readonly frames: readonly FrameDescription[];
 
   /**
-   * Deliver one input event to the button.
+   * Deliver one event to the button, as its key would: a tap, or an event of
+   * the source feeding it, data or failure.
    *
-   * @param event - The input to deliver.
+   * @param event - What arrived at the key.
    * @returns The render description the button emitted in response. The same
    * description is appended to {@link HeadlessSurface.renders}, and the
    * scheduler is told about it; its frames arrive on the next advance.
    */
-  deliver(event: InputEvent<unknown>): RenderDescription;
+  deliver(event: KeyInput): RenderDescription;
 
   /**
-   * Move the clock forward and let the scheduler send what is due.
+   * Move the clock forward: let the scheduler send what is due, and refresh
+   * every source whose cadence has passed.
    *
    * The clock starts at `0` when the surface is created and moves only
    * through this call. It ticks the scheduler at the new time once, so an
    * effect's frames land at the times a test asks for; advance in steps no
    * larger than the pace interval to see every frame in between. On a
    * headless deck the clock is the deck's: advancing one key advances them
-   * all.
+   * all, and the deck's sources are polled as the real deck polls them, at
+   * the first advance and then once per cadence. What a refresh delivers
+   * reaches the key before the returned promise resolves, so a test awaits
+   * the advance and then reads the key.
    *
    * @param ms - How far to move the clock, in ms; must not be negative. `0`
    * ticks at the current time.
+   * @returns Resolves once every refresh this advance started has delivered.
    * @throws RangeError when `ms` is negative: the clock never goes backwards.
    */
-  advance(ms: number): void;
+  advance(ms: number): Promise<void>;
 }
 
 /**
@@ -106,6 +115,15 @@ export interface HeadlessDeck {
    * @throws RangeError when the layout places nothing at the slot.
    */
   key(slot: KeySlot): HeadlessSurface;
+
+  /**
+   * Move the deck's clock forward; the same as `advance` on any of its keys.
+   *
+   * @param ms - How far to move the clock, in ms; must not be negative.
+   * @returns Resolves once every refresh this advance started has delivered.
+   * @throws RangeError when `ms` is negative.
+   */
+  advance(ms: number): Promise<void>;
 }
 
 /**
@@ -134,16 +152,21 @@ function slotKey(slot: KeySlot): string {
  * Every placement is mounted at once and rendered once, so each key's
  * {@link HeadlessSurface.renders} starts with its look at mount. Each
  * placement that names a source is subscribed to the live source standing
- * in for it (see `bindSources` in core), so a refresh of a supplied mock
- * reaches the key's button as input and its description lands in `renders`
- * like a tap's would. The deck's clock starts at `0`.
+ * in for it (see `bindSources` in core), and the deck polls those sources
+ * on its clock (see `createSourcePoller`): the first advance refreshes each
+ * once, and each is refreshed again whenever its cadence has passed, so
+ * what a mock serves reaches the key's button as input and its description
+ * lands in `renders` like a tap's would. The deck's clock starts at `0`, and
+ * nothing is refreshed until it moves.
  *
  * @example
  * ```ts
  * const tasks = mockSource(taskCounts, { seed: 1 });
+ * const served: SourceEvent<unknown>[] = [];
+ * tasks.subscribe((event) => served.push(event));
  * const deck = createHeadlessDeck(layout, { sources: [tasks] });
- * const event = await tasks.refresh();
- * expect(deck.key({ row: 0, column: 3 }).renders.at(-1)).toEqual({ type: "text", text: String(event.data.overdue) });
+ * await deck.advance(taskCounts.cadenceMs);
+ * expect(deck.key({ row: 0, column: 3 }).renders.at(-1)).toEqual({ type: "text", text: String(served[0].data.overdue) });
  * ```
  *
  * @param layout - The layout to mount.
@@ -165,13 +188,17 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       framesByKey.get(key)?.push(frame);
     },
   });
+  const bound = bindSources(layout, options.sources);
+  const poller = createSourcePoller(bound.values());
 
-  function advance(ms: number): void {
+  function advance(ms: number): Promise<void> {
     if (!(ms >= 0)) {
       throw new RangeError(`advance needs a non-negative number of ms; got ${String(ms)}.`);
     }
     now += ms;
     scheduler.tick(now);
+    poller.tick(now);
+    return poller.settled();
   }
 
   function mount(key: string, button: Button): HeadlessSurface {
@@ -201,11 +228,14 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     surfaces.set(key, mount(key, createButton(placement.button)));
   }
 
-  for (const [placement, source] of bindSources(layout, options.sources)) {
+  for (const [placement, source] of bound) {
     const surface = surfaces.get(slotKey(placement.slot));
     if (surface !== undefined) {
       source.subscribe((event) => {
         surface.deliver(event);
+        // A refresh delivers between advances; draw what it brought at the
+        // current time, as the deck does the moment an event arrives.
+        scheduler.tick(now);
       });
     }
   }
@@ -218,6 +248,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       }
       return surface;
     },
+    advance,
   };
 }
 
@@ -230,7 +261,8 @@ const THE_SLOT: KeySlot = { row: 0, column: 0 };
  * The button starts at its `initialState` and is rendered once immediately,
  * so {@link HeadlessSurface.renders} is never empty. The clock starts at `0`.
  * The button is mounted alone, with no source: a test delivers every event
- * itself, a source's data and failure events included.
+ * itself, a source's data and failure events included, and the button turns
+ * a failure into its stale look exactly as it would on the deck.
  *
  * @example
  * ```ts

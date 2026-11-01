@@ -80,12 +80,12 @@ describe("checkDescriptions", () => {
     onInput: (state) => state,
     render: () => ({ type: "effect", effect: blink, params: { text: "hi" } }),
   });
-  /** A key showing the last count it was fed, `?` before any, with `!` once the source has failed. */
+  /** A key showing the last count it was fed, `?` before any, with `!` while the count is stale. */
   const count = defineButton({
     accepts: { overdue: "integer" },
     initialState: "?",
-    onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : event.type === "failure" ? `${shown}!` : shown),
-    render: (shown) => ({ type: "text", text: shown }),
+    onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : shown),
+    render: (shown, { stale }) => ({ type: "text", text: `${shown}${stale ? "!" : ""}` }),
   });
   const taskCounts = defineSource({ name: "task-counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 1 }) });
   const layout = defineLayout({
