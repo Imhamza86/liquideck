@@ -36,6 +36,14 @@ async function collect<Data>(source: Source<Data>, times: number): Promise<Sourc
 }
 
 describe("mockSource", () => {
+  it("carries the client's name, schema and cadence, so a deck polls it as it would the client", () => {
+    const brisk = defineSource({ name: "brisk", shape: { n: "integer" }, cadenceMs: 5_000, fetch: () => Promise.resolve({ n: 1 }) });
+    const mock = mockSource(brisk);
+    expect(mock.name).toBe("brisk");
+    expect(mock.schema).toBe(brisk.schema);
+    expect(mock.cadenceMs).toBe(5_000);
+  });
+
   it("emits data events that validate against the client's published schema", async () => {
     const mock = mockSource(taskCounts, { seed: 1 });
 

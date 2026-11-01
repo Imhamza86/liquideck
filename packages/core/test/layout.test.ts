@@ -58,7 +58,7 @@ describe("defineLayout", () => {
         { slot: { row: 0, column: 1 }, button: textual },
       ],
     });
-    expect(layout.keys.map((placement) => placement.button.render(placement.button.initialState))).toEqual([
+    expect(layout.keys.map((placement) => placement.button.render(placement.button.initialState, { stale: false }))).toEqual([
       { type: "text", text: "0" },
       { type: "text", text: "a" },
     ]);

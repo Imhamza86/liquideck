@@ -8,7 +8,9 @@
  * data is generated from the client's published JSON Schema, so no fixture
  * is written by hand, and generated deterministically from a seed, so a test
  * that passed once passes again. Told to fail, it fails the way a real client
- * does: its fetch rejects, and the base turns that into a failure event.
+ * does: its fetch rejects, and the base turns that into a failure event. It
+ * keeps the client's cadence too, so a deck polls the mock exactly as it
+ * would the client.
  */
 
 import { createSource } from "@liquideck/core";
@@ -64,8 +66,8 @@ export interface MockSource<Data> extends Source<Data> {
  * await mock.refresh();          // { type: "failure", message: "OmniFocus is not running" }
  * ```
  *
- * @param definition - The client to stand in for; only its name and schema are
- * used, never its fetch.
+ * @param definition - The client to stand in for; only its name, schema and
+ * cadence are used, never its fetch.
  * @param options - The seed and where the log goes.
  * @returns A live source serving generated data, with `fail` beside it.
  *
@@ -79,6 +81,7 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
     {
       name: definition.name,
       schema: definition.schema,
+      cadenceMs: definition.cadenceMs,
       // The generator follows the schema, which is exactly what `Data` describes;
       // the base checks the result against the schema before delivering it.
       fetch: () =>

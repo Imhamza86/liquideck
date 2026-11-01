@@ -24,10 +24,16 @@
  * that button. So a button's state survives a page or profile switch, and is
  * lost only when the plugin process ends, which is also when the app blanks
  * the deck.
+ *
+ * The adapter also owns the deck's sources. Each source definition the layout
+ * names is mounted as the real client, and core's poller refreshes it on its
+ * cadence from the same timer that paces the scheduler, visible or not, so a
+ * key that reappears shows current data. What a source delivers goes to its
+ * button and, when the button's slot is on screen, to the key.
  */
 
-import { createButton, createRenderScheduler, deviceFacts, isDeviceType, renderKeyImage } from "@liquideck/core";
-import type { Button, DeckLayout, KeySlot, RenderDescription } from "@liquideck/core";
+import { bindSources, createButton, createRenderScheduler, createSourcePoller, deviceFacts, isDeviceType, renderKeyImage } from "@liquideck/core";
+import type { Button, DeckLayout, KeySlot, RenderDescription, SourceLog } from "@liquideck/core";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
 
@@ -76,8 +82,13 @@ export interface MountOptions {
    */
   readonly log?: (message: string) => void;
   /**
-   * The clock and timer that pace the render scheduler. Defaults to
-   * `performance.now` and `setTimeout`.
+   * Where the sources' log lines go: one per refresh, data or failure with
+   * its cause. Defaults to the console, as core's source base does.
+   */
+  readonly sourceLog?: SourceLog;
+  /**
+   * The clock and timer that pace the render scheduler and the source
+   * poller. Defaults to `performance.now` and `setTimeout`.
    */
   readonly ticker?: Ticker;
 }
@@ -122,17 +133,21 @@ function assertValidLayout(layout: DeckLayout): void {
 /**
  * Host a layout on a deck.
  *
- * Mounts one live button per placement, then listens to the deck: when a
- * key slot with a placement appears its button's current look is shown on
- * it, and each key-down/key-up pair on it becomes one tap, whose resulting
- * description is shown in turn. Showing goes through the render scheduler,
- * so an effect keeps the key animating until the slot disappears or the
- * button emits a still frame. Slots without a placement, dials, and slots
- * inside multi-actions are left alone.
+ * Mounts one live button per placement and one live source per definition
+ * the layout names, then listens to the deck: when a key slot with a
+ * placement appears its button's current look is shown on it, and each
+ * key-down/key-up pair on it becomes one tap, whose resulting description is
+ * shown in turn. The sources are polled on their cadences from the moment
+ * the layout is mounted; each event goes to the bound button and its look is
+ * shown on the key if the slot is on screen. Showing goes through the render
+ * scheduler, so an effect keeps the key animating until the slot disappears
+ * or the button emits a still frame. Slots without a placement, dials, and
+ * slots inside multi-actions are left alone.
  *
  * @param sdk - The deck, real or fake.
  * @param layout - The user project's layout.
- * @param options - Where to report failed image commands, and the ticker.
+ * @param options - Where to report failed image commands, where logs go, and
+ * the ticker.
  * @throws RangeError when a placement's slot is outside the device's key
  * grid, or two placements name the same slot.
  */
@@ -172,19 +187,24 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     },
   });
 
+  const bound = bindSources(layout, [], options.sourceLog === undefined ? {} : { log: options.sourceLog });
+  const poller = createSourcePoller(bound.values(), { report });
+
   /** Cancels the pending tick, if one is scheduled. */
   let cancelTick: (() => void) | undefined;
 
   /**
-   * Tick the scheduler now and arrange the next tick for when it next has
-   * something due. One timer at a time, however many events arrive.
+   * Tick the scheduler and the poller now and arrange the next tick for when
+   * either next has something due. One timer at a time, however many events
+   * arrive.
    */
   function pump(): void {
     cancelTick?.();
     cancelTick = undefined;
-    const wait = scheduler.tick(ticker.now());
-    if (wait !== undefined) {
-      cancelTick = ticker.after(wait, pump);
+    const now = ticker.now();
+    const waits = [scheduler.tick(now), poller.tick(now)].filter((wait) => wait !== undefined);
+    if (waits.length > 0) {
+      cancelTick = ticker.after(Math.min(...waits), pump);
     }
   }
 
@@ -192,6 +212,21 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     shown.set(context, button);
     scheduler.show(context, look);
     pump();
+  }
+
+  for (const [placement, source] of bound) {
+    const button = buttons.get(slotKey(placement.slot));
+    if (button === undefined) {
+      continue;
+    }
+    source.subscribe((event) => {
+      const look = button.deliver(event);
+      for (const [context, visible] of shown) {
+        if (visible === button) {
+          show(context, button, look);
+        }
+      }
+    });
   }
 
   sdk.listen({
@@ -233,4 +268,8 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       show(context, button, button.deliver({ type: "tap" }));
     },
   });
+
+  // Start polling now, slots or no slots: a key's data should be current by
+  // the time its slot appears.
+  pump();
 }

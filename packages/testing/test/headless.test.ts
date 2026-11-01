@@ -51,19 +51,19 @@ describe("createHeadlessSurface", () => {
     expect(second.renders).toEqual([{ type: "text", text: "0" }]);
   });
 
-  it("starts its clock at 0 with no frames until time advances", () => {
+  it("starts its clock at 0 with no frames until time advances", async () => {
     const surface = createHeadlessSurface(tally);
     expect(surface.frames).toEqual([]);
-    surface.advance(0);
+    await surface.advance(0);
     expect(surface.frames).toEqual([{ type: "text", text: "0" }]);
   });
 
-  it("records an effect's frames at the times the test advances to", () => {
+  it("records an effect's frames at the times the test advances to", async () => {
     const surface = createHeadlessSurface(blinker);
     expect(surface.renders).toEqual([{ type: "effect", effect: ticker, params: {} }]);
-    surface.advance(0);
-    surface.advance(50);
-    surface.advance(50);
+    await surface.advance(0);
+    await surface.advance(50);
+    await surface.advance(50);
     expect(surface.frames).toEqual([
       { type: "text", text: "0" },
       { type: "text", text: "50" },
@@ -71,30 +71,26 @@ describe("createHeadlessSurface", () => {
     ]);
   });
 
-  it("refuses to move the clock backwards", () => {
+  it("refuses to move the clock backwards", async () => {
     const surface = createHeadlessSurface(blinker);
-    surface.advance(10);
-    expect(() => {
-      surface.advance(-1);
-    }).toThrow(RangeError);
-    expect(() => {
-      surface.advance(Number.NaN);
-    }).toThrow(RangeError);
+    await surface.advance(10);
+    expect(() => surface.advance(-1)).toThrow(RangeError);
+    expect(() => surface.advance(Number.NaN)).toThrow(RangeError);
     expect(surface.frames).toHaveLength(1);
   });
 
-  it("keeps renders as the controller's record and frames as the viewer's", () => {
+  it("keeps renders as the controller's record and frames as the viewer's", async () => {
     const surface = createHeadlessSurface(blinker);
-    surface.advance(0);
+    await surface.advance(0);
     surface.deliver({ type: "tap" });
-    surface.advance(10);
+    await surface.advance(10);
     expect(surface.renders).toHaveLength(2);
     expect(surface.renders[1]).toEqual({ type: "text", text: "still" });
     expect(surface.frames).toEqual([
       { type: "text", text: "0" },
       { type: "text", text: "still" },
     ]);
-    surface.advance(1000);
+    await surface.advance(1000);
     expect(surface.frames).toHaveLength(2);
   });
 });

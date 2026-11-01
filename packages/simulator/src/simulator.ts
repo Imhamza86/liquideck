@@ -8,8 +8,11 @@
  * between a frame and the key that shows it. A key the layout feeds from a
  * source receives that source's events as input too, from the live source
  * supplied at creation or, failing that, from the definition mounted as the
- * real client. The model has no screen; the viewer draws it, and a test
- * reads it directly.
+ * real client, and the model polls those sources on its clock through
+ * core's poller, as the real deck does: a source is refreshed at the first
+ * tick and then once per cadence, so `pnpm run dev` shows live data with
+ * nobody calling `refresh`. The model has no screen; the viewer draws it,
+ * and a test reads it directly.
  *
  * The scheduler and the FIFO play different parts. The scheduler is the
  * plugin's side: it holds the frame budget and decides when a frame goes
@@ -19,7 +22,7 @@
  * the FIFO would show it as lag, exactly as the device would.
  */
 
-import { KEY_IMAGE_MS, bindSources, createButton, createRenderScheduler, deviceFacts } from "@liquideck/core";
+import { KEY_IMAGE_MS, bindSources, createButton, createRenderScheduler, createSourcePoller, deviceFacts } from "@liquideck/core";
 import type {
   Button,
   ButtonDefinition,
@@ -53,8 +56,8 @@ export interface SimulatorOptions {
   /**
    * Live sources standing in for source definitions the layout names,
    * matched by name, such as a mock in a test. A definition no supplied
-   * source stands in for is mounted as the real client. Nothing here
-   * refreshes a source; whoever holds it does.
+   * source stands in for is mounted as the real client. The simulator polls
+   * every bound source, supplied or mounted, on its clock.
    */
   readonly sources?: readonly Source<unknown>[];
 }
@@ -120,22 +123,36 @@ export interface Simulator {
 
   /**
    * Advance the deck to the current time: let the scheduler send the frames
-   * that are due into the FIFO, deliver every queued frame whose time has
-   * come, and tell subscribers if any key changed.
+   * that are due into the FIFO, refresh every source whose cadence has
+   * passed, deliver every queued frame whose time has come, and tell
+   * subscribers if any key changed.
    *
    * @returns How many ms until the simulator next has something to do (a
-   * frame comes due in the scheduler or the FIFO), or `undefined` when no key
-   * is animating and the FIFO is empty.
+   * frame comes due in the scheduler or the FIFO, or a source is due a
+   * refresh), or `undefined` when no key is animating, the FIFO is empty and
+   * the layout has no sources.
    */
   tick(): number | undefined;
+
+  /**
+   * Wait for every source refresh a tick has started to deliver its event
+   * to its key. What it delivered is then in the FIFO, shown by the next
+   * tick. Resolves at once when no refresh is in flight.
+   *
+   * @returns Resolves once the refreshes have delivered.
+   */
+  settled(): Promise<void>;
 
   /** How many frames are still waiting in the FIFO. */
   readonly backlog: number;
 
   /**
-   * Be told after a tick changes what some key shows.
+   * Be told when the deck needs looking at: after a tick that changed what
+   * some key shows, and when a source delivers to a key between ticks, so
+   * that whatever drives the clock ticks again soon rather than sleeping
+   * until the next cadence.
    *
-   * @param listener - Called once per tick that delivered something.
+   * @param listener - Called once per such moment.
    * @returns A function that removes the listener.
    */
   subscribe(listener: () => void): () => void;
@@ -159,6 +176,8 @@ function slotKey(slot: KeySlot): string {
  * so each button's first frame is already queued when this returns, and
  * every placement that names a source is subscribed to the live source
  * standing in for it, so a source's events reach the key as a click does.
+ * The sources are polled from {@link Simulator.tick}; nothing is refreshed
+ * until the first tick.
  *
  * @param options - The layout to simulate and, optionally, the clock and the
  * live sources.
@@ -231,14 +250,31 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     place(placement.slot, placement.button);
   }
 
-  for (const [placement, source] of bindSources(options.layout, options.sources)) {
+  function notify(): void {
+    for (const listener of listeners) {
+      listener();
+    }
+  }
+
+  const bound = bindSources(options.layout, options.sources);
+  const poller = createSourcePoller(bound.values());
+  for (const [placement, source] of bound) {
     const key = slotKey(placement.slot);
     source.subscribe((event) => {
       const button = buttons.get(key);
       if (button !== undefined) {
         show(key, button.deliver(event));
+        notify();
       }
     });
+  }
+
+  /** The smaller of two waits, where `undefined` means nothing to wait for. */
+  function soonest(a: number | undefined, b: number | undefined): number | undefined {
+    if (a === undefined) {
+      return b;
+    }
+    return b === undefined ? a : Math.min(a, b);
   }
 
   return {
@@ -257,22 +293,19 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     tick() {
       ticking = now();
       const scheduled = scheduler.tick(ticking);
+      const polled = poller.tick(ticking);
       const delivered = fifo.drain(ticking);
       for (const { key, frame } of delivered) {
         shown.set(key, frame);
       }
       if (delivered.length > 0) {
-        for (const listener of listeners) {
-          listener();
-        }
+        notify();
       }
       const due = fifo.nextDue();
       const queued = due === undefined ? undefined : Math.max(0, due - ticking);
-      if (scheduled === undefined) {
-        return queued;
-      }
-      return queued === undefined ? scheduled : Math.min(scheduled, queued);
+      return soonest(soonest(scheduled, queued), polled);
     },
+    settled: () => poller.settled(),
     get backlog() {
       return fifo.pending;
     },

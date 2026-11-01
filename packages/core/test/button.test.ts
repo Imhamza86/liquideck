@@ -1,13 +1,15 @@
 /**
  * The button model: a live button holds its own state, applies input events
  * through the definition's `onInput`, and renders through `render`. A button
- * that declares the data it accepts receives a source's events as input,
- * typed by that shape; one that declares none receives taps alone.
+ * that declares the data it accepts receives a source's data as input, typed
+ * by that shape, and is handed the data's freshness when it renders: a
+ * source's failure never reaches `onInput`, it marks the last data stale. A
+ * button that declares no data receives taps alone and is always fresh.
  */
 import { describe, expect, it } from "vitest";
 
 import { createButton, defineButton } from "../src/index.js";
-import type { ButtonDefinition, FailureEvent, InputEvent } from "../src/index.js";
+import type { ButtonDefinition, DataEvent, FailureEvent, InputEvent } from "../src/index.js";
 
 /** A button that remembers every event it has received, as text. */
 const recorder = defineButton({
@@ -60,29 +62,68 @@ describe("createButton", () => {
 });
 
 describe("a button that accepts data", () => {
-  /** A key showing a count that a source delivers, with a marker once the source has failed. */
+  /** A key showing a count that a source delivers, with a marker while the data is stale. */
   const count = defineButton({
     accepts: { overdue: "integer" },
-    initialState: { shown: undefined as number | undefined, stale: false },
-    onInput: (state, event) => {
-      switch (event.type) {
-        case "data":
-          return { shown: event.data.overdue, stale: false };
-        case "failure":
-          return { ...state, stale: true };
-        case "tap":
-          return state;
-      }
-    },
-    render: ({ shown, stale }) => ({ type: "text", text: `${shown === undefined ? "?" : String(shown)}${stale ? "!" : ""}` }),
+    initialState: undefined as number | undefined,
+    onInput: (shown, event) => (event.type === "data" ? event.data.overdue : shown),
+    render: (shown, { stale }) => ({ type: "text", text: `${shown === undefined ? "?" : String(shown)}${stale ? "!" : ""}` }),
   });
 
   it("types the data event by its accepts shape and receives it as input beside taps", () => {
     const button = createButton(count);
     expect(button.deliver({ type: "data", data: { overdue: 4, dueToday: 9 } })).toEqual({ type: "text", text: "4" });
-    expect(button.deliver({ type: "failure", message: "gone" })).toEqual({ type: "text", text: "4!" });
-    expect(button.deliver(tap)).toEqual({ type: "text", text: "4!" });
+    expect(button.deliver(tap)).toEqual({ type: "text", text: "4" });
     expect(button.deliver({ type: "data", data: { overdue: 2 } })).toEqual({ type: "text", text: "2" });
+  });
+
+  it("keeps the last data and renders it stale after the source fails, without consulting onInput", () => {
+    const seen: string[] = [];
+    const watched = defineButton({
+      accepts: { overdue: "integer" },
+      initialState: count.initialState,
+      render: (shown, freshness) => count.render(shown, freshness),
+      onInput: (shown, event) => {
+        seen.push(event.type);
+        return count.onInput(shown, event);
+      },
+    });
+    const button = createButton(watched);
+    button.deliver({ type: "data", data: { overdue: 4 } });
+
+    expect(button.deliver({ type: "failure", message: "OmniFocus is not running" })).toEqual({ type: "text", text: "4!" });
+    expect(button.render()).toEqual({ type: "text", text: "4!" });
+    expect(seen).toEqual(["data"]);
+  });
+
+  it("clears the stale mark when data arrives again", () => {
+    const button = createButton(count);
+    button.deliver({ type: "data", data: { overdue: 4 } });
+    button.deliver({ type: "failure", message: "gone" });
+    expect(button.deliver({ type: "data", data: { overdue: 5 } })).toEqual({ type: "text", text: "5" });
+  });
+
+  it("marks nothing stale before the first data: a failure then leaves the key as it was", () => {
+    const button = createButton(count);
+    expect(button.deliver({ type: "failure", message: "gone" })).toEqual({ type: "text", text: "?" });
+    expect(button.deliver({ type: "data", data: { overdue: 1 } })).toEqual({ type: "text", text: "1" });
+  });
+
+  it("renders a button that accepts no data as fresh, whatever a surface delivers", () => {
+    const freshness: boolean[] = [];
+    const watching = defineButton({
+      initialState: 0,
+      onInput: (n) => n + 1,
+      render: (n, { stale }) => {
+        freshness.push(stale);
+        return { type: "text", text: String(n) };
+      },
+    });
+    const button = createButton(watching);
+    button.render();
+    button.deliver(tap);
+    button.deliver({ type: "failure", message: "stray" });
+    expect(freshness).toEqual([false, false, false]);
   });
 
   it("holds onInput to the declared shape", () => {
@@ -100,13 +141,26 @@ describe("a button that accepts data", () => {
     });
   });
 
+  it("never shows a data button a failure event: onInput sees taps and data alone", () => {
+    defineButton({
+      accepts: { overdue: "integer" },
+      initialState: 0,
+      onInput: (n, event) => {
+        // @ts-expect-error A failure is not input; the runtime turns it into freshness.
+        const failure: FailureEvent = event;
+        return n + failure.message.length;
+      },
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+  });
+
   it("gives a button that accepts no data taps alone", () => {
     defineButton({
       initialState: 0,
       onInput: (n, event) => {
         // @ts-expect-error The event is a tap; no source event can reach this button.
-        const failure: FailureEvent = event;
-        return n + failure.message.length;
+        const data: DataEvent<unknown> = event;
+        return n + String(data.data).length;
       },
       render: (n) => ({ type: "text", text: String(n) }),
     });

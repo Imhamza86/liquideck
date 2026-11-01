@@ -5,7 +5,7 @@
 ```ts
 
 // @public
-export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[]): ReadonlyMap<KeyPlacement, Source<unknown>>;
+export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[], options?: SourceOptions): ReadonlyMap<KeyPlacement, Source<unknown>>;
 
 // @public
 export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
@@ -21,7 +21,7 @@ export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
 
 // @public
 export interface Button {
-    deliver(event: InputEvent<unknown>): RenderDescription;
+    deliver(event: KeyInput): RenderDescription;
     render(): RenderDescription;
 }
 
@@ -30,7 +30,7 @@ export interface ButtonDefinition<State, Data = never> {
     readonly accepts?: DataShape;
     readonly initialState: State;
     onInput(state: State, event: InputEvent<Data>): State;
-    render(state: State): RenderDescription;
+    render(state: State, freshness: Freshness): RenderDescription;
 }
 
 // @public
@@ -41,6 +41,9 @@ export function createRenderScheduler(options: RenderSchedulerOptions): RenderSc
 
 // @public
 export function createSource<Data>(definition: SourceDefinition<Data>, options?: SourceOptions): Source<Data>;
+
+// @public
+export function createSourcePoller(sources: Iterable<Source<unknown>>, options?: SourcePollerOptions): SourcePoller;
 
 // @public
 export interface DataEvent<Data> {
@@ -66,6 +69,9 @@ export interface DeckLayout {
     readonly device: DeviceType;
     readonly keys: readonly KeyPlacement[];
 }
+
+// @public
+export const DEFAULT_CADENCE_MS = 30000;
 
 // @public
 export function defineButton<State, const Shape extends DataShape = never>(definition: ButtonDefinition<State, DataOf<Shape>> & {
@@ -131,6 +137,11 @@ export interface FailureEvent {
 export type FrameDescription = TextDescription | IconDescription;
 
 // @public
+export interface Freshness {
+    readonly stale: boolean;
+}
+
+// @public
 export interface IconDescription {
     readonly color: string;
     readonly glow: number;
@@ -142,13 +153,16 @@ export interface IconDescription {
 export type IconName = "bell";
 
 // @public
-export type InputEvent<Data = never> = TapEvent | ([Data] extends [never] ? never : SourceEvent<Data>);
+export type InputEvent<Data = never> = TapEvent | ([Data] extends [never] ? never : DataEvent<Data>);
 
 // @public
 export function isDeviceType(type: number): type is DeviceType;
 
 // @public
 export const KEY_IMAGE_MS = 1.35;
+
+// @public
+export type KeyInput = TapEvent | SourceEvent<unknown>;
 
 // @public
 export interface KeyPlacement {
@@ -219,6 +233,7 @@ export function schemaViolations(schema: DataSchema, value: unknown): readonly s
 
 // @public
 export interface Source<Data> {
+    readonly cadenceMs: number;
     readonly name: string;
     refresh(): Promise<SourceEvent<Data>>;
     readonly schema: ObjectSchema;
@@ -227,6 +242,7 @@ export interface Source<Data> {
 
 // @public
 export interface SourceClient<Shape extends DataShape> {
+    readonly cadenceMs?: number;
     fetch(): Promise<DataOf<Shape>>;
     readonly name: string;
     readonly shape: Shape;
@@ -234,6 +250,7 @@ export interface SourceClient<Shape extends DataShape> {
 
 // @public
 export interface SourceDefinition<Data> {
+    readonly cadenceMs: number;
     fetch(): Promise<Data>;
     readonly name: string;
     readonly schema: ObjectSchema;
@@ -255,6 +272,17 @@ export interface SourceLogEntry {
 // @public
 export interface SourceOptions {
     readonly log?: SourceLog;
+}
+
+// @public
+export interface SourcePoller {
+    settled(): Promise<void>;
+    tick(now: number): number | undefined;
+}
+
+// @public
+export interface SourcePollerOptions {
+    readonly report?: (error: unknown) => void;
 }
 
 // @public

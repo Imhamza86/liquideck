@@ -3,19 +3,20 @@
  *
  * A layout names source definitions; a surface needs live sources. This
  * module is the one step between them, shared by every surface that mounts
- * a layout (the headless deck, the simulator, and the real deck once it
- * polls): for each definition the layout's placements name, the live source
- * is the stand-in the surface was given under that definition's name, or
- * else the definition itself mounted as the real client. A test hands in a
- * mock, the deck hands in nothing, and the layout is the same object in both
- * cases. Nothing here delivers an event: the surface subscribes each
+ * a layout (the headless deck, the simulator and the real deck): for each
+ * definition the layout's placements name, the live source is the stand-in
+ * the surface was given under that definition's name, or else the definition
+ * itself mounted as the real client. A test hands in a mock, the deck hands
+ * in nothing, and the layout is the same object in both cases. Nothing here
+ * delivers an event or refreshes anything: the surface subscribes each
  * placement's button to its source, because only the surface knows how to
- * show what the button emits.
+ * show what the button emits, and hands the sources to a `createSourcePoller`
+ * it ticks on its clock.
  */
 
 import type { DeckLayout, KeyPlacement } from "./layout.js";
 import { createSource } from "./source.js";
-import type { Source } from "./source.js";
+import type { Source, SourceOptions } from "./source.js";
 
 /**
  * Bind a layout's placements to live sources.
@@ -29,6 +30,8 @@ import type { Source } from "./source.js";
  * @param supplied - Live sources standing in for definitions the layout
  * names, such as mocks in a test. Each must have the name of some source the
  * layout feeds a key from.
+ * @param options - How the definitions nobody stands in for are mounted as
+ * real clients: where their log goes. A supplied source keeps its own.
  * @returns The live source for each placement that names a source, keyed by
  * the placement itself; placements that name none are absent.
  * @throws RangeError when a supplied source has a name no placement's source
@@ -36,7 +39,11 @@ import type { Source } from "./source.js";
  *
  * @public
  */
-export function bindSources(layout: DeckLayout, supplied: readonly Source<unknown>[] = []): ReadonlyMap<KeyPlacement, Source<unknown>> {
+export function bindSources(
+  layout: DeckLayout,
+  supplied: readonly Source<unknown>[] = [],
+  options: SourceOptions = {},
+): ReadonlyMap<KeyPlacement, Source<unknown>> {
   const named = new Set(layout.keys.flatMap((placement) => (placement.source === undefined ? [] : [placement.source.name])));
   for (const source of supplied) {
     if (!named.has(source.name)) {
@@ -53,7 +60,7 @@ export function bindSources(layout: DeckLayout, supplied: readonly Source<unknow
     }
     let source = live.get(placement.source.name);
     if (source === undefined) {
-      source = createSource(placement.source);
+      source = createSource(placement.source, options);
       live.set(placement.source.name, source);
     }
     bound.set(placement, source);

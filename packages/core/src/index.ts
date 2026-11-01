@@ -21,33 +21,40 @@
  * input beside taps: the button declares the shape it `accepts`, the layout
  * binds the button to a source definition, and the surface that mounts the
  * layout supplies the live source through `bindSources`, so no button ever
- * names a client. Nothing here knows how to talk to a device, and this
- * package never imports the Elgato SDK.
+ * names a client. On the deck nobody calls `refresh`: the surface hands its
+ * live sources to a `createSourcePoller` ticked on the scheduler's clock,
+ * which refreshes each on its client's cadence (`DEFAULT_CADENCE_MS` unless
+ * the client names one), and the live button turns a failure into the
+ * `Freshness` its `render` is handed, so a key keeps its last data marked
+ * stale and no button writes how. Nothing here knows how to talk to a
+ * device, and this package never imports the Elgato SDK.
  *
  * @packageDocumentation
  */
 
 export { KEY_IMAGE_MS, MAX_BACKLOG_MS } from "./budget.js";
 export { createButton, defineButton } from "./button.js";
-export type { Button, ButtonDefinition } from "./button.js";
+export type { Button, ButtonDefinition, Freshness } from "./button.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export { defineEffect } from "./effect.js";
 export type { Effect } from "./effect.js";
 export { pulse } from "./effects/pulse.js";
 export type { PulseParams } from "./effects/pulse.js";
-export type { InputEvent, TapEvent } from "./input.js";
+export type { InputEvent, KeyInput, TapEvent } from "./input.js";
 export { renderKeyImage } from "./key-image.js";
 export { defineLayout } from "./layout.js";
 export type { BoundKeys, DeckLayout, KeyPlacement } from "./layout.js";
 export type { FrameDescription, IconDescription, IconName, TextDescription } from "./frame.js";
 export type { EffectDescription, RenderDescription } from "./render.js";
+export { createSourcePoller } from "./polling.js";
+export type { SourcePoller, SourcePollerOptions } from "./polling.js";
 export { createRenderScheduler } from "./scheduler.js";
 export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
 export { schemaViolations } from "./schema.js";
 export type { DataOf, DataSchema, DataShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
 export type { KeySlot } from "./slot.js";
-export { createSource, defineSource } from "./source.js";
+export { DEFAULT_CADENCE_MS, createSource, defineSource } from "./source.js";
 export type {
   DataEvent,
   FailureEvent,
