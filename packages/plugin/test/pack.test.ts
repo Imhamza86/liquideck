@@ -105,6 +105,9 @@ describe("pack", () => {
         { slot: { row: 0, column: 3 }, button: { accepts: { overdue: "integer" } }, source: { name: "task-counts" } },
         { slot: { row: 1, column: 4 } },
         { slot: { row: 1, column: 6 } },
+        { slot: { row: 2, column: 0 }, button: { accepts: { pastDue: "integer" } }, source: { name: "omnifocus-counts" } },
+        { slot: { row: 2, column: 1 }, button: { accepts: { dueToday: "integer" } }, source: { name: "omnifocus-counts" } },
+        { slot: { row: 2, column: 2 }, button: { accepts: { dueSoon: "integer" } }, source: { name: "omnifocus-counts" } },
       ],
       flows: [{ dial: 0 }, { home: { row: 1, column: 3 }, region: { from: { row: 1, column: 4 }, to: { row: 1, column: 8 } }, source: { name: "task-list" } }],
     });
