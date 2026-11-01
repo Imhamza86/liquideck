@@ -321,6 +321,52 @@ cascade comes, a flow's `surface` is handed `Freshness` as a button's
 `render` is, so a flow that shows data marks it stale the same way; until
 a flow shows data from a source, the argument stays out of the signature.
 
+Decided (ticket 14), a tap's identity: a flow on keys hears `tap` with the
+name the flow gave the key, never a slot. The flow's `surface` lists its
+keys as `{ at, key, show }`, `at` relative to the region's top-left slot
+and `key` the name a tap on it carries, so a flow that shows one key per
+record names each key by the record's id and the tap says which record
+was meant. The home key is named `"home"` (`HOME_KEY`), fixed once in core
+rather than by each surface, so a flow writes `event.key === "home"` and a
+surface that names a key `"home"` is refused. Slots stay the layout's:
+the same flow reads the same on the top row, the bottom row or another
+deck, and a flow that read slots would not.
+
+Decided (ticket 14), freshness: `surface(state, children, freshness)`, as
+recorded. The live flow keeps `hasData` and `stale` exactly as the live
+button does: a source's failure never reaches `onEvent`, marks the data
+stale if any has arrived, and the next data clears the mark. The cascade's
+home key reads `4 tasks (stale)`; the flow writes only what stale looks
+like.
+
+Decided (ticket 14), lists in `DataShape`: a field may be a one-item tuple
+of a shape, `tasks: [{ id: "string", title: "string" }]`, which is a
+readonly array of that shape in the data, an `array` schema with `items`
+in the published JSON Schema, a `$.tasks[1].id` path in a violation, and a
+list of one to four items from the mock. The tuple was chosen over a
+`list(...)` helper because it is the shape's own notation: an author who
+knows `{ id: "string" }` is an object knows `[{ id: "string" }]` is a list
+of them, with nothing to import.
+
+Decided (ticket 14), inference: `defineFlow` keeps inferring the state
+from `initialState`, and a flow whose state is a union still writes one
+annotation. Three shapes that infer the state from `onEvent`'s return were
+tried on the dial and the cascade (the experiment is in the handover):
+the state parameter is fixed before the return is seen, so every shape
+either widens the dial's mode to `string` or infers `unknown`, and the
+cascade's state came out as `{ tasks: never[]; step: string }`. A second
+finding from the cascade: while `State` is under inference, an object
+literal returned from `onEvent` gets no contextual type for its
+properties, so `return { tasks, step: "open" }` widens `step` to `string`
+and fails against the union even though `initialState` fixed the state (a
+direct `cond ? "a" : "b"` return survives only because a union of literals
+is not widened); `NoInfer` on the return position does not change it. The
+cure in the flow's own lines is `onEvent: (state, event, act): Cascade =>`,
+one annotation, and the dial keeps its one widened constant. Recorded as
+ceremony, not absorbed, because absorbing it would mean a two-call
+`defineFlow` that fixes the state before the reducer is written, more
+ceremony than the annotation it would remove.
+
 ### 3. Presentation
 
 The pure function from state to a render description. No events, no time,
@@ -393,7 +439,7 @@ missing or mistyped sink is a compile error at the `actions` line.
 sinks for a dial in place of the layout's, so the sample deck's test
 mounts the real layout with recorders where the audio and display sinks
 would be. No `region` on a placement yet; the cascade's ticket adds it
-with the first flow that borrows keys. The dial's input is shaped as the
+with the first flow that borrows keys (decided below, ticket 14). The dial's input is shaped as the
 device reports it (`findings/03-dials-and-touch-strip.md`): `rotate`
 carries the batched signed ticks, and `press` is one event for a down and
 an up until the press-gesture ticket splits short from long. The strip
@@ -402,6 +448,41 @@ base64 SVG rendered by `renderSliceImage` in the slice's shape, on the
 simulator as on the deck, so what the viewer shows is the image the deck
 would show and the screenshot proves the same thing a key screenshot
 does.
+
+Decided (ticket 14), a flow on keys: `flows: [{ flow, home, region,
+source?, actions }]` beside the dial form. `home` is a key slot the flow
+always has, outside its region, with no button on it; `region` is a
+rectangle of slots, `{ from, to }` with both corners inside, that the flow
+may borrow and must give back. A flow placement may name a `source` as a
+key placement does, checked at compile time the same way (`BoundFlows`
+checks the source against what the flow accepts, then the sinks against
+the actions). `bindActions` checks the rest: home and region in the key
+grid, corners in order, home outside its own region, no button under a
+home, no two flows claiming one key as home or region; buttons under a
+region are allowed, which is the point of a region. Stand-ins for a flow's
+sinks are named by its home key as a dial's are by the dial. The profile
+places the plugin's action on every slot the layout uses (`placedSlots`:
+keys, homes and regions), since the deck draws on no other.
+
+Decided (ticket 14), the overlay contract, one module (`createOverlay`)
+every surface resolves a flow's keys through, so the headless deck, the
+simulator and the real deck agree by construction. While a flow lists any
+key, the whole region is the flow's: a listed key shows its frame, an
+unlisted slot of the region shows a blank key, and the buttons underneath
+stay mounted, keep their state and keep receiving their source's events,
+but are not drawn and cannot be tapped (a tap there is, to the person at
+the deck, a tap on the flow's row; one that reached the button underneath
+would do something nobody can see; a tap on a blank slot does nothing).
+When the flow lists no keys, every slot is given back and whatever the
+layout placed there is drawn again from its current state, with nothing
+remounted, so a counter under the region comes back with the count it kept
+and an effect restarts from its first frame. A flow never learns what it
+covered and a key never learns it was covered. A key placed outside the
+region, or by name on the home key, is a `RangeError` when the surface is
+applied, not a crop: a flow that lists more keys than its region holds has
+a bug, and a cropped row would hide it. The scheduler already refuses to
+send a frame equal to the last, so a surface draws every slot the overlay
+hands it and nothing is sent twice.
 
 ## The instrument: a LiquiDeck plugin for the user's agent
 
@@ -586,6 +667,14 @@ reorder.
    the event union, and `Freshness` for a flow's `surface`. Proof: the
    two-step cascade on the simulator, with a headless test that the keys
    are returned.
+   Decided: `tap` carries the flow's own name for the key, `"home"` for
+   the home key; `{ flow, home, region, source?, actions }` on the layout;
+   `createOverlay` as the one contract for covered keys (mounted, fed,
+   undrawn, untappable, given back from their current state); the
+   one-item tuple as a list in a shape; `surface(state, children,
+   freshness)`; and `defineFlow` keeps inferring the state from
+   `initialState`, the cascade's one annotation recorded as ceremony with
+   the experiment that shows why.
 7. **Ring icon and data-driven glow.** The frame vocabulary grows what the
    OmniFocus design needs. Proof: the three keys render in the simulator
    from mocked counts.
