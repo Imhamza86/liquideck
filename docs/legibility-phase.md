@@ -353,9 +353,11 @@ explain them.
   what will happen and what will render: "the user long-presses the
   overdue key", "the source reports stale", "the dial is pressed twice".
   Its answers are compared with what actually happens when the same
-  events are delivered: the headless surface's render description, or the
-  simulator's rendered frame when the question is about what the deck
-  looks like (Mike's). The subject reads code only. It is barred from
+  events are delivered. The ground truth is never a person's reading of
+  the code, the supervisor's included, since that reading can be wrong in
+  the same way the subject's can (Mike's). For behaviour it is the
+  headless surface's render description; for what ends up on the keys it
+  is the simulator's rendered frame. The subject reads code only. It is barred from
   running the project, the headless surface and the simulator, and from
   seeing the browser frame the truth is taken from, so a right answer can
   only come from the code being legible. A wrong answer means the code is
