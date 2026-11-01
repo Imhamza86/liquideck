@@ -17,6 +17,9 @@ supervisor's and can be overturned.
   the framework. Each plumbing line gets one test: if the framework took
   this concern away from the agent, would a deck lose any capability? If
   not, the framework absorbs it and the line becomes a ticket.
+- **Reading test.** A fresh agent is shown the code and asked what an
+  interaction will do and render; the headless surface says whether it was
+  right. A wrong answer is a legibility failure.
 - **Scale.** The bar is held at a whole deck, seventy keys across layers,
   not three OmniFocus buttons. The OmniFocus keys only calibrate the rubric.
 - **Structure.** A user project has four layers: sources and actions, UI
@@ -326,8 +329,8 @@ headless harness, with a scripted user and a judge, can fill the same file
 later without changing the scenarios. That harness is parked until the
 manual runs show the rubric is stable.
 
-Three things are recorded per run. The first is the score; the other two
-explain it.
+Four things are recorded per run. The first two are scores; the other two
+explain them.
 
 - **Intent share** (Mike's standard, the primary score). After the run,
   the diff the agent left is read line by line. Lines nobody would stop on
@@ -343,6 +346,19 @@ explain it.
   first run's share is the baseline and every later run must not fall
   below the last. The phase does not end on a passing toy: it ends when
   the share holds at whole-deck scale (below).
+- **Prediction accuracy** (Mike's). Legible code can be read. After the
+  run, a fresh agent with the curator's definition, not the one that wrote
+  the code, is shown the project and asked, for a set of interactions,
+  what will happen and what will render: "the user long-presses the
+  overdue key", "the source reports stale", "the dial is pressed twice".
+  Its answers are compared with what the headless surface actually does
+  when the same events are delivered. A wrong answer means the code is not
+  legible enough, whatever the intent share says, and the place it misread
+  is a finding. Call: the questions live in `scenario.json` as events with
+  no expected answer written by hand; the runner derives the truth from the
+  headless surface, so this score is mechanical from the start and lands
+  with ticket 11. At whole-deck scale the questions cross layers and
+  flows on purpose, since that is where a reader loses the thread.
 - **Arc checkpoints**, pass or fail, a gate rather than a score: researched
   the Marketplace, GitHub and npm and the guide; did not obtain
   Marketplace plugin code; showed options before building; stated the
@@ -421,7 +437,9 @@ reorder.
    dry run of the OmniFocus scenario by the supervisor against mocks.
 11. **The OmniFocus scenario and the first eval run.** The agent-driven
     scenario, its user persona, the results file, and a recorded first run
-    with its intent share and findings filed. This calibrates the rubric;
+    with its intent share, prediction accuracy and findings filed, and the
+    runner's prediction check that derives truth from the headless surface.
+    This calibrates the rubric;
     it does not close the phase.
 12. **Framework tickets from the first run.** One ticket per plumbing
     finding the run produced, filed and built before the scale run so the
@@ -429,9 +447,10 @@ reorder.
     before. The count is unknown until the run.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
-    recorded over the whole diff. Proof: the share holds at or above the
-    OmniFocus run's, with every plumbing line accounted for by a filed
-    ticket. This is the phase's exit.
+    recorded over the whole diff and prediction questions that cross
+    layers and flows. Proof: the share holds at or above the OmniFocus
+    run's, the predictions are right, and every plumbing line is accounted
+    for by a filed ticket. This is the phase's exit.
 
 ## Left to the builder
 
