@@ -6,7 +6,7 @@
  * against the fake SDK, which also fails on anything the real app would get
  * wrong silently.
  */
-import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, defineSource, pulse } from "@liquideck/core";
+import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource, level, pulse } from "@liquideck/core";
 import type { DeckLayout, InputEvent, SourceLogEntry } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -109,7 +109,7 @@ describe("mountLayout on the fake deck", () => {
     expect(sent[0]?.context).toBe(context);
     const svg = svgOf(sent[0]?.image);
     expect(svg.startsWith("<svg")).toBe(true);
-    expect(svg).toContain(">1</text>");
+    expect(svg).toContain(">1</tspan>");
   });
 
   it("draws the button's initial look when its slot appears", () => {
@@ -117,7 +117,7 @@ describe("mountLayout on the fake deck", () => {
     mountLayout(sdk, sampleLayout);
     const context = sdk.appear(counterSlot);
     expect(sdk.calls).toHaveLength(1);
-    expect(svgOf(sdk.imageAt(context))).toContain(">0</text>");
+    expect(svgOf(sdk.imageAt(context))).toContain(">0</tspan>");
   });
 
   it("renders at the device's key image size", () => {
@@ -135,7 +135,7 @@ describe("mountLayout on the fake deck", () => {
     sdk.tap(context);
     sdk.tap(context);
     expect(sdk.calls).toHaveLength(4);
-    expect(svgOf(sdk.imageAt(context))).toContain(">3</text>");
+    expect(svgOf(sdk.imageAt(context))).toContain(">3</tspan>");
   });
 
   it("ignores a key-up with no key-down before it", () => {
@@ -144,7 +144,7 @@ describe("mountLayout on the fake deck", () => {
     const context = sdk.appear(counterSlot);
     sdk.keyUp(context);
     expect(sdk.calls).toHaveLength(1);
-    expect(svgOf(sdk.imageAt(context))).toContain(">0</text>");
+    expect(svgOf(sdk.imageAt(context))).toContain(">0</tspan>");
   });
 
   it("delivers nothing on key-down alone: a tap completes on key-up", () => {
@@ -163,10 +163,12 @@ describe("mountLayout on the fake deck", () => {
     expect(sdk.calls).toHaveLength(0);
   });
 
-  it("leaves dials and multi-action slots alone", () => {
+  it("leaves dials no flow sits on, and multi-action slots, alone", () => {
     const sdk = createFakeSdk();
     mountLayout(sdk, sampleLayout);
-    sdk.appear({ row: 0, column: 0 }, "Encoder");
+    const dial = sdk.appear({ row: 0, column: 0 }, "Encoder");
+    sdk.rotate(dial, 2);
+    sdk.pressDial(dial);
     const multi = sdk.appearInMultiAction();
     sdk.tap(multi);
     expect(sdk.calls).toHaveLength(0);
@@ -181,7 +183,7 @@ describe("mountLayout on the fake deck", () => {
 
     const second = sdk.appear(counterSlot);
     expect(second).not.toBe(first);
-    expect(svgOf(sdk.imageAt(second))).toContain(">1</text>");
+    expect(svgOf(sdk.imageAt(second))).toContain(">1</tspan>");
   });
 
   it("drops a press that was held across the slot disappearing", () => {
@@ -192,7 +194,7 @@ describe("mountLayout on the fake deck", () => {
     sdk.disappear(context);
     const again = sdk.appear(counterSlot);
     sdk.keyUp(again);
-    expect(svgOf(sdk.imageAt(again))).toContain(">0</text>");
+    expect(svgOf(sdk.imageAt(again))).toContain(">0</tspan>");
   });
 
   it("keeps the state of each slot's button apart", () => {
@@ -208,8 +210,8 @@ describe("mountLayout on the fake deck", () => {
     const a = sdk.appear(counterSlot);
     const b = sdk.appear(other);
     sdk.tap(a);
-    expect(svgOf(sdk.imageAt(a))).toContain(">tap</text>");
-    expect(svgOf(sdk.imageAt(b))).toContain("></text>");
+    expect(svgOf(sdk.imageAt(a))).toContain(">tap</tspan>");
+    expect(svgOf(sdk.imageAt(b))).toContain("></tspan>");
   });
 
   describe("with a placement that names a source", () => {
@@ -263,25 +265,25 @@ describe("mountLayout on the fake deck", () => {
 
       const context = sdk.appear(counterSlot);
 
-      expect(svgOf(sdk.imageAt(context))).toContain(">3</text>");
+      expect(svgOf(sdk.imageAt(context))).toContain(">3</tspan>");
     });
 
     it("draws what each refresh delivers on the visible key, once per cadence", async () => {
       const { ticker, sdk, client } = hosted([3, 4, 5]);
       const context = sdk.appear(counterSlot);
       await settle();
-      expect(svgOf(sdk.imageAt(context))).toContain(">3</text>");
+      expect(svgOf(sdk.imageAt(context))).toContain(">3</tspan>");
 
       ticker.run(999, 999);
       await settle();
       expect(client.fetches()).toBe(1);
       ticker.run(1, 1);
       await settle();
-      expect(svgOf(sdk.imageAt(context))).toContain(">4</text>");
+      expect(svgOf(sdk.imageAt(context))).toContain(">4</tspan>");
 
       ticker.run(1_000, 1_000);
       await settle();
-      expect(svgOf(sdk.imageAt(context))).toContain(">5</text>");
+      expect(svgOf(sdk.imageAt(context))).toContain(">5</tspan>");
       // The look at mount, then one image per delivery: nothing drawn between.
       expect(sdk.calls).toHaveLength(4);
     });
@@ -294,7 +296,7 @@ describe("mountLayout on the fake deck", () => {
       ticker.run(1_000, 1_000);
       await settle();
 
-      expect(svgOf(sdk.imageAt(context))).toContain(">3!</text>");
+      expect(svgOf(sdk.imageAt(context))).toContain(">3!</tspan>");
       expect(logged.map((entry) => entry.event)).toEqual([
         { type: "data", data: { overdue: 3 } },
         { type: "failure", message: "OmniFocus is not running" },
@@ -312,7 +314,7 @@ describe("mountLayout on the fake deck", () => {
       expect(client.fetches()).toBe(2);
 
       const second = sdk.appear(counterSlot);
-      expect(svgOf(sdk.imageAt(second))).toContain(">4</text>");
+      expect(svgOf(sdk.imageAt(second))).toContain(">4</tspan>");
     });
 
     it("reports a source whose subscriber threw instead of letting the rejection escape", async () => {
@@ -377,7 +379,7 @@ describe("mountLayout on the fake deck", () => {
     const first = sdk.appearOnDevice(counterSlot, 7);
     sdk.appearOnDevice({ row: 1, column: 1 }, 7);
     sdk.tap(first);
-    expect(svgOf(sdk.imageAt(first))).toContain(">1</text>");
+    expect(svgOf(sdk.imageAt(first))).toContain(">1</tspan>");
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain("type 7");
   });
@@ -481,5 +483,115 @@ describe("mountLayout on the fake deck", () => {
       expect(sdk.calls.length).toBeLessThanOrEqual(2000 / KEY_IMAGE_MS + 50 / KEY_IMAGE_MS);
       expect(sdk.calls.length).toBeGreaterThan(36 * 10);
     });
+  });
+});
+
+describe("mountLayout with a flow on a dial", () => {
+  /** Which level the dial turns. */
+  type Mode = "volume" | "brightness";
+  const startMode = "volume" as Mode;
+  const avDial = defineFlow({
+    children: { volume: level({ from: 50 }), brightness: level({ from: 80 }) },
+    initialState: startMode,
+    onEvent: (mode, event) => (event.type === "press" ? (mode === "volume" ? "brightness" : "volume") : mode),
+    route: (mode) => mode,
+    surface: (mode, levels) => ({ strip: { type: "text", text: `${mode}\n${String(levels[mode])}` } }),
+  });
+
+  /** The dial on dial 1 beside the counter, with recorders as the layout's sinks. */
+  function withDial() {
+    const fired: string[] = [];
+    const record = (name: string) => (value: number) => {
+      fired.push(`${name} ${String(value)}`);
+    };
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot: counterSlot, button: counter }],
+      flows: [{ flow: avDial, dial: 1, actions: { volume: { set: record("volume") }, brightness: { set: record("brightness") } } }],
+    });
+    const ticker = manualTicker();
+    const sdk = createFakeSdk({ now: ticker.now });
+    mountLayout(sdk, layout, { ticker });
+    return { sdk, ticker, fired };
+  }
+
+  /** The lines of text in a slice image. */
+  function linesOf(image: string | undefined): string[] {
+    return [...svgOf(image).matchAll(/<tspan[^>]*>([^<]*)<\/tspan>/g)].map((match) => match[1] ?? "");
+  }
+
+  it("draws the flow's surface on the slice when the dial's slot appears, at the slice's size", () => {
+    const { sdk } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    expect(sdk.calls).toEqual([{ method: "setFeedback", context: dial, image: expect.any(String) as unknown }]);
+    const svg = svgOf(sdk.imageAt(dial));
+    expect(svg).toContain('width="200"');
+    expect(svg).toContain('height="100"');
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["volume", "50"]);
+  });
+
+  it("turns one dial-rotate into one rotate for the flow and fires the bound sink", () => {
+    const { sdk, ticker, fired } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    ticker.run(KEY_IMAGE_MS);
+    sdk.rotate(dial, 3);
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["volume", "53"]);
+    expect(fired).toEqual(["volume 53"]);
+  });
+
+  it("turns a dial-down/dial-up pair into one press, which switches the mode", () => {
+    const { sdk, ticker, fired } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    ticker.run(KEY_IMAGE_MS);
+    sdk.dialDown(dial);
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["volume", "50"]);
+    sdk.dialUp(dial);
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["brightness", "80"]);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.rotate(dial, -1);
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["brightness", "79"]);
+    expect(fired).toEqual(["brightness 79"]);
+  });
+
+  it("ignores a dial-up with no dial-down before it", () => {
+    const { sdk } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    sdk.dialUp(dial);
+    expect(sdk.calls).toHaveLength(1);
+  });
+
+  it("keeps the flow's state while its dial is hidden and redraws it when the dial reappears", () => {
+    const { sdk, ticker } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    ticker.run(KEY_IMAGE_MS);
+    sdk.pressDial(dial);
+    sdk.disappear(dial);
+    ticker.run(KEY_IMAGE_MS);
+    const again = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    expect(linesOf(sdk.imageAt(again))).toEqual(["brightness", "80"]);
+  });
+
+  it("leaves the counter's key as it was: a turn reaches no button and a tap reaches no flow", () => {
+    const { sdk, ticker } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    const key = sdk.appear(counterSlot);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.rotate(dial, 1);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.tap(key);
+    expect(svgOf(sdk.imageAt(key))).toContain(">1</tspan>");
+    expect(sdk.calls.filter((call) => call.context === key)).toHaveLength(2);
+    expect(sdk.calls.filter((call) => call.context === dial)).toHaveLength(2);
+  });
+
+  it("refuses a flow on a dial the device lacks", () => {
+    const layout: DeckLayout = {
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [{ flow: avDial, dial: 6, actions: { volume: { set: () => undefined }, brightness: { set: () => undefined } } }],
+    };
+    expect(() => {
+      mountLayout(createFakeSdk(), layout);
+    }).toThrow(RangeError);
   });
 });

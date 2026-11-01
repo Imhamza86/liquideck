@@ -11,6 +11,13 @@
  * has something due, so a pulsing key is redrawn at the scheduler's pace and
  * a still key is drawn once.
  *
+ * Flows are hosted the same way on dials: a dial's turn is one `rotate`
+ * event with the ticks the app batched into it, a dial going down and up is
+ * one `press`, and the flow's surface is the image on the strip slice above
+ * the dial, sent through the same scheduler and rendered with core's slice
+ * renderer. A flow's actions reach the sinks the layout bound to them; the
+ * deck supplies no stand-ins.
+ *
  * The adapter hosts by coordinates, not by device: a placement at row 0,
  * column 0 is drawn on whichever key the app reports at that position, on
  * whatever device the user put the profile on. The layout's device decides
@@ -32,8 +39,19 @@
  * button and, when the button's slot is on screen, to the key.
  */
 
-import { bindSources, createButton, createRenderScheduler, createSourcePoller, deviceFacts, isDeviceType, renderKeyImage } from "@liquideck/core";
-import type { Button, DeckLayout, KeySlot, RenderDescription, SourceLog } from "@liquideck/core";
+import {
+  bindActions,
+  bindSources,
+  createButton,
+  createFlow,
+  createRenderScheduler,
+  createSourcePoller,
+  deviceFacts,
+  isDeviceType,
+  renderKeyImage,
+  renderSliceImage,
+} from "@liquideck/core";
+import type { Button, DeckLayout, Flow, FlowSurface, KeySlot, RenderDescription, SourceLog } from "@liquideck/core";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
 
@@ -141,15 +159,18 @@ function assertValidLayout(layout: DeckLayout): void {
  * the layout is mounted; each event goes to the bound button and its look is
  * shown on the key if the slot is on screen. Showing goes through the render
  * scheduler, so an effect keeps the key animating until the slot disappears
- * or the button emits a still frame. Slots without a placement, dials, and
- * slots inside multi-actions are left alone.
+ * or the button emits a still frame. A dial slot with a flow placed on it
+ * shows the flow's surface on its strip slice, and each turn and each
+ * dial-down/dial-up pair on it becomes a `rotate` or a `press` for the flow.
+ * Slots without a placement and slots inside multi-actions are left alone.
  *
  * @param sdk - The deck, real or fake.
  * @param layout - The user project's layout.
  * @param options - Where to report failed image commands, where logs go, and
  * the ticker.
  * @throws RangeError when a placement's slot is outside the device's key
- * grid, or two placements name the same slot.
+ * grid, two placements name the same slot, a flow sits on a dial the device
+ * lacks, or two flows sit on one dial.
  */
 export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOptions = {}): void {
   assertValidLayout(layout);
@@ -171,10 +192,19 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     buttons.set(slotKey(placement.slot), createButton(placement.button));
   }
 
+  /** The live flow for each dial a flow is placed on. */
+  const flows = new Map<number, Flow>();
+  for (const [placement, sinks] of bindActions(layout)) {
+    flows.set(placement.dial, createFlow(placement.flow, sinks));
+  }
+
   /** The button each visible app context currently shows. */
   const shown = new Map<string, Button>();
 
-  /** Contexts whose key is currently held down. */
+  /** The flow each visible dial context currently shows. */
+  const shownFlows = new Map<string, Flow>();
+
+  /** Contexts whose key or dial is currently held down. */
   const pressed = new Set<string>();
 
   /** Device types the app has reported that core has no facts for, each noted once. */
@@ -183,7 +213,11 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
   const ticker = options.ticker ?? REAL_TICKER;
   const scheduler = createRenderScheduler({
     sink: (context, frame) => {
-      sdk.setImage(context, renderKeyImage(frame, device.keyImageSize)).catch(report);
+      if (shownFlows.has(context)) {
+        sdk.setFeedback(context, renderSliceImage(frame, device.strip.sliceWidth, device.strip.sliceHeight)).catch(report);
+      } else {
+        sdk.setImage(context, renderKeyImage(frame, device.keyImageSize)).catch(report);
+      }
     },
   });
 
@@ -214,6 +248,15 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     pump();
   }
 
+  /** Show a flow's surface on the slice of the dial a context stands for. */
+  function showFlow(context: string, flow: Flow, surface: FlowSurface): void {
+    shownFlows.set(context, flow);
+    if (surface.strip !== undefined) {
+      scheduler.show(context, surface.strip);
+      pump();
+    }
+  }
+
   for (const [placement, source] of bound) {
     const button = buttons.get(slotKey(placement.slot));
     if (button === undefined) {
@@ -237,7 +280,14 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
           `The Stream Deck app reports a device of type ${String(slot.deviceType)}, which LiquiDeck has no facts for; hosting its keys by the coordinates the app reports, with ${device.name} key images.`,
         );
       }
-      if (slot.controller !== "Keypad" || slot.coordinates === undefined) {
+      if (slot.coordinates === undefined) {
+        return;
+      }
+      if (slot.controller === "Encoder") {
+        const flow = flows.get(slot.coordinates.column);
+        if (flow !== undefined) {
+          showFlow(slot.context, flow, flow.surface());
+        }
         return;
       }
       const button = buttons.get(slotKey(slot.coordinates));
@@ -248,6 +298,7 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     },
     slotDisappeared(context) {
       shown.delete(context);
+      shownFlows.delete(context);
       pressed.delete(context);
       scheduler.forget(context);
       pump();
@@ -266,6 +317,27 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
         return;
       }
       show(context, button, button.deliver({ type: "tap" }));
+    },
+    dialRotated(context, ticks) {
+      const flow = shownFlows.get(context);
+      if (flow !== undefined && ticks !== 0) {
+        showFlow(context, flow, flow.deliver({ type: "rotate", ticks }));
+      }
+    },
+    dialDown(context) {
+      if (shownFlows.has(context)) {
+        pressed.add(context);
+      }
+    },
+    dialUp(context) {
+      if (!pressed.delete(context)) {
+        return;
+      }
+      const flow = shownFlows.get(context);
+      if (flow === undefined) {
+        return;
+      }
+      showFlow(context, flow, flow.deliver({ type: "press" }));
     },
   });
 

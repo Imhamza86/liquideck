@@ -3,15 +3,17 @@
  *
  * This is the one module in the repository that reads from the Elgato SDK's
  * event stream and sends it commands. It narrows the SDK to what the adapter
- * needs: it forwards appear, disappear, key-down and key-up events for the
- * plugin's own action, with the app's context id and coordinates, and it
- * sets a key's image by context. Everything else the SDK offers (settings,
- * property inspectors, dials, profiles) is out of reach of the adapter on
- * purpose, so the adapter stays provable against the fake.
+ * needs: it forwards appear, disappear, key-down, key-up, dial-rotate,
+ * dial-down and dial-up events for the plugin's own action, with the app's
+ * context id and coordinates, and it sets a key's image or a dial's
+ * strip-slice image by context. Everything else the SDK offers (settings,
+ * property inspectors, strip taps, profiles) is out of reach of the adapter
+ * on purpose, so the adapter stays provable against the fake.
  */
 
 import type { WillAppearEvent, streamDeck } from "@elgato/streamdeck";
 
+import { SLICE_IMAGE_KEY } from "./manifest.js";
 import type { DeckListeners, DeckSdk, SlotController } from "./sdk.js";
 
 /** The SDK's entry object, as `@elgato/streamdeck` exports it by default. */
@@ -25,6 +27,16 @@ export type StreamDeck = typeof streamDeck;
  */
 interface ImageTarget {
   setImage(image: string): Promise<void>;
+}
+
+/**
+ * The one thing the adapter does to a visible dial: set its slice's image,
+ * through the pixmap item of the slice layout the manifest names.
+ *
+ * The SDK's `DialAction` satisfies this.
+ */
+interface FeedbackTarget {
+  setFeedback(feedback: Record<string, string>): Promise<void>;
 }
 
 /**
@@ -64,6 +76,8 @@ function coordinatesOf(event: WillAppearEvent): { readonly row: number; readonly
 export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
   /** The SDK's handle for each visible key, by context, for image commands. */
   const keys = new Map<string, ImageTarget>();
+  /** The SDK's handle for each visible dial, by context, for feedback commands. */
+  const dials = new Map<string, FeedbackTarget>();
 
   return {
     listen(listeners: DeckListeners) {
@@ -77,6 +91,8 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
         }
         if (event.action.isKey()) {
           keys.set(event.action.id, event.action);
+        } else if (event.action.isDial()) {
+          dials.set(event.action.id, event.action);
         }
         listeners.slotAppeared({
           context: event.action.id,
@@ -90,6 +106,7 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
           return;
         }
         keys.delete(event.action.id);
+        dials.delete(event.action.id);
         listeners.slotDisappeared(event.action.id);
       });
       sdk.actions.onKeyDown((event) => {
@@ -102,6 +119,21 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
           listeners.keyUp(event.action.id);
         }
       });
+      sdk.actions.onDialRotate((event) => {
+        if (event.action.manifestId === actionUuid) {
+          listeners.dialRotated(event.action.id, event.payload.ticks);
+        }
+      });
+      sdk.actions.onDialDown((event) => {
+        if (event.action.manifestId === actionUuid) {
+          listeners.dialDown(event.action.id);
+        }
+      });
+      sdk.actions.onDialUp((event) => {
+        if (event.action.manifestId === actionUuid) {
+          listeners.dialUp(event.action.id);
+        }
+      });
     },
     async setImage(context, image) {
       const key = keys.get(context);
@@ -109,6 +141,13 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
         throw new Error(`No visible key has the context ${context}.`);
       }
       await key.setImage(image);
+    },
+    async setFeedback(context, image) {
+      const dial = dials.get(context);
+      if (dial === undefined) {
+        throw new Error(`No visible dial has the context ${context}.`);
+      }
+      await dial.setFeedback({ [SLICE_IMAGE_KEY]: image });
     },
   };
 }

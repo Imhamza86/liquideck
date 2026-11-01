@@ -3,7 +3,8 @@
  *
  * It implements the same `DeckSdk` seam the Elgato wrapper does, records
  * every command the adapter sends, and lets a test play the part of the app
- * and the user's hands: slots appear and disappear, keys go down and up.
+ * and the user's hands: slots appear and disappear, keys go down and up,
+ * dials turn and go down and up.
  *
  * Where the fake differs from the real app is on purpose. Phase 1 found
  * three things the app accepts silently and then gets wrong, so the fake
@@ -28,8 +29,8 @@ import type { DeckListeners, DeckSdk, SlotController } from "../src/sdk.js";
  * One command the adapter sent to the deck.
  */
 export interface RecordedCall {
-  /** Which command. */
-  readonly method: "setImage";
+  /** Which command: a key image, or a dial's strip-slice image. */
+  readonly method: "setImage" | "setFeedback";
   /** The slot it addressed. */
   readonly context: string;
   /** The image it carried, as the adapter sent it. */
@@ -119,7 +120,24 @@ export interface FakeSdk extends DeckSdk {
   /** Press and release a key: one tap. */
   tap(context: string): void;
 
-  /** The last image sent to a context, or `undefined` when none was. */
+  /**
+   * Turn a dial, as the app reports it: one event carrying the ticks.
+   *
+   * @param context - The dial's context.
+   * @param ticks - Clockwise positive, counter-clockwise negative.
+   */
+  rotate(context: string, ticks: number): void;
+
+  /** Press a dial down. */
+  dialDown(context: string): void;
+
+  /** Release a dial. */
+  dialUp(context: string): void;
+
+  /** Press and release a dial. */
+  pressDial(context: string): void;
+
+  /** The last image sent to a context, key or slice, or `undefined` when none was. */
   imageAt(context: string): string | undefined;
 
   /**
@@ -171,6 +189,28 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
     return nextContext.toString(16).padStart(32, "0");
   }
 
+  /**
+   * Record an image command after checking what the app would get wrong
+   * silently: the encoding, and the FIFO's backlog.
+   */
+  function record(method: RecordedCall["method"], context: string, image: string): Promise<void> {
+    if (!BASE64_IMAGE.test(image)) {
+      throw new Error(
+        `${method} on ${context} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`,
+      );
+    }
+    const current = now();
+    fifoFreeAt = Math.max(current, fifoFreeAt) + KEY_IMAGE_MS;
+    const wait = fifoFreeAt - current;
+    if (wait > maxBacklogMs) {
+      throw new Error(
+        `Over the frame budget: an image sent at ${String(current)} ms would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`,
+      );
+    }
+    calls.push({ method, context, image });
+    return Promise.resolve();
+  }
+
   function show(controller: SlotController, coordinates: KeySlot | undefined, deviceType: number = device.type): string {
     const context = newContext();
     visible.set(context, { controller, coordinates });
@@ -190,22 +230,17 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
     },
 
     setImage(context, image) {
-      requireVisible(context);
-      if (!BASE64_IMAGE.test(image)) {
-        throw new Error(
-          `setImage on ${context} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`,
-        );
+      if (requireVisible(context).controller !== "Keypad") {
+        throw new Error(`${context} is a dial; a key image cannot be set on it.`);
       }
-      const current = now();
-      fifoFreeAt = Math.max(current, fifoFreeAt) + KEY_IMAGE_MS;
-      const wait = fifoFreeAt - current;
-      if (wait > maxBacklogMs) {
-        throw new Error(
-          `Over the frame budget: an image sent at ${String(current)} ms would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`,
-        );
+      return record("setImage", context, image);
+    },
+
+    setFeedback(context, image) {
+      if (requireVisible(context).controller !== "Encoder") {
+        throw new Error(`${context} is a key; only dials have a touch-strip slice to draw on.`);
       }
-      calls.push({ method: "setImage", context, image });
-      return Promise.resolve();
+      return record("setFeedback", context, image);
     },
 
     appear(slot, controller = "Keypad") {
@@ -250,6 +285,32 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
     tap(context) {
       this.keyDown(context);
       this.keyUp(context);
+    },
+
+    rotate(context, ticks) {
+      if (requireVisible(context).controller !== "Encoder") {
+        throw new Error(`${context} is a key; it cannot turn.`);
+      }
+      requireListeners().dialRotated(context, ticks);
+    },
+
+    dialDown(context) {
+      if (requireVisible(context).controller !== "Encoder") {
+        throw new Error(`${context} is a key; it is not a dial.`);
+      }
+      requireListeners().dialDown(context);
+    },
+
+    dialUp(context) {
+      if (requireVisible(context).controller !== "Encoder") {
+        throw new Error(`${context} is a key; it is not a dial.`);
+      }
+      requireListeners().dialUp(context);
+    },
+
+    pressDial(context) {
+      this.dialDown(context);
+      this.dialUp(context);
     },
 
     imageAt(context) {
