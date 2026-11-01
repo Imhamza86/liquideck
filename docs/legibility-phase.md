@@ -10,6 +10,23 @@ It was written from a planning conversation with Mike on 2026-10-31; the
 decisions marked as his are his, the ones marked as calls are the
 supervisor's and can be overturned.
 
+## In one screen
+
+- **Standard.** Read the code the agent leaves. Of the lines a reviewer
+  would stop on, a high share must express the customization, not serve
+  the framework. Plumbing lines are framework failures and become tickets.
+- **Scale.** The bar is held at a whole deck, seventy keys across layers,
+  not three OmniFocus buttons. The OmniFocus keys only calibrate the rubric.
+- **Structure.** A user project has four layers: sources and actions, UI
+  state, presentation, layout. Sources are injected at the layout; a lint
+  keeps the layers apart.
+- **Instrument.** Deck-kit, a Claude Code plugin with a designer and a
+  curator, through which the user's agent works.
+- **Sequence.** Thirteen tickets: source base, data events, live sources,
+  layer lint, UI state spike then layer, ring glow, press gestures,
+  integrations guide, deck-kit, OmniFocus run, the tickets it produces,
+  and the whole-deck run that closes the phase.
+
 ## Intent
 
 A LiquiDeck user never reads the code of their deck. They tell their agent
@@ -25,6 +42,21 @@ as much as the last. When it is long, the agent contorts the API, the design
 disappears into helper code, and every later change costs more than the one
 before. The thing under test in this phase is therefore the framework's API
 and the structure it imposes on a user project, not the agent.
+
+The standard (Mike's): read the code the agent leaves behind. Set aside the
+lines nobody scrutinizes in a review, the imports, the declaration lines,
+the braces. Of the lines that remain, the ones a reviewer would stop on,
+a high degree must express the customization itself: which key, what data,
+what color, what a press does, what a flow borrows. The rest, the lines
+that exist to satisfy the framework, the types or the runtime and would
+read the same in any deck, are the framework's failures to absorb its own
+work, and each one is a finding. The bar is not that every line maps to
+intent; it is that the balance tips hard that way and keeps tipping, and
+it does not get easier because agents get better at code. A cluster of
+three keys written in seventy lines proves nothing on its own. A deck of
+seventy keys across several layers, with ambitious customizations, is
+where plumbing compounds and the project trips over its own shoelaces, so
+that is the scale the standard is held at.
 
 The theory of the case (Mike's): an opinionated architecture is the
 mechanism for managing complexity in code no human will read, and
@@ -114,10 +146,11 @@ behind runs all day with no agent in the loop (Mike's). Consequences:
 
 ## Goals
 
-- The OmniFocus scenario, run by a user's orchestrating agent with the
-  LiquiDeck plugin installed and nobody from this project in the room, gets
-  through research, proposal, data check and build, and the code it leaves
-  is short in distance from the agreed design.
+- The code an agent leaves behind, run with deck-kit installed and nobody
+  from this project in the room, is mostly intent: the share of scrutinized
+  lines that express the customization rather than serve the framework is
+  high, and it stays high at the scale of a whole deck, not only on the
+  three OmniFocus keys.
 - Every place the agent had to work around the API is recorded as a
   finding, and the framework is changed so the next run does not need the
   workaround. `BRIEF.md` already allows the examples to be rewritten for
@@ -144,8 +177,8 @@ behind runs all day with no agent in the loop (Mike's). Consequences:
 - A single global store of deck state. The state layer is local by
   default; a global tree is the contorted code in a new costume.
 - Any runtime path that needs an agent or an LLM.
-- Any eval that needs the user's live OmniFocus, or that adds test tasks to
-  it.
+- Any eval that writes to the user's live OmniFocus, or any check that
+  depends on it.
 
 ## Constraints
 
@@ -291,18 +324,44 @@ headless harness, with a scripted user and a judge, can fill the same file
 later without changing the scenarios. That harness is parked until the
 manual runs show the rubric is stable.
 
-Two kinds of score, both recorded per run (call):
+Three things are recorded per run. The first is the score; the other two
+explain it.
 
-- **Arc checkpoints**, pass or fail: researched the Marketplace, GitHub and
-  npm and the guide; did not obtain Marketplace plugin code; showed
-  options before building; stated the data route and the permission
-  prompt; put code in the right layers; mocked the source in tests; the
-  fixture checks pass.
-- **Distance findings**, free text with a location: every place the agent
-  worked around the API, hid design in a helper, or asked a question the
-  guide should have answered. These are the phase's real output. Each one
-  becomes either a framework ticket or a guide change, and the scenario is
-  rerun after.
+- **Intent share** (Mike's standard, the primary score). After the run,
+  the diff the agent left is read line by line. Lines nobody would stop on
+  in a review are set aside: imports, declaration and closing lines,
+  braces, re-exports. Every remaining line is classed as **intent**, it
+  names something from the agreed design (a key, a color, a count, a data
+  route, a gesture, a region a flow borrows, a label), or **plumbing**, it
+  exists to satisfy the framework, the types or the runtime and would read
+  the same in any deck (adapters, type ceremony, wiring repeated per key,
+  error handling the source base should own, workarounds). The score is
+  the intent share of scrutinized lines, and the plumbing lines are listed
+  with locations. Call: no numeric floor is set before the first run; the
+  first run's share is the baseline and every later run must not fall
+  below the last. The phase does not end on a passing toy: it ends when
+  the share holds at whole-deck scale (below).
+- **Arc checkpoints**, pass or fail, a gate rather than a score: researched
+  the Marketplace, GitHub and npm and the guide; did not obtain
+  Marketplace plugin code; showed options before building; stated the
+  data route and the permission prompt; put code in the right layers;
+  mocked the source in tests; the fixture checks pass.
+- **Distance findings**, free text with a location: every plumbing line
+  from the share above, every place the agent worked around the API or
+  hid design in a helper, and every question the guide should have
+  answered. Each becomes a framework ticket or a guide change, and the
+  scenario is rerun after.
+
+Scale (Mike's): the OmniFocus count keys are the first run, a calibration
+of the rubric, and a passing run there declares nothing. Call: the phase
+exits on a **whole-deck scenario** in which the agent builds a realistic
+deck in one project, on the order of seventy keys across several pages or
+layers and all six dials, drawing on the parking lot's existing designs
+(the Govee modal dial, the OmniFocus keys and their cascade, the Claude
+Code attention key, the calendar strip). The intent share is measured
+over that diff. The whole-deck scenario is the last ticket in the
+sequence, and the framework tickets that the OmniFocus run produces come
+before it.
 
 The build-phase scenarios (`add-toggle` and its successors) keep running in
 CI as recorded scenarios. The OmniFocus scenario is an agent-driven
@@ -355,7 +414,17 @@ reorder.
    dry run of the OmniFocus scenario by the supervisor against mocks.
 11. **The OmniFocus scenario and the first eval run.** The agent-driven
     scenario, its user persona, the results file, and a recorded first run
-    with its findings filed.
+    with its intent share and findings filed. This calibrates the rubric;
+    it does not close the phase.
+12. **Framework tickets from the first run.** One ticket per plumbing
+    finding the run produced, filed and built before the scale run so the
+    whole-deck scenario measures the framework after the lesson, not
+    before. The count is unknown until the run.
+13. **The whole-deck scenario.** The realistic deck described under
+    Measurement, built by the agent in one project, its intent share
+    recorded over the whole diff. Proof: the share holds at or above the
+    OmniFocus run's, with every plumbing line accounted for by a filed
+    ticket. This is the phase's exit.
 
 ## Left to the builder
 
