@@ -4,8 +4,14 @@
 
 ```ts
 
+import type { ActionShape } from '@liquideck/core';
+import type { ActionStandIn } from '@liquideck/core';
 import type { ButtonDefinition } from '@liquideck/core';
+import type { Children } from '@liquideck/core';
 import type { DeckLayout } from '@liquideck/core';
+import type { FlowDefinition } from '@liquideck/core';
+import type { FlowInput } from '@liquideck/core';
+import type { FlowSurface } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
 import type { KeyInput } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
@@ -18,17 +24,39 @@ import type { SourceLog } from '@liquideck/core';
 export function createHeadlessDeck(layout: DeckLayout, options?: HeadlessDeckOptions): HeadlessDeck;
 
 // @public
+export function createHeadlessFlow<State, Data, Actions extends ActionShape, C extends Children>(definition: FlowDefinition<State, Data, Actions, C>): HeadlessFlow;
+
+// @public
 export function createHeadlessSurface<State, Data>(definition: ButtonDefinition<State, Data>): HeadlessSurface;
+
+// @public
+export interface FiredAction {
+    readonly action: string;
+    readonly payload: unknown;
+}
 
 // @public
 export interface HeadlessDeck {
     advance(ms: number): Promise<void>;
+    dial(dial: number): HeadlessFlow;
     key(slot: KeySlot): HeadlessSurface;
 }
 
 // @public
 export interface HeadlessDeckOptions {
+    readonly actions?: readonly ActionStandIn[];
     readonly sources?: readonly Source<unknown>[];
+}
+
+// @public
+export interface HeadlessFlow {
+    advance(ms: number): Promise<void>;
+    deliver(event: FlowInput): FlowSurface;
+    readonly fired: readonly FiredAction[];
+    readonly frames: readonly FrameDescription[];
+    press(): FlowSurface;
+    rotate(ticks: number): FlowSurface;
+    readonly surfaces: readonly FlowSurface[];
 }
 
 // @public

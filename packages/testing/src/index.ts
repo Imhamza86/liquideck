@@ -10,13 +10,16 @@
  * told to, so no test ever reaches a real app. The two meet in
  * `createHeadlessDeck`, which mounts a whole layout with mocks supplied in
  * place of the sources it names, so a key that shows data is proven from
- * layout to description without a client in sight. It depends on
- * `@liquideck/core`; nothing in core may depend on it.
+ * layout to description without a client in sight. A flow is proven the
+ * same way: `createHeadlessFlow` mounts one alone with recorders for its
+ * actions, and a headless deck's `dial` drives the flow the layout placed
+ * there with recording sinks supplied where the real ones would be. It
+ * depends on `@liquideck/core`; nothing in core may depend on it.
  *
  * @packageDocumentation
  */
 
-export { createHeadlessDeck, createHeadlessSurface } from "./headless.js";
-export type { HeadlessDeck, HeadlessDeckOptions, HeadlessSurface } from "./headless.js";
+export { createHeadlessDeck, createHeadlessFlow, createHeadlessSurface } from "./headless.js";
+export type { FiredAction, HeadlessDeck, HeadlessDeckOptions, HeadlessFlow, HeadlessSurface } from "./headless.js";
 export { mockSource } from "./mock-source.js";
 export type { MockSource, MockSourceOptions } from "./mock-source.js";
