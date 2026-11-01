@@ -12,9 +12,17 @@
  * placement's button to its source, because only the surface knows how to
  * show what the button emits, and hands the sources to a `createSourcePoller`
  * it ticks on its clock.
+ *
+ * Flows are wired the same way from the other side: a layout binds sinks to
+ * each flow's actions, and a surface may hand in stand-ins for a dial's
+ * sinks (a recorder in a test) that take the place of the layout's. Nothing
+ * here mounts a flow: the surface does, with `createFlow`, because only the
+ * surface knows where the flow's strip slice is shown.
  */
 
-import type { DeckLayout, KeyPlacement } from "./layout.js";
+import { deviceFacts } from "./device.js";
+import type { ActionSinks } from "./flow.js";
+import type { DeckLayout, FlowPlacement, KeyPlacement } from "./layout.js";
 import { createSource } from "./source.js";
 import type { Source, SourceOptions } from "./source.js";
 
@@ -66,4 +74,61 @@ export function bindSources(
     bound.set(placement, source);
   }
   return bound;
+}
+
+/**
+ * Sinks a surface supplies for one dial's flow, in place of those the layout
+ * binds: a recorder in a test, or a stand-in for the thing the real sinks
+ * drive.
+ *
+ * @public
+ */
+export interface ActionStandIn {
+  /** The dial whose flow's sinks these replace. */
+  readonly dial: number;
+  /** The sinks, in the shape the layout binds for that flow. */
+  readonly actions: ActionSinks;
+}
+
+/**
+ * Bind a layout's flow placements to the sinks their actions reach.
+ *
+ * Each placement's sinks are the stand-in supplied for its dial, or else the
+ * sinks the layout binds. This also checks the placements against the
+ * device: every dial must be one the device has, and no two flows may sit on
+ * the same dial.
+ *
+ * @param layout - The layout being mounted.
+ * @param supplied - Sinks standing in for those the layout binds, by dial.
+ * Each must name a dial some flow sits on.
+ * @returns The sinks for each flow placement, keyed by the placement itself.
+ * @throws RangeError when a placement names a dial the device lacks, two
+ * placements name the same dial, or a stand-in names a dial no flow sits on.
+ *
+ * @public
+ */
+export function bindActions(layout: DeckLayout, supplied: readonly ActionStandIn[] = []): ReadonlyMap<FlowPlacement, ActionSinks> {
+  const flows = layout.flows ?? [];
+  const facts = deviceFacts(layout.device);
+  const taken = new Set<number>();
+  for (const placement of flows) {
+    if (!Number.isInteger(placement.dial) || placement.dial < 0 || placement.dial >= facts.dials) {
+      throw new RangeError(
+        `A flow sits on dial ${String(placement.dial)}, but ${facts.name} has ${facts.dials === 0 ? "no dials" : `dials 0 to ${String(facts.dials - 1)}`}.`,
+      );
+    }
+    if (taken.has(placement.dial)) {
+      throw new RangeError(`Two flows sit on dial ${String(placement.dial)}.`);
+    }
+    taken.add(placement.dial);
+  }
+  for (const standIn of supplied) {
+    if (!taken.has(standIn.dial)) {
+      throw new RangeError(
+        `Sinks were supplied for dial ${String(standIn.dial)}, but no flow sits on it${taken.size === 0 ? "" : ` (flows sit on ${[...taken].map(String).join(", ")})`}.`,
+      );
+    }
+  }
+  const replaced = new Map(supplied.map((standIn) => [standIn.dial, standIn.actions]));
+  return new Map(flows.map((placement) => [placement, replaced.get(placement.dial) ?? placement.actions]));
 }

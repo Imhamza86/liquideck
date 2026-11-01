@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { renderKeyImage } from "../src/index.js";
+import { renderKeyImage, renderSliceImage } from "../src/index.js";
 
 const PREFIX = "data:image/svg+xml;base64,";
 
@@ -29,7 +29,7 @@ describe("renderKeyImage", () => {
     expect(svg.startsWith("<svg")).toBe(true);
     expect(svg).toContain('width="144"');
     expect(svg).toContain('height="144"');
-    expect(svg).toContain(">1</text>");
+    expect(svg).toContain(">1</tspan>");
   });
 
   it("is deterministic", () => {
@@ -50,7 +50,7 @@ describe("renderKeyImage", () => {
 
   it("encodes text outside Latin-1", () => {
     const svg = decode(renderKeyImage({ type: "text", text: "héllo ✓" }, 144));
-    expect(svg).toContain(">héllo ✓</text>");
+    expect(svg).toContain(">héllo ✓</tspan>");
   });
 
   it("shrinks the font for longer text so it fits the key", () => {
@@ -82,5 +82,47 @@ describe("renderKeyImage", () => {
   it("escapes a colour that would break the SVG", () => {
     const svg = decode(renderKeyImage({ type: "icon", icon: "bell", color: '"><x', glow: 0 }, 144));
     expect(svg).not.toContain("<x");
+  });
+});
+
+describe("multi-line text", () => {
+  it("puts each line of the text on its own line, centred", () => {
+    const svg = decode(renderKeyImage({ type: "text", text: "volume\n55" }, 144));
+    expect(svg).toContain("<tspan");
+    expect(svg).toContain(">volume</tspan>");
+    expect(svg).toContain(">55</tspan>");
+    expect(svg.match(/<tspan/g)).toHaveLength(2);
+  });
+
+  it("shrinks the font so the block of lines fits the height", () => {
+    const fontSize = (text: string): number => {
+      const match = /font-size="(\d+)"/.exec(decode(renderKeyImage({ type: "text", text }, 144)));
+      return Number(match?.[1]);
+    };
+    expect(fontSize("a\nb")).toBeLessThan(fontSize("a"));
+    expect(fontSize("a\nb\nc")).toBeLessThan(fontSize("a\nb"));
+  });
+});
+
+describe("renderSliceImage", () => {
+  it("draws the frame in an SVG of the slice's width and height", () => {
+    const svg = decode(renderSliceImage({ type: "text", text: "volume\n55" }, 200, 100));
+    expect(svg).toContain('width="200"');
+    expect(svg).toContain('height="100"');
+    expect(svg).toContain('viewBox="0 0 200 100"');
+    expect(svg).toContain(">volume</tspan>");
+  });
+
+  it("is deterministic and differs from the key image of the same frame", () => {
+    const frame = { type: "text", text: "1" } as const;
+    expect(renderSliceImage(frame, 200, 100)).toBe(renderSliceImage(frame, 200, 100));
+    expect(renderSliceImage(frame, 200, 100)).not.toBe(renderKeyImage(frame, 144));
+  });
+
+  it("sizes an icon by the slice's height and centres it in the width", () => {
+    const svg = decode(renderSliceImage({ type: "icon", icon: "bell", color: "#ff0000", glow: 0.5 }, 200, 100));
+    expect(svg).toContain('cx="100"');
+    expect(svg).toContain('cy="50"');
+    expect(svg).toContain(`r="${String(100 * 0.7)}"`);
   });
 });

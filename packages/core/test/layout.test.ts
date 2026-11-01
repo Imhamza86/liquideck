@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, defineButton, defineLayout, defineSource } from "../src/index.js";
+import { STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource, level } from "../src/index.js";
 import type { DeckLayout } from "../src/index.js";
 
 const numeric = defineButton({
@@ -90,5 +90,50 @@ describe("defineLayout", () => {
       // @ts-expect-error The counter declares no `accepts` shape.
       keys: [{ slot: { row: 0, column: 0 }, button: numeric, source: taskCounts }],
     });
+  });
+});
+
+describe("defineLayout flows", () => {
+  const setVolume = (value: number): number => value;
+  const setBrightness = (value: number): number => value;
+  const startMode = "volume" as "volume" | "brightness";
+  const avDial = defineFlow({
+    children: { volume: level({ from: 50 }), brightness: level({ from: 80 }) },
+    initialState: startMode,
+    onEvent: (mode, event) => (event.type === "press" ? (mode === "volume" ? "brightness" : "volume") : mode),
+    route: (mode) => mode,
+    surface: (mode, levels) => ({ strip: { type: "text", text: `${mode}\n${String(levels[mode])}` } }),
+  });
+
+  it("accepts a flow whose every action, its own and its children's, has a sink of the right payload", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [{ flow: avDial, dial: 0, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } }],
+    });
+    expect(layout.flows).toHaveLength(1);
+  });
+
+  it("rejects a flow placement missing a child's sink", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      // @ts-expect-error `brightness.set` has no sink.
+      flows: [{ flow: avDial, dial: 0, actions: { volume: { set: setVolume } } }],
+    });
+  });
+
+  it("rejects a sink that takes the wrong payload", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      // @ts-expect-error `set` carries a number, not a string.
+      flows: [{ flow: avDial, dial: 0, actions: { volume: { set: (s: string) => s }, brightness: { set: setBrightness } } }],
+    });
+  });
+
+  it("accepts a layout with no flows, as every layout before dials was", () => {
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [] });
+    expect(layout.flows).toBeUndefined();
   });
 });

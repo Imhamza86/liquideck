@@ -5,7 +5,49 @@
 ```ts
 
 // @public
+export type Act<Actions extends ActionShape> = [Actions] extends [never] ? NoEntries : {
+    readonly [Name in keyof Actions]: {
+        sink(payload: PayloadOf<Actions[Name]>): void;
+    }["sink"];
+};
+
+// @public
+export type ActionShape = Readonly<Record<string, ScalarKind | DataShape>>;
+
+// @public
+export type ActionSink = (payload: never) => void;
+
+// @public
+export interface ActionSinks {
+    readonly [name: string]: ActionSink | ActionSinks;
+}
+
+// @public
+export interface ActionStandIn {
+    readonly actions: ActionSinks;
+    readonly dial: number;
+}
+
+// @public
+export function bindActions(layout: DeckLayout, supplied?: readonly ActionStandIn[]): ReadonlyMap<FlowPlacement, ActionSinks>;
+
+// @public
 export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[], options?: SourceOptions): ReadonlyMap<KeyPlacement, Source<unknown>>;
+
+// @public
+export type BoundFlows<Flows extends readonly FlowPlacement[]> = {
+    readonly [Index in keyof Flows]: Flows[Index] extends {
+        readonly flow: FlowDefinition<unknown, unknown, infer Actions, infer C>;
+    } ? [Actions] extends [never] ? [C] extends [never] ? Flows[Index] : string extends keyof C ? Flows[Index] : Flows[Index] extends {
+        readonly actions: FlowSinks<Actions, C>;
+    } ? Flows[Index] : {
+        readonly actions: FlowSinks<Actions, C>;
+    } : string extends keyof Actions ? Flows[Index] : Flows[Index] extends {
+        readonly actions: FlowSinks<Actions, C>;
+    } ? Flows[Index] : {
+        readonly actions: FlowSinks<Actions, C>;
+    } : Flows[Index];
+};
 
 // @public
 export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
@@ -34,7 +76,18 @@ export interface ButtonDefinition<State, Data = never> {
 }
 
 // @public
+export type Children = Readonly<Record<string, Reducer<unknown, ActionShape>>>;
+
+// @public
+export type ChildStates<C extends Children> = [C] extends [never] ? NoEntries : {
+    readonly [Name in keyof C]: C[Name] extends Reducer<infer State, ActionShape> ? State : never;
+};
+
+// @public
 export function createButton<State, Data>(definition: ButtonDefinition<State, Data>): Button;
+
+// @public
+export function createFlow<State, Data, Actions extends ActionShape, C extends Children>(definition: FlowDefinition<State, Data, Actions, C>, sinks?: ActionSinks): Flow;
 
 // @public
 export function createRenderScheduler(options: RenderSchedulerOptions): RenderScheduler;
@@ -67,6 +120,7 @@ export interface DataShape {
 // @public
 export interface DeckLayout {
     readonly device: DeviceType;
+    readonly flows?: readonly FlowPlacement[];
     readonly keys: readonly KeyPlacement[];
 }
 
@@ -82,10 +136,19 @@ export function defineButton<State, const Shape extends DataShape = never>(defin
 export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;
 
 // @public
-export function defineLayout<const Keys extends readonly KeyPlacement[]>(layout: {
+export function defineFlow<State, const Shape extends DataShape = never, const Actions extends ActionShape = never, const C extends Children = never>(definition: FlowDefinition<State, DataOf<Shape>, Actions, C> & {
+    readonly accepts?: Shape;
+}): FlowDefinition<State, DataOf<Shape>, Actions, C>;
+
+// @public
+export function defineLayout<const Keys extends readonly KeyPlacement[], const Flows extends readonly FlowPlacement[] = readonly []>(layout: {
     readonly device: DeviceType;
     readonly keys: Keys & BoundKeys<Keys>;
+    readonly flows?: Flows & BoundFlows<Flows>;
 }): DeckLayout;
+
+// @public
+export function defineReducer<State, const Actions extends ActionShape = never>(reducer: Reducer<State, Actions>): Reducer<State, Actions>;
 
 // @public
 export function defineSource<const Shape extends DataShape>(client: SourceClient<Shape>): SourceDefinition<DataOf<Shape>>;
@@ -115,6 +178,9 @@ export function deviceFacts(type: DeviceType): DeviceFacts;
 export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
 
 // @public
+export type DialEvent = RotateEvent | PressEvent;
+
+// @public
 export interface Effect<Params> {
     frame(params: Params, timeMs: number): FrameDescription;
     readonly name: string;
@@ -131,6 +197,46 @@ export interface EffectDescription<Params = unknown> {
 export interface FailureEvent {
     readonly message: string;
     readonly type: "failure";
+}
+
+// @public
+export interface Flow {
+    deliver(event: FlowInput): FlowSurface;
+    surface(): FlowSurface;
+}
+
+// @public
+export interface FlowDefinition<State, Data = never, Actions extends ActionShape = never, C extends Children = never> {
+    readonly accepts?: DataShape;
+    readonly actions?: Actions;
+    readonly children?: C;
+    readonly initialState: State;
+    onEvent(state: State, event: FlowEvent<Data>, act: Act<Actions>, children: ChildStates<C>): State;
+    route?(state: State, event: DialEvent, children: ChildStates<C>): (keyof C & string) | undefined;
+    surface(state: State, children: ChildStates<C>): FlowSurface;
+}
+
+// @public
+export type FlowEvent<Data = never> = DialEvent | ([Data] extends [never] ? never : DataEvent<Data>);
+
+// @public
+export type FlowInput = DialEvent | DataEvent<unknown>;
+
+// @public
+export interface FlowPlacement {
+    readonly actions: ActionSinks;
+    readonly dial: number;
+    readonly flow: FlowDefinition<unknown, unknown, ActionShape, Children>;
+}
+
+// @public
+export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actions] extends [never] ? unknown : Act<Actions>) & ([C] extends [never] ? unknown : {
+    readonly [Name in keyof C as C[Name] extends Reducer<unknown, infer ChildActions> ? [ChildActions] extends [never] ? never : Name : never]: C[Name] extends Reducer<unknown, infer ChildActions> ? Act<ChildActions> : never;
+});
+
+// @public
+export interface FlowSurface {
+    readonly strip?: FrameDescription;
 }
 
 // @public
@@ -177,8 +283,23 @@ export interface KeySlot {
     readonly row: number;
 }
 
+// Warning: (ae-forgotten-export) The symbol "LEVEL_ACTIONS" needs to be exported by the entry point index.d.ts
+//
+// @public
+export function level(options: LevelOptions): Reducer<number, typeof LEVEL_ACTIONS>;
+
+// @public
+export interface LevelOptions {
+    readonly from: number;
+    readonly max?: number;
+    readonly min?: number;
+}
+
 // @public
 export const MAX_BACKLOG_MS = 50;
+
+// @public
+export type NoEntries = Readonly<Record<string, never>>;
 
 // @public
 export interface ObjectSchema {
@@ -189,6 +310,14 @@ export interface ObjectSchema {
 }
 
 // @public
+export type PayloadOf<Kind> = Kind extends "integer" | "number" ? number : Kind extends "string" ? string : Kind extends "boolean" ? boolean : Kind extends DataShape ? DataOf<Kind> : never;
+
+// @public
+export interface PressEvent {
+    readonly type: "press";
+}
+
+// @public
 export const pulse: Effect<PulseParams>;
 
 // @public
@@ -196,6 +325,13 @@ export interface PulseParams {
     readonly color: string;
     readonly icon: IconName;
     readonly periodMs: number;
+}
+
+// @public
+export interface Reducer<State, Actions extends ActionShape = never> {
+    readonly actions?: Actions;
+    readonly initialState: State;
+    onEvent(state: State, event: FlowEvent, act: Act<Actions>): State;
 }
 
 // @public
@@ -218,6 +354,15 @@ export interface RenderSchedulerOptions {
     readonly frameIntervalMs?: number;
     readonly imageMs?: number;
     readonly sink: (key: string, frame: FrameDescription) => void;
+}
+
+// @public
+export function renderSliceImage(frame: FrameDescription, width: number, height: number): string;
+
+// @public
+export interface RotateEvent {
+    readonly ticks: number;
+    readonly type: "rotate";
 }
 
 // @public

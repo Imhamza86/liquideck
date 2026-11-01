@@ -1,8 +1,9 @@
 /**
  * Layouts: what a user project says about its deck, as plain data.
  *
- * A layout names the device, which button definition sits at which slot, and
- * which source feeds which of those buttons. It is the one thing a user
+ * A layout names the device, which button definition sits at which slot,
+ * which source feeds which of those buttons, which flow sits on which dial
+ * and which sinks its actions reach. It is the one thing a user
  * project hands to every surface and tool: the simulator runs it, and a
  * profile generator reads the same object to place the same buttons on the
  * real deck. It holds no state and knows nothing about a browser or a device
@@ -20,6 +21,7 @@
 
 import type { ButtonDefinition } from "./button.js";
 import type { DeviceType } from "./device.js";
+import type { ActionShape, ActionSinks, Children, FlowDefinition, FlowSinks } from "./flow.js";
 import type { KeySlot } from "./slot.js";
 import type { SourceDefinition } from "./source.js";
 
@@ -49,11 +51,36 @@ export interface KeyPlacement {
 }
 
 /**
- * A user project's deck: the device it targets and the buttons on its keys.
+ * One flow definition hosted on one dial, its actions bound to sinks.
+ *
+ * As with a key placement, the definition's types are erased here; the
+ * pairing of each action with its sink is checked where the layout is
+ * written, by `defineLayout`. The flow owns the dial's turns and presses and
+ * the touch-strip slice above the dial.
+ *
+ * @public
+ */
+export interface FlowPlacement {
+  /** The flow definition to mount there. */
+  readonly flow: FlowDefinition<unknown, unknown, ActionShape, Children>;
+  /** The dial the flow sits on, counted from the left starting at zero. */
+  readonly dial: number;
+  /**
+   * The sinks the flow's actions reach: the flow's own by name, and a child's
+   * under the child's name. The surface that mounts the layout may supply
+   * stand-ins for a dial's sinks, as it supplies stand-ins for sources.
+   */
+  readonly actions: ActionSinks;
+}
+
+/**
+ * A user project's deck: the device it targets, the buttons on its keys and
+ * the flows on its dials.
  *
  * Every slot must lie inside the device's key grid (see `deviceFacts`), and
- * no two placements may name the same slot. Surfaces check this when they
- * mount the layout.
+ * no two placements may name the same slot; every dial must be one the
+ * device has, and no two flows may sit on the same dial. Surfaces check this
+ * when they mount the layout.
  *
  * @public
  */
@@ -62,6 +89,8 @@ export interface DeckLayout {
   readonly device: DeviceType;
   /** The buttons on the keys, in no particular order. Empty keys are omitted. */
   readonly keys: readonly KeyPlacement[];
+  /** The flows on the dials, in no particular order. Absent or empty for a deck that uses no dial. */
+  readonly flows?: readonly FlowPlacement[];
 }
 
 /**
@@ -93,12 +122,49 @@ export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
 };
 
 /**
+ * The flow placements of a layout as `defineLayout` checks them: each
+ * placement must bind a sink to every action its flow declares, its own and
+ * its children's, each sink taking the payload the action declared.
+ *
+ * A placement that passes is left as it is. One that does not is required to
+ * have `actions` of exactly the shape the flow needs, so the compiler's
+ * message names the missing or mistyped sink at the `actions` line of the
+ * layout. A placement whose flow's types are already erased (one read back
+ * from a `DeckLayout`) has nothing left to check and is left as it is.
+ *
+ * @typeParam Flows - The flow placements, as written in the layout.
+ *
+ * @public
+ */
+export type BoundFlows<Flows extends readonly FlowPlacement[]> = {
+  readonly [Index in keyof Flows]: Flows[Index] extends {
+    readonly flow: FlowDefinition<unknown, unknown, infer Actions, infer C>;
+  }
+    ? [Actions] extends [never]
+      ? [C] extends [never]
+        ? Flows[Index]
+        : string extends keyof C
+          ? Flows[Index]
+          : Flows[Index] extends { readonly actions: FlowSinks<Actions, C> }
+            ? Flows[Index]
+            : { readonly actions: FlowSinks<Actions, C> }
+      : string extends keyof Actions
+        ? Flows[Index]
+      : Flows[Index] extends { readonly actions: FlowSinks<Actions, C> }
+        ? Flows[Index]
+        : { readonly actions: FlowSinks<Actions, C> }
+    : Flows[Index];
+};
+
+/**
  * Author a deck layout.
  *
  * Like `defineButton`, this returns its argument unchanged; it exists so a
  * user project's layout module reads as "this file lays out the deck" and is
- * typed without an annotation, and so that every placement's source is
- * checked against the data its button accepts (see {@link BoundKeys}).
+ * typed without an annotation, and so that every key placement's source is
+ * checked against the data its button accepts (see {@link BoundKeys}) and
+ * every flow placement's sinks against the actions its flow declares (see
+ * {@link BoundFlows}).
  *
  * @example
  * ```ts
@@ -108,18 +174,24 @@ export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
  *     { slot: { row: 0, column: 0 }, button: counter },
  *     { slot: { row: 0, column: 1 }, button: overdueCount, source: taskCounts },
  *   ],
+ *   flows: [{ flow: avDial, dial: 0, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } }],
  * });
  * ```
  *
- * @typeParam Keys - The placements, inferred from `keys`.
+ * @typeParam Keys - The key placements, inferred from `keys`.
+ * @typeParam Flows - The flow placements, inferred from `flows`.
  * @param layout - The device and the placements.
  * @returns The same layout, typed for surfaces to mount.
  *
  * @public
  */
-export function defineLayout<const Keys extends readonly KeyPlacement[]>(layout: {
+export function defineLayout<
+  const Keys extends readonly KeyPlacement[],
+  const Flows extends readonly FlowPlacement[] = readonly [],
+>(layout: {
   readonly device: DeviceType;
   readonly keys: Keys & BoundKeys<Keys>;
+  readonly flows?: Flows & BoundFlows<Flows>;
 }): DeckLayout {
   return layout;
 }

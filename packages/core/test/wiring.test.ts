@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, bindSources, createSource, defineButton, defineLayout, defineSource } from "../src/index.js";
+import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, bindActions, bindSources, createSource, defineButton, defineFlow, defineLayout, defineSource, level } from "../src/index.js";
 import type { KeyPlacement, SourceLogEntry } from "../src/index.js";
 
 const taskCounts = defineSource({
@@ -101,5 +101,61 @@ describe("bindSources", () => {
     expect(() => bindSources(layout, [stray])).toThrow(
       new RangeError('A source named "stray" was supplied, but the layout feeds no key from a source of that name (it names "task-counts", "weather").'),
     );
+  });
+});
+
+describe("bindActions", () => {
+  const noop = (value: number): number => value;
+  const startMode = "volume" as "volume" | "brightness";
+  const avDial = defineFlow({
+    children: { volume: level({ from: 50 }), brightness: level({ from: 80 }) },
+    initialState: startMode,
+    onEvent: (mode, event) => (event.type === "press" ? (mode === "volume" ? "brightness" : "volume") : mode),
+    route: (mode) => mode,
+    surface: (mode, levels) => ({ strip: { type: "text", text: `${mode}\n${String(levels[mode])}` } }),
+  });
+  const bound = { volume: { set: noop }, brightness: { set: noop } };
+
+  it("binds each placement to the layout's sinks when nothing stands in", () => {
+    const placement = { flow: avDial, dial: 2, actions: bound } as const;
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
+    const actions = bindActions(layout);
+    expect(actions.size).toBe(1);
+    expect(actions.get(placement)).toBe(bound);
+  });
+
+  it("puts a supplied stand-in in place of the layout's sinks for its dial", () => {
+    const placement = { flow: avDial, dial: 2, actions: bound } as const;
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
+    const standIn = { volume: { set: noop }, brightness: { set: noop } };
+    expect(bindActions(layout, [{ dial: 2, actions: standIn }]).get(placement)).toBe(standIn);
+  });
+
+  it("binds nothing for a layout without flows", () => {
+    expect(bindActions({ device: STREAM_DECK_PLUS_XL, keys: [] }).size).toBe(0);
+  });
+
+  it("refuses a dial the device lacks", () => {
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [{ flow: avDial, dial: 6, actions: bound }] });
+    expect(() => bindActions(layout)).toThrow(/dial 6/);
+    const mobile = defineLayout({ device: STREAM_DECK_MOBILE, keys: [], flows: [{ flow: avDial, dial: 0, actions: bound }] });
+    expect(() => bindActions(mobile)).toThrow(/no dials/);
+  });
+
+  it("refuses two flows on one dial", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [],
+      flows: [
+        { flow: avDial, dial: 1, actions: bound },
+        { flow: avDial, dial: 1, actions: bound },
+      ],
+    });
+    expect(() => bindActions(layout)).toThrow(/Two flows sit on dial 1/);
+  });
+
+  it("refuses a stand-in for a dial no flow sits on", () => {
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [{ flow: avDial, dial: 1, actions: bound }] });
+    expect(() => bindActions(layout, [{ dial: 3, actions: bound }])).toThrow(/dial 3, but no flow sits on it \(flows sit on 1\)/);
   });
 });
