@@ -5,20 +5,36 @@
 ```ts
 
 // @public
+export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[]): ReadonlyMap<KeyPlacement, Source<unknown>>;
+
+// @public
+export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
+    readonly [Index in keyof Keys]: Keys[Index] extends {
+        readonly button: ButtonDefinition<unknown, infer Accepted>;
+        readonly source: SourceDefinition<infer Served>;
+    } ? [Accepted] extends [never] ? {
+        readonly source: "this button accepts no data: give it an `accepts` shape before feeding it from a source";
+    } : [Served] extends [Accepted] ? Keys[Index] : {
+        readonly source: SourceDefinition<Accepted>;
+    } : Keys[Index];
+};
+
+// @public
 export interface Button {
-    deliver(event: InputEvent): RenderDescription;
+    deliver(event: InputEvent<unknown>): RenderDescription;
     render(): RenderDescription;
 }
 
 // @public
-export interface ButtonDefinition<State> {
+export interface ButtonDefinition<State, Data = never> {
+    readonly accepts?: DataShape;
     readonly initialState: State;
-    onInput(state: State, event: InputEvent): State;
+    onInput(state: State, event: InputEvent<Data>): State;
     render(state: State): RenderDescription;
 }
 
 // @public
-export function createButton<State>(definition: ButtonDefinition<State>): Button;
+export function createButton<State, Data>(definition: ButtonDefinition<State, Data>): Button;
 
 // @public
 export function createRenderScheduler(options: RenderSchedulerOptions): RenderScheduler;
@@ -52,13 +68,18 @@ export interface DeckLayout {
 }
 
 // @public
-export function defineButton<State>(definition: ButtonDefinition<State>): ButtonDefinition<State>;
+export function defineButton<State, const Shape extends DataShape = never>(definition: ButtonDefinition<State, DataOf<Shape>> & {
+    readonly accepts?: Shape;
+}): ButtonDefinition<State, DataOf<Shape>>;
 
 // @public
 export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;
 
 // @public
-export function defineLayout(layout: DeckLayout): DeckLayout;
+export function defineLayout<const Keys extends readonly KeyPlacement[]>(layout: {
+    readonly device: DeviceType;
+    readonly keys: Keys & BoundKeys<Keys>;
+}): DeckLayout;
 
 // @public
 export function defineSource<const Shape extends DataShape>(client: SourceClient<Shape>): SourceDefinition<DataOf<Shape>>;
@@ -121,7 +142,7 @@ export interface IconDescription {
 export type IconName = "bell";
 
 // @public
-export type InputEvent = TapEvent;
+export type InputEvent<Data = never> = TapEvent | ([Data] extends [never] ? never : SourceEvent<Data>);
 
 // @public
 export function isDeviceType(type: number): type is DeviceType;
@@ -131,8 +152,9 @@ export const KEY_IMAGE_MS = 1.35;
 
 // @public
 export interface KeyPlacement {
-    readonly button: ButtonDefinition<unknown>;
+    readonly button: ButtonDefinition<unknown, unknown>;
     readonly slot: KeySlot;
+    readonly source?: SourceDefinition<unknown>;
 }
 
 // @public

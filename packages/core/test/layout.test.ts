@@ -1,10 +1,12 @@
 /**
  * A layout is plain data: `defineLayout` adds nothing, and a placement erases
- * the button's state type so buttons of different kinds sit in one list.
+ * the button's state and data types so buttons of different kinds sit in one
+ * list. What `defineLayout` does check is the binding of a source to a
+ * button: the source's data must carry every field the button accepts.
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, defineButton, defineLayout } from "../src/index.js";
+import { STREAM_DECK_PLUS_XL, defineButton, defineLayout, defineSource } from "../src/index.js";
 import type { DeckLayout } from "../src/index.js";
 
 const numeric = defineButton({
@@ -17,6 +19,29 @@ const textual = defineButton({
   initialState: "a",
   onInput: (s) => s + "a",
   render: (s) => ({ type: "text", text: s }),
+});
+
+/** A client serving two counts; its fetch is never reached by a layout test. */
+const taskCounts = defineSource({
+  name: "task-counts",
+  shape: { overdue: "integer", dueToday: "integer" },
+  fetch: () => Promise.resolve({ overdue: 3, dueToday: 5 }),
+});
+
+/** A key that reads one of those counts. */
+const overdueCount = defineButton({
+  accepts: { overdue: "integer" },
+  initialState: 0,
+  onInput: (n, event) => (event.type === "data" ? event.data.overdue : n),
+  render: (n) => ({ type: "text", text: String(n) }),
+});
+
+/** A key that reads a field no client here serves. */
+const flaggedCount = defineButton({
+  accepts: { flagged: "integer" },
+  initialState: 0,
+  onInput: (n, event) => (event.type === "data" ? event.data.flagged : n),
+  render: (n) => ({ type: "text", text: String(n) }),
 });
 
 describe("defineLayout", () => {
@@ -37,5 +62,33 @@ describe("defineLayout", () => {
       { type: "text", text: "0" },
       { type: "text", text: "a" },
     ]);
+  });
+
+  it("binds a source to a button that accepts a part of the source's data", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        { slot: { row: 0, column: 0 }, button: numeric },
+        { slot: { row: 0, column: 1 }, button: overdueCount, source: taskCounts },
+      ],
+    });
+    expect(layout.keys[1]?.source).toBe(taskCounts);
+    expect(layout.keys[0]?.source).toBeUndefined();
+  });
+
+  it("rejects a source whose data lacks a field the button accepts", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      // @ts-expect-error `task-counts` serves no `flagged` field.
+      keys: [{ slot: { row: 0, column: 0 }, button: flaggedCount, source: taskCounts }],
+    });
+  });
+
+  it("rejects a source bound to a button that accepts no data", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      // @ts-expect-error The counter declares no `accepts` shape.
+      keys: [{ slot: { row: 0, column: 0 }, button: numeric, source: taskCounts }],
+    });
   });
 });

@@ -218,8 +218,9 @@ export function checkDescriptions(layout: DeckLayout, keys: readonly ExpectedKey
     if (button === undefined) {
       continue;
     }
-    // Events pass through untouched; the scenario format carries any `type`
-    // and the button decides what to make of it.
+    // Events pass through untouched: a tap as a tap, a recorded source event
+    // in place of the source. The scenario format carries any `type` and the
+    // button decides what to make of it.
     const surface = createHeadlessSurface(button);
     for (const event of key.events) {
       surface.deliver(event as InputEvent);

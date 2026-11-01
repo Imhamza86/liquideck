@@ -3,8 +3,8 @@
  * shows is what the FIFO has delivered to it, not what the button last
  * emitted.
  */
-import { STREAM_DECK_PLUS_XL, defineButton, defineEffect } from "@liquideck/core";
-import type { InputEvent, KeyPlacement } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, createSource, defineButton, defineEffect, defineSource } from "@liquideck/core";
+import type { InputEvent, KeyPlacement, Source } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createSimulator } from "../src/index.js";
@@ -29,10 +29,27 @@ const animated = defineButton({
   render: () => ({ type: "effect", effect: ticker, params: {} }),
 });
 
-/** A simulated + XL on a clock the test moves by hand, with the given keys. */
-function plusXl(keys: readonly KeyPlacement[] = []) {
+/** A client serving one count, and a key that shows it. */
+const taskCounts = defineSource({
+  name: "task-counts",
+  shape: { overdue: "integer" },
+  fetch: () => Promise.resolve({ overdue: 7 }),
+});
+const overdueCount = defineButton({
+  accepts: { overdue: "integer" },
+  initialState: "?",
+  onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : event.type === "failure" ? `${shown}!` : shown),
+  render: (shown) => ({ type: "text", text: shown }),
+});
+
+/** A simulated + XL on a clock the test moves by hand, with the given keys and sources. */
+function plusXl(keys: readonly KeyPlacement[] = [], sources?: readonly Source<unknown>[]) {
   const clock = { now: 0 };
-  const simulator = createSimulator({ layout: { device: STREAM_DECK_PLUS_XL, keys }, now: () => clock.now });
+  const simulator = createSimulator({
+    layout: { device: STREAM_DECK_PLUS_XL, keys },
+    now: () => clock.now,
+    ...(sources === undefined ? {} : { sources }),
+  });
   return { clock, simulator };
 }
 
@@ -208,5 +225,34 @@ describe("createSimulator", () => {
     expect(simulator.isAnimating(slot)).toBe(false);
     clock.now = 20;
     expect(simulator.tick()).toBeUndefined();
+  });
+});
+
+describe("createSimulator with sources", () => {
+  it("shows what a key's button emits for a supplied source's events, once the FIFO delivers it", async () => {
+    const standIn = createSource(taskCounts, { log: () => undefined });
+    const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }], [standIn]);
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
+
+    await standIn.refresh();
+    clock.now = 20;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "7" });
+  });
+
+  it("mounts the definition itself when no source is supplied for it", async () => {
+    const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }]);
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
+    await Promise.resolve();
+    expect(simulator.backlog).toBe(0);
+  });
+
+  it("refuses a supplied source the layout never names", () => {
+    const stray = createSource(defineSource({ name: "stray", shape: {}, fetch: () => Promise.resolve({}) }));
+    expect(() => plusXl([{ slot, button: recorder }], [stray])).toThrow(RangeError);
   });
 });
