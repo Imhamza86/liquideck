@@ -28,6 +28,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { STREAM_DECK_PLUS_XL, defineDataButton, defineLayout, defineSource } from "@liquideck/core";
 import type { DeckLayout } from "@liquideck/core";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -218,6 +219,69 @@ describe("the prediction check on examples/sample-deck", () => {
     expect(parseAnswers({ answers: RIGHT_ANSWERS }).size).toBe(RIGHT_ANSWERS.length);
     expect(() => parseAnswers({ answers: [{ id: "x", renders: { text: "3" }, fired: [], where: "a.ts:1" }] })).toThrow(/renders/);
     expect(() => parseAnswers([])).toThrow(/answers/);
+  });
+});
+
+describe("the prediction check on an action that carries nothing", () => {
+  /** The client the key reads; the runner scripts it, so it is never fetched. */
+  const taskCounts = defineSource({ name: "task-counts", shape: { pastDue: "integer" }, fetch: () => Promise.reject(new Error("never fetched")) });
+
+  /** The run's past-due key with its open-Forecast action declared as carrying nothing. */
+  const pastDue = defineDataButton({
+    accepts: { pastDue: "integer" },
+    actions: { openForecast: "none" },
+    onPress: (_press, act) => {
+      act.openForecast();
+    },
+    render: (counts) => ({ type: "ring", color: "#ff3b30", text: counts ? String(counts.pastDue) : "…", label: "past due", glow: counts?.pastDue ? 1 : 0 }),
+  });
+
+  const layout: DeckLayout = defineLayout({
+    device: STREAM_DECK_PLUS_XL,
+    keys: [{ slot: { row: 0, column: 0 }, button: pastDue, source: taskCounts, actions: { openForecast: () => undefined } }],
+  });
+
+  // past-due.ts above: three past due shows `3` lit, and a tap fires openForecast, which carries nothing.
+  const RIGHT: Answer = { id: "past-due-tap", renders: { ...PAST_DUE_RING, text: "3", glow: 1 }, fired: [{ action: "openForecast" }], where: "past-due.ts" };
+
+  let scenario: AgentScenario;
+  let located: Located;
+  let observations: Map<string, Observation | string>;
+
+  beforeAll(async () => {
+    const omnifocus = await readAgentScenario(OMNIFOCUS_COUNTS);
+    scenario = {
+      ...omnifocus,
+      keys: [{ state: "pastDue", shows: /past due/i }],
+      questions: [{ id: "past-due-tap", key: "pastDue", asked: "What does the key show, and what does it fire?", events: [{ type: "counts", counts: { pastDue: 3 } }, { type: "tap" }] }],
+    };
+    located = await locateKeys(layout, scenario);
+    observations = await observeQuestions(layout, scenario, located);
+  }, 60_000);
+
+  it("observes the action with no payload on both surfaces", () => {
+    const observation = observations.get("past-due-tap");
+    expect(typeof observation).toBe("object");
+    expect(typeof observation === "object" ? observation.fired : undefined).toStrictEqual([{ action: "openForecast" }]);
+    expect(typeof observation === "object" ? observation.simulatorFired : undefined).toStrictEqual([{ action: "openForecast" }]);
+  });
+
+  it("scores right an answer that names the action and no payload, read from the reader's JSON", () => {
+    const answers = parseAnswers(JSON.parse(JSON.stringify({ answers: [RIGHT] })));
+    const [result] = scoreQuestions(scenario, located, observations, answers);
+    expect(result).toMatchObject({ right: true, simulator: "matches", note: undefined });
+  });
+
+  it("scores wrong the run's answer, which gave the action a payload of true", () => {
+    const answers = new Map([["past-due-tap", { ...RIGHT, fired: [{ action: "openForecast", payload: true }] }]]);
+    expect(scoreQuestions(scenario, located, observations, answers)[0]?.right).toBe(false);
+  });
+
+  it("scores wrong an answer that gives the action a null payload, or misses it", () => {
+    const withNull = new Map([["past-due-tap", { ...RIGHT, fired: [{ action: "openForecast", payload: null }] }]]);
+    expect(scoreQuestions(scenario, located, observations, withNull)[0]?.right).toBe(false);
+    const missed = new Map([["past-due-tap", { ...RIGHT, fired: [] }]]);
+    expect(scoreQuestions(scenario, located, observations, missed)[0]?.right).toBe(false);
   });
 });
 

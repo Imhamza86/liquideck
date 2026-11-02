@@ -209,16 +209,17 @@ export async function toKeyInput(event: ScenarioEvent, key: LocatedKey, located:
 
 /**
  * Sinks in the shape of a placement's own, each recording what it was fired
- * with and doing nothing else, so no real sink runs.
+ * with and doing nothing else, so no real sink runs. An action that carries
+ * nothing is recorded with no payload, as the headless deck records it.
  */
 function recorders(sinks: ActionSinks, fired: FiredAction[], prefix = ""): ActionSinks {
   return Object.fromEntries(
     Object.entries(sinks).map(([name, sink]: [string, ActionSink | ActionSinks]) => [
       name,
       typeof sink === "function"
-        ? ((payload: unknown) => {
-            fired.push({ action: `${prefix}${name}`, payload });
-          })
+        ? (...payload: [] | [unknown]) => {
+            fired.push(payload.length === 0 ? { action: `${prefix}${name}` } : { action: `${prefix}${name}`, payload: payload[0] });
+          }
         : recorders(sink, fired, `${prefix}${name}.`),
     ]),
   );
