@@ -20,7 +20,10 @@
  * sources exactly as the real deck does, on its clock: a test that advances
  * past a source's cadence sees the key fed, with nobody calling `refresh`.
  * A test names a key by the button placed on it, or by its slot when the
- * layout places that button more than once.
+ * layout places that button more than once. `startHeadlessDeck` mounts a
+ * layout the same way and starts it, resolving once each source's first
+ * refresh has reached its keys, so a test gives each source's data and
+ * reads each key at once with `rendered`, as the kind the test names.
  *
  * Flows are driven the same way. `createHeadlessFlow` mounts one flow alone
  * with recorders in place of its sinks, so a test turns and presses the dial
@@ -74,8 +77,10 @@ import type {
   KeySlot,
   RegionPlacement,
   RenderDescription,
+  SourceDefinition,
 } from "@liquideck/core";
 
+import type { MockSource } from "./mock-source.js";
 import { standInsByPlacement } from "./stand-ins.js";
 import type { FailedAction, FiredAction, StandInsOptions } from "./stand-ins.js";
 
@@ -102,6 +107,33 @@ export interface HeadlessSurface {
    * description, not as its frames.
    */
   readonly renders: readonly RenderDescription[];
+
+  /**
+   * The description the button last emitted, as the kind the test names,
+   * so its fields read with no cast:
+   * `deck.key(pastDue).rendered("ring").label`.
+   *
+   * The kind is the description's `type`, and the result is typed as that
+   * kind's description, so a field the kind has reads as its own type and a
+   * field it lacks is a compile error. It is the last entry of
+   * {@link HeadlessSurface.renders}, checked: a button whose last
+   * description is of another kind throws, and the test fails there, naming
+   * both kinds. While a flow borrows the button's slot, this is still the
+   * button's own last description, as {@link HeadlessSurface.renders} is;
+   * what the slot showed is in {@link HeadlessSurface.frames}.
+   *
+   * @example
+   * ```ts
+   * expect(deck.key(pastDue).rendered("ring")).toEqual({ type: "ring", color: "#ff3b30", text: "3", label: "past due", glow: 1 });
+   * expect(deck.key(pastDue).rendered("ring").label).toContain("stale");
+   * ```
+   *
+   * @param kind - The `type` of the description the button renders: any
+   * kind of {@link @liquideck/core#RenderDescription}.
+   * @returns The last description the button emitted.
+   * @throws RangeError when the last description is of another kind.
+   */
+  rendered<Kind extends RenderDescription["type"]>(kind: Kind): Extract<RenderDescription, { readonly type: Kind }>;
 
   /**
    * Every frame the render scheduler has sent to the key's slot, oldest
@@ -402,6 +434,31 @@ export interface HeadlessDeck {
   shown(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): readonly FrameDescription[];
 
   /**
+   * The mock the deck made to stand in for a source the layout names, for a
+   * test that changes what it serves partway through:
+   * `deck.source(omnifocus).fail("OmniFocus is not running")` (see
+   * {@link MockSource.fail}), or {@link MockSource.serve} to hand it new
+   * data. What the mock does from then on reaches the keys at its next
+   * refresh: the deck's, once the clock has moved a cadence past the last
+   * one, or one the test makes with the mock's
+   * {@link @liquideck/core#Source.refresh}.
+   *
+   * @param definition - The source, found by its name, as every option of
+   * {@link HeadlessDeckOptions} that names a source finds it. Pass the
+   * definition the layout names, since the mock is typed by the definition
+   * passed: a
+   * different definition with the same name returns the same mock, typed by
+   * that definition's data rather than the data the mock serves.
+   * @returns The mock standing in for it, typed by its data; the same
+   * object on every call.
+   * @throws RangeError when the layout names no source of that name, or
+   * the deck made no mock for it: the test supplied the source in
+   * {@link StandInsOptions.sources}, and holds it, or asked for it in
+   * {@link StandInsOptions.real}.
+   */
+  source<Data>(definition: SourceDefinition<Data>): MockSource<Data>;
+
+  /**
    * Move the deck's clock forward; the same as `advance` on any of its keys.
    *
    * @param ms - How far to move the clock, in ms; must not be negative.
@@ -413,10 +470,11 @@ export interface HeadlessDeck {
 }
 
 /**
- * What a headless deck is mounted with, beyond the layout: the stand-ins
- * the test supplies and the layout's own sources and sinks it asks to run
- * for real. With none, every source is a quiet mock and every sink a
- * recorder. Every action is recorded on the key's
+ * What a headless deck is mounted with, beyond the layout: the data its
+ * sources serve, the stand-ins the test supplies, the sources and sinks
+ * that fail, and the layout's own sources and sinks it asks to run for
+ * real. With none, every source is a quiet mock serving generated data and
+ * every sink a recorder. Every action is recorded on the key's
  * {@link HeadlessSurface.fired} or the flow's {@link HeadlessFlow.fired},
  * whichever sink it reached, and every sink failure on its `failed`.
  *
@@ -437,6 +495,11 @@ function sliceKey(dial: number): string {
   return `dial:${String(dial)}`;
 }
 
+/** Whether a render description is of the kind named, narrowing it to that kind's description. */
+function isKind<Kind extends RenderDescription["type"]>(description: RenderDescription, kind: Kind): description is Extract<RenderDescription, { readonly type: Kind }> {
+  return description.type === kind;
+}
+
 /**
  * The event one press is, by how long the key or dial was held: `short`
  * under core's threshold, `hold` from it up. The deck's one measurement,
@@ -452,23 +515,24 @@ function gestureOf(downAt: number, upAt: number): "short" | "hold" {
  * Every placement is mounted at once and rendered once, so each key's
  * {@link HeadlessSurface.renders} starts with its look at mount. Each
  * placement that names a source is subscribed to the live source standing
- * in for it: a quiet `mockSource` of its definition, unless the test
+ * in for it: a quiet {@link mockSource} of its definition, unless the test
  * supplied one or asked for the real client by name (see
- * {@link StandInsOptions}). The deck polls those sources
- * on its clock (see `createSourcePoller`): the first advance refreshes each
- * once, and each is refreshed again whenever its cadence has passed, so
- * what a mock serves reaches the key's button as input and its description
- * lands in `renders` like a tap's would. The deck's clock starts at `0`, and
- * nothing is refreshed until it moves.
+ * {@link StandInsOptions}). The deck polls those sources on its clock
+ * (see {@link @liquideck/core#createSourcePoller}): the first advance
+ * refreshes each once, and each is refreshed again whenever its cadence has
+ * passed, so what a mock serves reaches the key's button as input and its
+ * description lands in {@link HeadlessSurface.renders} like a tap's would.
+ * The deck's clock starts at `0`, and nothing is refreshed until the first
+ * advance. So this is the mount for a test of the look before any data, or of what
+ * the first advance brings. A test that wants the first data in before it
+ * reads a key mounts with {@link startHeadlessDeck} instead.
  *
  * @example
  * ```ts
- * const tasks = mockSource(taskCounts, { seed: 1 });
- * const served: SourceEvent<unknown>[] = [];
- * tasks.subscribe((event) => served.push(event));
- * const deck = createHeadlessDeck(layout, { sources: [tasks] });
- * await deck.advance(taskCounts.cadenceMs);
- * expect(deck.key(overdueCount).renders.at(-1)).toEqual({ type: "text", text: String(served[0].data.overdue) });
+ * const deck = createHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 3, dueToday: 5 })] });
+ * expect(deck.key(overdueCount).rendered("text")).toEqual({ type: "text", text: "…" });
+ * await deck.advance(0);
+ * expect(deck.key(overdueCount).rendered("text")).toEqual({ type: "text", text: "3" });
  * ```
  *
  * Each placement that fires actions, a key or a flow, is mounted with
@@ -483,14 +547,23 @@ function gestureOf(downAt: number, upAt: number): "short" | "hold" {
  * again from its current state.
  *
  * @param layout - The layout to mount.
- * @param options - The stand-ins to supply, and the layout's own sources
- * and sinks to run for real; none by default.
+ * @param options - The data each source serves, the stand-ins to supply,
+ * the sources and sinks that fail, and the layout's own sources and sinks
+ * to run for real; none by default.
  * @returns The mounted deck.
  * @throws RangeError when a placement's slot is outside the device's key
- * grid, two placements name the same slot, a supplied source has a name the
- * layout never feeds anything from, a flow's dial, home or region fails the
- * checks `bindActions` makes, sinks are supplied for a slot, dial or home
- * nothing sits on, or `real` names a source or a sink the layout does not.
+ * grid, two placements name the same slot, a flow's dial, home or region
+ * fails the checks {@link @liquideck/core#bindActions} makes,
+ * {@link StandInsOptions.sources} supplies a source whose name the layout
+ * never feeds anything from, {@link StandInsOptions.real},
+ * {@link StandInsOptions.failing} or {@link StandInsOptions.data} names a
+ * source the layout does not name or a source another of them already
+ * names, {@link StandInsOptions.real} or {@link StandInsOptions.failing}
+ * names a sink the layout binds nowhere, the two both name one sink,
+ * {@link StandInsOptions.data} names a source twice or gives one data its
+ * schema refuses, {@link StandInsOptions.secrets} supplies a secret that no
+ * source the layout names declares, or {@link StandInsOptions.actions}
+ * supplies sinks for a slot, dial or home nothing sits on.
  *
  * @public
  */
@@ -548,6 +621,13 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     let downAt: number | undefined;
     return {
       renders,
+      rendered(kind) {
+        const description = renders.at(-1) ?? button.render();
+        if (!isKind(description, kind)) {
+          throw new RangeError(`The button at ${key} last emitted a ${JSON.stringify(description.type)} description, not a ${JSON.stringify(kind)}.`);
+        }
+        return description;
+      },
       frames,
       fired,
       failed,
@@ -818,8 +898,67 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       }
       return frames;
     },
+    source<Data>(definition: SourceDefinition<Data>): MockSource<Data> {
+      const name = JSON.stringify(definition.name);
+      const mock = standIns.mocks.get(definition.name);
+      if (mock !== undefined) {
+        // The deck made this mock from the layout's definition of that name,
+        // which is the one a test passes: it serves the definition's data.
+        return mock as MockSource<Data>;
+      }
+      if (!standIns.sources.some((source) => source.name === definition.name)) {
+        throw new RangeError(`The layout names no source ${name}.`);
+      }
+      throw new RangeError(`The deck made no mock for the source ${name}: the test supplied it in \`sources\` or asked for it in \`real\`.`);
+    },
     advance,
   };
+}
+
+/**
+ * Mount a layout on a headless deck and start it: the deck's clock ticks
+ * once, at `0`, every source is refreshed once, and the promise resolves
+ * once what each refresh brought has reached its keys and every sink fired
+ * so far has finished. The clock then moves only when the test advances it,
+ * with {@link HeadlessDeck.advance} or `advance` on any of the deck's keys
+ * or flows ({@link HeadlessSurface.advance}, {@link HeadlessFlow.advance}).
+ *
+ * This is the way to mount a layout for a test that asserts what keys show
+ * once their sources have answered. Give each source's data in
+ * {@link StandInsOptions.data}, paired with the source by {@link serving},
+ * and read each key at once with {@link HeadlessSurface.rendered}. A key's
+ * {@link HeadlessSurface.renders} still starts with its look at mount,
+ * before any data. A source named in {@link StandInsOptions.failing} has
+ * failed its first refresh, so its keys show what they show before any
+ * data. To change what any source serves partway through,
+ * {@link HeadlessDeck.source} hands back the mock standing in for it, to
+ * {@link MockSource.fail} or {@link MockSource.serve} anew. To see a
+ * source's next refresh, advance by its cadence. To hold a key, call
+ * {@link HeadlessDeck.down}, advance by {@link @liquideck/core#LONG_PRESS_MS},
+ * then call {@link HeadlessDeck.up}. Everything else is as
+ * {@link createHeadlessDeck} mounts it.
+ *
+ * @example
+ * ```ts
+ * const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
+ * expect(deck.key(pastDue).rendered("ring")).toEqual({ type: "ring", color: "#ff3b30", text: "3", label: "past due", glow: 1 });
+ * ```
+ *
+ * @param layout - The layout to mount.
+ * @param options - The data each source serves, the stand-ins to supply,
+ * the sources and sinks that fail, and the layout's own sources and sinks
+ * to run for real; none by default.
+ * @returns Resolves to the started deck once every source's first refresh
+ * has reached its keys and every sink fired so far has finished.
+ * @throws RangeError, as a rejection, for every mistake
+ * {@link createHeadlessDeck} throws for.
+ *
+ * @public
+ */
+export async function startHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOptions = {}): Promise<HeadlessDeck> {
+  const deck = createHeadlessDeck(layout, options);
+  await deck.advance(0);
+  return deck;
 }
 
 /** Where `createHeadlessFlow` puts its one flow: the first dial. */

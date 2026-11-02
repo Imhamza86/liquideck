@@ -9,12 +9,14 @@
  * serving data generated from the definition's schema, and every sink the
  * layout binds stands in as a recorder that does nothing else. A test hands
  * in its own stand-ins where it needs to know or control what one does (a
- * mock serving fixed counts, a mock told to fail), and asks for a layout's
- * own source or sink by naming it in `real`, which is the only way a test
- * reaches one. Every action a placement fires is recorded, whichever sink
- * it reached. A test that needs a sink to fail names it in `failing`, and
- * every failure the deck reports is recorded by the placement that fired
- * it, so a test reads both without wiring a log of its own.
+ * mock it changes partway through), and asks for a layout's own source or
+ * sink by naming it in `real`, which is the only way a test reaches one. A
+ * test that only needs to choose what a source serves pairs the source with
+ * its data in `data`, using `serving`, and a test that needs a source or a sink to
+ * fail names it in `failing`. Every action a placement fires is recorded,
+ * whichever sink it reached, and every failure the deck reports is
+ * recorded by the placement that fired it, so a test reads both without
+ * wiring a log of its own.
  *
  * Secrets follow the same rule. Only a real source reads one, and it reads
  * the values the test supplies, or a stand-in value for any it does not.
@@ -26,7 +28,7 @@
  * a test hands it the stand-ins made here.
  */
 
-import { createSource } from "@liquideck/core";
+import { createSource, schemaViolations } from "@liquideck/core";
 import type {
   ActionShape,
   ActionSink,
@@ -45,6 +47,7 @@ import type {
 } from "@liquideck/core";
 
 import { mockSource } from "./mock-source.js";
+import type { MockSource } from "./mock-source.js";
 
 /**
  * One action a key or a flow fired, as a test reads it back:
@@ -93,10 +96,13 @@ export interface FailedAction {
 export interface StandInsOptions {
   /**
    * Live sources standing in for source definitions the layout names,
-   * matched by name, for a test that must know or control what a source
-   * serves: a `mockSource` with fixed data, or one the test tells to fail.
-   * A definition nothing here stands in for, and that `real` does not name,
-   * is a quiet `mockSource` of the definition.
+   * matched by name, for a test that controls what a source serves as it
+   * goes: a {@link mockSource} it hands new data with
+   * {@link MockSource.serve} or tells to {@link MockSource.fail} partway
+   * through. A test that only chooses the data gives it in
+   * {@link StandInsOptions.data}. A definition nothing here stands in for,
+   * and that {@link StandInsOptions.real} does not name, is a quiet
+   * {@link mockSource} of the definition.
    */
   readonly sources?: readonly Source<unknown>[];
   /**
@@ -134,15 +140,103 @@ export interface StandInsOptions {
    */
   readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
   /**
-   * The layout's own sinks whose stand-ins fail, each named by the function
-   * the layout binds: `failing: [openOmniFocus]`. Wherever the layout binds
-   * it, and no stand-in supplied in `actions` replaces the placement's
-   * sinks, the action is recorded as fired and its stand-in then rejects
-   * with an error naming the action, which the deck reports. Each must be
-   * a sink the layout binds and not one `real` names. Defaults to none, so
-   * every recorder succeeds.
+   * The data sources serve, one entry per source, each made with
+   * {@link serving}:
+   * `data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })]`.
+   * The source stands in as a quiet {@link mockSource} serving that data at
+   * every refresh, for a test that must know what its keys will show, until
+   * the test changes it through {@link HeadlessDeck.source}.
+   *
+   * {@link serving} pairs the data with the source's own definition, so the
+   * compiler checks it against the source's shape: a misspelt, missing or
+   * wrongly kinded field is a compile error in the test. When the stand-ins
+   * are made, the data is checked against the source's schema as well,
+   * which catches what the type cannot, such as `1.5` for an integer.
+   *
+   * Each entry's source must be one the layout names, matched by its name as
+   * every option that names a source matches it, given once, and not one
+   * {@link StandInsOptions.sources} supplies, {@link StandInsOptions.real}
+   * names or {@link StandInsOptions.failing} names. Mounting the layout, or
+   * {@link createStandIns}, throws a `RangeError` naming the source when an
+   * entry breaks that rule, and naming where the data departs from the
+   * source's schema when it does. Defaults to none: a source nothing here
+   * serves, that {@link StandInsOptions.sources} does not supply and that
+   * {@link StandInsOptions.real} and {@link StandInsOptions.failing} do not
+   * name, stands in as a mock serving generated data.
    */
-  readonly failing?: readonly ActionSink[];
+  readonly data?: readonly Serving<unknown>[];
+  /**
+   * The layout's own sources and sinks whose stand-ins fail, each named by
+   * the definition or the function the layout itself names:
+   * `failing: [omnifocus, openOmniFocus]`.
+   *
+   * A source named here stands in as a mock that fails from its first
+   * refresh on, as a client whose app is not running would, so its keys
+   * receive no data and show what they show before any. On a headless deck
+   * the failure lasts until the test hands the mock data with
+   * {@link MockSource.serve}, through {@link HeadlessDeck.source}. Through
+   * {@link createStandIns} it never ends, since {@link StandIns.sources}
+   * hands the mock back only as a source, with no `serve` to call. Its failure message names the source.
+   *
+   * A sink named here, wherever the layout binds it and no stand-in
+   * supplied in {@link StandInsOptions.actions} replaces the placement's
+   * sinks, records the action as fired and then rejects with an error
+   * naming the action, which the deck reports.
+   *
+   * Each source must be one the layout names, matched by its name, and not
+   * one {@link StandInsOptions.sources} supplies, {@link StandInsOptions.real}
+   * names or {@link StandInsOptions.data} serves. Each sink must be one the
+   * layout binds and not one {@link StandInsOptions.real} names. Mounting
+   * the layout, or {@link createStandIns}, throws a `RangeError` naming the
+   * source or the sink when one breaks that rule. Defaults to none, so no
+   * stand-in fails unless the test makes it.
+   */
+  readonly failing?: readonly (SourceDefinition<unknown> | ActionSink)[];
+}
+
+/**
+ * A source paired with the data it serves in a test, one entry of
+ * {@link StandInsOptions.data}. Made with {@link serving}, which checks the
+ * data's type against the source's. An entry written inline as an object is
+ * typed by the option as `Serving<unknown>`, so its data is checked only
+ * against the source's schema, when the stand-ins are made.
+ *
+ * @typeParam Data - The source's data type, as its shape describes it.
+ *
+ * @public
+ */
+export interface Serving<Data> {
+  /** The source that serves the data: one the layout names, matched by its name. */
+  readonly source: SourceDefinition<Data>;
+  /**
+   * What the source serves at every refresh from mounting, until a test
+   * hands its mock other data with {@link MockSource.serve} or makes it
+   * {@link MockSource.fail}. Checked against the source's schema when the
+   * stand-ins are made.
+   */
+  readonly data: Data;
+}
+
+/**
+ * Pair a source with the data it serves in a test, for
+ * {@link StandInsOptions.data}. The data is typed by the source's shape, so
+ * a misspelt or missing field is a compile error where the test writes it.
+ *
+ * @example
+ * ```ts
+ * const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
+ * ```
+ *
+ * @param source - The source definition, one the layout names.
+ * @param data - What it serves from mounting, typed by its shape; see
+ * {@link Serving.data}.
+ * @returns The source and its data, as one entry of
+ * {@link StandInsOptions.data}.
+ *
+ * @public
+ */
+export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): Serving<Data> {
+  return { source, data };
 }
 
 /**
@@ -361,13 +455,18 @@ function standInFor(placement: Placement, actions: ActionSinks): ActionStandIn {
 
 /**
  * The stand-ins for a layout, with what each placement fired kept by the
- * placement itself, for a surface that reads it by placement.
+ * placement itself, for a surface that reads it by placement, and the mocks
+ * made for the sources nothing was supplied for, by the source's name, for
+ * a surface that hands a test the mock it made.
  *
  * @throws RangeError when a supplied source names no source the layout
  * feeds from, sinks are supplied for a slot, dial or home nothing sits on,
  * `real` names a source the layout does not name or one a supplied source
  * already stands in for, `real` or `failing` names a sink the layout binds
- * nowhere, `failing` names a sink `real` names too, or a secret is
+ * nowhere, `failing` names a sink `real` names too, `data` or `failing`
+ * names a source the layout does not or one already supplied, real, served
+ * or failing, `data` names a source twice or gives one data its schema
+ * refuses, or a secret is
  * supplied that no source the layout names declares.
  */
 export function standInsByPlacement(
@@ -380,6 +479,7 @@ export function standInsByPlacement(
   readonly failed: ReadonlyMap<Placement, readonly FailedAction[]>;
   readonly sinkLog: SinkLog;
   readonly settled: () => Promise<void>;
+  readonly mocks: ReadonlyMap<string, MockSource<unknown>>;
 } {
   const placements: readonly Placement[] = [...layout.keys, ...(layout.flows ?? [])];
 
@@ -419,16 +519,53 @@ export function standInsByPlacement(
       realSources.add(part.name);
     }
   }
+  const servedData = new Map<string, unknown>();
+  for (const { source, data } of options.data ?? []) {
+    const name = source.name;
+    const definition = named.get(name);
+    if (definition === undefined) {
+      throw new RangeError(
+        `Data was given for a source named ${JSON.stringify(name)}, but the layout feeds nothing from a source of that name${named.size === 0 ? "" : ` (it names ${names})`}.`,
+      );
+    }
+    if (servedData.has(name)) {
+      throw new RangeError(`Data was given twice for the source ${JSON.stringify(name)}; give it once.`);
+    }
+    if (supplied.has(name) || realSources.has(name)) {
+      throw new RangeError(
+        `Data was given for the source ${JSON.stringify(name)}, but it was also ${supplied.has(name) ? "supplied" : "asked for as real"}; it can only be one.`,
+      );
+    }
+    const violations = schemaViolations(definition.schema, data);
+    if (violations.length > 0) {
+      throw new RangeError(`The data given for the source ${JSON.stringify(name)} is not what its client could serve: ${violations.join("; ")}.`);
+    }
+    servedData.set(name, data);
+  }
+
+  const failingSources = new Set<string>();
   const failingSinks = new Set<ActionSink>();
-  for (const sink of options.failing ?? []) {
-    const named = sink.name === "" ? "" : ` ${JSON.stringify(sink.name)}`;
-    if (!bound.has(sink)) {
-      throw new RangeError(`A failing sink${named} was asked for, but the layout binds it nowhere.`);
+  for (const part of options.failing ?? []) {
+    if (typeof part !== "function") {
+      const name = JSON.stringify(part.name);
+      if (!named.has(part.name)) {
+        throw new RangeError(`A failing source ${name} was asked for, but the layout feeds nothing from it${named.size === 0 ? "" : ` (it names ${names})`}.`);
+      }
+      if (supplied.has(part.name) || realSources.has(part.name) || servedData.has(part.name)) {
+        const also = supplied.has(part.name) ? "supplied" : realSources.has(part.name) ? "asked for as real" : "given data";
+        throw new RangeError(`The source ${name} was asked for as failing, but it was also ${also}; it can only be one.`);
+      }
+      failingSources.add(part.name);
+      continue;
     }
-    if (realSinks.has(sink)) {
-      throw new RangeError(`The sink${named} was asked for as both real and failing; it can only be one.`);
+    const called = part.name === "" ? "" : ` ${JSON.stringify(part.name)}`;
+    if (!bound.has(part)) {
+      throw new RangeError(`A failing sink${called} was asked for, but the layout binds it nowhere.`);
     }
-    failingSinks.add(sink);
+    if (realSinks.has(part)) {
+      throw new RangeError(`The sink${called} was asked for as both real and failing; it can only be one.`);
+    }
+    failingSinks.add(part);
   }
 
   const declared = new Set([...named.values()].flatMap((definition) => definition.secrets));
@@ -439,9 +576,20 @@ export function standInsByPlacement(
   }
   const secretStore = secretsFor(options.secrets ?? {}, options.secretStore);
 
-  const sources = [...named.values()].map(
-    (definition) => supplied.get(definition.name) ?? (realSources.has(definition.name) ? createSource(definition, { secretStore }) : mockSource(definition)),
-  );
+  const mocks = new Map<string, MockSource<unknown>>();
+  const sources = [...named.values()].map((definition) => supplied.get(definition.name) ?? standInSource(definition));
+  /** The source standing in for a definition nothing was supplied for: the real client, or a mock serving, failing or generating. */
+  function standInSource(definition: SourceDefinition<unknown>): Source<unknown> {
+    if (realSources.has(definition.name)) {
+      return createSource(definition, { secretStore });
+    }
+    const mock = servedData.has(definition.name) ? mockSource(definition, { data: servedData.get(definition.name) }) : mockSource(definition);
+    if (failingSources.has(definition.name)) {
+      mock.fail(`The stand-in for ${JSON.stringify(definition.name)} failed, as the test asked.`);
+    }
+    mocks.set(definition.name, mock);
+    return mock;
+  }
 
   const taken = new Set(placements.map(addressOf));
   for (const standIn of options.actions ?? []) {
@@ -486,7 +634,7 @@ export function standInsByPlacement(
       await Promise.allSettled([...inFlight]);
     }
   }
-  return { sources, actions, fired, failed, sinkLog, settled };
+  return { sources, actions, fired, failed, sinkLog, settled, mocks };
 }
 
 /**
@@ -507,17 +655,23 @@ export function standInsByPlacement(
  * ```
  *
  * @param layout - The layout the test mounts.
- * @param options - The stand-ins and secrets the test supplies, and the
- * layout's own sources and sinks it asks to run for real; none by default,
- * so every source is a quiet mock and every sink a recorder.
+ * @param options - The data each source serves, the stand-ins and secrets
+ * the test supplies, the sources and sinks that fail, and the layout's own
+ * sources and sinks it asks to run for real; none by default, so every
+ * source is a quiet mock serving generated data and every sink a recorder.
  * @returns A live source for every source the layout names and sinks for
  * every placement, keys and flows alike, with what each placement fired.
- * @throws RangeError when a supplied source has a name the layout never
- * feeds anything from, `real` names a source the layout does not name or
- * one a supplied source already stands in for, `real` names a sink the
- * layout binds nowhere, a secret is supplied
- * that no source the layout names declares, or sinks are supplied for a
- * slot, dial or home nothing sits on.
+ * @throws RangeError when
+ * {@link StandInsOptions.sources} supplies a source whose name the layout
+ * never feeds anything from, {@link StandInsOptions.real},
+ * {@link StandInsOptions.failing} or {@link StandInsOptions.data} names a
+ * source the layout does not name or a source another of them already
+ * names, {@link StandInsOptions.real} or {@link StandInsOptions.failing}
+ * names a sink the layout binds nowhere, the two both name one sink,
+ * {@link StandInsOptions.data} names a source twice or gives one data its
+ * schema refuses, {@link StandInsOptions.secrets} supplies a secret that no
+ * source the layout names declares, or {@link StandInsOptions.actions}
+ * supplies sinks for a slot, dial or home nothing sits on.
  *
  * @public
  */
