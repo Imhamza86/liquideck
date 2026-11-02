@@ -573,6 +573,61 @@ the `actions` line and the `if` on a hold, once per ring (a factory for
 keys that differ only in field, label and colour is #80), and the past-due
 ring's `as const`, recorded as ceremony since ticket 15.
 
+Decided (ticket 27), keys that differ only in data:
+`defineDataButtons({ accepts, buttons, actions, onPress, render })`. The
+third run (#80, #81) wrote the three count keys as a look with its four
+parameters typed by hand and three files that each passed a field, a
+colour and a label into it. Now the look is written once and each key is
+its data: `pastDue: { color: "#ff3b30", label: "past due" }`. Each entry
+becomes an ordinary data button that accepts its one field, so the layout
+places, feeds and binds each key as before. `render(value, freshness,
+button)` is handed the key's field, the freshness and the key's own entry.
+`onPress(press, act, button)` gets the entry too. Six choices, with their
+reasons:
+
+- One definition holding the look and the keys, not a factory and not keys
+  declared at the layout. A factory is written before its keys, so its
+  parameters must be typed by hand, which is the plumbing the run counted.
+  One call that holds both lets the compiler infer them from what was
+  written. Keys declared at the layout would put colours and labels in the
+  layout. The layout says where a key sits, what feeds it and where its
+  presses go. At seventy keys it would become the deck's look as well, and
+  the layer rule that keeps presentation in `src/buttons/` would mean
+  nothing.
+- A key is named by the field it shows. The field is written once, the
+  names are the buttons' names, and a misspelt field is a compile error at
+  the layout line, because the source does not serve it. A destructure can
+  rename a button. The cost: one set cannot show the same field twice.
+  Such keys are two designs, or a `defineDataButton`.
+- `accepts` is one kind for every key, not a shape. The look is handed one
+  value, and its type is the same on every key. Each button still accepts a
+  shape, `{ pastDue: "integer" }`, so the layout's check is unchanged.
+- The look's new argument comes last. `render` and `onPress` take what a
+  `defineDataButton`'s do, then the entry, so a designer who knows one knows
+  the other.
+- Entries are typed as written, and every entry carries the same fields. A
+  field one entry leaves out cannot be read from any, so the sample deck
+  writes `breathes: false` on two rings. That says the ring does not
+  breathe. A field that reads `undefined` on some keys would say it only by
+  accident.
+- Each key binds its own sinks. The actions are declared once and each
+  placement binds them, as for any button. A press that differs by key
+  fires with the key's own data, `act.open(label)`, so one set never needs
+  a different action name per key (#81 item 5).
+
+"One button per file" (#80) is meant, as one design per file. A reader
+finds a look in one place, and a change to it is one edit. The file is
+named for the design (`omnifocus-counts.ts`), so `src/buttons/` lists the
+deck's designs. Seventy near-copies of one look in seventy files is the
+shoelace the standard warns of. The layer check never counted files, so it
+and deck-kit agree. #81's other items: the widened `initialState` (1) went
+with `defineDataButton` in ticket 20. The cast on a computed `accepts` key
+(2) and `event.data[state] as number` (3) are gone, because the framework
+builds each key's `accepts` from its name and hands the look the value.
+`glow: 0` on a still ring (4) stays. It is written once in the shared
+look, and whether a ring at zero is lit is design, as ticket 20 said of
+"nothing yet". Reading glow in a test (6) is ticket 28's.
+
 ### 4. Layout and wiring
 
 Which button or flow sits where, which source feeds what, which action a
@@ -1312,7 +1367,12 @@ reorder.
     key granted only `omnifocus:tasks:list`, and only after the user agrees
     in the conversation; in an eval the mock replaces that look, and the
     prepared project says in its `CLAUDE.md` that it is an eval run. The
-    third run measures the guide's fixes before the whole-deck scenario.
+    third run measures the guide's fixes before the whole-deck scenario. Decided (ticket 27, after
+    the third run): keys that differ only in data are one
+    `defineDataButtons`, each key named by the field it shows and written
+    as its own data, the look written once with its arguments inferred.
+    Each key is an ordinary data button that the layout places, feeds and
+    binds on its own. `src/buttons/` holds one design per file.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross

@@ -21,7 +21,7 @@ Only when something changes what an input does: a dial that adjusts one thing un
 
 ## 3. The button (the designer)
 
-`src/buttons/<name>.ts`, one of two forms. Write what the design says and nothing else: the colour, the label, the text, what stale looks like, what a press fires. The button names no source and no sink.
+`src/buttons/<design>.ts`, one design per file, in one of three forms. Write what the design says and nothing else: the colour, the label, the text, what stale looks like, what a press fires. The button names no source and no sink.
 
 A key that shows its source's data and keeps nothing else, such as a count, uses `defineDataButton`. It has no initial state and no copying of data into state. `render` gets the last data, or `undefined` before the first, and writes what each looks like. `onPress` fires actions and returns nothing:
 
@@ -39,6 +39,30 @@ export const pastDue = defineDataButton({
   }),
 });
 ```
+
+Keys that differ only in data, the field each shows and what is each one's own such as a colour and a label, use `defineDataButtons`, in one file named for the design. Each key is named by its field and written as its data; the look is written once and handed the field's value, the freshness and the key's own data:
+
+```ts
+export const { pastDue, dueToday, dueSoon } = defineDataButtons({
+  accepts: "integer",
+  buttons: {
+    pastDue: { color: "#ff3b30", label: "past due" },
+    dueToday: { color: "#ff9500", label: "due today" },
+    dueSoon: { color: "#ffcc00", label: "due soon" },
+  },
+  actions: { openForecast: "none" },
+  onPress: (_press, act) => act.openForecast(),
+  render: (count, { stale }, { color, label }) => ({
+    type: "ring",
+    color: count ? color : "#8e8e93",
+    text: count === undefined ? "…" : String(count),
+    label: stale ? `${label} (stale)` : label,
+    glow: count ? 1 : 0,
+  }),
+});
+```
+
+Each is placed in the layout on its own, with its own sinks. A press that fires with what is the key's own reads it from the third argument: `onPress: (_press, act, { label }) => act.open(label)`.
 
 When a refresh fails the framework keeps the last data and hands `render` the `stale` flag; it draws no mark of its own, so the stale frame is whatever `render` writes for it, the last data still shown.
 
