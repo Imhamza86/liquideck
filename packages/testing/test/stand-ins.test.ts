@@ -8,7 +8,7 @@
  * source runs and the other stays stood in. A mock told to fail writes
  * nothing to the console unless the test asks for its log.
  */
-import { LONG_PRESS_MS, STREAM_DECK_PLUS_XL, defineButton, defineDataButton, defineLayout, defineSource } from "@liquideck/core";
+import { LONG_PRESS_MS, STREAM_DECK_PLUS_XL, defineButton, defineDataButton, defineFlow, defineLayout, defineSource } from "@liquideck/core";
 import type { SourceLogEntry } from "@liquideck/core";
 import { createSimulator } from "@liquideck/simulator";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,28 @@ const opener = defineDataButton({
   render: () => ({ type: "text", text: "open" }),
 });
 
+/** The sink the announcer's `say` reaches; it records that it ran. */
+function announce(words: string): void {
+  ran.push(`say ${words}`);
+}
+
+/** A flow on a dial that says how many times it was pressed. */
+const announcer = defineFlow({
+  actions: { say: "string" },
+  initialState: 0,
+  onEvent: (n, event, act) => {
+    if (event.type === "press") {
+      act.say(`pressed ${String(n + 1)}`);
+      return n + 1;
+    }
+    return n;
+  },
+  surface: (n) => ({ strip: { type: "text", text: String(n) } }),
+});
+
+/** A key the layout never places. */
+const unplaced = defineDataButton({ accepts: {}, render: () => ({ type: "text", text: "nowhere" }) });
+
 /** A counter, placed twice, so no one key is named by it. */
 const counter = defineButton({
   initialState: 0,
@@ -67,6 +89,7 @@ const layout = defineLayout({
     { slot: { row: 1, column: 0 }, button: counter },
     { slot: { row: 1, column: 1 }, button: counter },
   ],
+  flows: [{ dial: 0, flow: announcer, actions: { say: announce } }],
 });
 
 /** The overdue count a quiet mock of `counts` serves first: what a key fed by the default stand-in shows. */
@@ -187,6 +210,26 @@ describe("the simulator mounted with the stand-ins and nothing else", () => {
   it("refuses a slot no button or flow fires from when asked what it fired", () => {
     const { standIns } = simulate();
     expect(() => standIns.fired({ row: 3, column: 8 })).toThrow(RangeError);
+  });
+
+  it("names what fired the way the headless deck does: a key by its button, a flow by its definition or its dial", async () => {
+    const { simulator, standIns, holdOpener } = simulate();
+    const said = standIns.fired(announcer);
+    await holdOpener();
+    simulator.pressDial(0);
+    simulator.tick();
+
+    expect(ran).toEqual([]);
+    expect(standIns.fired(opener)).toEqual([{ action: "open", payload: "inbox" }]);
+    expect(said).toEqual([{ action: "say", payload: "pressed 1" }]);
+    expect(standIns.fired(0)).toBe(said);
+  });
+
+  it("refuses a button placed twice, one placed nowhere, and a dial no flow sits on", () => {
+    const { standIns } = simulate();
+    expect(() => standIns.fired(counter)).toThrow(/2 places \(slot 1,0 and slot 1,1\)/);
+    expect(() => standIns.fired(unplaced)).toThrow(/nowhere/);
+    expect(() => standIns.fired(5)).toThrow(/dial 5/);
   });
 });
 

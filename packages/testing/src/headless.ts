@@ -77,7 +77,7 @@ import type {
 } from "@liquideck/core";
 
 import { standInsByPlacement } from "./stand-ins.js";
-import type { FiredAction, StandInOptions } from "./stand-ins.js";
+import type { FiredAction, StandInsOptions } from "./stand-ins.js";
 
 /**
  * A mounted button whose output is recorded instead of drawn.
@@ -404,7 +404,7 @@ export interface HeadlessDeck {
  *
  * @public
  */
-export type HeadlessDeckOptions = StandInOptions;
+export type HeadlessDeckOptions = StandInsOptions;
 
 /** The map key for a slot, so slots compare by position rather than identity. */
 function slotKey(slot: KeySlot): string {
@@ -436,7 +436,7 @@ function gestureOf(downAt: number, upAt: number): "short" | "hold" {
  * placement that names a source is subscribed to the live source standing
  * in for it: a quiet `mockSource` of its definition, unless the test
  * supplied one or asked for the real client by name (see
- * {@link StandInOptions}). The deck polls those sources
+ * {@link StandInsOptions}). The deck polls those sources
  * on its clock (see `createSourcePoller`): the first advance refreshes each
  * once, and each is refreshed again whenever its cadence has passed, so
  * what a mock serves reaches the key's button as input and its description

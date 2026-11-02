@@ -25,4 +25,4 @@ export type { HeadlessDeck, HeadlessDeckOptions, HeadlessFlow, HeadlessSurface }
 export { mockSource } from "./mock-source.js";
 export type { MockSource, MockSourceOptions } from "./mock-source.js";
 export { createStandIns } from "./stand-ins.js";
-export type { FiredAction, StandIns, StandInOptions } from "./stand-ins.js";
+export type { FiredAction, StandIns, StandInsOptions } from "./stand-ins.js";

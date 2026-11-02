@@ -25,6 +25,7 @@ import type {
   ActionSink,
   ActionSinks,
   ActionStandIn,
+  ButtonDefinition,
   Children,
   DeckLayout,
   FlowDefinition,
@@ -61,7 +62,7 @@ export interface FiredAction {
  *
  * @public
  */
-export interface StandInOptions {
+export interface StandInsOptions {
   /**
    * Live sources standing in for source definitions the layout names,
    * matched by name, for a test that must know or control what a source
@@ -91,8 +92,8 @@ export interface StandInOptions {
 
 /**
  * Everything a layout is mounted with in a test: a live source for every
- * source definition it names and the sinks for every placement, with what
- * each placement fired.
+ * source definition it names and the sinks for every placement, keys and
+ * flows on dials or keys alike, with what each placement fired.
  *
  * @public
  */
@@ -110,16 +111,21 @@ export interface StandIns {
    */
   readonly actions: readonly ActionStandIn[];
   /**
-   * Every action the button on a slot, or the flow whose home key is the
-   * slot, has fired, oldest first.
+   * Every action a key or a flow has fired, oldest first, the place named
+   * as the headless deck names it: by its button or flow, or by its slot,
+   * home key or dial where the layout places that definition more than once.
    *
-   * @param slot - A slot the layout places a button on, or a flow's home key.
-   * @returns The actions fired from there so far; empty for a button that
-   * declares none.
-   * @throws RangeError when no button sits on the slot and no flow has its
-   * home there.
+   * @param at - A button the layout places once, a flow it places once, a
+   * slot a button sits on or a flow has its home on, or a dial a flow sits on.
+   * @returns The placement's record, live: it grows as the placement fires,
+   * so a test may hold it before a gesture and read it after. Empty for a
+   * placement that declares no actions.
+   * @throws RangeError when nothing sits at the slot or dial, the layout
+   * places the definition nowhere, or places it more than once.
    */
-  fired(slot: KeySlot): readonly FiredAction[];
+  fired(
+    at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>,
+  ): readonly FiredAction[];
 }
 
 /** The map key for a slot, so slots compare by position rather than identity. */
@@ -254,7 +260,7 @@ function standInFor(placement: Placement, actions: ActionSinks): ActionStandIn {
  */
 export function standInsByPlacement(
   layout: DeckLayout,
-  options: StandInOptions = {},
+  options: StandInsOptions = {},
 ): { readonly sources: readonly Source<unknown>[]; readonly actions: readonly ActionStandIn[]; readonly fired: ReadonlyMap<Placement, readonly FiredAction[]> } {
   const placements: readonly Placement[] = [...layout.keys, ...(layout.flows ?? [])];
 
@@ -330,14 +336,15 @@ export function standInsByPlacement(
  * const standIns = createStandIns(layout);
  * const simulator = createSimulator({ layout, now: () => clock.now, ...standIns });
  * // a hold on the past-due ring, then:
- * expect(standIns.fired({ row: 2, column: 0 })).toEqual([{ action: "open", payload: "past due" }]);
+ * expect(standIns.fired(pastDue)).toEqual([{ action: "open", payload: "past due" }]);
  * ```
  *
  * @param layout - The layout the test mounts.
  * @param options - The stand-ins the test supplies, and the layout's own
- * sources and sinks it asks to run for real.
+ * sources and sinks it asks to run for real; none by default, so every
+ * source is a quiet mock and every sink a recorder.
  * @returns A live source for every source the layout names and sinks for
- * every placement, with what each placement fired.
+ * every placement, keys and flows alike, with what each placement fired.
  * @throws RangeError when a supplied source has a name the layout never
  * feeds anything from, `real` names a source the layout does not name or
  * one a supplied source already stands in for, `real` names a sink the
@@ -346,25 +353,56 @@ export function standInsByPlacement(
  *
  * @public
  */
-export function createStandIns(layout: DeckLayout, options: StandInOptions = {}): StandIns {
+export function createStandIns(layout: DeckLayout, options: StandInsOptions = {}): StandIns {
   const { sources, actions, fired } = standInsByPlacement(layout, options);
-  const bySlot = new Map<string, readonly FiredAction[]>();
-  for (const [placement, record] of fired) {
-    if ("slot" in placement) {
-      bySlot.set(slotKey(placement.slot), record);
-    } else if ("home" in placement) {
-      bySlot.set(slotKey(placement.home), record);
-    }
-  }
+  const placements = [...fired.keys()];
   return {
     sources,
     actions,
-    fired(slot) {
-      const record = bySlot.get(slotKey(slot));
+    fired(at) {
+      const record = fired.get(placementAt(placements, at));
       if (record === undefined) {
-        throw new RangeError(`No button sits on slot ${slotKey(slot)} and no flow has its home there.`);
+        throw new RangeError("Every placement has a record; this one was mounted without one.");
       }
       return record;
     },
   };
+}
+
+/**
+ * The one placement a test names: the button or flow placed once, or what
+ * sits at a slot, home key or dial.
+ */
+function placementAt(
+  placements: readonly Placement[],
+  at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>,
+): Placement {
+  if (typeof at === "number") {
+    const onDial = placements.find((placement) => "dial" in placement && placement.dial === at);
+    if (onDial === undefined) {
+      throw new RangeError(`No flow sits on dial ${String(at)}.`);
+    }
+    return onDial;
+  }
+  if ("row" in at) {
+    const there = slotKey(at);
+    const onSlot = placements.find(
+      (placement) => ("slot" in placement && slotKey(placement.slot) === there) || ("home" in placement && slotKey(placement.home) === there),
+    );
+    if (onSlot === undefined) {
+      throw new RangeError(`No button sits on slot ${there} and no flow has its home there.`);
+    }
+    return onSlot;
+  }
+  const placed = placements.filter((placement) => ("button" in placement ? placement.button : placement.flow) === at);
+  const [first, ...rest] = placed;
+  if (first === undefined) {
+    throw new RangeError("The layout places that button or flow nowhere.");
+  }
+  if (rest.length > 0) {
+    throw new RangeError(
+      `The layout places that definition at ${String(placed.length)} places (${placed.map(addressOf).join(" and ")}); name the one you mean by where it sits.`,
+    );
+  }
+  return first;
 }

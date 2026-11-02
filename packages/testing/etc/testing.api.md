@@ -31,7 +31,7 @@ export function createHeadlessFlow<State, Data, Actions extends ActionShape, C e
 export function createHeadlessSurface<State, Data, Actions extends ActionShape>(definition: ButtonDefinition<State, Data, Actions>): HeadlessSurface;
 
 // @public
-export function createStandIns(layout: DeckLayout, options?: StandInOptions): StandIns;
+export function createStandIns(layout: DeckLayout, options?: StandInsOptions): StandIns;
 
 // @public
 export interface FiredAction {
@@ -52,7 +52,7 @@ export interface HeadlessDeck {
 }
 
 // @public
-export type HeadlessDeckOptions = StandInOptions;
+export type HeadlessDeckOptions = StandInsOptions;
 
 // @public
 export interface HeadlessFlow {
@@ -96,17 +96,17 @@ export interface MockSourceOptions<Data = unknown> {
 }
 
 // @public
-export interface StandInOptions {
-    readonly actions?: readonly ActionStandIn[];
-    readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
-    readonly sources?: readonly Source<unknown>[];
+export interface StandIns {
+    readonly actions: readonly ActionStandIn[];
+    fired(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FiredAction[];
+    readonly sources: readonly Source<unknown>[];
 }
 
 // @public
-export interface StandIns {
-    readonly actions: readonly ActionStandIn[];
-    fired(slot: KeySlot): readonly FiredAction[];
-    readonly sources: readonly Source<unknown>[];
+export interface StandInsOptions {
+    readonly actions?: readonly ActionStandIn[];
+    readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
+    readonly sources?: readonly Source<unknown>[];
 }
 
 ```
