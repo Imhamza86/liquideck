@@ -204,7 +204,7 @@ export function defineLayout<const Keys extends readonly KeyPlacement[], const F
 export function defineReducer<State, const Actions extends ActionShape = never>(reducer: Reducer<State, Actions>): Reducer<State, Actions>;
 
 // @public
-export function defineSource<const Shape extends DataShape>(client: SourceClient<Shape>): SourceDefinition<DataOf<Shape>>;
+export function defineSource<const Shape extends DataShape, const Name extends string = never>(client: SourceClient<Shape, Name>): SourceDefinition<DataOf<Shape>>;
 
 // @public
 export interface DeviceFacts {
@@ -261,6 +261,11 @@ export interface EffectDescription<Params = unknown> {
 export interface FailureEvent {
     readonly message: string;
     readonly type: "failure";
+}
+
+// @public
+export interface FetchContext<Name extends string> {
+    readonly secrets: Readonly<Record<Name, string>>;
 }
 
 // @public
@@ -541,6 +546,12 @@ export interface ScalarSchema {
 export function schemaViolations(schema: DataSchema, value: unknown): readonly string[];
 
 // @public
+export interface SecretStore {
+    howToStore(name: string): string;
+    read(name: string): Promise<string | undefined>;
+}
+
+// @public
 export interface Source<Data> {
     readonly cadenceMs: number;
     readonly name: string;
@@ -550,19 +561,21 @@ export interface Source<Data> {
 }
 
 // @public
-export interface SourceClient<Shape extends DataShape> {
+export interface SourceClient<Shape extends DataShape, Name extends string = never> {
     readonly cadenceMs?: number;
-    fetch(): Promise<DataOf<Shape>>;
+    fetch(context: FetchContext<Name>): Promise<DataOf<Shape>>;
     readonly name: string;
+    readonly secrets?: readonly Name[];
     readonly shape: Shape;
 }
 
 // @public
 export interface SourceDefinition<Data> {
     readonly cadenceMs: number;
-    fetch(): Promise<Data>;
+    fetch(context: FetchContext<string>): Promise<Data>;
     readonly name: string;
     readonly schema: ObjectSchema;
+    readonly secrets: readonly string[];
 }
 
 // @public
@@ -581,6 +594,7 @@ export interface SourceLogEntry {
 // @public
 export interface SourceOptions {
     readonly log?: SourceLog;
+    readonly secretStore?: SecretStore;
 }
 
 // @public

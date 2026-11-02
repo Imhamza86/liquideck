@@ -686,6 +686,45 @@ watches a sink where it means to. Four choices, with their reasons:
   Slots stay the address of a hand-written stand-in, because a stand-in
   replaces the sinks of one placement.
 
+Decided (ticket 23), a source declares the secrets it needs by name,
+`secrets: ["mactsApiKey"]`, and its fetch is handed their values,
+`fetch: ({ secrets }) => …`, typed by the names declared. The source reads
+no file and no variable. Core holds only the declaration and the
+`SecretStore` it reads through. The user's store is the workspace package
+`@liquideck/secrets`: one file per secret under
+`~/.config/liquideck/secrets/`, readable by the user alone, and the
+command `liquideck-secrets set <name>` that stores a value piped to it.
+Four choices, with their reasons:
+
+- A file in the home folder, not the Keychain. The secret must stay out of
+  version control and the packed plugin, be readable in the plugin's
+  environment (a bare `PATH`, `HOME` set, nothing from a shell) and be
+  stored without the value showing in a transcript, a shell history or a
+  command line. A file outside every project meets all four with no
+  prompt. An item the `security` command stores is readable by that
+  command with no prompt, so it is no better hidden from the user's other
+  processes than a private file. Reading it means running a command on
+  every refresh. An item made any other way shows a permission prompt the
+  user did not expect, and CI cannot test it. The user copies the key
+  and runs `pbpaste | pnpm exec liquideck-secrets set mactsApiKey`, so
+  the value never appears on a command line. Another store can replace
+  this one through `SecretStore` without a deck changing a line.
+- A missing secret is a refresh failure. It is logged by its name and by
+  how to store it, never by its value. The usual freshness rule applies:
+  the last data is marked stale, and before any data the key shows its
+  pre-data look. A value that reaches an error message, a cause or a
+  schema violation is replaced by `[secret <name>]` before it is logged.
+- A test never reads the user's store unless it names it,
+  `secretStore: userSecrets`. A real source that declares a secret is
+  otherwise handed the value the test supplies (`secrets: { … }`) or a
+  stand-in. The plugin reads the user's store by default. So does the
+  dev run, through a route on its loopback-only server that answers the
+  page's own same-origin requests and is never cached or written to a
+  file.
+- Sinks declare nothing yet. A sink is a plain function with no
+  definition to declare on. When sinks gain one, with async sinks, it
+  takes the same `secrets` declaration through the same store.
+
 ## The instrument: a LiquiDeck plugin for the user's agent
 
 The user's orchestrating agent never works bare. A LiquiDeck plugin (a
@@ -1163,8 +1202,12 @@ reorder.
     and every sink with a recorder unless the test names a real one in
     `real`, the simulator connects only what it is given and the dev run
     alone mounts the layout's own, the mock logs nowhere by default, and a
-    key is named by its button. The rest follow one at a time: runtime
-    secrets, async sinks and a date kind. The scenario is rerun after they
+    key is named by its button. Decided (ticket 23, the fourth): a source
+    declares its secrets by name and its fetch is handed them; the user
+    stores each once in a private file under the home folder with
+    `liquideck-secrets set`, read by the plugin and the dev run and by a
+    test only when it names the store. The rest follow one at a time:
+    async sinks and a date kind. The scenario is rerun after they
     land, not after each.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share

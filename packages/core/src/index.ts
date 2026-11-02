@@ -21,9 +21,10 @@
  * the deck can take. A surface lays itself out from `deviceFacts`, and one
  * that paints pixels renders frames with `renderKeyImage`. A user project
  * reaches the outside world only through a source built on `defineSource`:
- * the client names its data's shape and how to fetch it, and the base gives
- * it a published JSON Schema, logging, one failure shape and a mock-shaped
- * `Source` that `createSource` mounts. A source's events reach a button as
+ * the client names its data's shape, how to fetch it and the secrets the
+ * fetch needs, and the base gives it a published JSON Schema, logging, one
+ * failure shape, the secrets read from the surface's `SecretStore`, and a
+ * mock-shaped `Source` that `createSource` mounts. A source's events reach a button as
  * input beside taps: the button declares the shape it `accepts`, the layout
  * binds the button to a source definition, and the surface that mounts the
  * layout supplies the live source through `bindSources`, so no button ever
@@ -120,6 +121,8 @@ export { DEFAULT_CADENCE_MS, createSource, defineSource } from "./source.js";
 export type {
   DataEvent,
   FailureEvent,
+  FetchContext,
+  SecretStore,
   Source,
   SourceClient,
   SourceDefinition,

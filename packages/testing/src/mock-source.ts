@@ -111,6 +111,8 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
       name: definition.name,
       schema: definition.schema,
       cadenceMs: definition.cadenceMs,
+      // A mock serves data of its own, so it needs none of the client's secrets.
+      secrets: [],
       // The generator follows the schema, which is exactly what `Data` describes;
       // the base checks the result against the schema before delivering it.
       fetch: () => {

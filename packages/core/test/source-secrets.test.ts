@@ -1,0 +1,225 @@
+/**
+ * A source that needs a secret names it, and the base hands its value to the
+ * fetch from the store the source was mounted with; the client reads nothing
+ * itself. A secret that is not stored, or a store that cannot be read, is a
+ * failure like any other, naming the secret and how to store it, and the
+ * fetch never runs. A secret's value never reaches a failure, a log line or
+ * a logged cause, whatever the fetch throws. Every secret here is a sentinel
+ * written for the test, in a store written for the test.
+ */
+import { inspect } from "node:util";
+import { describe, expect, expectTypeOf, it } from "vitest";
+
+import { createSource, defineSource } from "../src/index.js";
+import type { SecretStore, SourceLogEntry } from "../src/index.js";
+
+/** The value the test stores; no real secret looks like it. */
+const SENTINEL = "sentinel-7f3c-not-a-real-key";
+
+/** A store holding the given values, which records each name it is asked for. */
+function storeWith(values: Readonly<Record<string, string>>): SecretStore & { readonly reads: string[] } {
+  const reads: string[] = [];
+  return {
+    reads,
+    read: (name) => {
+      reads.push(name);
+      return Promise.resolve(values[name]);
+    },
+    howToStore: (name) => `Run: store-it ${name}`,
+  };
+}
+
+/** A log sink that keeps every entry. */
+function recordingLog(): { readonly entries: SourceLogEntry[]; readonly log: (entry: SourceLogEntry) => void } {
+  const entries: SourceLogEntry[] = [];
+  return { entries, log: (entry) => entries.push(entry) };
+}
+
+/** Everything a failure put where a person or a file could read it: the event, and the log line as the console would print it. */
+function everythingSaid(entries: readonly SourceLogEntry[]): string {
+  return entries.map((entry) => `${JSON.stringify(entry.event)} ${inspect(entry.cause, { depth: null, showHidden: true })}`).join("\n");
+}
+
+describe("a source that declares a secret", () => {
+  it("hands its fetch the stored value, and the fetch's data is delivered", async () => {
+    const handed: string[] = [];
+    const tasks = defineSource({
+      name: "tasks",
+      shape: { pastDue: "integer" },
+      secrets: ["mactsApiKey"],
+      fetch: ({ secrets }) => {
+        handed.push(secrets.mactsApiKey);
+        return Promise.resolve({ pastDue: 3 });
+      },
+    });
+    const store = storeWith({ mactsApiKey: SENTINEL });
+
+    const event = await createSource(tasks, { secretStore: store, log: () => undefined }).refresh();
+
+    expect(tasks.secrets).toEqual(["mactsApiKey"]);
+    expect(handed).toEqual([SENTINEL]);
+    expect(store.reads).toEqual(["mactsApiKey"]);
+    expect(event).toEqual({ type: "data", data: { pastDue: 3 } });
+  });
+
+  it("reads the store on every refresh, so a secret stored while the deck runs is used from the next one", async () => {
+    const values: Record<string, string> = {};
+    const store = storeWith(values);
+    const tasks = defineSource({
+      name: "tasks",
+      shape: { pastDue: "integer" },
+      secrets: ["mactsApiKey"],
+      fetch: () => Promise.resolve({ pastDue: 3 }),
+    });
+    const source = createSource(tasks, { secretStore: store, log: () => undefined });
+
+    expect((await source.refresh()).type).toBe("failure");
+    values["mactsApiKey"] = SENTINEL;
+    expect((await source.refresh()).type).toBe("data");
+  });
+
+  it("types the fetch's secrets by the names declared, and a client that declares none is handed none", () => {
+    defineSource({
+      name: "typed",
+      shape: {},
+      secrets: ["mactsApiKey"],
+      fetch: ({ secrets }) => {
+        expectTypeOf<keyof typeof secrets>().toEqualTypeOf<"mactsApiKey">();
+        expectTypeOf(secrets.mactsApiKey).toBeString();
+        return Promise.resolve({});
+      },
+    });
+    defineSource({
+      name: "plain",
+      shape: {},
+      fetch: ({ secrets }) => {
+        expectTypeOf(secrets).not.toHaveProperty("mactsApiKey");
+        return Promise.resolve({});
+      },
+    });
+    expect(defineSource({ name: "plain", shape: {}, fetch: () => Promise.resolve({}) }).secrets).toEqual([]);
+  });
+
+  it("refuses a secret's name that is not letters and digits, and a name declared twice", () => {
+    for (const name of ["macts-api-key", "../key", "", "1key", ".key"]) {
+      expect(() => defineSource({ name: "odd", shape: {}, secrets: [name], fetch: () => Promise.resolve({}) })).toThrow(
+        new RangeError(
+          `Source "odd" declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "mactsApiKey".`,
+        ),
+      );
+    }
+    expect(() => defineSource({ name: "odd", shape: {}, secrets: ["key", "key"], fetch: () => Promise.resolve({}) })).toThrow(
+      new RangeError('Source "odd" declares the secret "key" twice.'),
+    );
+  });
+});
+
+describe("a source whose secret is missing", () => {
+  /** A client needing `mactsApiKey` whose fetch records that it ran. */
+  function needingKey(ran: string[]) {
+    return defineSource({
+      name: "tasks",
+      shape: { pastDue: "integer" },
+      secrets: ["mactsApiKey"],
+      fetch: () => {
+        ran.push("fetch");
+        return Promise.resolve({ pastDue: 3 });
+      },
+    });
+  }
+
+  it("fails without fetching, naming the secret and how to store it", async () => {
+    const ran: string[] = [];
+    const { entries, log } = recordingLog();
+
+    const event = await createSource(needingKey(ran), { secretStore: storeWith({}), log }).refresh();
+
+    expect(ran).toEqual([]);
+    expect(event).toEqual({ type: "failure", message: 'tasks needs the secret "mactsApiKey", which is not stored. Run: store-it mactsApiKey' });
+    expect(entries).toEqual([{ source: "tasks", event }]);
+  });
+
+  it("treats an empty value as not stored", async () => {
+    const ran: string[] = [];
+    const event = await createSource(needingKey(ran), { secretStore: storeWith({ mactsApiKey: "" }), log: () => undefined }).refresh();
+
+    expect(ran).toEqual([]);
+    expect(event).toMatchObject({ type: "failure", message: expect.stringContaining('needs the secret "mactsApiKey", which is not stored') as unknown });
+  });
+
+  it("fails, naming the secret, when the store cannot be read", async () => {
+    const ran: string[] = [];
+    const broken: SecretStore = { read: () => Promise.reject(new Error("permission denied")), howToStore: () => "" };
+
+    const event = await createSource(needingKey(ran), { secretStore: broken, log: () => undefined }).refresh();
+
+    expect(ran).toEqual([]);
+    expect(event).toEqual({ type: "failure", message: 'tasks could not read the secret "mactsApiKey": permission denied' });
+  });
+
+  it("fails on every refresh when mounted with no store", async () => {
+    const ran: string[] = [];
+    const event = await createSource(needingKey(ran), { log: () => undefined }).refresh();
+
+    expect(ran).toEqual([]);
+    expect(event).toEqual({
+      type: "failure",
+      message: 'tasks needs the secret "mactsApiKey", which is not stored. This source was mounted with no secret store, so nothing can hand it one.',
+    });
+  });
+});
+
+describe("a secret's value", () => {
+  /** A source handed the sentinel whose fetch does what `fetch` does with it. */
+  function handedSentinel(fetch: (key: string) => Promise<{ readonly pastDue: number }>) {
+    const { entries, log } = recordingLog();
+    const definition = defineSource({
+      name: "tasks",
+      shape: { pastDue: "integer" },
+      secrets: ["mactsApiKey"],
+      fetch: ({ secrets }) => fetch(secrets.mactsApiKey),
+    });
+    return { entries, source: createSource(definition, { secretStore: storeWith({ mactsApiKey: SENTINEL }), log }) };
+  }
+
+  it("is scrubbed from a failure that quotes it, and from the logged cause and its chain", async () => {
+    const { entries, source } = handedSentinel((key) => {
+      const error = new Error(`401 for key ${key}`, { cause: new Error(`header Bearer ${key}`) });
+      Object.assign(error, { request: { headers: { authorization: `Bearer ${key}` } } });
+      return Promise.reject(error);
+    });
+
+    const event = await source.refresh();
+
+    expect(event).toEqual({ type: "failure", message: "401 for key [secret mactsApiKey]" });
+    expect(everythingSaid(entries)).not.toContain(SENTINEL);
+    expect(inspect(entries[0]?.cause)).toContain("header Bearer [secret mactsApiKey]");
+  });
+
+  it("is scrubbed from a thrown value that is not an error", async () => {
+    // A fetch may throw anything; this one throws a plain object holding the key.
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    const { entries, source } = handedSentinel((key) => Promise.reject({ key }));
+
+    await source.refresh();
+
+    expect(everythingSaid(entries)).not.toContain(SENTINEL);
+  });
+
+  it("is scrubbed from a failure for data outside the schema", async () => {
+    const { entries, source } = handedSentinel((key) => Promise.resolve({ pastDue: key } as unknown as { readonly pastDue: number }));
+
+    const event = await source.refresh();
+
+    expect(event.type).toBe("failure");
+    expect(everythingSaid(entries)).not.toContain(SENTINEL);
+  });
+
+  it("appears in nothing a refresh that delivers data logs", async () => {
+    const { entries, source } = handedSentinel(() => Promise.resolve({ pastDue: 3 }));
+
+    await source.refresh();
+
+    expect(everythingSaid(entries)).not.toContain(SENTINEL);
+  });
+});

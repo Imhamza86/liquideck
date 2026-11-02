@@ -43,9 +43,12 @@ macts service install                # launchd agent, starts at login; or `macts
 macts api-key create --name liquideck --permission omnifocus:tasks:list
 ```
 
-The key is printed once and cannot be shown again. The project stores it in
-a file it names, outside version control; the runtime cannot see a shell
-variable (see the README). The client's default base URL is
+The key is printed once and cannot be shown again, so the user runs that
+last command in their own terminal, copies the key, and stores it in the
+secret store with `pbpaste | pnpm exec liquideck-secrets set mactsApiKey`
+in the deck's project (see the README). The source declares
+`secrets: ["mactsApiKey"]` and constructs the client with
+`apiKey: secrets.mactsApiKey`. The client's default base URL is
 `http://localhost:8372`; the `--port` flag of `macts --serve` and
 `macts service install` changes it, and the CLI's documentation shows a
 different port in its examples, so confirm the port the server listens on

@@ -19,7 +19,13 @@
  *   interchangeable with no change downstream;
  * - a cadence: how often the deck refreshes the client, named by the client
  *   when its data warrants one and {@link DEFAULT_CADENCE_MS} otherwise, so
- *   that nobody downstream decides when to fetch.
+ *   that nobody downstream decides when to fetch;
+ * - secrets: a client names the secrets its fetch needs, such as an API key,
+ *   and the base reads them from the surface's {@link SecretStore} and hands
+ *   them to the fetch, so a client never reads a file, a path or the
+ *   environment for one. A secret that is not stored is a failure like any
+ *   other, naming the secret and how to store it, and a secret's value never
+ *   reaches a log line or a failure.
  *
  * This module imports nothing from the button model, render descriptions or
  * layouts, and a source never will: data leaves this layer as events and the
@@ -35,10 +41,12 @@ import type { DataOf, DataShape, ObjectSchema } from "./schema.js";
  *
  * @typeParam Shape - The shape of the data, inferred from `shape` so that
  * `fetch` is checked against it.
+ * @typeParam Name - The names of the secrets the client declares, inferred
+ * from `secrets` so that `fetch` can read only those.
  *
  * @public
  */
-export interface SourceClient<Shape extends DataShape> {
+export interface SourceClient<Shape extends DataShape, Name extends string = never> {
   /**
    * The client's name, as it appears in logs and failure messages. Unique
    * within a project.
@@ -61,16 +69,86 @@ export interface SourceClient<Shape extends DataShape> {
   readonly cadenceMs?: number;
 
   /**
+   * The names of the secrets the fetch needs, such as an API key:
+   * `secrets: ["mactsApiKey"]`. The user stores each one once, outside the
+   * project, and the base hands its value to every fetch in
+   * {@link FetchContext.secrets}. A name is 1 to 64 letters and digits,
+   * starting with a letter, and each is declared once; `defineSource` throws
+   * a `RangeError` otherwise. Most clients need none and leave this out.
+   */
+  readonly secrets?: readonly Name[];
+
+  /**
    * Get the data once from the outside world.
    *
    * This is where the business logic lives and the only place a user project
    * reaches an app. It may reject or throw freely: the base turns any failure
    * into a {@link FailureEvent}. It must resolve to data of exactly `shape`;
-   * anything else is reported as a failure, never delivered.
+   * anything else is reported as a failure, never delivered. The base runs
+   * it only when every secret the client declares is stored.
    *
+   * @param context - What the base hands the fetch: the secrets the client
+   * declares.
    * @returns The data, as the shape describes it.
    */
-  fetch(): Promise<DataOf<Shape>>;
+  fetch(context: FetchContext<Name>): Promise<DataOf<Shape>>;
+}
+
+/**
+ * What the base hands a client's fetch: what the fetch needs from outside
+ * the client that the client must not read for itself.
+ *
+ * @typeParam Name - The names of the secrets the client declares.
+ *
+ * @public
+ */
+export interface FetchContext<Name extends string> {
+  /**
+   * The value of every secret the client declares, by name, read from the
+   * surface's {@link SecretStore} for this fetch: `secrets.mactsApiKey`.
+   * Has a value for every name the client declares and no other; no value
+   * is empty, because the base does not run the fetch while a secret is
+   * missing or stored empty. Empty for a client that declares none.
+   */
+  readonly secrets: Readonly<Record<Name, string>>;
+}
+
+/**
+ * Where a surface reads the secrets its sources declare.
+ *
+ * The deck and the dev run read the user's own store, which lives outside
+ * every project, so a secret is never under version control and never
+ * packed into the plugin. A test hands in values of its own. Deck code
+ * never reads a store: the source base reads it for a refresh of a client
+ * that declares secrets, and the dev server reads it for the simulator
+ * page's sources.
+ *
+ * @public
+ */
+export interface SecretStore {
+  /**
+   * The value stored under a name.
+   *
+   * @param name - A secret's name, as a client declares it: 1 to 64 letters
+   * and digits starting with a letter.
+   * @returns The value, or `undefined` when nothing is stored under the
+   * name. Rejects when the store cannot be read. The base passes only
+   * names `defineSource` has checked, so a store need not check them; a
+   * store may reject a name that is not a secret's name, as `userSecrets`
+   * does.
+   */
+  read(name: string): Promise<string | undefined>;
+
+  /**
+   * How a person stores a secret in this store, as a sentence for the
+   * failure a missing one causes: the command to run, never a value.
+   *
+   * @param name - The missing secret's name.
+   * @returns One sentence a person can follow to store the secret, such as
+   * the command to pipe it into; it never contains a value. The base
+   * appends it to the failure for a missing secret.
+   */
+  howToStore(name: string): string;
 }
 
 /**
@@ -103,13 +181,23 @@ export interface SourceDefinition<Data> {
   readonly cadenceMs: number;
 
   /**
+   * The names of the secrets the client declares, in the order declared,
+   * each 1 to 64 letters and digits starting with a letter and none twice;
+   * empty when it needs none.
+   */
+  readonly secrets: readonly string[];
+
+  /**
    * The client's fetch, exactly as written. Callers other than the base
-   * should prefer a live source's `refresh`, which adds the error shape and
-   * the logging.
+   * should prefer a live source's `refresh`, which reads the secrets and
+   * adds the error shape and the logging.
    *
+   * @param context - The secrets the client declares, by name. Must hold a
+   * value for every name in {@link SourceDefinition.secrets}: the client's
+   * fetch reads each as present, and the type here cannot check it.
    * @returns The data for one fetch.
    */
-  fetch(): Promise<Data>;
+  fetch(context: FetchContext<string>): Promise<Data>;
 }
 
 /**
@@ -129,28 +217,61 @@ export interface SourceDefinition<Data> {
  * });
  * ```
  *
- * @param client - The client's name, data shape and fetch, and its cadence
- * if the default will not do.
+ * A client that needs a secret names it, and its fetch is handed the value:
+ *
+ * ```ts
+ * export const omnifocus = defineSource({
+ *   name: "omnifocus",
+ *   shape: { pastDue: "integer" },
+ *   secrets: ["mactsApiKey"],
+ *   fetch: async ({ secrets }) => ({ pastDue: await countPastDue(secrets.mactsApiKey) }),
+ * });
+ * ```
+ *
+ * @param client - The client's name, data shape and fetch, the secrets its
+ * fetch needs, and its cadence if the default will not do.
  * @returns The definition, with its schema published and its cadence settled,
  * ready to mount or mock.
- * @throws RangeError when `cadenceMs` is given and is not a positive number.
+ * @throws RangeError when `cadenceMs` is given and is not a positive number,
+ * or a secret's name is not 1 to 64 letters and digits starting with a
+ * letter, or is named twice.
  *
  * @public
  */
-export function defineSource<const Shape extends DataShape>(
-  client: SourceClient<Shape>,
+export function defineSource<const Shape extends DataShape, const Name extends string = never>(
+  client: SourceClient<Shape, Name>,
 ): SourceDefinition<DataOf<Shape>> {
   const cadenceMs = client.cadenceMs ?? DEFAULT_CADENCE_MS;
   if (!(cadenceMs > 0)) {
     throw new RangeError(`Source ${JSON.stringify(client.name)} needs a positive number of ms as its cadence; got ${String(client.cadenceMs)}.`);
   }
+  const secrets: readonly string[] = client.secrets ?? [];
+  for (const [index, name] of secrets.entries()) {
+    if (!SECRET_NAME.test(name)) {
+      throw new RangeError(
+        `Source ${JSON.stringify(client.name)} declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "mactsApiKey".`,
+      );
+    }
+    if (secrets.indexOf(name) !== index) {
+      throw new RangeError(`Source ${JSON.stringify(client.name)} declares the secret ${JSON.stringify(name)} twice.`);
+    }
+  }
   return {
     name: client.name,
     schema: schemaFor(client.shape),
     cadenceMs,
-    fetch: () => client.fetch(),
+    secrets,
+    fetch: (context) => client.fetch(context),
   };
 }
+
+/**
+ * What a secret's name may be: letters and digits, starting with a letter,
+ * at most 64 of them. Such a name reads as a property in a fetch
+ * (`secrets.mactsApiKey`) and is safe for any store to keep it under, as a
+ * file name or a key, unchanged.
+ */
+const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
 /**
  * How often the deck refreshes a source whose client named no cadence: every
@@ -246,6 +367,14 @@ export interface SourceOptions {
    * failure with its cause at error level.
    */
   readonly log?: SourceLog;
+
+  /**
+   * Where the secrets the client declares are read, on every refresh, so a
+   * secret stored while the deck runs is used from the next one. Defaults
+   * to a store holding nothing, so a client that declares secrets fails
+   * every refresh until a surface hands in a store.
+   */
+  readonly secretStore?: SecretStore;
 }
 
 /**
@@ -295,17 +424,19 @@ export interface Source<Data> {
  * same definition twice shares nothing but the client.
  *
  * @param definition - The client to mount.
- * @param options - Where the log goes.
+ * @param options - Where the log goes and where the client's declared
+ * secrets are read; by default the console and a store that holds nothing.
  * @returns A live source.
  *
  * @public
  */
 export function createSource<Data>(definition: SourceDefinition<Data>, options: SourceOptions = {}): Source<Data> {
   const log = options.log ?? logToConsole;
+  const store = options.secretStore ?? NO_SECRETS;
   const listeners = new Set<(event: SourceEvent<Data>) => void>();
 
   async function refresh(): Promise<SourceEvent<Data>> {
-    const outcome = await fetchOutcome(definition);
+    const outcome = await fetchOutcome(definition, store);
     log(outcome.cause === undefined ? { source: definition.name, event: outcome.event } : { source: definition.name, ...outcome });
     for (const listener of listeners) {
       listener(outcome.event);
@@ -333,29 +464,104 @@ interface FetchOutcome<Data> {
   readonly cause?: unknown;
 }
 
+/** The store a source mounted without one reads: nothing is ever stored in it. */
+const NO_SECRETS: SecretStore = {
+  read: () => Promise.resolve(undefined),
+  howToStore: () => "This source was mounted with no secret store, so nothing can hand it one.",
+};
+
 /**
- * Run the client's fetch and turn whatever happens into one event. A throw,
+ * Run the client's fetch and turn whatever happens into one event. A secret
+ * the client declares that is not stored, or a store that cannot be read,
+ * becomes a failure naming the secret, and the fetch does not run. A throw,
  * synchronous or rejected, becomes a failure with the error's message; data
- * outside the schema becomes a failure quoting the violations.
+ * outside the schema becomes a failure quoting the violations. Every value
+ * a secret has is scrubbed from what a failure says and from its cause.
  */
-async function fetchOutcome<Data>(definition: SourceDefinition<Data>): Promise<FetchOutcome<Data>> {
+async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore): Promise<FetchOutcome<Data>> {
+  const secrets: Record<string, string> = {};
+  for (const name of definition.secrets) {
+    let value: string | undefined;
+    try {
+      value = await store.read(name);
+    } catch (error: unknown) {
+      return {
+        event: { type: "failure", message: `${definition.name} could not read the secret ${JSON.stringify(name)}: ${describeError(error)}` },
+        cause: error,
+      };
+    }
+    if (value === undefined || value === "") {
+      return {
+        event: {
+          type: "failure",
+          message: `${definition.name} needs the secret ${JSON.stringify(name)}, which is not stored. ${store.howToStore(name)}`,
+        },
+      };
+    }
+    secrets[name] = value;
+  }
+  const scrub = scrubberOf(secrets);
+
   let data: Data;
   try {
-    data = await definition.fetch();
+    data = await definition.fetch({ secrets });
   } catch (error: unknown) {
-    return { event: { type: "failure", message: describeError(error) }, cause: error };
+    return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
   }
   const violations = schemaViolations(definition.schema, data);
   if (violations.length > 0) {
     return {
       event: {
         type: "failure",
-        message: `${definition.name} returned data outside its schema: ${violations.join("; ")}`,
+        message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
       },
-      cause: violations,
+      cause: scrub.cause(violations),
     };
   }
   return { event: { type: "data", data } };
+}
+
+/**
+ * What keeps a fetch's secrets out of a failure: text with every value
+ * replaced by the secret's name, and a cause cut down to text.
+ */
+interface Scrubber {
+  /** The text with every secret's value replaced by `[secret <name>]`. */
+  text(text: string): string;
+  /** The cause as the log may hold it. */
+  cause(cause: unknown): unknown;
+}
+
+/**
+ * The scrubber for one fetch's secrets. With none it changes nothing. With
+ * secrets, a cause keeps only what can be scrubbed: an error becomes a
+ * plain error with its name, message, stack and cause scrubbed, and any
+ * other value its scrubbed text, since an error's other properties (an
+ * HTTP client's copy of the request headers, say) may hold a secret.
+ */
+function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
+  const entries = Object.entries(secrets);
+  if (entries.length === 0) {
+    return { text: (text) => text, cause: (cause) => cause };
+  }
+  function text(raw: string): string {
+    return entries.reduce((scrubbed, [name, value]) => scrubbed.replaceAll(value, `[secret ${name}]`), raw);
+  }
+  function cause(raw: unknown, depth = 0): unknown {
+    if (Array.isArray(raw)) {
+      return raw.map((item: unknown) => cause(item, depth + 1));
+    }
+    if (!(raw instanceof Error)) {
+      return text(String(raw));
+    }
+    const plain = new Error(text(raw.message), depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {});
+    plain.name = raw.name;
+    if (raw.stack !== undefined) {
+      plain.stack = text(raw.stack);
+    }
+    return plain;
+  }
+  return { text, cause: (raw) => cause(raw) };
 }
 
 /** A thrown value as a failure message: an Error's message, anything else as text. */

@@ -35,6 +35,7 @@
   "dependencies": {
     "@elgato/streamdeck": "3.0.4",
     "@liquideck/core": "workspace:^",
+    "@liquideck/secrets": "workspace:^",
     "esbuild": "0.28.2",
     "fflate": "0.8.3"
   }

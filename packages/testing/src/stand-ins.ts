@@ -14,6 +14,11 @@
  * reaches one. Every action a placement fires is recorded, whichever sink
  * it reached.
  *
+ * Secrets follow the same rule. Only a real source reads one, and it reads
+ * the values the test supplies, or a stand-in value for any it does not.
+ * This package never imports the user's secret store, so a test reads it
+ * only by handing that store in as `secretStore`.
+ *
  * The headless deck mounts every layout this way. The simulator is runtime
  * and never depends on this package, and it mounts nothing it is not given;
  * a test hands it the stand-ins made here.
@@ -31,6 +36,7 @@ import type {
   FlowDefinition,
   KeySlot,
   Placement,
+  SecretStore,
   Source,
   SourceDefinition,
 } from "@liquideck/core";
@@ -80,12 +86,29 @@ export interface StandInsOptions {
    */
   readonly actions?: readonly ActionStandIn[];
   /**
+   * Values for the secrets the layout's sources declare, by name, handed to
+   * the sources `real` names: `secrets: { mactsApiKey: "test-key" }`. A
+   * secret a real source declares that nothing here supplies is handed the
+   * stand-in value `stand-in <name>`, such as `"stand-in mactsApiKey"`,
+   * unless `secretStore` gives a store to read it from. A source that is
+   * not real reads no secret. Each name must be one a source the layout
+   * names declares; `createStandIns` throws a `RangeError` otherwise.
+   */
+  readonly secrets?: Readonly<Record<string, string>>;
+  /**
+   * Where the sources `real` names read the secrets `secrets` does not
+   * supply: `secretStore: userSecrets` reads the user's own store. This is
+   * the only way a test reads a store, so the request is visible in the
+   * test. Defaults to none, so a real source is handed stand-in values.
+   */
+  readonly secretStore?: SecretStore;
+  /**
    * The layout's own sources and sinks to run for real, each named by the
    * definition or the function the layout itself names:
    * `real: [openOmniFocus]` runs that sink wherever the layout binds it, and
-   * `real: [taskCounts]` mounts the real client of that source. This is the
-   * only way a test reaches a real one, so the request is visible in the
-   * test. Defaults to none.
+   * `real: [taskCounts]` mounts the real client of that source. This is
+   * the only way a test reaches a real one, so the request is
+   * visible in the test. Defaults to none.
    */
   readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
 }
@@ -126,6 +149,24 @@ export interface StandIns {
   fired(
     at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>,
   ): readonly FiredAction[];
+}
+
+/**
+ * The store a test's real sources read: the values the test supplied, then
+ * the store it handed in, or else a stand-in value, which says what
+ * it is so a test that sees it knows where it came from.
+ */
+function secretsFor(supplied: Readonly<Record<string, string>>, store: SecretStore | undefined): SecretStore {
+  return {
+    read: (name) => {
+      const value = supplied[name];
+      if (value !== undefined) {
+        return Promise.resolve(value);
+      }
+      return store === undefined ? Promise.resolve(`stand-in ${name}`) : store.read(name);
+    },
+    howToStore: (name) => store?.howToStore(name) ?? `Supply it in the test's secrets: { ${name}: "…" }.`,
+  };
 }
 
 /** The map key for a slot, so slots compare by position rather than identity. */
@@ -256,7 +297,8 @@ function standInFor(placement: Placement, actions: ActionSinks): ActionStandIn {
  * @throws RangeError when a supplied source names no source the layout
  * feeds from, sinks are supplied for a slot, dial or home nothing sits on,
  * `real` names a source the layout does not name or one a supplied source
- * already stands in for, or `real` names a sink the layout binds nowhere.
+ * already stands in for, `real` names a sink the layout binds nowhere, or
+ * a secret is supplied that no source the layout names declares.
  */
 export function standInsByPlacement(
   layout: DeckLayout,
@@ -301,8 +343,16 @@ export function standInsByPlacement(
     }
   }
 
+  const declared = new Set([...named.values()].flatMap((definition) => definition.secrets));
+  for (const name of Object.keys(options.secrets ?? {})) {
+    if (!declared.has(name)) {
+      throw new RangeError(`A secret named ${JSON.stringify(name)} was supplied, but no source the layout names declares it.`);
+    }
+  }
+  const secretStore = secretsFor(options.secrets ?? {}, options.secretStore);
+
   const sources = [...named.values()].map(
-    (definition) => supplied.get(definition.name) ?? (realSources.has(definition.name) ? createSource(definition) : mockSource(definition)),
+    (definition) => supplied.get(definition.name) ?? (realSources.has(definition.name) ? createSource(definition, { secretStore }) : mockSource(definition)),
   );
 
   const taken = new Set(placements.map(addressOf));
@@ -340,16 +390,17 @@ export function standInsByPlacement(
  * ```
  *
  * @param layout - The layout the test mounts.
- * @param options - The stand-ins the test supplies, and the layout's own
- * sources and sinks it asks to run for real; none by default, so every
- * source is a quiet mock and every sink a recorder.
+ * @param options - The stand-ins and secrets the test supplies, and the
+ * layout's own sources and sinks it asks to run for real; none by default,
+ * so every source is a quiet mock and every sink a recorder.
  * @returns A live source for every source the layout names and sinks for
  * every placement, keys and flows alike, with what each placement fired.
  * @throws RangeError when a supplied source has a name the layout never
  * feeds anything from, `real` names a source the layout does not name or
  * one a supplied source already stands in for, `real` names a sink the
- * layout binds nowhere, or sinks are supplied for a slot, dial or home
- * nothing sits on.
+ * layout binds nowhere, a secret is supplied
+ * that no source the layout names declares, or sinks are supplied for a
+ * slot, dial or home nothing sits on.
  *
  * @public
  */

@@ -336,6 +336,9 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:../core
+      '@liquideck/secrets':
+        specifier: workspace:^
+        version: link:../secrets
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -343,11 +346,20 @@ importers:
         specifier: 0.8.3
         version: 0.8.3
 
+  packages/secrets:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../core
+
   packages/simulator:
     dependencies:
       '@liquideck/core':
         specifier: workspace:^
         version: link:../core
+      '@liquideck/secrets':
+        specifier: workspace:^
+        version: link:../secrets
       vite:
         specifier: 8.3.5
         version: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
