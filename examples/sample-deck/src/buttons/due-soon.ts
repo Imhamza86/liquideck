@@ -11,26 +11,22 @@
  * delivered. A tap does nothing; a hold
  * fires `open` on "due soon", for the layout to send to OmniFocus.
  */
-import { defineButton } from "@liquideck/core";
+import { defineDataButton } from "@liquideck/core";
 
 /**
  * A button that shows the due-soon count it was last fed in a yellow ring,
  * lit while the count is above zero, labelled stale while the count is no
  * longer current.
  */
-export const dueSoon = defineButton({
+export const dueSoon = defineDataButton({
   accepts: { dueSoon: "integer" },
   actions: { open: "string" },
-  initialState: undefined as number | undefined,
-  onInput: (count, event, act) => {
-    if (event.type === "hold") act.open("due soon");
-    return event.type === "data" ? event.data.dueSoon : count;
-  },
-  render: (count, { stale }) => ({
+  onPress: (press, act) => { if (press.type === "hold") act.open("due soon"); },
+  render: (counts, { stale }) => ({
     type: "ring",
     color: "#ffcc00",
-    text: count === undefined ? "…" : String(count),
+    text: counts ? String(counts.dueSoon) : "…",
     label: stale ? "due soon (stale)" : "due soon",
-    glow: count ? 1 : 0,
+    glow: counts?.dueSoon ? 1 : 0,
   }),
 });

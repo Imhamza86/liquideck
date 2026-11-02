@@ -12,23 +12,19 @@
  * source never delivered. A tap does nothing; a hold
  * fires `open` on "past due", for the layout to send to OmniFocus.
  */
-import { defineButton, pulse } from "@liquideck/core";
+import { defineDataButton, pulse } from "@liquideck/core";
 
 /**
  * A button that shows the past-due count it was last fed in a red ring,
  * breathing while the count is above zero, labelled stale while the count is
  * no longer current.
  */
-export const pastDue = defineButton({
+export const pastDue = defineDataButton({
   accepts: { pastDue: "integer" },
   actions: { open: "string" },
-  initialState: undefined as number | undefined,
-  onInput: (count, event, act) => {
-    if (event.type === "hold") act.open("past due");
-    return event.type === "data" ? event.data.pastDue : count;
-  },
-  render: (count, { stale }) => {
-    const ring = { type: "ring", color: "#ff3b30", text: count === undefined ? "…" : String(count), label: stale ? "past due (stale)" : "past due" } as const;
-    return count ? { type: "effect", effect: pulse, params: { frame: ring, periodMs: 1200 } } : { ...ring, glow: 0 };
+  onPress: (press, act) => { if (press.type === "hold") act.open("past due"); },
+  render: (counts, { stale }) => {
+    const ring = { type: "ring", color: "#ff3b30", text: counts ? String(counts.pastDue) : "…", label: stale ? "past due (stale)" : "past due" } as const;
+    return counts?.pastDue ? { type: "effect", effect: pulse, params: { frame: ring, periodMs: 1200 } } : { ...ring, glow: 0 };
   },
 });

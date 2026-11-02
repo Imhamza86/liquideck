@@ -6,7 +6,9 @@
  * or inspects that state to draw the key.
  *
  * Authors describe a button once, as a {@link ButtonDefinition}: an initial
- * state, how input changes the state, and how the state looks. A button that
+ * state, how input changes the state, and how the state looks. (A key whose
+ * state is just the data it shows is described more briefly with
+ * `defineDataButton`, which builds this definition for it.) A button that
  * shows data also declares the shape of data it accepts, and from then on a
  * source's data is input to it like taps; which source feeds it is the
  * layout's business, never the button's. A live {@link Button} holds the
@@ -134,7 +136,9 @@ export interface ButtonDefinition<State, Data = never, Actions extends ActionSha
  * button" without any type annotation. A button that declares `accepts`
  * receives a source's data as input, typed by the shape; one that declares
  * none receives presses alone. A button that declares `actions` fires them
- * through `act`, typed by their payload kinds.
+ * through `act`, typed by their payload kinds. A key that shows its source's
+ * data and keeps nothing of its own is written with `defineDataButton`
+ * instead, with no initial state and no `onInput`.
  *
  * @example
  * ```ts
@@ -142,20 +146,6 @@ export interface ButtonDefinition<State, Data = never, Actions extends ActionSha
  *   initialState: 0,
  *   onInput: (count) => count + 1,
  *   render: (count) => ({ type: "text", text: String(count) }),
- * });
- *
- * export const overdueCount = defineButton({
- *   accepts: { overdue: "integer" },
- *   actions: { open: "string" },
- *   initialState: undefined as number | undefined,
- *   onInput: (count, event, act) => {
- *     if (event.type === "hold") act.open("overdue");
- *     return event.type === "data" ? event.data.overdue : count;
- *   },
- *   render: (count, { stale }) => ({
- *     type: "text",
- *     text: count === undefined ? "…" : stale ? `${String(count)} (stale)` : String(count),
- *   }),
  * });
  * ```
  *

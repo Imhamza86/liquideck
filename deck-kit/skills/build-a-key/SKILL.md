@@ -21,7 +21,26 @@ Only when something changes what an input does: a dial that adjusts one thing un
 
 ## 3. The button (the designer)
 
-`src/buttons/<name>.ts` with `defineButton`: the data it accepts (a field of the source's shape), its initial state, how an input event changes the state, the actions it fires by name, and `render`, the pure function from state and freshness to a frame. Write what the design says and nothing else: the colour, the label, the text, what stale looks like, what a hold fires. The button names no source and no sink.
+`src/buttons/<name>.ts`, one of two forms. Write what the design says and nothing else: the colour, the label, the text, what stale looks like, what a press fires. The button names no source and no sink.
+
+A key that shows its source's data and keeps nothing else, such as a count, uses `defineDataButton`. It has no initial state and no copying of data into state. `render` gets the last data, or `undefined` before the first, and writes what each looks like. `onPress` fires actions and returns nothing:
+
+```ts
+export const pastDue = defineDataButton({
+  accepts: { pastDue: "integer" },
+  actions: { open: "string" },
+  onPress: (press, act) => { if (press.type === "hold") act.open("past due"); },
+  render: (counts, { stale }) => ({
+    type: "ring",
+    color: "#ff3b30",
+    text: counts ? String(counts.pastDue) : "…",
+    label: stale ? "past due (stale)" : "past due",
+    glow: counts?.pastDue ? 1 : 0,
+  }),
+});
+```
+
+A key that keeps state of its own (a toggle, a step it has reached) uses `defineButton`: its initial state, how an input event changes the state, its actions, and `render` from state and freshness to a frame.
 
 ## 4. The layout entry (the designer)
 

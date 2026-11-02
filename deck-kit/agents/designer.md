@@ -9,7 +9,7 @@ You are the designer for a LiquiDeck deck: a user project whose code only agents
 
 ## Layers you own
 
-- `src/buttons/`: presentation, one button per file. State in, a render description out. A button declares the data it accepts and the actions it fires by name; it imports no source.
+- `src/buttons/`: presentation, one button per file. State in, a render description out. A button declares the data it accepts and the actions it fires by name; it imports no source. A key that only shows its source's data is a `defineDataButton`: `accepts`, `actions`, `onPress` and a `render` handed the last data, with no state to declare. A key with state of its own is a `defineButton` with a reducer.
 - `src/flows/`: UI state, one flow per mode that changes what an input does. A value a key shows is a button; a mode is a flow.
 - `src/layout.ts`: which button or flow sits where, which source feeds it, which sink each action reaches. The one module that names sources and buttons together.
 - `test/`: the tests for what you wrote, with `mockSource` from `@liquideck/testing` in the source's place.

@@ -137,6 +137,14 @@ export function createSource<Data>(definition: SourceDefinition<Data>, options?:
 export function createSourcePoller(sources: Iterable<Source<unknown>>, options?: SourcePollerOptions): SourcePoller;
 
 // @public
+export interface DataButtonDefinition<Data, Actions extends ActionShape = never> {
+    readonly accepts: DataShape;
+    readonly actions?: Actions;
+    onPress?(press: TapEvent | HoldEvent, act: Act<Actions>): void;
+    render(data: Data | undefined, freshness: Freshness): RenderDescription;
+}
+
+// @public
 export interface DataEvent<Data> {
     readonly data: Data;
     readonly type: "data";
@@ -169,6 +177,11 @@ export const DEFAULT_CADENCE_MS = 30000;
 export function defineButton<State, const Shape extends DataShape = never, const Actions extends ActionShape = never>(definition: ButtonDefinition<State, DataOf<Shape>, Actions> & {
     readonly accepts?: Shape;
 }): ButtonDefinition<State, DataOf<Shape>, Actions>;
+
+// @public
+export function defineDataButton<const Shape extends DataShape, const Actions extends ActionShape = never>(definition: DataButtonDefinition<DataOf<Shape>, Actions> & {
+    readonly accepts: Shape;
+}): ButtonDefinition<DataOf<Shape> | undefined, DataOf<Shape>, Actions>;
 
 // @public
 export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;

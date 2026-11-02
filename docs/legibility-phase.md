@@ -465,20 +465,44 @@ the first count a key shows `…` in a dim ring. The mock gained `serve(data)`
 so the proving test can move the counts mid-test and see the keys change;
 it also answers again after `fail`, as a client whose app came back would.
 
-Finding (ticket 15), recorded, not absorbed: the three buttons differ in
-their colour, their label, the field they read, and whether a count
-breathes, which is everything the design says differs. They also repeat
-four lines the design does not call for: `accepts: { field: "integer" }`,
-`initialState: undefined as number | undefined`, `onInput: (count, event)
-=> (event.type === "data" ? event.data.field : count)`, and the `…` before
-the first count. Those lines say "this key shows one field of its source
-and nothing else", once per key, and the overdue key says them a fourth
-time. A button whose state is the data it accepts, with no `initialState`
-and no `onInput`, would make each of these a `render` alone; that is a
-framework change with its own ticket, filed to the parking lot rather than
-hidden in a local helper here. The past-due button also writes one `as
-const` on the ring it builds, so the same ring can go to the pulse and be
-the still frame; recorded as ceremony.
+Decided (ticket 20), a button whose state is the data it accepts:
+`defineDataButton({ accepts, actions, onPress, render })`. Ticket 15 found
+that the rings and the overdue key each repeat lines that say "this key
+shows one field of its source and nothing else", and the first eval run
+counted them (9 of its 40 plumbing lines in `src/`): an `initialState`
+widened by a cast, a line copying the field into state, and a press
+returning the state unchanged. A data button has none of them. `render`
+is handed the data the source last delivered, typed by `accepts`, or
+`undefined` before the first, beside the same freshness as any button.
+`onPress(press, act)` fires actions and returns nothing, because a press
+changes nothing the key shows. The result is an ordinary
+`ButtonDefinition` whose state is the last data, so the layout, every
+surface and the stale rule take it unchanged. Four choices, with their
+reasons:
+
+- A sibling, not a form of `defineButton`. The name tells a reader at
+  the top of the file that the key keeps nothing of its own. An
+  overloaded `defineButton` would report a mistake against both forms
+  ("No overload matches this call"), which is harder for an agent to act
+  on than an error against the one form it meant.
+- "Nothing yet" stays the button's. The render gets `undefined` and writes
+  what that looks like, because that look is design: the sample deck shows
+  `…` in a dim ring and the run's agent drew a grey `–`. A renderer default
+  would take that choice away and would differ by frame kind.
+- One press handler, gestures told apart by `press.type`. A key that opens
+  an app on a tap or a hold writes one call. A key that opens it on a hold
+  writes `if (press.type === "hold")`, also one line. Separate `onTap` and
+  `onHold` would make the first two lines, and would settle which gesture
+  opens an app before #79 does.
+- A key that keeps state of its own beside its data still writes a
+  reducer with `defineButton`. A press returning the state unchanged (#45)
+  is settled for a data key and left open for such a button.
+
+The sample deck's rings and overdue key moved to it with their tests
+unedited. What the rings still write that the design does not call for:
+the `actions` line and the `if` on a hold, once per ring (a factory for
+keys that differ only in field, label and colour is #80), and the past-due
+ring's `as const`, recorded as ceremony since ticket 15.
 
 ### 4. Layout and wiring
 
@@ -1013,7 +1037,8 @@ reorder.
    given as `{ frame, periodMs }`; zero dim and still, a count lit, past
    due with a count breathing; stale in the label; `mockSource.serve` for
    the proving test. The three buttons repeat the one-field-of-a-source
-   lines, recorded as a finding for the parking lot.
+   lines, recorded as a finding for the parking lot and absorbed by
+   ticket 20.
 8. **Press gestures.** Short and long press as distinct events, honouring
    what experiment 02 and the SDK offer. Proof: a headless test and a live
    check on Mobile.
@@ -1069,6 +1094,12 @@ reorder.
     finding the run produced, filed and built before the scale run so the
     whole-deck scenario measures the framework after the lesson, not
     before. The count is unknown until the run.
+    Decided (ticket 20, the first): `defineDataButton`, a button whose
+    state is the data it accepts, absorbing the count keys' initial-state
+    cast, the line copying data into state and the press that returns the
+    state unchanged. The rest follow one at a time: payload-less actions,
+    test stand-ins by default, runtime secrets, async sinks and a date
+    kind. The scenario is rerun after they land, not after each.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross

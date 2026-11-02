@@ -11,26 +11,22 @@
  * delivered. A tap does nothing; a hold
  * fires `open` on "due today", for the layout to send to OmniFocus.
  */
-import { defineButton } from "@liquideck/core";
+import { defineDataButton } from "@liquideck/core";
 
 /**
  * A button that shows the due-today count it was last fed in an orange ring,
  * lit while the count is above zero, labelled stale while the count is no
  * longer current.
  */
-export const dueToday = defineButton({
+export const dueToday = defineDataButton({
   accepts: { dueToday: "integer" },
   actions: { open: "string" },
-  initialState: undefined as number | undefined,
-  onInput: (count, event, act) => {
-    if (event.type === "hold") act.open("due today");
-    return event.type === "data" ? event.data.dueToday : count;
-  },
-  render: (count, { stale }) => ({
+  onPress: (press, act) => { if (press.type === "hold") act.open("due today"); },
+  render: (counts, { stale }) => ({
     type: "ring",
     color: "#ff9500",
-    text: count === undefined ? "…" : String(count),
+    text: counts ? String(counts.dueToday) : "…",
     label: stale ? "due today (stale)" : "due today",
-    glow: count ? 1 : 0,
+    glow: counts?.dueToday ? 1 : 0,
   }),
 });
