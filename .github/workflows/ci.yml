@@ -41,6 +41,8 @@ jobs:
         run: pnpm run test
       - name: Fixture scenarios
         run: pnpm run check:fixtures
+      - name: Integrations guide
+        run: pnpm run check:integrations-guide
       - name: Layer convention in the user projects
         run: pnpm -r --parallel --aggregate-output run check:layers
       - name: API Extractor

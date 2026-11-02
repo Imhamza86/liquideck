@@ -1,0 +1,314 @@
+/**
+ * Tests for the integrations guide check.
+ *
+ * The table parser, the prose scan and the version rule are tested on
+ * small guides written here; the registry and the `PATH` are stubbed so no
+ * test touches the network or depends on the machine. The real guide under
+ * `deck-kit/integrations/` is then read from disk and must parse, list every
+ * route its prose names, and state the versions the entry was written
+ * against.
+ *
+ * @see https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md for the
+ * packument shape (`versions`, `dist-tags.latest`) the registry lookup reads.
+ * @see https://semver.org/ for the version form and the prerelease rule.
+ */
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  type CheckEnvironment,
+  checkGuide,
+  findMentions,
+  findUnlistedMentions,
+  formatReport,
+  npmRegistryLookup,
+  parseRouteTables,
+  readGuide,
+  readRegistryDocument,
+  reportOk,
+  type RegistryAnswer,
+  satisfiesAtLeast,
+  verifyRoute,
+} from "./integrations-guide.ts";
+
+const ROOT = new URL("../../", import.meta.url).pathname;
+const GUIDE_DIR = join(ROOT, "deck-kit", "integrations");
+
+const TABLE = `# An app
+
+| Route | Kind | Name | At least | Role |
+| --- | --- | --- | --- | --- |
+| macts | npm | \`@macts/cli\` | 0.2.0 | design time |
+| ofocus | npm | \`ofocus\` | 0.7.0 | design time |
+| hand-written | command | \`osascript\` | - | last resort |
+
+Prose after the table.
+`;
+
+function guide(entries: Record<string, string>): Map<string, string> {
+  return new Map(Object.entries(entries));
+}
+
+function registryWith(packages: Record<string, RegistryAnswer>): CheckEnvironment["registry"] {
+  return (name) => Promise.resolve(packages[name] ?? { status: "missing" });
+}
+
+const found = (...versions: string[]): RegistryAnswer => ({
+  status: "found",
+  versions,
+  latest: versions.at(-1),
+});
+
+describe("parseRouteTables", () => {
+  it("reads every row of a route table, with the command row carrying no version", () => {
+    const { rows, malformed } = parseRouteTables(guide({ "app.md": TABLE }));
+    expect(malformed).toEqual([]);
+    expect(rows).toEqual([
+      { route: "macts", kind: "npm", name: "@macts/cli", atLeast: "0.2.0", role: "design time", file: "app.md" },
+      { route: "ofocus", kind: "npm", name: "ofocus", atLeast: "0.7.0", role: "design time", file: "app.md" },
+      { route: "hand-written", kind: "command", name: "osascript", atLeast: undefined, role: "last resort", file: "app.md" },
+    ]);
+  });
+
+  it("ignores a table with a different header", () => {
+    const other = "| Tool | Description |\n| --- | --- |\n| `inbox_add` | Add a task |\n";
+    expect(parseRouteTables(guide({ "app.md": other })).rows).toEqual([]);
+  });
+
+  it("reports a row whose kind is neither npm nor command", () => {
+    const text = TABLE.replace("| npm | `ofocus`", "| brew | `ofocus`");
+    const { malformed } = parseRouteTables(guide({ "app.md": text }));
+    expect(malformed).toHaveLength(1);
+    expect(malformed[0]?.problem).toContain('"brew"');
+  });
+
+  it("reports a name that is not in backticks", () => {
+    const text = TABLE.replace("`@macts/cli`", "@macts/cli");
+    expect(parseRouteTables(guide({ "app.md": text })).malformed[0]?.problem).toBe("Name must be in backticks");
+  });
+
+  it("reports an npm row without a version and a command row with one", () => {
+    const text = TABLE.replace("| 0.7.0 |", "| latest |").replace("| - | last resort", "| 1.0 | last resort");
+    const { malformed } = parseRouteTables(guide({ "app.md": text }));
+    expect(malformed.map((row) => row.problem)).toEqual([
+      'At least must be a version like 0.2.0, found "latest"',
+      'At least must be "-" for a command, found "1.0"',
+    ]);
+  });
+
+  it("reads tables from several files, in file-name order", () => {
+    const second = TABLE.replace("@macts/cli", "@macts/notes").replace("| ofocus |", "| other |");
+    const { rows } = parseRouteTables(guide({ "b.md": TABLE, "a.md": second }));
+    expect(rows.map((row) => `${row.file}:${row.name}`)).toEqual([
+      "b.md:@macts/cli",
+      "b.md:ofocus",
+      "b.md:osascript",
+      "a.md:@macts/notes",
+      "a.md:ofocus",
+      "a.md:osascript",
+    ]);
+  });
+});
+
+describe("findMentions", () => {
+  it("finds a scoped package named in prose, stripping a subpath", () => {
+    const mentions = findMentions(guide({ "a.md": "Import the contract from `@macts/omnifocus/contract`." }));
+    expect(mentions).toEqual([{ kind: "npm", name: "@macts/omnifocus", file: "a.md" }]);
+  });
+
+  it("finds the packages of install commands, inline and fenced, without flags or versions", () => {
+    const text = "Run `npm install -g ofocus@0.7.0`.\n\n```bash\npnpm add @ofocus/sdk@^0.8.0 zod # a comment\nnpx @ofocus/mcp\n```\n";
+    const names = findMentions(guide({ "a.md": text })).map((mention) => mention.name);
+    expect(names).toEqual(["@ofocus/sdk", "@ofocus/mcp", "zod", "ofocus"]);
+  });
+
+  it("treats osascript as a command route wherever the word appears", () => {
+    const mentions = findMentions(guide({ "a.md": "Each call runs `osascript` under the hood." }));
+    expect(mentions).toEqual([{ kind: "command", name: "osascript", file: "a.md" }]);
+  });
+
+  it("does not take a URL scheme or an unscoped word for a route", () => {
+    expect(findMentions(guide({ "a.md": "Open `omnifocus:///forecast`; the ofocus repo is on GitHub." }))).toEqual([]);
+  });
+});
+
+describe("findUnlistedMentions", () => {
+  it("fails a route named in prose but absent from every table", () => {
+    const prose = "The in-process route is `@ofocus/sdk`.";
+    const files = guide({ "a.md": TABLE, "b.md": prose });
+    const unlisted = findUnlistedMentions(parseRouteTables(files).rows, findMentions(files));
+    expect(unlisted).toEqual([{ kind: "npm", name: "@ofocus/sdk", file: "b.md" }]);
+  });
+
+  it("passes when every mention has a row somewhere in the directory", () => {
+    const prose = "Install `@macts/cli`, then `npm install -g ofocus`, then fall back to osascript.";
+    const files = guide({ "a.md": TABLE, "b.md": prose });
+    expect(findUnlistedMentions(parseRouteTables(files).rows, findMentions(files))).toEqual([]);
+  });
+});
+
+describe("satisfiesAtLeast", () => {
+  it("accepts the stated version and anything newer", () => {
+    expect(satisfiesAtLeast("0.2.0", "0.2.0")).toBe(true);
+    expect(satisfiesAtLeast("0.2.1", "0.2.0")).toBe(true);
+    expect(satisfiesAtLeast("0.3.0", "0.2.0")).toBe(true);
+    expect(satisfiesAtLeast("1.0.0", "0.2.0")).toBe(true);
+    expect(satisfiesAtLeast("0.10.0", "0.9.0")).toBe(true);
+  });
+
+  it("rejects anything older", () => {
+    expect(satisfiesAtLeast("0.1.9", "0.2.0")).toBe(false);
+    expect(satisfiesAtLeast("0.2.0", "0.2.1")).toBe(false);
+  });
+
+  it("rejects a prerelease, even one that sorts above the stated version", () => {
+    expect(satisfiesAtLeast("0.0.0-stage", "0.2.0")).toBe(false);
+    expect(satisfiesAtLeast("0.3.0-beta.1", "0.2.0")).toBe(false);
+  });
+
+  it("rejects what is not a version", () => {
+    expect(satisfiesAtLeast("latest", "0.2.0")).toBe(false);
+    expect(satisfiesAtLeast("0.2", "0.2.0")).toBe(false);
+  });
+});
+
+describe("verifyRoute", () => {
+  const row = { route: "macts", kind: "npm", name: "@macts/cli", atLeast: "0.2.0", role: "", file: "a.md" } as const;
+  const command = { route: "hand-written", kind: "command", name: "osascript", atLeast: undefined, role: "", file: "a.md" } as const;
+  const base: CheckEnvironment = { platform: "darwin", registry: registryWith({}), command: () => Promise.resolve(true) };
+
+  it("passes an npm route the registry serves at the stated version or newer", async () => {
+    const env = { ...base, registry: registryWith({ "@macts/cli": found("0.0.0-stage", "0.2.0") }) };
+    expect(await verifyRoute(row, env)).toMatchObject({ status: "ok", detail: "at least 0.2.0 (latest 0.2.0)" });
+  });
+
+  it("fails an npm route the registry does not know", async () => {
+    expect(await verifyRoute(row, base)).toMatchObject({ status: "failed", detail: "not on the npm registry" });
+  });
+
+  it("fails an npm route whose published versions are all older or prereleases", async () => {
+    const env = { ...base, registry: registryWith({ "@macts/cli": found("0.1.0", "0.2.0-rc.1") }) };
+    expect(await verifyRoute(row, env)).toMatchObject({
+      status: "failed",
+      detail: "no version at or above 0.2.0 (latest 0.2.0-rc.1)",
+    });
+  });
+
+  it("skips, naming the reason, when the registry is unreachable", async () => {
+    const env = { ...base, registry: () => Promise.resolve({ status: "unreachable", reason: "fetch failed" } as const) };
+    expect(await verifyRoute(row, env)).toMatchObject({ status: "skipped", detail: "registry unreachable: fetch failed" });
+  });
+
+  it("checks a command on the PATH on macOS", async () => {
+    expect(await verifyRoute(command, base)).toMatchObject({ status: "ok" });
+    expect(await verifyRoute(command, { ...base, command: () => Promise.resolve(false) })).toMatchObject({
+      status: "failed",
+      detail: "not found on the PATH",
+    });
+  });
+
+  it("skips a command off macOS, saying so", async () => {
+    expect(await verifyRoute(command, { ...base, platform: "linux" })).toMatchObject({
+      status: "skipped",
+      detail: "commands are only checked on macOS (this is linux)",
+    });
+  });
+});
+
+describe("checkGuide and the report", () => {
+  const env: CheckEnvironment = {
+    platform: "darwin",
+    registry: registryWith({ "@macts/cli": found("0.2.0"), ofocus: found("0.7.0") }),
+    command: () => Promise.resolve(true),
+  };
+
+  it("passes a guide whose rows all resolve and whose prose names only listed routes", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(formatReport(report)).toEqual([
+      "integrations-guide: ok: npm @macts/cli 0.2.0: at least 0.2.0 (latest 0.2.0)",
+      "integrations-guide: ok: npm ofocus 0.7.0: at least 0.7.0 (latest 0.7.0)",
+      "integrations-guide: ok: command osascript: on the PATH",
+    ]);
+  });
+
+  it("fails a guide with no route table at all", async () => {
+    const report = await checkGuide(guide({ "a.md": "# Nothing here\n" }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(formatReport(report)).toEqual(["integrations-guide: no route table found; every entry needs one."]);
+  });
+
+  it("fails on an unlisted mention and names the file", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "Use `@ofocus/sdk`." }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(formatReport(report)[0]).toBe('integrations-guide: b.md: names npm route "@ofocus/sdk" in prose but no route table lists it.');
+  });
+
+  it("fails on a malformed row and names the file and the problem", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE.replace("| 0.7.0 |", "| soon |") }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(formatReport(report)[0]).toContain("a.md: malformed route row (At least must be a version like 0.2.0");
+  });
+
+  it("still passes, with skips printed, when the registry is unreachable", async () => {
+    const offline = { ...env, registry: () => Promise.resolve({ status: "unreachable", reason: "ENOTFOUND" } as const) };
+    const report = await checkGuide(guide({ "a.md": TABLE }), offline);
+    expect(reportOk(report)).toBe(true);
+    expect(formatReport(report).filter((line) => line.includes("skipped"))).toHaveLength(2);
+  });
+});
+
+describe("npmRegistryLookup", () => {
+  const response = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status });
+
+  it("reads versions and the latest tag from a packument", async () => {
+    const lookup = npmRegistryLookup(() =>
+      Promise.resolve(response(200, { versions: { "0.1.0": {}, "0.2.0": {} }, "dist-tags": { latest: "0.2.0" } })),
+    );
+    expect(await lookup("@macts/cli")).toEqual({ status: "found", versions: ["0.1.0", "0.2.0"], latest: "0.2.0" });
+  });
+
+  it("encodes a scoped name in the URL", async () => {
+    let requested = "";
+    const lookup = npmRegistryLookup((input) => {
+      requested = input instanceof URL ? input.href : typeof input === "string" ? input : input.url;
+      return Promise.resolve(response(404, {}));
+    });
+    await lookup("@macts/cli");
+    expect(requested).toBe("https://registry.npmjs.org/@macts%2Fcli");
+  });
+
+  it("reports a 404 as missing and a thrown fetch as unreachable", async () => {
+    expect(await npmRegistryLookup(() => Promise.resolve(response(404, {})))("nope")).toEqual({ status: "missing" });
+    expect(await npmRegistryLookup(() => Promise.reject(new Error("fetch failed")))("nope")).toEqual({
+      status: "unreachable",
+      reason: "fetch failed",
+    });
+  });
+
+  it("reports a server error and a malformed body as unreachable, never as found", async () => {
+    expect(await npmRegistryLookup(() => Promise.resolve(response(503, {})))("x")).toEqual({ status: "unreachable", reason: "HTTP 503" });
+    expect(readRegistryDocument({ nope: true })).toEqual({ status: "unreachable", reason: "response has no versions" });
+    expect(readRegistryDocument("text")).toEqual({ status: "unreachable", reason: "response is not a registry document" });
+  });
+});
+
+describe("the real guide", () => {
+  it("parses, lists every route its prose names, and states the versions the entry was written against", async () => {
+    const files = await readGuide(GUIDE_DIR);
+    expect([...files.keys()]).toContain("omnifocus.md");
+    const { rows, malformed } = parseRouteTables(files);
+    expect(malformed).toEqual([]);
+    expect(findUnlistedMentions(rows, findMentions(files))).toEqual([]);
+    const atLeast = Object.fromEntries(rows.map((row) => [row.name, row.atLeast]));
+    expect(atLeast).toMatchObject({
+      "@macts/cli": "0.2.0",
+      "@macts/omnifocus": "0.2.0",
+      "@macts/sdk": "0.2.0",
+      "@ofocus/sdk": "0.8.0",
+      ofocus: "0.7.0",
+      osascript: undefined,
+    });
+  });
+});
