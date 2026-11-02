@@ -89,9 +89,11 @@ export interface DataShape {
  * without it and is its kind's type or `undefined`, so code reading it must
  * say what a missing one looks like, and a fetch says `undefined` where it
  * has none: `{ "due?": "date" }` is `{ readonly due: Date | undefined }`.
- * At run time a marked field may be absent from the object as well as
- * `undefined`, as a mock draw leaves it; read it with
- * `data.due === undefined`, never with `in`.
+ * At run time a marked field may be absent as well as `undefined`:
+ * {@link schemaViolations} accepts either, so read it with
+ * `data.due === undefined`, never with `in`. A `"date"` field is a `Date`
+ * that names a real moment; an invalid one fails the refresh and is logged
+ * by its field.
  *
  * @typeParam Shape - The shape, as `defineSource` infers it from the client.
  *
@@ -147,7 +149,7 @@ export interface DateSchema {
    * The string is an RFC 3339 date-time, such as `2026-11-02T17:00:00.000Z`.
    * This is what tells a date from a {@link ScalarSchema} of type
    * `"string"`, which has no `format`: narrow a {@link DataSchema} with
-   * `"format" in schema`, as {@link schemaViolations} does.
+   * `"format" in schema`.
    */
   readonly format: "date-time";
 }
