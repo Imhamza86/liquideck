@@ -183,6 +183,26 @@ beyond opening a URL on this route is `osascript` from the project, which
 is the whole-app Automation grant of route 2 without its types or its
 error shape.
 
+## Due dates, by route
+
+A source hands a key a due date as a `Date`, or `undefined` for a task with
+none (`"due?": "date"` in the shape). What each client returns, as its
+published typings say:
+
+- **`@macts/omnifocus` 0.2.0.** The typings do not settle it. Its `Task`
+  interface types `dueDate` and `effectiveDueDate` as `Date`, with no
+  `null`. Its exported `TaskSchema` types the same fields as strings. The
+  two contradict each other, and neither describes a task with no due
+  date. Check one task with a due date and one without at design time,
+  before writing the fetch, and write what was seen beside the line that
+  converts it.
+- **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
+  format stated. The fetch writes
+  `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
+  string that is not a date becomes an invalid `Date`, which the framework
+  refuses and logs by the field's name, so the key shows its stale marker
+  rather than a wrong date.
+
 ## Not possible on any route
 
 - Reading the user's Due Soon setting is unverified on every route; the
