@@ -34,11 +34,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadLayout } from "../fixtures/checks.ts";
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { isolationProblems, readerReply, sessionEnv } from "./claude.ts";
-import { checkKeys, observeQuestions, scoreQuestions } from "./judge.ts";
+import { checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy, parseAnswers } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import { pnpm, prepareRun } from "./run-dir.ts";
+import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
 import { locateKeys } from "./truth.ts";
@@ -236,6 +237,37 @@ describe("the results file", () => {
       "results.intentShare.share must be 9 / 10.",
       "results.intentShare.plumbing must list every plumbing line: 1 counted, 0 listed.",
     ]);
+  });
+});
+
+describe("fillResults", () => {
+  /** A turn as turn.ts records it, with the session's running total Claude Code reported. */
+  function turnAt(costUsd: number, modelTurns: number): TurnRecord {
+    return { line: "whatever you recommend", startedAt: "2026-11-01T10:00:00.000Z", durationMs: 60_000, costUsd, modelTurns, isError: false };
+  }
+
+  const RECORD: RunRecord = {
+    scenario: "omnifocus-counts",
+    fixture: "counter-only",
+    preparedAt: "2026-11-01T09:55:00.000Z",
+    commit: "b3e0004",
+    sessionId: "session",
+    claudeCodeVersion: "2.1.316",
+    model: "claude-opus-5-5",
+    // Run-01's four turns: a resumed session reports its running total, so the figures accumulate.
+    turns: [turnAt(0.43, 30), turnAt(1.32, 40), turnAt(1.33, 2), turnAt(1.34, 1)],
+  };
+
+  it("takes the run's cost from the last turn's running total, never the sum of the totals (run-01 recorded US$4.42 for US$1.34)", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    const { run } = fillResults(emptyResults(scenario), RECORD, [], [], "answers supplied");
+    expect(run.costUsd).toBe(1.34);
+    expect(run).toMatchObject({ userTurns: 4, modelTurns: 73, wallClockMinutes: 4, date: "2026-11-01", commit: "b3e0004" });
+  });
+
+  it("leaves the cost unknown for a run with no turn", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    expect(fillResults(emptyResults(scenario), { ...RECORD, turns: [] }, [], [], "answers supplied").run.costUsd).toBeNull();
   });
 });
 

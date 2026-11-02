@@ -27,11 +27,15 @@ export interface RunFacts {
   readonly model: string | null;
   /** How many times the user spoke. */
   readonly userTurns: number | null;
-  /** How many model turns the session took in all, as Claude Code reported them. */
+  /**
+   * How many model turns the session took in all, as Claude Code reported
+   * them. It counts only the top-level agent's turns; the turns of subagents
+   * it dispatched are not included.
+   */
   readonly modelTurns: number | null;
   /** The wall clock of every turn together, in minutes. */
   readonly wallClockMinutes: number | null;
-  /** What the run cost, in US dollars, as Claude Code reported it. */
+  /** What the run cost, in US dollars: the session's total as Claude Code reported it after the last turn. */
   readonly costUsd: number | null;
   /** The commit the framework and deck-kit were taken from. */
   readonly commit: string | null;

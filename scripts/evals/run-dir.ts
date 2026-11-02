@@ -91,7 +91,7 @@ export function runPaths(dir: string): RunPaths {
   };
 }
 
-/** One turn of the agent's session: the user's line and what the turn cost. */
+/** One turn of the agent's session: the user's line and what Claude Code reported for it. */
 export interface TurnRecord {
   /** What the user said, verbatim. */
   readonly line: string;
@@ -99,9 +99,18 @@ export interface TurnRecord {
   readonly startedAt: string;
   /** How long the turn took, wall clock, in ms. */
   readonly durationMs: number;
-  /** What the turn cost, in US dollars, as Claude Code reported it. */
+  /**
+   * What the session has cost so far, this turn included, in US dollars, as
+   * Claude Code reported it. A resumed session reports its running total,
+   * not the turn's own cost, so the run's cost is the last turn's figure and
+   * a turn's own cost is the difference from the turn before.
+   */
   readonly costUsd: number;
-  /** How many model turns the session took in this turn, as Claude Code reported it. */
+  /**
+   * How many model turns the session took in this turn, as Claude Code
+   * reported it. It counts only the top-level agent's turns; the turns of
+   * subagents it dispatched are not included.
+   */
   readonly modelTurns: number;
   /** Whether Claude Code reported the turn as an error. */
   readonly isError: boolean;

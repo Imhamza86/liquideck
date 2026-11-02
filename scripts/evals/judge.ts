@@ -178,6 +178,7 @@ export function fillResults(results: Results, record: RunRecord, checks: readonl
   const score = accuracy(questions);
   const sum = (pick: (turn: RunRecord["turns"][number]) => number): number => record.turns.reduce((total, turn) => total + pick(turn), 0);
   const firstTurn = record.turns[0];
+  const lastTurn = record.turns.at(-1);
   return {
     ...results,
     run: {
@@ -187,7 +188,8 @@ export function fillResults(results: Results, record: RunRecord, checks: readonl
       userTurns: record.turns.length,
       modelTurns: sum((turn) => turn.modelTurns),
       wallClockMinutes: Math.round(sum((turn) => turn.durationMs) / 60_000),
-      costUsd: Math.round(sum((turn) => turn.costUsd) * 100) / 100,
+      // Each turn records the session's running total, so the run's cost is the last one, never a sum.
+      costUsd: lastTurn === undefined ? null : Math.round(lastTurn.costUsd * 100) / 100,
       commit: record.commit,
     },
     checks: [...checks],

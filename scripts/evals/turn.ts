@@ -5,9 +5,9 @@
  *
  * Sends the line to the agent's session in the run's project (starting the
  * session on the first turn, resuming it after), appends every message to
- * the run's `transcript.jsonl`, records the turn's cost and duration in
- * `run.json`, and prints the agent's reply for the supervisor to answer as
- * the persona. The session runs under the run's own configuration
+ * the run's `transcript.jsonl`, records the session's cost so far and the
+ * turn's duration in `run.json`, and prints the agent's reply for the
+ * supervisor to answer as the persona. The session runs under the run's own configuration
  * directory, so the shell must hold a credential (see `claude.ts`). On the
  * first message the session is checked for anything loaded besides deck-kit
  * and Claude Code's own; if there is anything, the turn is stopped before
@@ -77,6 +77,9 @@ if (dir === undefined || line === undefined || line === "") {
       turns: [...record.turns, turn],
     });
     console.log(typeof result["result"] === "string" ? result["result"] : JSON.stringify(result));
-    console.error(`turn ${String(record.turns.length + 1)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${turn.costUsd.toFixed(2)}`);
+    const before = record.turns.at(-1)?.costUsd ?? 0;
+    console.error(
+      `turn ${String(record.turns.length + 1)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${(turn.costUsd - before).toFixed(2)} (US$${turn.costUsd.toFixed(2)} so far)`,
+    );
   }
 }
