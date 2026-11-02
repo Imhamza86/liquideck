@@ -147,6 +147,15 @@ export interface DataButtonDefinition<Data, Actions extends ActionShape = never>
 }
 
 // @public
+export interface DataButtonsDefinition<Value, Own, Actions extends ActionShape = never> {
+    readonly accepts: DataShape[string];
+    readonly actions?: Actions;
+    readonly buttons: Readonly<Record<string, Own>>;
+    onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, button: Own): void;
+    render(value: Value | undefined, freshness: Freshness, button: Own): RenderDescription;
+}
+
+// @public
 export interface DataEvent<Data> {
     readonly data: Data;
     readonly type: "data";
@@ -190,6 +199,16 @@ export function defineButton<State, const Shape extends DataShape = never, const
 export function defineDataButton<const Shape extends DataShape, const Actions extends ActionShape = never>(definition: DataButtonDefinition<DataOf<Shape>, Actions> & {
     readonly accepts: Shape;
 }): ButtonDefinition<DataOf<Shape> | undefined, DataOf<Shape>, Actions>;
+
+// @public
+export function defineDataButtons<const Kind extends DataShape[string], const Buttons extends Readonly<Record<string, object>>, const Actions extends ActionShape = never>(definition: DataButtonsDefinition<DataOf<{
+    readonly value: Kind;
+}>["value"], Buttons[keyof Buttons], Actions> & {
+    readonly accepts: Kind;
+    readonly buttons: Buttons;
+}): {
+    readonly [Field in keyof Buttons & string]: ButtonDefinition<DataOf<Readonly<Record<Field, Kind>>> | undefined, DataOf<Readonly<Record<Field, Kind>>>, Actions>;
+};
 
 // @public
 export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;

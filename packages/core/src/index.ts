@@ -8,7 +8,10 @@
  * world fires `actions` it declares, through a recorded `act`, exactly as a
  * flow does. A key that shows its source's data and keeps nothing else is
  * written with `defineDataButton`: what it accepts, what a press fires, and
- * how the last data looks, with no state of its own. Surfaces (headless, simulator, the real deck) mount a
+ * how the last data looks, with no state of its own. Several such keys that
+ * differ only in data, the field each shows and what is each one's own, such
+ * as a colour and a label, are written once with `defineDataButtons`: the
+ * look they share and the buttons as data. Surfaces (headless, simulator, the real deck) mount a
  * definition with `createButton` and drive it through those two channels.
  * A user project lays out its deck with `defineLayout`: the device, which
  * button sits at which `KeySlot`, and which source feeds which button, as
@@ -59,6 +62,8 @@ export { createButton, defineButton } from "./button.js";
 export type { Button, ButtonDefinition, Freshness } from "./button.js";
 export { defineDataButton } from "./data-button.js";
 export type { DataButtonDefinition } from "./data-button.js";
+export { defineDataButtons } from "./data-buttons.js";
+export type { DataButtonsDefinition } from "./data-buttons.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export { defineEffect } from "./effect.js";
