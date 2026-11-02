@@ -782,7 +782,8 @@ explain them.
   below the last. The phase does not end on a passing toy: it ends when
   the share holds at whole-deck scale (below).
 - **Prediction accuracy** (Mike's). Legible code can be read. After the
-  run, a fresh agent with the curator's definition, not the one that wrote
+  run, a fresh agent with the reader's definition (decided under "The
+  instrument", ticket 18), not the one that wrote
   the code, is shown the project and asked, for a set of interactions,
   what will happen and what will render: "the user long-presses the
   overdue key", "the source reports stale", "the dial is pressed twice".
