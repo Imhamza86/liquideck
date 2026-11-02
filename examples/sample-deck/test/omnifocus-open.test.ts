@@ -13,9 +13,7 @@ import { createHeadlessDeck, mockSource } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import { attention } from "../src/buttons/attention.js";
-import { dueSoon } from "../src/buttons/due-soon.js";
-import { dueToday } from "../src/buttons/due-today.js";
-import { pastDue } from "../src/buttons/past-due.js";
+import { dueSoon, dueToday, pastDue } from "../src/buttons/omnifocus-counts.js";
 import { avDial } from "../src/flows/av-dial.js";
 import layout from "../src/layout.js";
 import { omnifocusCounts } from "../src/sources/omnifocus.js";

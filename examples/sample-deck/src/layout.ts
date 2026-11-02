@@ -17,10 +17,8 @@ import { STREAM_DECK_PLUS_XL, defineLayout } from "@liquideck/core";
 
 import { attention } from "./buttons/attention.js";
 import { counter } from "./buttons/counter.js";
-import { dueSoon } from "./buttons/due-soon.js";
-import { dueToday } from "./buttons/due-today.js";
+import { dueSoon, dueToday, pastDue } from "./buttons/omnifocus-counts.js";
 import { overdueCount } from "./buttons/overdue-count.js";
-import { pastDue } from "./buttons/past-due.js";
 import { avDial } from "./flows/av-dial.js";
 import { taskCascade } from "./flows/task-cascade.js";
 import { setVolume } from "./sources/audio.js";

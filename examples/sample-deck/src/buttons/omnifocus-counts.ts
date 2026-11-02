@@ -1,30 +1,36 @@
 /**
- * The past-due key: a red ring with the past-due count inside, breathing
- * while there is anything past due.
+ * The OmniFocus keys: past due, due today and due soon, each a ring with its
+ * count inside, in red, orange and yellow.
  *
- * The key is fed from a source at the layout; here it only says what it
- * reads, the `pastDue` count, and how that reads on the key: a red ring
- * labelled "past due" with the count inside. Before the first count arrives
- * it shows `…`, dim. A count of zero sits dim and still. A count breathes:
- * core's pulse over the same ring, so the glow is the pulse's and the count
- * stays what it was. While the source has stopped delivering, the deck keeps
- * the last count and the label reads "past due (stale)", never a zero the
- * source never delivered. A tap does nothing; a hold
- * fires `open` on "past due", for the layout to send to OmniFocus.
+ * The keys are fed from a source at the layout; here they only say which
+ * count each reads and how it reads on the key: a ring in the key's colour,
+ * labelled with the key's name, with the count inside. Before the first
+ * count arrives a key shows `…`, dim. A count of zero sits dim and still. A
+ * count lights the ring, and past due with a count breathes: core's pulse
+ * over the same ring, so the glow is the pulse's and the count stays what it
+ * was. While the source has stopped delivering, the deck keeps the last
+ * counts and each label reads "(stale)" after its name, never a zero the
+ * source never delivered. A tap does nothing; a hold fires `open` on the
+ * key's name, for the layout to send to OmniFocus.
  */
-import { defineDataButton, pulse } from "@liquideck/core";
+import { defineDataButtons, pulse } from "@liquideck/core";
 
 /**
- * A button that shows the past-due count it was last fed in a red ring,
- * breathing while the count is above zero, labelled stale while the count is
- * no longer current.
+ * The three count keys: past due in red, breathing while there is anything
+ * past due; due today in orange and due soon in yellow, lit while there is
+ * anything to count.
  */
-export const pastDue = defineDataButton({
-  accepts: { pastDue: "integer" },
+export const { pastDue, dueToday, dueSoon } = defineDataButtons({
+  accepts: "integer",
+  buttons: {
+    pastDue: { color: "#ff3b30", label: "past due", breathes: true },
+    dueToday: { color: "#ff9500", label: "due today", breathes: false },
+    dueSoon: { color: "#ffcc00", label: "due soon", breathes: false },
+  },
   actions: { open: "string" },
-  onPress: (press, act) => { if (press.type === "hold") act.open("past due"); },
-  render: (counts, { stale }) => {
-    const ring = { type: "ring", color: "#ff3b30", text: counts ? String(counts.pastDue) : "…", label: stale ? "past due (stale)" : "past due" } as const;
-    return counts?.pastDue ? { type: "effect", effect: pulse, params: { frame: ring, periodMs: 1200 } } : { ...ring, glow: 0 };
+  onPress: (press, act, { label }) => { if (press.type === "hold") act.open(label); },
+  render: (count, { stale }, { color, label, breathes }) => {
+    const ring = { type: "ring", color, text: count === undefined ? "…" : String(count), label: stale ? `${label} (stale)` : label } as const;
+    return count && breathes ? { type: "effect", effect: pulse, params: { frame: ring, periodMs: 1200 } } : { ...ring, glow: count ? 1 : 0 };
   },
 });
