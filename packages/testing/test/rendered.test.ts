@@ -91,6 +91,6 @@ describe("rendered", () => {
   it("throws, naming both kinds, when the key last rendered another kind", () => {
     const surface = createHeadlessSurface(counter);
 
-    expect(() => surface.rendered("ring")).toThrow(new RangeError('The key at 0,0 last rendered a "text" description, not a "ring".'));
+    expect(() => surface.rendered("ring")).toThrow(new RangeError('The button at 0,0 last emitted a "text" description, not a "ring".'));
   });
 });

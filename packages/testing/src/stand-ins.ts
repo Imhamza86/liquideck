@@ -174,8 +174,9 @@ export interface StandInsOptions {
    * refresh on, as a client whose app is not running would, so its keys
    * receive no data and show what they show before any. On a headless deck
    * the failure lasts until the test hands the mock data with
-   * {@link MockSource.serve}, through {@link HeadlessDeck.source}. Its
-   * failure message names the source.
+   * {@link MockSource.serve}, through {@link HeadlessDeck.source}. Through
+   * {@link createStandIns} it never ends, since {@link StandIns.sources}
+   * hands the mock back only as a source, with no `serve` to call. Its failure message names the source.
    *
    * A sink named here, wherever the layout binds it and no stand-in
    * supplied in {@link StandInsOptions.actions} replaces the placement's
