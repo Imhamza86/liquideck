@@ -60,9 +60,12 @@ export type ListShape = readonly [DataShape];
  * A field is present in every event unless its name ends in `?`, which
  * says it may be missing: `{ title: "string", "due?": "date" }` is a task
  * whose due date may be missing. The `?` is not part of the field's name:
- * the data carries `due`, as a `Date` or as `undefined`. Any kind may be
- * marked so, a nested shape or a list included. A `"date"` field holds a
- * `Date` that names a real moment, never an invalid one.
+ * the data's `due` is a `Date`, or is absent or `undefined` when the task
+ * has none. Any kind may be marked so, a nested shape or a list included.
+ *
+ * A `"date"` is a moment in time, with a time of day, not a calendar day:
+ * it is published as {@link DateSchema}, `format: "date-time"`. The field
+ * holds a `Date` that names a real moment, never an invalid one.
  *
  * @public
  */
@@ -70,8 +73,9 @@ export interface DataShape {
   /**
    * A field's kind, `"date"`, the shape of the object it holds, or the shape
    * of the records it lists. The name ends in `?` when the field may be
-   * missing; a name is never empty and never given twice, with and without
-   * the `?`.
+   * missing. A name is never empty and never given twice, with and without
+   * the `?`: `defineSource` refuses a shape that breaks either with a
+   * `RangeError` naming the field.
    */
   readonly [field: string]: ScalarKind | "date" | DataShape | ListShape;
 }
@@ -85,6 +89,9 @@ export interface DataShape {
  * without it and is its kind's type or `undefined`, so code reading it must
  * say what a missing one looks like, and a fetch says `undefined` where it
  * has none: `{ "due?": "date" }` is `{ readonly due: Date | undefined }`.
+ * At run time a marked field may be absent from the object as well as
+ * `undefined`, as a mock draw leaves it; read it with
+ * `data.due === undefined`, never with `in`.
  *
  * @typeParam Shape - The shape, as `defineSource` infers it from the client.
  *
@@ -130,9 +137,18 @@ export interface ScalarSchema {
  * @public
  */
 export interface DateSchema {
-  /** The JSON type of the value, a string, as JSON carries a date. */
+  /**
+   * The JSON type of the value, a string, as JSON carries a date. This is
+   * the same `type` as a {@link ScalarSchema} for a string, so `type` alone
+   * does not tell the two apart; `format` does.
+   */
   readonly type: "string";
-  /** The string is an RFC 3339 date-time, such as `2026-11-02T17:00:00.000Z`. */
+  /**
+   * The string is an RFC 3339 date-time, such as `2026-11-02T17:00:00.000Z`.
+   * This is what tells a date from a {@link ScalarSchema} of type
+   * `"string"`, which has no `format`: narrow a {@link DataSchema} with
+   * `"format" in schema`, as {@link schemaViolations} does.
+   */
   readonly format: "date-time";
 }
 
