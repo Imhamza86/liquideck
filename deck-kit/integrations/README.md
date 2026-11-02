@@ -71,7 +71,7 @@ so it never appears on a command line, in a shell history or in an agent's
 transcript. macOS shows no prompt for it. Until it is stored, the source's
 refresh fails with a message naming the secret and that command, and the
 key shows what it shows without data, never a zero. A test never reads the
-store unless it names it, `real: [source, userSecrets]`; otherwise it is
+store unless it hands it in, `secretStore: userSecrets`; otherwise it is
 handed a stand-in value, or the one it supplies as
 `secrets: { mactsApiKey: "…" }`.
 

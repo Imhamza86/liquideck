@@ -67,7 +67,7 @@ describe("the dev server", () => {
     const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
     const layoutModule = join(project, "layout.ts");
     await writeFile(layoutModule, "export default { device: 13, keys: [] };\n");
-    const server = await startDevServer({ layoutModule, secrets: store, open: false, port: 0 });
+    const server = await startDevServer({ layoutModule, secretStore: store, open: false, port: 0 });
     const served: string[] = [];
     try {
       const address = server.httpServer?.address() as AddressInfo;
@@ -101,7 +101,7 @@ describe("the dev server", () => {
     const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
     const layoutModule = join(project, "layout.ts");
     await writeFile(layoutModule, "export default { device: 13, keys: [] };\n");
-    const server = await startDevServer({ layoutModule, secrets: store, open: false, port: 0 });
+    const server = await startDevServer({ layoutModule, secretStore: store, open: false, port: 0 });
     try {
       const address = server.httpServer?.address() as AddressInfo;
       const port = String(address.port);

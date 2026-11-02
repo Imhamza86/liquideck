@@ -594,7 +594,7 @@ export interface SourceLogEntry {
 // @public
 export interface SourceOptions {
     readonly log?: SourceLog;
-    readonly secrets?: SecretStore;
+    readonly secretStore?: SecretStore;
 }
 
 // @public

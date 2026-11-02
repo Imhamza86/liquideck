@@ -41,7 +41,7 @@ export interface DevServerOptions {
   /** Absolute path of the user project's layout module. */
   readonly layoutModule: string;
   /** The user's secret store, which the page's sources read through the server. */
-  readonly secrets: SecretStore;
+  readonly secretStore: SecretStore;
   /** Whether to open the page in the browser once the server listens. */
   readonly open: boolean;
   /** The port to listen on; Vite's default when absent, and `0` for any free one. */
@@ -72,7 +72,7 @@ export async function startDevServer(options: DevServerOptions): Promise<ViteDev
     },
   });
 
-  server.middlewares.use(secretsRoute(options.secrets));
+  server.middlewares.use(secretsRoute(options.secretStore));
 
   // With `appType: "custom"` Vite serves no HTML itself; `/` is this page.
   server.middlewares.use((request, response, next) => {

@@ -132,7 +132,7 @@ export interface MountOptions {
    * own store, `userSecrets`, which the plugin reaches with nothing but the
    * `HOME` the Stream Deck app sets; a test hands in a store of its own.
    */
-  readonly secrets?: SecretStore;
+  readonly secretStore?: SecretStore;
   /**
    * Where each press the deck measured is reported, one line per release:
    * the control, the gesture delivered and the length measured, such as
@@ -293,7 +293,7 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
   });
 
   const bound = bindSources(layout, [], {
-    secrets: options.secrets ?? userSecrets,
+    secretStore: options.secretStore ?? userSecrets,
     ...(options.sourceLog === undefined ? {} : { log: options.sourceLog }),
   });
   const poller = createSourcePoller(bound.values(), { report });

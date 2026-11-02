@@ -72,8 +72,9 @@ export interface SourceClient<Shape extends DataShape, Name extends string = nev
    * The names of the secrets the fetch needs, such as an API key:
    * `secrets: ["mactsApiKey"]`. The user stores each one once, outside the
    * project, and the base hands its value to every fetch in
-   * {@link FetchContext.secrets}. A name is letters and digits, starting
-   * with a letter. Most clients need none and leave this out.
+   * {@link FetchContext.secrets}. A name is 1 to 64 letters and digits,
+   * starting with a letter, and each is declared once; `defineSource` throws
+   * a `RangeError` otherwise. Most clients need none and leave this out.
    */
   readonly secrets?: readonly Name[];
 
@@ -105,7 +106,9 @@ export interface FetchContext<Name extends string> {
   /**
    * The value of every secret the client declares, by name, read from the
    * surface's {@link SecretStore} for this fetch: `secrets.mactsApiKey`.
-   * Never empty: the fetch does not run while one is missing.
+   * Has a value for every name the client declares and no other; no value
+   * is empty, because the base does not run the fetch while a secret is
+   * missing or stored empty. Empty for a client that declares none.
    */
   readonly secrets: Readonly<Record<Name, string>>;
 }
@@ -136,7 +139,9 @@ export interface SecretStore {
    * failure a missing one causes: the command to run, never a value.
    *
    * @param name - The missing secret's name.
-   * @returns The sentence.
+   * @returns One sentence a person can follow to store the secret, such as
+   * the command to pipe it into; it never contains a value. The base
+   * appends it to the failure for a missing secret.
    */
   howToStore(name: string): string;
 }
@@ -170,7 +175,11 @@ export interface SourceDefinition<Data> {
    */
   readonly cadenceMs: number;
 
-  /** The names of the secrets the client declares; empty when it needs none. */
+  /**
+   * The names of the secrets the client declares, in the order declared,
+   * each 1 to 64 letters and digits starting with a letter and none twice;
+   * empty when it needs none.
+   */
   readonly secrets: readonly string[];
 
   /**
@@ -178,7 +187,9 @@ export interface SourceDefinition<Data> {
    * should prefer a live source's `refresh`, which reads the secrets and
    * adds the error shape and the logging.
    *
-   * @param context - The secrets the client declares, by name.
+   * @param context - The secrets the client declares, by name. Must hold a
+   * value for every name in {@link SourceDefinition.secrets}: the client's
+   * fetch reads each as present, and the type here cannot check it.
    * @returns The data for one fetch.
    */
   fetch(context: FetchContext<string>): Promise<Data>;
@@ -217,8 +228,8 @@ export interface SourceDefinition<Data> {
  * @returns The definition, with its schema published and its cadence settled,
  * ready to mount or mock.
  * @throws RangeError when `cadenceMs` is given and is not a positive number,
- * or a secret's name is not letters and digits starting with a letter, or
- * is named twice.
+ * or a secret's name is not 1 to 64 letters and digits starting with a
+ * letter, or is named twice.
  *
  * @public
  */
@@ -358,7 +369,7 @@ export interface SourceOptions {
    * to a store holding nothing, so a client that declares secrets fails
    * every refresh until a surface hands in a store.
    */
-  readonly secrets?: SecretStore;
+  readonly secretStore?: SecretStore;
 }
 
 /**
@@ -408,14 +419,15 @@ export interface Source<Data> {
  * same definition twice shares nothing but the client.
  *
  * @param definition - The client to mount.
- * @param options - Where the log goes.
+ * @param options - Where the log goes and where the client's declared
+ * secrets are read; by default the console and a store that holds nothing.
  * @returns A live source.
  *
  * @public
  */
 export function createSource<Data>(definition: SourceDefinition<Data>, options: SourceOptions = {}): Source<Data> {
   const log = options.log ?? logToConsole;
-  const store = options.secrets ?? NO_SECRETS;
+  const store = options.secretStore ?? NO_SECRETS;
   const listeners = new Set<(event: SourceEvent<Data>) => void>();
 
   async function refresh(): Promise<SourceEvent<Data>> {

@@ -715,7 +715,7 @@ Four choices, with their reasons:
   pre-data look. A value that reaches an error message, a cause or a
   schema violation is replaced by `[secret <name>]` before it is logged.
 - A test never reads the user's store unless it names it,
-  `real: [source, userSecrets]`. A real source that declares a secret is
+  `secretStore: userSecrets`. A real source that declares a secret is
   otherwise handed the value the test supplies (`secrets: { … }`) or a
   stand-in. The plugin reads the user's store by default. So does the
   dev run, through a route on its loopback-only server that answers the

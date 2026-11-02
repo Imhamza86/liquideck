@@ -29,5 +29,5 @@ if (layoutModule === undefined) {
   process.exit(2);
 }
 
-const server = await startDevServer({ layoutModule, secrets: userSecrets, open: true });
+const server = await startDevServer({ layoutModule, secretStore: userSecrets, open: true });
 server.printUrls();

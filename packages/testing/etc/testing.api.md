@@ -106,8 +106,9 @@ export interface StandIns {
 // @public
 export interface StandInsOptions {
     readonly actions?: readonly ActionStandIn[];
-    readonly real?: readonly (SourceDefinition<unknown> | ActionSink | SecretStore)[];
+    readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly secrets?: Readonly<Record<string, string>>;
+    readonly secretStore?: SecretStore;
     readonly sources?: readonly Source<unknown>[];
 }
 

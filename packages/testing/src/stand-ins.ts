@@ -17,7 +17,7 @@
  * Secrets follow the same rule. Only a real source reads one, and it reads
  * the values the test supplies, or a stand-in value for any it does not.
  * This package never imports the user's secret store, so a test reads it
- * only by naming that store in `real`.
+ * only by handing that store in as `secretStore`.
  *
  * The headless deck mounts every layout this way. The simulator is runtime
  * and never depends on this package, and it mounts nothing it is not given;
@@ -89,21 +89,26 @@ export interface StandInsOptions {
    * Values for the secrets the layout's sources declare, by name, handed to
    * the sources `real` names: `secrets: { mactsApiKey: "test-key" }`. A
    * secret a real source declares that nothing here supplies is handed the
-   * stand-in value `"stand-in mactsApiKey"`, unless `real` names a store to
-   * read it from. A source that is not real reads no secret.
+   * stand-in value `"stand-in mactsApiKey"`, unless `secretStore` gives a
+   * store to read it from. A source that is not real reads no secret.
    */
   readonly secrets?: Readonly<Record<string, string>>;
+  /**
+   * Where the sources `real` names read the secrets `secrets` does not
+   * supply: `secretStore: userSecrets` reads the user's own store. This is
+   * the only way a test reads a store, so the request is visible in the
+   * test. Defaults to none, so a real source is handed stand-in values.
+   */
+  readonly secretStore?: SecretStore;
   /**
    * The layout's own sources and sinks to run for real, each named by the
    * definition or the function the layout itself names:
    * `real: [openOmniFocus]` runs that sink wherever the layout binds it, and
-   * `real: [taskCounts]` mounts the real client of that source. A secret
-   * store here is where real sources read the secrets `secrets` does not
-   * supply: `real: [taskCounts, userSecrets]` reads the user's own store.
-   * This is the only way a test reaches a real one, so the request is
+   * `real: [taskCounts]` mounts the real client of that source. This is
+   * the only way a test reaches a real one, so the request is
    * visible in the test. Defaults to none.
    */
-  readonly real?: readonly (SourceDefinition<unknown> | ActionSink | SecretStore)[];
+  readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
 }
 
 /**
@@ -144,26 +149,21 @@ export interface StandIns {
   ): readonly FiredAction[];
 }
 
-/** Whether something a test names in `real` is a secret store rather than a source or a sink. */
-function isSecretStore(part: SourceDefinition<unknown> | ActionSink | SecretStore): part is SecretStore {
-  return typeof part === "object" && "read" in part;
-}
-
 /**
  * The store a test's real sources read: the values the test supplied, then
- * the store it named in `real`, or else a stand-in value, which says what
+ * the store it handed in, or else a stand-in value, which says what
  * it is so a test that sees it knows where it came from.
  */
-function secretsFor(supplied: Readonly<Record<string, string>>, real: SecretStore | undefined): SecretStore {
+function secretsFor(supplied: Readonly<Record<string, string>>, store: SecretStore | undefined): SecretStore {
   return {
     read: (name) => {
       const value = supplied[name];
       if (value !== undefined) {
         return Promise.resolve(value);
       }
-      return real === undefined ? Promise.resolve(`stand-in ${name}`) : real.read(name);
+      return store === undefined ? Promise.resolve(`stand-in ${name}`) : store.read(name);
     },
-    howToStore: (name) => real?.howToStore(name) ?? `Supply it in the test's secrets: { ${name}: "…" }.`,
+    howToStore: (name) => store?.howToStore(name) ?? `Supply it in the test's secrets: { ${name}: "…" }.`,
   };
 }
 
@@ -295,9 +295,8 @@ function standInFor(placement: Placement, actions: ActionSinks): ActionStandIn {
  * @throws RangeError when a supplied source names no source the layout
  * feeds from, sinks are supplied for a slot, dial or home nothing sits on,
  * `real` names a source the layout does not name or one a supplied source
- * already stands in for, `real` names a sink the layout binds nowhere or
- * more than one secret store, or a secret is supplied that no source the
- * layout names declares.
+ * already stands in for, `real` names a sink the layout binds nowhere, or
+ * a secret is supplied that no source the layout names declares.
  */
 export function standInsByPlacement(
   layout: DeckLayout,
@@ -325,11 +324,8 @@ export function standInsByPlacement(
   const bound = new Set(placements.flatMap((placement) => sinksIn(placement.actions ?? {})));
   const realSources = new Set<string>();
   const realSinks = new Set<ActionSink>();
-  const realStores: SecretStore[] = [];
   for (const part of options.real ?? []) {
-    if (isSecretStore(part)) {
-      realStores.push(part);
-    } else if (typeof part === "function") {
+    if (typeof part === "function") {
       if (!bound.has(part)) {
         throw new RangeError(`A real sink${part.name === "" ? "" : ` ${JSON.stringify(part.name)}`} was asked for, but the layout binds it nowhere.`);
       }
@@ -345,19 +341,16 @@ export function standInsByPlacement(
     }
   }
 
-  if (realStores.length > 1) {
-    throw new RangeError(`${String(realStores.length)} secret stores were asked for as real; a test reads at most one.`);
-  }
   const declared = new Set([...named.values()].flatMap((definition) => definition.secrets));
   for (const name of Object.keys(options.secrets ?? {})) {
     if (!declared.has(name)) {
       throw new RangeError(`A secret named ${JSON.stringify(name)} was supplied, but no source the layout names declares it.`);
     }
   }
-  const secrets = secretsFor(options.secrets ?? {}, realStores[0]);
+  const secretStore = secretsFor(options.secrets ?? {}, options.secretStore);
 
   const sources = [...named.values()].map(
-    (definition) => supplied.get(definition.name) ?? (realSources.has(definition.name) ? createSource(definition, { secrets }) : mockSource(definition)),
+    (definition) => supplied.get(definition.name) ?? (realSources.has(definition.name) ? createSource(definition, { secretStore }) : mockSource(definition)),
   );
 
   const taken = new Set(placements.map(addressOf));
@@ -403,7 +396,7 @@ export function standInsByPlacement(
  * @throws RangeError when a supplied source has a name the layout never
  * feeds anything from, `real` names a source the layout does not name or
  * one a supplied source already stands in for, `real` names a sink the
- * layout binds nowhere or more than one secret store, a secret is supplied
+ * layout binds nowhere, a secret is supplied
  * that no source the layout names declares, or sinks are supplied for a
  * slot, dial or home nothing sits on.
  *

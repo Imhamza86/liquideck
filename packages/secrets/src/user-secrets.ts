@@ -37,6 +37,10 @@ import type { SecretStore } from "@liquideck/core";
 /**
  * The user's secret store, which can also store a secret.
  *
+ * The `liquideck-secrets set` command stores, from a pipe, and a test calls
+ * `store` only against a temporary home folder. Deck code never stores: a
+ * value written in code is a value in the project.
+ *
  * @public
  */
 export interface UserSecretStore extends SecretStore {
@@ -78,7 +82,7 @@ function fileOf(name: string): string {
  * `~/.config/liquideck/secrets/`, outside every project.
  *
  * The plugin and the dev run read it for the sources a layout names. A
- * test reads it only by naming it, as `real: [taskCounts, userSecrets]`.
+ * test reads it only by handing it in, as `secretStore: userSecrets`.
  *
  * @public
  */

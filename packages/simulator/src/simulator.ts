@@ -395,14 +395,14 @@ export function createSimulator(options: SimulatorOptions): Simulator {
  * app through it.
  *
  * @param options - As for {@link createSimulator}.
- * @param secrets - The user's secret store, as the page reaches it, which
+ * @param secretStore - The user's secret store, as the page reaches it, which
  * the layout's own sources read the secrets they declare from.
  * @returns A deck model showing the layout once its first tick delivers.
  * @throws RangeError for the layout's own faults, as {@link createSimulator}
  * does.
  */
-export function createDevSimulator(options: SimulatorOptions, secrets: SecretStore): Simulator {
-  return mountSimulator(options, { secrets });
+export function createDevSimulator(options: SimulatorOptions, secretStore: SecretStore): Simulator {
+  return mountSimulator(options, { secretStore });
 }
 
 /** The table with every sink replaced by one that does nothing, at the same names. */
@@ -438,7 +438,7 @@ function standInAddress(standIn: ActionStandIn): string {
  * none were supplied to the layout's own, reading the given secret store,
  * when `dev` is set (the dev run) or to nothing when it is not.
  */
-function mountSimulator(options: SimulatorOptions, dev: { readonly secrets: SecretStore } | undefined): Simulator {
+function mountSimulator(options: SimulatorOptions, dev: { readonly secretStore: SecretStore } | undefined): Simulator {
   const connectLayout = dev !== undefined;
   const device = deviceFacts(options.layout.device);
   const now = options.now ?? (() => performance.now());
@@ -575,7 +575,7 @@ function mountSimulator(options: SimulatorOptions, dev: { readonly secrets: Secr
   // makes for any other is dropped unrefreshed, so nothing is ever fetched.
   const given = new Set<Source<unknown>>(options.sources);
   const bound = new Map(
-    [...bindSources(options.layout, options.sources, dev === undefined ? {} : { secrets: dev.secrets })].filter(
+    [...bindSources(options.layout, options.sources, dev === undefined ? {} : { secretStore: dev.secretStore })].filter(
       ([, source]) => connectLayout || given.has(source),
     ),
   );

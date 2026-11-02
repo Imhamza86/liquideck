@@ -54,7 +54,7 @@ describe("a source that declares a secret", () => {
     });
     const store = storeWith({ mactsApiKey: SENTINEL });
 
-    const event = await createSource(tasks, { secrets: store, log: () => undefined }).refresh();
+    const event = await createSource(tasks, { secretStore: store, log: () => undefined }).refresh();
 
     expect(tasks.secrets).toEqual(["mactsApiKey"]);
     expect(handed).toEqual([SENTINEL]);
@@ -71,7 +71,7 @@ describe("a source that declares a secret", () => {
       secrets: ["mactsApiKey"],
       fetch: () => Promise.resolve({ pastDue: 3 }),
     });
-    const source = createSource(tasks, { secrets: store, log: () => undefined });
+    const source = createSource(tasks, { secretStore: store, log: () => undefined });
 
     expect((await source.refresh()).type).toBe("failure");
     values["mactsApiKey"] = SENTINEL;
@@ -132,7 +132,7 @@ describe("a source whose secret is missing", () => {
     const ran: string[] = [];
     const { entries, log } = recordingLog();
 
-    const event = await createSource(needingKey(ran), { secrets: storeWith({}), log }).refresh();
+    const event = await createSource(needingKey(ran), { secretStore: storeWith({}), log }).refresh();
 
     expect(ran).toEqual([]);
     expect(event).toEqual({ type: "failure", message: 'tasks needs the secret "mactsApiKey", which is not stored. Run: store-it mactsApiKey' });
@@ -141,7 +141,7 @@ describe("a source whose secret is missing", () => {
 
   it("treats an empty value as not stored", async () => {
     const ran: string[] = [];
-    const event = await createSource(needingKey(ran), { secrets: storeWith({ mactsApiKey: "" }), log: () => undefined }).refresh();
+    const event = await createSource(needingKey(ran), { secretStore: storeWith({ mactsApiKey: "" }), log: () => undefined }).refresh();
 
     expect(ran).toEqual([]);
     expect(event).toMatchObject({ type: "failure", message: expect.stringContaining('needs the secret "mactsApiKey", which is not stored') as unknown });
@@ -151,7 +151,7 @@ describe("a source whose secret is missing", () => {
     const ran: string[] = [];
     const broken: SecretStore = { read: () => Promise.reject(new Error("permission denied")), howToStore: () => "" };
 
-    const event = await createSource(needingKey(ran), { secrets: broken, log: () => undefined }).refresh();
+    const event = await createSource(needingKey(ran), { secretStore: broken, log: () => undefined }).refresh();
 
     expect(ran).toEqual([]);
     expect(event).toEqual({ type: "failure", message: 'tasks could not read the secret "mactsApiKey": permission denied' });
@@ -179,7 +179,7 @@ describe("a secret's value", () => {
       secrets: ["mactsApiKey"],
       fetch: ({ secrets }) => fetch(secrets.mactsApiKey),
     });
-    return { entries, source: createSource(definition, { secrets: storeWith({ mactsApiKey: SENTINEL }), log }) };
+    return { entries, source: createSource(definition, { secretStore: storeWith({ mactsApiKey: SENTINEL }), log }) };
   }
 
   it("is scrubbed from a failure that quotes it, and from the logged cause and its chain", async () => {

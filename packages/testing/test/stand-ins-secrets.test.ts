@@ -109,7 +109,7 @@ describe("a real source that declares a secret, on the headless deck", () => {
   it("reads the store the test names in `real`, for the secrets it does not supply", async () => {
     handed.length = 0;
     const store = recordingStore({ mactsApiKey: SENTINEL });
-    const deck = createHeadlessDeck(layout, { real: [tasks, store] });
+    const deck = createHeadlessDeck(layout, { real: [tasks], secretStore: store });
     await deck.advance(tasks.cadenceMs);
 
     expect(store.reads).toEqual(["mactsApiKey"]);
@@ -119,7 +119,7 @@ describe("a real source that declares a secret, on the headless deck", () => {
   it("prefers a supplied value to the named store", async () => {
     handed.length = 0;
     const store = recordingStore({ mactsApiKey: SENTINEL });
-    const deck = createHeadlessDeck(layout, { real: [tasks, store], secrets: { mactsApiKey: "supplied" } });
+    const deck = createHeadlessDeck(layout, { real: [tasks], secretStore: store, secrets: { mactsApiKey: "supplied" } });
     await deck.advance(tasks.cadenceMs);
 
     expect(store.reads).toEqual([]);
@@ -137,11 +137,10 @@ describe("a real source that declares a secret, on the headless deck", () => {
     expect(deck.key(pastDue).renders.at(-1)).not.toEqual({ type: "text", text: "…" });
   });
 
-  it("refuses a secret no source declares, and two stores", () => {
+  it("refuses a secret no source declares", () => {
     expect(() => createHeadlessDeck(layout, { secrets: { weatherKey: "x" } })).toThrow(
       new RangeError('A secret named "weatherKey" was supplied, but no source the layout names declares it.'),
     );
-    expect(() => createHeadlessDeck(layout, { real: [recordingStore({}), recordingStore({})] })).toThrow(/2 secret stores were asked for as real/);
   });
 });
 
@@ -157,9 +156,8 @@ describe("a real source that declares a secret, on the simulator", () => {
   it("never reads the store the test wrote unless the test names it", async () => {
     handed.length = 0;
     const store = recordingStore({ mactsApiKey: SENTINEL });
-    for (const real of [[tasks], [tasks, store]] as const) {
-      await simulated(createStandIns(layout, { real }));
-    }
+    await simulated(createStandIns(layout, { real: [tasks] }));
+    await simulated(createStandIns(layout, { real: [tasks], secretStore: store }));
 
     expect(store.reads).toEqual(["mactsApiKey"]);
     expect(handed).toEqual(["stand-in mactsApiKey", SENTINEL]);
@@ -171,7 +169,7 @@ describe("a source whose secret is missing", () => {
     handed.length = 0;
     const values: Record<string, string> = {};
     const { entries, log } = recordingLog();
-    const source = createSource(tasks, { secrets: recordingStore(values), log });
+    const source = createSource(tasks, { secretStore: recordingStore(values), log });
     const deck = createHeadlessDeck(layout, { sources: [source] });
 
     await deck.advance(tasks.cadenceMs);
@@ -193,7 +191,7 @@ describe("a source whose secret is missing", () => {
 
   it("shows the same on the simulator", async () => {
     const { entries, log } = recordingLog();
-    const source = createSource(tasks, { secrets: recordingStore({}), log });
+    const source = createSource(tasks, { secretStore: recordingStore({}), log });
     const simulator = await simulated({ sources: [source] });
 
     expect(simulator.displayed(PAST_DUE)).toEqual({ type: "text", text: "…" });
@@ -218,9 +216,9 @@ describe("the sentinel", () => {
     const { entries, log } = recordingLog();
     const said: unknown[] = [];
     const paths = [
-      createSource(leaky, { secrets: recordingStore({ mactsApiKey: SENTINEL }), log }),
-      createSource(tasks, { secrets: recordingStore({ mactsApiKey: SENTINEL }), log }),
-      createSource(tasks, { secrets: recordingStore({}), log }),
+      createSource(leaky, { secretStore: recordingStore({ mactsApiKey: SENTINEL }), log }),
+      createSource(tasks, { secretStore: recordingStore({ mactsApiKey: SENTINEL }), log }),
+      createSource(tasks, { secretStore: recordingStore({}), log }),
     ];
     for (const source of paths) {
       const deck = createHeadlessDeck(layout, { sources: [source] });
