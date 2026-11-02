@@ -13,7 +13,10 @@
  * keeps the client's cadence too, so a deck polls the mock exactly as it
  * would the client. A test that must know the data (which task is on which
  * key) hands the mock fixed data to serve instead, and can hand it new data
- * mid-test to see a key change; the schema check stays.
+ * mid-test to see a key change; the schema check stays. Generated data
+ * covers every kind a shape can name: a date is a `Date`, and a field that
+ * may be missing is sometimes missing, so a key meets both cases from the
+ * mock alone.
  */
 
 import { createSource } from "@liquideck/core";
@@ -145,6 +148,26 @@ function quiet(): void {
 /** The most items a generated list holds; the fewest is one, so a list key always has something to show. */
 const MAX_LIST_ITEMS = 4;
 
+/**
+ * How often a field that may be missing is left out of generated data: one
+ * draw in four, so a few refreshes show a key both with the field and
+ * without it.
+ */
+const MISSING_CHANCE = 0.25;
+
+/**
+ * The moment generated dates are spread around, fixed rather than the
+ * clock's, so the same seed gives the same dates on every run: midnight UTC
+ * at the start of 2026.
+ */
+const DATES_AROUND_MS = Date.UTC(2026, 0, 1);
+
+/** How far either side of {@link DATES_AROUND_MS} a generated date may fall: thirty days, so it reads as a due date would. */
+const DATES_SPREAD_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Generated dates fall on a whole minute, as a date a person set would. */
+const MINUTE_MS = 60 * 1000;
+
 /** A few short words, so generated text reads on a key. */
 const WORDS = ["alpha", "bravo", "cedar", "delta", "ember", "fjord", "gamma", "haven", "iris", "jade", "kite", "lumen"] as const;
 
@@ -154,15 +177,17 @@ const WORDS = ["alpha", "bravo", "cedar", "delta", "ember", "fjord", "gamma", "h
  * seed. Integers are small and non-negative and numbers have two decimals,
  * since generated data ends up on keys and should read as a count would; a
  * list holds one to a few items, so a row of keys made from it is neither
- * empty nor overflowing.
+ * empty nor overflowing. A date is a `Date` within a month of a fixed
+ * moment, and a field that may be missing is left out now and then. A
+ * schema with no such field draws exactly as it did before they existed, so
+ * a seed keeps its data.
  */
 function generate(schema: DataSchema, random: () => number): unknown {
   switch (schema.type) {
     case "object": {
       const value: Record<string, unknown> = {};
-      for (const field of schema.required) {
-        const property = schema.properties[field];
-        if (property !== undefined) {
+      for (const [field, property] of Object.entries(schema.properties)) {
+        if (schema.required.includes(field) || random() >= MISSING_CHANCE) {
           value[field] = generate(property, random);
         }
       }
@@ -177,6 +202,10 @@ function generate(schema: DataSchema, random: () => number): unknown {
     case "number":
       return Math.round(random() * 10_000) / 100;
     case "string":
+      if ("format" in schema) {
+        const offset = Math.round(((random() * 2 - 1) * DATES_SPREAD_MS) / MINUTE_MS) * MINUTE_MS;
+        return new Date(DATES_AROUND_MS + offset);
+      }
       return WORDS[Math.floor(random() * WORDS.length)];
     case "boolean":
       return random() < 0.5;

@@ -257,6 +257,52 @@ for what the deck can do with OmniFocus should find it in one place. The
 action takes the state as the key names it ("past due") and, until ticket
 9 gives it a route, logs it.
 
+Decided (ticket 25), a source's shape can name a date and a field that
+may be missing. A date is `"date"`. The fetch returns a `Date`, the key's
+render receives that same `Date`, and the published schema says
+`{ "type": "string", "format": "date-time" }`. A field whose name ends in
+`?` may be missing, whatever its kind: `{ title: "string", "due?": "date" }`
+is a task whose due date may be missing. Its type is `Date | undefined`,
+and the published schema leaves `due` out of `required`. The framework
+refuses an invalid `Date`, a string or `null` for a date, and a missing
+field the shape did not mark, as it refuses any data outside the schema:
+the refresh fails, the key shows its stale marker, and the log names the
+field. This absorbs #85. Four choices, with their reasons:
+
+- A `Date`, not an ISO string. A source's data never leaves the process,
+  so the key gets what the fetch returned, and a render that compares or
+  formats a due date has a `Date` to do it with. One form means one way
+  to write a fetch and one check. The schema describes the date as JSON
+  writes a `Date`, which is what a tool reading the schema expects. A
+  fetch whose client hands it a string converts it in one expression,
+  `new Date(text)`, and the framework refuses the result if it names no
+  moment. Whether the fetch should also accept an ISO string is left to
+  Mike; the default is a `Date` only.
+- A `?` on the field's name, not a wrapper. `"due?": "date"` reads as
+  TypeScript's own optional field, keeps the shape one table of names to
+  kinds, and works for a nested shape or a list as well as a scalar. A
+  wrapper such as `optional("date")` would add a call to the shorthand
+  and a second way to write every kind. `defineSource` refuses a bare
+  `?`, and a name given both with and without one.
+- Missing is absent or `undefined`, never `null`. JSON Schema says "may
+  be missing" by leaving a field out of `required`; `null` would need a
+  union of types, which this subset does not have. One form of missing
+  means a key writes one check, `task.due === undefined`. The type names
+  the field always, as `Date | undefined`, so a fetch says
+  `due: undefined` for a task with none: a fetch that forgets the field
+  is a compile error, not a key that never shows a date.
+- The mock generates both. A date is a `Date` within 30 days of a fixed
+  moment, so a seed gives the same dates on every run. A field that may
+  be missing is left out on about one draw in four, so a few refreshes
+  show a key both ways. A shape with neither draws exactly as before.
+
+The date kind removes the first run's adapter only where a source passes
+a date through to a key, as a task row does. A source that turns dates
+into counts, as that run's did, still converts what its client returns,
+and how much it converts is set by the client's published type, not by
+the framework (the integrations guide's OmniFocus entry says what each
+route's typings show).
+
 ### 2. UI state
 
 One flexible layer for UI state that scales from a count inside a key to a
@@ -1249,8 +1295,13 @@ reorder.
     the sink log with the action and the placement, and the plugin logs it.
     Nothing waits for a sink. A sink stays a plain function until a secret
     needs a definition, and a test makes a stand-in fail with `failing`
-    and reads `failed`. The last is a date kind. The scenario is rerun
-    after it lands.
+    and reads `failed`. Decided (ticket 25, the sixth and last): a shape
+    names a date as `"date"`, which the fetch returns and the key receives
+    as a `Date` and the schema publishes as a `date-time` string, and a
+    field that may be missing by a `?` at the end of its name, typed as
+    its kind or `undefined` and left out of `required`. `null` is refused,
+    and the mock generates both. With it the sequence is complete, and the
+    scenario is rerun.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross
