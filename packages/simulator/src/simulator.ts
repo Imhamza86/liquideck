@@ -123,8 +123,10 @@ export interface SimulatorOptions {
    */
   readonly actions?: readonly ActionStandIn[];
   /**
-   * Where a failed sink is reported, with the action's name and the
-   * placement that fired it. `createStandIns` makes one that records each
+   * Where a failed sink of the layout's placements is reported, with the
+   * action's name and the placement that fired it. Sinks handed to `place`
+   * are called as they are, so one that throws throws out of the press.
+   * `createStandIns` makes one that records each
    * failure for its `failed`, so spreading the stand-ins in wires it.
    * Defaults to the console, as core's `bindActions` does.
    */

@@ -65,8 +65,8 @@ export interface FiredAction {
 }
 
 /**
- * One sink failure the deck reported, as a test reads it back by the place
- * that fired the action: `{ action: "open", message: "not installed" }`.
+ * One sink failure the deck reported: the action fired and its sink failed.
+ * A test reads it back by the place that fired the action: `{ action: "open", message: "not installed" }`.
  *
  * @public
  */
@@ -76,7 +76,10 @@ export interface FailedAction {
    * `child.action`.
    */
   readonly action: string;
-  /** Why the sink failed: the message of what it threw or rejected with. */
+  /**
+   * Why the sink failed: the message of the `Error` it threw or rejected
+   * with, or that value as a string when it is not an `Error`.
+   */
   readonly message: string;
 }
 
@@ -201,7 +204,8 @@ export interface StandIns {
   ): readonly FailedAction[];
   /**
    * Wait for every sink fired so far to finish, and for each failure among
-   * them to be reported.
+   * them to be reported. It does not wait for source refreshes;
+   * `Simulator.settled` does.
    *
    * @returns Resolves once they have; at once when none is in flight.
    */

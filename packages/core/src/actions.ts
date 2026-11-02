@@ -95,9 +95,9 @@ export type Act<Actions extends ActionShape> = [Actions] extends [never]
  * it rejects, or the sink throws, the deck reports the failure with the
  * action's name and where it was fired from, so the sink neither catches
  * nor logs its own failure. The result is typed `unknown` so that a sink
- * returning anything binds, `(n) => calls.push(n)` included: the deck waits
- * on a promise for its failure and ignores any other value, and what a
- * promise resolves to.
+ * returning anything binds, `(n) => calls.push(n)` included: the deck
+ * watches a promise for its rejection and ignores what it resolves to, and
+ * ignores any other value.
  *
  * Each sink is written as a method, as in {@link Act}, so it is compared
  * bivariantly; the layout's check still rejects a sink whose payload type
@@ -127,8 +127,9 @@ export type NoEntries = Readonly<Record<string, never>>;
 
 /**
  * A sink bound to one action: it takes the action's payload, or nothing for
- * an action declared `"none"`, and may return a promise, whose rejection the
- * deck reports; any other result is ignored. The parameter is `never` so
+ * an action declared `"none"`, and may return a promise. Once `bindActions`
+ * binds it, a throw or a rejection of that promise is reported by the deck;
+ * any other result is ignored. The parameter is `never` so
  * that a sink of any payload type, or of none, can stand here once the
  * layout's types have checked it against the action's kind.
  *

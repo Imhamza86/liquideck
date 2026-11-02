@@ -107,9 +107,17 @@ export interface SinkFailure {
    * flow's own action by name, a child's as `child.action`.
    */
   readonly action: string;
-  /** The placement that fired the action: the key, or the flow on its dial or home key. */
+  /**
+   * The placement that fired the action: the key, or the flow on its dial
+   * or home key. It is the same object the layout holds in `keys` or
+   * `flows`, and the key of the map `bindActions` returns.
+   */
   readonly placement: Placement;
-  /** Why the sink failed, for a log or a person: the error's own message. */
+  /**
+   * Why the sink failed, for a log or a person: the message of the `Error`
+   * it threw or rejected with, or that value as a string when it is not an
+   * `Error`.
+   */
   readonly message: string;
   /** What the sink threw, or what its promise rejected with. */
   readonly cause: unknown;
