@@ -175,7 +175,10 @@ export interface HeadlessSurface {
 }
 
 /**
- * One action a flow fired, as a test reads it back.
+ * One action a key or a flow fired, as a test reads it back:
+ * `{ action: "open", payload: "past due" }`, or `{ action: "openForecast" }`
+ * for an action that carries nothing, so a test asserts that it fired
+ * without writing a value nobody sent.
  *
  * @public
  */
@@ -185,8 +188,8 @@ export interface FiredAction {
    * `child.action`, so `volume.set` is the `set` of the child `volume`.
    */
   readonly action: string;
-  /** What the action carried. */
-  readonly payload: unknown;
+  /** What the action carried; absent for an action declared `"none"`. */
+  readonly payload?: unknown;
 }
 
 /**
@@ -480,15 +483,19 @@ function setSink(sinks: Record<string, ActionSink | Record<string, ActionSink>>,
 
 /**
  * Sinks for every declared action, by dotted name, that record each call
- * and then pass it on to the sink the given table binds, if any.
+ * and then pass it on, with the same arguments, to the sink the given table
+ * binds, if any. A call with no argument is an action that carries nothing,
+ * recorded with no payload.
  */
 function recordingSinks(declared: readonly string[], through: ActionSinks, fired: FiredAction[]): ActionSinks {
   const sinks: Record<string, ActionSink | Record<string, ActionSink>> = {};
   for (const name of declared) {
     const sink = sinkAt(through, name);
-    setSink(sinks, name, (payload: never) => {
-      fired.push({ action: name, payload });
-      sink?.(payload);
+    setSink(sinks, name, (...payload: [] | [never]) => {
+      fired.push(payload.length === 0 ? { action: name } : { action: name, payload: payload[0] });
+      if (sink !== undefined) {
+        Reflect.apply(sink, undefined, payload);
+      }
     });
   }
   return sinks;

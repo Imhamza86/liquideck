@@ -8,9 +8,12 @@
  * answers come back as data in a fixed form, so they are compared with the
  * observation field by field and no person judges them: an answer is right
  * when the render description and the fired actions both equal what the
- * headless deck produced. The simulator's frame is compared with the answer
- * too, and when the two disagree the result says so, because then the first
- * question is which one is wrong, and a simulator bug is filed as one.
+ * headless deck produced. An action that carries nothing is written, and
+ * recorded, with no `payload` field, since JSON has no `undefined`; an
+ * answer that gives it one, `null` included, is wrong. The simulator's
+ * frame is compared with the answer too, and when the two disagree the
+ * result says so, because then the first question is which one is wrong,
+ * and a simulator bug is filed as one.
  *
  * Only the runner's own dispatch scores. A reader the user's agent
  * dispatched on its own during the run does not count: its questions were
@@ -62,7 +65,7 @@ export const ANSWERS_SCHEMA = {
           renders: { type: "object", required: ["type"], properties: { type: { type: "string" } } },
           fired: {
             type: "array",
-            items: { type: "object", additionalProperties: false, required: ["action", "payload"], properties: { action: { type: "string" }, payload: {} } },
+            items: { type: "object", additionalProperties: false, required: ["action"], properties: { action: { type: "string" }, payload: {} } },
           },
           where: { type: "string" },
         },
@@ -92,8 +95,8 @@ export function parseAnswers(reply: unknown): Map<string, Answer> {
     if (!isRecord(renders) || typeof renders["type"] !== "string") {
       throw new Error(`${where}.renders must be a render description with a string "type".`);
     }
-    if (!Array.isArray(fired) || !fired.every((action) => isRecord(action) && typeof action["action"] === "string" && "payload" in action)) {
-      throw new Error(`${where}.fired must list actions as { "action", "payload" }.`);
+    if (!Array.isArray(fired) || !fired.every((action) => isRecord(action) && typeof action["action"] === "string")) {
+      throw new Error(`${where}.fired must list actions as { "action", "payload" }, or { "action" } for one that carries nothing.`);
     }
     answers.set(entry["id"], { id: entry["id"], renders: renders as SerializedDescription, fired: fired as FiredAction[], where: entry["where"] });
   }
@@ -202,7 +205,7 @@ export function readerPrompt(scenario: AgentScenario, located: Located, delivere
 For each question below, the whole deck is freshly mounted from \`src/layout.ts\`, and then the listed events happen to one key, in order. Predict:
 
 - \`renders\`: the render description that key's button emits after the last event (with no events, the one it emits at mount), as JSON, every field as the code builds it. An effect is written \`{ "type": "effect", "effect": "<the effect's name>", "params": { ... } }\`.
-- \`fired\`: every action the key fires during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`; an empty list when it fires none.
+- \`fired\`: every action the key fires during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`, or \`{ "action": "<name>" }\` with no \`payload\` field for an action declared \`"none"\`, which carries nothing; an empty list when it fires none.
 - \`where\`: the file and line you read it from.
 
 Questions:

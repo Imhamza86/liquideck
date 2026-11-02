@@ -6,13 +6,15 @@
 
 // @public
 export type Act<Actions extends ActionShape> = [Actions] extends [never] ? NoEntries : {
-    readonly [Name in keyof Actions]: {
+    readonly [Name in keyof Actions]: Actions[Name] extends "none" ? {
+        sink(): void;
+    }["sink"] : {
         sink(payload: PayloadOf<Actions[Name]>): void;
     }["sink"];
 };
 
 // @public
-export type ActionShape = Readonly<Record<string, ScalarKind | DataShape>>;
+export type ActionShape = Readonly<Record<string, ScalarKind | DataShape | "none">>;
 
 // @public
 export type ActionSink = (payload: never) => void;
