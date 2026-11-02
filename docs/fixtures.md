@@ -203,7 +203,15 @@ The runner is three steps, exported from `scripts/fixtures/run.ts`:
 A recorded scenario uses all three. The legibility phase uses the first to
 hand an agent a fresh copy of a fixture, skips the second because the agent
 makes the change in that copy, and uses the third to judge the result against
-the same `scenario.json`. The checks never look at how the change arrived,
+the same `scenario.json`. The first step has a command of its own for that:
+
+```bash
+node scripts/fixtures/prepare.ts counter-only dry-run-07
+```
+
+copies `fixtures/counter-only` to `temp/dry-run-07`, links the fixture's
+`node_modules` into it and prints the path; an agent then works in the copy
+and the fixture is never touched. The checks never look at how the change arrived,
 only at the changed project, and they report all five verdicts rather than
 stopping at the first failure, so the same scenario file serves both the
 recorded run in CI and a run driven by an agent.
