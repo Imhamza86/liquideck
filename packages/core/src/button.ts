@@ -19,8 +19,18 @@
  * rather than a zero or a blank; when data arrives again the mark clears.
  * The definition is told the mark only when it renders, so a data button
  * writes what stale looks like and nothing about how it came to be.
+ *
+ * A button that must reach the outside world on a press (open an app, say)
+ * fires an action, exactly as a flow does: it declares the actions by name
+ * and payload kind (`actions: { open: "string" }`), the layout binds a sink
+ * to each name, and `onInput` fires them through `act`. The calls are
+ * recorded while `onInput` runs and performed after it returns, so `onInput`
+ * stays a function of its arguments and a test runs the button with a
+ * recorder in the sinks' place.
  */
 
+import { boundSinks, checkSinks, recordingAct } from "./actions.js";
+import type { Act, ActionShape, ActionSinks } from "./actions.js";
 import type { InputEvent, KeyInput } from "./input.js";
 import type { RenderDescription } from "./render.js";
 import type { DataOf, DataShape } from "./schema.js";
@@ -54,11 +64,13 @@ export interface Freshness {
  * immutable: `onInput` returns the next state instead of changing the old one.
  * @typeParam Data - The data the button accepts from a source, as its
  * `accepts` shape describes it; `never` for a button that shows no data and
- * so receives taps alone.
+ * so receives presses alone.
+ * @typeParam Actions - The actions the button fires; `never` for a button
+ * that fires none.
  *
  * @public
  */
-export interface ButtonDefinition<State, Data = never> {
+export interface ButtonDefinition<State, Data = never, Actions extends ActionShape = never> {
   /**
    * The shape of data this button accepts, in the shorthand a source's shape
    * is written in (`{ overdue: "integer" }`); see `DataShape`.
@@ -71,21 +83,34 @@ export interface ButtonDefinition<State, Data = never> {
    */
   readonly accepts?: DataShape;
 
+  /**
+   * The actions this button fires, by name and payload kind, as a flow
+   * declares its own (`{ open: "string" }`; see `ActionShape`).
+   *
+   * This is the button's side of the contract with whatever performs them:
+   * the layout binds a sink to each name, checked for the payload kind
+   * when it does. Absent for a button that fires none.
+   */
+  readonly actions?: Actions;
+
   /** The state a freshly mounted button starts in. */
   readonly initialState: State;
 
   /**
-   * How an input event changes the state.
+   * How an input event changes the state, and which actions to fire for it.
    *
    * Pure: given the same state and event it returns the same next state and
-   * touches nothing else. Return `state` unchanged to ignore an event.
+   * fires the same actions. Return `state` unchanged to ignore an event.
    *
    * @param state - The state before the event.
-   * @param event - The input the surface delivered: a tap, or for a button
-   * that accepts data, new data from its source.
+   * @param event - The input the surface delivered: a tap or a hold, or for
+   * a button that accepts data, new data from its source.
+   * @param act - The button's actions, to fire by name. Calls are recorded
+   * and performed once `onInput` has returned. A button that declares no
+   * actions leaves it unread.
    * @returns The state after the event.
    */
-  onInput(state: State, event: InputEvent<Data>): State;
+  onInput(state: State, event: InputEvent<Data>, act: Act<Actions>): State;
 
   /**
    * How a state looks on the key.
@@ -104,10 +129,12 @@ export interface ButtonDefinition<State, Data = never> {
  * Author a button definition.
  *
  * This returns the definition unchanged; it exists so the state type is
- * inferred from `initialState`, the data type from `accepts`, and so a user
- * project reads as "this file defines a button" without any type annotation.
- * A button that declares `accepts` receives a source's data as input, typed
- * by the shape; one that declares none receives taps alone.
+ * inferred from `initialState`, the data type from `accepts`, the action
+ * names from `actions`, and so a user project reads as "this file defines a
+ * button" without any type annotation. A button that declares `accepts`
+ * receives a source's data as input, typed by the shape; one that declares
+ * none receives presses alone. A button that declares `actions` fires them
+ * through `act`, typed by their payload kinds.
  *
  * @example
  * ```ts
@@ -119,8 +146,12 @@ export interface ButtonDefinition<State, Data = never> {
  *
  * export const overdueCount = defineButton({
  *   accepts: { overdue: "integer" },
+ *   actions: { open: "string" },
  *   initialState: undefined as number | undefined,
- *   onInput: (count, event) => (event.type === "data" ? event.data.overdue : count),
+ *   onInput: (count, event, act) => {
+ *     if (event.type === "hold") act.open("overdue");
+ *     return event.type === "data" ? event.data.overdue : count;
+ *   },
  *   render: (count, { stale }) => ({
  *     type: "text",
  *     text: count === undefined ? "…" : stale ? `${String(count)} (stale)` : String(count),
@@ -130,15 +161,17 @@ export interface ButtonDefinition<State, Data = never> {
  *
  * @typeParam State - Inferred from `initialState`.
  * @typeParam Shape - Inferred from `accepts`; `never` when there is none.
+ * @typeParam Actions - Inferred from `actions`; `never` when there are none.
  * @param definition - The button's initial state, input handling and
- * rendering, and the shape of data it accepts if it shows any.
+ * rendering, the shape of data it accepts if it shows any, and the actions
+ * it fires if any.
  * @returns The same definition, typed for mounting.
  *
  * @public
  */
-export function defineButton<State, const Shape extends DataShape = never>(
-  definition: ButtonDefinition<State, DataOf<Shape>> & { readonly accepts?: Shape },
-): ButtonDefinition<State, DataOf<Shape>> {
+export function defineButton<State, const Shape extends DataShape = never, const Actions extends ActionShape = never>(
+  definition: ButtonDefinition<State, DataOf<Shape>, Actions> & { readonly accepts?: Shape },
+): ButtonDefinition<State, DataOf<Shape>, Actions> {
   return definition;
 }
 
@@ -164,13 +197,15 @@ export interface Button {
    * Apply what arrived at the key and describe how the button looks
    * afterwards.
    *
-   * A tap reaches the definition's `onInput`. A source's data event does too,
-   * and marks the data fresh. A source's failure reaches `onInput` not at
-   * all: the state is kept, and if data has arrived before, it is marked
-   * stale, so the key keeps showing its last data with the look the
-   * definition gives stale data. A surface delivers taps from the button's
-   * own key and the events of the one source the layout bound to it, so what
-   * arrives here is always input the definition was written for.
+   * A tap or a hold reaches the definition's `onInput`, and the actions it
+   * fires are then performed, in the order fired. A source's data event
+   * reaches `onInput` too, and marks the data fresh. A source's failure
+   * reaches `onInput` not at all: the state is kept, and if data has arrived
+   * before, it is marked stale, so the key keeps showing its last data with
+   * the look the definition gives stale data. If `onInput` throws, nothing
+   * is fired and the state is unchanged. A surface delivers presses from the
+   * button's own key and the events of the one source the layout bound to
+   * it, so what arrives here is always input the definition was written for.
    *
    * @param event - What arrived at the key.
    * @returns The render description for the state and freshness afterwards.
@@ -179,36 +214,63 @@ export interface Button {
 }
 
 /**
- * Mount a button definition as a live button with fresh state.
+ * Mount a button definition as a live button with fresh state, its actions
+ * bound to sinks.
  *
  * Each call creates an independent instance starting at the definition's
  * `initialState`, with no data and so nothing stale; mounting the same
- * definition twice shares nothing.
+ * definition twice shares nothing. Every action the definition declares
+ * must have a sink, and nothing else may: the layout's types check this
+ * where the layout is written, and this is where the erasure is checked
+ * again.
  *
  * @param definition - The button to mount.
+ * @param sinks - The sinks for its actions, by name; none for a button that
+ * declares none.
  * @returns A live button a surface can drive.
+ * @throws RangeError when an action the button declares has no sink, or a
+ * sink is given for an action it does not declare.
  *
  * @public
  */
-export function createButton<State, Data>(definition: ButtonDefinition<State, Data>): Button {
+export function createButton<State, Data, Actions extends ActionShape>(
+  definition: ButtonDefinition<State, Data, Actions>,
+  sinks: ActionSinks = {},
+): Button {
+  const bound = boundSinks(sinks);
+  checkSinks("The button", Object.keys(definition.actions ?? {}), bound);
   let state = definition.initialState;
   /** Whether a source has delivered data to this button yet. */
   let hasData = false;
   let stale = false;
   const look = (): RenderDescription => definition.render(state, { stale });
+  /**
+   * Run `onInput` for an event with a recording `act`, then perform what it
+   * fired. The layout's types hold the definition's parameters; a live
+   * button is where that erasure is undone, so `act` is handed as the
+   * erased shape.
+   */
+  function reduce(event: InputEvent<Data>): void {
+    const recorded: (() => void)[] = [];
+    state = definition.onInput(state, event, recordingAct("The button", bound, "", recorded) as Act<Actions>);
+    for (const fire of recorded) {
+      fire();
+    }
+  }
   return {
     render: look,
     deliver: (event) => {
       switch (event.type) {
         case "tap":
-          state = definition.onInput(state, event);
+        case "hold":
+          reduce(event);
           break;
         case "data":
           hasData = true;
           stale = false;
           // The layout's types hold that a button is fed only data it
           // accepts; a live button is where that erasure is undone.
-          state = definition.onInput(state, event as InputEvent<Data>);
+          reduce(event as InputEvent<Data>);
           break;
         case "failure":
           // Nothing new to show: keep the last data, and mark it stale if

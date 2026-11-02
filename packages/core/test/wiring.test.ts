@@ -220,7 +220,7 @@ describe("bindActions for flows on keys", () => {
 
   it("allows buttons under the region: they are covered, not displaced", () => {
     const layout = onKeys({}, [{ slot: { row: 1, column: 5 }, button: counter }]);
-    expect(bindActions(layout).size).toBe(1);
+    expect(bindActions(layout).size).toBe(2);
   });
 
   it("refuses a home or region outside the key grid", () => {
@@ -271,5 +271,38 @@ describe("bindActions for flows on keys", () => {
       ],
     });
     expect(bindActions(layout).size).toBe(2);
+  });
+});
+
+describe("bindActions for buttons", () => {
+  const openApp = (state: string): string => state;
+  /** A key that opens its app on a hold. */
+  const opener = defineButton({
+    actions: { open: "string" },
+    initialState: 0,
+    onInput: (n, event, act) => {
+      if (event.type === "hold") act.open("past due");
+      return n;
+    },
+    render: (n) => ({ type: "text", text: String(n) }),
+  });
+
+  it("binds a button to the layout's sinks, or a stand-in named by its slot", () => {
+    const placement = { slot: { row: 2, column: 0 }, button: opener, actions: { open: openApp } } as const;
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [placement] });
+    expect(bindActions(layout).get(placement)).toBe(placement.actions);
+    const standIn = { open: openApp };
+    expect(bindActions(layout, [{ slot: { row: 2, column: 0 }, actions: standIn }]).get(placement)).toBe(standIn);
+  });
+
+  it("binds a button that fires no action to no sinks at all", () => {
+    expect(bindActions({ device: STREAM_DECK_PLUS_XL, keys: [counterKey] }).get(counterKey)).toEqual({});
+  });
+
+  it("refuses a stand-in for a slot the layout places no button on", () => {
+    const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [counterKey] });
+    expect(() => bindActions(layout, [{ slot: { row: 3, column: 3 }, actions: { open: openApp } }])).toThrow(
+      /button at 3,3, but the layout places no button there/,
+    );
   });
 });

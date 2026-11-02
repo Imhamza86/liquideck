@@ -2,8 +2,11 @@
  * The LiquiDeck core runtime and authoring API.
  *
  * A user project authors buttons with `defineButton`: a button receives
- * `InputEvent`s and emits `RenderDescription`s, and all of its state lives
- * inside it. Surfaces (headless, simulator, the real deck) mount a
+ * `InputEvent`s (a `tap` or a `hold`, told apart by every surface on its
+ * own clock against `LONG_PRESS_MS`) and emits `RenderDescription`s, and
+ * all of its state lives inside it; a button that must reach the outside
+ * world fires `actions` it declares, through a recorded `act`, exactly as a
+ * flow does. Surfaces (headless, simulator, the real deck) mount a
  * definition with `createButton` and drive it through those two channels.
  * A user project lays out its deck with `defineLayout`: the device, which
  * button sits at which `KeySlot`, and which source feeds which button, as
@@ -29,14 +32,15 @@
  * `Freshness` its `render` is handed, so a key keeps its last data marked
  * stale and no button writes how. State that changes what an input does
  * lives in a flow, authored with `defineFlow`: a reducer over `FlowEvent`s
- * (the dial's `rotate` and `press`, and data for a flow that accepts it)
+ * (the dial's `rotate`, `press` and `hold`, and data for a flow that
+ * accepts it)
  * with a pure `surface` for the dial's strip slice, firing `actions` it
  * declares by name through a recorded `act`, and composing child reducers
  * (`defineReducer`; core ships `level`) whose state the runtime holds. The
  * layout places a flow on a dial, or on a home key with a `KeyRegion` it may
- * borrow, and binds a sink to each action, checked at compile time like
- * sources; the surface supplies the sinks through `bindActions` and mounts
- * the flow with `createFlow`; a strip slice is rendered with
+ * borrow, and binds a sink to each action, a button's or a flow's, checked
+ * at compile time like sources; the surface supplies the sinks through
+ * `bindActions` and mounts the flow with `createFlow`; a strip slice is rendered with
  * `renderSliceImage`. A flow on keys hears a `tap` by the name it gave the
  * key (`HOME_KEY` for its home), and shows `FlowKey`s over its region; every
  * surface resolves those to slots through one `createOverlay`, which keeps
@@ -53,15 +57,12 @@ export type { Button, ButtonDefinition, Freshness } from "./button.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export { defineEffect } from "./effect.js";
+export type { Act, ActionShape, ActionSink, ActionSinks, NoEntries, PayloadOf } from "./actions.js";
 export type { Effect } from "./effect.js";
 export { pulse } from "./effects/pulse.js";
 export type { PulseParams } from "./effects/pulse.js";
 export { HOME_KEY, createFlow, defineFlow, defineReducer } from "./flow.js";
 export type {
-  Act,
-  ActionShape,
-  ActionSink,
-  ActionSinks,
   ChildStates,
   Children,
   ControlEvent,
@@ -74,20 +75,20 @@ export type {
   FlowSinks,
   FlowSurface,
   KeyTapEvent,
-  NoEntries,
-  PayloadOf,
   PressEvent,
   Reducer,
   RotateEvent,
 } from "./flow.js";
 export { level } from "./flows/level.js";
 export type { LevelOptions } from "./flows/level.js";
-export type { InputEvent, KeyInput, TapEvent } from "./input.js";
+export type { HoldEvent, InputEvent, KeyInput, TapEvent } from "./input.js";
 export { renderKeyImage, renderSliceImage } from "./key-image.js";
 export { defineLayout, placedSlots } from "./layout.js";
 export type {
   BoundFlowSource,
   BoundFlows,
+  BoundKeyActions,
+  BoundKeySource,
   BoundKeys,
   BoundSinks,
   DeckLayout,
@@ -103,6 +104,7 @@ export type { HeldSlot, Overlay, OverlayChange } from "./overlay.js";
 export type { FrameDescription, GlowingFrame, IconDescription, IconName, RingDescription, TextDescription, UnlitFrame } from "./frame.js";
 export type { EffectDescription, RenderDescription } from "./render.js";
 export { createSourcePoller } from "./polling.js";
+export { LONG_PRESS_MS, isLongPress } from "./press.js";
 export type { SourcePoller, SourcePollerOptions } from "./polling.js";
 export { createRenderScheduler } from "./scheduler.js";
 export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
@@ -123,4 +125,4 @@ export type {
   SourceOptions,
 } from "./source.js";
 export { bindActions, bindSources } from "./wiring.js";
-export type { ActionStandIn, DialStandIn, RegionStandIn } from "./wiring.js";
+export type { ActionStandIn, DialStandIn, KeyStandIn, RegionStandIn } from "./wiring.js";
