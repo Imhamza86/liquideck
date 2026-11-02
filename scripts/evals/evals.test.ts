@@ -33,12 +33,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { loadLayout } from "../fixtures/checks.ts";
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
-import { isolationProblems, readerReply, sessionEnv } from "./claude.ts";
+import { agentArgs, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
 import { checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy, parseAnswers } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
-import { pnpm, prepareRun } from "./run-dir.ts";
+import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
@@ -113,6 +113,17 @@ describe("the omnifocus-counts scenario", () => {
     expect(scenario.keys.map((key) => key.state)).toEqual(["pastDue", "dueToday", "dueSoon"]);
     expect(scenario.questions.length).toBeGreaterThan(0);
     await expect(readScenario(OMNIFOCUS_COUNTS)).rejects.toThrow(/agent-driven scenario/);
+  });
+
+  it("names the model every run uses, Mike's call: Sonnet 5.5", async () => {
+    expect((await readAgentScenario(OMNIFOCUS_COUNTS)).model).toBe("claude-sonnet-5-5");
+  });
+
+  it("refuses a scenario that does not name its model", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "liquideck-scenario-"));
+    const raw = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "scenario.json"), "utf8")) as Record<string, unknown>;
+    await writeFile(join(dir, "scenario.json"), JSON.stringify({ ...raw, model: undefined }));
+    await expect(readAgentScenario(dir)).rejects.toThrow(/"model" must name the model/);
   });
 
   it("is listed with the agent-driven scenarios and never with the recorded ones", async () => {
@@ -296,6 +307,23 @@ describe("a session's environment and isolation", () => {
       'plugin "superpowers" from "/Users/someone/.claude/plugins/superpowers" is loaded',
       'MCP server "github" is loaded',
     ]);
+  });
+
+  it("passes the scenario's model to the agent's session, first turn and resumed, and to the reader's", () => {
+    const paths = runPaths("/runs/r");
+    const named = (args: readonly string[]): string | undefined => args[args.indexOf("--model") + 1];
+    expect(named(agentArgs(paths, "claude-sonnet-5-5", undefined))).toBe("claude-sonnet-5-5");
+    expect(named(agentArgs(paths, "claude-sonnet-5-5", "session"))).toBe("claude-sonnet-5-5");
+    expect(named(readerArgs(paths, "claude-sonnet-5-5", {}))).toBe("claude-sonnet-5-5");
+  });
+
+  it("stops a session whose first message runs another model than the scenario's (the dry run inherited Fable 5.1)", () => {
+    const init = { type: "system", subtype: "init", model: "claude-sonnet-5-5", plugins: [{ name: "deck-kit", path: "/runs/r/deck-kit" }], mcp_servers: [] };
+    expect(sessionProblems(init, "claude-sonnet-5-5")).toEqual([]);
+    expect(sessionProblems({ ...init, model: "claude-fable-5-1" }, "claude-sonnet-5-5")).toEqual([
+      'the session runs "claude-fable-5-1", not the scenario\'s model "claude-sonnet-5-5"',
+    ]);
+    expect(sessionProblems({ ...init, mcp_servers: [{ name: "github" }] }, "claude-sonnet-5-5")).toEqual(['MCP server "github" is loaded']);
   });
 
   it("reads the reader's reply from structured output, or from a fenced block in the result", () => {

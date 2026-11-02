@@ -221,6 +221,9 @@ as above:
 
 - `sentences`: what the user says, in order, word for word.
 - `persona`: who the supervisor answers as.
+- `model`: the model id every session of a run uses, the agent's and the
+  reader's, so runs compare on one model rather than on whatever a
+  configuration defaults to. Required.
 - `counts` and `keys`: the mocked counts, and the keys the finished deck must
   have. A key is found by what it shows, never by its slot, since the agent
   chooses where it goes: `shows` is a case-insensitive pattern that must
@@ -261,15 +264,17 @@ installs.
 
 `turn.ts` sends one line to the agent's session, starting it on the first
 turn and resuming it after, and prints the reply for the supervisor to
-answer. The session runs under the run's own configuration directory with
-deck-kit loaded and nothing else, and a turn whose session loaded anything
-else is stopped before the agent works. That directory is not signed in, so
+answer. The session runs under the run's own configuration directory on the
+scenario's model, with deck-kit loaded and nothing else, and a turn whose
+session loaded anything else, or runs another model, is stopped before the
+agent works. That directory is not signed in, so
 the shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 `ANTHROPIC_API_KEY`.
 
 `score.ts` runs the checks on the project the agent left (`diff-in-scope`
 against the baseline, `layers`, `keys`, `profile`, `tests`), observes every
-question, dispatches `deck-kit:reader` once under its own configuration, and
+question, dispatches `deck-kit:reader` once under its own configuration on
+the scenario's model, and
 writes the facts, the checks and the scored prediction into the results
 file, keeping the hand-scored parts. `--answers <file>` scores answers
 supplied in the reader's form instead of dispatching.

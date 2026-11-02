@@ -882,6 +882,18 @@ reaches it. No MCP server loads, so the design-time read of a real
 OmniFocus described above is not part of this run: the run uses mocked
 sources only.
 
+Decided (ticket 19), the model is pinned (Mike's call): every session of
+a run, the agent's and the reader's, runs Sonnet 5.5
+(`claude-sonnet-5-5`). Runs compare only on one model, and an empty
+configuration directory leaves the choice to the account's default: the
+first run took Sonnet 5.5 that way, while the deck-kit dry run had taken
+Fable 5.1 from the supervisor's own settings. The model is a property of
+what is measured, so the scenario names it in its `scenario.json` as
+`model`, which an agent-driven scenario must carry. Both sessions are
+started with `--model`, and the driver stops a turn whose session's first
+message names another model, as it stops a leaky one. The first run
+already ran Sonnet 5.5 and stays the baseline.
+
 Decided (ticket 19), the driver ships. `scripts/evals/turn.ts` sends one
 line of the user's to the agent's session, starting it or resuming it, and
 appends every message to the run's transcript. It records each turn's

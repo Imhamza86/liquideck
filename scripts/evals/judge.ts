@@ -144,15 +144,16 @@ export function scoreQuestions(scenario: AgentScenario, located: Located, observ
 
 /**
  * Dispatch the reader on the finished project, once, under the run's
- * reader configuration, and keep the prompt and the reply in `reader/`.
+ * reader configuration, on the scenario's model, and keep the prompt and
+ * the reply in `reader/`.
  *
  * @returns The answers, and a line describing the dispatch for the results.
  * @throws Error when the dispatch fails or its reply is not in the answer form.
  */
-export async function dispatchReader(paths: RunPaths, prompt: string): Promise<{ answers: Map<string, Answer>; dispatch: string }> {
+export async function dispatchReader(paths: RunPaths, model: string, prompt: string): Promise<{ answers: Map<string, Answer>; dispatch: string }> {
   await mkdir(paths.reader, { recursive: true });
   await writeFile(join(paths.reader, "prompt.md"), prompt);
-  const output = await runClaude(readerArgs(paths, ANSWERS_SCHEMA), { cwd: paths.project, env: sessionEnv(paths.readerConfig), input: prompt });
+  const output = await runClaude(readerArgs(paths, model, ANSWERS_SCHEMA), { cwd: paths.project, env: sessionEnv(paths.readerConfig), input: prompt });
   await writeFile(join(paths.reader, "result.json"), output.stdout);
   if (output.code !== 0) {
     throw new Error(`the reader's dispatch exited ${String(output.code)}:\n${output.stderr || output.stdout}`);

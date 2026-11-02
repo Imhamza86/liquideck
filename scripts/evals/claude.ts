@@ -71,15 +71,18 @@ export function sessionEnv(configDir: string, from: NodeJS.ProcessEnv = process.
  * The arguments for one turn of the user's agent.
  *
  * @param paths - The run.
+ * @param model - The model the scenario names.
  * @param sessionId - The session to resume, after the first turn.
  * @returns The arguments to `claude`; the user's line goes on stdin.
  */
-export function agentArgs(paths: RunPaths, sessionId: string | undefined): string[] {
+export function agentArgs(paths: RunPaths, model: string, sessionId: string | undefined): string[] {
   return [
     "-p",
     "--output-format",
     "stream-json",
     "--verbose",
+    "--model",
+    model,
     "--plugin-dir",
     paths.deckKit,
     "--permission-mode",
@@ -92,18 +95,21 @@ export function agentArgs(paths: RunPaths, sessionId: string | undefined): strin
 
 /**
  * The arguments for the reader's dispatch: the session runs as
- * `deck-kit:reader`, with its three tools and nothing else, and must reply
- * in the given JSON Schema.
+ * `deck-kit:reader`, with its three tools and nothing else, on the model
+ * the scenario names, and must reply in the given JSON Schema.
  *
  * @param paths - The run.
+ * @param model - The model the scenario names.
  * @param schema - The JSON Schema of the reply.
  * @returns The arguments to `claude`; the prompt goes on stdin.
  */
-export function readerArgs(paths: RunPaths, schema: unknown): string[] {
+export function readerArgs(paths: RunPaths, model: string, schema: unknown): string[] {
   return [
     "-p",
     "--output-format",
     "json",
+    "--model",
+    model,
     "--plugin-dir",
     paths.deckKit,
     "--agent",
@@ -190,6 +196,26 @@ export function isolationProblems(init: unknown): string[] {
   const servers = Array.isArray(init["mcp_servers"]) ? init["mcp_servers"] : [];
   for (const server of servers) {
     problems.push(`MCP server ${JSON.stringify(isRecord(server) ? server["name"] : server)} is loaded`);
+  }
+  return problems;
+}
+
+/**
+ * Everything in a session's first message that makes it not the session the
+ * scenario measures: anything loaded besides deck-kit and Claude Code's own
+ * (see {@link isolationProblems}), or a model other than the one the
+ * scenario names. A turn with any of these is stopped before the agent
+ * works, since its run would not compare with the others.
+ *
+ * @param init - The `system`/`init` message of a stream-json session.
+ * @param model - The model the scenario names.
+ * @returns One line per problem.
+ */
+export function sessionProblems(init: unknown, model: string): string[] {
+  const problems = isolationProblems(init);
+  const running = isRecord(init) ? init["model"] : undefined;
+  if (running !== model) {
+    problems.push(`the session runs ${JSON.stringify(running)}, not the scenario's model ${JSON.stringify(model)}`);
   }
   return problems;
 }

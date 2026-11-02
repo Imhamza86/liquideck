@@ -8,23 +8,27 @@
  * the run's `transcript.jsonl`, records the session's cost so far and the
  * turn's duration in `run.json`, and prints the agent's reply for the
  * supervisor to answer as the persona. The session runs under the run's own configuration
- * directory, so the shell must hold a credential (see `claude.ts`). On the
- * first message the session is checked for anything loaded besides deck-kit
- * and Claude Code's own; if there is anything, the turn is stopped before
+ * directory, on the model the scenario names, so the shell must hold a
+ * credential (see `claude.ts`). On the first message the session is checked
+ * for anything loaded besides deck-kit and Claude Code's own, and for a model
+ * other than the scenario's; if either is found, the turn is stopped before
  * the agent does any work.
  */
 import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
-import { agentArgs, isolationProblems, runClaude, sessionEnv } from "./claude.ts";
+import { agentArgs, runClaude, sessionEnv, sessionProblems } from "./claude.ts";
 import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
 import type { TurnRecord } from "./run-dir.ts";
+import { readAgentScenario } from "./scenario.ts";
 
 /** The fields of a record that hold a value, so an unknown fact stays absent rather than `undefined`. */
 function definedOnly(fields: Record<string, string | undefined>): Record<string, string> {
   return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
 
+const root = new URL("../../", import.meta.url).pathname;
 const [dir, line] = process.argv.slice(2);
 
 if (dir === undefined || line === undefined || line === "") {
@@ -33,9 +37,10 @@ if (dir === undefined || line === undefined || line === "") {
 } else {
   const paths = runPaths(dir);
   const record = await readRunRecord(paths);
+  const { model } = await readAgentScenario(join(root, "scenarios", record.scenario));
   const startedAt = new Date();
-  const facts: { sessionId?: string; version?: string; model?: string; isolation: string[]; result?: Record<string, unknown> } = { isolation: [] };
-  const output = await runClaude(agentArgs(paths, record.sessionId), {
+  const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown> } = { problems: [] };
+  const output = await runClaude(agentArgs(paths, model, record.sessionId), {
     cwd: paths.project,
     env: sessionEnv(paths.agentConfig),
     input: line,
@@ -45,8 +50,8 @@ if (dir === undefined || line === undefined || line === "") {
         facts.sessionId = String(message["session_id"]);
         facts.version = String(message["claude_code_version"]);
         facts.model = String(message["model"]);
-        facts.isolation = isolationProblems(message);
-        return facts.isolation.length === 0;
+        facts.problems = sessionProblems(message, model);
+        return facts.problems.length === 0;
       }
       if (isRecord(message) && message["type"] === "result") {
         facts.result = message;
@@ -55,8 +60,8 @@ if (dir === undefined || line === undefined || line === "") {
     },
   });
   await appendFile(paths.transcript, output.stdout.endsWith("\n") || output.stdout === "" ? output.stdout : `${output.stdout}\n`);
-  if (facts.isolation.length > 0) {
-    console.error(`stopped: the session is not isolated:\n${facts.isolation.map((problem) => `  ${problem}`).join("\n")}`);
+  if (facts.problems.length > 0) {
+    console.error(`stopped: the session is not the one the scenario measures:\n${facts.problems.map((problem) => `  ${problem}`).join("\n")}`);
     process.exitCode = 1;
   } else if (facts.result === undefined) {
     console.error(`the turn ended without a result (exit ${String(output.code)}):\n${output.stderr}`);

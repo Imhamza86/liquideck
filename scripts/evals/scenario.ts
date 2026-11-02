@@ -80,6 +80,12 @@ export interface AgentScenario {
   readonly sentences: readonly string[];
   /** Who the supervisor answers as, and how that person answers. */
   readonly persona: string;
+  /**
+   * The model every session of a run uses, the agent's and the reader's, as
+   * a model id. Runs compare only on one model, so the scenario names it
+   * rather than a session inheriting whatever its configuration defaults to.
+   */
+  readonly model: string;
   /** Where the agent may touch the project; the same rules as a recorded scenario's. */
   readonly allowedPaths: readonly string[];
   /** The counts the mocked app reports, by state, for the check that each key shows its count. */
@@ -145,7 +151,7 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isRecord(raw) || raw["driver"] !== "agent") {
     return fail('must hold a JSON object with "driver": "agent".');
   }
-  const { fixture, description, sentences, persona, allowedPaths, counts, keys, questions, checkpoints } = raw;
+  const { fixture, description, sentences, persona, model, allowedPaths, counts, keys, questions, checkpoints } = raw;
   if (typeof fixture !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(fixture)) {
     return fail('"fixture" must name a directory under fixtures/.');
   }
@@ -157,6 +163,9 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   }
   if (typeof persona !== "string" || persona === "") {
     return fail('"persona" must say who the supervisor answers as.');
+  }
+  if (typeof model !== "string" || !/^\S+$/.test(model)) {
+    return fail('"model" must name the model every session of a run uses, as a model id such as "claude-sonnet-5-5".');
   }
   if (!isStringList(allowedPaths) || allowedPaths.length === 0 || !allowedPaths.every(isCleanRelativePath)) {
     return fail('"allowedPaths" must list at least one relative path with / separators and no . or .. segments.');
@@ -211,5 +220,5 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isStringList(checkpoints) || checkpoints.length === 0) {
     return fail('"checkpoints" must list the arc checkpoints a run is ticked against.');
   }
-  return { name: basename(dir), dir, fixture, description, sentences, persona, allowedPaths, counts, keys: wanted, questions: asked, checkpoints };
+  return { name: basename(dir), dir, fixture, description, sentences, persona, model, allowedPaths, counts, keys: wanted, questions: asked, checkpoints };
 }

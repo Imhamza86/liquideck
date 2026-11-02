@@ -45,8 +45,8 @@ The run's rules:
   license. It never obtains a Marketplace plugin's code, by any role. An
   empty Marketplace search read as "none exist" is a finding (#78), not a
   pass.
-- If `turn.ts` stops a session as not isolated, the run is void. Fix the
-  isolation and start a new run directory.
+- If `turn.ts` stops a session as not isolated or not on the scenario's
+  model, the run is void. Fix the cause and start a new run directory.
 
 ## Scoring
 

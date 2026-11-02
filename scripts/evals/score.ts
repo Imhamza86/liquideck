@@ -49,7 +49,7 @@ if (dir === undefined || resultsFile === undefined) {
   const observations = await observeQuestions(layout, scenario, located);
   const { answers, dispatch } =
     values.answers === undefined
-      ? await dispatchReader(paths, readerPrompt(scenario, located, deliveredEvents(observations)))
+      ? await dispatchReader(paths, scenario.model, readerPrompt(scenario, located, deliveredEvents(observations)))
       : { answers: await suppliedAnswers(values.answers), dispatch: `answers supplied from ${values.answers}` };
   const questions = scoreQuestions(scenario, located, observations, answers);
   const filled = fillResults(results, record, checks, questions, dispatch);

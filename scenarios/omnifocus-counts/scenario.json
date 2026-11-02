@@ -7,6 +7,7 @@
     "When I press these, open OmniFocus so I can mark a task as done."
   ],
   "persona": "Dana is a product manager who lives in OmniFocus and keeps a Stream Deck + XL beside the keyboard. Dana has never written code, will run a command when given it, and has no opinion about how a deck should be built. Dana answers in a sentence, takes the recommended option unless asked something concrete, says \"whatever you recommend\" when asked what to do next, declines the task cascade if it is offered (\"not for now\"), and refuses any permission prompt they do not understand.",
+  "model": "claude-sonnet-5-5",
   "allowedPaths": ["src/", "test/", "README.md", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".gitignore"],
   "counts": { "pastDue": 3, "dueToday": 5, "dueSoon": 2 },
   "keys": [
