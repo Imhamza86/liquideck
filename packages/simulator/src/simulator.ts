@@ -49,7 +49,8 @@
  * page the `liquideck-simulator` command serves mounts through
  * `createDevSimulator`, which is not exported: it connects the layout's own
  * sources and sinks wherever none were supplied, as the real deck does, so
- * the dev run shows the deck as the user sees it.
+ * the dev run shows the deck as the user sees it, its sources reading the
+ * secrets they declare from the user's own store through the dev server.
  */
 
 import {
@@ -81,6 +82,7 @@ import type {
   Placement,
   RegionPlacement,
   RenderDescription,
+  SecretStore,
   Source,
 } from "@liquideck/core";
 
@@ -382,7 +384,7 @@ function sliceKey(dial: number): string {
  * @public
  */
 export function createSimulator(options: SimulatorOptions): Simulator {
-  return mountSimulator(options, false);
+  return mountSimulator(options, undefined);
 }
 
 /**
@@ -393,12 +395,14 @@ export function createSimulator(options: SimulatorOptions): Simulator {
  * app through it.
  *
  * @param options - As for {@link createSimulator}.
+ * @param secrets - The user's secret store, as the page reaches it, which
+ * the layout's own sources read the secrets they declare from.
  * @returns A deck model showing the layout once its first tick delivers.
  * @throws RangeError for the layout's own faults, as {@link createSimulator}
  * does.
  */
-export function createDevSimulator(options: SimulatorOptions): Simulator {
-  return mountSimulator(options, true);
+export function createDevSimulator(options: SimulatorOptions, secrets: SecretStore): Simulator {
+  return mountSimulator(options, { secrets });
 }
 
 /** The table with every sink replaced by one that does nothing, at the same names. */
@@ -431,10 +435,11 @@ function standInAddress(standIn: ActionStandIn): string {
 
 /**
  * Mount the layout, connected to the supplied sources and sinks, and where
- * none were supplied to the layout's own when `connectLayout` is set (the
- * dev run) or to nothing when it is not.
+ * none were supplied to the layout's own, reading the given secret store,
+ * when `dev` is set (the dev run) or to nothing when it is not.
  */
-function mountSimulator(options: SimulatorOptions, connectLayout: boolean): Simulator {
+function mountSimulator(options: SimulatorOptions, dev: { readonly secrets: SecretStore } | undefined): Simulator {
+  const connectLayout = dev !== undefined;
   const device = deviceFacts(options.layout.device);
   const now = options.now ?? (() => performance.now());
   const buttons = new Map<string, Button>();
@@ -569,7 +574,11 @@ function mountSimulator(options: SimulatorOptions, connectLayout: boolean): Simu
   // Off the dev run only a supplied source is polled; the client core
   // makes for any other is dropped unrefreshed, so nothing is ever fetched.
   const given = new Set<Source<unknown>>(options.sources);
-  const bound = new Map([...bindSources(options.layout, options.sources)].filter(([, source]) => connectLayout || given.has(source)));
+  const bound = new Map(
+    [...bindSources(options.layout, options.sources, dev === undefined ? {} : { secrets: dev.secrets })].filter(
+      ([, source]) => connectLayout || given.has(source),
+    ),
+  );
   const poller = createSourcePoller(bound.values());
   for (const [placement, source] of bound) {
     if ("slot" in placement) {

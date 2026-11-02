@@ -18,11 +18,14 @@ import {
   defineSource,
   level,
 } from "@liquideck/core";
-import type { InputEvent, KeyPlacement, Source } from "@liquideck/core";
+import type { InputEvent, KeyPlacement, SecretStore, Source } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createSimulator } from "../src/index.js";
 import { createDevSimulator } from "../src/simulator.js";
+
+/** The secret store the dev-run tests hand in: their layouts' sources declare no secrets, so nothing is ever read from it. */
+const nothingStored: SecretStore = { read: () => Promise.resolve(undefined), howToStore: () => "" };
 
 /** A button that shows every event it has received, as text. */
 const recorder = defineButton({
@@ -253,7 +256,7 @@ describe("createSimulator", () => {
       ],
     });
     const clock = { now: 0 };
-    const simulator = createDevSimulator({ layout, now: () => clock.now });
+    const simulator = createDevSimulator({ layout, now: () => clock.now }, nothingStored);
     simulator.click(slot);
     expect(opened).toEqual([]);
     simulator.down(slot);
@@ -468,7 +471,7 @@ describe("createSimulator with sources", () => {
 
   it("mounts the definition itself on the dev run when no source is supplied for it, and polls that too", async () => {
     const clock = { now: 0 };
-    const simulator = createDevSimulator({ layout: { device: STREAM_DECK_PLUS_XL, keys: [{ slot, button: overdueCount, source: taskCounts }] }, now: () => clock.now });
+    const simulator = createDevSimulator({ layout: { device: STREAM_DECK_PLUS_XL, keys: [{ slot, button: overdueCount, source: taskCounts }] }, now: () => clock.now }, nothingStored);
     clock.now = 10;
     simulator.tick();
     expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
@@ -632,7 +635,7 @@ describe("createSimulator with flows", () => {
         },
       ],
     });
-    const simulator = createDevSimulator({ layout, now: () => 0 });
+    const simulator = createDevSimulator({ layout, now: () => 0 }, nothingStored);
     simulator.rotate(0, 4);
     expect(fired).toEqual([54]);
   });
@@ -714,7 +717,7 @@ describe("createSimulator with a flow on keys", () => {
           },
         },
       ],
-    });
+    }, nothingStored);
     /** Tick, let any refresh deliver, and tick again after a key image time so the FIFO shows it. */
     async function settle(): Promise<void> {
       simulator.tick();
@@ -873,7 +876,7 @@ describe("createSimulator connects nothing it is not given", () => {
   it("mounts the layout's own source and sink on the dev run, as `pnpm run dev` shows the deck", async () => {
     const { layout, ran } = recordingLayout();
     const clock = { now: 0 };
-    const simulator = createDevSimulator({ layout, now: () => clock.now });
+    const simulator = createDevSimulator({ layout, now: () => clock.now }, nothingStored);
     simulator.tick();
     await simulator.settled();
     simulator.down(slot);

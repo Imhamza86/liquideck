@@ -50,10 +50,11 @@
  * the deck.
  *
  * The adapter also owns the deck's sources. Each source definition the layout
- * names is mounted as the real client, and core's poller refreshes it on its
- * cadence from the same timer that paces the scheduler, visible or not, so a
- * key that reappears shows current data. What a source delivers goes to its
- * button and, when the button's slot is on screen, to the key.
+ * names is mounted as the real client, reading the secrets it declares from
+ * the user's own store, and core's poller refreshes it on its cadence from
+ * the same timer that paces the scheduler, visible or not, so a key that
+ * reappears shows current data. What a source delivers goes to its button
+ * and, when the button's slot is on screen, to the key.
  */
 
 import {
@@ -72,7 +73,8 @@ import {
   renderKeyImage,
   renderSliceImage,
 } from "@liquideck/core";
-import type { Button, DeckLayout, Flow, FlowSurface, KeySlot, RegionPlacement, RenderDescription, SourceLog } from "@liquideck/core";
+import type { Button, DeckLayout, Flow, FlowSurface, KeySlot, RegionPlacement, RenderDescription, SecretStore, SourceLog } from "@liquideck/core";
+import { userSecrets } from "@liquideck/secrets";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
 
@@ -125,6 +127,12 @@ export interface MountOptions {
    * its cause. Defaults to the console, as core's source base does.
    */
   readonly sourceLog?: SourceLog;
+  /**
+   * Where the sources read the secrets they declare. Defaults to the user's
+   * own store, `userSecrets`, which the plugin reaches with nothing but the
+   * `HOME` the Stream Deck app sets; a test hands in a store of its own.
+   */
+  readonly secrets?: SecretStore;
   /**
    * Where each press the deck measured is reported, one line per release:
    * the control, the gesture delivered and the length measured, such as
@@ -284,7 +292,10 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     },
   });
 
-  const bound = bindSources(layout, [], options.sourceLog === undefined ? {} : { log: options.sourceLog });
+  const bound = bindSources(layout, [], {
+    secrets: options.secrets ?? userSecrets,
+    ...(options.sourceLog === undefined ? {} : { log: options.sourceLog }),
+  });
   const poller = createSourcePoller(bound.values(), { report });
 
   /** Cancels the pending tick, if one is scheduled. */

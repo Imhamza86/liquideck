@@ -4,24 +4,14 @@
  *
  * Usage: `liquideck-simulator <layout-module>`, where the argument is the
  * path, relative to the current directory, of a module whose default export
- * is a `DeckLayout`. The command starts a Vite dev server rooted at the
- * simulator's own compiled page, aliases `liquideck:layout` to that module so
- * the page's bootstrap can import it, and opens the browser. Vite serves the
- * project's TypeScript directly, so a change to a button or the layout
- * reloads the page.
+ * is a `DeckLayout`. The command starts the dev server for that module with
+ * the user's own secret store (see `dev-server.ts`) and opens the browser.
  */
 
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createServer, searchForWorkspaceRoot } from "vite";
+import { resolve } from "node:path";
+import { userSecrets } from "@liquideck/secrets";
 
-import { PAGE_HTML } from "./page/html.js";
-
-/** The compiled page directory: where `main.js` lives. */
-const pageRoot = fileURLToPath(new URL("./page/", import.meta.url));
-
-/** This package's directory, which the page imports the library from. */
-const packageRoot = fileURLToPath(new URL("../", import.meta.url));
+import { startDevServer } from "./dev-server.js";
 
 /**
  * The layout module path from the command line, or `undefined` when the
@@ -39,33 +29,5 @@ if (layoutModule === undefined) {
   process.exit(2);
 }
 
-const server = await createServer({
-  configFile: false,
-  root: pageRoot,
-  appType: "custom",
-  resolve: { alias: { "liquideck:layout": layoutModule } },
-  server: {
-    open: true,
-    fs: { allow: [pageRoot, packageRoot, dirname(layoutModule), searchForWorkspaceRoot(process.cwd())] },
-  },
-});
-
-// With `appType: "custom"` Vite serves no HTML itself; `/` is this page.
-server.middlewares.use((request, response, next) => {
-  if (request.url !== "/" && request.url !== "/index.html") {
-    next();
-    return;
-  }
-  server.transformIndexHtml("/", PAGE_HTML).then(
-    (html) => {
-      response.setHeader("Content-Type", "text/html");
-      response.end(html);
-    },
-    (error: unknown) => {
-      next(error);
-    },
-  );
-});
-
-await server.listen();
+const server = await startDevServer({ layoutModule, secrets: userSecrets, open: true });
 server.printUrls();

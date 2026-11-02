@@ -265,9 +265,7 @@ export interface FailureEvent {
 
 // @public
 export interface FetchContext<Name extends string> {
-    readonly secrets: {
-        readonly [N in Name]: string;
-    };
+    readonly secrets: Readonly<Record<Name, string>>;
 }
 
 // @public
