@@ -12,11 +12,14 @@ follows `TEMPLATE.md`; evidence lives on each experiment's branch.
 | 4 | [Install path](04-install-path.md) | partly | `claude/admiring-maxwell-40cd1d` |
 | 5 | [Generated profile](05-generated-profile.md) | confirmed | `claude/youthful-booth-bf0a24` |
 | 6 | [UI state spike](06-ui-state-spike.md) | partly | `claude/ticket-12-ui-state-spike-05a83c` |
+| 7 | [Deck-kit dry run](07-deck-kit-dry-run.md) | pending the supervisor's run | `claude/ticket-18-deck-kit-e24a02` |
 
 Row 6 is from the legibility phase (2026-10-31), on the simulator rather than
 the hardware: the mode-switching dial and the task cascade built against the
 design's candidate reducer shape, with the account of what the shape got
-right and wrong.
+right and wrong. Row 7 is the deck-kit dry run: the persona and the
+protocol are written with the plugin, and the supervisor fills the results
+before the branch merges.
 
 Desk research that fed the briefs: [docs/research/elgato-hardware-and-prior-art.md](../docs/research/elgato-hardware-and-prior-art.md).
 
