@@ -13,7 +13,7 @@ import { createHeadlessDeck, mockSource } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import layout from "../src/layout.js";
-import { omnifocusCounts } from "../src/sources/omnifocus-counts.js";
+import { omnifocusCounts } from "../src/sources/omnifocus.js";
 
 const PAST_DUE_KEY = { row: 2, column: 0 };
 const DUE_TODAY_KEY = { row: 2, column: 1 };

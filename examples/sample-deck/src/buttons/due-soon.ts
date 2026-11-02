@@ -8,7 +8,8 @@
  * it shows `…`, dim. A count of zero sits dim; a count lights the ring up.
  * While the source has stopped delivering, the deck keeps the last count and
  * the label reads "due soon (stale)", never a zero the source never
- * delivered. A tap does nothing.
+ * delivered. A tap does nothing; a hold
+ * fires `open` on "due soon", for the layout to send to OmniFocus.
  */
 import { defineButton } from "@liquideck/core";
 
@@ -19,8 +20,12 @@ import { defineButton } from "@liquideck/core";
  */
 export const dueSoon = defineButton({
   accepts: { dueSoon: "integer" },
+  actions: { open: "string" },
   initialState: undefined as number | undefined,
-  onInput: (count, event) => (event.type === "data" ? event.data.dueSoon : count),
+  onInput: (count, event, act) => {
+    if (event.type === "hold") act.open("due soon");
+    return event.type === "data" ? event.data.dueSoon : count;
+  },
   render: (count, { stale }) => ({
     type: "ring",
     color: "#ffcc00",
