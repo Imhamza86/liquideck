@@ -21,12 +21,18 @@
  *
  * @see https://code.claude.com/docs/en/cli-reference for the `claude` flags
  * the sessions are started with and the `--output-format json` result.
+ * @see https://code.claude.com/docs/en/permissions for where the file tools
+ * read without a prompt (the working directory and the directories
+ * `--add-dir` adds), for a `cd` into those directories being read-only, and
+ * for the `Edit(//path/**)` form of an absolute-path deny rule.
+ * @see https://code.claude.com/docs/en/memory for `CLAUDE.md` being read from
+ * the working directory at the start of every session.
  * @see https://pnpm.io/settings for `overrides`, `allowBuilds` and
  * `verifyDepsBeforeRun`, which the prepared project depends on.
  */
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 
 import { STREAM_DECK_PLUS_XL, defineDataButton, defineLayout, defineSource } from "@liquideck/core";
 import type { DeckLayout } from "@liquideck/core";
@@ -34,12 +40,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { loadLayout } from "../fixtures/checks.ts";
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
-import { agentArgs, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
+import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
 import { checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy, parseAnswers } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
-import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
+import { EVAL_STATEMENT_FILE, evalStatement, pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
@@ -398,6 +404,63 @@ describe("a session's environment and isolation", () => {
   });
 });
 
+describe("where the agent's session reaches", () => {
+  const paths = runPaths("/runs/r");
+  const args = agentArgs(paths, "claude-sonnet-5-5", undefined);
+
+  /** The values an option is given, in order, since an option such as `--add-dir` may repeat. */
+  function given(option: string, from: readonly string[]): string[] {
+    return from.flatMap((arg, index) => (arg === option ? [from[index + 1] ?? ""] : []));
+  }
+
+  /**
+   * Whether the file tools read a file without a prompt under these
+   * arguments. Claude Code answers a read "within the working directory and
+   * additional directories" without one: the working directory is the run's
+   * project, where `turn.ts` starts the session, and `--add-dir` names the
+   * additional directories. Anywhere else the read waits on a prompt nobody
+   * answers, so it is refused.
+   */
+  function readableWithoutPrompt(file: string): boolean {
+    return [paths.project, ...given("--add-dir", args)].some((dir) => {
+      const inside = relative(dir, file);
+      return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+    });
+  }
+
+  it("lets the agent read the run's deck-kit, and nothing else outside the project (#143)", () => {
+    expect(given("--add-dir", args)).toEqual([paths.deckKit]);
+    expect(readableWithoutPrompt(join(paths.deckKit, "integrations", "README.md"))).toBe(true);
+    expect(readableWithoutPrompt(join(paths.project, "src", "layout.ts"))).toBe(true);
+    expect(readableWithoutPrompt(paths.transcript)).toBe(false);
+    expect(readableWithoutPrompt(join(paths.baseline, "package.json"))).toBe(false);
+    expect(readableWithoutPrompt(join(paths.readerConfig, "settings.json"))).toBe(false);
+    expect(readableWithoutPrompt("/Users/someone/.claude/settings.json")).toBe(false);
+  });
+
+  it("keeps the frozen deck-kit frozen: an edit under it is denied by an absolute-path rule", () => {
+    expect(agentDeniedTools(paths)).toEqual(["Edit(//runs/r/deck-kit/**)"]);
+    expect(given("--disallowedTools", args)).toEqual(["Edit(//runs/r/deck-kit/**)"]);
+  });
+
+  it("gives a resumed turn the same reach as the first", () => {
+    const resumed = agentArgs(paths, "claude-sonnet-5-5", "session");
+    expect(given("--add-dir", resumed)).toEqual(given("--add-dir", args));
+    expect(given("--disallowedTools", resumed)).toEqual(given("--disallowedTools", args));
+    expect(given("--allowedTools", resumed)).toEqual([AGENT_TOOLS.join(",")]);
+  });
+});
+
+describe("the eval statement", () => {
+  it("is the project's CLAUDE.md, which a session started there reads at launch, and says the mock stands in for the real app (#139)", async () => {
+    expect(EVAL_STATEMENT_FILE).toBe("CLAUDE.md");
+    const statement = evalStatement(await readAgentScenario(OMNIFOCUS_COUNTS));
+    expect(statement).toMatch(/eval run/);
+    expect(statement).toMatch(/"omnifocus-counts"/);
+    expect(statement).toMatch(/the mock stands in for the real app/);
+  });
+});
+
 describe("prepareRun", () => {
   it("refuses a run directory inside the repository", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
@@ -421,6 +484,11 @@ describe("prepareRun", () => {
       // The baseline is the project as prepared, so the added package is the agent's change.
       const baseline = JSON.parse(await readFile(join(paths.baseline, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
       expect(baseline.dependencies?.["fflate"]).toBeUndefined();
+
+      // The eval statement is in the project, where the session starts and reads it at launch, and in the baseline, so it is not the agent's change.
+      const statement = evalStatement(scenario);
+      expect(await readFile(join(paths.project, EVAL_STATEMENT_FILE), "utf8")).toBe(statement);
+      expect(await readFile(join(paths.baseline, EVAL_STATEMENT_FILE), "utf8")).toBe(statement);
     },
     300_000,
   );

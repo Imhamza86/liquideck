@@ -27,6 +27,28 @@ running OmniFocus or a plugged-in deck it says so.
 | ofocus | npm | `@ofocus/mcp` | 0.5.3 | design time: MCP server over OmniFocus |
 | hand-written | command | `osascript` | - | last resort: AppleScript or OmniJS from the project |
 
+Every package in the table is published under the MIT license, read on
+2026-11-02 from the registry (`npm view <package> license`) and from the
+`LICENSE` file of each repository, `github.com/mike-north/macts` and
+`github.com/mike-north/ofocus`.
+
+## Omni's own documentation
+
+What OmniFocus can do is written here, and a package can only wrap it.
+Each link was fetched on 2026-11-02 and resolved.
+
+- Omni Automation, the OmniJS that `@ofocus/sdk` evaluates:
+  <https://omni-automation.com/omnifocus/index.html>, written and
+  maintained with The Omni Group; Omni's own site and manual have no
+  automation page.
+- The AppleScript dictionary, which the `macts` server drives: it ships in
+  the app, opened from Script Editor's File › Open Dictionary, as Omni's
+  manual says at
+  <https://support.omnigroup.com/documentation/omnifocus/mac/2.7/en/scripting>
+  (the OmniFocus 4 manual has no scripting chapter).
+- The URL scheme route 3 uses: <https://inside.omnifocus.com/url-schemes>,
+  The Omni Group's page.
+
 ## Route 1: `macts`
 
 What exists today is an HTTP client to a local server. The server is a
@@ -100,8 +122,9 @@ asked, because it only speaks HTTP to localhost.
 
 **When the server is down** the client's request fails and the source's
 refresh rejects. The framework then keeps the last counts and hands the key
-a stale flag (`docs/legibility-phase.md`, "Live sources on the deck"): the
-key shows a stale marker, never a zero the source did not deliver. The
+a `stale` flag (`docs/legibility-phase.md`, "Live sources on the deck"); it
+draws nothing. The key's `render` writes what stale looks like, with the
+last counts still shown, never a zero the source did not deliver. The
 user is the one who starts the server; `macts service install` makes it
 start at login, `macts service status` says whether it is running.
 
@@ -154,11 +177,11 @@ no scope narrower than the app.
 
 **Design time.** `@ofocus/mcp` (`npx @ofocus/mcp`) serves OmniFocus to an
 MCP client and lists write tools (`task_complete`, `task_delete`, …) beside
-the read ones; its documentation gives no read-only mode. In an eval run
-the designer is told not to call them; enforcement, if wanted, is route 1's
-scoped key. The `ofocus` command (`npm install -g ofocus`, also
-`@ofocus/cli` as `ofocus-cli`) is the same SDK at the shell for a quick
-look at real data with the same filters as the library.
+the read ones, with no read-only mode in its documentation. The `ofocus`
+command (`npm install -g ofocus`, also `@ofocus/cli` as `ofocus-cli`) is
+the same SDK at the shell, with the library's filters. Neither enforces a
+read scope, so neither is the design-time look at real data the README
+allows; that is route 1's scoped key.
 
 ## Route 3: hand-written, for opening on a state
 
@@ -194,14 +217,15 @@ published typings say:
   `null`. Its exported `TaskSchema` types the same fields as strings. The
   two contradict each other, and neither describes a task with no due
   date. Check one task with a due date and one without at design time,
-  before writing the fetch, and write what was seen beside the line that
-  converts it.
+  through route 1's scoped key and after the user agrees; in an eval run
+  the mock stands in for that read and the typings are all there is.
+  Write what was seen beside the line that converts it.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
   `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
   string that is not a date becomes an invalid `Date`, which the framework
-  refuses and logs by the field's name, so the key shows its stale marker
-  rather than a wrong date.
+  refuses and logs by the field's name, so the key renders stale rather
+  than a wrong date.
 
 ## Not possible on any route
 
@@ -220,5 +244,5 @@ a server, one `count: true` query per state. Opening on a state through
 route 3's URL scheme, with the reason above. Completing a task, when the
 cascade is built, through route 2's `completeTask`, or route 1's
 `markComplete` once its target form has been verified at design time.
-Whichever is chosen, the source client's tests run against the mock; no
-test touches the user's OmniFocus.
+Whichever is chosen, the source client's test drives its counting on data
+the test writes; no test touches the user's OmniFocus.

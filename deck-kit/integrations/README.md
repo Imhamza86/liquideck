@@ -45,10 +45,13 @@ with nobody in the loop, so nothing at runtime may need an LLM, and the two
 kinds of tool must not be confused:
 
 - **Design-time tools** are for looking at the user's real data and
-  prototyping: MCP servers such as `@ofocus/mcp`, or `macts` serving an
-  app's operations as MCP tools. The designer uses them to check that the
-  data route works, to preview real counts and titles, and to write
-  realistic mock data. In an eval run they read and never write.
+  prototyping: `macts` serving an app's operations as MCP tools, or an
+  app's MCP server such as `@ofocus/mcp`. The designer uses them to check
+  that the data route works, to preview real counts and titles, and to
+  write realistic mock data. That look is read-only, through a route whose
+  read scope the tool enforces (for OmniFocus, `macts` with a key granted
+  only `omnifocus:tasks:list`, not `@ofocus/mcp`), and only after the user
+  agrees in the conversation. In an eval run the mock stands in for it.
 - **Runtime dependencies** are libraries the source client in
   `src/sources/` imports: `@macts/omnifocus`, `@ofocus/sdk`. The deck's
   tests never touch the real app; the source layer is mocked.
