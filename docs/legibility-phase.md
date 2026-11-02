@@ -242,6 +242,14 @@ in its state, no failure branch in its reducer, no way to lose the count
 and show a zero the source never delivered. A taps-only button is
 untouched: its input is taps, its freshness is always fresh.
 
+Decided (ticket 16), the OmniFocus client is a source and an action
+together, as the task list already is: `src/sources/omnifocus.ts` holds
+`omnifocusCounts` and `openOmniFocus(state)`, one file per app rather than
+one per verb, because the layer is "a client per app" and an agent looking
+for what the deck can do with OmniFocus should find it in one place. The
+action takes the state as the key names it ("past due") and, until ticket
+9 gives it a route, logs it.
+
 ### 2. UI state
 
 One flexible layer for UI state that scales from a count inside a key to a
@@ -366,6 +374,45 @@ one annotation, and the dial keeps its one widened constant. Recorded as
 ceremony, not absorbed, because absorbing it would mean a two-call
 `defineFlow` that fixes the state before the reducer is written, more
 ceremony than the annotation it would remove.
+
+Decided (ticket 16), the long press: `hold` is a third press event, `{
+type: "hold" }`, beside `tap` on a key and `press` on a dial, delivered
+once when the control comes up after being held for `LONG_PRESS_MS` or
+longer (500 ms; held for exactly the threshold is a hold, one ms less is
+not; `isLongPress` is the one line every surface asks). `tap` and `press`
+stay the short press, so the words keep meaning what they meant. Each
+surface measures the down/up pair on the clock it already renders and
+polls on, because the Stream Deck app reports only the down and the up and
+offers no gesture of its own. The shape was chosen by the collapse test:
+every button and flow written before this ticket keeps its lines, since a
+reducer that ignores the event or narrows on `"tap"`, `"data"` or
+`"press"` never meets a `hold`, and a key that wants the long press writes
+`event.type === "hold"`, one word naming the gesture. The alternative, a
+press carrying its length, would have put a number on every tap that no
+button reads, made every test spell a length, and made the ring's line two
+conditions with a threshold the button has no business knowing. `hold`
+rather than `long`: the vocabulary is one word per gesture (tap, press,
+hold, rotate), never a measure. Delivered on release rather than fired at
+the threshold while the key is still down: one event on every surface with
+no timer per surface and no cancel path; feedback while a key is held is
+recorded as a finding, for the first button that asks for it. The
+threshold is the common long-press default on touch screens; the live
+check on the deck may revise it.
+
+Decided (ticket 16), buttons fire actions as flows do: a button declares
+`actions: { open: "string" }` by name and payload kind, its `onInput`
+takes `act` as a flow's `onEvent` does and records `act.open("past due")`,
+performed once the reducer has returned, and the layout binds a sink to
+each name, checked at compile time as a flow's are (`BoundKeys` checks the
+key's source against what the button accepts, then the sinks against its
+actions). One internal module records and checks the actions for both, so
+a button and a flow fire actions the same way by construction, and a
+button that fires none is untouched: no `actions`, `act` unread. A flow on
+keys hears every press on a slot it borrows as a `tap` by the key's name,
+whatever the press's length: a `hold` carrying a key name would be a
+second `hold` type and would break the `event.key` narrowing a flow leans
+on, and no flow wants one yet; recorded as a finding for the first that
+does.
 
 ### 3. Presentation
 
@@ -496,7 +543,8 @@ would be. No `region` on a placement yet; the cascade's ticket adds it
 with the first flow that borrows keys (decided below, ticket 14). The dial's input is shaped as the
 device reports it (`findings/03-dials-and-touch-strip.md`): `rotate`
 carries the batched signed ticks, and `press` is one event for a down and
-an up until the press-gesture ticket splits short from long. The strip
+an up (the short one, since ticket 16 added `hold` for the long; decided
+below). The strip
 slice above the dial is drawn through the same path as a key image, a
 base64 SVG rendered by `renderSliceImage` in the slice's shape, on the
 simulator as on the deck, so what the viewer shows is the image the deck
@@ -537,6 +585,17 @@ applied, not a crop: a flow that lists more keys than its region holds has
 a bug, and a cropped row would hide it. The scheduler already refuses to
 send a frame equal to the last, so a surface draws every slot the overlay
 hands it and nothing is sent twice.
+
+Decided (ticket 16), a key placement binds sinks as a flow placement
+does: `{ slot, button, source?, actions }`, the sinks checked at the
+`actions` line against the button's declared actions, and `bindActions`
+now answers for every placement, a key with no actions getting none.
+Stand-ins for a button's sinks are named by its slot (`{ slot, actions }`)
+as a flow's are by its dial or home key, so the sample deck's test mounts
+the real layout with a recorder where the OmniFocus client would be. The
+three ring placements each bind `open` to the same client; that is the
+layout saying three times where three keys' presses go, which is what the
+layout is for.
 
 ## The instrument: a LiquiDeck plugin for the user's agent
 
@@ -742,6 +801,13 @@ reorder.
 8. **Press gestures.** Short and long press as distinct events, honouring
    what experiment 02 and the SDK offer. Proof: a headless test and a live
    check on Mobile.
+   Decided: `hold` beside `tap` and `press`, delivered on release once the
+   pair measured on the surface's clock reaches `LONG_PRESS_MS`; buttons
+   fire actions as flows do, bound at the key placement and checked the
+   same way; a hold on an OmniFocus ring fires `open` with the ring's
+   state into the OmniFocus client. The `actions` line and the hold line
+   repeat across the three ring files, recorded as a finding for the
+   parking lot.
 9. **Integrations guide.** `macts` first, app packages second, `osascript`
    last, with permissions and limits, OmniFocus as the first entry.
    Proof: a documentation check that every route named is installable.

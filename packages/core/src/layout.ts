@@ -2,9 +2,10 @@
  * Layouts: what a user project says about its deck, as plain data.
  *
  * A layout names the device, which button definition sits at which slot,
- * which source feeds which of those buttons, which flow sits on which dial
- * or which key it calls home and which region it may borrow, which source
- * feeds a flow, and which sinks its actions reach. It is the one thing a user
+ * which source feeds which of those buttons and which sinks their actions
+ * reach, which flow sits on which dial or which key it calls home and which
+ * region it may borrow, which source feeds a flow, and which sinks its
+ * actions reach. It is the one thing a user
  * project hands to every surface and tool: the simulator runs it, and a
  * profile generator reads the same object to place the same buttons on the
  * real deck. It holds no state and knows nothing about a browser or a device
@@ -14,27 +15,33 @@
  * The layout is where sources meet buttons, and the only place. A button
  * declares the shape of data it accepts and a source definition declares the
  * shape it serves; a placement binds the two, and `defineLayout` checks at
- * compile time that the source carries what the button reads. The surface
- * that mounts the layout supplies the live source, so the same layout runs
- * against a real client on the deck, a mock in a test and recorded events in
- * a scenario, and no button ever names a client.
+ * compile time that the source carries what the button reads. Actions meet
+ * their sinks here the same way: a button or a flow declares the actions it
+ * fires by name and payload kind, a placement binds a sink to each, and
+ * `defineLayout` checks that every declared action has a sink taking its
+ * payload. The surface that mounts the layout supplies the live source, and
+ * may supply stand-ins for the sinks, so the same layout runs against a real
+ * client on the deck, a mock in a test and recorded events in a scenario,
+ * and no button ever names a client.
  */
 
+import type { Act, ActionShape, ActionSinks } from "./actions.js";
 import type { ButtonDefinition } from "./button.js";
 import type { DeviceType } from "./device.js";
-import type { ActionShape, ActionSinks, Children, FlowDefinition, FlowSinks } from "./flow.js";
+import type { Children, FlowDefinition, FlowSinks } from "./flow.js";
 import { regionSlots, slotKey } from "./slot.js";
 import type { KeyRegion, KeySlot } from "./slot.js";
 import type { SourceDefinition } from "./source.js";
 
 /**
- * One button definition hosted at one key slot, fed by at most one source.
+ * One button definition hosted at one key slot, fed by at most one source,
+ * its actions bound to sinks.
  *
- * The definition's state and data types are erased here: a layout lists
- * buttons of different kinds side by side, and nothing reading a layout
- * needs to know what any of them keeps inside or reads. The pairing of a
- * button with its source is checked where the layout is written, by
- * `defineLayout`.
+ * The definition's state, data and action types are erased here: a layout
+ * lists buttons of different kinds side by side, and nothing reading a
+ * layout needs to know what any of them keeps inside, reads or fires. The
+ * pairing of a button with its source, and of each action with its sink, is
+ * checked where the layout is written, by `defineLayout`.
  *
  * @public
  */
@@ -42,7 +49,7 @@ export interface KeyPlacement {
   /** The key the button sits on. */
   readonly slot: KeySlot;
   /** The button definition to mount there. */
-  readonly button: ButtonDefinition<unknown, unknown>;
+  readonly button: ButtonDefinition<unknown, unknown, ActionShape>;
   /**
    * The source whose events feed the button, named by its definition. The
    * surface that mounts the layout supplies the live source: the definition
@@ -50,6 +57,13 @@ export interface KeyPlacement {
    * button that shows no data.
    */
   readonly source?: SourceDefinition<unknown>;
+  /**
+   * The sinks the button's actions reach, by name, as a flow placement
+   * binds them. The surface that mounts the layout may supply stand-ins for
+   * them, as it supplies stand-ins for sources. Absent for a button that
+   * fires no action.
+   */
+  readonly actions?: ActionSinks;
 }
 
 /**
@@ -149,31 +163,71 @@ export interface DeckLayout {
 }
 
 /**
- * The placements of a layout as `defineLayout` checks them: each placement
- * that binds a source must bind one whose data carries every field the
- * button accepts.
+ * One key placement's source as `defineLayout` checks it: a placement that
+ * binds a source must bind one whose data carries every field the button
+ * accepts.
+ *
+ * A placement that passes, or binds no source, is left as it is. One that
+ * does not is required to have a `source` serving exactly what the button
+ * accepts, so the compiler's message names the missing or mistyped field at
+ * the `source` line of the layout. A source bound to a button that accepts
+ * no data (one with no `accepts` shape) is reported in words.
+ *
+ * @typeParam P - The placement, as written in the layout.
+ *
+ * @public
+ */
+export type BoundKeySource<P> = P extends {
+  readonly button: ButtonDefinition<unknown, infer Accepted, ActionShape>;
+  readonly source: SourceDefinition<infer Served>;
+}
+  ? [Accepted] extends [never]
+    ? { readonly source: "this button accepts no data: give it an `accepts` shape before feeding it from a source" }
+    : [Served] extends [Accepted]
+      ? P
+      : { readonly source: SourceDefinition<Accepted> }
+  : P;
+
+/**
+ * One key placement's sinks as `defineLayout` checks them, as
+ * {@link BoundSinks} checks a flow's: the placement must bind a sink to
+ * every action its button declares, each taking the payload the action
+ * declared.
  *
  * A placement that passes is left as it is. One that does not is required to
- * have a `source` serving exactly what the button accepts, so the compiler's
- * message names the missing or mistyped field at the `source` line of the
- * layout. A source bound to a button that accepts no data (one with no
- * `accepts` shape) is reported in words.
+ * have `actions` of exactly the shape the button needs, so the compiler's
+ * message names the missing or mistyped sink at the `actions` line of the
+ * layout. A placement whose button's types are already erased (one read
+ * back from a `DeckLayout`) has nothing left to check and is left as it is.
+ *
+ * @typeParam P - The placement, as written in the layout.
+ *
+ * @public
+ */
+export type BoundKeyActions<P> = P extends {
+  readonly button: ButtonDefinition<unknown, unknown, infer Actions>;
+}
+  ? [Actions] extends [never]
+    ? P
+    : string extends keyof Actions
+      ? P
+      : P extends { readonly actions: Act<Actions> }
+        ? P
+        : { readonly actions: Act<Actions> }
+  : P;
+
+/**
+ * The key placements of a layout as `defineLayout` checks them: each
+ * placement's source against what its button accepts
+ * ({@link BoundKeySource}), then its sinks against the actions its button
+ * declares ({@link BoundKeyActions}).
  *
  * @typeParam Keys - The placements, as written in the layout.
  *
  * @public
  */
 export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
-  readonly [Index in keyof Keys]: Keys[Index] extends {
-    readonly button: ButtonDefinition<unknown, infer Accepted>;
-    readonly source: SourceDefinition<infer Served>;
-  }
-    ? [Accepted] extends [never]
-      ? { readonly source: "this button accepts no data: give it an `accepts` shape before feeding it from a source" }
-      : [Served] extends [Accepted]
-        ? Keys[Index]
-        : { readonly source: SourceDefinition<Accepted> }
-    : Keys[Index];
+  readonly [Index in keyof Keys]: BoundKeySource<Keys[Index]> extends Keys[Index] ? BoundKeyActions<Keys[Index]> : BoundKeySource<Keys[Index]>;
 };
 
 /**
@@ -256,10 +310,11 @@ export type BoundFlows<Flows extends readonly FlowPlacement[]> = {
  *
  * Like `defineButton`, this returns its argument unchanged; it exists so a
  * user project's layout module reads as "this file lays out the deck" and is
- * typed without an annotation, and so that every key placement's source is
- * checked against the data its button accepts (see {@link BoundKeys}) and
- * every flow placement's source and sinks against what its flow accepts and
- * the actions it declares (see {@link BoundFlows}).
+ * typed without an annotation, and so that every key placement's source and
+ * sinks are checked against the data its button accepts and the actions it
+ * declares (see {@link BoundKeys}) and every flow placement's source and
+ * sinks against what its flow accepts and the actions it declares (see
+ * {@link BoundFlows}).
  *
  * @example
  * ```ts
@@ -267,7 +322,7 @@ export type BoundFlows<Flows extends readonly FlowPlacement[]> = {
  *   device: STREAM_DECK_PLUS_XL,
  *   keys: [
  *     { slot: { row: 0, column: 0 }, button: counter },
- *     { slot: { row: 0, column: 1 }, button: overdueCount, source: taskCounts },
+ *     { slot: { row: 0, column: 1 }, button: overdueCount, source: taskCounts, actions: { open: openTasks } },
  *   ],
  *   flows: [
  *     { flow: avDial, dial: 0, actions: { volume: { set: setVolume }, brightness: { set: setBrightness } } },

@@ -39,7 +39,9 @@
  * A flow on keys hears a tap as the name it gave the key, never as a slot:
  * where its keys lie on the deck is the layout's region, and the flow reads
  * the same whether the layout puts it on the top row or the bottom. The
- * home key, the one the flow always has, is named {@link HOME_KEY}.
+ * home key, the one the flow always has, is named {@link HOME_KEY}. Every
+ * press on one of a flow's keys is a tap, however long it was held: a hold
+ * with a key's name waits for the first flow that wants one.
  *
  * Sources stay outside this layer: data arrives as an event like a turn
  * does, and as with a button the runtime, not the flow, keeps whether that
@@ -49,9 +51,12 @@
  * into it) bounds itself where it is bound.
  */
 
+import { boundSinks, checkSinks, recordingAct } from "./actions.js";
+import type { Act, ActionShape, ActionSinks, NoEntries } from "./actions.js";
 import type { Freshness } from "./button.js";
 import type { FrameDescription } from "./frame.js";
-import type { DataOf, DataShape, ScalarKind } from "./schema.js";
+import type { HoldEvent } from "./input.js";
+import type { DataOf, DataShape } from "./schema.js";
 import type { KeySlot } from "./slot.js";
 import type { DataEvent, SourceEvent } from "./source.js";
 
@@ -73,11 +78,14 @@ export interface RotateEvent {
 }
 
 /**
- * The dial was pressed and released.
+ * The dial was pressed and released: a short press, down and up again
+ * within the threshold.
  *
  * One event for the whole press, as a tap is for a key: the device delivers
- * the dial going down and coming up, and the surface turns the pair into
- * this. Short and long presses as distinct events are a later ticket.
+ * the dial going down and coming up, and the surface measures the pair on
+ * its clock and turns it into this when it was short, or into a `hold` when
+ * it was long (`LONG_PRESS_MS`). A flow that does not care which leaves the
+ * event unread; one that wants the long press asks for the hold.
  *
  * @public
  */
@@ -87,11 +95,11 @@ export interface PressEvent {
 }
 
 /**
- * What a dial can do: turn, or be pressed.
+ * What a dial can do: turn, be pressed, or be held.
  *
  * @public
  */
-export type DialEvent = RotateEvent | PressEvent;
+export type DialEvent = RotateEvent | PressEvent | HoldEvent;
 
 /**
  * One of a flow's keys was tapped.
@@ -159,69 +167,6 @@ export type FlowInput = ControlEvent | SourceEvent<unknown>;
  * @public
  */
 export const HOME_KEY = "home";
-
-/**
- * The actions a reducer fires, by name, each with the kind of payload it
- * carries: a scalar kind as a source's shape names one (`"number"`), or a
- * record shape for a payload with several fields.
- *
- * The names are the reducer's side of a contract: the layout binds a sink
- * to each, and the sink takes the payload the kind describes. A level that
- * declares `{ set: "number" }` fires `act.set(55)` and is bound at the
- * layout as `{ set: setVolume }`, where `setVolume` takes a number.
- *
- * @public
- */
-export type ActionShape = Readonly<Record<string, ScalarKind | DataShape>>;
-
-/**
- * The TypeScript type of an action's payload, from the kind the reducer
- * declared.
- *
- * @typeParam Kind - A scalar kind or a record shape.
- *
- * @public
- */
-export type PayloadOf<Kind> = Kind extends "integer" | "number"
-  ? number
-  : Kind extends "string"
-    ? string
-    : Kind extends "boolean"
-      ? boolean
-      : Kind extends DataShape
-        ? DataOf<Kind>
-        : never;
-
-/**
- * The sinks for a set of actions: one function per action name, taking the
- * payload the action declared.
- *
- * This is both what `onEvent` fires through (`act`) and what the layout
- * binds to the names. Each sink is written as a method so that it is
- * compared bivariantly: a reducer typed for its own actions then stands
- * where a layout holds reducers with the action types erased, as a button
- * typed for its own state stands in a `KeyPlacement`. The layout's check
- * still rejects a sink whose payload type is unrelated to the action's.
- *
- * @typeParam Actions - The actions, as the reducer declared them.
- *
- * @public
- */
-export type Act<Actions extends ActionShape> = [Actions] extends [never]
-  ? NoEntries
-  : {
-      readonly [Name in keyof Actions]: { sink(payload: PayloadOf<Actions[Name]>): void }["sink"];
-    };
-
-/**
- * A record with nothing in it: the `act` of a reducer that declares no
- * actions, or the children's states of a flow that composes no children.
- * Written as an index signature of `never` rather than as `{}`, so that
- * firing an undeclared action or reading a missing child is a type error.
- *
- * @public
- */
-export type NoEntries = Readonly<Record<string, never>>;
 
 /**
  * A reducer: a piece of deck state with no surface of its own, written to be
@@ -469,27 +414,6 @@ export function defineFlow<
 }
 
 /**
- * A sink bound to one action: it takes the action's payload. The parameter
- * is `never` so that a sink of any payload type can stand here once the
- * layout's types have checked it against the action's kind.
- *
- * @public
- */
-export type ActionSink = (payload: never) => void;
-
-/**
- * The sinks bound to a flow's actions, by name, as a layout or a surface
- * holds them with the types erased: the flow's own actions at the top
- * level, and a child's under the child's name.
- *
- * @public
- */
-export interface ActionSinks {
-  /** The sink for an action, or the sinks for a child's actions. */
-  readonly [name: string]: ActionSink | ActionSinks;
-}
-
-/**
  * The sinks a layout must bind for a flow: one per action the flow declares,
  * and under each child's name, one per action that child declares. A child
  * that declares no actions needs no entry.
@@ -566,24 +490,6 @@ function declaredActions(definition: FlowDefinition<unknown, unknown, ActionShap
 }
 
 /**
- * Every sink a bound table holds, as dotted names, and the function under
- * each.
- */
-function boundSinks(sinks: ActionSinks, prefix = ""): Map<string, ActionSink> {
-  const found = new Map<string, ActionSink>();
-  for (const [name, sink] of Object.entries(sinks)) {
-    if (typeof sink === "function") {
-      found.set(`${prefix}${name}`, sink);
-    } else {
-      for (const [inner, fn] of boundSinks(sink, `${prefix}${name}.`)) {
-        found.set(inner, fn);
-      }
-    }
-  }
-  return found;
-}
-
-/**
  * Mount a flow definition as a live flow with fresh state, its actions
  * bound to sinks.
  *
@@ -607,18 +513,8 @@ export function createFlow<State, Data, Actions extends ActionShape, C extends C
   // The layout's types hold the definition's parameters; a live flow is
   // where that erasure is undone, so the runtime reads it as the erased shape.
   const erased = definition as FlowDefinition<unknown, unknown, ActionShape, Children>;
-  const declared = declaredActions(erased);
   const bound = boundSinks(sinks);
-  for (const name of declared) {
-    if (!bound.has(name)) {
-      throw new RangeError(`The flow fires the action ${JSON.stringify(name)}, but no sink is bound to it.`);
-    }
-  }
-  for (const name of bound.keys()) {
-    if (!declared.includes(name)) {
-      throw new RangeError(`A sink is bound to ${JSON.stringify(name)}, but the flow declares no such action.`);
-    }
-  }
+  checkSinks("The flow", declaredActions(erased), bound);
 
   let state: unknown = erased.initialState;
   /** Whether a source has delivered data to this flow yet. */
@@ -629,23 +525,8 @@ export function createFlow<State, Data, Actions extends ActionShape, C extends C
     Object.entries(children).map(([name, child]) => [name, child.initialState]),
   );
 
-  /**
-   * An `act` for one table of sinks: each call is recorded as a function
-   * that performs it, so nothing reaches a sink until the reduce is over.
-   */
-  function recorder(prefix: string, recorded: (() => void)[]): Act<ActionShape> {
-    return new Proxy<Record<string, (payload: never) => void>>({}, {
-      get: (_target, name) => (payload: never) => {
-        const sink = bound.get(`${prefix}${String(name)}`);
-        if (sink === undefined) {
-          throw new RangeError(`The flow fired ${JSON.stringify(`${prefix}${String(name)}`)}, an action it does not declare.`);
-        }
-        recorded.push(() => {
-          sink(payload);
-        });
-      },
-    });
-  }
+  /** An `act` for one table of sinks, recording until the reduce is over. */
+  const recorder = (prefix: string, recorded: (() => void)[]): Act<ActionShape> => recordingAct("The flow", bound, prefix, recorded);
 
   const look = (): FlowSurface => erased.surface(state, childStates, { stale });
 

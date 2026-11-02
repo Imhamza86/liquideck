@@ -6,7 +6,7 @@
  * back. Every expected frame below is worked by hand from the flow and the
  * layout as written.
  */
-import { BLANK_KEY, STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource } from "@liquideck/core";
+import { BLANK_KEY, LONG_PRESS_MS, STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createHeadlessDeck, mockSource } from "../src/index.js";
@@ -187,5 +187,33 @@ describe("createHeadlessDeck with a flow on keys", () => {
     deck.home(HOME).tap("home");
     deck.home(HOME).tap("t1");
     expect(completed).toEqual(["t1"]);
+  });
+});
+
+describe("createHeadlessDeck presses on a flow's keys", () => {
+  it("delivers a hold on a borrowed slot to the flow as a tap by the key's name, and refuses a dial press on the flow", async () => {
+    const deck = await fedDeck();
+    deck.home(HOME).tap("home");
+    deck.down(COUNTER);
+    await deck.advance(LONG_PRESS_MS);
+    deck.up(COUNTER);
+    expect(deck.home(HOME).fired).toEqual([{ action: "complete", payload: "t2" }]);
+    expect(deck.key(COUNTER).renders).toEqual([text("0")]);
+    expect(() => {
+      deck.home(HOME).down();
+    }).toThrow(RangeError);
+  });
+
+  it("swallows a hold on a blank slot of the region, and lets an uncovered slot hear its hold", async () => {
+    const deck = await fedDeck();
+    deck.home(HOME).tap("home");
+    deck.down({ row: 1, column: 6 });
+    await deck.advance(LONG_PRESS_MS);
+    deck.up({ row: 1, column: 6 });
+    expect(deck.home(HOME).fired).toEqual([]);
+    deck.down(OUTSIDE);
+    await deck.advance(LONG_PRESS_MS);
+    deck.up(OUTSIDE);
+    expect(deck.key(OUTSIDE).renders.at(-1)).toEqual(text("1"));
   });
 });

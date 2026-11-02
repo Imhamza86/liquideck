@@ -9,7 +9,8 @@
  * core's pulse over the same ring, so the glow is the pulse's and the count
  * stays what it was. While the source has stopped delivering, the deck keeps
  * the last count and the label reads "past due (stale)", never a zero the
- * source never delivered. A tap does nothing.
+ * source never delivered. A tap does nothing; a hold
+ * fires `open` on "past due", for the layout to send to OmniFocus.
  */
 import { defineButton, pulse } from "@liquideck/core";
 
@@ -20,8 +21,12 @@ import { defineButton, pulse } from "@liquideck/core";
  */
 export const pastDue = defineButton({
   accepts: { pastDue: "integer" },
+  actions: { open: "string" },
   initialState: undefined as number | undefined,
-  onInput: (count, event) => (event.type === "data" ? event.data.pastDue : count),
+  onInput: (count, event, act) => {
+    if (event.type === "hold") act.open("past due");
+    return event.type === "data" ? event.data.pastDue : count;
+  },
   render: (count, { stale }) => {
     const ring = { type: "ring", color: "#ff3b30", text: count === undefined ? "…" : String(count), label: stale ? "past due (stale)" : "past due" } as const;
     return count ? { type: "effect", effect: pulse, params: { frame: ring, periodMs: 1200 } } : { ...ring, glow: 0 };

@@ -218,3 +218,72 @@ describe("defineLayout flows", () => {
     expect(layout.flows).toBeUndefined();
   });
 });
+
+describe("defineLayout key actions", () => {
+  const openApp = (state: string): string => state;
+  /** A key that opens its app on a hold. */
+  const opener = defineButton({
+    actions: { open: "string" },
+    initialState: 0,
+    onInput: (n, event, act) => {
+      if (event.type === "hold") act.open("past due");
+      return n;
+    },
+    render: (n) => ({ type: "text", text: String(n) }),
+  });
+
+  it("accepts a button whose every action has a sink of the right payload", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot: { row: 0, column: 0 }, button: opener, actions: { open: openApp } }],
+    });
+    expect(layout.keys).toHaveLength(1);
+  });
+
+  it("checks the sinks of a key that is also fed from a source", () => {
+    const fedOpener = defineButton({
+      accepts: { overdue: "integer" },
+      actions: { open: "string" },
+      initialState: 0,
+      onInput: (n, event, act) => {
+        if (event.type === "hold") act.open("overdue");
+        return event.type === "data" ? event.data.overdue : n;
+      },
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot: { row: 0, column: 0 }, button: fedOpener, source: taskCounts, actions: { open: openApp } }],
+    });
+    expect(layout.keys).toHaveLength(1);
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      // @ts-expect-error `open` has no sink.
+      keys: [{ slot: { row: 0, column: 0 }, button: fedOpener, source: taskCounts }],
+    });
+  });
+
+  it("rejects a key placement missing a sink", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      // @ts-expect-error `open` has no sink.
+      keys: [{ slot: { row: 0, column: 0 }, button: opener }],
+    });
+  });
+
+  it("rejects a sink that takes the wrong payload", () => {
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      // @ts-expect-error `open` carries a string, not a number.
+      keys: [{ slot: { row: 0, column: 0 }, button: opener, actions: { open: (n: number) => n } }],
+    });
+  });
+
+  it("leaves a key that fires no action unchecked, with or without sinks written", () => {
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot: { row: 0, column: 0 }, button: numeric }],
+    });
+    expect(layout.keys).toHaveLength(1);
+  });
+});

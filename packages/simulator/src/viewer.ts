@@ -2,10 +2,12 @@
  * The viewer: the simulator's deck model drawn in a browser.
  *
  * It lays out the device from its facts (keys at their image size, one strip
- * slice and one dial per dial), turns a click on a key into
- * {@link Simulator.click}, a click on a dial into {@link Simulator.pressDial}
- * and the wheel over a dial, or its arrow buttons, into
- * {@link Simulator.rotate}, and repaints keys and slices from
+ * slice and one dial per dial), turns the pointer landing on and lifting
+ * off a key into {@link Simulator.down} and {@link Simulator.up}, the same
+ * on a knob into {@link Simulator.dialDown} and {@link Simulator.dialUp}, so
+ * the model measures how long the key or the dial was held and decides the
+ * gesture as it does for the deck, and the wheel over a dial, or its arrow
+ * buttons, into {@link Simulator.rotate}, and repaints keys and slices from
  * {@link Simulator.displayed} and {@link Simulator.displayedSlice} whenever a
  * tick delivers something. Each key and each slice shows the very image
  * core's renderer would send to the real deck for that frame. It keeps no
@@ -140,15 +142,19 @@ function sliceBackgroundFor(frame: FrameDescription | undefined, width: number, 
 /**
  * Draw a simulator into a DOM element and keep the drawing current.
  *
- * Clicking a key clicks the simulator's slot; clicking a knob presses its
- * dial; the wheel over a knob, or the arrow buttons beside it, turn the
- * dial. A loop driven by {@link Simulator.tick} runs the scheduler, the
- * source poller and the FIFO when they have something due and repaints the
- * keys and slices that changed, so an effect pulses at the scheduler's
- * pace, a source's data appears on its key once per cadence, and a backlog
- * in the FIFO would be visible as lag, exactly as on the device. A click, a
- * turn, or a source delivering between ticks, wakes the loop at once rather
- * than waiting out the current sleep.
+ * Pressing a key with the pointer presses the simulator's slot down and
+ * releasing it brings the slot up, so a quick press is a tap and a long one
+ * a hold, measured by the model; the same on a knob presses its dial; the
+ * wheel over a knob, or the arrow buttons beside it, turn the dial. The
+ * pointer is captured on the way down, so the release reaches the same key
+ * or knob wherever the pointer has strayed to. A loop driven by
+ * {@link Simulator.tick} runs the scheduler, the source poller and the FIFO
+ * when they have something due and repaints the keys and slices that
+ * changed, so an effect pulses at the scheduler's pace, a source's data
+ * appears on its key once per cadence, and a backlog in the FIFO would be
+ * visible as lag, exactly as on the device. A release, a turn, or a source
+ * delivering between ticks, wakes the loop at once rather than waiting out
+ * the current sleep.
  *
  * @param root - The element to draw into; its existing content is replaced.
  * @param simulator - The deck model to draw and drive.
@@ -258,8 +264,12 @@ export function mountViewer(root: HTMLElement, simulator: Simulator): void {
     notch.className = "liquideck-notch";
     knob.append(notch);
     notches.set(index, notch);
-    knob.addEventListener("click", () => {
-      simulator.pressDial(index);
+    knob.addEventListener("pointerdown", (event) => {
+      knob.setPointerCapture(event.pointerId);
+      simulator.dialDown(index);
+    });
+    knob.addEventListener("pointerup", () => {
+      simulator.dialUp(index);
       wake();
     });
     knob.addEventListener("wheel", (event) => {
@@ -329,12 +339,24 @@ export function mountViewer(root: HTMLElement, simulator: Simulator): void {
     paint();
     wake();
   });
-  keys.addEventListener("click", (event) => {
-    const key = (event.target as HTMLElement).closest<HTMLElement>(".liquideck-key");
+  /** The key element under a pointer event, or none when the pointer is between keys. */
+  function keyUnder(event: Event): HTMLElement | null {
+    return (event.target as HTMLElement).closest<HTMLElement>(".liquideck-key");
+  }
+  keys.addEventListener("pointerdown", (event) => {
+    const key = keyUnder(event);
     if (key === null) {
       return;
     }
-    simulator.click(slotOf(key));
+    key.setPointerCapture(event.pointerId);
+    simulator.down(slotOf(key));
+  });
+  keys.addEventListener("pointerup", (event) => {
+    const key = keyUnder(event);
+    if (key === null) {
+      return;
+    }
+    simulator.up(slotOf(key));
     wake();
   });
 

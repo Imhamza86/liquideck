@@ -69,9 +69,11 @@ no configuration for them.
   first, and `3 (stale)` while the deck marks that count stale because the
   source has stopped delivering. It names no source and knows nothing about
   failures; the layout names the source and the runtime owns freshness.
-- `src/sources/omnifocus-counts.ts` defines the OmniFocus counts source: its
+- `src/sources/omnifocus.ts` is the OmniFocus client: the counts source, its
   name, the shape of its data (`pastDue`, `dueToday` and `dueSoon` counts)
-  and a fetch, which for now answers with fixed counts (3, 0 and 7).
+  and a fetch, which for now answers with fixed counts (3, 0 and 7); and
+  `openOmniFocus`, the action that opens OmniFocus on a state (`past due`,
+  `due today`, `due soon`), which for now logs the state it was asked for.
 - `src/buttons/past-due.ts`, `src/buttons/due-today.ts` and
   `src/buttons/due-soon.ts` define the three OmniFocus keys, in the style of
   OmniFocus's Apple Watch complications: a ring in red, orange or yellow
@@ -80,13 +82,18 @@ no configuration for them.
   and still; a count lights the ring up; past due with a count breathes
   (core's `pulse` over the ring). Before the first count a key shows `…`,
   dim, and while the source has stopped delivering the label reads `past
-  due (stale)` with the last count kept inside the ring.
+  due (stale)` with the last count kept inside the ring. Each declares one
+  action, `open`, and fires it with its own state on a hold (a press held
+  for core's `LONG_PRESS_MS`, half a second); a tap does nothing. The key
+  names no sink: the layout binds `open` to the OmniFocus client.
 - `src/layout.ts` is the deck as plain data: the device, which button sits
   on which key, which source feeds which button, which flow sits on which
   dial or home key, which region a flow may borrow, and which sink each of
   its actions reaches. Its default export is a `DeckLayout`; the counter is
   on the top-left key, the toggle on the key beside it, the attention key
   beside that, and the overdue key beside that, fed from the task counts;
+  the three OmniFocus rings on the third row, fed from the OmniFocus counts
+  with each ring's `open` bound to `openOmniFocus`;
   on the second row a counter and a toggle sit under the task cascade's
   region (columns 4 to 8), with the cascade's home key at column 3, fed
   from the task list and its `complete` bound to `completeTask`; the AV
@@ -116,6 +123,15 @@ no configuration for them.
   counts served by the mock change the keys (past due stops breathing at
   zero, due today lights up at two); and once the mock fails each key keeps
   its count with its label marked stale.
+- `test/omnifocus-open.test.ts` mounts the whole layout on the headless
+  deck with the mock and a recorder supplied in place of the OmniFocus
+  client on every ring, and presses the keys against the deck's clock: a
+  press on the past-due ring released one ms under the threshold opens
+  nothing and leaves the ring as it was; one held to the threshold fires
+  `open` with `past due` and nothing else; the other rings open `due
+  today` and `due soon`; the layout's own sink fires when nobody stands
+  in; and the attention key still acknowledges a tap and the AV dial still
+  switches mode on a short press.
 - `test/av-dial.test.ts` mounts the whole layout on the headless deck with
   recorders supplied in place of the audio and display controls, turns and
   presses the dial, and asserts on the strip surfaces and the values the
@@ -154,13 +170,18 @@ device and opens the browser. The project carries no page or bootstrap of its
 own; the layout is all it contributes. The first dial is the AV dial: the
 strip slice above it reads `volume 50`; the wheel over the knob, or the
 arrows beside it, turn it, and a click on the knob presses it and switches
-the slice to `brightness 80`. On the second row, the key reading `4 tasks`
+the slice to `brightness 80`. A key or the knob is pressed with the pointer,
+down and up, and the simulator measures the pair on its clock: released
+under half a second it is a tap (a press, on the knob), held longer it is a
+hold. On the second row, the key reading `4 tasks`
 is the cascade's home: a click lays the four tasks over the keys to its
 right, a click on a task shows it with `done` beside it, and `done` or a
 second click on the home key gives the row back, the counter and the toggle
 under it as they were. The third row shows the three OmniFocus rings: a red
 `3` labelled `past due`, breathing; a dim orange `0` labelled `due today`;
-a lit yellow `7` labelled `due soon`.
+a lit yellow `7` labelled `due soon`. Holding a ring down for half a second
+fires its `open`, and the terminal running `dev` logs `omnifocus: open past
+due`; a click on a ring does nothing.
 
 ## Putting the deck on the real Stream Deck
 
@@ -185,5 +206,8 @@ was given, pressing it switches the slice to `brightness 80`. The profile
 also places the action on the cascade's home key and every key of its
 region, so the second row works as it does in the simulator, and on the
 three OmniFocus ring keys of the third row, which show their counts once
-the plugin's first poll of the OmniFocus counts answers. After a change, run `build:deck` and `open` the plugin file
+the plugin's first poll of the OmniFocus counts answers; holding one of
+them for half a second logs `omnifocus: open past due` (or the ring's own
+state) in the plugin's log, and the log also records every press the
+plugin measured, such as `key 2,0: hold (612 ms)`. After a change, run `build:deck` and `open` the plugin file
 again; the app offers Update.

@@ -23,7 +23,7 @@ export interface ActionSinks {
 }
 
 // @public
-export type ActionStandIn = DialStandIn | RegionStandIn;
+export type ActionStandIn = DialStandIn | RegionStandIn | KeyStandIn;
 
 // @public
 export interface ArraySchema {
@@ -32,7 +32,7 @@ export interface ArraySchema {
 }
 
 // @public
-export function bindActions(layout: DeckLayout, supplied?: readonly ActionStandIn[]): ReadonlyMap<FlowPlacement, ActionSinks>;
+export function bindActions(layout: DeckLayout, supplied?: readonly ActionStandIn[]): ReadonlyMap<Placement, ActionSinks>;
 
 // @public
 export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[], options?: SourceOptions): ReadonlyMap<Placement, Source<unknown>>;
@@ -56,16 +56,28 @@ export type BoundFlowSource<P> = P extends {
 } : P;
 
 // @public
+export type BoundKeyActions<P> = P extends {
+    readonly button: ButtonDefinition<unknown, unknown, infer Actions>;
+} ? [Actions] extends [never] ? P : string extends keyof Actions ? P : P extends {
+    readonly actions: Act<Actions>;
+} ? P : {
+    readonly actions: Act<Actions>;
+} : P;
+
+// @public
 export type BoundKeys<Keys extends readonly KeyPlacement[]> = {
-    readonly [Index in keyof Keys]: Keys[Index] extends {
-        readonly button: ButtonDefinition<unknown, infer Accepted>;
-        readonly source: SourceDefinition<infer Served>;
-    } ? [Accepted] extends [never] ? {
-        readonly source: "this button accepts no data: give it an `accepts` shape before feeding it from a source";
-    } : [Served] extends [Accepted] ? Keys[Index] : {
-        readonly source: SourceDefinition<Accepted>;
-    } : Keys[Index];
+    readonly [Index in keyof Keys]: BoundKeySource<Keys[Index]> extends Keys[Index] ? BoundKeyActions<Keys[Index]> : BoundKeySource<Keys[Index]>;
 };
+
+// @public
+export type BoundKeySource<P> = P extends {
+    readonly button: ButtonDefinition<unknown, infer Accepted, ActionShape>;
+    readonly source: SourceDefinition<infer Served>;
+} ? [Accepted] extends [never] ? {
+    readonly source: "this button accepts no data: give it an `accepts` shape before feeding it from a source";
+} : [Served] extends [Accepted] ? P : {
+    readonly source: SourceDefinition<Accepted>;
+} : P;
 
 // @public
 export type BoundSinks<P> = P extends {
@@ -87,10 +99,11 @@ export interface Button {
 }
 
 // @public
-export interface ButtonDefinition<State, Data = never> {
+export interface ButtonDefinition<State, Data = never, Actions extends ActionShape = never> {
     readonly accepts?: DataShape;
+    readonly actions?: Actions;
     readonly initialState: State;
-    onInput(state: State, event: InputEvent<Data>): State;
+    onInput(state: State, event: InputEvent<Data>, act: Act<Actions>): State;
     render(state: State, freshness: Freshness): RenderDescription;
 }
 
@@ -106,7 +119,7 @@ export type ChildStates<C extends Children> = [C] extends [never] ? NoEntries : 
 export type ControlEvent = DialEvent | KeyTapEvent;
 
 // @public
-export function createButton<State, Data>(definition: ButtonDefinition<State, Data>): Button;
+export function createButton<State, Data, Actions extends ActionShape>(definition: ButtonDefinition<State, Data, Actions>, sinks?: ActionSinks): Button;
 
 // @public
 export function createFlow<State, Data, Actions extends ActionShape, C extends Children>(definition: FlowDefinition<State, Data, Actions, C>, sinks?: ActionSinks): Flow;
@@ -153,9 +166,9 @@ export interface DeckLayout {
 export const DEFAULT_CADENCE_MS = 30000;
 
 // @public
-export function defineButton<State, const Shape extends DataShape = never>(definition: ButtonDefinition<State, DataOf<Shape>> & {
+export function defineButton<State, const Shape extends DataShape = never, const Actions extends ActionShape = never>(definition: ButtonDefinition<State, DataOf<Shape>, Actions> & {
     readonly accepts?: Shape;
-}): ButtonDefinition<State, DataOf<Shape>>;
+}): ButtonDefinition<State, DataOf<Shape>, Actions>;
 
 // @public
 export function defineEffect<Params>(effect: Effect<Params>): Effect<Params>;
@@ -203,7 +216,7 @@ export function deviceFacts(type: DeviceType): DeviceFacts;
 export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
 
 // @public
-export type DialEvent = RotateEvent | PressEvent;
+export type DialEvent = RotateEvent | PressEvent | HoldEvent;
 
 // @public
 export interface DialPlacement extends FlowPlacementBase {
@@ -306,6 +319,11 @@ export interface HeldSlot {
 }
 
 // @public
+export interface HoldEvent {
+    readonly type: "hold";
+}
+
+// @public
 export const HOME_KEY = "home";
 
 // @public
@@ -320,20 +338,24 @@ export interface IconDescription {
 export type IconName = "bell";
 
 // @public
-export type InputEvent<Data = never> = TapEvent | ([Data] extends [never] ? never : DataEvent<Data>);
+export type InputEvent<Data = never> = TapEvent | HoldEvent | ([Data] extends [never] ? never : DataEvent<Data>);
 
 // @public
 export function isDeviceType(type: number): type is DeviceType;
 
 // @public
+export function isLongPress(heldMs: number): boolean;
+
+// @public
 export const KEY_IMAGE_MS = 1.35;
 
 // @public
-export type KeyInput = TapEvent | SourceEvent<unknown>;
+export type KeyInput = TapEvent | HoldEvent | SourceEvent<unknown>;
 
 // @public
 export interface KeyPlacement {
-    readonly button: ButtonDefinition<unknown, unknown>;
+    readonly actions?: ActionSinks;
+    readonly button: ButtonDefinition<unknown, unknown, ActionShape>;
     readonly slot: KeySlot;
     readonly source?: SourceDefinition<unknown>;
 }
@@ -348,6 +370,12 @@ export interface KeyRegion {
 export interface KeySlot {
     readonly column: number;
     readonly row: number;
+}
+
+// @public
+export interface KeyStandIn {
+    readonly actions: ActionSinks;
+    readonly slot: KeySlot;
 }
 
 // @public
@@ -370,6 +398,9 @@ export interface LevelOptions {
 
 // @public
 export type ListShape = readonly [DataShape];
+
+// @public
+export const LONG_PRESS_MS = 500;
 
 // @public
 export const MAX_BACKLOG_MS = 50;

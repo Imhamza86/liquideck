@@ -5,7 +5,15 @@
  * events in, render descriptions out. It adds what a surface with a physical
  * layout needs on top of that: slots to host buttons at, core's render
  * scheduler to turn descriptions into paced frames, and the image FIFO
- * between a frame and the key that shows it. A key the layout feeds from a
+ * between a frame and the key that shows it. A press is what the device
+ * reports and nothing more, a key or a dial going down and coming up; the
+ * model measures the pair on its own clock and delivers one event when the
+ * control comes up, a tap or a press when it was short, a hold when it was
+ * long, with core's `LONG_PRESS_MS` as the line between them, so a button or
+ * a flow on the simulator sees the same gesture as on the deck. A button the
+ * layout places with actions is mounted with its sinks, the supplied
+ * stand-ins or the layout's own, so what it fires on a press reaches the
+ * world the same way a flow's actions do. A key the layout feeds from a
  * source receives that source's events as input too, from the live source
  * supplied at creation or, failing that, from the definition mounted as the
  * real client, and the model polls those sources on its clock through
@@ -17,10 +25,10 @@
  * slice above the dial through the same scheduler and FIFO as a key image.
  * A flow the layout places on a home key with a region is mounted the same
  * way and fed from its source like a key; its keys are laid over the region
- * through core's overlay, so a click on the region reaches the flow by the
- * key's name while the buttons underneath stay mounted, fed and undrawn
- * until the flow gives their slots back. The model has no screen; the
- * viewer draws it, and a test reads it directly.
+ * through core's overlay, so a press on the region, short or long, reaches
+ * the flow as a tap by the key's name while the buttons underneath stay
+ * mounted, fed and undrawn until the flow gives their slots back. The model
+ * has no screen; the viewer draws it, and a test reads it directly.
  *
  * The scheduler and the FIFO play different parts. The scheduler is the
  * plugin's side: it holds the frame budget and decides when a frame goes
@@ -41,8 +49,11 @@ import {
   createRenderScheduler,
   createSourcePoller,
   deviceFacts,
+  isLongPress,
 } from "@liquideck/core";
 import type {
+  ActionShape,
+  ActionSinks,
   ActionStandIn,
   Button,
   ButtonDefinition,
@@ -86,8 +97,8 @@ export interface SimulatorOptions {
   readonly sources?: readonly Source<unknown>[];
   /**
    * Sinks standing in for those the layout binds to a flow, by its dial or
-   * home key, such as recorders in a test. A flow no stand-in names fires
-   * the layout's own sinks.
+   * home key, or to a button, by its slot, such as recorders in a test. A
+   * flow or a button no stand-in names fires the layout's own sinks.
    */
   readonly actions?: readonly ActionStandIn[];
 }
@@ -96,10 +107,11 @@ export interface SimulatorOptions {
  * A deck in memory: slots that host buttons, and keys that show what the
  * buttons emit once the scheduler has sent it and the image FIFO delivered it.
  *
- * Input goes in through {@link Simulator.click}; what each key shows comes out
- * through {@link Simulator.displayed}. Between them a description becomes
- * frames in the scheduler, each frame waits in the FIFO like a real key
- * image, and {@link Simulator.tick} moves both along.
+ * Input goes in through {@link Simulator.down} and {@link Simulator.up}, or
+ * {@link Simulator.click} for the quick gesture; what each key shows comes
+ * out through {@link Simulator.displayed}. Between them a description
+ * becomes frames in the scheduler, each frame waits in the FIFO like a real
+ * key image, and {@link Simulator.tick} moves both along.
  *
  * @public
  */
@@ -113,25 +125,65 @@ export interface Simulator {
    * The button starts at its `initialState` and its first frame is queued
    * for the key at once, unless a flow is borrowing the slot, in which case
    * the button waits covered until the slot is given back. Placing on an
-   * occupied slot replaces the button there with a fresh mount.
+   * occupied slot replaces the button there with a fresh mount. A
+   * definition that declares actions is mounted with the sinks given here,
+   * so what it fires reaches them; mounting it without them is refused, as
+   * core refuses it, since the button would have nowhere to fire.
    *
    * @param slot - Where to host the button; must lie inside the device's
    * key grid and not be a flow's home key.
    * @param definition - The button to mount.
+   * @param actions - The sinks for the actions the definition declares, by
+   * name; none for a button that declares none.
    * @throws RangeError when the slot is outside the key grid, or is the home
-   * key of a flow, which is the flow's alone.
+   * key of a flow, which is the flow's alone; or when an action the
+   * definition declares has no sink, or a sink is given for an action it
+   * does not declare.
    */
-  place<State>(slot: KeySlot, definition: ButtonDefinition<State>): void;
+  place<State, Actions extends ActionShape = never>(
+    slot: KeySlot,
+    definition: ButtonDefinition<State, never, Actions>,
+    actions?: ActionSinks,
+  ): void;
 
   /**
-   * Click a key, the way a finger presses it on the real deck.
+   * Press a key down, the way a finger lands on it on the real deck.
    *
-   * If a flow is showing one of its keys at the slot, the flow receives one
-   * tap by that key's name and the frames for the surface it produces are
-   * queued for every slot it changed. Otherwise the button hosted at the
-   * slot receives one tap, and the frame for the description it emits is
-   * queued for the key. A click on an empty slot, or on a blank slot of a
-   * borrowed region, does nothing, as on a deck.
+   * Nothing is delivered yet: the press is one event, decided and delivered
+   * when the key comes up ({@link Simulator.up}). The moment is taken from
+   * the simulator's clock, so a test that moves the clock between the two
+   * calls chooses how long the key was held. A second `down` on a key still
+   * down restarts the press.
+   *
+   * @param slot - The key that went down.
+   */
+  down(slot: KeySlot): void;
+
+  /**
+   * Release a key, the way a finger lifts off it on the real deck.
+   *
+   * The press is measured from the matching {@link Simulator.down} on the
+   * clock against core's `LONG_PRESS_MS`: held for the threshold or longer it
+   * is a hold, shorter a tap. If a flow is showing one of its keys at the
+   * slot, the flow receives one tap by that key's name whatever the length,
+   * and the frames for the surface it produces are queued for every slot it
+   * changed. Otherwise the button hosted at the slot receives the tap or the
+   * hold, and the frame for the description it emits is queued for the key.
+   * A release of an empty slot, or of a blank slot of a borrowed region,
+   * does nothing, as on a deck; nor does a release with no `down` before it.
+   *
+   * @param slot - The key that came up.
+   */
+  up(slot: KeySlot): void;
+
+  /**
+   * Click a key: the quick gesture, down and up at once.
+   *
+   * Equivalent to {@link Simulator.down} followed by {@link Simulator.up}
+   * with no time between them, so the key always receives a tap: the flow
+   * showing one of its keys at the slot receives it by the key's name, or
+   * else the button hosted there receives it. A click on an empty slot, or
+   * on a blank slot of a borrowed region, does nothing, as on a deck.
    *
    * @param slot - The key that was clicked.
    */
@@ -163,10 +215,37 @@ export interface Simulator {
   rotate(dial: number, ticks: number): void;
 
   /**
-   * Press and release a dial.
+   * Press a dial down, the way a finger lands on it on the real deck.
    *
-   * The flow on the dial receives one `press` event. A press on a dial no
-   * flow sits on does nothing.
+   * Nothing is delivered yet: the press is one event, decided and delivered
+   * when the dial comes up ({@link Simulator.dialUp}). The moment is taken
+   * from the simulator's clock. A second `dialDown` on a dial still down
+   * restarts the press.
+   *
+   * @param dial - The dial, counted from the left starting at zero.
+   */
+  dialDown(dial: number): void;
+
+  /**
+   * Release a dial, the way a finger lifts off it on the real deck.
+   *
+   * The press is measured from the matching {@link Simulator.dialDown} on
+   * the clock against core's `LONG_PRESS_MS`: the flow on the dial receives
+   * one `hold` when it was held for the threshold or longer, one `press`
+   * when shorter. A release of a dial no flow sits on does nothing, nor
+   * does a release with no `dialDown` before it.
+   *
+   * @param dial - The dial, counted from the left starting at zero.
+   */
+  dialUp(dial: number): void;
+
+  /**
+   * Press and release a dial: the quick gesture, down and up at once.
+   *
+   * Equivalent to {@link Simulator.dialDown} followed by
+   * {@link Simulator.dialUp} with no time between them, so the flow on the
+   * dial always receives one `press` event. A press on a dial no flow sits
+   * on does nothing.
    *
    * @param dial - The dial, counted from the left starting at zero.
    */
@@ -252,21 +331,23 @@ function sliceKey(dial: number): string {
  * Create a simulated deck from a layout.
  *
  * Every placement in the layout is mounted as if by {@link Simulator.place},
- * so each button's first frame is already queued when this returns, and
- * every placement that names a source, key or flow, is subscribed to the
- * live source standing in for it, so a source's events reach it as a click
- * does. Each flow's first surface is queued too: its strip slice, or its
- * home key and whatever it lays over its region. The sources are polled
- * from {@link Simulator.tick}; nothing is refreshed until the first tick.
+ * with the sinks the layout binds to its actions or the stand-ins supplied
+ * for them, so each button's first frame is already queued when this
+ * returns, and every placement that names a source, key or flow, is
+ * subscribed to the live source standing in for it, so a source's events
+ * reach it as a press does. Each flow's first surface is queued too: its
+ * strip slice, or its home key and whatever it lays over its region. The
+ * sources are polled from {@link Simulator.tick}; nothing is refreshed until
+ * the first tick.
  *
- * @param options - The layout to simulate and, optionally, the clock and the
- * live sources.
+ * @param options - The layout to simulate and, optionally, the clock, the
+ * live sources and the sinks standing in for the layout's.
  * @returns A deck model showing the layout once its first tick delivers.
  * @throws RangeError when a placement's slot is outside the device's key
  * grid, two placements name the same slot, a supplied source has a name
  * the layout never feeds anything from, a flow's dial, home or region fails
  * the checks core's `bindActions` makes, or sinks are supplied for a dial or
- * home no flow sits on.
+ * home no flow sits on or a slot no button sits on.
  *
  * @public
  */
@@ -329,13 +410,13 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
   }
 
-  function place(slot: KeySlot, definition: ButtonDefinition<unknown>): void {
+  function place(slot: KeySlot, definition: ButtonDefinition<unknown, unknown, ActionShape>, sinks?: ActionSinks): void {
     assertInGrid(slot);
     const key = slotKey(slot);
     if (homes.has(key)) {
       throw new RangeError(`Slot ${key} is a flow's home key; no button can be placed on it.`);
     }
-    const button = createButton(definition);
+    const button = createButton(definition, sinks);
     buttons.set(key, button);
     if (overlay.at(slot) === undefined) {
       scheduler.forget(key);
@@ -350,7 +431,9 @@ export function createSimulator(options: SimulatorOptions): Simulator {
       throw new RangeError(`Slot ${key} is placed twice in the layout.`);
     }
     taken.add(key);
-    place(placement.slot, placement.button);
+    // `bindActions` maps every key placement, so a key with no actions is
+    // bound to an empty table rather than missing.
+    place(placement.slot, placement.button, actions.get(placement));
   }
 
   function notify(): void {
@@ -380,6 +463,10 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
   }
   for (const [placement, sinks] of actions) {
+    if ("slot" in placement) {
+      // A key placement: its button was mounted with these sinks above.
+      continue;
+    }
     const flow = createFlow(placement.flow, sinks);
     if ("dial" in placement) {
       flows.set(placement.dial, flow);
@@ -429,23 +516,57 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     return b === undefined ? a : Math.min(a, b);
   }
 
+  /** When each key now down went down, on the clock, by slot. */
+  const keyDowns = new Map<string, number>();
+  /** When each dial now down went down, on the clock, by dial index. */
+  const dialDowns = new Map<number, number>();
+
+  /**
+   * Deliver a finished press on a key: to the flow borrowing the slot as a
+   * tap by the key's name whatever the gesture (a hold on a flow's key is
+   * not delivered yet), or else to the button hosted there as the gesture.
+   */
+  function pressKey(slot: KeySlot, gesture: "tap" | "hold"): void {
+    const held = overlay.at(slot);
+    if (held !== undefined) {
+      const flow = regionFlows.get(held.placement);
+      if (held.key !== undefined && flow !== undefined) {
+        showOnKeys(held.placement, flow.deliver({ type: "tap", key: held.key }));
+      }
+      return;
+    }
+    const button = buttons.get(slotKey(slot));
+    if (button === undefined) {
+      return;
+    }
+    showButton(slot, button.deliver({ type: gesture }));
+  }
+
+  /** Deliver a finished press on a dial to the flow sitting on it, if any. */
+  function pressOnDial(dial: number, gesture: "press" | "hold"): void {
+    const flow = flows.get(dial);
+    if (flow !== undefined) {
+      showFlow(dial, flow.deliver({ type: gesture }));
+    }
+  }
+
   return {
     device,
     place,
+    down(slot) {
+      keyDowns.set(slotKey(slot), now());
+    },
+    up(slot) {
+      const key = slotKey(slot);
+      const since = keyDowns.get(key);
+      if (since === undefined) {
+        return;
+      }
+      keyDowns.delete(key);
+      pressKey(slot, isLongPress(now() - since) ? "hold" : "tap");
+    },
     click(slot) {
-      const held = overlay.at(slot);
-      if (held !== undefined) {
-        const flow = regionFlows.get(held.placement);
-        if (held.key !== undefined && flow !== undefined) {
-          showOnKeys(held.placement, flow.deliver({ type: "tap", key: held.key }));
-        }
-        return;
-      }
-      const button = buttons.get(slotKey(slot));
-      if (button === undefined) {
-        return;
-      }
-      showButton(slot, button.deliver({ type: "tap" }));
+      pressKey(slot, "tap");
     },
     displayed: (slot) => shown.get(slotKey(slot)),
     rotate(dial, ticks) {
@@ -454,11 +575,19 @@ export function createSimulator(options: SimulatorOptions): Simulator {
         showFlow(dial, flow.deliver({ type: "rotate", ticks }));
       }
     },
-    pressDial(dial) {
-      const flow = flows.get(dial);
-      if (flow !== undefined) {
-        showFlow(dial, flow.deliver({ type: "press" }));
+    dialDown(dial) {
+      dialDowns.set(dial, now());
+    },
+    dialUp(dial) {
+      const since = dialDowns.get(dial);
+      if (since === undefined) {
+        return;
       }
+      dialDowns.delete(dial);
+      pressOnDial(dial, isLongPress(now() - since) ? "hold" : "press");
+    },
+    pressDial(dial) {
+      pressOnDial(dial, "press");
     },
     displayedSlice: (dial) => shown.get(sliceKey(dial)),
     isAnimating: (slot) => scheduler.isAnimating(slotKey(slot)),

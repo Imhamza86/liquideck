@@ -3,7 +3,11 @@
  *
  * Like every surface it talks to buttons through two channels only: input
  * events in, render descriptions out. On the real deck the input channel is
- * the key going down and up, which this module turns into one tap, and the
+ * the key going down and up, which this module measures on the ticker's
+ * clock and turns into one event when the key comes up: a tap when the pair
+ * was shorter than core's threshold (`LONG_PRESS_MS`), a hold when it was
+ * that long or longer. The Stream Deck app reports no gesture of its own,
+ * only the down and the up, so the adapter is where the pair is timed. The
  * output channel is a key image. Every description goes through core's render
  * scheduler, which holds the deck's frame budget and turns it into paced
  * frames; each frame is rendered with core's key renderer and sent through
@@ -13,15 +17,23 @@
  *
  * Flows are hosted the same way on dials: a dial's turn is one `rotate`
  * event with the ticks the app batched into it, a dial going down and up is
- * one `press`, and the flow's surface is the image on the strip slice above
+ * measured like a key's pair and is one `press` when short or one `hold`
+ * when long, and the flow's surface is the image on the strip slice above
  * the dial, sent through the same scheduler and rendered with core's slice
- * renderer. A flow's actions reach the sinks the layout bound to them; the
- * deck supplies no stand-ins. A flow on keys is hosted by its home key and
- * region: the adapter tracks which app context shows each slot, resolves
- * what a slot shows through core's overlay (the flow's frame while it
- * borrows the slot, the button underneath otherwise), and routes a key-up
- * on a borrowed slot to the flow by the name of the key shown there. A
- * covered button stays mounted and fed and is simply not drawn.
+ * renderer. A flow's actions, and a button's, reach the sinks the layout
+ * bound to them; the deck supplies no stand-ins. A flow on keys is hosted by
+ * its home key and region: the adapter tracks which app context shows each
+ * slot, resolves what a slot shows through core's overlay (the flow's frame
+ * while it borrows the slot, the button underneath otherwise), and routes a
+ * key-up on a borrowed slot to the flow as a tap by the name of the key
+ * shown there, however long the key was held: a hold on a flow's key waits
+ * for the first flow that wants one. A covered button stays mounted and fed
+ * and is simply not drawn.
+ *
+ * Every press the deck measures is reported on the input log, one line per
+ * release, naming the control, the gesture delivered and the length
+ * measured, so a person checking the real deck can see which gesture the
+ * plugin made of a press.
  *
  * The adapter hosts by coordinates, not by device: a placement at row 0,
  * column 0 is drawn on whichever key the app reports at that position, on
@@ -55,6 +67,7 @@ import {
   createSourcePoller,
   deviceFacts,
   isDeviceType,
+  isLongPress,
   placedSlots,
   renderKeyImage,
   renderSliceImage,
@@ -113,8 +126,18 @@ export interface MountOptions {
    */
   readonly sourceLog?: SourceLog;
   /**
+   * Where each press the deck measured is reported, one line per release:
+   * the control, the gesture delivered and the length measured, such as
+   * `key 2,0: hold (612 ms)` or `dial 0: press (131 ms)`. A press on a slot
+   * a flow holds is reported by its measurement too, though the flow hears
+   * a tap. It exists so a person checking the real deck can see which
+   * gesture the plugin measured. Defaults to nothing.
+   */
+  readonly inputLog?: (message: string) => void;
+  /**
    * The clock and timer that pace the render scheduler and the source
-   * poller. Defaults to `performance.now` and `setTimeout`.
+   * poller, and the clock each press is measured on. Defaults to
+   * `performance.now` and `setTimeout`.
    */
   readonly ticker?: Ticker;
 }
@@ -159,21 +182,26 @@ function assertValidLayout(layout: DeckLayout): void {
 /**
  * Host a layout on a deck.
  *
- * Mounts one live button per placement and one live source per definition
- * the layout names, then listens to the deck: when a key slot with a
- * placement appears its button's current look is shown on it, and each
- * key-down/key-up pair on it becomes one tap, whose resulting description is
- * shown in turn. The sources are polled on their cadences from the moment
- * the layout is mounted; each event goes to the bound button and its look is
- * shown on the key if the slot is on screen. Showing goes through the render
- * scheduler, so an effect keeps the key animating until the slot disappears
- * or the button emits a still frame. A dial slot with a flow placed on it
- * shows the flow's surface on its strip slice, and each turn and each
- * dial-down/dial-up pair on it becomes a `rotate` or a `press` for the flow.
- * A key slot a flow on keys uses, its home or one of its region, shows what
- * the overlay says is there, and a tap on it reaches the flow by its key's
- * name, or the button underneath when the slot is not borrowed. Slots
- * without a placement and slots inside multi-actions are left alone.
+ * Mounts one live button per placement, its actions bound to the layout's
+ * sinks, and one live source per definition the layout names, then listens
+ * to the deck: when a key slot with a placement appears its button's current
+ * look is shown on it, and each key-down/key-up pair on it is measured on
+ * the ticker's clock against core's threshold and becomes one event when
+ * the key comes up, a tap for a short pair or a hold for a long one, whose
+ * resulting description is shown in turn. The sources are polled on their
+ * cadences from the moment the layout is mounted; each event goes to the
+ * bound button and its look is shown on the key if the slot is on screen.
+ * Showing goes through the render scheduler, so an effect keeps the key
+ * animating until the slot disappears or the button emits a still frame. A
+ * dial slot with a flow placed on it shows the flow's surface on its strip
+ * slice, and each turn becomes a `rotate` for the flow and each
+ * dial-down/dial-up pair, measured the same way, a `press` when short or a
+ * `hold` when long. A key slot a flow on keys uses, its home or one of its
+ * region, shows what the overlay says is there, and a press on it, whatever
+ * its length, reaches the flow as a tap by its key's name, or the button
+ * underneath as a tap or a hold when the slot is not borrowed. Each press
+ * measured is reported on the input log. Slots without a placement and slots
+ * inside multi-actions are left alone.
  *
  * @param sdk - The deck, real or fake.
  * @param layout - The user project's layout.
@@ -196,23 +224,23 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     ((message: string) => {
       console.warn(message);
     });
+  const inputLog = options.inputLog ?? (() => undefined);
 
   /** The live button for each placed slot. */
   const buttons = new Map<string, Button>();
-  for (const placement of layout.keys) {
-    buttons.set(slotKey(placement.slot), createButton(placement.button));
-  }
-
   /** The live flow for each dial a flow is placed on. */
   const flows = new Map<number, Flow>();
   /** The live flow for each flow placed on keys, by its placement. */
   const regionFlows = new Map<RegionPlacement, Flow>();
+  // One pass over every placement with the sinks the layout bound to it: a
+  // button is mounted with its own, a flow with its own and its children's.
   for (const [placement, sinks] of bindActions(layout)) {
-    const flow = createFlow(placement.flow, sinks);
-    if ("dial" in placement) {
-      flows.set(placement.dial, flow);
+    if ("slot" in placement) {
+      buttons.set(slotKey(placement.slot), createButton(placement.button, sinks));
+    } else if ("dial" in placement) {
+      flows.set(placement.dial, createFlow(placement.flow, sinks));
     } else {
-      regionFlows.set(placement, flow);
+      regionFlows.set(placement, createFlow(placement.flow, sinks));
     }
   }
   const overlay = createOverlay(layout);
@@ -231,9 +259,16 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
 
   /** The flow each visible dial context currently shows. */
   const shownFlows = new Map<string, Flow>();
+  /** The dial each visible dial context stands for, as the input log names it. */
+  const dialOf = new Map<string, number>();
 
-  /** Contexts whose key or dial is currently held down. */
-  const pressed = new Set<string>();
+  /**
+   * When each key or dial currently held down went down, on the ticker's
+   * clock, by context. A context is here from its down until its up, or
+   * until its slot disappears with the control still held, in which case the
+   * press is dropped.
+   */
+  const pressed = new Map<string, number>();
 
   /** Device types the app has reported that core has no facts for, each noted once. */
   const unknownDevices = new Set<number>();
@@ -303,6 +338,25 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     pump();
   }
 
+  /**
+   * Close the press a context has open: how long it was held, on the
+   * ticker's clock, or `undefined` when nothing was down (an up with no down
+   * before it, or a press dropped when the slot disappeared).
+   */
+  function release(context: string): number | undefined {
+    const downAt = pressed.get(context);
+    if (downAt === undefined) {
+      return undefined;
+    }
+    pressed.delete(context);
+    return ticker.now() - downAt;
+  }
+
+  /** Report a measured press on the input log: the control, the gesture delivered and the length. */
+  function logPress(control: string, gesture: "tap" | "hold" | "press", heldMs: number): void {
+    inputLog(`${control}: ${gesture} (${String(Math.round(heldMs))} ms)`);
+  }
+
   /** Show a flow's surface on the slice of the dial a context stands for. */
   function showFlow(context: string, flow: Flow, surface: FlowSurface): void {
     shownFlows.set(context, flow);
@@ -360,6 +414,7 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       if (slot.controller === "Encoder") {
         const flow = flows.get(slot.coordinates.column);
         if (flow !== undefined) {
+          dialOf.set(slot.context, slot.coordinates.column);
           showFlow(slot.context, flow, flow.surface());
         }
         return;
@@ -380,26 +435,31 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       }
       slotOf.delete(context);
       shownFlows.delete(context);
+      dialOf.delete(context);
       pressed.delete(context);
       scheduler.forget(context);
       pump();
     },
     keyDown(context) {
       if (slotOf.has(context)) {
-        pressed.add(context);
+        pressed.set(context, ticker.now());
       }
     },
     keyUp(context) {
-      if (!pressed.delete(context)) {
+      const heldMs = release(context);
+      if (heldMs === undefined) {
         return;
       }
       const slot = slotOf.get(context);
       if (slot === undefined) {
         return;
       }
+      const gesture = isLongPress(heldMs) ? "hold" : "tap";
+      logPress(`key ${slotKey(slot)}`, gesture, heldMs);
       const held = overlay.at(slot);
       if (held !== undefined) {
-        // The flow's key, by name; a blank slot of a borrowed region swallows the tap.
+        // The flow's key, by name, as a tap whatever the length; a blank slot
+        // of a borrowed region swallows the press.
         const flow = regionFlows.get(held.placement);
         if (held.key !== undefined && flow !== undefined) {
           showOnKeys(held.placement, flow.deliver({ type: "tap", key: held.key }));
@@ -410,7 +470,7 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
       if (button === undefined) {
         return;
       }
-      button.deliver({ type: "tap" });
+      button.deliver({ type: gesture });
       showButton(slot);
     },
     dialRotated(context, ticks) {
@@ -421,18 +481,21 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
     },
     dialDown(context) {
       if (shownFlows.has(context)) {
-        pressed.add(context);
+        pressed.set(context, ticker.now());
       }
     },
     dialUp(context) {
-      if (!pressed.delete(context)) {
+      const heldMs = release(context);
+      if (heldMs === undefined) {
         return;
       }
       const flow = shownFlows.get(context);
       if (flow === undefined) {
         return;
       }
-      showFlow(context, flow, flow.deliver({ type: "press" }));
+      const gesture = isLongPress(heldMs) ? "hold" : "press";
+      logPress(`dial ${String(dialOf.get(context))}`, gesture, heldMs);
+      showFlow(context, flow, flow.deliver({ type: gesture }));
     },
   });
 

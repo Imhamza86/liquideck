@@ -4,7 +4,9 @@
  * that declares the data it accepts receives a source's data as input, typed
  * by that shape, and is handed the data's freshness when it renders: a
  * source's failure never reaches `onInput`, it marks the last data stale. A
- * button that declares no data receives taps alone and is always fresh.
+ * button that declares no data receives presses alone, taps and holds, and
+ * is always fresh. A button that declares actions fires them through `act`
+ * into the sinks it was mounted with, after `onInput` has returned.
  */
 import { describe, expect, it } from "vitest";
 
@@ -83,9 +85,9 @@ describe("a button that accepts data", () => {
       accepts: { overdue: "integer" },
       initialState: count.initialState,
       render: (shown, freshness) => count.render(shown, freshness),
-      onInput: (shown, event) => {
+      onInput: (shown, event, act) => {
         seen.push(event.type);
-        return count.onInput(shown, event);
+        return count.onInput(shown, event, act);
       },
     });
     const button = createButton(watched);
@@ -164,5 +166,129 @@ describe("a button that accepts data", () => {
       },
       render: (n) => ({ type: "text", text: String(n) }),
     });
+  });
+});
+
+describe("a button that fires actions", () => {
+  /** A key that opens its app on a hold and counts its taps. */
+  const opener = defineButton({
+    actions: { open: "string" },
+    initialState: 0,
+    onInput: (taps, event, act) => {
+      if (event.type === "hold") act.open("past due");
+      return event.type === "tap" ? taps + 1 : taps;
+    },
+    render: (taps) => ({ type: "text", text: String(taps) }),
+  });
+
+  it("fires a declared action into the bound sink on a hold, and nothing on a tap", () => {
+    const opened: string[] = [];
+    const button = createButton(opener, {
+      open: (state: string) => {
+        opened.push(state);
+      },
+    });
+    expect(button.deliver(tap)).toEqual({ type: "text", text: "1" });
+    expect(opened).toEqual([]);
+    expect(button.deliver({ type: "hold" })).toEqual({ type: "text", text: "1" });
+    expect(opened).toEqual(["past due"]);
+  });
+
+  it("performs recorded actions only after onInput has returned, in the order fired", () => {
+    const order: string[] = [];
+    const twice = defineButton({
+      actions: { first: "string", second: "string" },
+      initialState: 0,
+      onInput: (n, _event, act) => {
+        act.first("a");
+        act.second("b");
+        order.push("reduced");
+        return n + 1;
+      },
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+    const button = createButton(twice, {
+      first: (s: string) => {
+        order.push(`first ${s}`);
+      },
+      second: (s: string) => {
+        order.push(`second ${s}`);
+      },
+    });
+    button.deliver(tap);
+    expect(order).toEqual(["reduced", "first a", "second b"]);
+  });
+
+  it("fires nothing and changes nothing when onInput throws", () => {
+    const opened: string[] = [];
+    const throwing = defineButton({
+      actions: { open: "string" },
+      initialState: 0,
+      onInput: (_n, _event, act) => {
+        act.open("x");
+        throw new Error("no");
+      },
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+    const button = createButton(throwing, {
+      open: (s: string) => {
+        opened.push(s);
+      },
+    });
+    expect(() => button.deliver(tap)).toThrow("no");
+    expect(opened).toEqual([]);
+    expect(button.render()).toEqual({ type: "text", text: "0" });
+  });
+
+  it("refuses to mount when a declared action has no sink", () => {
+    expect(() => createButton(opener)).toThrow(/fires the action "open", but no sink is bound/);
+  });
+
+  it("refuses to mount when a sink is bound to an action nothing declares", () => {
+    expect(() => createButton(recorder, { open: () => undefined })).toThrow(/bound to "open", but the button declares no such action/);
+  });
+
+  it("types act by the declared actions and their payload kinds", () => {
+    defineButton({
+      actions: { open: "string" },
+      initialState: 0,
+      onInput: (n, _event, act) => {
+        // @ts-expect-error `open` carries a string, not a number.
+        act.open(1);
+        return n;
+      },
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+  });
+
+  it("gives a button that declares no actions nothing to fire", () => {
+    defineButton({
+      initialState: 0,
+      onInput: (n, _event, act) => {
+        // @ts-expect-error no action is declared.
+        act.open("x");
+        return n;
+      },
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+  });
+});
+
+describe("a button hears a hold as it hears a tap", () => {
+  it("delivers a hold to onInput as its own event kind", () => {
+    const button = createButton(recorder);
+    expect(button.deliver({ type: "hold" })).toEqual({ type: "text", text: "hold" });
+    expect(button.deliver(tap)).toEqual({ type: "text", text: "hold,tap" });
+  });
+
+  it("reaches a button that leaves the event unread, so it hears a tap and a hold alike", () => {
+    const counting = defineButton({
+      initialState: 0,
+      onInput: (n) => n + 1,
+      render: (n) => ({ type: "text", text: String(n) }),
+    });
+    const button = createButton(counting);
+    button.deliver(tap);
+    expect(button.deliver({ type: "hold" })).toEqual({ type: "text", text: "2" });
   });
 });
