@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { describeSinkFailure, mountLayout } from "../src/adapter.js";
 import type { Ticker } from "../src/adapter.js";
 import { createFakeSdk } from "./fake-sdk.js";
+import failingSinkDeck from "./failing-sink-deck/layout.js";
 
 /** A key that counts its taps and opens a list on each. */
 const opener = defineButton({
@@ -121,5 +122,23 @@ describe("a failing sink on the deck", () => {
     ticker.advance(KEY_IMAGE_MS);
     sdk.rotate(dial, 1);
     expect(linesOf(sdk.imageAt(dial))).toEqual(["volume", "54"]);
+  });
+
+  it("logs the manual-check deck's failing sink on every tap, and the key keeps counting", async () => {
+    const failures: SinkFailure[] = [];
+    const ticker = stillTicker();
+    const sdk = createFakeSdk({ now: ticker.now });
+    mountLayout(sdk, failingSinkDeck, { ticker, sinkLog: (failure) => failures.push(failure) });
+    const key = sdk.appear({ row: 0, column: 0 });
+
+    sdk.tap(key);
+    ticker.advance(KEY_IMAGE_MS);
+    sdk.tap(key);
+    await settle();
+    expect(linesOf(sdk.imageAt(key))).toEqual(["2"]);
+    expect(failures.map(describeSinkFailure)).toEqual([
+      'Action "open" on key 0,0 failed: this sink fails on purpose',
+      'Action "open" on key 0,0 failed: this sink fails on purpose',
+    ]);
   });
 });
