@@ -147,12 +147,12 @@ export interface DataButtonDefinition<Data, Actions extends ActionShape = never>
 }
 
 // @public
-export interface DataButtonsDefinition<Value, Own, Actions extends ActionShape = never> {
-    readonly accepts: DataShape[string];
+export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape = never> {
     readonly actions?: Actions;
     readonly buttons: Readonly<Record<string, Own>>;
-    onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, button: Own): void;
-    render(value: Value | undefined, freshness: Freshness, button: Own): RenderDescription;
+    readonly kind: FieldKind;
+    onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, own: Own): void;
+    render(value: Value | undefined, freshness: Freshness, own: Own): RenderDescription;
 }
 
 // @public
@@ -163,7 +163,7 @@ export interface DataEvent<Data> {
 
 // @public
 export type DataOf<Shape extends DataShape> = {
-    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]: (Shape[Field] extends "integer" | "number" ? number : Shape[Field] extends "string" ? string : Shape[Field] extends "boolean" ? boolean : Shape[Field] extends "date" ? Date : Shape[Field] extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Shape[Field] extends DataShape ? DataOf<Shape[Field]> : never) | (Field extends `${string}?` ? undefined : never);
+    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]: FieldValue<Shape[Field]> | (Field extends `${string}?` ? undefined : never);
 };
 
 // @public
@@ -171,7 +171,7 @@ export type DataSchema = ScalarSchema | DateSchema | ObjectSchema | ArraySchema;
 
 // @public
 export interface DataShape {
-    readonly [field: string]: ScalarKind | "date" | DataShape | ListShape;
+    readonly [field: string]: FieldKind;
 }
 
 // @public
@@ -201,10 +201,8 @@ export function defineDataButton<const Shape extends DataShape, const Actions ex
 }): ButtonDefinition<DataOf<Shape> | undefined, DataOf<Shape>, Actions>;
 
 // @public
-export function defineDataButtons<const Kind extends DataShape[string], const Buttons extends Readonly<Record<string, object>>, const Actions extends ActionShape = never>(definition: DataButtonsDefinition<DataOf<{
-    readonly value: Kind;
-}>["value"], Buttons[keyof Buttons], Actions> & {
-    readonly accepts: Kind;
+export function defineDataButtonSet<const Kind extends FieldKind, const Buttons extends Readonly<Record<string, object>>, const Actions extends ActionShape = never>(definition: DataButtonSetDefinition<FieldValue<Kind>, Buttons[keyof Buttons], Actions> & {
+    readonly kind: Kind;
     readonly buttons: Buttons;
 }): {
     readonly [Field in keyof Buttons & string]: ButtonDefinition<DataOf<Readonly<Record<Field, Kind>>> | undefined, DataOf<Readonly<Record<Field, Kind>>>, Actions>;
@@ -292,6 +290,12 @@ export interface FailureEvent {
 export interface FetchContext<Name extends string> {
     readonly secrets: Readonly<Record<Name, string>>;
 }
+
+// @public
+export type FieldKind = ScalarKind | "date" | DataShape | ListShape;
+
+// @public
+export type FieldValue<Kind extends FieldKind> = Kind extends "integer" | "number" ? number : Kind extends "string" ? string : Kind extends "boolean" ? boolean : Kind extends "date" ? Date : Kind extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Kind extends DataShape ? DataOf<Kind> : never;
 
 // @public
 export interface Flow {

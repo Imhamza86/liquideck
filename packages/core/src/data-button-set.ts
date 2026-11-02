@@ -1,0 +1,195 @@
+/**
+ * A set of data buttons that share one look: several keys that differ only
+ * in data.
+ *
+ * A deck often shows several fields of one source the same way: past due,
+ * due today and due soon, each a ring in its own colour with its own label.
+ * Written one `defineDataButton` per key, every key repeats the look, its
+ * `accepts`, its `actions` and its press, and a look shared through a helper
+ * has its parameters typed by hand. None of those lines says anything about
+ * the deck. `defineDataButtonSet` takes the look once and the keys as data:
+ * each key is named by the field it shows and carries what is its own, such
+ * as a colour and a label, and the look is handed that field's value and the
+ * key's own data, typed from what was written.
+ *
+ * It composes `defineDataButton` and adds nothing to what a button is. Each
+ * button in the set is an ordinary data button that accepts its one field,
+ * so the layout places, feeds and binds each one as it would any other key,
+ * and a key's sinks are its own placement's.
+ */
+
+import type { Act, ActionShape } from "./actions.js";
+import type { ButtonDefinition, Freshness } from "./button.js";
+import { defineDataButton } from "./data-button.js";
+import type { HoldEvent, TapEvent } from "./input.js";
+import type { RenderDescription } from "./render.js";
+import type { DataOf, FieldKind, FieldValue } from "./schema.js";
+
+/**
+ * Everything that makes a set of data buttons behave the way it does: the
+ * kind of field each key shows, the keys by field with what is each one's
+ * own, the actions they fire, what a press does, and the look they share.
+ *
+ * @typeParam Value - The TypeScript type of the field each key shows, as
+ * `kind` describes it.
+ * @typeParam Own - What one key carries of its own: the type of an entry in
+ * `buttons`.
+ * @typeParam Actions - The actions every key fires; `never` for keys that
+ * fire none.
+ *
+ * @public
+ */
+export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape = never> {
+  /**
+   * The kind of the one field each key shows, as a source's shape names a
+   * field's kind: `"integer"` for a count, `"date"`, or the shape of a record
+   * or a list. See `FieldKind`.
+   *
+   * Every key shows a field of this kind. Each button in the set accepts only
+   * its own field, `{ pastDue: "integer" }` for the key named `pastDue`, so
+   * the layout checks each one against the source that feeds it.
+   */
+  readonly kind: FieldKind;
+
+  /**
+   * The keys, each named by the field of the source's data it shows, with
+   * what is that key's own:
+   * `{ pastDue: { color: "#ff3b30", label: "past due" } }`. The names become
+   * the set's buttons' names, and each entry is handed to `render` and
+   * `onPress` as written.
+   *
+   * Each entry is an object, so the look reads what a key carries by name and
+   * a key's data can grow a field without changing the form of every entry.
+   * Give every entry the same fields: the look reads them from whichever key
+   * it is drawing, so a field one entry leaves out cannot be read from any.
+   *
+   * A name ends in `?` when the source may have no value for the field, as in
+   * the source's shape; `render` then gets `undefined` for it after data as
+   * well as before.
+   */
+  readonly buttons: Readonly<Record<string, Own>>;
+
+  /**
+   * The actions every key fires, by name and payload kind
+   * (`{ open: "string" }`; see `ActionShape`). Each placement in the layout
+   * binds its own sinks to them, as for any button. Absent for keys that
+   * fire none.
+   */
+  readonly actions?: Actions;
+
+  /**
+   * What a press on one of the keys does: the actions it fires.
+   *
+   * As for a single data button: called for a tap and for a hold, told
+   * apart by `press.type`, and returning nothing, because a press never
+   * changes what the key shows. Calls on `act` are recorded and performed
+   * once it has returned; if it throws, nothing is fired. Absent for keys a
+   * press does nothing on.
+   *
+   * @param press - The gesture: a tap or a hold.
+   * @param act - The pressed key's actions, to fire by name; they reach the
+   * sinks its placement binds.
+   * @param own - The pressed key's entry from `buttons`, so a press can fire
+   * with what is that key's: `act.open(own.label)`.
+   */
+  onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, own: Own): void;
+
+  /**
+   * The look every key shares: how one key's field looks on that key.
+   *
+   * Pure: the same value, freshness and entry always render the same
+   * description.
+   *
+   * @param value - The key's field from the data the source last delivered;
+   * `undefined` before the first data has arrived, so the look says what
+   * "nothing yet" is. A failure after data keeps the last value here and
+   * marks it stale.
+   * @param freshness - Whether the value shown is current or stale: `stale`
+   * is `true` while the source has failed since it last delivered, and
+   * `false` before any data and whenever the value is current.
+   * @param own - The key's entry from `buttons`: its colour, its label,
+   * whatever the entries carry.
+   * @returns What the surface should draw on that key.
+   */
+  render(value: Value | undefined, freshness: Freshness, own: Own): RenderDescription;
+}
+
+/**
+ * Author a set of data buttons that share one look and differ only in data.
+ *
+ * Each entry in `buttons` becomes a button named as the entry is, which
+ * shows the field of that name. The value's type comes from `kind`, each
+ * key's own data from its entry and the action names from `actions`, so
+ * nothing needs an annotation or a cast. The set holds one ordinary data
+ * button per entry: place each in the layout with a source that serves its
+ * field, as any data button. A field the source does not serve is a compile
+ * error at that layout line. A key whose look or actions are its own is
+ * written with `defineDataButton`.
+ *
+ * @example
+ * ```ts
+ * export const { pastDue, dueToday, dueSoon } = defineDataButtonSet({
+ *   kind: "integer",
+ *   buttons: {
+ *     pastDue: { color: "#ff3b30", label: "past due" },
+ *     dueToday: { color: "#ff9500", label: "due today" },
+ *     dueSoon: { color: "#ffcc00", label: "due soon" },
+ *   },
+ *   actions: { openForecast: "none" },
+ *   onPress: (_press, act) => act.openForecast(),
+ *   render: (count, { stale }, { color, label }) => ({
+ *     type: "ring",
+ *     color: count ? color : "#8e8e93",
+ *     text: count === undefined ? "…" : String(count),
+ *     label: stale ? `${label} (stale)` : label,
+ *     glow: count ? 1 : 0,
+ *   }),
+ * });
+ * ```
+ *
+ * @typeParam Kind - Inferred from `kind`.
+ * @typeParam Buttons - The keys as written in `buttons`, by the field each
+ * shows. Each entry is an object of what that key carries of its own, so
+ * `render` and `onPress` read it by name.
+ * @typeParam Actions - Inferred from `actions`; `never` when there are none.
+ * @param definition - The kind of field each key shows, the keys by field
+ * with what is each one's own, the actions they fire if any, what a press
+ * does if anything, and the look they share.
+ * @returns One button per entry, under the entry's name, each typed for the
+ * layout as accepting its own field. A name that ends in `?` keeps it, so
+ * destructure that button under a name of your own: `{ "due?": due }`.
+ *
+ * @public
+ */
+export function defineDataButtonSet<
+  const Kind extends FieldKind,
+  const Buttons extends Readonly<Record<string, object>>,
+  const Actions extends ActionShape = never,
+>(
+  definition: DataButtonSetDefinition<FieldValue<Kind>, Buttons[keyof Buttons], Actions> & {
+    readonly kind: Kind;
+    readonly buttons: Buttons;
+  },
+): {
+  readonly [Field in keyof Buttons & string]: ButtonDefinition<
+    DataOf<Readonly<Record<Field, Kind>>> | undefined,
+    DataOf<Readonly<Record<Field, Kind>>>,
+    Actions
+  >;
+} {
+  const { kind, buttons, actions } = definition;
+  const set: Record<string, unknown> = {};
+  for (const [field, own] of Object.entries<Buttons[keyof Buttons]>(buttons)) {
+    // A field that may be missing is named with its `?`; the data holds it without.
+    const name = field.endsWith("?") ? field.slice(0, -1) : field;
+    set[field] = defineDataButton({
+      accepts: { [field]: kind },
+      ...(actions === undefined ? {} : { actions }),
+      onPress: (press: TapEvent | HoldEvent, act: Act<Actions>) => {
+        definition.onPress?.(press, act, own);
+      },
+      render: (data, freshness) => definition.render((data as Readonly<Record<string, never>> | undefined)?.[name], freshness, own),
+    });
+  }
+  return set as never;
+}

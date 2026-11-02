@@ -1,8 +1,8 @@
 /**
- * Data buttons that share one look: keys that differ only in data, written
- * as that data and one look. Each button shows the field it is named for, in
- * what its own entry says, and is an ordinary data button the layout places,
- * feeds and binds one by one.
+ * A set of data buttons that share one look: keys that differ only in data,
+ * written as that data and one look. Each key shows the field it is named
+ * for, in what its own entry says, and is an ordinary data button the layout
+ * places, feeds and binds one by one.
  *
  * The three keys below are the OmniFocus count keys from the scenario's third
  * run (`scenarios/omnifocus-counts`, run 3), rewritten in this shape. In the
@@ -16,7 +16,7 @@
  */
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, bindActions, createButton, defineDataButtons, defineLayout, defineSource } from "../src/index.js";
+import { STREAM_DECK_PLUS_XL, bindActions, createButton, defineDataButtonSet, defineLayout, defineSource } from "../src/index.js";
 import type { ActionShape, ButtonDefinition, RenderDescription } from "../src/index.js";
 
 /** The run's source: the three counts, one field each. Its fetch is never reached here. */
@@ -35,8 +35,8 @@ const MAX_SHOWN = 99;
  * The three count keys: a ring in the key's colour with the count inside and
  * the label beneath, grey and unlit at zero. Any press opens Forecast.
  */
-const { pastDue, dueToday, dueSoon } = defineDataButtons({
-  accepts: "integer",
+const { pastDue, dueToday, dueSoon } = defineDataButtonSet({
+  kind: "integer",
   buttons: {
     pastDue: { color: "#ff3b30", label: "past due" },
     dueToday: { color: "#ff9500", label: "due today" },
@@ -66,7 +66,7 @@ function fed(data: { pastDue: number; dueToday: number; dueSoon: number }): Rend
   return KEYS.map((button) => createButton(button, { openForecast: () => undefined }).deliver({ type: "data", data }));
 }
 
-describe("defineDataButtons", () => {
+describe("defineDataButtonSet", () => {
   it("draws each key from its own field, in its own colour and label, from one delivery", () => {
     expect(fed(counts)).toEqual([
       { type: "ring", color: "#ff3b30", text: "3", label: "past due", glow: 1 },
@@ -111,8 +111,8 @@ describe("defineDataButtons", () => {
   });
 
   it("hands a press the pressed button's own entry, so each key fires with what is its own", () => {
-    const { overdue, flagged } = defineDataButtons({
-      accepts: "integer",
+    const { overdue, flagged } = defineDataButtonSet({
+      kind: "integer",
       buttons: { overdue: { perspective: "Forecast" }, flagged: { perspective: "Flagged" } },
       actions: { open: "string" },
       onPress: (press, act, { perspective }) => {
@@ -131,8 +131,8 @@ describe("defineDataButtons", () => {
   });
 
   it("ignores a press on keys that name no onPress", () => {
-    const { pastDue: bare } = defineDataButtons({
-      accepts: "integer",
+    const { pastDue: bare } = defineDataButtonSet({
+      kind: "integer",
       buttons: { pastDue: {} },
       render: (count) => ({ type: "text", text: String(count) }),
     });
@@ -142,8 +142,8 @@ describe("defineDataButtons", () => {
   });
 
   it("hands the look undefined after data for a field marked ? that the source did not have", () => {
-    const { "due?": due } = defineDataButtons({
-      accepts: "date",
+    const { "due?": due } = defineDataButtonSet({
+      kind: "date",
       buttons: { "due?": { label: "next due" } },
       render: (when, _freshness, { label }) => ({ type: "text", text: `${label}: ${when ? when.toISOString() : "none"}` }),
     });
@@ -172,27 +172,27 @@ describe("defineDataButtons", () => {
   });
 });
 
-describe("the types of data buttons that share one look", () => {
-  it("infers the look's parameters from accepts and the entries, with no annotation", () => {
-    defineDataButtons({
-      accepts: "integer",
+describe("the types of a set of data buttons that share one look", () => {
+  it("infers the look's parameters from kind and the entries, with no annotation", () => {
+    defineDataButtonSet({
+      kind: "integer",
       buttons: {
         pastDue: { color: "#ff3b30", label: "past due" },
         dueSoon: { color: "#ffcc00", label: "due soon" },
       },
       actions: { open: "string" },
-      onPress: (press, act, button) => {
+      onPress: (press, act, own) => {
         expectTypeOf(press.type).toEqualTypeOf<"tap" | "hold">();
-        expectTypeOf(button.label).toEqualTypeOf<"past due" | "due soon">();
-        act.open(button.label);
+        expectTypeOf(own.label).toEqualTypeOf<"past due" | "due soon">();
+        act.open(own.label);
       },
-      render: (count, freshness, button) => {
+      render: (count, freshness, own) => {
         expectTypeOf(count).toEqualTypeOf<number | undefined>();
         expectTypeOf(freshness.stale).toEqualTypeOf<boolean>();
-        expectTypeOf(button).toEqualTypeOf<
+        expectTypeOf(own).toEqualTypeOf<
           { readonly color: "#ff3b30"; readonly label: "past due" } | { readonly color: "#ffcc00"; readonly label: "due soon" }
         >();
-        return { type: "text", text: button.label };
+        return { type: "text", text: own.label };
       },
     });
   });
@@ -207,13 +207,13 @@ describe("the types of data buttons that share one look", () => {
   });
 
   it("refuses a misspelt field: in the look, among the buttons, or at the layout", () => {
-    const shared = defineDataButtons({
-      accepts: "integer",
+    const shared = defineDataButtonSet({
+      kind: "integer",
       buttons: { pastDue: { color: "#ff3b30" }, pastDeu: { color: "#ff9500" } },
-      render: (count, _freshness, button) => ({
+      render: (count, _freshness, own) => ({
         type: "text",
         // @ts-expect-error the entries carry `color`, not `colour`.
-        text: `${String(count)} ${String(button.colour)}`,
+        text: `${String(count)} ${String(own.colour)}`,
       }),
     });
     // @ts-expect-error there is no button named `dueTody`.
@@ -256,8 +256,8 @@ describe("the types of data buttons that share one look", () => {
   });
 
   it("refuses an action fired with the wrong payload, and a kind that is no kind of data", () => {
-    defineDataButtons({
-      accepts: "integer",
+    defineDataButtonSet({
+      kind: "integer",
       buttons: { pastDue: { label: "past due" } },
       actions: { open: "string" },
       onPress: (_press, act) => {
@@ -266,9 +266,9 @@ describe("the types of data buttons that share one look", () => {
       },
       render: () => ({ type: "text", text: "" }),
     });
-    defineDataButtons({
+    defineDataButtonSet({
       // @ts-expect-error "none" is no kind of data.
-      accepts: "none",
+      kind: "none",
       buttons: { pastDue: {} },
       render: () => ({ type: "text", text: "" }),
     });

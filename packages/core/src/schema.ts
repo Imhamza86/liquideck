@@ -77,11 +77,52 @@ export interface DataShape {
    * the `?`: `defineSource` refuses a shape that breaks either with a
    * `RangeError` naming the field.
    */
-  readonly [field: string]: ScalarKind | "date" | DataShape | ListShape;
+  readonly [field: string]: FieldKind;
 }
 
 /**
- * The TypeScript type of the data a {@link DataShape} describes, so a
+ * What one field of a {@link DataShape} holds, as the shorthand names it: a
+ * scalar kind, `"date"`, the shape of the object it holds, or the shape of
+ * the records it lists. `"integer"` is a count; `[{ title: "string" }]` is a
+ * list of titled records.
+ *
+ * It is the value side of a shape's table of names, written on its own where
+ * a definition speaks of one field rather than a whole shape, as a set of
+ * data buttons does of the field each of its keys shows.
+ *
+ * @public
+ */
+export type FieldKind = ScalarKind | "date" | DataShape | ListShape;
+
+/**
+ * The TypeScript type of the value a field of kind `Kind` holds: `number`
+ * for `"integer"` and `"number"`, `string`, `boolean`, a `Date` for `"date"`,
+ * the data of a nested shape, or a read-only list of a listed record's data.
+ *
+ * This is the type of one field; {@link DataOf} applies it to every field of
+ * a shape, and adds `undefined` to a field whose name ends in `?`.
+ *
+ * @typeParam Kind - The field's kind, as a {@link DataShape} names it.
+ *
+ * @public
+ */
+export type FieldValue<Kind extends FieldKind> = Kind extends "integer" | "number"
+  ? number
+  : Kind extends "string"
+    ? string
+    : Kind extends "boolean"
+      ? boolean
+      : Kind extends "date"
+        ? Date
+        : Kind extends readonly [infer Item extends DataShape]
+          ? readonly DataOf<Item>[]
+          : Kind extends DataShape
+            ? DataOf<Kind>
+            : never;
+
+/**
+ * The TypeScript type of the data a {@link DataShape} describes, each field
+ * typed by {@link FieldValue}, so a
  * client's `fetch` is checked against the shape it declared and nothing
  * downstream needs a second declaration of the same fields.
  *
@@ -101,19 +142,7 @@ export interface DataShape {
  */
 export type DataOf<Shape extends DataShape> = {
   readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]:
-    | (Shape[Field] extends "integer" | "number"
-        ? number
-        : Shape[Field] extends "string"
-          ? string
-          : Shape[Field] extends "boolean"
-            ? boolean
-            : Shape[Field] extends "date"
-              ? Date
-              : Shape[Field] extends readonly [infer Item extends DataShape]
-                ? readonly DataOf<Item>[]
-                : Shape[Field] extends DataShape
-                  ? DataOf<Shape[Field]>
-                  : never)
+    | FieldValue<Shape[Field]>
     | (Field extends `${string}?` ? undefined : never);
 };
 
