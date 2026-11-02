@@ -118,9 +118,10 @@ export interface FetchContext<Name extends string> {
  *
  * The deck and the dev run read the user's own store, which lives outside
  * every project, so a secret is never under version control and never
- * packed into the plugin. A test hands in values of its own. Nothing but
- * the source base reads a store, and only for a refresh of a client that
- * declares secrets.
+ * packed into the plugin. A test hands in values of its own. Deck code
+ * never reads a store: the source base reads it for a refresh of a client
+ * that declares secrets, and the dev server reads it for the simulator
+ * page's sources.
  *
  * @public
  */
@@ -128,9 +129,11 @@ export interface SecretStore {
   /**
    * The value stored under a name.
    *
-   * @param name - A secret's name, as a client declares it.
+   * @param name - A secret's name, as a client declares it: 1 to 64 letters
+   * and digits starting with a letter.
    * @returns The value, or `undefined` when nothing is stored under the
-   * name. Rejects only when the store itself cannot be read.
+   * name. Rejects when the name is not a secret's name or the store cannot
+   * be read.
    */
   read(name: string): Promise<string | undefined>;
 

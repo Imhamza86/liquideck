@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { pack } from "../src/pack/pack.js";
 import type { PackResult } from "../src/pack/pack.js";
+import { storeSecret } from "./store-secret.js";
 
 const SECRET_DECK = new URL("./secret-deck/layout.ts", import.meta.url).pathname;
 
@@ -33,7 +34,7 @@ describe("pack, with the secret a source declares stored", () => {
     process.env["HOME"] = home;
     // Nothing may be stored unless the home folder is the temporary one.
     expect(homedir()).toBe(home);
-    await userSecrets.store("mactsApiKey", SENTINEL);
+    await storeSecret(home, "mactsApiKey", SENTINEL);
     await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
     result = await pack({ layoutModule: SECRET_DECK, outDir, profileName: "Secret deck", build: 1 });
   }, 60_000);

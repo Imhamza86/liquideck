@@ -4,8 +4,8 @@
  * the bare system `PATH`, `HOME` and nothing else from a shell, and a
  * working directory inside the installed plugin. Here the environment is
  * replaced by exactly that for each test, the home folder is a temporary
- * one holding a sentinel stored by the store itself, and the plugin
- * folder is a temporary directory. Mounted on the fake SDK with no store
+ * one holding a sentinel stored by the `liquideck-secrets` command, and
+ * the plugin folder is a temporary directory. Mounted on the fake SDK with no store
  * of its own, as the plugin's entry point mounts it, the adapter's source
  * is handed the sentinel and its key shows the data; with nothing stored,
  * the key shows no count, the failure names the secret and how to store
@@ -16,11 +16,11 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { STREAM_DECK_PLUS_XL, defineDataButton, defineSource } from "@liquideck/core";
 import type { SourceLogEntry } from "@liquideck/core";
-import { userSecrets } from "@liquideck/secrets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountLayout } from "../src/adapter.js";
 import { createFakeSdk } from "./fake-sdk.js";
+import { storeSecret } from "./store-secret.js";
 
 /** A value no real secret looks like. */
 const SENTINEL = "sentinel-e8b9-not-a-real-key";
@@ -125,7 +125,7 @@ function mounted() {
 
 describe("the plugin's sources in the plugin's environment", () => {
   it("are handed the secret from the user's store, and the key shows the data", async () => {
-    await userSecrets.store("mactsApiKey", SENTINEL);
+    await storeSecret(home, "mactsApiKey", SENTINEL);
     const { handed, image, logged } = mounted();
 
     await vi.waitFor(() => {
@@ -153,7 +153,7 @@ describe("the plugin's sources in the plugin's environment", () => {
   });
 
   it("put the secret in no log line or key image", async () => {
-    await userSecrets.store("mactsApiKey", SENTINEL);
+    await storeSecret(home, "mactsApiKey", SENTINEL);
     const { image, logged } = mounted();
     await vi.waitFor(() => {
       expect(image()).toContain(">3</tspan>");

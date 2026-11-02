@@ -89,8 +89,10 @@ export interface StandInsOptions {
    * Values for the secrets the layout's sources declare, by name, handed to
    * the sources `real` names: `secrets: { mactsApiKey: "test-key" }`. A
    * secret a real source declares that nothing here supplies is handed the
-   * stand-in value `"stand-in mactsApiKey"`, unless `secretStore` gives a
-   * store to read it from. A source that is not real reads no secret.
+   * stand-in value `stand-in <name>`, such as `"stand-in mactsApiKey"`,
+   * unless `secretStore` gives a store to read it from. A source that is
+   * not real reads no secret. Each name must be one a source the layout
+   * names declares; `createStandIns` throws a `RangeError` otherwise.
    */
   readonly secrets?: Readonly<Record<string, string>>;
   /**

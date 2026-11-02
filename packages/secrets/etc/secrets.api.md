@@ -7,11 +7,6 @@
 import type { SecretStore } from '@liquideck/core';
 
 // @public
-export const userSecrets: UserSecretStore;
-
-// @public
-export interface UserSecretStore extends SecretStore {
-    store(name: string, value: string): Promise<void>;
-}
+export const userSecrets: SecretStore;
 
 ```

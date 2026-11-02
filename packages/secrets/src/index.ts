@@ -12,10 +12,9 @@
  *
  * It is runtime for the plugin and the dev server, and Node only: the
  * simulator's page reaches the store through the dev server. A test never
- * reads it unless it names it in `real`.
+ * reads it unless it hands it in as `secretStore`.
  *
  * @packageDocumentation
  */
 
 export { userSecrets } from "./user-secrets.js";
-export type { UserSecretStore } from "./user-secrets.js";

@@ -35,29 +35,6 @@ import { join } from "node:path";
 import type { SecretStore } from "@liquideck/core";
 
 /**
- * The user's secret store, which can also store a secret.
- *
- * The `liquideck-secrets set` command stores, from a pipe, and a test calls
- * `store` only against a temporary home folder. Deck code never stores: a
- * value written in code is a value in the project.
- *
- * @public
- */
-export interface UserSecretStore extends SecretStore {
-  /**
-   * Store a secret, replacing any value stored under its name, readable by
-   * the user only. Surrounding whitespace, such as the newline a pipe
-   * adds, is dropped.
-   *
-   * @param name - The secret's name, as a source declares it.
-   * @param value - The value: one line, not empty.
-   * @throws RangeError when the name is not letters and digits starting
-   * with a letter, or the value is empty or more than one line.
-   */
-  store(name: string, value: string): Promise<void>;
-}
-
-/**
  * A secret's name as a file name: core's rule for a secret's name, letters
  * and digits starting with a letter, which also keeps every name inside
  * the store's folder.
@@ -86,7 +63,7 @@ function fileOf(name: string): string {
  *
  * @public
  */
-export const userSecrets: UserSecretStore = {
+export const userSecrets: SecretStore = {
   async read(name) {
     let value: string;
     try {
@@ -104,19 +81,34 @@ export const userSecrets: UserSecretStore = {
   howToStore(name) {
     return `Copy it, then run \`pbpaste | pnpm exec liquideck-secrets set ${name}\` in the deck's project.`;
   },
-
-  async store(name, value) {
-    const file = fileOf(name);
-    const trimmed = value.trim();
-    if (trimmed === "") {
-      throw new RangeError(`The value for ${name} is empty; nothing was stored.`);
-    }
-    if (/[\r\n]/.test(trimmed)) {
-      throw new RangeError(`The value for ${name} is more than one line; nothing was stored.`);
-    }
-    await mkdir(folder(), { recursive: true, mode: 0o700 });
-    await chmod(folder(), 0o700);
-    await writeFile(file, `${trimmed}\n`, { mode: 0o600 });
-    await chmod(file, 0o600);
-  },
 };
+
+/**
+ * Store a secret in the user's store, replacing any value stored under its
+ * name, readable by the user only. Surrounding whitespace, such as the
+ * newline a pipe adds, is dropped.
+ *
+ * Only the `liquideck-secrets set` command stores, from a pipe, and the
+ * package does not export this: deck code never stores, because a value
+ * written in code is a value in the project.
+ *
+ * @param name - The secret's name, as a source declares it.
+ * @param value - The value: one line, not empty.
+ * @throws RangeError when the name is not 1 to 64 letters and digits
+ * starting with a letter, or the value is empty or more than one line;
+ * rejects with the file system's error when the store cannot be written.
+ */
+export async function storeSecret(name: string, value: string): Promise<void> {
+  const file = fileOf(name);
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    throw new RangeError(`The value for ${name} is empty; nothing was stored.`);
+  }
+  if (/[\r\n]/.test(trimmed)) {
+    throw new RangeError(`The value for ${name} is more than one line; nothing was stored.`);
+  }
+  await mkdir(folder(), { recursive: true, mode: 0o700 });
+  await chmod(folder(), 0o700);
+  await writeFile(file, `${trimmed}\n`, { mode: 0o600 });
+  await chmod(file, 0o600);
+}

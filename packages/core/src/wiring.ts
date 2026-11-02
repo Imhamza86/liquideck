@@ -49,7 +49,9 @@ import type { Source, SourceOptions } from "./source.js";
  * names, such as mocks in a test. Each must have the name of some source the
  * layout feeds a key or a flow from.
  * @param options - How the definitions nobody stands in for are mounted as
- * real clients: where their log goes. A supplied source keeps its own.
+ * real clients: where their log goes and where their declared secrets are
+ * read; by default the console and a store that holds nothing. A supplied
+ * source keeps its own.
  * @returns The live source for each placement that names a source, keyed by
  * the placement itself; placements that name none are absent.
  * @throws RangeError when a supplied source has a name no placement's source

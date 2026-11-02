@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { userSecrets } from "../src/index.js";
+import { storeSecret } from "../src/user-secrets.js";
 
 /** A value no real secret looks like. */
 const SENTINEL = "sentinel-5d0b-not-a-real-key";
@@ -38,7 +39,7 @@ function fileOf(name: string): string {
 
 describe("the user's secret store", () => {
   it("keeps a stored secret in its own file under the home folder, and reads it back", async () => {
-    await userSecrets.store("mactsApiKey", `${SENTINEL}\n`);
+    await storeSecret("mactsApiKey", `${SENTINEL}\n`);
 
     expect(await readFile(fileOf("mactsApiKey"), "utf8")).toBe(`${SENTINEL}\n`);
     await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
@@ -48,7 +49,7 @@ describe("the user's secret store", () => {
     await mkdir(join(home, ".config", "liquideck", "secrets"), { recursive: true, mode: 0o755 });
     await writeFile(fileOf("mactsApiKey"), "old", { mode: 0o644 });
 
-    await userSecrets.store("mactsApiKey", SENTINEL);
+    await storeSecret("mactsApiKey", SENTINEL);
 
     expect((await stat(join(home, ".config", "liquideck", "secrets"))).mode & 0o777).toBe(0o700);
     expect((await stat(fileOf("mactsApiKey"))).mode & 0o777).toBe(0o600);
@@ -63,8 +64,8 @@ describe("the user's secret store", () => {
   });
 
   it("refuses an empty value or one of more than one line, and stores nothing", async () => {
-    await expect(userSecrets.store("mactsApiKey", " \n")).rejects.toThrow(new RangeError("The value for mactsApiKey is empty; nothing was stored."));
-    await expect(userSecrets.store("mactsApiKey", `${SENTINEL}\nsecond`)).rejects.toThrow(
+    await expect(storeSecret("mactsApiKey", " \n")).rejects.toThrow(new RangeError("The value for mactsApiKey is empty; nothing was stored."));
+    await expect(storeSecret("mactsApiKey", `${SENTINEL}\nsecond`)).rejects.toThrow(
       new RangeError("The value for mactsApiKey is more than one line; nothing was stored."),
     );
     await expect(userSecrets.read("mactsApiKey")).resolves.toBeUndefined();
@@ -72,7 +73,7 @@ describe("the user's secret store", () => {
 
   it("refuses a name that is not a secret's name, which could reach outside the folder", async () => {
     for (const name of ["../escape", ".hidden", "macts-api-key", ""]) {
-      await expect(userSecrets.store(name, SENTINEL)).rejects.toThrow(RangeError);
+      await expect(storeSecret(name, SENTINEL)).rejects.toThrow(RangeError);
       await expect(userSecrets.read(name)).rejects.toThrow(RangeError);
     }
     await expect(stat(join(home, ".config", "liquideck", "escape"))).rejects.toThrow();

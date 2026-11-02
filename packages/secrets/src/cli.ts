@@ -16,7 +16,7 @@
  * usage mistake.
  */
 
-import { userSecrets } from "./user-secrets.js";
+import { storeSecret } from "./user-secrets.js";
 
 const USAGE = "Usage: pbpaste | liquideck-secrets set <name>\n  Stores the value piped in as the secret <name>, such as mactsApiKey, in ~/.config/liquideck/secrets/.";
 
@@ -36,7 +36,7 @@ for await (const chunk of process.stdin) {
 }
 
 try {
-  await userSecrets.store(name, Buffer.concat(chunks).toString("utf8"));
+  await storeSecret(name, Buffer.concat(chunks).toString("utf8"));
 } catch (error: unknown) {
   console.error(`secrets: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
