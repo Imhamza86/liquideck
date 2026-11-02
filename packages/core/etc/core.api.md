@@ -17,7 +17,7 @@ export type Act<Actions extends ActionShape> = [Actions] extends [never] ? NoEnt
 export type ActionShape = Readonly<Record<string, ScalarKind | DataShape | "none">>;
 
 // @public
-export type ActionSink = (payload: never) => void;
+export type ActionSink = (payload: never) => unknown;
 
 // @public
 export interface ActionSinks {
@@ -34,7 +34,7 @@ export interface ArraySchema {
 }
 
 // @public
-export function bindActions(layout: DeckLayout, supplied?: readonly ActionStandIn[]): ReadonlyMap<Placement, ActionSinks>;
+export function bindActions(layout: DeckLayout, supplied?: readonly ActionStandIn[], options?: SinkOptions): ReadonlyMap<Placement, ActionSinks>;
 
 // @public
 export function bindSources(layout: DeckLayout, supplied?: readonly Source<unknown>[], options?: SourceOptions): ReadonlyMap<Placement, Source<unknown>>;
@@ -61,9 +61,9 @@ export type BoundFlowSource<P> = P extends {
 export type BoundKeyActions<P> = P extends {
     readonly button: ButtonDefinition<unknown, unknown, infer Actions>;
 } ? [Actions] extends [never] ? P : string extends keyof Actions ? P : P extends {
-    readonly actions: Act<Actions>;
+    readonly actions: SinksOf<Actions>;
 } ? P : {
-    readonly actions: Act<Actions>;
+    readonly actions: SinksOf<Actions>;
 } : P;
 
 // @public
@@ -309,8 +309,8 @@ export interface FlowPlacementBase {
 }
 
 // @public
-export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actions] extends [never] ? unknown : Act<Actions>) & ([C] extends [never] ? unknown : {
-    readonly [Name in keyof C as C[Name] extends Reducer<unknown, infer ChildActions> ? [ChildActions] extends [never] ? never : Name : never]: C[Name] extends Reducer<unknown, infer ChildActions> ? Act<ChildActions> : never;
+export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actions] extends [never] ? unknown : SinksOf<Actions>) & ([C] extends [never] ? unknown : {
+    readonly [Name in keyof C as C[Name] extends Reducer<unknown, infer ChildActions> ? [ChildActions] extends [never] ? never : Name : never]: C[Name] extends Reducer<unknown, infer ChildActions> ? SinksOf<ChildActions> : never;
 });
 
 // @public
@@ -550,6 +550,31 @@ export interface SecretStore {
     howToStore(name: string): string;
     read(name: string): Promise<string | undefined>;
 }
+
+// @public
+export interface SinkFailure {
+    readonly action: string;
+    readonly cause: unknown;
+    readonly message: string;
+    readonly placement: Placement;
+}
+
+// @public
+export type SinkLog = (failure: SinkFailure) => void;
+
+// @public
+export interface SinkOptions {
+    readonly log?: SinkLog;
+}
+
+// @public
+export type SinksOf<Actions extends ActionShape> = [Actions] extends [never] ? NoEntries : {
+    readonly [Name in keyof Actions]: Actions[Name] extends "none" ? {
+        sink(): unknown;
+    }["sink"] : {
+        sink(payload: PayloadOf<Actions[Name]>): unknown;
+    }["sink"];
+};
 
 // @public
 export interface Source<Data> {

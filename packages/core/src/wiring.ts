@@ -17,8 +17,12 @@
  * to each button's and each flow's actions, and a surface may hand in
  * stand-ins for a placement's sinks (a recorder in a test) that take the
  * place of the layout's, named by the slot the button sits on or the dial
- * or the home key the flow sits on. A flow that shows data names its source
- * like a key does and is bound to a live one the same way. This module also
+ * or the home key the flow sits on. Every sink is bound so that its failure
+ * is reported rather than thrown: a sink that throws, or whose promise
+ * rejects, goes to the sink log with the action's name and the placement
+ * that fired it, as a source's failed refresh goes to its log. A flow that
+ * shows data names its source like a key does and is bound to a live one
+ * the same way. This module also
  * checks the placements against the device: dials the device has, regions
  * inside the key grid, no two flows on one dial or one key. Nothing here
  * mounts a button or a flow: the surface does, with `createButton` and
@@ -26,6 +30,7 @@
  * slice or the flow's keys are shown.
  */
 
+import { reportingSinks } from "./actions.js";
 import type { ActionSinks } from "./actions.js";
 import { deviceFacts } from "./device.js";
 import type { DeviceFacts } from "./device.js";
@@ -90,6 +95,56 @@ export function bindSources(
 }
 
 /**
+ * One sink that failed: which action it was bound to, where the action was
+ * fired from, and why. A sink fails when it throws or when the promise it
+ * returns rejects; each failure is reported once.
+ *
+ * @public
+ */
+export interface SinkFailure {
+  /**
+   * The action whose sink failed, as the layout binds it: a button's or a
+   * flow's own action by name, a child's as `child.action`.
+   */
+  readonly action: string;
+  /**
+   * The placement that fired the action: the key, or the flow on its dial
+   * or home key. It is the same object the layout holds in `keys` or
+   * `flows`, and the key of the map `bindActions` returns.
+   */
+  readonly placement: Placement;
+  /**
+   * Why the sink failed, for a log or a person: the message of the `Error`
+   * it threw or rejected with, or that value as a string when it is not an
+   * `Error`.
+   */
+  readonly message: string;
+  /** What the sink threw, or what its promise rejected with. */
+  readonly cause: unknown;
+}
+
+/**
+ * Where sink failures are reported. The default writes each to the console
+ * at error level, naming the action and the placement.
+ *
+ * @public
+ */
+export type SinkLog = (failure: SinkFailure) => void;
+
+/**
+ * Choices for binding a layout's sinks.
+ *
+ * @public
+ */
+export interface SinkOptions {
+  /**
+   * Where a sink's failure is reported. Defaults to the console at error
+   * level, as a source's failed refresh is.
+   */
+  readonly log?: SinkLog;
+}
+
+/**
  * Sinks a surface supplies for the flow on one dial, in place of those the
  * layout binds.
  *
@@ -143,8 +198,11 @@ export type ActionStandIn = DialStandIn | RegionStandIn | KeyStandIn;
  *
  * Each placement's sinks are the stand-in supplied for its slot, dial or
  * home key, or else the sinks the layout binds, none for a button that
- * fires no action. This also checks the flow placements against the device:
- * every dial must be one the device has, and no two flows may sit on the
+ * fires no action. Each is bound to report its failure: a sink that
+ * throws, or returns a promise that rejects, is reported once to the sink
+ * log with the action's name and the placement, and the sink never throws
+ * into the event that fired it. This also checks the flow placements
+ * against the device: every dial must be one the device has, and no two flows may sit on the
  * same dial; every home key and region must lie in the key grid, a home
  * outside its own region and every other flow's, no button under a home,
  * and no two regions sharing a key.
@@ -153,14 +211,17 @@ export type ActionStandIn = DialStandIn | RegionStandIn | KeyStandIn;
  * @param supplied - Sinks standing in for those the layout binds, by slot,
  * dial or home key. Each must name a slot some button sits on or a dial or
  * home key some flow sits on.
+ * @param options - Where a sink's failure is reported; by default the
+ * console.
  * @returns The sinks for each placement, keys and flows, keyed by the
- * placement itself.
+ * placement itself, each reporting its failures.
  * @throws RangeError when a placement fails a check above, or a stand-in
  * names a slot, dial or home key nothing sits on.
  *
  * @public
  */
-export function bindActions(layout: DeckLayout, supplied: readonly ActionStandIn[] = []): ReadonlyMap<Placement, ActionSinks> {
+export function bindActions(layout: DeckLayout, supplied: readonly ActionStandIn[] = [], options: SinkOptions = {}): ReadonlyMap<Placement, ActionSinks> {
+  const log = options.log ?? logSinkFailure;
   const flows = layout.flows ?? [];
   const facts = deviceFacts(layout.device);
   const dials = flows.filter((placement): placement is DialPlacement => "dial" in placement);
@@ -195,13 +256,34 @@ export function bindActions(layout: DeckLayout, supplied: readonly ActionStandIn
     }
   }
   const bound = new Map<Placement, ActionSinks>();
+  function bind(placement: Placement, sinks: ActionSinks): void {
+    bound.set(
+      placement,
+      reportingSinks(sinks, (action, error) => {
+        log({ action, placement, message: error instanceof Error ? error.message : String(error), cause: error });
+      }),
+    );
+  }
   for (const placement of layout.keys) {
-    bound.set(placement, replacedSlots.get(slotKey(placement.slot)) ?? placement.actions ?? {});
+    bind(placement, replacedSlots.get(slotKey(placement.slot)) ?? placement.actions ?? {});
   }
   for (const placement of flows) {
-    bound.set(placement, ("dial" in placement ? replacedDials.get(placement.dial) : replacedHomes.get(slotKey(placement.home))) ?? placement.actions);
+    bind(placement, ("dial" in placement ? replacedDials.get(placement.dial) : replacedHomes.get(slotKey(placement.home))) ?? placement.actions);
   }
   return bound;
+}
+
+/** The default sink log: each failure at error level, naming the action and the placement, with its cause. */
+function logSinkFailure(failure: SinkFailure): void {
+  console.error(`[liquideck] action ${JSON.stringify(failure.action)} on ${placeOf(failure.placement)} failed: ${failure.message}`, failure.cause);
+}
+
+/** A placement as a log line names it: the key, the dial, or the flow's home key. */
+function placeOf(placement: Placement): string {
+  if ("slot" in placement) {
+    return `key ${describe(placement.slot)}`;
+  }
+  return "dial" in placement ? `the flow on dial ${String(placement.dial)}` : `the flow with home key ${describe(placement.home)}`;
 }
 
 /** Every dial a flow sits on is one the device has, and no two flows share one. */

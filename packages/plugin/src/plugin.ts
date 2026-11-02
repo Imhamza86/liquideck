@@ -6,13 +6,13 @@
  * the connection details on the command line, which the SDK reads itself.
  * This script loads the user project's layout from `layout.js` beside it,
  * mounts the layout on the real deck through the Elgato SDK, and connects.
- * Everything the adapter and the sources have to say goes to the SDK's
- * logger, which writes the plugin's log files. It shells out to nothing.
+ * Everything the adapter, the sources and a failed sink have to say goes
+ * to the SDK's logger, which writes the plugin's log files. It shells out to nothing.
  */
 
 import streamDeck from "@elgato/streamdeck";
 
-import { mountLayout } from "./adapter.js";
+import { describeSinkFailure, mountLayout } from "./adapter.js";
 import { connectElgatoSdk } from "./elgato.js";
 import { loadLayoutModule } from "./layout-module.js";
 import { KEY_ACTION_UUID } from "./manifest.js";
@@ -35,6 +35,9 @@ mountLayout(connectElgatoSdk(streamDeck, KEY_ACTION_UUID), layout, {
     } else {
       streamDeck.logger.debug(`Source ${entry.source} delivered data`);
     }
+  },
+  sinkLog: (failure) => {
+    streamDeck.logger.error(describeSinkFailure(failure), failure.cause);
   },
 });
 

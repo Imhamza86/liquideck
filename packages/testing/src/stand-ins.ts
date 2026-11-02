@@ -12,7 +12,9 @@
  * mock serving fixed counts, a mock told to fail), and asks for a layout's
  * own source or sink by naming it in `real`, which is the only way a test
  * reaches one. Every action a placement fires is recorded, whichever sink
- * it reached.
+ * it reached. A test that needs a sink to fail names it in `failing`, and
+ * every failure the deck reports is recorded by the placement that fired
+ * it, so a test reads both without wiring a log of its own.
  *
  * Secrets follow the same rule. Only a real source reads one, and it reads
  * the values the test supplies, or a stand-in value for any it does not.
@@ -37,6 +39,7 @@ import type {
   KeySlot,
   Placement,
   SecretStore,
+  SinkLog,
   Source,
   SourceDefinition,
 } from "@liquideck/core";
@@ -59,6 +62,25 @@ export interface FiredAction {
   readonly action: string;
   /** What the action carried; absent for an action declared `"none"`. */
   readonly payload?: unknown;
+}
+
+/**
+ * One sink failure the deck reported: the action fired and its sink failed.
+ * A test reads it back by the place that fired the action: `{ action: "open", message: "not installed" }`.
+ *
+ * @public
+ */
+export interface FailedAction {
+  /**
+   * The action whose sink failed: the flow's own by name, a child's as
+   * `child.action`.
+   */
+  readonly action: string;
+  /**
+   * Why the sink failed: the message of the `Error` it threw or rejected
+   * with, or that value as a string when it is not an `Error`.
+   */
+  readonly message: string;
 }
 
 /**
@@ -111,6 +133,16 @@ export interface StandInsOptions {
    * visible in the test. Defaults to none.
    */
   readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
+  /**
+   * The layout's own sinks whose stand-ins fail, each named by the function
+   * the layout binds: `failing: [openOmniFocus]`. Wherever the layout binds
+   * it, and no stand-in supplied in `actions` replaces the placement's
+   * sinks, the action is recorded as fired and its stand-in then rejects
+   * with an error naming the action, which the deck reports. Each must be
+   * a sink the layout binds and not one `real` names. Defaults to none, so
+   * every recorder succeeds.
+   */
+  readonly failing?: readonly ActionSink[];
 }
 
 /**
@@ -149,6 +181,35 @@ export interface StandIns {
   fired(
     at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>,
   ): readonly FiredAction[];
+  /**
+   * Where the surface reports a sink's failure: it records the failure by
+   * the placement that fired the action, for {@link StandIns.failed}. The
+   * simulator takes it as its `sinkLog`, so spreading the stand-ins in
+   * wires it.
+   */
+  readonly sinkLog: SinkLog;
+  /**
+   * Every sink failure the deck has reported for a key or a flow, oldest
+   * first, the place named as for {@link StandIns.fired}. A sink's failure
+   * is reported once its promise rejects, so read it after awaiting
+   * {@link StandIns.settled}.
+   *
+   * @param at - As for {@link StandIns.fired}.
+   * @returns The placement's failures, live. Empty while every sink it
+   * fired has succeeded.
+   * @throws RangeError as {@link StandIns.fired} does.
+   */
+  failed(
+    at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>,
+  ): readonly FailedAction[];
+  /**
+   * Wait for every sink fired so far to finish, and for each failure among
+   * them to be reported. It does not wait for source refreshes;
+   * `Simulator.settled` does.
+   *
+   * @returns Resolves once they have; at once when none is in flight.
+   */
+  settled(): Promise<void>;
 }
 
 /**
@@ -196,19 +257,6 @@ function sinksIn(sinks: ActionSinks): ActionSink[] {
   return Object.values(sinks).flatMap((entry) => (typeof entry === "function" ? [entry] : sinksIn(entry)));
 }
 
-/** The table with only the sinks `keep` holds, at the same names. */
-function keepOnly(sinks: ActionSinks, keep: ReadonlySet<ActionSink>): ActionSinks {
-  const kept: Record<string, ActionSink | ActionSinks> = {};
-  for (const [name, entry] of Object.entries(sinks)) {
-    if (typeof entry !== "function") {
-      kept[name] = keepOnly(entry, keep);
-    } else if (keep.has(entry)) {
-      kept[name] = entry;
-    }
-  }
-  return kept;
-}
-
 /** The sink bound at a dotted name in a sink table, or `undefined`. */
 function sinkAt(sinks: ActionSinks, name: string): ActionSink | undefined {
   const [head, ...rest] = name.split(".");
@@ -240,22 +288,43 @@ function setSink(sinks: Record<string, ActionSink | Record<string, ActionSink>>,
 
 /**
  * Sinks for every declared action, by dotted name, that record each call
- * and then pass it on, with the same arguments, to the sink the given table
- * binds, if any. A call with no argument is an action that carries nothing,
- * recorded with no payload.
+ * and then pass it on, with the same arguments, to the sink `through`
+ * gives for the name, if any, returning what that sink returned. A call
+ * with no argument is an action that carries nothing, recorded with no
+ * payload. Every promise a sink returns is handed to `pending`.
  */
-function recordingSinks(declared: readonly string[], through: ActionSinks, fired: FiredAction[]): ActionSinks {
+function recordingSinks(
+  declared: readonly string[],
+  through: (name: string) => ActionSink | undefined,
+  fired: FiredAction[],
+  pending: (result: PromiseLike<unknown>) => void,
+): ActionSinks {
   const sinks: Record<string, ActionSink | Record<string, ActionSink>> = {};
   for (const name of declared) {
-    const sink = sinkAt(through, name);
-    setSink(sinks, name, (...payload: [] | [never]) => {
+    const sink = through(name);
+    setSink(sinks, name, (...payload: [] | [never]): unknown => {
       fired.push(payload.length === 0 ? { action: name } : { action: name, payload: payload[0] });
-      if (sink !== undefined) {
-        Reflect.apply(sink, undefined, payload);
+      if (sink === undefined) {
+        return undefined;
       }
+      const result: unknown = Reflect.apply(sink, undefined, payload);
+      if (isThenable(result)) {
+        pending(result);
+      }
+      return result;
     });
   }
   return sinks;
+}
+
+/** Whether a sink's result is a promise, or anything else with a `then` to wait on. */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (typeof value === "object" || typeof value === "function") && value !== null && typeof (value as { then?: unknown }).then === "function";
+}
+
+/** The stand-in for a sink named in `failing`: it rejects with an error naming the action. */
+function failingSink(action: string): ActionSink {
+  return () => Promise.reject(new Error(`The stand-in for ${JSON.stringify(action)} failed, as the test asked.`));
 }
 
 /** How a stand-in names its placement: by slot, by dial or by home key. */
@@ -297,13 +366,21 @@ function standInFor(placement: Placement, actions: ActionSinks): ActionStandIn {
  * @throws RangeError when a supplied source names no source the layout
  * feeds from, sinks are supplied for a slot, dial or home nothing sits on,
  * `real` names a source the layout does not name or one a supplied source
- * already stands in for, `real` names a sink the layout binds nowhere, or
- * a secret is supplied that no source the layout names declares.
+ * already stands in for, `real` or `failing` names a sink the layout binds
+ * nowhere, `failing` names a sink `real` names too, or a secret is
+ * supplied that no source the layout names declares.
  */
 export function standInsByPlacement(
   layout: DeckLayout,
   options: StandInsOptions = {},
-): { readonly sources: readonly Source<unknown>[]; readonly actions: readonly ActionStandIn[]; readonly fired: ReadonlyMap<Placement, readonly FiredAction[]> } {
+): {
+  readonly sources: readonly Source<unknown>[];
+  readonly actions: readonly ActionStandIn[];
+  readonly fired: ReadonlyMap<Placement, readonly FiredAction[]>;
+  readonly failed: ReadonlyMap<Placement, readonly FailedAction[]>;
+  readonly sinkLog: SinkLog;
+  readonly settled: () => Promise<void>;
+} {
   const placements: readonly Placement[] = [...layout.keys, ...(layout.flows ?? [])];
 
   const named = new Map<string, SourceDefinition<unknown>>();
@@ -342,6 +419,17 @@ export function standInsByPlacement(
       realSources.add(part.name);
     }
   }
+  const failingSinks = new Set<ActionSink>();
+  for (const sink of options.failing ?? []) {
+    const named = sink.name === "" ? "" : ` ${JSON.stringify(sink.name)}`;
+    if (!bound.has(sink)) {
+      throw new RangeError(`A failing sink${named} was asked for, but the layout binds it nowhere.`);
+    }
+    if (realSinks.has(sink)) {
+      throw new RangeError(`The sink${named} was asked for as both real and failing; it can only be one.`);
+    }
+    failingSinks.add(sink);
+  }
 
   const declared = new Set([...named.values()].flatMap((definition) => definition.secrets));
   for (const name of Object.keys(options.secrets ?? {})) {
@@ -363,13 +451,42 @@ export function standInsByPlacement(
   }
   const replaced = new Map((options.actions ?? []).map((standIn) => [addressNamed(standIn), standIn.actions]));
   const fired = new Map<Placement, FiredAction[]>();
+  const failed = new Map<Placement, FailedAction[]>();
+  const inFlight = new Set<PromiseLike<unknown>>();
+  function pending(result: PromiseLike<unknown>): void {
+    inFlight.add(result);
+    const done = (): void => {
+      inFlight.delete(result);
+    };
+    void result.then(done, done);
+  }
   const actions = placements.map((placement) => {
     const record: FiredAction[] = [];
     fired.set(placement, record);
-    const through = replaced.get(addressOf(placement)) ?? keepOnly(placement.actions ?? {}, realSinks);
-    return standInFor(placement, recordingSinks(declaredBy(placement), through, record));
+    failed.set(placement, []);
+    const supplied = replaced.get(addressOf(placement));
+    const own = placement.actions ?? {};
+    const through = (name: string): ActionSink | undefined => {
+      if (supplied !== undefined) {
+        return sinkAt(supplied, name);
+      }
+      const sink = sinkAt(own, name);
+      if (sink !== undefined && failingSinks.has(sink)) {
+        return failingSink(name);
+      }
+      return sink !== undefined && realSinks.has(sink) ? sink : undefined;
+    };
+    return standInFor(placement, recordingSinks(declaredBy(placement), through, record, pending));
   });
-  return { sources, actions, fired };
+  const sinkLog: SinkLog = (failure) => {
+    failed.get(failure.placement)?.push({ action: failure.action, message: failure.message });
+  };
+  async function settled(): Promise<void> {
+    while (inFlight.size > 0) {
+      await Promise.allSettled([...inFlight]);
+    }
+  }
+  return { sources, actions, fired, failed, sinkLog, settled };
 }
 
 /**
@@ -405,18 +522,22 @@ export function standInsByPlacement(
  * @public
  */
 export function createStandIns(layout: DeckLayout, options: StandInsOptions = {}): StandIns {
-  const { sources, actions, fired } = standInsByPlacement(layout, options);
+  const { sources, actions, fired, failed, sinkLog, settled } = standInsByPlacement(layout, options);
   const placements = [...fired.keys()];
+  function recordAt<Entry>(records: ReadonlyMap<Placement, readonly Entry[]>, at: Parameters<StandIns["fired"]>[0]): readonly Entry[] {
+    const record = records.get(placementAt(placements, at));
+    if (record === undefined) {
+      throw new RangeError("Every placement has a record; this one was mounted without one.");
+    }
+    return record;
+  }
   return {
     sources,
     actions,
-    fired(at) {
-      const record = fired.get(placementAt(placements, at));
-      if (record === undefined) {
-        throw new RangeError("Every placement has a record; this one was mounted without one.");
-      }
-      return record;
-    },
+    fired: (at) => recordAt(fired, at),
+    sinkLog,
+    failed: (at) => recordAt(failed, at),
+    settled,
   };
 }
 

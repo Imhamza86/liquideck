@@ -8,7 +8,22 @@
 import { describe, expect, it } from "vitest";
 
 import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, bindActions, bindSources, createSource, defineButton, defineFlow, defineLayout, defineSource, level } from "../src/index.js";
-import type { KeyPlacement, RegionPlacement, SourceLogEntry } from "../src/index.js";
+import type { ActionSinks, KeyPlacement, RegionPlacement, SourceLogEntry } from "../src/index.js";
+
+/**
+ * Call the sink a bound table holds at a dotted name. A bound sink is the
+ * layout's or the stand-in's wrapped to report its failure, so a test tells
+ * which one was bound by what a call reaches, not by identity.
+ */
+function call(sinks: ActionSinks | undefined, name: string, payload?: unknown): void {
+  const [head, ...rest] = name.split(".");
+  const entry = head === undefined ? undefined : sinks?.[head];
+  if (typeof entry === "function") {
+    Reflect.apply(entry, undefined, payload === undefined ? [] : [payload]);
+  } else {
+    call(entry, rest.join("."), payload);
+  }
+}
 
 const taskCounts = defineSource({
   name: "task-counts",
@@ -147,18 +162,26 @@ describe("bindActions", () => {
   const bound = { volume: { set: noop }, brightness: { set: noop } };
 
   it("binds each placement to the layout's sinks when nothing stands in", () => {
-    const placement = { flow: avDial, dial: 2, actions: bound } as const;
+    const reached: string[] = [];
+    const placement = {
+      flow: avDial,
+      dial: 2,
+      actions: { volume: { set: (n: number) => reached.push(`volume ${String(n)}`) }, brightness: { set: noop } },
+    } as const;
     const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
     const actions = bindActions(layout);
     expect(actions.size).toBe(1);
-    expect(actions.get(placement)).toBe(bound);
+    call(actions.get(placement), "volume.set", 53);
+    expect(reached).toEqual(["volume 53"]);
   });
 
   it("puts a supplied stand-in in place of the layout's sinks for its dial", () => {
-    const placement = { flow: avDial, dial: 2, actions: bound } as const;
+    const reached: string[] = [];
+    const placement = { flow: avDial, dial: 2, actions: { volume: { set: () => reached.push("layout") }, brightness: { set: noop } } } as const;
     const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
-    const standIn = { volume: { set: noop }, brightness: { set: noop } };
-    expect(bindActions(layout, [{ dial: 2, actions: standIn }]).get(placement)).toBe(standIn);
+    const standIn = { volume: { set: () => reached.push("stand-in") }, brightness: { set: noop } };
+    call(bindActions(layout, [{ dial: 2, actions: standIn }]).get(placement), "volume.set", 53);
+    expect(reached).toEqual(["stand-in"]);
   });
 
   it("binds nothing for a layout without flows", () => {
@@ -207,11 +230,13 @@ describe("bindActions for flows on keys", () => {
     defineLayout({ device: STREAM_DECK_PLUS_XL, keys, flows: [{ flow: cascade, home, region, actions: { complete }, ...placement }] });
 
   it("binds a flow on keys to the layout's sinks, or a stand-in named by its home key", () => {
-    const placement = { flow: cascade, home, region, actions: { complete } } as const;
+    const reached: string[] = [];
+    const placement = { flow: cascade, home, region, actions: { complete: (id: string) => reached.push(`layout ${id}`) } } as const;
     const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [], flows: [placement] });
-    expect(bindActions(layout).get(placement)).toBe(placement.actions);
-    const standIn = { complete };
-    expect(bindActions(layout, [{ home: { row: 1, column: 3 }, actions: standIn }]).get(placement)).toBe(standIn);
+    call(bindActions(layout).get(placement), "complete", "a");
+    const standIn = { complete: (id: string) => reached.push(`stand-in ${id}`) };
+    call(bindActions(layout, [{ home: { row: 1, column: 3 }, actions: standIn }]).get(placement), "complete", "b");
+    expect(reached).toEqual(["layout a", "stand-in b"]);
   });
 
   it("refuses a stand-in for a home key no flow has", () => {
@@ -288,11 +313,13 @@ describe("bindActions for buttons", () => {
   });
 
   it("binds a button to the layout's sinks, or a stand-in named by its slot", () => {
-    const placement = { slot: { row: 2, column: 0 }, button: opener, actions: { open: openApp } } as const;
+    const reached: string[] = [];
+    const placement = { slot: { row: 2, column: 0 }, button: opener, actions: { open: (what: string) => reached.push(`layout ${what}`) } } as const;
     const layout = defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [placement] });
-    expect(bindActions(layout).get(placement)).toBe(placement.actions);
-    const standIn = { open: openApp };
-    expect(bindActions(layout, [{ slot: { row: 2, column: 0 }, actions: standIn }]).get(placement)).toBe(standIn);
+    call(bindActions(layout).get(placement), "open", "past due");
+    const standIn = { open: (what: string) => reached.push(`stand-in ${what}`) };
+    call(bindActions(layout, [{ slot: { row: 2, column: 0 }, actions: standIn }]).get(placement), "open", "today");
+    expect(reached).toEqual(["layout past due", "stand-in today"]);
   });
 
   it("binds a button that fires no action to no sinks at all", () => {

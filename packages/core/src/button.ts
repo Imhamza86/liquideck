@@ -28,7 +28,8 @@
  * to each name, and `onInput` fires them through `act`. The calls are
  * recorded while `onInput` runs and performed after it returns, so `onInput`
  * stays a function of its arguments and a test runs the button with a
- * recorder in the sinks' place.
+ * recorder in the sinks' place. A sink may fail; how it went never reaches
+ * the button, which shows the same thing either way.
  */
 
 import { boundSinks, checkSinks, recordingAct } from "./actions.js";
@@ -188,7 +189,7 @@ export interface Button {
    * afterwards.
    *
    * A tap or a hold reaches the definition's `onInput`, and the actions it
-   * fires are then performed, in the order fired. A source's data event
+   * fires are then started, in the order fired, none waiting for another. A source's data event
    * reaches `onInput` too, and marks the data fresh. A source's failure
    * reaches `onInput` not at all: the state is kept, and if data has arrived
    * before, it is marked stale, so the key keeps showing its last data with
@@ -216,7 +217,9 @@ export interface Button {
  *
  * @param definition - The button to mount.
  * @param sinks - The sinks for its actions, by name; none for a button that
- * declares none.
+ * declares none. A surface passes the sinks `bindActions` bound, which
+ * report their own failures; a sink passed otherwise is called as it is,
+ * so one that throws throws out of `deliver`.
  * @returns A live button a surface can drive.
  * @throws RangeError when an action the button declares has no sink, or a
  * sink is given for an action it does not declare.

@@ -12,6 +12,7 @@ import type { DeckLayout } from '@liquideck/core';
 import type { DeviceFacts } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
+import type { SinkLog } from '@liquideck/core';
 import type { Source } from '@liquideck/core';
 
 // @public
@@ -45,6 +46,7 @@ export interface SimulatorOptions {
     readonly actions?: readonly ActionStandIn[];
     readonly layout: DeckLayout;
     readonly now?: () => number;
+    readonly sinkLog?: SinkLog;
     readonly sources?: readonly Source<unknown>[];
 }
 

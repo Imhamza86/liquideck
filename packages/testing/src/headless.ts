@@ -77,7 +77,7 @@ import type {
 } from "@liquideck/core";
 
 import { standInsByPlacement } from "./stand-ins.js";
-import type { FiredAction, StandInsOptions } from "./stand-ins.js";
+import type { FailedAction, FiredAction, StandInsOptions } from "./stand-ins.js";
 
 /**
  * A mounted button whose output is recorded instead of drawn.
@@ -125,6 +125,14 @@ export interface HeadlessSurface {
   readonly fired: readonly FiredAction[];
 
   /**
+   * Every sink failure the deck reported for an action the button fired,
+   * oldest first. A sink that rejects is reported once its promise
+   * settles, which the next {@link HeadlessSurface.advance} waits for.
+   * Empty while every sink has succeeded, as a recorder alone always does.
+   */
+  readonly failed: readonly FailedAction[];
+
+  /**
    * Deliver one event to the button, as its key would: a tap or a hold, or
    * an event of the source feeding it, data or failure.
    *
@@ -164,12 +172,14 @@ export interface HeadlessSurface {
    * headless deck the clock is the deck's: advancing one key advances them
    * all, and the deck's sources are polled as the real deck polls them, at
    * the first advance and then once per cadence. What a refresh delivers
-   * reaches the key before the returned promise resolves, so a test awaits
-   * the advance and then reads the key.
+   * reaches the key before the returned promise resolves, and so has every
+   * sink fired before it, failures reported, so a test awaits the advance
+   * and then reads the key.
    *
    * @param ms - How far to move the clock, in ms; must not be negative. `0`
    * ticks at the current time.
-   * @returns Resolves once every refresh this advance started has delivered.
+   * @returns Resolves once every refresh this advance started has delivered
+   * and every sink fired so far has finished.
    * @throws RangeError when `ms` is negative: the clock never goes backwards.
    */
   advance(ms: number): Promise<void>;
@@ -212,6 +222,12 @@ export interface HeadlessFlow {
    * sink the test or the layout supplied.
    */
   readonly fired: readonly FiredAction[];
+
+  /**
+   * Every sink failure the deck reported for an action the flow fired, its
+   * own or a child's, oldest first, as for {@link HeadlessSurface.failed}.
+   */
+  readonly failed: readonly FailedAction[];
 
   /**
    * Turn the dial.
@@ -276,7 +292,8 @@ export interface HeadlessFlow {
    * clock is the deck's.
    *
    * @param ms - How far to move the clock, in ms; must not be negative.
-   * @returns Resolves once every refresh this advance started has delivered.
+   * @returns Resolves once every refresh this advance started has delivered
+   * and every sink fired so far has finished.
    * @throws RangeError when `ms` is negative.
    */
   advance(ms: number): Promise<void>;
@@ -388,7 +405,8 @@ export interface HeadlessDeck {
    * Move the deck's clock forward; the same as `advance` on any of its keys.
    *
    * @param ms - How far to move the clock, in ms; must not be negative.
-   * @returns Resolves once every refresh this advance started has delivered.
+   * @returns Resolves once every refresh this advance started has delivered
+   * and every sink fired so far has finished.
    * @throws RangeError when `ms` is negative.
    */
   advance(ms: number): Promise<void>;
@@ -400,7 +418,7 @@ export interface HeadlessDeck {
  * for real. With none, every source is a quiet mock and every sink a
  * recorder. Every action is recorded on the key's
  * {@link HeadlessSurface.fired} or the flow's {@link HeadlessFlow.fired},
- * whichever sink it reached.
+ * whichever sink it reached, and every sink failure on its `failed`.
  *
  * @public
  */
@@ -493,7 +511,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
   const bound = bindSources(layout, standIns.sources);
   const poller = createSourcePoller(bound.values());
   const overlay = createOverlay(layout);
-  const actions = bindActions(layout, standIns.actions);
+  const actions = bindActions(layout, standIns.actions, { log: standIns.sinkLog });
   for (const slot of placedSlots(layout)) {
     framesByKey.set(slotKey(slot), []);
   }
@@ -507,10 +525,10 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     now += ms;
     scheduler.tick(now);
     poller.tick(now);
-    return poller.settled();
+    return poller.settled().then(standIns.settled);
   }
 
-  function mount(slot: KeySlot, button: Button, fired: readonly FiredAction[]): HeadlessSurface {
+  function mount(slot: KeySlot, button: Button, fired: readonly FiredAction[], failed: readonly FailedAction[]): HeadlessSurface {
     const key = slotKey(slot);
     const renders: RenderDescription[] = [];
     const frames = framesByKey.get(key) ?? [];
@@ -532,6 +550,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       renders,
       frames,
       fired,
+      failed,
       deliver,
       advance,
       down() {
@@ -561,7 +580,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     }
     const button = createButton(placement.button, actions.get(placement));
     buttons.set(key, button);
-    surfaces.set(key, mount(slot, button, standIns.fired.get(placement) ?? []));
+    surfaces.set(key, mount(slot, button, standIns.fired.get(placement) ?? [], standIns.failed.get(placement) ?? []));
   }
 
   /**
@@ -573,6 +592,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
     key: string,
     flow: Flow,
     fired: readonly FiredAction[],
+    failed: readonly FailedAction[],
     draw: (surface: FlowSurface) => void,
     tap: (name: string, deliver: (event: FlowInput) => FlowSurface) => FlowSurface,
     dial: number | undefined,
@@ -599,6 +619,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       surfaces: surfaceList,
       frames,
       fired,
+      failed,
       rotate: (ticks) => deliver({ type: "rotate", ticks }),
       press: () => deliver({ type: "press" }),
       tap: (name) => tap(name, deliver),
@@ -633,6 +654,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       continue;
     }
     const fired = standIns.fired.get(placement) ?? [];
+    const failed = standIns.failed.get(placement) ?? [];
     const flow = createFlow(placement.flow, sinks);
     if ("dial" in placement) {
       const key = sliceKey(placement.dial);
@@ -644,7 +666,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       const tap = (name: string): never => {
         throw new RangeError(`The flow on dial ${String(placement.dial)} has no key ${JSON.stringify(name)} to tap; a flow on a dial has no keys.`);
       };
-      dials.set(placement.dial, mountFlow(key, flow, fired, draw, tap, placement.dial));
+      dials.set(placement.dial, mountFlow(key, flow, fired, failed, draw, tap, placement.dial));
     } else {
       const tap = (name: string, deliver: (event: FlowInput) => FlowSurface): FlowSurface => {
         if (overlay.find(placement, name) === undefined) {
@@ -655,7 +677,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
       const draw = (surface: FlowSurface): void => {
         drawOnKeys(placement, surface);
       };
-      const mounted = mountFlow(slotKey(placement.home), flow, fired, draw, tap, undefined);
+      const mounted = mountFlow(slotKey(placement.home), flow, fired, failed, draw, tap, undefined);
       homes.set(slotKey(placement.home), mounted);
       flowsByPlacement.set(placement, mounted);
     }
