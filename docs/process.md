@@ -28,6 +28,7 @@ each is a named step. The pieces:
 | `pnpm run check:attw` | Are The Types Wrong on each packed package, ESM-only profile. |
 | `pnpm run check:no-major-changeset` | No changeset declares a `major` release. |
 | `pnpm run check:fixtures` | Every scenario under `scenarios/`: a fixture user project, a recorded change, four checks. `docs/fixtures.md` has the formats. |
+| `pnpm run check:integrations-guide` | Every route named in `deck-kit/integrations/` is installable: npm packages at the stated version or newer, `osascript` on the `PATH`; a route named in prose must be in a route table. Skips with a message when the registry is unreachable. |
 | `pnpm run build:docs` | API Documenter writes the API docs to `docs/api/` (generated, not committed). |
 
 ## Seeing a deck in the browser
