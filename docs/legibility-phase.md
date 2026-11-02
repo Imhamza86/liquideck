@@ -1388,7 +1388,7 @@ reorder.
     data in and keys out. `startHeadlessDeck(layout, { data })` mounts the
     layout and starts it, and resolves once each source's first refresh
     has reached its keys. `data` lists what each source serves, each entry
-    `served(source, data)`, which types the data by the source's shape so a
+    `serving(source, data)`, which types the data by the source's shape so a
     wrong field is a compile error; the schema is checked again at mount.
     Every option matches a source by its name. A source that fails from
     the start is named in `failing`, beside the sinks there, and one that
