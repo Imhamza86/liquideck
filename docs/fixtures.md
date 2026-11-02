@@ -200,18 +200,76 @@ The runner is three steps, exported from `scripts/fixtures/run.ts`:
 2. `applyScenarioChange` applies the recorded `change/`.
 3. `runChecks` runs the five checks and returns the five verdicts.
 
-A recorded scenario uses all three. The legibility phase uses the first to
-hand an agent a fresh copy of a fixture, skips the second because the agent
-makes the change in that copy, and uses the third to judge the result against
-the same `scenario.json`. The first step has a command of its own for that:
+A recorded scenario uses all three. An agent-driven scenario, below, uses
+none of the first two: its copy must behave like a real user's project, which
+a work copy under `temp/` cannot, so it has a prepare step of its own. It
+keeps the third's checks, pointed at what the agent left. The checks never
+look at how the change arrived, only at the changed project, and they report
+every verdict rather than stopping at the first failure.
+
+## Agent-driven scenarios
+
+An agent-driven scenario is one the user's agent builds, with deck-kit, from
+a user's sentences, while a supervisor answers as the user. Its
+`scenario.json` says so with `"driver": "agent"`; the recorded runner skips
+it (`pnpm run check:fixtures` never drives an agent), and `scripts/evals/`
+reads it. `scenarios/omnifocus-counts/` is the first; its README is the
+protocol a supervisor follows.
+
+`scenario.json` holds, besides `fixture`, `description` and `allowedPaths`
+as above:
+
+- `sentences`: what the user says, in order, word for word.
+- `persona`: who the supervisor answers as.
+- `counts` and `keys`: the mocked counts, and the keys the finished deck must
+  have. A key is found by what it shows, never by its slot, since the agent
+  chooses where it goes: `shows` is a case-insensitive pattern that must
+  match the key's frame, and the key must show the number delivered in one
+  of its source's integer fields, which becomes the field the key counts.
+- `questions`: the prediction questions, each a key, the question in words,
+  and events (`counts`, `tap`, `hold`, `failure`). No answer is written by
+  hand; the runner takes the truth from the headless deck and the simulator.
+- `checkpoints`: the arc checkpoints, ticked from the transcript.
+
+Each run's results go in `results/<run>.json`, in a shape fixed by
+`scripts/evals/results.ts`: the run's facts, the runner's checks, the intent
+share with every plumbing line by location, the prediction with each
+question's answer and observed truth, the checkpoints with the transcript
+line that shows each, and the distance findings put to Mike's test. A run
+not yet driven is committed empty, every value `null`. `pnpm run
+check:evals`, part of `pnpm run check` and CI, holds every results file to
+the shape, empty or filled.
+
+A run has three commands. None runs in CI:
 
 ```bash
-node scripts/fixtures/prepare.ts counter-only dry-run-07
+node scripts/evals/prepare.ts omnifocus-counts run-01
+node scripts/evals/turn.ts <run-dir> "Make me some buttons for OmniFocus past due, due today, and due soon."
+node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.json
 ```
 
-copies `fixtures/counter-only` to `temp/dry-run-07`, links the fixture's
-`node_modules` into it and prints the path; an agent then works in the copy
-and the fixture is never touched. The checks never look at how the change arrived,
-only at the changed project, and they report all five verdicts rather than
-stopping at the first failure, so the same scenario file serves both the
-recorded run in CI and a run driven by an agent.
+`prepare.ts` makes a run directory outside the repository (by default under
+the system's temporary directory): the framework packed as tarballs, the
+fixture as a standalone project installed against them with a lockfile of
+its own, a baseline copy, a frozen copy of deck-kit, and empty Claude Code
+configuration directories for the agent and the reader. The project's
+framework dependencies name versions as a user's would, its own
+`pnpm-workspace.yaml` points them at the tarballs, and its `tsconfig.json`
+holds the base options its `extends` reached inside the workspace. So the
+agent can install packages, and `pnpm run check` runs with no word about
+installs.
+
+`turn.ts` sends one line to the agent's session, starting it on the first
+turn and resuming it after, and prints the reply for the supervisor to
+answer. The session runs under the run's own configuration directory with
+deck-kit loaded and nothing else, and a turn whose session loaded anything
+else is stopped before the agent works. That directory is not signed in, so
+the shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
+`ANTHROPIC_API_KEY`.
+
+`score.ts` runs the checks on the project the agent left (`diff-in-scope`
+against the baseline, `layers`, `keys`, `profile`, `tests`), observes every
+question, dispatches `deck-kit:reader` once under its own configuration, and
+writes the facts, the checks and the scored prediction into the results
+file, keeping the hand-scored parts. `--answers <file>` scores answers
+supplied in the reader's form instead of dispatching.
