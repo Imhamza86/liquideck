@@ -27,7 +27,7 @@ describe("defineSource", () => {
 
     expect(definition.name).toBe("overdue");
     expect(definition.schema.type).toBe("object");
-    await expect(definition.fetch()).resolves.toEqual({ overdue: 4 });
+    await expect(definition.fetch({ secrets: {} })).resolves.toEqual({ overdue: 4 });
   });
 
   it("gives a client that names no cadence the default, and keeps the cadence a client names", () => {

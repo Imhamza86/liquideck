@@ -17,6 +17,7 @@ import type { FrameDescription } from '@liquideck/core';
 import type { KeyInput } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
 import type { RenderDescription } from '@liquideck/core';
+import type { SecretStore } from '@liquideck/core';
 import type { Source } from '@liquideck/core';
 import type { SourceDefinition } from '@liquideck/core';
 import type { SourceLog } from '@liquideck/core';
@@ -105,7 +106,8 @@ export interface StandIns {
 // @public
 export interface StandInsOptions {
     readonly actions?: readonly ActionStandIn[];
-    readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
+    readonly real?: readonly (SourceDefinition<unknown> | ActionSink | SecretStore)[];
+    readonly secrets?: Readonly<Record<string, string>>;
     readonly sources?: readonly Source<unknown>[];
 }
 
