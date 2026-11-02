@@ -581,8 +581,8 @@ colour and a label into it. Now the look is written once and each key is
 its data: `pastDue: { color: "#ff3b30", label: "past due" }`. Each entry
 becomes an ordinary data button that accepts its one field, so the layout
 places, feeds and binds each key as before. `render(value, freshness,
-own)` is handed the key's field, the freshness and the key's own entry.
-`onPress(press, act, own)` gets the entry too. Seven choices, with their
+entry)` is handed the key's field, the freshness and the key's entry.
+`onPress(press, act, entry)` gets the entry too. Seven choices, with their
 reasons:
 
 - One definition holding the look and the keys, not a factory and not keys
@@ -597,7 +597,9 @@ reasons:
 - A key is named by the field it shows. The field is written once, the
   names are the buttons' names, and a misspelt field is a compile error at
   the layout line, because the source does not serve it. A destructure can
-  rename a button. The cost: one set cannot show the same field twice.
+  rename a button. A field marked `?` names its button without the `?`,
+  as the data names the field, so `"due?"` is the set's `due`. The cost:
+  one set cannot show the same field twice.
   Such keys are two designs, or a `defineDataButton`.
 - `kind` is one field's kind for every key, not a shape. The look is
   handed one value, and its type is the same on every key. Each button
@@ -611,7 +613,7 @@ reasons:
   `defineDataButton`, and a slip would surface as an error about `kind` or
   `accepts` that does not name the cause.
 - The look's new argument comes last. `render` and `onPress` take what a
-  `defineDataButton`'s do, then the entry, `own`, so a designer who knows
+  `defineDataButton`'s do, then the `entry`, so a designer who knows
   one knows the other. It is not called `button`: it is what a key carries,
   not a button.
 - Entries are typed as written, and every entry carries the same fields. A

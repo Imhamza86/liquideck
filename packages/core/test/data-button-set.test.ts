@@ -142,7 +142,7 @@ describe("defineDataButtonSet", () => {
   });
 
   it("hands the look undefined after data for a field marked ? that the source did not have", () => {
-    const { "due?": due } = defineDataButtonSet({
+    const { due } = defineDataButtonSet({
       kind: "date",
       buttons: { "due?": { label: "next due" } },
       render: (when, _freshness, { label }) => ({ type: "text", text: `${label}: ${when ? when.toISOString() : "none"}` }),
@@ -153,6 +153,23 @@ describe("defineDataButtonSet", () => {
       text: "next due: 2026-11-02T17:00:00.000Z",
     });
     expect(button.deliver({ type: "data", data: { due: undefined } })).toEqual({ type: "text", text: "next due: none" });
+  });
+
+  it("refuses a name that is only ?, or a field named both with and without ?, naming the field", () => {
+    expect(() =>
+      defineDataButtonSet({
+        kind: "integer",
+        buttons: { "?": {} },
+        render: () => ({ type: "text", text: "" }),
+      }),
+    ).toThrow(new RangeError(`A data button set names a button only "?": give the field a name.`));
+    expect(() =>
+      defineDataButtonSet({
+        kind: "date",
+        buttons: { due: {}, "due?": {} },
+        render: () => ({ type: "text", text: "" }),
+      }),
+    ).toThrow(new RangeError(`A data button set names "due" both with and without "?": name each field once.`));
   });
 
   it("gives the layout one key per button, fed from one source and each bound to its own sinks", () => {
@@ -181,23 +198,23 @@ describe("the types of a set of data buttons that share one look", () => {
         dueSoon: { color: "#ffcc00", label: "due soon" },
       },
       actions: { open: "string" },
-      onPress: (press, act, own) => {
+      onPress: (press, act, entry) => {
         expectTypeOf(press.type).toEqualTypeOf<"tap" | "hold">();
-        expectTypeOf(own.label).toEqualTypeOf<"past due" | "due soon">();
-        act.open(own.label);
+        expectTypeOf(entry.label).toEqualTypeOf<"past due" | "due soon">();
+        act.open(entry.label);
       },
-      render: (count, freshness, own) => {
+      render: (count, freshness, entry) => {
         expectTypeOf(count).toEqualTypeOf<number | undefined>();
         expectTypeOf(freshness.stale).toEqualTypeOf<boolean>();
-        expectTypeOf(own).toEqualTypeOf<
+        expectTypeOf(entry).toEqualTypeOf<
           { readonly color: "#ff3b30"; readonly label: "past due" } | { readonly color: "#ffcc00"; readonly label: "due soon" }
         >();
-        return { type: "text", text: own.label };
+        return { type: "text", text: entry.label };
       },
     });
   });
 
-  it("types each button as a data button that accepts its own field and fires the shared actions", () => {
+  it("types each button as a data button that accepts its entry field and fires the shared actions", () => {
     expectTypeOf(pastDue).toEqualTypeOf<
       ButtonDefinition<{ readonly pastDue: number } | undefined, { readonly pastDue: number }, { readonly openForecast: "none" }>
     >();
@@ -210,10 +227,10 @@ describe("the types of a set of data buttons that share one look", () => {
     const shared = defineDataButtonSet({
       kind: "integer",
       buttons: { pastDue: { color: "#ff3b30" }, pastDeu: { color: "#ff9500" } },
-      render: (count, _freshness, own) => ({
+      render: (count, _freshness, entry) => ({
         type: "text",
         // @ts-expect-error the entries carry `color`, not `colour`.
-        text: `${String(count)} ${String(own.colour)}`,
+        text: `${String(count)} ${String(entry.colour)}`,
       }),
     });
     // @ts-expect-error there is no button named `dueTody`.
@@ -251,6 +268,31 @@ describe("the types of a set of data buttons that share one look", () => {
       keys: [
         // @ts-expect-error `openForecast` carries nothing, and this sink needs a perspective.
         { slot: { row: 0, column: 1 }, button: dueToday, source: omnifocus, actions: { openForecast: (perspective: string) => perspective } },
+      ],
+    });
+  });
+
+  it("names a button for a field marked ? without the ?, as the data names the field", () => {
+    const set = defineDataButtonSet({
+      kind: "date",
+      buttons: { "due?": { label: "next due" }, start: { label: "starts" } },
+      render: (when) => ({ type: "text", text: when ? when.toISOString() : "none" }),
+    });
+    expectTypeOf<keyof typeof set>().toEqualTypeOf<"due" | "start">();
+    expectTypeOf(set.due).toEqualTypeOf<ButtonDefinition<{ readonly due: Date | undefined } | undefined, { readonly due: Date | undefined }>>();
+    // @ts-expect-error the button is named `due`; the `?` is not part of the name.
+    expect(set["due?"]).toBeUndefined();
+
+    const tasks = defineSource({
+      name: "tasks",
+      shape: { "due?": "date", start: "date" },
+      fetch: () => Promise.reject(new Error("never fetched")),
+    });
+    defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        { slot: { row: 0, column: 0 }, button: set.due, source: tasks },
+        { slot: { row: 0, column: 1 }, button: set.start, source: tasks },
       ],
     });
   });

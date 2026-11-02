@@ -147,12 +147,12 @@ export interface DataButtonDefinition<Data, Actions extends ActionShape = never>
 }
 
 // @public
-export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape = never> {
+export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionShape = never> {
     readonly actions?: Actions;
-    readonly buttons: Readonly<Record<string, Own>>;
+    readonly buttons: Readonly<Record<string, Entry>>;
     readonly kind: FieldKind;
-    onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, own: Own): void;
-    render(value: Value | undefined, freshness: Freshness, own: Own): RenderDescription;
+    onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, entry: Entry): void;
+    render(value: Value | undefined, freshness: Freshness, entry: Entry): RenderDescription;
 }
 
 // @public
@@ -205,7 +205,7 @@ export function defineDataButtonSet<const Kind extends FieldKind, const Buttons 
     readonly kind: Kind;
     readonly buttons: Buttons;
 }): {
-    readonly [Field in keyof Buttons & string]: ButtonDefinition<DataOf<Readonly<Record<Field, Kind>>> | undefined, DataOf<Readonly<Record<Field, Kind>>>, Actions>;
+    readonly [Field in keyof Buttons & string as Field extends `${infer Name}?` ? Name : Field]: ButtonDefinition<DataOf<Readonly<Record<Field, Kind>>> | undefined, DataOf<Readonly<Record<Field, Kind>>>, Actions>;
 };
 
 // @public

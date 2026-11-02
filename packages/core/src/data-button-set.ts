@@ -32,14 +32,14 @@ import type { DataOf, FieldKind, FieldValue } from "./schema.js";
  *
  * @typeParam Value - The TypeScript type of the field each key shows, as
  * `kind` describes it.
- * @typeParam Own - What one key carries of its own: the type of an entry in
+ * @typeParam Entry - What one key carries of its own: the type of an entry in
  * `buttons`.
  * @typeParam Actions - The actions every key fires; `never` for keys that
  * fire none.
  *
  * @public
  */
-export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape = never> {
+export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionShape = never> {
   /**
    * The kind of the one field each key shows, as a source's shape names a
    * field's kind: `"integer"` for a count, `"date"`, or the shape of a record
@@ -65,9 +65,11 @@ export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape
    *
    * A name ends in `?` when the source may have no value for the field, as in
    * the source's shape; `render` then gets `undefined` for it after data as
-   * well as before.
+   * well as before. As in a shape, the `?` is not part of the name: the
+   * button for `"due?"` is the set's `due`. A name is never only `?`, and
+   * never given both with and without it.
    */
-  readonly buttons: Readonly<Record<string, Own>>;
+  readonly buttons: Readonly<Record<string, Entry>>;
 
   /**
    * The actions every key fires, by name and payload kind
@@ -89,10 +91,10 @@ export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape
    * @param press - The gesture: a tap or a hold.
    * @param act - The pressed key's actions, to fire by name; they reach the
    * sinks its placement binds.
-   * @param own - The pressed key's entry from `buttons`, so a press can fire
-   * with what is that key's: `act.open(own.label)`.
+   * @param entry - The pressed key's entry from `buttons`, so a press can fire
+   * with what is that key's: `act.open(entry.label)`.
    */
-  onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, own: Own): void;
+  onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, entry: Entry): void;
 
   /**
    * The look every key shares: how one key's field looks on that key.
@@ -107,11 +109,11 @@ export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape
    * @param freshness - Whether the value shown is current or stale: `stale`
    * is `true` while the source has failed since it last delivered, and
    * `false` before any data and whenever the value is current.
-   * @param own - The key's entry from `buttons`: its colour, its label,
+   * @param entry - The key's entry from `buttons`: its colour, its label,
    * whatever the entries carry.
    * @returns What the surface should draw on that key.
    */
-  render(value: Value | undefined, freshness: Freshness, own: Own): RenderDescription;
+  render(value: Value | undefined, freshness: Freshness, entry: Entry): RenderDescription;
 }
 
 /**
@@ -155,9 +157,13 @@ export interface DataButtonSetDefinition<Value, Own, Actions extends ActionShape
  * @param definition - The kind of field each key shows, the keys by field
  * with what is each one's own, the actions they fire if any, what a press
  * does if anything, and the look they share.
- * @returns One button per entry, under the entry's name, each typed for the
- * layout as accepting its own field. A name that ends in `?` keeps it, so
- * destructure that button under a name of your own: `{ "due?": due }`.
+ * @returns One button per entry, under the field's name, each typed for the
+ * layout as accepting its own field. A name written with `?` is returned
+ * without it, as the data names the field: `export const { due } = …` for
+ * `"due?"`.
+ * @throws `RangeError` when a name is only `?`, or is given both with and
+ * without `?`, naming the field: either would leave a button without a
+ * name of its own.
  *
  * @public
  */
@@ -171,7 +177,7 @@ export function defineDataButtonSet<
     readonly buttons: Buttons;
   },
 ): {
-  readonly [Field in keyof Buttons & string]: ButtonDefinition<
+  readonly [Field in keyof Buttons & string as Field extends `${infer Name}?` ? Name : Field]: ButtonDefinition<
     DataOf<Readonly<Record<Field, Kind>>> | undefined,
     DataOf<Readonly<Record<Field, Kind>>>,
     Actions
@@ -179,16 +185,18 @@ export function defineDataButtonSet<
 } {
   const { kind, buttons, actions } = definition;
   const set: Record<string, unknown> = {};
-  for (const [field, own] of Object.entries<Buttons[keyof Buttons]>(buttons)) {
-    // A field that may be missing is named with its `?`; the data holds it without.
+  for (const [field, entry] of Object.entries<Buttons[keyof Buttons]>(buttons)) {
+    // A field that may be missing is written with its `?`; the data and the set name it without.
     const name = field.endsWith("?") ? field.slice(0, -1) : field;
-    set[field] = defineDataButton({
+    if (name === "") throw new RangeError(`A data button set names a button only "?": give the field a name.`);
+    if (name in set) throw new RangeError(`A data button set names "${name}" both with and without "?": name each field once.`);
+    set[name] = defineDataButton({
       accepts: { [field]: kind },
       ...(actions === undefined ? {} : { actions }),
       onPress: (press: TapEvent | HoldEvent, act: Act<Actions>) => {
-        definition.onPress?.(press, act, own);
+        definition.onPress?.(press, act, entry);
       },
-      render: (data, freshness) => definition.render((data as Readonly<Record<string, never>> | undefined)?.[name], freshness, own),
+      render: (data, freshness) => definition.render((data as Readonly<Record<string, never>> | undefined)?.[name], freshness, entry),
     });
   }
   return set as never;
