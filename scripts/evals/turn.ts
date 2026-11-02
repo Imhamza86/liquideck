@@ -1,0 +1,82 @@
+/**
+ * Command-line entry point for one turn of the user's agent.
+ *
+ * Usage: `node scripts/evals/turn.ts <run-dir> "<what the user says>"`
+ *
+ * Sends the line to the agent's session in the run's project (starting the
+ * session on the first turn, resuming it after), appends every message to
+ * the run's `transcript.jsonl`, records the turn's cost and duration in
+ * `run.json`, and prints the agent's reply for the supervisor to answer as
+ * the persona. The session runs under the run's own configuration
+ * directory, so the shell must hold a credential (see `claude.ts`). On the
+ * first message the session is checked for anything loaded besides deck-kit
+ * and Claude Code's own; if there is anything, the turn is stopped before
+ * the agent does any work.
+ */
+import { appendFile } from "node:fs/promises";
+
+import { isRecord } from "../fixtures/scenario.ts";
+import { agentArgs, isolationProblems, runClaude, sessionEnv } from "./claude.ts";
+import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
+import type { TurnRecord } from "./run-dir.ts";
+
+/** The fields of a record that hold a value, so an unknown fact stays absent rather than `undefined`. */
+function definedOnly(fields: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
+}
+
+const [dir, line] = process.argv.slice(2);
+
+if (dir === undefined || line === undefined || line === "") {
+  console.error('usage: node scripts/evals/turn.ts <run-dir> "<what the user says>"');
+  process.exitCode = 2;
+} else {
+  const paths = runPaths(dir);
+  const record = await readRunRecord(paths);
+  const startedAt = new Date();
+  const facts: { sessionId?: string; version?: string; model?: string; isolation: string[]; result?: Record<string, unknown> } = { isolation: [] };
+  const output = await runClaude(agentArgs(paths, record.sessionId), {
+    cwd: paths.project,
+    env: sessionEnv(paths.agentConfig),
+    input: line,
+    onLine: (text) => {
+      const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);
+      if (isRecord(message) && message["type"] === "system" && message["subtype"] === "init") {
+        facts.sessionId = String(message["session_id"]);
+        facts.version = String(message["claude_code_version"]);
+        facts.model = String(message["model"]);
+        facts.isolation = isolationProblems(message);
+        return facts.isolation.length === 0;
+      }
+      if (isRecord(message) && message["type"] === "result") {
+        facts.result = message;
+      }
+      return true;
+    },
+  });
+  await appendFile(paths.transcript, output.stdout.endsWith("\n") || output.stdout === "" ? output.stdout : `${output.stdout}\n`);
+  if (facts.isolation.length > 0) {
+    console.error(`stopped: the session is not isolated:\n${facts.isolation.map((problem) => `  ${problem}`).join("\n")}`);
+    process.exitCode = 1;
+  } else if (facts.result === undefined) {
+    console.error(`the turn ended without a result (exit ${String(output.code)}):\n${output.stderr}`);
+    process.exitCode = 1;
+  } else {
+    const { result } = facts;
+    const turn: TurnRecord = {
+      line,
+      startedAt: startedAt.toISOString(),
+      durationMs: Date.now() - startedAt.getTime(),
+      costUsd: typeof result["total_cost_usd"] === "number" ? result["total_cost_usd"] : 0,
+      modelTurns: typeof result["num_turns"] === "number" ? result["num_turns"] : 0,
+      isError: result["is_error"] === true,
+    };
+    await writeRunRecord(paths, {
+      ...record,
+      ...definedOnly({ sessionId: record.sessionId ?? facts.sessionId, claudeCodeVersion: record.claudeCodeVersion ?? facts.version, model: record.model ?? facts.model }),
+      turns: [...record.turns, turn],
+    });
+    console.log(typeof result["result"] === "string" ? result["result"] : JSON.stringify(result));
+    console.error(`turn ${String(record.turns.length + 1)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${turn.costUsd.toFixed(2)}`);
+  }
+}

@@ -215,6 +215,9 @@ importers:
       '@liquideck/layers':
         specifier: workspace:^
         version: link:packages/layers
+      '@liquideck/simulator':
+        specifier: workspace:^
+        version: link:packages/simulator
       '@liquideck/testing':
         specifier: workspace:^
         version: link:packages/testing
@@ -307,6 +310,9 @@ importers:
       '@liquideck/testing':
         specifier: workspace:^
         version: link:../../packages/testing
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
       typescript:
         specifier: 6.0.3
         version: 6.0.3

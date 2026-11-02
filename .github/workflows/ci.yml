@@ -41,6 +41,8 @@ jobs:
         run: pnpm run test
       - name: Fixture scenarios
         run: pnpm run check:fixtures
+      - name: Agent-driven scenarios
+        run: pnpm run check:evals
       - name: Integrations guide
         run: pnpm run check:integrations-guide
       - name: Deck-kit plugin

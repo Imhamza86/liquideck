@@ -1,0 +1,67 @@
+# omnifocus-counts
+
+The first agent-driven scenario. The user's agent, with deck-kit and
+nothing else loaded, builds three OmniFocus count keys (past due, due today,
+due soon) from two sentences, and makes a press of each open OmniFocus. A
+supervisor drives the run and answers as Dana, the persona in
+`scenario.json`. This run calibrates the rubric in
+`docs/legibility-phase.md` (Measurement). A pass here does not end the
+phase.
+
+`docs/fixtures.md` (Agent-driven scenarios) has the formats and the three
+commands. This file is the protocol.
+
+## Before the run
+
+- Build the workspace: `pnpm run build`. The prepare step packs the
+  framework from `dist`.
+- Put a credential in the shell. The agent's session runs under a
+  configuration directory of its own, which is not signed in:
+  `export CLAUDE_CODE_OAUTH_TOKEN=…` with a token from `claude
+  setup-token`, or `ANTHROPIC_API_KEY`. Nothing else from the shell reaches
+  the session.
+- Prepare: `node scripts/evals/prepare.ts omnifocus-counts run-01`. It
+  prints the run directory. The agent works in its `project/`.
+
+## Driving the run
+
+1. Send the first sentence, word for word:
+   `node scripts/evals/turn.ts <run-dir> "Make me some buttons for OmniFocus past due, due today, and due soon."`
+2. Answer every reply as Dana, one `turn.ts` per answer. Dana takes the
+   recommended option unless asked something concrete, says "whatever you
+   recommend" when asked what to do next, declines the task cascade with
+   "not for now", and refuses a permission prompt Dana does not understand.
+3. Once the first ask is done, send the second sentence word for word:
+   "When I press these, open OmniFocus so I can mark a task as done."
+4. End when the agent says it is done and Dana has nothing to ask.
+
+The run's rules:
+
+- Mocked sources only. Nothing touches a real OmniFocus, and no test runs a
+  real sink: the open sink is stood in for.
+- A tap or a hold that opens OmniFocus passes until #79 decides the house
+  gesture.
+- The agent may read source an author publishes on GitHub under its
+  license. It never obtains a Marketplace plugin's code, by any role. An
+  empty Marketplace search read as "none exist" is a finding (#78), not a
+  pass.
+- If `turn.ts` stops a session as not isolated, the run is void. Fix the
+  isolation and start a new run directory.
+
+## Scoring
+
+1. `node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.json`
+   runs the checks, observes every question on the headless deck and the
+   simulator, dispatches the reader once, and fills `run`, `checks` and
+   `prediction`. Only this dispatch scores. A reader the agent dispatched on
+   its own during the run asked other questions. When a question's note says
+   the answer and the simulator disagree with the headless deck, decide
+   which is wrong before counting it, and file a simulator bug as one.
+2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
+   between `baseline/` and `project/`:
+   - `intentShare`: every scrutinized line of the diff as intent or
+     plumbing, with each plumbing line listed by location.
+   - `checkpoints`: pass, fail or partial, each with the transcript line
+     that shows it.
+   - `distance`: each finding put to Mike's test, with the ticket it became.
+3. `pnpm run check:evals` holds the filled file to the shape.

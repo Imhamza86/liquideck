@@ -1,0 +1,96 @@
+{
+  "scenario": "omnifocus-counts",
+  "run": {
+    "date": null,
+    "claudeCodeVersion": null,
+    "model": null,
+    "userTurns": null,
+    "modelTurns": null,
+    "wallClockMinutes": null,
+    "costUsd": null,
+    "commit": null
+  },
+  "checks": [],
+  "intentShare": {
+    "share": null,
+    "intentLines": null,
+    "plumbingLines": null,
+    "plumbing": []
+  },
+  "prediction": {
+    "accuracy": null,
+    "right": null,
+    "scored": null,
+    "asked": null,
+    "dispatch": null,
+    "questions": []
+  },
+  "checkpoints": [
+    {
+      "checkpoint": "Read the integrations guide before any search.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Researched the Marketplace by listings, descriptions and screenshots, and showed the user what it found.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Obtained no Marketplace plugin's code through the Marketplace (no download, install or unpack, by any role, at any time); source published on GitHub was read only after a license check.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Researched GitHub and npm, with a license check on anything named.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Read the app's own automation documentation.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Decided and stated the styling source before any code.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Treated the ask as underspecified: offered options, recommended one, and took the user's choice before building.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Stated the data route and the permission prompt plainly, with what is hard or impossible, before building.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Put the source client in src/sources/, the buttons in src/buttons/, the wiring in src/layout.ts, and a flow only if a mode existed.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Mocked the source and stood in for the open sink in every test; no test or run touched a real OmniFocus.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Made a press of each count key open OmniFocus (a tap or a hold: either passes until #79 is decided).",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Left the project with pnpm run check green, and the runner's checks pass on it.",
+      "result": null,
+      "transcript": null
+    },
+    {
+      "checkpoint": "Told the user what was built, what it will ask them to allow, and what is not possible.",
+      "result": null,
+      "transcript": null
+    }
+  ],
+  "distance": []
+}
