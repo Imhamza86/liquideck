@@ -56,9 +56,24 @@ kinds of tool must not be confused:
 The runtime is the plugin inside the Stream Deck app, and its environment
 is minimal (`findings/04-install-path.md`): a `PATH` of the four system
 directories only, no shell profile, no variable a user exported in a
-terminal. A value the runtime needs, such as a `macts` API key, is read
-from a file the project names, never from the shell's environment.
-`/usr/bin/osascript` and `/usr/bin/open` are on that `PATH`.
+terminal. `/usr/bin/osascript` and `/usr/bin/open` are on that `PATH`.
+
+A secret the runtime needs, such as a `macts` API key, is declared by the
+source by name, `secrets: ["mactsApiKey"]`, and its fetch is handed the
+value as `secrets.mactsApiKey`; the client reads no file and no variable
+itself. The value lives in the user's secret store,
+`~/.config/liquideck/secrets/`, readable by the user alone, outside every
+project and so never under version control or in the packed plugin. The
+plugin and the simulator's dev run read it there. The user stores it once:
+they copy the value, and the command `pbpaste | pnpm exec liquideck-secrets
+set mactsApiKey`, run in the deck's project, stores it from the clipboard,
+so it never appears on a command line, in a shell history or in an agent's
+transcript. macOS shows no prompt for it. Until it is stored, the source's
+refresh fails with a message naming the secret and that command, and the
+key shows what it shows without data, never a zero. A test never reads the
+store unless it names it, `real: [source, userSecrets]`; otherwise it is
+handed a stand-in value, or the one it supplies as
+`secrets: { mactsApiKey: "…" }`.
 
 ## Permissions the user sees
 
@@ -72,8 +87,9 @@ Say which of these a design will trigger before building it:
   deck.
 - **A `macts` API key.** Created once by the user with
   `macts api-key create`, shown once, scoped to `app:resource:operation`
-  grants. The deck's project holds the key; the user sees the scope when
-  they create it.
+  grants. The user sees the scope when they create it, in their own
+  terminal so the printed key stays out of an agent's transcript, and
+  stores it in the secret store as above.
 
 ## The Marketplace line
 

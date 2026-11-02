@@ -13,7 +13,7 @@ Each key or dial by where it sits and what it does: what it shows, what a tap do
 
 ## 2. What it will ask the user to allow
 
-Before they run it: the macOS Automation prompt, with the name of the process it will say is asking; any API key they must create, with the command and the scope; any server they must start and how it starts at login. Say what happens on the deck while a permission is missing or a server is down: the key keeps its last value marked stale, never a zero. A claim that could not be verified is said to be unverified, not left out.
+Before they run it: the macOS Automation prompt, with the name of the process it will say is asking; any API key they must create, with the command and the scope, run in their own terminal, and how they store it: copy it, then `pbpaste | pnpm exec liquideck-secrets set <name>` in the project, so it is never pasted into the conversation; any server they must start and how it starts at login. Say what happens on the deck while a permission is missing or a server is down: the key keeps its last value marked stale, never a zero. A claim that could not be verified is said to be unverified, not left out.
 
 ## 3. What is not possible
 
