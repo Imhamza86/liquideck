@@ -71,11 +71,11 @@ export type ListShape = readonly [DataShape];
  */
 export interface DataShape {
   /**
-   * A field's kind, `"date"`, the shape of the object it holds, or the shape
-   * of the records it lists. The name ends in `?` when the field may be
-   * missing. A name is never empty and never given twice, with and without
-   * the `?`: `defineSource` refuses a shape that breaks either with a
-   * `RangeError` naming the field.
+   * The field's {@link FieldKind}: a scalar kind, `"date"`, the shape of the
+   * object it holds, or the shape of the records it lists. A name written
+   * with `?` marks a field that may be missing. A name is never empty and
+   * never given twice, with and without the `?`: `defineSource` refuses a
+   * shape that breaks either with a `RangeError` naming the field.
    */
   readonly [field: string]: FieldKind;
 }
@@ -88,9 +88,9 @@ export interface DataShape {
  * may be missing is not part of its kind: that is the `?` on the field's
  * name.
  *
- * It is the value side of a shape's table of names, written on its own where
- * a definition speaks of one field rather than a whole shape, as a set of
- * data buttons does of the field each of its keys shows.
+ * It is what a {@link DataShape} maps each field's name to, named on its own
+ * for a definition about one field, such as
+ * {@link DataButtonSetDefinition.kind}.
  *
  * @public
  */
@@ -99,10 +99,11 @@ export type FieldKind = ScalarKind | "date" | DataShape | ListShape;
 /**
  * The TypeScript type of the value a field of kind `Kind` holds: `number`
  * for `"integer"` and `"number"`, `string`, `boolean`, a `Date` for `"date"`,
- * the data of a nested shape, or a read-only list of a listed record's data.
+ * the type a nested shape describes, or a read-only list of the type a
+ * listed record's shape describes.
  *
  * This is the type of one field; {@link DataOf} applies it to every field of
- * a shape, and adds `undefined` to a field whose name ends in `?`.
+ * a shape, and adds `undefined` to a field written with `?`.
  *
  * @typeParam Kind - The field's kind, as a {@link DataShape} names it.
  *
@@ -124,21 +125,22 @@ export type FieldValue<Kind extends FieldKind> = Kind extends "integer" | "numbe
 
 /**
  * The TypeScript type of the data a {@link DataShape} describes, each field
- * typed by {@link FieldValue}, so a
- * client's `fetch` is checked against the shape it declared and nothing
- * downstream needs a second declaration of the same fields.
+ * typed by {@link FieldValue}, so a client's `fetch` is checked against the
+ * shape it declared and nothing downstream needs a second declaration of the
+ * same fields.
  *
- * A `"date"` field is a `Date`. A field whose name ends in `?` is named
- * without it and is its kind's type or `undefined`, so code reading it must
- * say what a missing one looks like, and a fetch says `undefined` where it
- * has none: `{ "due?": "date" }` is `{ readonly due: Date | undefined }`.
+ * A field written with `?` is named without it and is its kind's type or
+ * `undefined`, so code reading it must say what a missing one looks like,
+ * and a fetch says `undefined` where it has none: `{ "due?": "date" }` is
+ * `{ readonly due: Date | undefined }`.
  * At run time a marked field may be absent as well as `undefined`:
  * {@link schemaViolations} accepts either, so read it with
  * `data.due === undefined`, never with `in`. A `"date"` field is a `Date`
  * that names a real moment; an invalid one fails the refresh and is logged
  * by its field.
  *
- * @typeParam Shape - The shape, as `defineSource` infers it from the client.
+ * @typeParam Shape - The shape: a source's, as `defineSource` infers it from
+ * the client, or a button's `accepts`.
  *
  * @public
  */

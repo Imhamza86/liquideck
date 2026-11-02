@@ -6,12 +6,12 @@
  * own clock against `LONG_PRESS_MS`) and emits `RenderDescription`s, and
  * all of its state lives inside it; a button that must reach the outside
  * world fires `actions` it declares, through a recorded `act`, exactly as a
- * flow does. A key that shows its source's data and keeps nothing else is
+ * flow does. A button that shows its source's data and keeps nothing else is
  * written with `defineDataButton`: what it accepts, what a press fires, and
- * how the last data looks, with no state of its own. Several such keys that
- * differ only in data, the field each shows and what is each one's own, such
- * as a colour and a label, are written once with `defineDataButtonSet`: the
- * look they share and the buttons as data. Surfaces (headless, simulator, the real deck) mount a
+ * how the last data looks, with no state of its own. Several such buttons
+ * that differ only in the field each shows and in what each carries of its
+ * own, such as a colour and a label, are written with `defineDataButtonSet`:
+ * the look they share once, and one entry per button. Surfaces (headless, simulator, the real deck) mount a
  * definition with `createButton` and drive it through those two channels.
  * A user project lays out its deck with `defineLayout`: the device, which
  * button sits at which `KeySlot`, and which source feeds which button, as

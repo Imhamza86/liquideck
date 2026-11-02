@@ -1,21 +1,21 @@
 /**
- * A set of data buttons that share one look: several keys that differ only
- * in data.
+ * A set of data buttons that share one look: several buttons that differ
+ * only in the field each shows and in what each carries of its own.
  *
  * A deck often shows several fields of one source the same way: past due,
  * due today and due soon, each a ring in its own colour with its own label.
- * Written one `defineDataButton` per key, every key repeats the look, its
- * `accepts`, its `actions` and its press, and a look shared through a helper
- * has its parameters typed by hand. None of those lines says anything about
- * the deck. `defineDataButtonSet` takes the look once and the keys as data:
- * each key is named by the field it shows and carries what is its own, such
- * as a colour and a label, and the look is handed that field's value and the
- * key's own data, typed from what was written.
+ * Written one `defineDataButton` per button, every button repeats the look,
+ * its `accepts`, its `actions` and its press, and a look shared through a
+ * helper has its parameters typed by hand. None of those lines says anything
+ * about the deck. `defineDataButtonSet` takes the look once and one entry per
+ * button: each button is named by the field it shows, its entry holds what
+ * is its own, such as a colour and a label, and the look is handed that
+ * field's value and the button's entry, typed from what was written.
  *
  * It composes `defineDataButton` and adds nothing to what a button is. Each
  * button in the set is an ordinary data button that accepts its one field,
- * so the layout places, feeds and binds each one as it would any other key,
- * and a key's sinks are its own placement's.
+ * so the layout places it on a key, feeds it and binds its sinks as it would
+ * any other button.
  */
 
 import type { Act, ActionShape } from "./actions.js";
@@ -27,15 +27,15 @@ import type { DataOf, FieldKind, FieldValue } from "./schema.js";
 
 /**
  * Everything that makes a set of data buttons behave the way it does: the
- * kind of field each button shows, the buttons by field with what is each one's
- * own, the actions they fire, what a press does, and the look they share.
+ * kind of field each button shows, the buttons by field with each one's
+ * entry, the actions they fire, what a press does, and the look they share.
  *
  * @typeParam Value - The TypeScript type of the field each button shows, as
  * `kind` describes it.
  * @typeParam Entry - What one button carries of its own: the type of an
  * entry in `buttons`.
- * @typeParam Actions - The actions every button fires; `never` for buttons that
- * fire none.
+ * @typeParam Actions - The actions every button fires; `never` for buttons
+ * that fire none.
  *
  * @public
  */
@@ -53,24 +53,24 @@ export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionSha
   readonly kind: FieldKind;
 
   /**
-   * The buttons, each named by the field of the source's data it shows, with
-   * what is that button's own:
+   * The buttons, each named by the field it shows, with its entry: what is
+   * that button's own, such as
    * `{ pastDue: { color: "#ff3b30", label: "past due" } }`. The names become
    * the set's buttons' names, and each entry is handed to `render` and
    * `onPress` as written.
    *
-   * Each entry is an object, so the look reads what a button carries by name
-   * and a button's data can grow a field without changing the form of every
-   * entry. Give every entry the same fields: the look reads them from
-   * whichever button it is drawing, so a field one entry leaves out cannot be
-   * read from any.
+   * Each entry is an object, so the look reads what a button carries by
+   * name, and what a button carries can grow a field without changing the
+   * form of every entry. Give every entry the same fields: the look reads
+   * them from whichever button it is drawing, so a field one entry leaves
+   * out cannot be read from any.
    *
-   * A name ends in `?` when the source may have no value for the field, as in
-   * the source's shape; `render` then gets `undefined` for it after data as
-   * well as before (see `render`). As in a shape, the `?` is not part of
-   * the name: the button for `"due?"` is the set's `due`. A name is never
-   * empty, never only `?`, and never given both with and without it:
-   * `defineDataButtonSet` refuses a set that breaks any of these with a
+   * A name is written with `?` when the source may have no value for the
+   * field, as in the source's shape; `render` then gets `undefined` for it
+   * after data as well as before (see `render`). As in a shape, the `?` is
+   * not part of the name: the button for `"due?"` is the set's `due`. A name
+   * is never empty, never only `?`, and never given both with and without
+   * it: `defineDataButtonSet` refuses a set that breaks any of these with a
    * `RangeError` naming the field.
    */
   readonly buttons: Readonly<Record<string, Entry>>;
@@ -78,64 +78,67 @@ export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionSha
   /**
    * The actions every button fires, by name and payload kind
    * (`{ open: "string" }`; see `ActionShape`). Each placement in the layout
-   * binds its own sinks to them, as for any button. Absent for keys that
+   * binds its own sinks to them, as for any button. Absent for buttons that
    * fire none.
    */
   readonly actions?: Actions;
 
   /**
-   * What a press on one of the keys does: the actions it fires.
+   * What a press on the key of one of the set's buttons does: the actions it
+   * fires.
    *
    * As for a single data button: called for a tap and for a hold, told
    * apart by `press.type`, and returning nothing, because a press never
    * changes what the key shows. Calls on `act` are recorded and performed
-   * once it has returned; if it throws, nothing is fired. Absent for keys a
-   * press does nothing on.
+   * once it has returned; if it throws, nothing is fired. Absent for buttons
+   * a press does nothing on.
    *
    * @param press - The gesture: a tap or a hold.
-   * @param act - The pressed key's actions, to fire by name; they reach the
-   * sinks its placement binds.
+   * @param act - The pressed button's actions, to fire by name; they reach
+   * the sinks its placement binds.
    * @param entry - The pressed button's entry from `buttons`, so a press can
    * fire with what is that button's: `act.open(entry.label)`.
    */
   onPress?(press: TapEvent | HoldEvent, act: Act<Actions>, entry: Entry): void;
 
   /**
-   * The look every key shares: how one key's field looks on that key.
+   * The look every button in the set shares: how one button's field looks on
+   * its key.
    *
    * Pure: the same value, freshness and entry always render the same
    * description.
    *
-   * @param value - The key's field from the data the source last delivered;
-   * `undefined` before the first data has arrived, so the look says what
-   * "nothing yet" is. A failure after data keeps the last value here and
-   * marks it stale. For a button whose name ends in `?`, it is also
-   * `undefined` after data whenever the source has no value for the field,
-   * and the look cannot tell that from "nothing yet": `freshness` is
-   * `{ stale: false }` in both. A key that must draw the two differently is
-   * a `defineDataButton`, whose `render` is handed the whole data, or
-   * `undefined` only before the first.
+   * @param value - The button's field from the data the source last
+   * delivered; `undefined` before the first data has arrived, so the look
+   * says what "nothing yet" is. A failure after data keeps the last value
+   * here and marks it stale. For an entry written with `?` in `buttons`,
+   * such as `"due?"`, it is also `undefined` after data whenever the source
+   * has no value for the field, and the look cannot tell that from "nothing
+   * yet": `freshness` is `{ stale: false }` in both. A button that must draw
+   * the two differently is a `defineDataButton`, whose `render` is handed
+   * the whole data, or `undefined` only before the first.
    * @param freshness - Whether the value shown is current or stale: `stale`
    * is `true` while the source has failed since it last delivered, and
    * `false` before any data and whenever the value is current.
    * @param entry - The button's entry from `buttons`: its colour, its label,
    * whatever the entries carry.
-   * @returns What the surface should draw on that key.
+   * @returns What the surface should draw on the button's key.
    */
   render(value: Value | undefined, freshness: Freshness, entry: Entry): RenderDescription;
 }
 
 /**
- * Author a set of data buttons that share one look and differ only in data.
+ * Author a set of data buttons that share one look and differ only in the
+ * field each shows and in its entry.
  *
- * Each entry in `buttons` becomes a button that shows the field the entry
- * is named for, and is named for that field, without a `?` the entry's name
- * ends in. The value's type comes from `kind`, each
- * key's own data from its entry and the action names from `actions`, so
- * nothing needs an annotation or a cast. The set holds one ordinary data
- * button per entry: place each in the layout with a source that serves its
+ * Each entry in `buttons` becomes a button that shows the field the entry is
+ * named for, and is named for that field without the `?` an entry's name may
+ * end in. The value's type comes from `kind`, each entry's type from what is
+ * written in `buttons`, and the action names from `actions`, so nothing
+ * needs an annotation or a cast. The set holds one ordinary data button per
+ * entry: place each on a key in the layout with a source that serves its
  * field, as any data button. A field the source does not serve is a compile
- * error at that layout line. A key whose look or actions are its own is
+ * error at that layout line. A button whose look or actions are its own is
  * written with `defineDataButton`.
  *
  * @example
@@ -160,12 +163,12 @@ export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionSha
  * ```
  *
  * @typeParam Kind - Inferred from `kind`.
- * @typeParam Buttons - The keys as written in `buttons`, by the field each
- * shows. Each entry is an object of what that button carries of its own, so
- * `render` and `onPress` read it by name.
+ * @typeParam Buttons - The entries as written in `buttons`, by the field
+ * each button shows. Each entry is an object of what that button carries of
+ * its own, so `render` and `onPress` read it by name.
  * @typeParam Actions - Inferred from `actions`; `never` when there are none.
- * @param definition - The kind of field each button shows, the buttons by field
- * with what is each one's own, the actions they fire if any, what a press
+ * @param definition - The kind of field each button shows, the buttons by
+ * field with each one's entry, the actions they fire if any, what a press
  * does if anything, and the look they share.
  * @returns One button per entry, under the field's name, each typed for the
  * layout as accepting its own field. A name written with `?` is returned
