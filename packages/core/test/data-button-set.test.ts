@@ -179,6 +179,25 @@ describe("defineDataButtonSet", () => {
     ).toThrow(new RangeError(`A data button set names the field "due" twice, with and without "?"; name it once.`));
   });
 
+  it("names a button for a field that shares its name with an object's built-ins, such as toString or constructor", () => {
+    // Regression: the duplicate check once looked names up through the prototype, so these threw "named twice".
+    const set = defineDataButtonSet({
+      kind: "integer",
+      buttons: { toString: { label: "to string" }, constructor: { label: "constructor" } },
+      render: (count, _freshness, { label }) => ({ type: "text", text: `${label}: ${String(count)}` }),
+    });
+    expect(createButton(set.toString).deliver({ type: "data", data: { toString: 2 } })).toEqual({ type: "text", text: "to string: 2" });
+    expect(createButton(set.constructor).deliver({ type: "data", data: { constructor: 5 } })).toEqual({ type: "text", text: "constructor: 5" });
+
+    // The look reads the field from the data alone, so a missing one is undefined, not the object's built-in.
+    const { toString: missing } = defineDataButtonSet({
+      kind: "integer",
+      buttons: { "toString?": {} },
+      render: (count) => ({ type: "text", text: count === undefined ? "none" : String(count) }),
+    });
+    expect(createButton(missing).deliver({ type: "data", data: {} })).toEqual({ type: "text", text: "none" });
+  });
+
   it("gives the layout one key per button, fed from one source and each bound to its own sinks", () => {
     const opened: string[] = [];
     const layout = defineLayout({
