@@ -22,6 +22,7 @@ import type { InputEvent, KeyPlacement, Source } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createSimulator } from "../src/index.js";
+import { createDevSimulator } from "../src/simulator.js";
 
 /** A button that shows every event it has received, as text. */
 const recorder = defineButton({
@@ -235,7 +236,7 @@ describe("createSimulator", () => {
     expect(simulator.displayed(slot)).toEqual({ type: "text", text: "" });
   });
 
-  it("fires the layout's sink when a button with actions is held", () => {
+  it("fires the layout's own sink on the dev run when a button with actions is held", () => {
     const opened: string[] = [];
     const layout = defineLayout({
       device: STREAM_DECK_PLUS_XL,
@@ -252,7 +253,7 @@ describe("createSimulator", () => {
       ],
     });
     const clock = { now: 0 };
-    const simulator = createSimulator({ layout, now: () => clock.now });
+    const simulator = createDevSimulator({ layout, now: () => clock.now });
     simulator.click(slot);
     expect(opened).toEqual([]);
     simulator.down(slot);
@@ -465,8 +466,9 @@ describe("createSimulator with sources", () => {
     await expect(simulator.settled()).resolves.toBeUndefined();
   });
 
-  it("mounts the definition itself when no source is supplied for it, and polls that too", async () => {
-    const { clock, simulator } = plusXl([{ slot, button: overdueCount, source: taskCounts }]);
+  it("mounts the definition itself on the dev run when no source is supplied for it, and polls that too", async () => {
+    const clock = { now: 0 };
+    const simulator = createDevSimulator({ layout: { device: STREAM_DECK_PLUS_XL, keys: [{ slot, button: overdueCount, source: taskCounts }] }, now: () => clock.now });
     clock.now = 10;
     simulator.tick();
     expect(simulator.displayed(slot)).toEqual({ type: "text", text: "?" });
@@ -610,7 +612,7 @@ describe("createSimulator with flows", () => {
     expect(fired).toEqual([]);
   });
 
-  it("fires the layout's own sinks when no stand-in is supplied", () => {
+  it("fires the layout's own sinks on the dev run when no stand-in is supplied", () => {
     const fired: number[] = [];
     const layout = defineLayout({
       device: STREAM_DECK_PLUS_XL,
@@ -630,7 +632,7 @@ describe("createSimulator with flows", () => {
         },
       ],
     });
-    const simulator = createSimulator({ layout, now: () => 0 });
+    const simulator = createDevSimulator({ layout, now: () => 0 });
     simulator.rotate(0, 4);
     expect(fired).toEqual([54]);
   });
@@ -690,7 +692,7 @@ describe("createSimulator with a flow on keys", () => {
     render: (count) => ({ type: "text", text: String(count) }),
   });
 
-  /** The cascade mounted with the counter under the region, fed from the definition itself, ticked to show its first frames and the task list. */
+  /** The cascade mounted as on the dev run, with the counter under the region, fed from the definition itself, ticked to show its first frames and the task list. */
   async function withCascade() {
     const completed: string[] = [];
     const layout = defineLayout({
@@ -699,7 +701,7 @@ describe("createSimulator with a flow on keys", () => {
       flows: [{ flow: cascade, home: HOME, region: REGION, source: taskList, actions: { complete: () => undefined } }],
     });
     const clock = { now: 0 };
-    const simulator = createSimulator({
+    const simulator = createDevSimulator({
       layout,
       now: () => clock.now,
       actions: [
@@ -801,5 +803,82 @@ describe("createSimulator with a flow on keys", () => {
     expect(() => {
       simulator.place(HOME, counter);
     }).toThrow(/Slot 1,3 is a flow's home key/);
+  });
+});
+
+describe("createSimulator connects nothing it is not given", () => {
+  /** A source and a sink written for the test, each recording that it ran. */
+  function recordingLayout() {
+    const ran: string[] = [];
+    const counts = defineSource({
+      name: "counts",
+      shape: { overdue: "integer" },
+      fetch: () => {
+        ran.push("fetch");
+        return Promise.resolve({ overdue: 7 });
+      },
+    });
+    const open = (target: string) => {
+      ran.push(`open ${target}`);
+    };
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        { slot: { row: 0, column: 0 }, button: overdueCount, source: counts },
+        { slot, button: opener, actions: { open } },
+      ],
+    });
+    return { layout, counts, ran };
+  }
+
+  /** Tick through a first refresh, then hold the opener to the threshold. */
+  async function holdOpener(simulator: ReturnType<typeof createSimulator>, clock: { now: number }): Promise<void> {
+    simulator.tick();
+    await simulator.settled();
+    clock.now = 10;
+    simulator.tick();
+    simulator.down(slot);
+    clock.now += LONG_PRESS_MS;
+    simulator.up(slot);
+    clock.now += 10;
+    simulator.tick();
+  }
+
+  it("never polls a source nobody supplied, so its key keeps the look it has before data, and runs no sink nobody supplied", async () => {
+    const { layout, ran } = recordingLayout();
+    const clock = { now: 0 };
+    const simulator = createSimulator({ layout, now: () => clock.now });
+    await holdOpener(simulator, clock);
+    expect(ran).toEqual([]);
+    expect(simulator.displayed({ row: 0, column: 0 })).toEqual({ type: "text", text: "?" });
+    expect(simulator.tick()).toBeUndefined();
+  });
+
+  it("connects the source and the sink that were supplied, and only those", async () => {
+    const { layout, counts, ran } = recordingLayout();
+    const clock = { now: 0 };
+    const opened: string[] = [];
+    const simulator = createSimulator({
+      layout,
+      now: () => clock.now,
+      sources: [createSource(counts, { log: () => undefined })],
+      actions: [{ slot, actions: { open: (target: string) => void opened.push(target) } }],
+    });
+    await holdOpener(simulator, clock);
+    expect(ran).toEqual(["fetch"]);
+    expect(opened).toEqual(["inbox"]);
+    expect(simulator.displayed({ row: 0, column: 0 })).toEqual({ type: "text", text: "7" });
+  });
+
+  it("mounts the layout's own source and sink on the dev run, as `pnpm run dev` shows the deck", async () => {
+    const { layout, ran } = recordingLayout();
+    const clock = { now: 0 };
+    const simulator = createDevSimulator({ layout, now: () => clock.now });
+    simulator.tick();
+    await simulator.settled();
+    simulator.down(slot);
+    clock.now = LONG_PRESS_MS;
+    simulator.up(slot);
+    expect(ran).toEqual(["fetch", "open inbox"]);
   });
 });

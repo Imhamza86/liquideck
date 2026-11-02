@@ -42,7 +42,7 @@ const turns = defineFlow({
 
 const PAST_DUE = { row: 0, column: 0 } as const;
 
-/** The deck, with each sink a spy so the test sees what it was called with. */
+/** The deck, with each sink a spy run for real so the test sees what it was called with. */
 function mount(): { deck: ReturnType<typeof createHeadlessDeck>; openForecast: ReturnType<typeof vi.fn>; startedOver: ReturnType<typeof vi.fn> } {
   const openForecast = vi.fn();
   const startedOver = vi.fn();
@@ -51,7 +51,7 @@ function mount(): { deck: ReturnType<typeof createHeadlessDeck>; openForecast: R
     keys: [{ slot: PAST_DUE, button: pastDue, source: taskCounts, actions: { openForecast } }],
     flows: [{ flow: turns, dial: 0, actions: { startedOver } }],
   });
-  return { deck: createHeadlessDeck(layout, { sources: [mockSource(taskCounts, { seed: 1 })] }), openForecast, startedOver };
+  return { deck: createHeadlessDeck(layout, { sources: [mockSource(taskCounts, { seed: 1 })], real: [openForecast, startedOver] }), openForecast, startedOver };
 }
 
 describe("an action that carries nothing, on the headless deck", () => {

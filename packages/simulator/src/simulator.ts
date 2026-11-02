@@ -12,15 +12,15 @@
  * long, with core's `LONG_PRESS_MS` as the line between them, so a button or
  * a flow on the simulator sees the same gesture as on the deck. A button the
  * layout places with actions is mounted with its sinks, the supplied
- * stand-ins or the layout's own, so what it fires on a press reaches the
- * world the same way a flow's actions do. A key the layout feeds from a
- * source receives that source's events as input too, from the live source
- * supplied at creation or, failing that, from the definition mounted as the
- * real client, and the model polls those sources on its clock through
- * core's poller, as the real deck does: a source is refreshed at the first
- * tick and then once per cadence, so `pnpm run dev` shows live data with
- * nobody calling `refresh`. A flow the layout places on a dial is mounted
- * with its sinks, the supplied stand-ins or the layout's own, receives the
+ * stand-ins or, on the dev run, the layout's own, so what it fires on a
+ * press reaches the world the same way a flow's actions do. A key the layout
+ * feeds from a source receives that source's events as input too, from the
+ * live source supplied at creation or, on the dev run, from the definition
+ * mounted as the real client, and the model polls those sources on its
+ * clock through core's poller, as the real deck does: a source is refreshed
+ * at the first tick and then once per cadence, so `pnpm run dev` shows live
+ * data with nobody calling `refresh`. A flow the layout places on a dial is
+ * mounted with its sinks, the supplied stand-ins or the layout's own, receives the
  * dial's turns and presses as events, and shows its surface on the strip
  * slice above the dial through the same scheduler and FIFO as a key image.
  * A flow the layout places on a home key with a region is mounted the same
@@ -36,6 +36,20 @@
  * one image per service time, and never drops one. With the scheduler doing
  * its job the FIFO is always nearly empty; if the scheduler ever over-sent,
  * the FIFO would show it as lag, exactly as the device would.
+ *
+ * Only the dev run reaches the user's real apps. `createSimulator`, the
+ * mount every other caller makes, a test above all, connects only what it
+ * is given: a source the layout names and the caller did not supply is
+ * never polled, so its key shows what it shows before any data, and a sink
+ * the caller did not supply does nothing. A test that forgets a stand-in
+ * therefore reaches nothing real, whatever it forgot. A test that wants the
+ * keys fed and the actions recorded gets every stand-in at once from
+ * `@liquideck/testing`'s `createStandIns`; the simulator cannot make mocks
+ * itself, since it is runtime and never depends on the test library. The
+ * page the `liquideck-simulator` command serves mounts through
+ * `createDevSimulator`, which is not exported: it connects the layout's own
+ * sources and sinks wherever none were supplied, as the real deck does, so
+ * the dev run shows the deck as the user sees it.
  */
 
 import {
@@ -53,6 +67,7 @@ import {
 } from "@liquideck/core";
 import type {
   ActionShape,
+  ActionSink,
   ActionSinks,
   ActionStandIn,
   Button,
@@ -63,6 +78,7 @@ import type {
   FlowSurface,
   FrameDescription,
   KeySlot,
+  Placement,
   RegionPlacement,
   RenderDescription,
   Source,
@@ -89,16 +105,18 @@ export interface SimulatorOptions {
    */
   readonly now?: () => number;
   /**
-   * Live sources standing in for source definitions the layout names,
-   * matched by name, such as a mock in a test. A definition no supplied
-   * source stands in for is mounted as the real client. The simulator polls
-   * every bound source, supplied or mounted, on its clock.
+   * Live sources for the source definitions the layout names, matched by
+   * name, such as mocks in a test. The simulator polls each on its clock. A
+   * definition nothing here stands in for is not connected: the simulator
+   * never mounts a real client it was not given, and the keys it feeds show
+   * what they show before any data. Defaults to none.
    */
   readonly sources?: readonly Source<unknown>[];
   /**
-   * Sinks standing in for those the layout binds to a flow, by its dial or
-   * home key, or to a button, by its slot, such as recorders in a test. A
-   * flow or a button no stand-in names fires the layout's own sinks.
+   * Sinks for those the layout binds to a flow, by its dial or home key, or
+   * to a button, by its slot, such as recorders in a test. A placement
+   * nothing here names fires into sinks that do nothing: the simulator never
+   * runs a layout's own sink it was not given. Defaults to none.
    */
   readonly actions?: readonly ActionStandIn[];
 }
@@ -328,11 +346,11 @@ function sliceKey(dial: number): string {
 }
 
 /**
- * Create a simulated deck from a layout.
+ * Create a simulated deck from a layout, connected to the sources and sinks
+ * the caller supplies and to nothing else.
  *
  * Every placement in the layout is mounted as if by {@link Simulator.place},
- * with the sinks the layout binds to its actions or the stand-ins supplied
- * for them, so each button's first frame is already queued when this
+ * with the stand-ins supplied for its sinks, so each button's first frame is already queued when this
  * returns, and every placement that names a source, key or flow, is
  * subscribed to the live source standing in for it, so a source's events
  * reach it as a press does. Each flow's first surface is queued too: its
@@ -340,18 +358,83 @@ function sliceKey(dial: number): string {
  * sources are polled from {@link Simulator.tick}; nothing is refreshed until
  * the first tick.
  *
+ * A source nothing stands in for is never polled, and a sink nothing stands
+ * in for does nothing, so a caller that supplies nothing reaches no real
+ * app. A test that wants the keys fed and the actions recorded makes every
+ * stand-in at once with `@liquideck/testing`'s `createStandIns` and spreads
+ * them in:
+ *
+ * @example
+ * ```ts
+ * const standIns = createStandIns(layout);
+ * const simulator = createSimulator({ layout, now: () => clock.now, ...standIns });
+ * ```
+ *
  * @param options - The layout to simulate and, optionally, the clock, the
- * live sources and the sinks standing in for the layout's.
+ * live sources for the sources it names and the sinks for those it binds.
  * @returns A deck model showing the layout once its first tick delivers.
- * @throws RangeError when a placement's slot is outside the device's key
- * grid, two placements name the same slot, a supplied source has a name
- * the layout never feeds anything from, a flow's dial, home or region fails
- * the checks core's `bindActions` makes, or sinks are supplied for a dial or
- * home no flow sits on or a slot no button sits on.
+ * @throws RangeError when a placement's slot is outside the device's key grid, two placements
+ * name the same slot, a supplied source has a name the layout never feeds
+ * anything from, a flow's dial, home or region fails the checks core's
+ * `bindActions` makes, or sinks are supplied for a dial or home no flow
+ * sits on or a slot no button sits on.
  *
  * @public
  */
 export function createSimulator(options: SimulatorOptions): Simulator {
+  return mountSimulator(options, false);
+}
+
+/**
+ * Create the simulated deck the dev run shows: the layout connected to its
+ * own sources and sinks wherever none were supplied, as the real deck
+ * mounts it. Only the page the `liquideck-simulator` command serves calls
+ * this; it is not exported from the package, so a test cannot reach a real
+ * app through it.
+ *
+ * @param options - As for {@link createSimulator}.
+ * @returns A deck model showing the layout once its first tick delivers.
+ * @throws RangeError for the layout's own faults, as {@link createSimulator}
+ * does.
+ */
+export function createDevSimulator(options: SimulatorOptions): Simulator {
+  return mountSimulator(options, true);
+}
+
+/** The table with every sink replaced by one that does nothing, at the same names. */
+function unconnected(sinks: ActionSinks): ActionSinks {
+  return Object.fromEntries(
+    Object.entries(sinks).map(([name, entry]: [string, ActionSink | ActionSinks]) => [name, typeof entry === "function" ? doNothing : unconnected(entry)]),
+  );
+}
+
+/** A sink nobody supplied, off the dev run: the action goes nowhere. */
+function doNothing(): void {
+  // Nothing: see `SimulatorOptions.actions`.
+}
+
+/** How a placement is named for its stand-in: by slot, by dial or by home key. */
+function placementAddress(placement: Placement): string {
+  if ("slot" in placement) {
+    return `slot ${slotKey(placement.slot)}`;
+  }
+  return "dial" in placement ? `dial ${String(placement.dial)}` : `home ${slotKey(placement.home)}`;
+}
+
+/** The placement a stand-in names, in the same form as {@link placementAddress}. */
+function standInAddress(standIn: ActionStandIn): string {
+  if ("slot" in standIn) {
+    return `slot ${slotKey(standIn.slot)}`;
+  }
+  return "dial" in standIn ? `dial ${String(standIn.dial)}` : `home ${slotKey(standIn.home)}`;
+}
+
+/**
+ * Mount the layout, connected to the supplied sources and sinks, and where
+ * none were supplied to the layout's own when `connectLayout` is set (the
+ * dev run) or to nothing when it is not.
+ */
+function mountSimulator(options: SimulatorOptions, connectLayout: boolean): Simulator {
   const device = deviceFacts(options.layout.device);
   const now = options.now ?? (() => performance.now());
   const buttons = new Map<string, Button>();
@@ -395,7 +478,13 @@ export function createSimulator(options: SimulatorOptions): Simulator {
   }
 
   const overlay = createOverlay(options.layout);
-  const actions = bindActions(options.layout, options.actions);
+  const supplied = new Set((options.actions ?? []).map(standInAddress));
+  const actions = new Map(
+    [...bindActions(options.layout, options.actions)].map(([placement, sinks]) => [
+      placement,
+      connectLayout || supplied.has(placementAddress(placement)) ? sinks : unconnected(sinks),
+    ]),
+  );
   /** The flow placements on keys, by their home key, to refuse a button there. */
   const homes = new Set([...actions.keys()].flatMap((placement) => ("home" in placement ? [slotKey(placement.home)] : [])));
 
@@ -477,7 +566,10 @@ export function createSimulator(options: SimulatorOptions): Simulator {
     }
   }
 
-  const bound = bindSources(options.layout, options.sources);
+  // Off the dev run only a supplied source is polled; the client core
+  // makes for any other is dropped unrefreshed, so nothing is ever fetched.
+  const given = new Set<Source<unknown>>(options.sources);
+  const bound = new Map([...bindSources(options.layout, options.sources)].filter(([, source]) => connectLayout || given.has(source)));
   const poller = createSourcePoller(bound.values());
   for (const [placement, source] of bound) {
     if ("slot" in placement) {

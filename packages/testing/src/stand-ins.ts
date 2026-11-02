@@ -1,0 +1,370 @@
+/**
+ * Stand-ins: what a test mounts a layout with, so that it never reaches the
+ * user's real apps by accident.
+ *
+ * A layout names its sources and binds its sinks, and both reach outside
+ * the project: a fetch reads an app, a sink opens one. A test that mounts
+ * the layout wants the deck's behaviour and none of that. So every source
+ * the layout names stands in as a quiet `mockSource` of its definition,
+ * serving data generated from the definition's schema, and every sink the
+ * layout binds stands in as a recorder that does nothing else. A test hands
+ * in its own stand-ins where it needs to know or control what one does (a
+ * mock serving fixed counts, a mock told to fail), and asks for a layout's
+ * own source or sink by naming it in `real`, which is the only way a test
+ * reaches one. Every action a placement fires is recorded, whichever sink
+ * it reached.
+ *
+ * The headless deck mounts every layout this way. The simulator is runtime
+ * and never depends on this package, and it mounts nothing it is not given;
+ * a test hands it the stand-ins made here.
+ */
+
+import { createSource } from "@liquideck/core";
+import type {
+  ActionShape,
+  ActionSink,
+  ActionSinks,
+  ActionStandIn,
+  Children,
+  DeckLayout,
+  FlowDefinition,
+  KeySlot,
+  Placement,
+  Source,
+  SourceDefinition,
+} from "@liquideck/core";
+
+import { mockSource } from "./mock-source.js";
+
+/**
+ * One action a key or a flow fired, as a test reads it back:
+ * `{ action: "open", payload: "past due" }`, or `{ action: "openForecast" }`
+ * for an action that carries nothing, so a test asserts that it fired
+ * without writing a value nobody sent.
+ *
+ * @public
+ */
+export interface FiredAction {
+  /**
+   * The action's name: the flow's own by name, a child's as
+   * `child.action`, so `volume.set` is the `set` of the child `volume`.
+   */
+  readonly action: string;
+  /** What the action carried; absent for an action declared `"none"`. */
+  readonly payload?: unknown;
+}
+
+/**
+ * What a test supplies when it mounts a layout. Everything is optional: a
+ * test that supplies nothing gets a quiet mock for every source and a
+ * recorder for every sink, and nothing real runs.
+ *
+ * @public
+ */
+export interface StandInOptions {
+  /**
+   * Live sources standing in for source definitions the layout names,
+   * matched by name, for a test that must know or control what a source
+   * serves: a `mockSource` with fixed data, or one the test tells to fail.
+   * A definition nothing here stands in for, and that `real` does not name,
+   * is a quiet `mockSource` of the definition.
+   */
+  readonly sources?: readonly Source<unknown>[];
+  /**
+   * Sinks standing in for those the layout binds to a button or a flow, by
+   * the button's slot or the flow's dial or home key, for a test that wants
+   * to see a call in its own terms. A placement nothing here names fires
+   * recorders that do nothing else, apart from sinks `real` names. Every
+   * action is recorded either way.
+   */
+  readonly actions?: readonly ActionStandIn[];
+  /**
+   * The layout's own sources and sinks to run for real, each named by the
+   * definition or the function the layout itself names:
+   * `real: [openOmniFocus]` runs that sink wherever the layout binds it, and
+   * `real: [taskCounts]` mounts the real client of that source. This is the
+   * only way a test reaches a real one, so the request is visible in the
+   * test. Defaults to none.
+   */
+  readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
+}
+
+/**
+ * Everything a layout is mounted with in a test: a live source for every
+ * source definition it names and the sinks for every placement, with what
+ * each placement fired.
+ *
+ * @public
+ */
+export interface StandIns {
+  /**
+   * One live source for every source definition the layout names: the one
+   * the test supplied, the real client where the test asked for it, or a
+   * quiet mock.
+   */
+  readonly sources: readonly Source<unknown>[];
+  /**
+   * Sinks for every placement, keys and flows: recorders over the sinks
+   * the test supplied for it, or over the layout's own where the test asked
+   * for them, or recorders alone.
+   */
+  readonly actions: readonly ActionStandIn[];
+  /**
+   * Every action the button on a slot, or the flow whose home key is the
+   * slot, has fired, oldest first.
+   *
+   * @param slot - A slot the layout places a button on, or a flow's home key.
+   * @returns The actions fired from there so far; empty for a button that
+   * declares none.
+   * @throws RangeError when no button sits on the slot and no flow has its
+   * home there.
+   */
+  fired(slot: KeySlot): readonly FiredAction[];
+}
+
+/** The map key for a slot, so slots compare by position rather than identity. */
+function slotKey(slot: KeySlot): string {
+  return `${String(slot.row)},${String(slot.column)}`;
+}
+
+/**
+ * Every action a flow definition declares, as dotted names: the flow's own
+ * actions by name, a child's as `child.action`.
+ */
+function declaredActions(definition: FlowDefinition<unknown, unknown, ActionShape, Children>): string[] {
+  const names = Object.keys(definition.actions ?? {});
+  for (const [child, reducer] of Object.entries(definition.children ?? {})) {
+    names.push(...Object.keys(reducer.actions ?? {}).map((name) => `${child}.${name}`));
+  }
+  return names;
+}
+
+/** Every action a placement declares, as dotted names. */
+function declaredBy(placement: Placement): string[] {
+  return "slot" in placement ? Object.keys(placement.button.actions ?? {}) : declaredActions(placement.flow);
+}
+
+/** Every sink in a table, nested ones included. */
+function sinksIn(sinks: ActionSinks): ActionSink[] {
+  return Object.values(sinks).flatMap((entry) => (typeof entry === "function" ? [entry] : sinksIn(entry)));
+}
+
+/** The table with only the sinks `keep` holds, at the same names. */
+function keepOnly(sinks: ActionSinks, keep: ReadonlySet<ActionSink>): ActionSinks {
+  const kept: Record<string, ActionSink | ActionSinks> = {};
+  for (const [name, entry] of Object.entries(sinks)) {
+    if (typeof entry !== "function") {
+      kept[name] = keepOnly(entry, keep);
+    } else if (keep.has(entry)) {
+      kept[name] = entry;
+    }
+  }
+  return kept;
+}
+
+/** The sink bound at a dotted name in a sink table, or `undefined`. */
+function sinkAt(sinks: ActionSinks, name: string): ActionSink | undefined {
+  const [head, ...rest] = name.split(".");
+  const entry = head === undefined ? undefined : sinks[head];
+  if (entry === undefined) {
+    return undefined;
+  }
+  if (typeof entry === "function") {
+    return rest.length === 0 ? entry : undefined;
+  }
+  return rest.length === 0 ? undefined : sinkAt(entry, rest.join("."));
+}
+
+/** Put a sink at a dotted name in a mutable sink table. */
+function setSink(sinks: Record<string, ActionSink | Record<string, ActionSink>>, name: string, sink: ActionSink): void {
+  const [head, child] = name.split(".");
+  if (head === undefined) {
+    return;
+  }
+  if (child === undefined) {
+    sinks[head] = sink;
+    return;
+  }
+  const table = sinks[head];
+  const nested: Record<string, ActionSink> = typeof table === "object" ? table : {};
+  nested[child] = sink;
+  sinks[head] = nested;
+}
+
+/**
+ * Sinks for every declared action, by dotted name, that record each call
+ * and then pass it on, with the same arguments, to the sink the given table
+ * binds, if any. A call with no argument is an action that carries nothing,
+ * recorded with no payload.
+ */
+function recordingSinks(declared: readonly string[], through: ActionSinks, fired: FiredAction[]): ActionSinks {
+  const sinks: Record<string, ActionSink | Record<string, ActionSink>> = {};
+  for (const name of declared) {
+    const sink = sinkAt(through, name);
+    setSink(sinks, name, (...payload: [] | [never]) => {
+      fired.push(payload.length === 0 ? { action: name } : { action: name, payload: payload[0] });
+      if (sink !== undefined) {
+        Reflect.apply(sink, undefined, payload);
+      }
+    });
+  }
+  return sinks;
+}
+
+/** How a stand-in names its placement: by slot, by dial or by home key. */
+function addressOf(placement: Placement): string {
+  if ("slot" in placement) {
+    return `slot ${slotKey(placement.slot)}`;
+  }
+  return "dial" in placement ? `dial ${String(placement.dial)}` : `home ${slotKey(placement.home)}`;
+}
+
+/** The address a supplied stand-in names, in the same form as {@link addressOf}. */
+function addressNamed(standIn: ActionStandIn): string {
+  if ("slot" in standIn) {
+    return `slot ${slotKey(standIn.slot)}`;
+  }
+  return "dial" in standIn ? `dial ${String(standIn.dial)}` : `home ${slotKey(standIn.home)}`;
+}
+
+/** A supplied stand-in's placement, as an error names it. */
+function describe(standIn: ActionStandIn): string {
+  if ("slot" in standIn) {
+    return `the button at ${slotKey(standIn.slot)}`;
+  }
+  return "dial" in standIn ? `dial ${String(standIn.dial)}` : `a flow with home key ${slotKey(standIn.home)}`;
+}
+
+/** The stand-in for one placement, named the way the placement is placed. */
+function standInFor(placement: Placement, actions: ActionSinks): ActionStandIn {
+  if ("slot" in placement) {
+    return { slot: placement.slot, actions };
+  }
+  return "dial" in placement ? { dial: placement.dial, actions } : { home: placement.home, actions };
+}
+
+/**
+ * The stand-ins for a layout, with what each placement fired kept by the
+ * placement itself, for a surface that reads it by placement.
+ *
+ * @throws RangeError when a supplied source names no source the layout
+ * feeds from, sinks are supplied for a slot, dial or home nothing sits on,
+ * `real` names a source the layout does not name or one a supplied source
+ * already stands in for, or `real` names a sink the layout binds nowhere.
+ */
+export function standInsByPlacement(
+  layout: DeckLayout,
+  options: StandInOptions = {},
+): { readonly sources: readonly Source<unknown>[]; readonly actions: readonly ActionStandIn[]; readonly fired: ReadonlyMap<Placement, readonly FiredAction[]> } {
+  const placements: readonly Placement[] = [...layout.keys, ...(layout.flows ?? [])];
+
+  const named = new Map<string, SourceDefinition<unknown>>();
+  for (const placement of placements) {
+    if (placement.source !== undefined) {
+      named.set(placement.source.name, placement.source);
+    }
+  }
+  const names = [...named.keys()].map((name) => JSON.stringify(name)).join(", ");
+  const supplied = new Map<string, Source<unknown>>();
+  for (const source of options.sources ?? []) {
+    if (!named.has(source.name)) {
+      throw new RangeError(
+        `A source named ${JSON.stringify(source.name)} was supplied, but the layout feeds nothing from a source of that name${named.size === 0 ? "" : ` (it names ${names})`}.`,
+      );
+    }
+    supplied.set(source.name, source);
+  }
+
+  const bound = new Set(placements.flatMap((placement) => sinksIn(placement.actions ?? {})));
+  const realSources = new Set<string>();
+  const realSinks = new Set<ActionSink>();
+  for (const part of options.real ?? []) {
+    if (typeof part === "function") {
+      if (!bound.has(part)) {
+        throw new RangeError(`A real sink${part.name === "" ? "" : ` ${JSON.stringify(part.name)}`} was asked for, but the layout binds it nowhere.`);
+      }
+      realSinks.add(part);
+    } else if (!named.has(part.name)) {
+      throw new RangeError(
+        `The real source ${JSON.stringify(part.name)} was asked for, but the layout feeds nothing from it${named.size === 0 ? "" : ` (it names ${names})`}.`,
+      );
+    } else if (supplied.has(part.name)) {
+      throw new RangeError(`The source ${JSON.stringify(part.name)} was both supplied and asked for as real; it can only be one.`);
+    } else {
+      realSources.add(part.name);
+    }
+  }
+
+  const sources = [...named.values()].map(
+    (definition) => supplied.get(definition.name) ?? (realSources.has(definition.name) ? createSource(definition) : mockSource(definition)),
+  );
+
+  const taken = new Set(placements.map(addressOf));
+  for (const standIn of options.actions ?? []) {
+    if (!taken.has(addressNamed(standIn))) {
+      throw new RangeError(`Sinks were supplied for ${describe(standIn)}, but nothing the layout places sits there.`);
+    }
+  }
+  const replaced = new Map((options.actions ?? []).map((standIn) => [addressNamed(standIn), standIn.actions]));
+  const fired = new Map<Placement, FiredAction[]>();
+  const actions = placements.map((placement) => {
+    const record: FiredAction[] = [];
+    fired.set(placement, record);
+    const through = replaced.get(addressOf(placement)) ?? keepOnly(placement.actions ?? {}, realSinks);
+    return standInFor(placement, recordingSinks(declaredBy(placement), through, record));
+  });
+  return { sources, actions, fired };
+}
+
+/**
+ * Make the stand-ins a test mounts a layout with: a quiet mock for every
+ * source the layout names and a recorder for every sink it binds, apart
+ * from those the test supplies or asks for by name in `real`.
+ *
+ * The headless deck mounts its layout with these already. Hand them to the
+ * simulator, which mounts nothing it is not given, to run a layout there
+ * with nothing real.
+ *
+ * @example
+ * ```ts
+ * const standIns = createStandIns(layout);
+ * const simulator = createSimulator({ layout, now: () => clock.now, ...standIns });
+ * // a hold on the past-due ring, then:
+ * expect(standIns.fired({ row: 2, column: 0 })).toEqual([{ action: "open", payload: "past due" }]);
+ * ```
+ *
+ * @param layout - The layout the test mounts.
+ * @param options - The stand-ins the test supplies, and the layout's own
+ * sources and sinks it asks to run for real.
+ * @returns A live source for every source the layout names and sinks for
+ * every placement, with what each placement fired.
+ * @throws RangeError when a supplied source has a name the layout never
+ * feeds anything from, `real` names a source the layout does not name or
+ * one a supplied source already stands in for, `real` names a sink the
+ * layout binds nowhere, or sinks are supplied for a slot, dial or home
+ * nothing sits on.
+ *
+ * @public
+ */
+export function createStandIns(layout: DeckLayout, options: StandInOptions = {}): StandIns {
+  const { sources, actions, fired } = standInsByPlacement(layout, options);
+  const bySlot = new Map<string, readonly FiredAction[]>();
+  for (const [placement, record] of fired) {
+    if ("slot" in placement) {
+      bySlot.set(slotKey(placement.slot), record);
+    } else if ("home" in placement) {
+      bySlot.set(slotKey(placement.home), record);
+    }
+  }
+  return {
+    sources,
+    actions,
+    fired(slot) {
+      const record = bySlot.get(slotKey(slot));
+      if (record === undefined) {
+        throw new RangeError(`No button sits on slot ${slotKey(slot)} and no flow has its home there.`);
+      }
+      return record;
+    },
+  };
+}

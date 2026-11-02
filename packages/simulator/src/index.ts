@@ -8,9 +8,11 @@
  * surfaces, and the same image FIFO the real Stream Deck app pushes images
  * through. `mountViewer` draws that deck into a page and wires the mouse
  * and the wheel to it. The `liquideck-simulator`
- * command serves the package's own page for a project's layout module. The
- * model is a runtime surface, not a test tool: it depends on
- * `@liquideck/core` only and never on `@liquideck/testing`.
+ * command serves the package's own page for a project's layout module, and
+ * that dev run alone mounts the layout's own sources and sinks:
+ * `createSimulator` connects only what it is given. The model is a runtime
+ * surface, not a test tool: it depends on `@liquideck/core` only and never
+ * on `@liquideck/testing`, which is where a test gets its mocks.
  *
  * @packageDocumentation
  */

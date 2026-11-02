@@ -357,6 +357,10 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:../core
+    devDependencies:
+      '@liquideck/simulator':
+        specifier: workspace:^
+        version: link:../simulator
 
 packages:
 
