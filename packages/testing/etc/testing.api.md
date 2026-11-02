@@ -86,7 +86,7 @@ export interface HeadlessSurface {
     readonly failed: readonly FailedAction[];
     readonly fired: readonly FiredAction[];
     readonly frames: readonly FrameDescription[];
-    last<Kind extends RenderDescription["type"]>(kind: Kind): Extract<RenderDescription, {
+    rendered<Kind extends RenderDescription["type"]>(kind: Kind): Extract<RenderDescription, {
         readonly type: Kind;
     }>;
     readonly renders: readonly RenderDescription[];
@@ -110,6 +110,15 @@ export interface MockSourceOptions<Data = unknown> {
 }
 
 // @public
+export function served<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data>;
+
+// @public
+export interface ServedData<Data> {
+    readonly data: Data;
+    readonly source: SourceDefinition<Data>;
+}
+
+// @public
 export interface StandIns {
     readonly actions: readonly ActionStandIn[];
     failed(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FailedAction[];
@@ -122,7 +131,7 @@ export interface StandIns {
 // @public
 export interface StandInsOptions {
     readonly actions?: readonly ActionStandIn[];
-    readonly data?: Readonly<Record<string, unknown>>;
+    readonly data?: readonly ServedData<unknown>[];
     readonly failing?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly secrets?: Readonly<Record<string, string>>;
