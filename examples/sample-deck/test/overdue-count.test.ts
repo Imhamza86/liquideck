@@ -5,7 +5,7 @@
  * the key shows it as text, and once the source fails and a cadence passes
  * the key keeps that count marked stale.
  */
-import { createHeadlessDeck, served, startHeadlessDeck } from "@liquideck/testing";
+import { createHeadlessDeck, serving, startHeadlessDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import { overdueCount } from "../src/buttons/overdue-count.js";
@@ -19,7 +19,7 @@ describe("the overdue key", () => {
   });
 
   it("shows the count its source serves, then the same count marked stale once the source fails", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 7, dueToday: 2 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 7, dueToday: 2 })] });
     expect(deck.key(overdueCount).rendered("text").text).toBe("7");
 
     deck.source(taskCounts).fail("OmniFocus is not running");

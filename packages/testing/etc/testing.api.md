@@ -110,13 +110,13 @@ export interface MockSourceOptions<Data = unknown> {
 }
 
 // @public
-export function served<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data>;
-
-// @public
 export interface ServedData<Data> {
     readonly data: Data;
     readonly source: SourceDefinition<Data>;
 }
+
+// @public
+export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data>;
 
 // @public
 export interface StandIns {

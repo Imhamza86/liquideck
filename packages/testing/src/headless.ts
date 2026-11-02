@@ -117,6 +117,9 @@ export interface HeadlessSurface {
    * field it lacks is a compile error. It is the last entry of
    * {@link HeadlessSurface.renders}, checked: a key whose last description
    * is of another kind throws, and the test fails there, naming both kinds.
+   * While a flow borrows the key's slot, this is still the button's own last
+   * description, as `renders` is; what the slot showed is in
+   * {@link HeadlessSurface.frames}.
    *
    * @example
    * ```ts
@@ -436,9 +439,11 @@ export interface HeadlessDeck {
    * to hand it new data. What the mock does from then on reaches the keys
    * at its next refresh, on the next advance past its cadence.
    *
-   * @param definition - A source the layout names, matched by its name as
-   * every option of {@link HeadlessDeckOptions} matches a source: the
-   * definition the layout names, so the mock is typed by its data.
+   * @param definition - The source, found by its name, as every option of
+   * {@link HeadlessDeckOptions} finds a source. Pass the definition the
+   * layout names, since the mock is typed by the definition passed: a
+   * different definition with the same name returns the same mock, typed by
+   * that definition's data rather than the data the mock serves.
    * @returns The mock standing in for it, typed by its data; the same
    * object on every call.
    * @throws RangeError when the layout names no source of that name, or
@@ -904,7 +909,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
  *
  * This is how the real deck starts, and the way to mount a layout for a
  * test that asserts what keys show once their sources have answered. Give
- * each source's data in `data`, paired with the source by `served`, and
+ * each source's data in `data`, paired with the source by `serving`, and
  * read each key at once with {@link HeadlessSurface.rendered}. A key's
  * {@link HeadlessSurface.renders} still starts with its look at mount,
  * before any data. A source named in `failing` has failed its first
@@ -916,7 +921,7 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
  *
  * @example
  * ```ts
- * const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
+ * const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
  * expect(deck.key(pastDue).rendered("ring")).toEqual({ type: "ring", color: "#ff3b30", text: "3", label: "past due", glow: 1 });
  * ```
  *

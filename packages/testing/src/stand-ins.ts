@@ -12,7 +12,7 @@
  * mock it changes partway through), and asks for a layout's own source or
  * sink by naming it in `real`, which is the only way a test reaches one. A
  * test that only needs to choose what a source serves pairs the source with
- * its data in `data`, using `served`, and a test that needs a source or a sink to
+ * its data in `data`, using `serving`, and a test that needs a source or a sink to
  * fail names it in `failing`. Every action a placement fires is recorded,
  * whichever sink it reached, and every failure the deck reports is
  * recorded by the placement that fired it, so a test reads both without
@@ -139,11 +139,11 @@ export interface StandInsOptions {
   readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
   /**
    * The data sources serve, one entry per source, each made with
-   * {@link served}: `data: [served(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })]`.
+   * {@link serving}: `data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })]`.
    * The source stands in as a quiet `mockSource` serving that data on every
    * refresh, for a test that must know what its keys will show.
    *
-   * `served` pairs the data with the source's own definition, so the
+   * `serving` pairs the data with the source's own definition, so the
    * compiler checks it against the source's shape: a misspelt or missing
    * field is a compile error in the test. When the layout is mounted the
    * data is checked against the source's schema as well, which catches what
@@ -184,7 +184,7 @@ export interface StandInsOptions {
 
 /**
  * The data one source serves in a test, paired with the source's
- * definition. Made with {@link served}, which checks the data's type
+ * definition. Made with {@link serving}, which checks the data's type
  * against the source's; an entry written by hand is checked only against
  * the schema, when the layout is mounted.
  *
@@ -195,7 +195,11 @@ export interface StandInsOptions {
 export interface ServedData<Data> {
   /** The source that serves the data: a definition the layout names. */
   readonly source: SourceDefinition<Data>;
-  /** What the source serves on every refresh. */
+  /**
+   * What the source serves at every refresh from mounting, until a test
+   * hands its mock other data with `serve` or makes it `fail`. Checked
+   * against the source's schema when the layout is mounted.
+   */
   readonly data: Data;
 }
 
@@ -206,16 +210,17 @@ export interface ServedData<Data> {
  *
  * @example
  * ```ts
- * const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
+ * const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
  * ```
  *
  * @param source - The source definition, one the layout names.
- * @param data - What it serves on every refresh, typed by its shape.
+ * @param data - What it serves from mounting, typed by its shape; see
+ * {@link ServedData.data}.
  * @returns The pair, for `data`.
  *
  * @public
  */
-export function served<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data> {
+export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data> {
   return { source, data };
 }
 

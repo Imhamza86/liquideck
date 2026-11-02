@@ -10,7 +10,7 @@ import { STREAM_DECK_PLUS_XL, defineButton, defineDataButton, defineLayout, defi
 import type { RingDescription, TextDescription } from "@liquideck/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { createHeadlessSurface, served, startHeadlessDeck } from "../src/index.js";
+import { createHeadlessSurface, serving, startHeadlessDeck } from "../src/index.js";
 
 const taskCounts = defineSource({
   name: "task-counts",
@@ -44,7 +44,7 @@ const layout = defineLayout({
 
 describe("rendered", () => {
   it("reads a ring key's label, text and glow with no cast, as the ring's own types", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 3 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 3 })] });
     const ring = deck.key(overdueRing).rendered("ring");
 
     expectTypeOf(ring).toEqualTypeOf<RingDescription>();

@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createHeadlessDeck, served, startHeadlessDeck } from "../../../src/index.js";
+import { createHeadlessDeck, serving, startHeadlessDeck } from "../../../src/index.js";
 import { dueSoon } from "../src/buttons/due-soon.js";
 import { dueToday } from "../src/buttons/due-today.js";
 import { pastDue } from "../src/buttons/past-due.js";
@@ -22,7 +22,7 @@ const GREY = "#8e8e93";
 
 describe("count keys", () => {
   it("show the counts in red, orange and yellow", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
 
     expect(deck.key(pastDue).rendered("ring")).toEqual({ type: "ring", color: "#ff3b30", text: "3", label: "past due", glow: 1 });
     expect(deck.key(dueToday).rendered("ring")).toEqual({ type: "ring", color: "#ff9500", text: "5", label: "due today", glow: 1 });
@@ -36,7 +36,7 @@ describe("count keys", () => {
   });
 
   it("dims a zero count to grey but still shows it", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 0, dueToday: 5, dueSoon: 0 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 0, dueToday: 5, dueSoon: 0 })] });
 
     expect(deck.key(pastDue).rendered("ring")).toEqual({ type: "ring", color: GREY, text: "0", label: "past due", glow: 0 });
     expect(deck.key(dueSoon).rendered("ring")).toEqual({ type: "ring", color: GREY, text: "0", label: "due soon", glow: 0 });
@@ -44,7 +44,7 @@ describe("count keys", () => {
   });
 
   it("shortens a large count to 99+ and shows 99 whole", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 1234, dueToday: 99, dueSoon: 100 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 1234, dueToday: 99, dueSoon: 100 })] });
 
     expect(deck.key(pastDue).rendered("ring")).toMatchObject({ text: "99+", color: "#ff3b30" });
     expect(deck.key(dueToday).rendered("ring")).toMatchObject({ text: "99" });
@@ -52,7 +52,7 @@ describe("count keys", () => {
   });
 
   it("keeps the last counts and marks them stale when the source fails", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] });
     deck.source(omnifocus).fail("OmniFocus is not running");
     await deck.advance(omnifocus.cadenceMs);
 
@@ -90,7 +90,7 @@ describe("count keys", () => {
   });
 
   it("reports a failed openForecast and keeps showing the counts", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })], failing: [openForecast] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })], failing: [openForecast] });
 
     deck.tap(dueToday);
     await deck.advance(0);

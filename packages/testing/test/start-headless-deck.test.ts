@@ -1,7 +1,7 @@
 /**
  * A key test reads as data in and keys out. `startHeadlessDeck` mounts a
  * layout and starts it: the data each source serves is paired with the source
- * by `served`, every source is refreshed once, and the deck resolves once what
+ * by `serving`, every source is refreshed once, and the deck resolves once what
  * that refresh brought has reached the keys. A source named in `failing` has failed
  * its first refresh, so its keys show what they show before any data, and
  * `deck.source` hands back the mock the deck made, to fail or serve anew.
@@ -11,7 +11,7 @@
 import { STREAM_DECK_PLUS_XL, defineDataButton, defineLayout, defineSource } from "@liquideck/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { createHeadlessDeck, createStandIns, mockSource, served, startHeadlessDeck } from "../src/index.js";
+import { createHeadlessDeck, createStandIns, mockSource, serving, startHeadlessDeck } from "../src/index.js";
 import type { MockSource } from "../src/index.js";
 
 /** A client serving one count; nothing here reaches its fetch. */
@@ -48,7 +48,7 @@ const layout = defineLayout({
 
 describe("startHeadlessDeck", () => {
   it("resolves with the first refresh's data already on the key, with no advance", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 4 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 4 })] });
 
     expect(deck.key(overdueRing).rendered("ring")).toEqual({ type: "ring", color: "#ff3b30", text: "4", label: "overdue", glow: 1 });
     // The look at mount, then one refresh's: the deck refreshed once on starting.
@@ -58,13 +58,13 @@ describe("startHeadlessDeck", () => {
   });
 
   it("has refreshed nothing when only mounted, which is why a key test starts the deck", () => {
-    const deck = createHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 4 })] });
+    const deck = createHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 4 })] });
 
     expect(deck.key(overdueRing).renders).toEqual([{ type: "ring", color: "#ff3b30", text: "…", label: "overdue", glow: 0 }]);
   });
 
   it("refreshes again at the source's cadence, not before", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 4 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 4 })] });
 
     await deck.advance(taskCounts.cadenceMs - 1);
     expect(deck.key(overdueRing).renders).toHaveLength(2);
@@ -90,7 +90,7 @@ describe("startHeadlessDeck", () => {
   });
 
   it("keeps the last data and hands stale when the source is made to fail after data", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 4 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 4 })] });
 
     deck.source(taskCounts).fail("OmniFocus is not running");
     await deck.advance(taskCounts.cadenceMs);
@@ -99,7 +99,7 @@ describe("startHeadlessDeck", () => {
   });
 
   it("shows new data the test serves partway through, at the next refresh", async () => {
-    const deck = await startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 4 })] });
+    const deck = await startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 4 })] });
 
     deck.source(taskCounts).serve({ overdue: 9 });
     expect(deck.key(overdueRing).rendered("ring").text).toBe("4");
@@ -124,37 +124,37 @@ describe("startHeadlessDeck", () => {
   });
 
   it("refuses data its source's schema refuses, naming the field, before any key sees it", async () => {
-    await expect(startHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 1.5 })] })).rejects.toThrow(
+    await expect(startHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 1.5 })] })).rejects.toThrow(
       new RangeError('The data given for the source "task-counts" is not what its client could serve: $.overdue: expected an integer, got 1.5.'),
     );
   });
 
   it("refuses at compile time data the source's shape does not describe", () => {
     // @ts-expect-error `overdue` is misspelt.
-    served(taskCounts, { overdeu: 4 });
+    serving(taskCounts, { overdeu: 4 });
     // @ts-expect-error `overdue` is a count, not a word.
-    served(taskCounts, { overdue: "four" });
+    serving(taskCounts, { overdue: "four" });
     // @ts-expect-error `overdue` is missing.
-    served(taskCounts, {});
+    serving(taskCounts, {});
   });
 
   it("refuses data given twice for one source", () => {
-    expect(() => createHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 1 }), served(taskCounts, { overdue: 2 })] })).toThrow(
+    expect(() => createHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 1 }), serving(taskCounts, { overdue: 2 })] })).toThrow(
       new RangeError('Data was given twice for the source "task-counts"; give it once.'),
     );
   });
 
   it("refuses data for a source the layout names nowhere", async () => {
-    await expect(startHeadlessDeck(layout, { data: [served(calendar, { meetings: 2 })] })).rejects.toThrow(
+    await expect(startHeadlessDeck(layout, { data: [serving(calendar, { meetings: 2 })] })).rejects.toThrow(
       new RangeError('Data was given for a source named "calendar", but the layout feeds nothing from a source of that name (it names "task-counts").'),
     );
   });
 
   it("refuses data for a source the test also supplied or asked for as real", () => {
-    expect(() => createHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 1 })], sources: [mockSource(taskCounts)] })).toThrow(
+    expect(() => createHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 1 })], sources: [mockSource(taskCounts)] })).toThrow(
       new RangeError('Data was given for the source "task-counts", but it was also supplied; it can only be one.'),
     );
-    expect(() => createHeadlessDeck(layout, { data: [served(taskCounts, { overdue: 1 })], real: [taskCounts] })).toThrow(
+    expect(() => createHeadlessDeck(layout, { data: [serving(taskCounts, { overdue: 1 })], real: [taskCounts] })).toThrow(
       new RangeError('Data was given for the source "task-counts", but it was also asked for as real; it can only be one.'),
     );
   });
@@ -163,7 +163,7 @@ describe("startHeadlessDeck", () => {
     expect(() => createHeadlessDeck(layout, { failing: [calendar] })).toThrow(
       new RangeError('A failing source "calendar" was asked for, but the layout feeds nothing from it (it names "task-counts").'),
     );
-    expect(() => createHeadlessDeck(layout, { failing: [taskCounts], data: [served(taskCounts, { overdue: 1 })] })).toThrow(
+    expect(() => createHeadlessDeck(layout, { failing: [taskCounts], data: [serving(taskCounts, { overdue: 1 })] })).toThrow(
       new RangeError('The source "task-counts" was asked for as failing, but it was also given data; it can only be one.'),
     );
   });
@@ -186,7 +186,7 @@ describe("startHeadlessDeck", () => {
 
 describe("createStandIns with data", () => {
   it("stands in a mock serving the data given, for the simulator to poll", async () => {
-    const standIns = createStandIns(layout, { data: [served(taskCounts, { overdue: 6 })] });
+    const standIns = createStandIns(layout, { data: [serving(taskCounts, { overdue: 6 })] });
 
     await expect(standIns.sources[0]?.refresh()).resolves.toEqual({ type: "data", data: { overdue: 6 } });
   });

@@ -12,7 +12,7 @@
  * it binds, so a key that shows data is proven from layout to description
  * without a client in sight, and no test reaches a real app unless it asks
  * for one by name. `startHeadlessDeck` mounts and starts a layout with the
- * data each source serves, paired with the source by `served`, and a key's
+ * data each source serves, paired with the source by `serving`, and a key's
  * `rendered` reads what it last rendered as the kind its button renders. A test makes a sink's stand-in fail by naming it in
  * `failing`, and reads what the deck reported from `failed`. `createStandIns` makes the same stand-ins for the
  * simulator, which mounts nothing it is not given. A flow is proven the same
@@ -27,5 +27,5 @@ export { createHeadlessDeck, createHeadlessFlow, createHeadlessSurface, startHea
 export type { HeadlessDeck, HeadlessDeckOptions, HeadlessFlow, HeadlessSurface } from "./headless.js";
 export { mockSource } from "./mock-source.js";
 export type { MockSource, MockSourceOptions } from "./mock-source.js";
-export { createStandIns, served } from "./stand-ins.js";
+export { createStandIns, serving } from "./stand-ins.js";
 export type { FailedAction, FiredAction, ServedData, StandIns, StandInsOptions } from "./stand-ins.js";
