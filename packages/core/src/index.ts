@@ -6,9 +6,12 @@
  * own clock against `LONG_PRESS_MS`) and emits `RenderDescription`s, and
  * all of its state lives inside it; a button that must reach the outside
  * world fires `actions` it declares, through a recorded `act`, exactly as a
- * flow does. A key that shows its source's data and keeps nothing else is
+ * flow does. A button that shows its source's data and keeps nothing else is
  * written with `defineDataButton`: what it accepts, what a press fires, and
- * how the last data looks, with no state of its own. Surfaces (headless, simulator, the real deck) mount a
+ * how the last data looks, with no state of its own. Several such buttons
+ * that differ only in the field each shows and in what each carries of its
+ * own, such as a colour and a label, are written with `defineDataButtonSet`:
+ * the look they share once, and one entry per button. Surfaces (headless, simulator, the real deck) mount a
  * definition with `createButton` and drive it through those two channels.
  * A user project lays out its deck with `defineLayout`: the device, which
  * button sits at which `KeySlot`, and which source feeds which button, as
@@ -59,6 +62,8 @@ export { createButton, defineButton } from "./button.js";
 export type { Button, ButtonDefinition, Freshness } from "./button.js";
 export { defineDataButton } from "./data-button.js";
 export type { DataButtonDefinition } from "./data-button.js";
+export { defineDataButtonSet } from "./data-button-set.js";
+export type { DataButtonSetDefinition } from "./data-button-set.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export { defineEffect } from "./effect.js";
@@ -114,7 +119,7 @@ export type { SourcePoller, SourcePollerOptions } from "./polling.js";
 export { createRenderScheduler } from "./scheduler.js";
 export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
 export { schemaViolations } from "./schema.js";
-export type { ArraySchema, DataOf, DataSchema, DataShape, DateSchema, ListShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
+export type { ArraySchema, DataOf, DataSchema, DataShape, DateSchema, FieldKind, FieldValue, ListShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
 export { regionSlots } from "./slot.js";
 export type { KeyRegion, KeySlot } from "./slot.js";
 export { DEFAULT_CADENCE_MS, createSource, defineSource } from "./source.js";

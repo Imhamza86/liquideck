@@ -67,32 +67,32 @@ const DUE_SOON_RING = { type: "ring", color: "#ffcc00", label: "due soon" } as c
  * buttons and core's documented behaviour, never from what the deck did.
  */
 const RIGHT_ANSWERS: readonly Answer[] = [
-  // past-due.ts: no count yet renders `…`, dim; a tap or a hold has not happened.
-  { id: "past-due-before-data", renders: { ...PAST_DUE_RING, text: "…", glow: 0 }, fired: [], where: "src/buttons/past-due.ts" },
-  // past-due.ts: a count above zero is core's pulse over the ring, the ring without a glow of its own.
+  // omnifocus-counts.ts, past due: no count yet renders `…`, dim; a tap or a hold has not happened.
+  { id: "past-due-before-data", renders: { ...PAST_DUE_RING, text: "…", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
+  // omnifocus-counts.ts, past due: a count above zero is core's pulse over the ring, the ring without a glow of its own.
   {
     id: "past-due-counts",
     renders: { type: "effect", effect: "pulse", params: { frame: { ...PAST_DUE_RING, text: "3" }, periodMs: 1200 } },
     fired: [],
-    where: "src/buttons/past-due.ts",
+    where: "src/buttons/omnifocus-counts.ts",
   },
-  // due-soon.ts: zero shows `0`, glow 0.
-  { id: "due-soon-zero", renders: { ...DUE_SOON_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/due-soon.ts" },
-  // past-due.ts: a hold fires `open` with "past due" and keeps the count, so it still pulses.
+  // omnifocus-counts.ts, due soon: zero shows `0`, glow 0.
+  { id: "due-soon-zero", renders: { ...DUE_SOON_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
+  // omnifocus-counts.ts, past due: a hold fires `open` with "past due" and keeps the count, so it still pulses.
   {
     id: "past-due-hold",
     renders: { type: "effect", effect: "pulse", params: { frame: { ...PAST_DUE_RING, text: "3" }, periodMs: 1200 } },
     fired: [{ action: "open", payload: "past due" }],
-    where: "src/buttons/past-due.ts",
+    where: "src/buttons/omnifocus-counts.ts",
   },
-  // due-today.ts: a tap does nothing; the count of 5 glows at 1.
-  { id: "due-today-tap", renders: { ...DUE_TODAY_RING, text: "5", glow: 1 }, fired: [], where: "src/buttons/due-today.ts" },
-  // core's button.ts: a failure keeps the last count and marks it stale; due-today.ts writes stale in the label.
-  { id: "due-today-failure", renders: { ...DUE_TODAY_RING, text: "5", label: "due today (stale)", glow: 1 }, fired: [], where: "src/buttons/due-today.ts" },
+  // omnifocus-counts.ts, due today: a tap does nothing; the count of 5 glows at 1.
+  { id: "due-today-tap", renders: { ...DUE_TODAY_RING, text: "5", glow: 1 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
+  // core's button.ts: a failure keeps the last count and marks it stale; omnifocus-counts.ts writes stale in the label.
+  { id: "due-today-failure", renders: { ...DUE_TODAY_RING, text: "5", label: "due today (stale)", glow: 1 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
   // core's button.ts: before any data there is nothing to be stale, so the key still shows `…`.
-  { id: "due-soon-failure-first", renders: { ...DUE_SOON_RING, text: "…", glow: 0 }, fired: [], where: "src/buttons/due-soon.ts" },
-  // past-due.ts: a later count of zero sits dim and still.
-  { id: "past-due-cleared", renders: { ...PAST_DUE_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/past-due.ts" },
+  { id: "due-soon-failure-first", renders: { ...DUE_SOON_RING, text: "…", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
+  // omnifocus-counts.ts, past due: a later count of zero sits dim and still.
+  { id: "past-due-cleared", renders: { ...PAST_DUE_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
 ];
 
 /** Replace some of the right answers with others. */

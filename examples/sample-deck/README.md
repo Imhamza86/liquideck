@@ -74,18 +74,20 @@ no configuration for them.
   and a fetch, which for now answers with fixed counts (3, 0 and 7); and
   `openOmniFocus`, the action that opens OmniFocus on a state (`past due`,
   `due today`, `due soon`), which for now logs the state it was asked for.
-- `src/buttons/past-due.ts`, `src/buttons/due-today.ts` and
-  `src/buttons/due-soon.ts` define the three OmniFocus keys, in the style of
-  OmniFocus's Apple Watch complications: a ring in red, orange or yellow
-  with the count inside and a small-caps label beneath (core's `ring`
-  frame). Each declares the one count it accepts. A count of zero sits dim
-  and still; a count lights the ring up; past due with a count breathes
-  (core's `pulse` over the ring). Before the first count a key shows `…`,
-  dim, and while the source has stopped delivering the label reads `past
-  due (stale)` with the last count kept inside the ring. Each declares one
-  action, `open`, and fires it with its own state on a hold (a press held
-  for core's `LONG_PRESS_MS`, half a second); a tap does nothing. The key
-  names no sink: the layout binds `open` to the OmniFocus client.
+- `src/buttons/omnifocus-counts.ts` defines the three OmniFocus keys, past
+  due, due today and due soon, in the style of OmniFocus's Apple Watch
+  complications: a ring in red, orange or yellow with the count inside and
+  a small-caps label beneath (core's `ring` frame). The keys differ only in
+  data, so they are written once with `defineDataButtonSet`: one look, and
+  each key's count, colour and label. Each accepts the one count it shows.
+  A count of zero sits dim and still; a count lights the ring up; past due
+  with a count breathes (core's `pulse` over the ring). Before the first
+  count a key shows `…`, dim, and while the source has stopped delivering
+  the label reads `past due (stale)` with the last count kept inside the
+  ring. The keys share one action, `open`, and each fires it with its own
+  state on a hold (a press held for core's `LONG_PRESS_MS`, half a second);
+  a tap does nothing. The keys name no sink: the layout binds each one's
+  `open` to the OmniFocus client.
 - `src/layout.ts` is the deck as plain data: the device, which button sits
   on which key, which source feeds which button, which flow sits on which
   dial or home key, which region a flow may borrow, and which sink each of
