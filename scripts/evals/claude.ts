@@ -32,9 +32,34 @@ const INHERITED_VARIABLES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG",
 /**
  * The tools the user's agent may use without a prompt; everything else is
  * refused, since nobody is at the prompt. The same set the deck-kit dry run
- * fixed, so the two runs are comparable.
+ * fixed, so the runs are comparable.
+ *
+ * Where those tools reach is the rule fixed after the second run (#143):
+ * the agent reads anywhere under the run's `project/`, where the session
+ * starts, and under its `deck-kit/`, and nowhere else, not the rest of the
+ * run directory and not the supervisor's files; it writes only under
+ * `project/`, with the Edit and Write tools, and a shell write (a redirect,
+ * a heredoc, `sed -i`) stays refused, as in runs 1 and 2. `deck-kit/` is an
+ * additional working directory (`--add-dir`), which is what lets the file
+ * tools, `cat` and a `cd` reach it without a prompt, and a deny rule on
+ * editing it ({@link agentDeniedTools}) keeps the frozen copy frozen under
+ * `acceptEdits`, which would otherwise accept edits there too. In runs 1
+ * and 2 a `cd ../deck-kit` was refused, so a role that read the guide by
+ * path searched before it read the guide.
  */
 export const AGENT_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch", "WebSearch", "Bash(pnpm *)", "Bash(node *)", "Bash(ls *)", "Bash(cat *)", "Bash(npm view *)"] as const;
+
+/**
+ * The deny rules of the user's agent: no edit under the run's frozen copy of
+ * deck-kit, which `--add-dir` opens to reads and `acceptEdits` would open to
+ * edits. A `//` path is absolute in a permission rule.
+ *
+ * @param paths - The run.
+ * @returns The rules, in the form `--disallowedTools` takes.
+ */
+export function agentDeniedTools(paths: RunPaths): string[] {
+  return [`Edit(/${paths.deckKit}/**)`];
+}
 
 /** The reader's tools: its definition's allowlist, given again so the session cannot widen it. */
 export const READER_TOOLS = ["Read", "Grep", "Glob"] as const;
@@ -68,7 +93,9 @@ export function sessionEnv(configDir: string, from: NodeJS.ProcessEnv = process.
 }
 
 /**
- * The arguments for one turn of the user's agent.
+ * The arguments for one turn of the user's agent: the run's deck-kit loaded
+ * as the plugin and opened to reads as an additional working directory, the
+ * session's working directory being the run's project.
  *
  * @param paths - The run.
  * @param model - The model the scenario names.
@@ -85,10 +112,14 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
     model,
     "--plugin-dir",
     paths.deckKit,
+    "--add-dir",
+    paths.deckKit,
     "--permission-mode",
     "acceptEdits",
     "--allowedTools",
     AGENT_TOOLS.join(","),
+    "--disallowedTools",
+    agentDeniedTools(paths).join(","),
     ...(sessionId === undefined ? [] : ["--resume", sessionId]),
   ];
 }

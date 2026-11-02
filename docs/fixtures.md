@@ -254,8 +254,9 @@ node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.
 `prepare.ts` makes a run directory outside the repository (by default under
 the system's temporary directory): the framework packed as tarballs, the
 fixture as a standalone project installed against them with a lockfile of
-its own, a baseline copy, a frozen copy of deck-kit, and empty Claude Code
-configuration directories for the agent and the reader. The project's
+its own and a `CLAUDE.md` saying it is an eval run, a baseline copy, a
+frozen copy of deck-kit, and empty Claude Code configuration directories
+for the agent and the reader. The project's
 framework dependencies name versions as a user's would, its own
 `pnpm-workspace.yaml` points them at the tarballs, and its `tsconfig.json`
 holds the base options its `extends` reached inside the workspace. So the
@@ -265,9 +266,9 @@ installs.
 `turn.ts` sends one line to the agent's session, starting it on the first
 turn and resuming it after, and prints the reply for the supervisor to
 answer. The session runs under the run's own configuration directory on the
-scenario's model, with deck-kit loaded and nothing else, and a turn whose
-session loaded anything else, or runs another model, is stopped before the
-agent works. That directory is not signed in, so
+scenario's model, with deck-kit loaded, and readable, and nothing else, and
+a turn whose session loaded anything else, or runs another model, is
+stopped before the agent works. That directory is not signed in, so
 the shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 `ANTHROPIC_API_KEY`.
 
