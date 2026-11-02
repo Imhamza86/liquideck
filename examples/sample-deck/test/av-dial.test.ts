@@ -8,8 +8,10 @@
 import { createHeadlessDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
+import { avDial } from "../src/flows/av-dial.js";
 import layout from "../src/layout.js";
 
+/** The dial the layout places the AV dial on: a stand-in is addressed by where it sits. */
 const AV_DIAL = 0;
 
 /** The layout on a headless deck, with the audio and display controls replaced by recorders. */
@@ -35,7 +37,7 @@ function deckWithRecorders() {
       },
     ],
   });
-  return { dial: deck.dial(AV_DIAL), audio, display };
+  return { dial: deck.dial(avDial), audio, display };
 }
 
 describe("the AV dial", () => {

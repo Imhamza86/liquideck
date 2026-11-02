@@ -9,10 +9,11 @@ import { BLANK_KEY } from "@liquideck/core";
 import { createHeadlessDeck, mockSource } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
+import { taskCascade } from "../src/flows/task-cascade.js";
 import layout from "../src/layout.js";
 import { taskList } from "../src/sources/tasks.js";
 
-/** The cascade's home key and the slots of its region, as the layout places them. */
+/** The cascade's home key and the slots of its region, as the layout places them: what a key shows is read by slot. */
 const HOME = { row: 1, column: 3 };
 const REGION = [4, 5, 6, 7, 8].map((column) => ({ row: 1, column }));
 /** The counter under the region's first slot, and the toggle under its third. */
@@ -46,7 +47,7 @@ async function deckWithTasks() {
     ],
   });
   await deck.advance(taskList.cadenceMs);
-  return { deck, cascade: deck.home(HOME), completed };
+  return { deck, cascade: deck.home(taskCascade), completed };
 }
 
 /** What every slot of the region shows right now. */
@@ -119,12 +120,12 @@ describe("the task cascade", () => {
   });
 
   it("marks the count stale on its home key once the task list stops answering", async () => {
-    const mock = mockSource(taskList, { data: { tasks }, log: () => undefined });
+    const mock = mockSource(taskList, { data: { tasks } });
     const deck = createHeadlessDeck(layout, { sources: [mock] });
     await deck.advance(taskList.cadenceMs);
     mock.fail("the task app is not running");
     await deck.advance(taskList.cadenceMs);
-    expect(deck.home(HOME).surfaces.at(-1)).toEqual({ home: text("4 tasks (stale)"), keys: [] });
+    expect(deck.home(taskCascade).surfaces.at(-1)).toEqual({ home: text("4 tasks (stale)"), keys: [] });
   });
 
   it("leaves the first row alone: the slots the cascade never borrows are not its", async () => {

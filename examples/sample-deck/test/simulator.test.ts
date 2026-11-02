@@ -15,10 +15,10 @@ import { describe, expect, it } from "vitest";
 import layout from "../src/layout.js";
 import { taskCounts } from "../src/sources/task-counts.js";
 
-/** The sample deck on a clock the test moves, fed from a quiet mock of the task counts. */
+/** The sample deck on a clock the test moves, fed from a mock of the task counts. */
 function sampleDeck() {
   const clock = { now: 0 };
-  const tasks = mockSource(taskCounts, { seed: 1, log: () => undefined });
+  const tasks = mockSource(taskCounts, { seed: 1 });
   const served: SourceEvent<{ readonly overdue: number }>[] = [];
   tasks.subscribe((event) => served.push(event));
   const simulator = createSimulator({ layout, now: () => clock.now, sources: [tasks] });
