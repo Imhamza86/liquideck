@@ -78,7 +78,7 @@ no configuration for them.
   due, due today and due soon, in the style of OmniFocus's Apple Watch
   complications: a ring in red, orange or yellow with the count inside and
   a small-caps label beneath (core's `ring` frame). The keys differ only in
-  data, so they are written once with `defineDataButtons`: one look, and
+  data, so they are written once with `defineDataButtonSet`: one look, and
   each key's count, colour and label. Each accepts the one count it shows.
   A count of zero sits dim and still; a count lights the ring up; past due
   with a count breathes (core's `pulse` over the ring). Before the first

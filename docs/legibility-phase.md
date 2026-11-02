@@ -574,15 +574,15 @@ keys that differ only in field, label and colour is #80), and the past-due
 ring's `as const`, recorded as ceremony since ticket 15.
 
 Decided (ticket 27), keys that differ only in data:
-`defineDataButtons({ accepts, buttons, actions, onPress, render })`. The
+`defineDataButtonSet({ kind, buttons, actions, onPress, render })`. The
 third run (#80, #81) wrote the three count keys as a look with its four
 parameters typed by hand and three files that each passed a field, a
 colour and a label into it. Now the look is written once and each key is
 its data: `pastDue: { color: "#ff3b30", label: "past due" }`. Each entry
 becomes an ordinary data button that accepts its one field, so the layout
 places, feeds and binds each key as before. `render(value, freshness,
-button)` is handed the key's field, the freshness and the key's own entry.
-`onPress(press, act, button)` gets the entry too. Six choices, with their
+own)` is handed the key's field, the freshness and the key's own entry.
+`onPress(press, act, own)` gets the entry too. Seven choices, with their
 reasons:
 
 - One definition holding the look and the keys, not a factory and not keys
@@ -599,12 +599,21 @@ reasons:
   the layout line, because the source does not serve it. A destructure can
   rename a button. The cost: one set cannot show the same field twice.
   Such keys are two designs, or a `defineDataButton`.
-- `accepts` is one kind for every key, not a shape. The look is handed one
-  value, and its type is the same on every key. Each button still accepts a
-  shape, `{ pastDue: "integer" }`, so the layout's check is unchanged.
+- `kind` is one field's kind for every key, not a shape. The look is
+  handed one value, and its type is the same on every key. Each button
+  still accepts a shape, `{ pastDue: "integer" }`, so the layout's check is
+  unchanged. The member is not called `accepts`, because `accepts` is a
+  shape on every other definition. A field's kind and its value's type are
+  named, `FieldKind` and `FieldValue`, and `DataShape` and `DataOf` are
+  written with them.
+- The set is named for what it is, `defineDataButtonSet`, not
+  `defineDataButtons`. One letter would be all that told it from
+  `defineDataButton`, and a slip would surface as an error about `kind` or
+  `accepts` that does not name the cause.
 - The look's new argument comes last. `render` and `onPress` take what a
-  `defineDataButton`'s do, then the entry, so a designer who knows one knows
-  the other.
+  `defineDataButton`'s do, then the entry, `own`, so a designer who knows
+  one knows the other. It is not called `button`: it is what a key carries,
+  not a button.
 - Entries are typed as written, and every entry carries the same fields. A
   field one entry leaves out cannot be read from any, so the sample deck
   writes `breathes: false` on two rings. That says the ring does not
@@ -1369,7 +1378,7 @@ reorder.
     prepared project says in its `CLAUDE.md` that it is an eval run. The
     third run measures the guide's fixes before the whole-deck scenario. Decided (ticket 27, after
     the third run): keys that differ only in data are one
-    `defineDataButtons`, each key named by the field it shows and written
+    `defineDataButtonSet`, each key named by the field it shows and written
     as its own data, the look written once with its arguments inferred.
     Each key is an ordinary data button that the layout places, feeds and
     binds on its own. `src/buttons/` holds one design per file.

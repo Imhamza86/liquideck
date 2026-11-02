@@ -13,15 +13,15 @@
  * source never delivered. A tap does nothing; a hold fires `open` on the
  * key's name, for the layout to send to OmniFocus.
  */
-import { defineDataButtons, pulse } from "@liquideck/core";
+import { defineDataButtonSet, pulse } from "@liquideck/core";
 
 /**
  * The three count keys: past due in red, breathing while there is anything
  * past due; due today in orange and due soon in yellow, lit while there is
  * anything to count.
  */
-export const { pastDue, dueToday, dueSoon } = defineDataButtons({
-  accepts: "integer",
+export const { pastDue, dueToday, dueSoon } = defineDataButtonSet({
+  kind: "integer",
   buttons: {
     pastDue: { color: "#ff3b30", label: "past due", breathes: true },
     dueToday: { color: "#ff9500", label: "due today", breathes: false },

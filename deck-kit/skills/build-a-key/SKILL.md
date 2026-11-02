@@ -40,11 +40,11 @@ export const pastDue = defineDataButton({
 });
 ```
 
-Keys that differ only in data, the field each shows and what is each one's own such as a colour and a label, use `defineDataButtons`, in one file named for the design. Each key is named by its field and written as its data; the look is written once and handed the field's value, the freshness and the key's own data:
+Keys that differ only in data, the field each shows and what is each one's own such as a colour and a label, use `defineDataButtonSet`, in one file named for the design. Each key is named by its field and written as its data; the look is written once and handed the field's value, the freshness and the key's own data:
 
 ```ts
-export const { pastDue, dueToday, dueSoon } = defineDataButtons({
-  accepts: "integer",
+export const { pastDue, dueToday, dueSoon } = defineDataButtonSet({
+  kind: "integer",
   buttons: {
     pastDue: { color: "#ff3b30", label: "past due" },
     dueToday: { color: "#ff9500", label: "due today" },
