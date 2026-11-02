@@ -97,10 +97,12 @@ export interface StandInsOptions {
   /**
    * Live sources standing in for source definitions the layout names,
    * matched by name, for a test that controls what a source serves as it
-   * goes: a `mockSource` it hands new data with `serve` or tells to `fail`
-   * partway through. A test that only chooses the data gives it in `data`.
-   * A definition nothing here stands in for, and that `real` does not name,
-   * is a quiet `mockSource` of the definition.
+   * goes: a {@link mockSource} it hands new data with
+   * {@link MockSource.serve} or tells to {@link MockSource.fail} partway
+   * through. A test that only chooses the data gives it in
+   * {@link StandInsOptions.data}. A definition nothing here stands in for,
+   * and that {@link StandInsOptions.real} does not name, is a quiet
+   * {@link mockSource} of the definition.
    */
   readonly sources?: readonly Source<unknown>[];
   /**
@@ -139,25 +141,28 @@ export interface StandInsOptions {
   readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
   /**
    * The data sources serve, one entry per source, each made with
-   * {@link serving}: `data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })]`.
-   * The source stands in as a quiet `mockSource` serving that data on every
-   * refresh, for a test that must know what its keys will show.
+   * {@link serving}:
+   * `data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })]`.
+   * The source stands in as a quiet {@link mockSource} serving that data at
+   * every refresh, for a test that must know what its keys will show, until
+   * the test changes it through {@link HeadlessDeck.source}.
    *
-   * `serving` pairs the data with the source's own definition, so the
-   * compiler checks it against the source's shape: a misspelt or missing
-   * field is a compile error in the test. When the layout is mounted the
-   * data is checked against the source's schema as well, which catches what
-   * the type cannot, such as `1.5` for an integer.
+   * {@link serving} pairs the data with the source's own definition, so the
+   * compiler checks it against the source's shape: a misspelt, missing or
+   * wrongly kinded field is a compile error in the test. When the stand-ins
+   * are made, the data is checked against the source's schema as well,
+   * which catches what the type cannot, such as `1.5` for an integer.
    *
    * Each entry's source must be one the layout names, matched by its name as
-   * every option here matches a source, given once, and not one `sources`
-   * supplies, `real` names or `failing` names. Mounting throws a
-   * `RangeError` naming the source when an entry breaks that rule, and
-   * naming the field when the data is not what the source's schema allows.
-   * On a headless deck, {@link HeadlessDeck.source} hands the test the mock
-   * to `fail` or `serve` anew partway through. Defaults to none: a source
-   * nothing here serves, that `sources` does not supply and that `real` and
-   * `failing` do not name, stands in as a mock serving generated data.
+   * every option that names a source matches it, given once, and not one
+   * {@link StandInsOptions.sources} supplies, {@link StandInsOptions.real}
+   * names or {@link StandInsOptions.failing} names. Mounting the layout, or
+   * {@link createStandIns}, throws a `RangeError` naming the source when an
+   * entry breaks that rule, and naming where the data departs from the
+   * source's schema when it does. Defaults to none: a source nothing here
+   * serves, that {@link StandInsOptions.sources} does not supply and that
+   * {@link StandInsOptions.real} and {@link StandInsOptions.failing} do not
+   * name, stands in as a mock serving generated data.
    */
   readonly data?: readonly Serving<unknown>[];
   /**
@@ -168,40 +173,45 @@ export interface StandInsOptions {
    * A source named here stands in as a mock that fails from its first
    * refresh on, as a client whose app is not running would, so its keys
    * receive no data and show what they show before any. On a headless deck
-   * the failure lasts until the test hands the mock data with `serve`,
-   * through {@link HeadlessDeck.source}. Its failure message names the
-   * source.
+   * the failure lasts until the test hands the mock data with
+   * {@link MockSource.serve}, through {@link HeadlessDeck.source}. Its
+   * failure message names the source.
    *
    * A sink named here, wherever the layout binds it and no stand-in
-   * supplied in `actions` replaces the placement's sinks, records the action
-   * as fired and then rejects with an error naming the action, which the
-   * deck reports.
+   * supplied in {@link StandInsOptions.actions} replaces the placement's
+   * sinks, records the action as fired and then rejects with an error
+   * naming the action, which the deck reports.
    *
-   * Each must be a source the layout names, matched by its name, or a sink
-   * it binds, and not one `real` names, `sources` supplies or `data` serves.
-   * Mounting throws a `RangeError` naming the source or the sink when one
-   * breaks that rule. Defaults to none, so every stand-in succeeds.
+   * Each source must be one the layout names, matched by its name, and not
+   * one {@link StandInsOptions.sources} supplies, {@link StandInsOptions.real}
+   * names or {@link StandInsOptions.data} serves. Each sink must be one the
+   * layout binds and not one {@link StandInsOptions.real} names. Mounting
+   * the layout, or {@link createStandIns}, throws a `RangeError` naming the
+   * source or the sink when one breaks that rule. Defaults to none, so no
+   * stand-in fails unless the test makes it.
    */
   readonly failing?: readonly (SourceDefinition<unknown> | ActionSink)[];
 }
 
 /**
  * A source paired with the data it serves in a test, one entry of
- * {@link StandInsOptions.data}. Made with {@link serving}, which checks the data's type
- * against the source's; an entry written by hand is checked only against
- * the schema, when the layout is mounted.
+ * {@link StandInsOptions.data}. Made with {@link serving}, which checks the
+ * data's type against the source's. An entry written inline as an object is
+ * typed by the option as `Serving<unknown>`, so its data is checked only
+ * against the source's schema, when the stand-ins are made.
  *
  * @typeParam Data - The source's data type, as its shape describes it.
  *
  * @public
  */
 export interface Serving<Data> {
-  /** The source that serves the data: a definition the layout names. */
+  /** The source that serves the data: one the layout names, matched by its name. */
   readonly source: SourceDefinition<Data>;
   /**
    * What the source serves at every refresh from mounting, until a test
-   * hands its mock other data with `serve` or makes it `fail`. Checked
-   * against the source's schema when the layout is mounted.
+   * hands its mock other data with {@link MockSource.serve} or makes it
+   * {@link MockSource.fail}. Checked against the source's schema when the
+   * stand-ins are made.
    */
   readonly data: Data;
 }
@@ -219,7 +229,8 @@ export interface Serving<Data> {
  * @param source - The source definition, one the layout names.
  * @param data - What it serves from mounting, typed by its shape; see
  * {@link Serving.data}.
- * @returns The source and its data, as one entry of the `data` option.
+ * @returns The source and its data, as one entry of
+ * {@link StandInsOptions.data}.
  *
  * @public
  */
@@ -649,15 +660,17 @@ export function standInsByPlacement(
  * source is a quiet mock serving generated data and every sink a recorder.
  * @returns A live source for every source the layout names and sinks for
  * every placement, keys and flows alike, with what each placement fired.
- * @throws RangeError when a supplied source has a name the layout never
- * feeds anything from, `real` names a source the layout does not name or
- * one a supplied source already stands in for, `real` or `failing` names a
- * sink the layout binds nowhere, `real` and `failing` both name one sink,
- * `data` or `failing` names a source the layout does not or one already
- * supplied, real, served or failing, `data` names a source twice or gives
- * one data its schema refuses, a secret is supplied that no source the
- * layout names declares, or sinks are supplied for a slot, dial or home
- * nothing sits on.
+ * @throws RangeError when
+ * {@link StandInsOptions.sources} supplies a source whose name the layout
+ * never feeds anything from, {@link StandInsOptions.real},
+ * {@link StandInsOptions.failing} or {@link StandInsOptions.data} names a
+ * source the layout does not name or a source another of them already
+ * names, {@link StandInsOptions.real} or {@link StandInsOptions.failing}
+ * names a sink the layout binds nowhere, the two both name one sink,
+ * {@link StandInsOptions.data} names a source twice or gives one data its
+ * schema refuses, {@link StandInsOptions.secrets} supplies a secret that no
+ * source the layout names declares, or {@link StandInsOptions.actions}
+ * supplies sinks for a slot, dial or home nothing sits on.
  *
  * @public
  */

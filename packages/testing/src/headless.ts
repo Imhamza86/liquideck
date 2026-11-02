@@ -118,8 +118,8 @@ export interface HeadlessSurface {
    * {@link HeadlessSurface.renders}, checked: a key whose last description
    * is of another kind throws, and the test fails there, naming both kinds.
    * While a flow borrows the key's slot, this is still the button's own last
-   * description, as `renders` is; what the slot showed is in
-   * {@link HeadlessSurface.frames}.
+   * description, as {@link HeadlessSurface.renders} is; what the slot showed
+   * is in {@link HeadlessSurface.frames}.
    *
    * @example
    * ```ts
@@ -128,7 +128,7 @@ export interface HeadlessSurface {
    * ```
    *
    * @param kind - The `type` of the description the button renders: any
-   * kind of core's `RenderDescription`.
+   * kind of {@link @liquideck/core#RenderDescription}.
    * @returns The last description the button emitted.
    * @throws RangeError when the last description is of another kind.
    */
@@ -435,20 +435,25 @@ export interface HeadlessDeck {
   /**
    * The mock the deck made to stand in for a source the layout names, for a
    * test that changes what it serves partway through:
-   * `deck.source(omnifocus).fail("OmniFocus is not running")`, or `serve`
-   * to hand it new data. What the mock does from then on reaches the keys
-   * at its next refresh, on the next advance past its cadence.
+   * `deck.source(omnifocus).fail("OmniFocus is not running")` (see
+   * {@link MockSource.fail}), or {@link MockSource.serve} to hand it new
+   * data. What the mock does from then on reaches the keys at its next
+   * refresh: the deck's, once the clock has moved a cadence past the last
+   * one, or one the test makes with the mock's
+   * {@link @liquideck/core#Source.refresh}.
    *
    * @param definition - The source, found by its name, as every option of
-   * {@link HeadlessDeckOptions} finds a source. Pass the definition the
-   * layout names, since the mock is typed by the definition passed: a
+   * {@link HeadlessDeckOptions} that names a source finds it. Pass the
+   * definition the layout names, since the mock is typed by the definition
+   * passed: a
    * different definition with the same name returns the same mock, typed by
    * that definition's data rather than the data the mock serves.
    * @returns The mock standing in for it, typed by its data; the same
    * object on every call.
    * @throws RangeError when the layout names no source of that name, or
    * the deck made no mock for it: the test supplied the source in
-   * `sources`, and holds it, or asked for it in `real`.
+   * {@link StandInsOptions.sources}, and holds it, or asked for it in
+   * {@link StandInsOptions.real}.
    */
   source<Data>(definition: SourceDefinition<Data>): MockSource<Data>;
 
@@ -545,14 +550,18 @@ function gestureOf(downAt: number, upAt: number): "short" | "hold" {
  * to run for real; none by default.
  * @returns The mounted deck.
  * @throws RangeError when a placement's slot is outside the device's key
- * grid, two placements name the same slot, a supplied source has a name the
- * layout never feeds anything from, a flow's dial, home or region fails the
- * checks `bindActions` makes, sinks are supplied for a slot, dial or home
- * nothing sits on, `real`, `failing` or `data` names a source or a sink the
- * layout does not or names one source two ways, `real` and `failing` both
- * name one sink, `data` names a source twice or gives one data its schema
- * refuses, or `secrets` supplies a secret that no source the layout names
- * declares.
+ * grid, two placements name the same slot, a flow's dial, home or region
+ * fails the checks {@link @liquideck/core#bindActions} makes,
+ * {@link StandInsOptions.sources} supplies a source whose name the layout
+ * never feeds anything from, {@link StandInsOptions.real},
+ * {@link StandInsOptions.failing} or {@link StandInsOptions.data} names a
+ * source the layout does not name or a source another of them already
+ * names, {@link StandInsOptions.real} or {@link StandInsOptions.failing}
+ * names a sink the layout binds nowhere, the two both name one sink,
+ * {@link StandInsOptions.data} names a source twice or gives one data its
+ * schema refuses, {@link StandInsOptions.secrets} supplies a secret that no
+ * source the layout names declares, or {@link StandInsOptions.actions}
+ * supplies sinks for a slot, dial or home nothing sits on.
  *
  * @public
  */
@@ -907,20 +916,24 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
 /**
  * Mount a layout on a headless deck and start it: the deck's clock ticks
  * once, at `0`, every source is refreshed once, and the promise resolves
- * once what each refresh brought has reached its keys. The clock then moves
- * only when {@link HeadlessDeck.advance} moves it.
+ * once what each refresh brought has reached its keys and every sink fired
+ * so far has finished. The clock then moves only when the test advances it,
+ * with {@link HeadlessDeck.advance} or `advance` on any of the deck's keys
+ * or flows ({@link HeadlessSurface.advance}, {@link HeadlessFlow.advance}).
  *
- * This is how the real deck starts, and the way to mount a layout for a
- * test that asserts what keys show once their sources have answered. Give
- * each source's data in `data`, paired with the source by `serving`, and
- * read each key at once with {@link HeadlessSurface.rendered}. A key's
+ * This is the way to mount a layout for a test that asserts what keys show
+ * once their sources have answered. Give each source's data in
+ * {@link StandInsOptions.data}, paired with the source by {@link serving},
+ * and read each key at once with {@link HeadlessSurface.rendered}. A key's
  * {@link HeadlessSurface.renders} still starts with its look at mount,
- * before any data. A source named in `failing` has failed its first
- * refresh, so its keys show what they show before any data. To change what
- * any source serves partway through, {@link HeadlessDeck.source} hands back
- * the mock standing in for it, to `fail` or `serve` anew. Advance by a
- * source's cadence to see its next refresh, and down, advance and up to
- * hold a key. Everything else is as {@link createHeadlessDeck} mounts it.
+ * before any data. A source named in {@link StandInsOptions.failing} has
+ * failed its first refresh, so its keys show what they show before any
+ * data. To change what any source serves partway through,
+ * {@link HeadlessDeck.source} hands back the mock standing in for it, to
+ * {@link MockSource.fail} or {@link MockSource.serve} anew. Advance by a
+ * source's cadence to see its next refresh, and down, advance by
+ * {@link @liquideck/core#LONG_PRESS_MS} and up to hold a key. Everything else is as
+ * {@link createHeadlessDeck} mounts it.
  *
  * @example
  * ```ts
