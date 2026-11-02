@@ -8,18 +8,16 @@
  * as `3 (stale)`, never a zero the source never delivered. A tap does
  * nothing.
  */
-import { defineButton } from "@liquideck/core";
+import { defineDataButton } from "@liquideck/core";
 
 /**
  * A button that shows the overdue count it was last fed, marked stale while
  * the count is no longer current.
  */
-export const overdueCount = defineButton({
+export const overdueCount = defineDataButton({
   accepts: { overdue: "integer" },
-  initialState: undefined as number | undefined,
-  onInput: (count, event) => (event.type === "data" ? event.data.overdue : count),
-  render: (count, { stale }) => ({
+  render: (counts, { stale }) => ({
     type: "text",
-    text: count === undefined ? "…" : stale ? `${String(count)} (stale)` : String(count),
+    text: counts === undefined ? "…" : stale ? `${String(counts.overdue)} (stale)` : String(counts.overdue),
   }),
 });
