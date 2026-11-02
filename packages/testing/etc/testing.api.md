@@ -55,6 +55,7 @@ export interface HeadlessDeck {
     home(home: KeySlot | FlowDefinition<unknown, unknown, ActionShape, Children>): HeadlessFlow;
     key(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): HeadlessSurface;
     shown(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): readonly FrameDescription[];
+    source<Data>(definition: SourceDefinition<Data>): MockSource<Data>;
     tap(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
     up(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
 }
@@ -85,6 +86,9 @@ export interface HeadlessSurface {
     readonly failed: readonly FailedAction[];
     readonly fired: readonly FiredAction[];
     readonly frames: readonly FrameDescription[];
+    last<Kind extends RenderDescription["type"]>(kind: Kind): Extract<RenderDescription, {
+        readonly type: Kind;
+    }>;
     readonly renders: readonly RenderDescription[];
     up(): RenderDescription;
 }
@@ -118,11 +122,15 @@ export interface StandIns {
 // @public
 export interface StandInsOptions {
     readonly actions?: readonly ActionStandIn[];
-    readonly failing?: readonly ActionSink[];
+    readonly data?: Readonly<Record<string, unknown>>;
+    readonly failing?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly secrets?: Readonly<Record<string, string>>;
     readonly secretStore?: SecretStore;
     readonly sources?: readonly Source<unknown>[];
 }
+
+// @public
+export function startHeadlessDeck(layout: DeckLayout, options?: HeadlessDeckOptions): Promise<HeadlessDeck>;
 
 ```
