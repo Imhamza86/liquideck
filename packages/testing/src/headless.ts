@@ -23,7 +23,7 @@
  * layout places that button more than once. `startHeadlessDeck` mounts a
  * layout the same way and starts it, resolving once each source's first
  * refresh has reached its keys, so a test gives each source's data and
- * reads each key at once, as the kind its button renders with `rendered`.
+ * reads each key at once with `rendered`, as the kind the test names.
  *
  * Flows are driven the same way. `createHeadlessFlow` mounts one flow alone
  * with recorders in place of its sinks, so a test turns and presses the dial
@@ -913,9 +913,9 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
  * read each key at once with {@link HeadlessSurface.rendered}. A key's
  * {@link HeadlessSurface.renders} still starts with its look at mount,
  * before any data. A source named in `failing` has failed its first
- * refresh, so its keys show what they show before any data, and
- * {@link HeadlessDeck.source} is the mock to fail or hand new data partway
- * through. The clock stands at `0` and moves as {@link HeadlessDeck.advance} moves it: advance
+ * refresh, so its keys show what they show before any data. To change what
+ * any source serves partway through, {@link HeadlessDeck.source} hands back
+ * the mock standing in for it, to `fail` or `serve` anew. The clock stands at `0` and moves as {@link HeadlessDeck.advance} moves it: advance
  * by a source's cadence to see its next refresh, and down, advance and up
  * to hold a key. Everything else is as {@link createHeadlessDeck} mounts it.
  *

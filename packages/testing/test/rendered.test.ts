@@ -1,5 +1,5 @@
 /**
- * A test reads what a key last rendered as the kind its button renders:
+ * A test reads what a key last rendered as the kind it names:
  * `rendered` takes the kind and returns that kind's description, so `label`, `text` and
  * `glow` read with no cast or narrowing step, for `toEqual`, `toMatchObject`
  * and `toContain` alike. A field the kind lacks, or a kind no description

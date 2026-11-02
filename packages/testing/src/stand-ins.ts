@@ -158,15 +158,17 @@ export interface StandInsOptions {
    * to `fail` or `serve` anew partway through. Defaults to none, so every
    * source serves generated data.
    */
-  readonly data?: readonly ServedData<unknown>[];
+  readonly data?: readonly Serving<unknown>[];
   /**
    * The layout's own sources and sinks whose stand-ins fail, each named by
    * the definition or the function the layout itself names:
    * `failing: [omnifocus, openOmniFocus]`.
    *
-   * A source named here stands in as a mock that fails every refresh, as a
-   * client whose app is not running would, so its keys never receive data
-   * and show what they show before any. Its failure message names the
+   * A source named here stands in as a mock that fails from its first
+   * refresh on, as a client whose app is not running would, so its keys
+   * receive no data and show what they show before any. On a headless deck
+   * the failure lasts until the test hands the mock data with `serve`,
+   * through {@link HeadlessDeck.source}. Its failure message names the
    * source.
    *
    * A sink named here, wherever the layout binds it and no stand-in
@@ -183,8 +185,8 @@ export interface StandInsOptions {
 }
 
 /**
- * The data one source serves in a test, paired with the source's
- * definition. Made with {@link serving}, which checks the data's type
+ * A source paired with the data it serves in a test, one entry of
+ * {@link StandInsOptions.data}. Made with {@link serving}, which checks the data's type
  * against the source's; an entry written by hand is checked only against
  * the schema, when the layout is mounted.
  *
@@ -192,7 +194,7 @@ export interface StandInsOptions {
  *
  * @public
  */
-export interface ServedData<Data> {
+export interface Serving<Data> {
   /** The source that serves the data: a definition the layout names. */
   readonly source: SourceDefinition<Data>;
   /**
@@ -215,12 +217,12 @@ export interface ServedData<Data> {
  *
  * @param source - The source definition, one the layout names.
  * @param data - What it serves from mounting, typed by its shape; see
- * {@link ServedData.data}.
- * @returns The pair, for `data`.
+ * {@link Serving.data}.
+ * @returns The source and its data, as one entry of the `data` option.
  *
  * @public
  */
-export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data> {
+export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): Serving<Data> {
   return { source, data };
 }
 

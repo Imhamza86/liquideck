@@ -110,13 +110,13 @@ export interface MockSourceOptions<Data = unknown> {
 }
 
 // @public
-export interface ServedData<Data> {
+export interface Serving<Data> {
     readonly data: Data;
     readonly source: SourceDefinition<Data>;
 }
 
 // @public
-export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): ServedData<Data>;
+export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): Serving<Data>;
 
 // @public
 export interface StandIns {
@@ -131,7 +131,7 @@ export interface StandIns {
 // @public
 export interface StandInsOptions {
     readonly actions?: readonly ActionStandIn[];
-    readonly data?: readonly ServedData<unknown>[];
+    readonly data?: readonly Serving<unknown>[];
     readonly failing?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly secrets?: Readonly<Record<string, string>>;
