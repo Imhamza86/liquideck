@@ -32,7 +32,7 @@ export function createHeadlessSurface<State, Data, Actions extends ActionShape>(
 // @public
 export interface FiredAction {
     readonly action: string;
-    readonly payload: unknown;
+    readonly payload?: unknown;
 }
 
 // @public
