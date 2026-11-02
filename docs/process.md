@@ -28,6 +28,7 @@ each is a named step. The pieces:
 | `pnpm run check:attw` | Are The Types Wrong on each packed package, ESM-only profile. |
 | `pnpm run check:no-major-changeset` | No changeset declares a `major` release. |
 | `pnpm run check:fixtures` | Every scenario under `scenarios/`: a fixture user project, a recorded change, four checks. `docs/fixtures.md` has the formats. |
+| `pnpm run check:evals` | Every agent-driven scenario under `scenarios/` reads, and every results file beside it has the fixed shape, empty or filled. Drives no agent. `docs/fixtures.md` has the formats and how a run is driven. |
 | `pnpm run check:integrations-guide` | Every route named in `deck-kit/integrations/` is installable: npm packages at the stated version or newer, `osascript` on the `PATH`; a route named in prose must be in a route table. Skips with a message when the registry is unreachable. |
 | `pnpm run check:deck-kit` | The `deck-kit/` plugin is structurally sound: manifest and marketplace entry valid and agreeing on the name, every agent and skill carrying the frontmatter the format needs, each role naming the layers it owns and never touches as the design assigns them, the reader holding read tools only, every link in the plugin resolving. Runs `claude plugin validate --strict` when `claude` is present and says so when it is not. |
 | `pnpm run build:docs` | API Documenter writes the API docs to `docs/api/` (generated, not committed). |

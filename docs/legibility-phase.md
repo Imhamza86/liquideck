@@ -846,6 +846,96 @@ CI as recorded scenarios. The OmniFocus scenario is an agent-driven
 scenario: its `scenario.json` describes the expected keys with mocked
 counts, and its runs are launched deliberately, not on every pull request.
 
+Decided (ticket 19), a run's copy leaves the repository. The ticket 18
+prepare step put the copy under `temp/`, and the dry run found three faults
+there. pnpm took the copy for a member of this workspace and refused every
+install (`ERR_PNPM_WORKSPACE_PKG_NOT_FOUND`). `pnpm run check` warned about
+a failed install before every script (`verifyDepsBeforeRun`). And Claude
+Code, walking up from the copy, found this repository, while `--setting-sources
+user` let the supervisor's own rules and skills in. A copy inside the
+repository cannot behave like a user's project, so a run now gets a
+directory of its own, by default under the system's temporary directory
+(`scripts/evals/run-dir.ts`). The framework is packed as tarballs, as npm
+would serve it, so the run measures this checkout's framework. The project's
+framework dependencies name versions, and its own `pnpm-workspace.yaml`
+overrides them to the tarballs. Its `tsconfig.json` holds the workspace
+options its `extends` reached, because that path reaches nothing from
+outside. It is installed with a lockfile of its own. The prepare test proves
+a package installs and `pnpm run check` runs with no install warning. The
+fixture gained `@types/node`, which it had reached through the workspace
+root.
+
+Decided (ticket 19), isolation is a configuration directory, not a flag.
+Each session runs with a `CLAUDE_CONFIG_DIR` of the run's own, starting
+empty. It loads deck-kit from a copy frozen for the run with `--plugin-dir`,
+and nothing else. Its environment is built from a short list, not
+inherited, because a supervising Claude Code session carries variables
+(`CLAUDE_CODE_SIMPLE`, a proxy's `ANTHROPIC_BASE_URL`) that change how a
+child behaves. A configuration directory of its own is not signed in, so
+the supervisor supplies a credential, `CLAUDE_CODE_OAUTH_TOKEN` from `claude
+setup-token` or `ANTHROPIC_API_KEY`, and only that passes. A separate HOME
+was tried and lost the sign-in the same way. The session's first message lists every plugin, skill and MCP
+server before any model call, so the driver checks it there and stops a
+leaky session before the agent works. The reader has a configuration
+directory apart from the agent's, so nothing the agent's session remembered
+reaches it. No MCP server loads, so the design-time read of a real
+OmniFocus described above is not part of this run: the run uses mocked
+sources only.
+
+Decided (ticket 19), the model is pinned (Mike's call): every session of
+a run, the agent's and the reader's, runs Sonnet 5.5
+(`claude-sonnet-5-5`). Runs compare only on one model, and an empty
+configuration directory leaves the choice to the account's default: the
+first run took Sonnet 5.5 that way, while the deck-kit dry run had taken
+Fable 5.1 from the supervisor's own settings. The model is a property of
+what is measured, so the scenario names it in its `scenario.json` as
+`model`, which an agent-driven scenario must carry. Both sessions are
+started with `--model`, and the driver stops a turn whose session's first
+message names another model, as it stops a leaky one. The first run
+already ran Sonnet 5.5 and stays the baseline.
+
+Decided (ticket 19), the driver ships. `scripts/evals/turn.ts` sends one
+line of the user's to the agent's session, starting it or resuming it, and
+appends every message to the run's transcript. It records each turn's
+model turns, wall clock and cost as Claude Code reports them, and prints
+the reply for the supervisor to answer. The supervisor still writes every
+line Dana says. The driver makes the run repeatable and its facts
+mechanical, and it is the seam a scripted user plugs into later.
+
+Decided (ticket 19), the keys are found by what they show. The agent picks
+the slots, so the runner feeds each key's source distinct probe numbers in
+every integer field and matches the scenario's pattern (`past ?due|overdue`,
+`today`, `soon`) against the frame. A key matches when it shows the pattern
+and one probe; the probe it shows names the field it counts. Each wanted
+key must match exactly one placed key. The `keys` check then feeds the
+scenario's counts and presses each key, and either gesture firing counts
+until #79.
+
+Decided (ticket 19), the truth comes from two surfaces. Each question is
+delivered to a fresh headless deck, giving the render description and the
+fired actions, and to a fresh simulator on a controlled clock, giving the
+frame displayed. A tap is a down and an up, and a hold is a down, the
+clock moved `LONG_PRESS_MS`, and an up. Every source is replaced by a
+scripted stand-in that answers a refresh only with the question's events,
+and every sink by a recorder, so nothing is fetched and nothing opens
+(#82). The reader's answers come back as data in a JSON Schema given to
+Claude Code with `--json-schema`. An answer is right when its render
+description and its fired actions both equal the headless deck's,
+compared strictly, field by field. A still frame is also compared with the
+simulator's, and a disagreement is flagged on the question rather than
+settled by the runner. An effect is drawn as frames that change with time,
+so it is compared on the headless deck alone. The workspace test scores
+answers written from `examples/sample-deck`'s code against that deck: the
+right answers score right, and three deliberately wrong ones score wrong.
+
+Decided (ticket 19), the results file is JSON with every field present,
+`null` until known, checked in `pnpm run check` by `pnpm run check:evals`.
+A filled file must keep the scenario's checkpoints in order and its ratios
+must agree with their counts. The runner fills `run`, `checks` and
+`prediction`; the rest is scored by hand. An agent-driven scenario says so
+in its `scenario.json` with `"driver": "agent"`, which the recorded runner
+skips.
+
 ## Sequence
 
 A candidate order of tickets, each with one visible outcome and one proving
@@ -967,6 +1057,14 @@ reorder.
     runner's prediction check that derives truth from the headless surface.
     This calibrates the rubric;
     it does not close the phase.
+    Decided: `scenarios/omnifocus-counts/` with Dana as its persona, its
+    questions as events, its keys found by what they show, and an empty
+    `results/run-01.json`; `scripts/evals/` for the run directory outside
+    the repository, the isolated sessions, the turn driver and the scoring;
+    the truth from the headless deck and the simulator with sources
+    scripted and sinks recorded; and `pnpm run check:evals` for the
+    results' shape. The first run is the supervisor's, filled on the
+    branch before merge.
 12. **Framework tickets from the first run.** One ticket per plumbing
     finding the run produced, filed and built before the scale run so the
     whole-deck scenario measures the framework after the lesson, not

@@ -89,13 +89,13 @@ export interface Scenario {
 }
 
 /** The file inside a scenario directory that holds the scenario. */
-const SCENARIO_FILE = "scenario.json";
+export const SCENARIO_FILE = "scenario.json";
 
 /** The directory inside a scenario directory that holds the change overlay. */
 export const CHANGE_DIR = "change";
 
 /** Whether a value is a plain object, as JSON produces: no array, no class instance, no symbol keys. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
@@ -104,7 +104,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Whether a value is an array whose every element is a non-empty string. */
-function isStringList(value: unknown): value is string[] {
+export function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry !== "");
 }
 
@@ -112,7 +112,7 @@ function isStringList(value: unknown): value is string[] {
  * Whether a relative path is well formed for the scenario format: relative,
  * with `/` separators and no `.` or `..` segments.
  */
-function isCleanRelativePath(path: string): boolean {
+export function isCleanRelativePath(path: string): boolean {
   if (path === "" || path.startsWith("/") || path.includes("\\")) {
     return false;
   }
@@ -196,6 +196,9 @@ export async function readScenario(dir: string): Promise<Scenario> {
   if (!isRecord(raw)) {
     return fail("must hold a JSON object.");
   }
+  if (raw["driver"] === "agent") {
+    return fail('is an agent-driven scenario ("driver": "agent"); scripts/evals/ reads it, not the recorded runner.');
+  }
   const { fixture, description, allowedPaths, remove, keys } = raw;
   if (typeof fixture !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(fixture)) {
     return fail('"fixture" must name a directory under fixtures/.');
@@ -249,18 +252,31 @@ export async function readScenario(dir: string): Promise<Scenario> {
 }
 
 /**
- * Every scenario directory under `scenarios/`, in name order.
+ * Who makes a scenario's change. A `recorded` scenario carries its change in
+ * `change/` and runs on every pull request; an `agent` scenario is an eval
+ * of the legibility phase, whose change an agent makes in a run launched on
+ * purpose, and which `scripts/evals/` reads. A `scenario.json` says
+ * `"driver": "agent"` for the second and nothing for the first.
+ */
+export type ScenarioDriver = "recorded" | "agent";
+
+/**
+ * Every scenario directory under `scenarios/` made by the given driver, in
+ * name order.
  *
  * @param scenariosDir - The `scenarios/` directory.
- * @returns Absolute paths of the directories that hold a `scenario.json`.
+ * @param driver - Which scenarios: the recorded ones unless told otherwise,
+ * so the command that runs on every pull request never meets an eval.
+ * @returns Absolute paths of the directories that hold such a `scenario.json`.
  */
-export async function listScenarioDirs(scenariosDir: string): Promise<string[]> {
+export async function listScenarioDirs(scenariosDir: string, driver: ScenarioDriver = "recorded"): Promise<string[]> {
   const entries = await readdir(scenariosDir, { withFileTypes: true });
   const dirs: string[] = [];
   for (const entry of entries.filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-    const dir = join(scenariosDir, entry.name);
-    if (await stat(join(dir, SCENARIO_FILE)).then(() => true, () => false)) {
-      dirs.push(dir);
+    const file = join(scenariosDir, entry.name, SCENARIO_FILE);
+    const raw: unknown = await readFile(file, "utf8").then((text) => JSON.parse(text) as unknown, () => undefined);
+    if (raw !== undefined && (isRecord(raw) && raw["driver"] === "agent" ? "agent" : "recorded") === driver) {
+      dirs.push(join(scenariosDir, entry.name));
     }
   }
   return dirs;

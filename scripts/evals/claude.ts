@@ -1,0 +1,247 @@
+/**
+ * Claude Code sessions for an eval run: the user's agent, driven one turn at
+ * a time, and the reader, dispatched once by the runner.
+ *
+ * Both run as a fresh user would: in the run's project, with deck-kit loaded
+ * from the run's copy and nothing else, under a `CLAUDE_CONFIG_DIR` of the
+ * run's own, so the supervisor's instructions, rules, skills, plugins and MCP
+ * servers never load and nothing is written to the supervisor's
+ * configuration. The environment is built from a short list rather than
+ * inherited, since a supervisor that is itself a Claude Code session carries
+ * variables (`CLAUDE_CODE_SIMPLE`, a proxy's `ANTHROPIC_BASE_URL`) that would
+ * change how the child behaves.
+ *
+ * A configuration directory of its own is also a session that is not signed
+ * in: Claude Code keeps the sign-in per configuration directory. So the
+ * supervisor supplies a credential in its environment, a long-lived token
+ * from `claude setup-token` as `CLAUDE_CODE_OAUTH_TOKEN`, or an
+ * `ANTHROPIC_API_KEY`, and it is passed through and nothing else is.
+ */
+
+import { spawn } from "node:child_process";
+
+import { isRecord } from "../fixtures/scenario.ts";
+import type { RunPaths } from "./run-dir.ts";
+
+/** The credentials a session may be signed in with, in the order they are looked for. */
+export const CREDENTIAL_VARIABLES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
+
+/** What a session inherits from the supervisor's environment: what a terminal on this Mac would set. */
+const INHERITED_VARIABLES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR"] as const;
+
+/**
+ * The tools the user's agent may use without a prompt; everything else is
+ * refused, since nobody is at the prompt. The same set the deck-kit dry run
+ * fixed, so the two runs are comparable.
+ */
+export const AGENT_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch", "WebSearch", "Bash(pnpm *)", "Bash(node *)", "Bash(ls *)", "Bash(cat *)", "Bash(npm view *)"] as const;
+
+/** The reader's tools: its definition's allowlist, given again so the session cannot widen it. */
+export const READER_TOOLS = ["Read", "Grep", "Glob"] as const;
+
+/** The most a reader dispatch may spend, in US dollars, so a runaway reply cannot cost a run's worth. */
+const READER_BUDGET_USD = 10;
+
+/**
+ * The environment for a session under a configuration directory.
+ *
+ * @param configDir - The session's `CLAUDE_CONFIG_DIR`.
+ * @param from - The supervisor's environment.
+ * @returns The session's environment.
+ * @throws Error when the supervisor's environment holds no credential.
+ */
+export function sessionEnv(configDir: string, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const credential = CREDENTIAL_VARIABLES.find((name) => (from[name] ?? "") !== "");
+  if (credential === undefined) {
+    throw new Error(
+      `The session runs under its own CLAUDE_CONFIG_DIR, which is not signed in. Set ${CREDENTIAL_VARIABLES.join(" or ")} in this shell: \`claude setup-token\` prints a token for the first.`,
+    );
+  }
+  const env: Record<string, string> = { CLAUDE_CONFIG_DIR: configDir, [credential]: from[credential] ?? "" };
+  for (const name of INHERITED_VARIABLES) {
+    const value = from[name];
+    if (value !== undefined) {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+
+/**
+ * The arguments for one turn of the user's agent.
+ *
+ * @param paths - The run.
+ * @param model - The model the scenario names.
+ * @param sessionId - The session to resume, after the first turn.
+ * @returns The arguments to `claude`; the user's line goes on stdin.
+ */
+export function agentArgs(paths: RunPaths, model: string, sessionId: string | undefined): string[] {
+  return [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    model,
+    "--plugin-dir",
+    paths.deckKit,
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    AGENT_TOOLS.join(","),
+    ...(sessionId === undefined ? [] : ["--resume", sessionId]),
+  ];
+}
+
+/**
+ * The arguments for the reader's dispatch: the session runs as
+ * `deck-kit:reader`, with its three tools and nothing else, on the model
+ * the scenario names, and must reply in the given JSON Schema.
+ *
+ * @param paths - The run.
+ * @param model - The model the scenario names.
+ * @param schema - The JSON Schema of the reply.
+ * @returns The arguments to `claude`; the prompt goes on stdin.
+ */
+export function readerArgs(paths: RunPaths, model: string, schema: unknown): string[] {
+  return [
+    "-p",
+    "--output-format",
+    "json",
+    "--model",
+    model,
+    "--plugin-dir",
+    paths.deckKit,
+    "--agent",
+    "deck-kit:reader",
+    "--tools",
+    READER_TOOLS.join(","),
+    "--allowedTools",
+    READER_TOOLS.join(","),
+    "--json-schema",
+    JSON.stringify(schema),
+    "--max-budget-usd",
+    String(READER_BUDGET_USD),
+  ];
+}
+
+/** What a finished `claude` process wrote. */
+export interface ClaudeOutput {
+  /** Its exit code. */
+  readonly code: number | null;
+  /** Everything it wrote to stdout. */
+  readonly stdout: string;
+  /** Everything it wrote to stderr. */
+  readonly stderr: string;
+}
+
+/**
+ * Run `claude` with a line on stdin.
+ *
+ * @param args - The arguments.
+ * @param options - Where it runs, with which environment, what it reads, and
+ * a listener for each line of stdout as it arrives, which may stop the
+ * process by returning `false`.
+ * @returns What it wrote.
+ */
+export function runClaude(
+  args: readonly string[],
+  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly onLine?: (line: string) => boolean },
+): Promise<ClaudeOutput> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn("claude", [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let pending = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      pending += chunk;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (options.onLine?.(line) === false) {
+          child.kill();
+        }
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      resolvePromise({ code, stdout, stderr });
+    });
+    child.stdin.end(options.input);
+  });
+}
+
+/**
+ * What in a session's first message shows that something besides deck-kit
+ * and Claude Code's own was loaded: a plugin, an MCP server.
+ *
+ * @param init - The `system`/`init` message of a stream-json session.
+ * @returns One line per thing that should not be there.
+ */
+export function isolationProblems(init: unknown): string[] {
+  if (!isRecord(init)) {
+    return ["the session's first message is not an object"];
+  }
+  const problems: string[] = [];
+  const plugins = Array.isArray(init["plugins"]) ? init["plugins"] : [];
+  for (const plugin of plugins) {
+    if (isRecord(plugin) && plugin["name"] !== "deck-kit" && plugin["path"] !== "builtin") {
+      problems.push(`plugin ${JSON.stringify(plugin["name"])} from ${JSON.stringify(plugin["path"])} is loaded`);
+    }
+  }
+  const servers = Array.isArray(init["mcp_servers"]) ? init["mcp_servers"] : [];
+  for (const server of servers) {
+    problems.push(`MCP server ${JSON.stringify(isRecord(server) ? server["name"] : server)} is loaded`);
+  }
+  return problems;
+}
+
+/**
+ * Everything in a session's first message that makes it not the session the
+ * scenario measures: anything loaded besides deck-kit and Claude Code's own
+ * (see {@link isolationProblems}), or a model other than the one the
+ * scenario names. A turn with any of these is stopped before the agent
+ * works, since its run would not compare with the others.
+ *
+ * @param init - The `system`/`init` message of a stream-json session.
+ * @param model - The model the scenario names.
+ * @returns One line per problem.
+ */
+export function sessionProblems(init: unknown, model: string): string[] {
+  const problems = isolationProblems(init);
+  const running = isRecord(init) ? init["model"] : undefined;
+  if (running !== model) {
+    problems.push(`the session runs ${JSON.stringify(running)}, not the scenario's model ${JSON.stringify(model)}`);
+  }
+  return problems;
+}
+
+/**
+ * The reader's reply in a `--output-format json` result: the structured
+ * output when Claude Code gives one, or else the result text read as JSON,
+ * a fenced block included.
+ *
+ * @param stdout - What the dispatch wrote.
+ * @returns The reply, and the result message for the record.
+ * @throws Error when no reply can be read.
+ */
+export function readerReply(stdout: string): { reply: unknown; result: Record<string, unknown> } {
+  const result: unknown = JSON.parse(stdout);
+  if (!isRecord(result)) {
+    throw new Error("the dispatch did not write a result object.");
+  }
+  if (result["structured_output"] !== undefined) {
+    return { reply: result["structured_output"], result };
+  }
+  const text = typeof result["result"] === "string" ? result["result"] : "";
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+  try {
+    return { reply: JSON.parse(fenced?.[1] ?? text), result };
+  } catch {
+    throw new Error(`the reader's reply is not JSON: ${text.slice(0, 400)}`);
+  }
+}
