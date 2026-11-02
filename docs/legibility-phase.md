@@ -651,6 +651,41 @@ three ring placements each bind `open` to the same client; that is the
 layout saying three times where three keys' presses go, which is what the
 layout is for.
 
+Decided (ticket 22), a test's mount stands in for everything it is not
+given. On the headless deck every source the layout names becomes a quiet
+`mockSource` and every sink a recorder that does nothing else, so a test
+writes no stand-ins by hand and cannot reach a real app by forgetting an
+option. A test reaches a real one only by naming it: `real: [taskCounts]`
+for a source, `real: [openOmniFocus]` for a sink, matched by definition
+name and by the sink itself, and a name the layout does not bind is an
+error. A supplied mock or recorder still wins, so a test chooses data or
+watches a sink where it means to. Four choices, with their reasons:
+
+- The simulator does not make mocks. BRIEF keeps runtime code test-free
+  and the simulator is runtime, so it cannot import the mock. A bare
+  `createSimulator` instead connects only what it is given: a source
+  nobody supplied is never polled and its key shows its pre-data look,
+  and a sink nobody supplied does nothing. A test that wants the headless
+  defaults on the simulator gets them from `createStandIns(layout)` in the
+  test library and spreads them in.
+- The dev run is told apart by its entry point, not by an option. The
+  viewer page calls an internal `createDevSimulator`, which mounts the
+  layout's own sources and sinks; it is not exported, so a test cannot
+  reach it through the package. An option such as `live: true` would be
+  one a test could pass by copying the dev page, which is the mistake the
+  default exists to prevent.
+- The mock logs nowhere unless asked. A mock told to fail is a test doing
+  what it meant to, so the failure is not news; `log` takes a function
+  for a test that wants to see it. Every test's `log: () => undefined`
+  goes.
+- A key is named by its button, `deck.key(pastDue)`, and a flow by its
+  definition, `deck.dial(avDial)` and `deck.home(taskCascade)`. A slot is
+  still accepted, and needed where the layout places a button twice, as
+  the sample deck does the counter and the toggle: the button alone does
+  not say which key is meant, and the error says so and names the slots.
+  Slots stay the address of a hand-written stand-in, because a stand-in
+  replaces the sinks of one placement.
+
 ## The instrument: a LiquiDeck plugin for the user's agent
 
 The user's orchestrating agent never works bare. A LiquiDeck plugin (a
@@ -1123,9 +1158,14 @@ reorder.
     state unchanged. Decided (ticket 21, the second): an action declared
     `"none"` carries nothing, is fired as `act.name()`, binds to a sink
     that takes nothing, and is recorded as `{ action }` with no payload,
-    which the prediction check scores as it is. The rest follow one at a
-    time: test stand-ins by default, runtime secrets, async sinks and a
-    date kind. The scenario is rerun after they land, not after each.
+    which the prediction check scores as it is. Decided (ticket 22, the
+    third): a test's mount stands in for every source with a quiet mock
+    and every sink with a recorder unless the test names a real one in
+    `real`, the simulator connects only what it is given and the dev run
+    alone mounts the layout's own, the mock logs nowhere by default, and a
+    key is named by its button. The rest follow one at a time: runtime
+    secrets, async sinks and a date kind. The scenario is rerun after they
+    land, not after each.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross

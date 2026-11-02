@@ -50,7 +50,9 @@ A key that keeps state of its own (a toggle, a step it has reached) uses `define
 
 ## 5. Tests against the mock (both roles, their own layers)
 
-`test/<key>.test.ts` mounts the whole layout on the headless deck (`createHeadlessDeck` from `@liquideck/testing`) with `mockSource` in the source's place and a recorder in each sink's place, moves the deck's clock past a cadence, delivers the presses, and asserts the render descriptions written by hand from the design: the frame before the first data, the frame with data, the frame when the mock fails and the data goes stale, what a hold fires. Expected values come from the design, never from running the code and copying what came out.
+`test/<key>.test.ts` mounts the whole layout on the headless deck (`createHeadlessDeck(layout)` from `@liquideck/testing`), moves the deck's clock past a cadence, delivers the presses, and asserts the render descriptions written by hand from the design: the frame before the first data, the frame with data, the frame when the mock fails and the data goes stale, what a hold fires. Expected values come from the design, never from running the code and copying what came out.
+
+The mount stands in for everything on its own: every source becomes a quiet `mockSource`, and every sink a recorder that does nothing else, so a test writes no stand-ins by hand and nothing real runs. Supply a mock only to choose its data or make it fail (`sources: [mockSource(omnifocus, { data })]`). Name a key by its button, `deck.key(pastDue).fired`, and by its slot only when the layout places that button twice. A test reaches a real source or sink only by asking for it by name, `real: [openOmniFocus]`, and never for a real app. On the simulator the same stand-ins come from `createStandIns(layout)`, spread into `createSimulator`.
 
 ## 6. `pnpm run check` in the project
 
