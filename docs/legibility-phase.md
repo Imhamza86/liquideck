@@ -1384,6 +1384,22 @@ reorder.
     as its own data, the look written once with its arguments inferred.
     Each key is an ordinary data button that the layout places, feeds and
     binds on its own. `src/buttons/` holds one design per file.
+    Decided (ticket 28, after the three-run baseline): a key test reads as
+    data in and keys out. `startHeadlessDeck(layout, { data })` mounts the
+    layout and starts it, and resolves once each source's first refresh
+    has reached its keys. `data` gives what each source serves, by the
+    source's name, checked against its schema at mount, because a layout
+    does not carry its sources' types. A source that fails from the start
+    is named in `failing`, beside the sinks there, and one that fails
+    partway through is `deck.source(definition)`, the mock the deck made.
+    `createHeadlessDeck` stays the mount that starts nothing, for the look
+    before any data. A key's `last(kind)` is its last render as the kind
+    the test names, so `label`, `text` and `glow` read with no cast and a
+    field the kind lacks is a compile error. It is typed by the kind the
+    test names, not from the button, because a button's definition does
+    not keep its render's kind and keeping it is a change to core. Glow
+    read across a breath's `frames` still narrows each frame. #47 is
+    absorbed, since a test that must know the data gives it; #132 stays.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross
