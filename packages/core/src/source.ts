@@ -132,8 +132,10 @@ export interface SecretStore {
    * @param name - A secret's name, as a client declares it: 1 to 64 letters
    * and digits starting with a letter.
    * @returns The value, or `undefined` when nothing is stored under the
-   * name. Rejects when the name is not a secret's name or the store cannot
-   * be read.
+   * name. Rejects when the store cannot be read. The base passes only
+   * names `defineSource` has checked, so a store need not check them; a
+   * store may reject a name that is not a secret's name, as `userSecrets`
+   * does.
    */
   read(name: string): Promise<string | undefined>;
 

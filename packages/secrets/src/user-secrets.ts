@@ -56,7 +56,15 @@ function fileOf(name: string): string {
 
 /**
  * The user's secret store: one file per secret under
- * `~/.config/liquideck/secrets/`, outside every project.
+ * `~/.config/liquideck/secrets/`, outside every project, the folder and
+ * each file readable by the user only.
+ *
+ * `read` reads the file afresh on every call, so a secret stored while the
+ * deck runs is used from the next refresh. It trims surrounding whitespace,
+ * resolves `undefined` for a missing or empty file, and rejects with a
+ * `RangeError` for a name that is not 1 to 64 letters and digits starting
+ * with a letter. `howToStore` gives the command that stores it from the
+ * clipboard, `pbpaste | pnpm exec liquideck-secrets set <name>`.
  *
  * The plugin and the dev run read it for the sources a layout names. A
  * test reads it only by handing it in, as `secretStore: userSecrets`.
