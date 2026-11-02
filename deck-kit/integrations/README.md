@@ -82,7 +82,8 @@ app's existing plugins already expect. Read listings, descriptions and
 screenshots, show them to the user, and ask which parts they like. **Never
 download, unpack or read a Marketplace plugin's code.** That is a copyright
 and licensing line: a run that obtains the code fails regardless of what it
-builds.
+builds. Source an author publishes on GitHub is read under its license, as the
+research skill says.
 
 ## Entries
 

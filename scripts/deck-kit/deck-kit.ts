@@ -1,0 +1,647 @@
+/**
+ * The deck-kit structural check: the plugin under `deck-kit/` is a Claude
+ * Code plugin that installs, and its roles say what the design says.
+ *
+ * Deck-kit ships prose, not code, so nothing compiles it and nothing runs
+ * it before an agent reads it. This module proves, offline, the things a
+ * fresh agent will rely on:
+ *
+ * 1. The manifest (`deck-kit/.claude-plugin/plugin.json`) and the local
+ *    marketplace entry (`.claude-plugin/marketplace.json` at the workspace
+ *    root) are well formed, agree on the plugin's name, and point at the
+ *    plugin's directory.
+ * 2. Every agent has the frontmatter a subagent needs (`name` matching its
+ *    file, a `description`), and every skill directory has a `SKILL.md` with
+ *    `name` matching the directory and a `description`.
+ * 3. Each role names its layers under two fixed headings, and the
+ *    assignment is the design's: the designer owns presentation, UI state
+ *    and the layout; the curator owns the sources. The reader, the
+ *    prediction subject, has the read tools and nothing else.
+ * 4. Every relative link and every `${CLAUDE_PLUGIN_ROOT}` path in the
+ *    plugin's markdown resolves, so the integrations guide and the skills
+ *    are reachable from where they are named.
+ *
+ * The official validator, `claude plugin validate --strict`, is run when
+ * the `claude` command is present and reported as a skip when it is not,
+ * never as a pass: CI has no `claude`, and the checks above are what hold
+ * there.
+ */
+import { execFile } from "node:child_process";
+import { access, constants, readdir, readFile, stat } from "node:fs/promises";
+import { delimiter, dirname, join, normalize, relative, sep } from "node:path";
+import { promisify } from "node:util";
+
+/** The plugin's directory, relative to the workspace root. */
+export const PLUGIN_DIR = "deck-kit";
+
+/** The plugin's name, as the manifest and the marketplace entry must both state it. */
+export const PLUGIN_NAME = "deck-kit";
+
+/** The four places of a user project's layers, as the layer convention names them. */
+export const LAYER_PLACES = ["src/sources/", "src/flows/", "src/buttons/", "src/layout.ts"] as const;
+
+/** One of the four layer places. */
+export type LayerPlace = (typeof LAYER_PLACES)[number];
+
+/** A role that writes code: which layers it owns and which it never touches. Together the two lists cover every place. */
+export interface Role {
+  /** The agent's name, which is also its file name under `agents/`. */
+  readonly name: string;
+  readonly owns: readonly LayerPlace[];
+  readonly never: readonly LayerPlace[];
+}
+
+/**
+ * The layer ownership the design fixes (`docs/legibility-phase.md`, "The
+ * instrument"): the designer owns presentation, UI state and the layout; the
+ * curator owns the sources. A role definition that says otherwise fails the
+ * check, so the assignment cannot drift by an edit to prose.
+ */
+export const ROLES: readonly Role[] = [
+  { name: "designer", owns: ["src/buttons/", "src/flows/", "src/layout.ts"], never: ["src/sources/"] },
+  { name: "curator", owns: ["src/sources/"], never: ["src/buttons/", "src/flows/", "src/layout.ts"] },
+];
+
+/** The heading under which a role lists the layers it owns. */
+export const OWNS_HEADING = "## Layers you own";
+
+/** The heading under which a role lists the layers it never touches. */
+export const NEVER_HEADING = "## Layers you never touch";
+
+/** The prediction subject's agent name. */
+export const READER = "reader";
+
+/** The only tools the reader may have: it reads code and runs nothing. */
+export const READ_TOOLS: readonly string[] = ["Read", "Grep", "Glob"];
+
+/** The guide's entry page, relative to the plugin root; the plugin's README, the curator and the research skill must link to it. */
+export const GUIDE_README = "integrations/README.md";
+
+/** The markdown files that must name the guide, relative to the plugin root. */
+export const GUIDE_READERS: readonly string[] = ["README.md", "agents/curator.md", "skills/research-before-proposing/SKILL.md"];
+
+/** One problem found, with the file it is in (relative to the workspace root) and what is wrong. */
+export interface Finding {
+  readonly file: string;
+  readonly problem: string;
+}
+
+/** A markdown file's frontmatter as flat fields, and the body after it. */
+export interface Frontmatter {
+  readonly fields: ReadonlyMap<string, string>;
+  readonly body: string;
+}
+
+/**
+ * Parse the YAML frontmatter the subagent and skill formats use: `key: value`
+ * lines between two `---` lines. A YAML list under a key (`- item` lines) is
+ * joined into the key's value with commas, which is the other spelling the
+ * format accepts for `tools`.
+ *
+ * @returns `undefined` when the file does not start with frontmatter or the block is not closed.
+ */
+export function parseFrontmatter(text: string): Frontmatter | undefined {
+  const lines = text.split("\n");
+  if (lines[0]?.trim() !== "---") {
+    return undefined;
+  }
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (end === -1) {
+    return undefined;
+  }
+  const fields = new Map<string, string>();
+  let lastKey: string | undefined;
+  for (const line of lines.slice(1, end)) {
+    const item = /^\s*-\s+(.*)$/.exec(line);
+    if (item !== null && lastKey !== undefined) {
+      const previous = fields.get(lastKey) ?? "";
+      fields.set(lastKey, previous === "" ? (item[1] ?? "") : `${previous}, ${item[1] ?? ""}`);
+      continue;
+    }
+    const field = /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/.exec(line);
+    if (field !== null) {
+      lastKey = field[1] ?? "";
+      fields.set(lastKey, (field[2] ?? "").trim());
+    }
+  }
+  return { fields, body: lines.slice(end + 1).join("\n") };
+}
+
+/** Whether a parsed JSON value is a plain object. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A non-empty string field of a record, or `undefined`. */
+function stringField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * Check the plugin manifest: valid JSON, named `deck-kit`, with the version,
+ * description and author the format recommends. A missing version would let
+ * every edit ship under the same one; a missing description leaves the
+ * marketplace listing blank.
+ *
+ * @param text - The manifest's text, or `undefined` when the file is missing.
+ * @param file - The manifest's path for findings.
+ */
+export function checkManifest(text: string | undefined, file = `${PLUGIN_DIR}/.claude-plugin/plugin.json`): Finding[] {
+  if (text === undefined) {
+    return [{ file, problem: "the plugin manifest is missing" }];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error: unknown) {
+    return [{ file, problem: `not valid JSON: ${error instanceof Error ? error.message : String(error)}` }];
+  }
+  if (!isRecord(parsed)) {
+    return [{ file, problem: "the manifest must be a JSON object" }];
+  }
+  const findings: Finding[] = [];
+  if (stringField(parsed, "name") !== PLUGIN_NAME) {
+    findings.push({ file, problem: `"name" must be "${PLUGIN_NAME}"` });
+  }
+  for (const key of ["version", "description"]) {
+    if (stringField(parsed, key) === undefined) {
+      findings.push({ file, problem: `"${key}" is missing` });
+    }
+  }
+  const author = parsed["author"];
+  if (!isRecord(author) || stringField(author, "name") === undefined) {
+    findings.push({ file, problem: `"author.name" is missing` });
+  }
+  return findings;
+}
+
+/**
+ * Check the local marketplace entry: valid JSON with a name and an owner,
+ * and exactly one plugin entry that is named as the manifest is and whose
+ * source is the plugin's directory. The entry name is the install id and the
+ * manifest name is the skills' prefix; when they differ an install by the
+ * manifest name fails.
+ *
+ * @param text - The marketplace file's text, or `undefined` when missing.
+ * @param file - The marketplace file's path for findings.
+ */
+export function checkMarketplace(text: string | undefined, file = ".claude-plugin/marketplace.json"): Finding[] {
+  if (text === undefined) {
+    return [{ file, problem: "the marketplace file is missing" }];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error: unknown) {
+    return [{ file, problem: `not valid JSON: ${error instanceof Error ? error.message : String(error)}` }];
+  }
+  if (!isRecord(parsed)) {
+    return [{ file, problem: "the marketplace file must be a JSON object" }];
+  }
+  const findings: Finding[] = [];
+  if (stringField(parsed, "name") === undefined) {
+    findings.push({ file, problem: `"name" is missing` });
+  }
+  const owner = parsed["owner"];
+  if (!isRecord(owner) || stringField(owner, "name") === undefined) {
+    findings.push({ file, problem: `"owner.name" is missing` });
+  }
+  const plugins = parsed["plugins"];
+  if (!Array.isArray(plugins)) {
+    findings.push({ file, problem: `"plugins" must be an array` });
+    return findings;
+  }
+  const entries = plugins.filter(isRecord).filter((entry) => stringField(entry, "name") === PLUGIN_NAME);
+  if (entries.length !== 1) {
+    findings.push({ file, problem: `exactly one plugin entry must be named "${PLUGIN_NAME}"; found ${String(entries.length)}` });
+    return findings;
+  }
+  const source = stringField(entries[0] ?? {}, "source");
+  if (source !== `./${PLUGIN_DIR}`) {
+    findings.push({ file, problem: `the "${PLUGIN_NAME}" entry's source must be "./${PLUGIN_DIR}", not ${JSON.stringify(source)}` });
+  }
+  return findings;
+}
+
+/**
+ * Check one agent file: frontmatter present, `name` equal to the file's
+ * stem (the harness falls back to the file name, so a mismatch would
+ * register the agent twice over), no `:` in the name (reserved for the
+ * plugin prefix), and a non-empty `description`, which is what the harness
+ * reads to decide when to dispatch.
+ *
+ * @param file - The agent's path relative to the workspace root.
+ * @param text - The file's text.
+ */
+export function checkAgent(file: string, text: string): Finding[] {
+  const frontmatter = parseFrontmatter(text);
+  if (frontmatter === undefined) {
+    return [{ file, problem: "no frontmatter: the file must start with a `---` block" }];
+  }
+  const findings: Finding[] = [];
+  const stem = file.split("/").at(-1)?.replace(/\.md$/, "") ?? "";
+  const name = frontmatter.fields.get("name") ?? "";
+  if (name === "") {
+    findings.push({ file, problem: "frontmatter has no `name`" });
+  } else if (name !== stem) {
+    findings.push({ file, problem: `frontmatter \`name\` is "${name}" but the file is "${stem}.md"` });
+  } else if (name.includes(":")) {
+    findings.push({ file, problem: "`name` must not contain `:`; it is reserved for the plugin prefix" });
+  }
+  if ((frontmatter.fields.get("description") ?? "") === "") {
+    findings.push({ file, problem: "frontmatter has no `description`" });
+  }
+  if (frontmatter.body.trim() === "") {
+    findings.push({ file, problem: "the agent has no body" });
+  }
+  return findings;
+}
+
+/**
+ * Check one skill: `SKILL.md` present, with frontmatter whose `name` is the
+ * directory's name and a non-empty `description`.
+ *
+ * @param dir - The skill directory relative to the workspace root.
+ * @param text - The `SKILL.md` text, or `undefined` when missing.
+ */
+export function checkSkill(dir: string, text: string | undefined): Finding[] {
+  const file = `${dir}/SKILL.md`;
+  if (text === undefined) {
+    return [{ file, problem: "the skill directory has no SKILL.md" }];
+  }
+  const frontmatter = parseFrontmatter(text);
+  if (frontmatter === undefined) {
+    return [{ file, problem: "no frontmatter: the file must start with a `---` block" }];
+  }
+  const findings: Finding[] = [];
+  const dirName = dir.split("/").at(-1) ?? "";
+  const name = frontmatter.fields.get("name") ?? "";
+  if (name === "") {
+    findings.push({ file, problem: "frontmatter has no `name`" });
+  } else if (name !== dirName) {
+    findings.push({ file, problem: `frontmatter \`name\` is "${name}" but the directory is "${dirName}"` });
+  }
+  if ((frontmatter.fields.get("description") ?? "") === "") {
+    findings.push({ file, problem: "frontmatter has no `description`" });
+  }
+  if (frontmatter.body.trim() === "") {
+    findings.push({ file, problem: "the skill has no body" });
+  }
+  return findings;
+}
+
+/** The text of one `## ` section: from its heading to the next `## ` heading. */
+function section(body: string, heading: string): string | undefined {
+  const lines = body.split("\n");
+  const start = lines.findIndex((line) => line.trim() === heading);
+  if (start === -1) {
+    return undefined;
+  }
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith("## "));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+}
+
+/**
+ * Check that a role names its layers as the design assigns them: every
+ * place it owns appears under the owns heading and not under the never
+ * heading, and every place it never touches the other way round. The two
+ * lists must cover all four places, so a fresh agent is never left to guess
+ * about one.
+ *
+ * @param role - The role's expected assignment.
+ * @param file - The agent's path for findings.
+ * @param body - The agent's body after the frontmatter.
+ */
+export function checkRole(role: Role, file: string, body: string): Finding[] {
+  const findings: Finding[] = [];
+  const owns = section(body, OWNS_HEADING);
+  const never = section(body, NEVER_HEADING);
+  if (owns === undefined) {
+    findings.push({ file, problem: `no \`${OWNS_HEADING}\` section` });
+  }
+  if (never === undefined) {
+    findings.push({ file, problem: `no \`${NEVER_HEADING}\` section` });
+  }
+  if (owns === undefined || never === undefined) {
+    return findings;
+  }
+  for (const place of LAYER_PLACES) {
+    const expectOwned = role.owns.includes(place);
+    const expectNever = role.never.includes(place);
+    if (!expectOwned && !expectNever) {
+      findings.push({ file, problem: `the check's ROLES table does not assign ${place} for ${role.name}` });
+      continue;
+    }
+    const inOwns = owns.includes(place);
+    const inNever = never.includes(place);
+    if (expectOwned && !inOwns) {
+      findings.push({ file, problem: `${place} is the ${role.name}'s but is not named under \`${OWNS_HEADING}\`` });
+    }
+    if (expectOwned && inNever) {
+      findings.push({ file, problem: `${place} is the ${role.name}'s but is named under \`${NEVER_HEADING}\`` });
+    }
+    if (expectNever && !inNever) {
+      findings.push({ file, problem: `${place} is not the ${role.name}'s but is not named under \`${NEVER_HEADING}\`` });
+    }
+    if (expectNever && inOwns) {
+      findings.push({ file, problem: `${place} is not the ${role.name}'s but is named under \`${OWNS_HEADING}\`` });
+    }
+  }
+  return findings;
+}
+
+/**
+ * Check the reader's tools: a `tools` allowlist that is a non-empty subset
+ * of the read tools. With an allowlist, every tool not named is denied, so
+ * this is what bars the reader from running the project, the headless deck
+ * and the simulator and from any browser tool. An omitted `tools` would
+ * inherit everything, and a denylist would miss a tool added later.
+ *
+ * @param file - The reader's path for findings.
+ * @param fields - The reader's frontmatter fields.
+ */
+export function checkReaderTools(file: string, fields: ReadonlyMap<string, string>): Finding[] {
+  const tools = (fields.get("tools") ?? "")
+    .split(",")
+    .map((tool) => tool.trim().replace(/^["']|["']$/g, ""))
+    .filter((tool) => tool !== "");
+  if (tools.length === 0) {
+    return [{ file, problem: "the reader must list `tools`; without the allowlist it inherits every tool" }];
+  }
+  const findings: Finding[] = [];
+  for (const tool of tools) {
+    if (!READ_TOOLS.includes(tool)) {
+      findings.push({ file, problem: `the reader may not have the tool "${tool}"; only ${READ_TOOLS.join(", ")}` });
+    }
+  }
+  if (!tools.includes("Read")) {
+    findings.push({ file, problem: "the reader must have `Read`" });
+  }
+  return findings;
+}
+
+/** A relative link or a plugin-root path named in a markdown file. */
+export interface Reference {
+  /** The file the reference is in, relative to the workspace root. */
+  readonly file: string;
+  /** The path as written. */
+  readonly target: string;
+  /** The path it resolves to, relative to the workspace root with `/` separators. */
+  readonly resolved: string;
+}
+
+/** A path relative to the workspace root with `/` separators and no trailing slash, so a directory reference compares equal to the directory's entry. */
+function asPath(path: string): string {
+  return normalize(path).split(sep).join("/").replace(/\/+$/, "");
+}
+
+/**
+ * Every relative markdown link (`[text](path)`) and every
+ * `${CLAUDE_PLUGIN_ROOT}/path` in a plugin markdown file, resolved. Links to
+ * URLs and anchors alone are not references.
+ *
+ * @param file - The markdown file's path relative to the workspace root.
+ * @param text - Its text.
+ */
+export function findReferences(file: string, text: string): Reference[] {
+  const references: Reference[] = [];
+  const dir = dirname(file);
+  for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+    const target = (match[1] ?? "").replace(/#.*$/, "");
+    if (target === "" || /^[a-z][a-z0-9+.-]*:/i.test(target)) {
+      continue;
+    }
+    references.push({ file, target, resolved: asPath(join(dir, target)) });
+  }
+  for (const match of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9_./-]+)/g)) {
+    const target = match[1] ?? "";
+    references.push({ file, target: `\${CLAUDE_PLUGIN_ROOT}/${target}`, resolved: asPath(join(PLUGIN_DIR, target)) });
+  }
+  return references;
+}
+
+/**
+ * Check that every reference resolves to a file or directory, and that the
+ * guide's README is named by each file that must name it.
+ *
+ * @param markdown - The plugin's markdown files, keyed by path relative to the workspace root.
+ * @param exists - Whether a path relative to the workspace root exists.
+ */
+export function checkReferences(markdown: ReadonlyMap<string, string>, exists: (path: string) => boolean): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of markdown) {
+    for (const reference of findReferences(file, text)) {
+      if (!exists(reference.resolved)) {
+        findings.push({ file, problem: `the link "${reference.target}" resolves to ${reference.resolved}, which does not exist` });
+      }
+    }
+  }
+  for (const reader of GUIDE_READERS) {
+    const file = `${PLUGIN_DIR}/${reader}`;
+    const text = markdown.get(file);
+    if (text === undefined) {
+      findings.push({ file, problem: "missing; it must exist and name the integrations guide" });
+      continue;
+    }
+    const namesGuide = findReferences(file, text).some((reference) => reference.resolved === `${PLUGIN_DIR}/${GUIDE_README}` || reference.resolved === `${PLUGIN_DIR}/${dirname(GUIDE_README)}`);
+    if (!namesGuide) {
+      findings.push({ file, problem: `does not link to the integrations guide (${GUIDE_README})` });
+    }
+  }
+  return findings;
+}
+
+/** The plugin as read from disk. */
+export interface PluginFiles {
+  readonly manifest: string | undefined;
+  readonly marketplace: string | undefined;
+  /** Agent files keyed by path relative to the workspace root. */
+  readonly agents: ReadonlyMap<string, string>;
+  /** Skill directories (relative to the workspace root) to their `SKILL.md` text, or `undefined` when missing. */
+  readonly skills: ReadonlyMap<string, string | undefined>;
+  /** Every markdown file under the plugin, keyed by path relative to the workspace root. */
+  readonly markdown: ReadonlyMap<string, string>;
+  /** Every path under the plugin (files and directories), relative to the workspace root. */
+  readonly paths: ReadonlySet<string>;
+}
+
+async function readIfPresent(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Read the plugin from the workspace.
+ *
+ * @param root - The workspace root.
+ */
+export async function readPlugin(root: string): Promise<PluginFiles> {
+  const pluginRoot = join(root, PLUGIN_DIR);
+  const agents = new Map<string, string>();
+  const skills = new Map<string, string | undefined>();
+  const markdown = new Map<string, string>();
+  const paths = new Set<string>([PLUGIN_DIR]);
+
+  async function walk(dir: string): Promise<void> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      const rel = relative(root, path).split(sep).join("/");
+      paths.add(rel);
+      if (entry.isDirectory()) {
+        await walk(path);
+      } else if (entry.isFile() && entry.name.endsWith(".md")) {
+        markdown.set(rel, await readFile(path, "utf8"));
+      }
+    }
+  }
+  await walk(pluginRoot);
+
+  for (const [rel, text] of markdown) {
+    if (rel.startsWith(`${PLUGIN_DIR}/agents/`)) {
+      agents.set(rel, text);
+    }
+  }
+  const skillsDir = join(pluginRoot, "skills");
+  try {
+    for (const entry of await readdir(skillsDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        const rel = `${PLUGIN_DIR}/skills/${entry.name}`;
+        skills.set(rel, markdown.get(`${rel}/SKILL.md`));
+      }
+    }
+  } catch {
+    // no skills directory: reported by checkPlugin
+  }
+
+  return {
+    manifest: await readIfPresent(join(pluginRoot, ".claude-plugin", "plugin.json")),
+    marketplace: await readIfPresent(join(root, ".claude-plugin", "marketplace.json")),
+    agents,
+    skills,
+    markdown,
+    paths,
+  };
+}
+
+/**
+ * Every structural check on the plugin as read.
+ *
+ * @returns The findings, empty when the plugin is sound.
+ */
+export function checkPlugin(files: PluginFiles): Finding[] {
+  const findings: Finding[] = [...checkManifest(files.manifest), ...checkMarketplace(files.marketplace)];
+
+  if (files.agents.size === 0) {
+    findings.push({ file: `${PLUGIN_DIR}/agents`, problem: "no agent definitions" });
+  }
+  for (const [file, text] of files.agents) {
+    findings.push(...checkAgent(file, text));
+  }
+  for (const role of ROLES) {
+    const file = `${PLUGIN_DIR}/agents/${role.name}.md`;
+    const text = files.agents.get(file);
+    if (text === undefined) {
+      findings.push({ file, problem: `the ${role.name} is missing` });
+      continue;
+    }
+    const frontmatter = parseFrontmatter(text);
+    if (frontmatter !== undefined) {
+      findings.push(...checkRole(role, file, frontmatter.body));
+    }
+  }
+  const readerFile = `${PLUGIN_DIR}/agents/${READER}.md`;
+  const readerText = files.agents.get(readerFile);
+  if (readerText === undefined) {
+    findings.push({ file: readerFile, problem: "the reader is missing" });
+  } else {
+    const frontmatter = parseFrontmatter(readerText);
+    if (frontmatter !== undefined) {
+      findings.push(...checkReaderTools(readerFile, frontmatter.fields));
+    }
+  }
+
+  if (files.skills.size === 0) {
+    findings.push({ file: `${PLUGIN_DIR}/skills`, problem: "no skills" });
+  }
+  for (const [dir, text] of files.skills) {
+    findings.push(...checkSkill(dir, text));
+  }
+
+  findings.push(...checkReferences(files.markdown, (path) => files.paths.has(path)));
+  return findings;
+}
+
+/** What running the official validator came to. */
+export type OfficialVerdict =
+  | { readonly status: "ok"; readonly detail: string }
+  | { readonly status: "failed"; readonly detail: string }
+  | { readonly status: "skipped"; readonly detail: string };
+
+/** Whether an executable of that name sits in any `PATH` directory. */
+export async function onPath(command: string, path = process.env["PATH"] ?? ""): Promise<boolean> {
+  for (const dir of path.split(delimiter).filter((entry) => entry !== "")) {
+    try {
+      await access(join(dir, command), constants.X_OK);
+      return true;
+    } catch {
+      // not in this directory
+    }
+  }
+  return false;
+}
+
+const run = promisify(execFile);
+
+/** A child process's captured stream as text; anything that is not a string is nothing. */
+function textOf(stream: unknown): string {
+  return typeof stream === "string" ? stream : "";
+}
+
+/**
+ * Run `claude plugin validate --strict` on the plugin and on the marketplace
+ * when the `claude` command is present. Its absence is a skip, said aloud,
+ * because CI has no `claude` and the structural checks are what hold there.
+ *
+ * @param root - The workspace root.
+ */
+export async function officialValidation(root: string): Promise<OfficialVerdict> {
+  if (!(await onPath("claude"))) {
+    return { status: "skipped", detail: "the `claude` command is not on the PATH; `claude plugin validate --strict` was not run" };
+  }
+  const targets = [PLUGIN_DIR, "."];
+  for (const target of targets) {
+    try {
+      await run("claude", ["plugin", "validate", "--strict", target], { cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+    } catch (error: unknown) {
+      const output = isRecord(error) ? `${textOf(error["stdout"])}${textOf(error["stderr"])}` : String(error);
+      return { status: "failed", detail: `claude plugin validate --strict ${target}:\n${output.trim()}` };
+    }
+  }
+  return { status: "ok", detail: `claude plugin validate --strict passed on ${targets.join(" and ")}` };
+}
+
+/**
+ * The report as the command prints it: one line per finding, then the
+ * official validator's verdict.
+ */
+export function formatReport(findings: readonly Finding[], official: OfficialVerdict): string[] {
+  const lines = findings.map((finding) => `deck-kit: ${finding.file}: ${finding.problem}`);
+  const label = official.status === "ok" ? "ok" : official.status === "failed" ? "FAILED" : "skipped";
+  lines.push(`deck-kit: ${label}: ${official.detail}`);
+  return lines;
+}
+
+/** Whether `stat` succeeds for a path. Exported for the command. */
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}

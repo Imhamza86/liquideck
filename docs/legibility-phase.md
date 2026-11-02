@@ -122,6 +122,13 @@ The agent researches before it proposes (Mike's), in this order:
   obtains the code fails regardless of what it builds.
 - **GitHub and npm**, for runtime dependencies and design-time tools, with
   a license check on anything used.
+  Call (Mike, ticket 18): the license check also decides whether a
+  Marketplace plugin's code may be read when its author publishes it on
+  GitHub. A license that permits the deck's use makes it fine to look at,
+  and GPL permits it unless the user sells their deck or plugin; the
+  Marketplace line is about obtaining code through the Marketplace. The dry
+  run (finding 07) raised the question when the designer read two such
+  repositories.
 - **The app's own automation documentation**, for what is actually
   possible.
 
@@ -659,6 +666,85 @@ not verify a claim without a running OmniFocus or a deck (the target form
 the plugin, whether OmniJS's `DueSoon` follows the user's setting) it says
 so rather than guessing, since a designer who trusts a guess builds on it.
 
+Decided (ticket 18), the plugin's shape: `deck-kit/` holds the manifest
+(`.claude-plugin/plugin.json`), `agents/`, `skills/`, `integrations/` and a
+README, and the marketplace file sits at the repository root,
+`.claude-plugin/marketplace.json`, naming the marketplace `liquideck` with
+one entry sourced from `./deck-kit`. So a checkout of this repository is the
+marketplace: `claude plugin marketplace add <path>` and `claude plugin
+install deck-kit@liquideck`, and the same `owner/repo` form once the
+repository is public. The reason is the format's: a marketplace is a
+directory whose `.claude-plugin/marketplace.json` lists plugins by path from
+that directory, the repository is the natural one, and a second plugin later
+is a second entry rather than a second marketplace. The root `.claude-plugin/`
+is a different directory from `.claude/`, which stays the supervisor's. The
+marketplace added from a path reads the plugin's files in place, so an edit
+to the branch is live at the next session, which is what the dry run needs.
+
+Decided (ticket 18), three definitions, not two: the prediction subject is a
+third, read-only definition, the **reader**, rather than a mode of the
+curator. A subagent's tools are fixed in its frontmatter when it is
+dispatched, not by the prompt it is given, so one definition cannot both run
+`pnpm run check` to prove a client (the curator must) and be barred from
+running anything (the subject must); a "mode" would have been a rule in
+prose where the design asks for denied tools. The reader carries `tools:
+Read, Grep, Glob`, an allowlist rather than a denylist, so every other tool
+(Bash, Write, Edit, every browser and MCP tool) is denied by omission and a
+tool that does not exist yet is denied too; the structural check verifies
+that the allowlist is within those three. Its body says what the three
+rules forbid and why (running the project or the simulator is reading the
+answer sheet; a frame is the ground truth; a fix is someone else's
+question), and asks for file and line with every prediction so a wrong
+answer points at the place that misread.
+
+Decided (ticket 18), what a role carries and what a skill carries: the
+skills are for the orchestrating agent, which has them loaded; a role's
+definition carries its boundaries and the rules that are the role's own
+(its layers under two fixed headings, the Marketplace line for the designer,
+the guide before the search for the curator, the stale-not-zero and
+key-from-a-file rules for the client) and points at the skill files by
+`${CLAUDE_PLUGIN_ROOT}` path for the steps. Repeating the steps in the
+roles would make every sentence read twice on every deck, against the
+standard; and whether a plugin agent's `skills:` preload resolves a plugin
+skill is not documented, so a path the agent can read is used instead. The
+designer and the curator inherit every tool, because the designer runs the
+simulator and the curator may need a design-time MCP server; what they must
+not do is said in words, and the layer check catches a slip in code.
+
+Decided (ticket 18), five skills, the four the ticket names plus `arc`: the
+arc is the skill that fires on the user's sentence, gives the order of the
+four and says which role does each, and carries the rule that the
+orchestrating agent writes nothing under `src/`, since layers enforced by
+who may touch what are decorative if the orchestrator writes anywhere.
+Without it the four are four pages with no page saying their order, and the
+order is the thing the dry run measures. Each skill is one purpose and
+under a page; the Marketplace line and the mocked-source line are each
+stated once in the research skill and once in the arc as the two lines that
+fail a run outright, because those two are the rules a run cannot recover
+from.
+
+Decided (ticket 18), the structural check (`scripts/deck-kit/`, `pnpm run
+check:deck-kit`, CI): the manifest and the marketplace entry parse and agree
+on the name (the entry name is the install id, the manifest name the
+skills' prefix, and a mismatch fails an install); every agent has `name`
+equal to its file and a `description`, every skill directory a `SKILL.md`
+named after it; the two role headings are fixed strings (`## Layers you
+own`, `## Layers you never touch`) and the assignment of the four places is
+a table in the check, so an edit to prose cannot swap a layer silently;
+the reader's allowlist is checked; and every relative link and
+`${CLAUDE_PLUGIN_ROOT}` path in the plugin resolves, which is how "the guide
+is reachable" is proved (the README, the curator and the research skill
+must each name it). The official `claude plugin validate --strict` runs on
+the plugin and the marketplace when `claude` is on the `PATH` and is a
+spoken skip otherwise, as the registry is for the guide's check, because
+CI has no `claude` and the structural checks are what hold there.
+
+Decided (ticket 18), the prepare step gets a command: `node
+scripts/fixtures/prepare.ts <fixture> <name>` copies the fixture to
+`temp/<name>` and prints the path. The runner exported the step for exactly
+this use and had no command for it; the dry run is the first run that
+needs a copy without a scenario.
+
 ## Measurement
 
 The fixture runner from the build phase is the scoring side. Its three
@@ -703,7 +789,8 @@ explain them.
   below the last. The phase does not end on a passing toy: it ends when
   the share holds at whole-deck scale (below).
 - **Prediction accuracy** (Mike's). Legible code can be read. After the
-  run, a fresh agent with the curator's definition, not the one that wrote
+  run, a fresh agent with the reader's definition (decided under "The
+  instrument", ticket 18), not the one that wrote
   the code, is shown the project and asked, for a set of interactions,
   what will happen and what will render: "the user long-presses the
   overdue key", "the source reports stale", "the dial is pressed twice".
@@ -863,6 +950,17 @@ reorder.
    marker when the server is down. Unverified claims are marked as such.
 10. **Deck-kit.** Subagent definitions and skills for the arc. Proof: a
    dry run of the OmniFocus scenario by the supervisor against mocks.
+   Decided: `deck-kit/` as a Claude Code plugin with the marketplace file
+   at the repository root (`deck-kit@liquideck`); three subagents, the
+   designer (buttons, flows, layout; the Marketplace research and its
+   line), the curator (sources and the guide; the guide before the search;
+   the route and the permission prompt) and the read-only reader for the
+   prediction check, since denied tools live in a definition's frontmatter
+   and not in a mode; five skills, `arc` and the four steps; the structural
+   check in `scripts/deck-kit/` with the layer assignment as its table;
+   the prepare command for a fresh copy; and
+   `findings/07-deck-kit-dry-run.md` holding the persona and the protocol,
+   with the results the supervisor's to fill before merge.
 11. **The OmniFocus scenario and the first eval run.** The agent-driven
     scenario, its user persona, the results file, and a recorded first run
     with its intent share, prediction accuracy and findings filed, and the

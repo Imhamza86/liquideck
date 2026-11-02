@@ -1,0 +1,191 @@
+/**
+ * Tests for the deck-kit structural check.
+ *
+ * Each check is tried on small texts written here, for the thing it accepts
+ * and the thing it refuses, and then the real plugin under `deck-kit/` is
+ * read from disk and must come through with no finding. The official
+ * validator is not run here: its presence depends on the machine.
+ *
+ * @see https://code.claude.com/docs/en/plugins-reference for the manifest fields.
+ * @see https://code.claude.com/docs/en/plugin-marketplaces for the marketplace file.
+ * @see https://code.claude.com/docs/en/sub-agents for subagent frontmatter (`name`, `description`, `tools`).
+ */
+import { describe, expect, it } from "vitest";
+
+import {
+  GUIDE_READERS,
+  LAYER_PLACES,
+  NEVER_HEADING,
+  OWNS_HEADING,
+  PLUGIN_DIR,
+  READ_TOOLS,
+  ROLES,
+  checkAgent,
+  checkManifest,
+  checkMarketplace,
+  checkPlugin,
+  checkReaderTools,
+  checkReferences,
+  checkRole,
+  checkSkill,
+  findReferences,
+  formatReport,
+  parseFrontmatter,
+  readPlugin,
+} from "./deck-kit.ts";
+
+const ROOT = new URL("../../", import.meta.url).pathname;
+
+const problems = (findings: readonly { problem: string }[]): string[] => findings.map((finding) => finding.problem);
+
+describe("parseFrontmatter", () => {
+  it("reads key: value fields and the body", () => {
+    const parsed = parseFrontmatter("---\nname: designer\ndescription: Designs keys.\n---\n\nBody here.\n");
+    expect(parsed?.fields.get("name")).toBe("designer");
+    expect(parsed?.fields.get("description")).toBe("Designs keys.");
+    expect(parsed?.body.trim()).toBe("Body here.");
+  });
+
+  it("joins a YAML list into the key's value, the other spelling of `tools`", () => {
+    const parsed = parseFrontmatter("---\nname: reader\ntools:\n  - Read\n  - Grep\n---\n");
+    expect(parsed?.fields.get("tools")).toBe("Read, Grep");
+  });
+
+  it("is undefined when the file does not start with frontmatter or the block is not closed", () => {
+    expect(parseFrontmatter("# No frontmatter\n")).toBeUndefined();
+    expect(parseFrontmatter("---\nname: x\n")).toBeUndefined();
+  });
+});
+
+describe("checkManifest", () => {
+  const manifest = { name: "deck-kit", version: "0.1.0", description: "d", author: { name: "Mike North" } };
+
+  it("accepts a manifest with the name, version, description and author", () => {
+    expect(checkManifest(JSON.stringify(manifest))).toEqual([]);
+  });
+
+  it("refuses a missing file, invalid JSON, the wrong name, and a missing version, description or author", () => {
+    expect(problems(checkManifest(undefined))).toEqual(["the plugin manifest is missing"]);
+    expect(problems(checkManifest("{"))[0]).toMatch(/not valid JSON/);
+    expect(problems(checkManifest(JSON.stringify({ ...manifest, name: "deckkit" })))).toEqual(['"name" must be "deck-kit"']);
+    expect(problems(checkManifest(JSON.stringify({ name: "deck-kit" })))).toEqual(['"version" is missing', '"description" is missing', '"author.name" is missing']);
+  });
+});
+
+describe("checkMarketplace", () => {
+  const marketplace = { name: "liquideck", owner: { name: "Mike North" }, plugins: [{ name: "deck-kit", source: "./deck-kit" }] };
+
+  it("accepts one entry named as the manifest is, sourced from the plugin's directory", () => {
+    expect(checkMarketplace(JSON.stringify(marketplace))).toEqual([]);
+  });
+
+  it("refuses a missing owner, no deck-kit entry, two of them, and another source", () => {
+    expect(problems(checkMarketplace(JSON.stringify({ ...marketplace, owner: {} })))).toEqual(['"owner.name" is missing']);
+    expect(problems(checkMarketplace(JSON.stringify({ ...marketplace, plugins: [] })))).toEqual(['exactly one plugin entry must be named "deck-kit"; found 0']);
+    expect(problems(checkMarketplace(JSON.stringify({ ...marketplace, plugins: [...marketplace.plugins, ...marketplace.plugins] })))[0]).toMatch(/found 2/);
+    expect(problems(checkMarketplace(JSON.stringify({ ...marketplace, plugins: [{ name: "deck-kit", source: "./plugins/deck-kit" }] })))[0]).toMatch(/source must be "\.\/deck-kit"/);
+  });
+});
+
+describe("checkAgent", () => {
+  it("accepts a named, described agent with a body", () => {
+    expect(checkAgent("deck-kit/agents/designer.md", "---\nname: designer\ndescription: Designs.\n---\nYou are the designer.\n")).toEqual([]);
+  });
+
+  it("refuses no frontmatter, a name that is not the file's, a colon, no description and no body", () => {
+    expect(problems(checkAgent("deck-kit/agents/designer.md", "You are the designer.\n"))[0]).toMatch(/no frontmatter/);
+    expect(problems(checkAgent("deck-kit/agents/designer.md", "---\nname: the-designer\ndescription: d\n---\nbody\n"))[0]).toMatch(/is "the-designer" but the file is "designer.md"/);
+    expect(problems(checkAgent("deck-kit/agents/a:b.md", "---\nname: a:b\ndescription: d\n---\nbody\n"))[0]).toMatch(/must not contain `:`/);
+    expect(problems(checkAgent("deck-kit/agents/designer.md", "---\nname: designer\n---\n"))).toEqual(["frontmatter has no `description`", "the agent has no body"]);
+  });
+});
+
+describe("checkSkill", () => {
+  it("accepts a SKILL.md named after its directory with a description and a body", () => {
+    expect(checkSkill("deck-kit/skills/arc", "---\nname: arc\ndescription: The order.\n---\n# The arc\n")).toEqual([]);
+  });
+
+  it("refuses a missing SKILL.md and a name that is not the directory's", () => {
+    expect(problems(checkSkill("deck-kit/skills/arc", undefined))).toEqual(["the skill directory has no SKILL.md"]);
+    expect(problems(checkSkill("deck-kit/skills/arc", "---\nname: the-arc\ndescription: d\n---\nbody\n"))[0]).toMatch(/is "the-arc" but the directory is "arc"/);
+  });
+});
+
+describe("checkRole", () => {
+  const designer = ROLES[0];
+  const body = (owns: string, never: string): string => `Intro.\n\n${OWNS_HEADING}\n\n${owns}\n\n${NEVER_HEADING}\n\n${never}\n\n## Later\n\nsrc/sources/ mentioned again here is fine.\n`;
+
+  it("accepts a role that names every place under the right heading", () => {
+    expect(designer).toBeDefined();
+    if (designer === undefined) {
+      return;
+    }
+    expect(checkRole(designer, "f", body("- `src/buttons/`\n- `src/flows/`\n- `src/layout.ts`", "- `src/sources/`"))).toEqual([]);
+  });
+
+  it("refuses a missing heading, an owned place left out, and a place under the wrong heading", () => {
+    if (designer === undefined) {
+      return;
+    }
+    expect(problems(checkRole(designer, "f", `${OWNS_HEADING}\n- src/buttons/\n`))).toEqual([`no \`${NEVER_HEADING}\` section`]);
+    expect(problems(checkRole(designer, "f", body("- `src/buttons/`\n- `src/flows/`", "- `src/sources/`")))).toEqual(["src/layout.ts is the designer's but is not named under `## Layers you own`"]);
+    expect(problems(checkRole(designer, "f", body("- `src/buttons/`\n- `src/flows/`\n- `src/layout.ts`\n- `src/sources/`", "- `src/sources/`")))).toEqual(["src/sources/ is not the designer's but is named under `## Layers you own`"]);
+  });
+
+  it("covers every layer place between the two roles' lists", () => {
+    for (const role of ROLES) {
+      expect([...role.owns, ...role.never].sort()).toEqual([...LAYER_PLACES].sort());
+    }
+  });
+});
+
+describe("checkReaderTools", () => {
+  it("accepts an allowlist within the read tools, in either spelling", () => {
+    expect(checkReaderTools("f", new Map([["tools", "Read, Grep, Glob"]]))).toEqual([]);
+    expect(checkReaderTools("f", new Map([["tools", '["Read", "Grep"]'.replace(/[[\]]/g, "")]]))).toEqual([]);
+  });
+
+  it("refuses no allowlist, a tool that runs things, and an allowlist without Read", () => {
+    expect(problems(checkReaderTools("f", new Map()))[0]).toMatch(/must list `tools`/);
+    expect(problems(checkReaderTools("f", new Map([["tools", "Read, Bash"]])))).toEqual([`the reader may not have the tool "Bash"; only ${READ_TOOLS.join(", ")}`]);
+    expect(problems(checkReaderTools("f", new Map([["tools", "Grep"]])))).toEqual(["the reader must have `Read`"]);
+  });
+});
+
+describe("references", () => {
+  it("finds relative links and plugin-root paths, and ignores URLs and anchors", () => {
+    const text = "[guide](../integrations/README.md) [site](https://example.com) [here](#anchor) ${CLAUDE_PLUGIN_ROOT}/skills/arc/SKILL.md";
+    expect(findReferences("deck-kit/agents/curator.md", text).map((reference) => reference.resolved)).toEqual(["deck-kit/integrations/README.md", "deck-kit/skills/arc/SKILL.md"]);
+  });
+
+  it("refuses a link to a missing file and a guide reader that does not name the guide", () => {
+    const markdown = new Map<string, string>([
+      ["deck-kit/README.md", "[guide](integrations/README.md) [gone](missing.md)"],
+      ["deck-kit/agents/curator.md", "No link to the guide here."],
+      ["deck-kit/skills/research-before-proposing/SKILL.md", "${CLAUDE_PLUGIN_ROOT}/integrations/README.md"],
+    ]);
+    const exists = (path: string): boolean => path === "deck-kit/integrations/README.md";
+    expect(checkReferences(markdown, exists)).toEqual([
+      { file: "deck-kit/README.md", problem: 'the link "missing.md" resolves to deck-kit/missing.md, which does not exist' },
+      { file: "deck-kit/agents/curator.md", problem: "does not link to the integrations guide (integrations/README.md)" },
+    ]);
+  });
+});
+
+describe("formatReport", () => {
+  it("prints one line per finding and the official verdict", () => {
+    expect(formatReport([{ file: "a", problem: "b" }], { status: "skipped", detail: "no claude" })).toEqual(["deck-kit: a: b", "deck-kit: skipped: no claude"]);
+  });
+});
+
+describe("the real plugin", () => {
+  it("is structurally sound, with the two roles, the reader and the five skills", async () => {
+    const files = await readPlugin(ROOT);
+    expect(checkPlugin(files)).toEqual([]);
+    expect([...files.agents.keys()].sort()).toEqual([`${PLUGIN_DIR}/agents/curator.md`, `${PLUGIN_DIR}/agents/designer.md`, `${PLUGIN_DIR}/agents/reader.md`]);
+    expect([...files.skills.keys()].map((dir) => dir.split("/").at(-1)).sort()).toEqual(["arc", "before-any-code", "build-a-key", "research-before-proposing", "tell-the-user"]);
+    for (const reader of GUIDE_READERS) {
+      expect(files.markdown.has(`${PLUGIN_DIR}/${reader}`)).toBe(true);
+    }
+  });
+});

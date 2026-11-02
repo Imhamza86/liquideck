@@ -1,0 +1,40 @@
+---
+name: build-a-key
+description: This skill should be used when building an agreed design into a LiquiDeck user project: adding a key, a flow or a source, wiring a key to a source, or binding a press to an action. It gives the walk through the project's layers, in order, from the source to a green `pnpm run check`.
+---
+
+# Build a key
+
+A LiquiDeck user project has four places under `src/`, one per layer, and the walk goes through them in order. Each layer is written by the role that owns it and tested on its own; nothing is written outside these places, and `pnpm run check:layers` names any import that crosses a layer.
+
+## 0. Learn the API from what ships
+
+The authoring API is documented in the declaration file `@liquideck/core` ships (`node_modules/@liquideck/core/dist/index.d.ts`), with a doc comment on every symbol; `@liquideck/testing` documents the headless surface and the mock the same way. Read the symbols the step needs before writing it, and read the project's existing files in the same layer for the house style. The project's `README.md` says what each layer is for and what is already there.
+
+## 1. The source (the curator)
+
+`src/sources/<app>.ts`: one client per app with `defineSource`: a name, the shape of its data (the fields the keys will show, with their kinds), a cadence, a fetch, and each action the app offers as a sink. Business logic lives here: which tasks count as past due is the client's, not a key's. A failed fetch rejects; the runtime marks the last data stale, so the client never catches its way to a zero. Test: `test/<app>.test.ts` drives the client's logic on data the test writes, and proves the shape with `mockSource`; nothing touches the real app.
+
+## 2. A flow, if the key has a mode (the designer)
+
+Only when something changes what an input does: a dial that adjusts one thing until pressed and then another, a key that expands into a row of keys and gives it back. `src/flows/<name>.ts` with `defineFlow`: a reducer, its children, the actions it fires by name and payload kind, and a pure `surface`. A value a key shows is not a flow; it is a button.
+
+## 3. The button (the designer)
+
+`src/buttons/<name>.ts` with `defineButton`: the data it accepts (a field of the source's shape), its initial state, how an input event changes the state, the actions it fires by name, and `render`, the pure function from state and freshness to a frame. Write what the design says and nothing else: the colour, the label, the text, what stale looks like, what a hold fires. The button names no source and no sink.
+
+## 4. The layout entry (the designer)
+
+`src/layout.ts`: the key's slot, its button, the source that feeds it (`source:`), and the sink each action reaches (`actions:`), bound to the client's action. A flow is placed on a dial, or on a home key with the region it may borrow. The compiler checks the source against what the button accepts and the sinks against the actions it declares, so a mismatch is an error on the layout line.
+
+## 5. Tests against the mock (both roles, their own layers)
+
+`test/<key>.test.ts` mounts the whole layout on the headless deck (`createHeadlessDeck` from `@liquideck/testing`) with `mockSource` in the source's place and a recorder in each sink's place, moves the deck's clock past a cadence, delivers the presses, and asserts the render descriptions written by hand from the design: the frame before the first data, the frame with data, the frame when the mock fails and the data goes stale, what a hold fires. Expected values come from the design, never from running the code and copying what came out.
+
+## 6. `pnpm run check` in the project
+
+Types, the layer check and the tests, green, before anything is said to be done. A failure in `check:layers` is a file in the wrong layer or an import across one, and the fix is to move it, not to widen a rule.
+
+## Throughout
+
+Every line that exists to satisfy the framework rather than to express the design, and would read the same in any deck, is written as short as the API allows and listed in the report: those lines are LiquiDeck's findings, and the user is not told about them, the project is.

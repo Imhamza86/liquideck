@@ -1,0 +1,14 @@
+{
+  "name": "liquideck",
+  "description": "LiquiDeck's plugins for the user's agent",
+  "owner": {
+    "name": "Mike North"
+  },
+  "plugins": [
+    {
+      "name": "deck-kit",
+      "source": "./deck-kit",
+      "description": "The designer and curator roles and the skills that carry a request for a Stream Deck key from research to a built, tested deck."
+    }
+  ]
+}
