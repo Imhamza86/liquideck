@@ -549,8 +549,10 @@ function gestureOf(downAt: number, upAt: number): "short" | "hold" {
  * layout never feeds anything from, a flow's dial, home or region fails the
  * checks `bindActions` makes, sinks are supplied for a slot, dial or home
  * nothing sits on, `real`, `failing` or `data` names a source or a sink the
- * layout does not or names one source two ways, or `data` names a source
- * twice or gives one data its schema refuses.
+ * layout does not or names one source two ways, `real` and `failing` both
+ * name one sink, `data` names a source twice or gives one data its schema
+ * refuses, or `secrets` supplies a secret that no source the layout names
+ * declares.
  *
  * @public
  */
@@ -903,9 +905,10 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
 }
 
 /**
- * Mount a layout on a headless deck and start it: the deck's clock starts,
- * every source is refreshed once, and the promise resolves once what each
- * refresh brought has reached its keys.
+ * Mount a layout on a headless deck and start it: the deck's clock ticks
+ * once, at `0`, every source is refreshed once, and the promise resolves
+ * once what each refresh brought has reached its keys. The clock then moves
+ * only when {@link HeadlessDeck.advance} moves it.
  *
  * This is how the real deck starts, and the way to mount a layout for a
  * test that asserts what keys show once their sources have answered. Give
@@ -915,9 +918,9 @@ export function createHeadlessDeck(layout: DeckLayout, options: HeadlessDeckOpti
  * before any data. A source named in `failing` has failed its first
  * refresh, so its keys show what they show before any data. To change what
  * any source serves partway through, {@link HeadlessDeck.source} hands back
- * the mock standing in for it, to `fail` or `serve` anew. The clock stands at `0` and moves as {@link HeadlessDeck.advance} moves it: advance
- * by a source's cadence to see its next refresh, and down, advance and up
- * to hold a key. Everything else is as {@link createHeadlessDeck} mounts it.
+ * the mock standing in for it, to `fail` or `serve` anew. Advance by a
+ * source's cadence to see its next refresh, and down, advance and up to
+ * hold a key. Everything else is as {@link createHeadlessDeck} mounts it.
  *
  * @example
  * ```ts

@@ -155,8 +155,9 @@ export interface StandInsOptions {
    * `RangeError` naming the source when an entry breaks that rule, and
    * naming the field when the data is not what the source's schema allows.
    * On a headless deck, {@link HeadlessDeck.source} hands the test the mock
-   * to `fail` or `serve` anew partway through. Defaults to none, so every
-   * source serves generated data.
+   * to `fail` or `serve` anew partway through. Defaults to none: a source
+   * nothing here serves, that `sources` does not supply and that `real` and
+   * `failing` do not name, stands in as a mock serving generated data.
    */
   readonly data?: readonly Serving<unknown>[];
   /**
@@ -651,11 +652,12 @@ export function standInsByPlacement(
  * @throws RangeError when a supplied source has a name the layout never
  * feeds anything from, `real` names a source the layout does not name or
  * one a supplied source already stands in for, `real` or `failing` names a
- * sink the layout binds nowhere, `data` or `failing` names a source the
- * layout does not or one already supplied, real, served or failing, `data`
- * names a source twice or gives one data its schema refuses, a secret is supplied that no
- * source the layout names declares, or sinks are supplied for a slot, dial
- * or home nothing sits on.
+ * sink the layout binds nowhere, `real` and `failing` both name one sink,
+ * `data` or `failing` names a source the layout does not or one already
+ * supplied, real, served or failing, `data` names a source twice or gives
+ * one data its schema refuses, a secret is supplied that no source the
+ * layout names declares, or sinks are supplied for a slot, dial or home
+ * nothing sits on.
  *
  * @public
  */

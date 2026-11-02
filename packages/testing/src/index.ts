@@ -13,9 +13,11 @@
  * without a client in sight, and no test reaches a real app unless it asks
  * for one by name. `startHeadlessDeck` mounts and starts a layout with the
  * data each source serves, paired with the source by `serving`, and a key's
- * `rendered` reads what it last rendered as the kind the test names. A test makes a sink's stand-in fail by naming it in
- * `failing`, and reads what the deck reported from `failed`. `createStandIns` makes the same stand-ins for the
- * simulator, which mounts nothing it is not given. A flow is proven the same
+ * `rendered` reads what it last rendered as the kind the test names. A test
+ * makes a source's or a sink's stand-in fail by naming it in `failing`, and
+ * reads what the deck reported for a sink from `failed`. `createStandIns`
+ * makes the same stand-ins for the simulator, which mounts nothing it is
+ * not given. A flow is proven the same
  * way: `createHeadlessFlow` mounts one alone with recorders for its actions,
  * and a headless deck's `dial` drives the flow the layout placed there. It
  * depends on `@liquideck/core`; nothing in core may depend on it.

@@ -168,6 +168,12 @@ describe("startHeadlessDeck", () => {
     );
   });
 
+  it("rejects, as a rejection rather than a throw, every mistake createHeadlessDeck throws for", async () => {
+    const started = startHeadlessDeck(layout, { secrets: { weatherKey: "x" } });
+
+    await expect(started).rejects.toThrow(new RangeError('A secret named "weatherKey" was supplied, but no source the layout names declares it.'));
+  });
+
   it("finds the mock by the source's name, as every option does", async () => {
     const deck = await startHeadlessDeck(layout);
     const sameName = defineSource({ name: "task-counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 0 }) });
