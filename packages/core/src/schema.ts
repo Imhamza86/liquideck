@@ -84,7 +84,9 @@ export interface DataShape {
  * What one field of a {@link DataShape} holds, as the shorthand names it: a
  * scalar kind, `"date"`, the shape of the object it holds, or the shape of
  * the records it lists. `"integer"` holds a whole number, such as a count;
- * `[{ title: "string" }]` holds a list of titled records.
+ * `[{ title: "string" }]` holds a list of titled records. Whether a field
+ * may be missing is not part of its kind: that is the `?` on the field's
+ * name.
  *
  * It is the value side of a shape's table of names, written on its own where
  * a definition speaks of one field rather than a whole shape, as a set of
