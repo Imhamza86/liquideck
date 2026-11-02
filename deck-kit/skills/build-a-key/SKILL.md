@@ -40,6 +40,8 @@ export const pastDue = defineDataButton({
 });
 ```
 
+An action that carries nothing is declared `"none"` and fired with no argument: `actions: { openForecast: "none" }` and `act.openForecast()`, bound at the layout to a sink that takes nothing. A test sees it fired as `{ action: "openForecast" }`, with no payload. Never invent a payload for it.
+
 A key that keeps state of its own (a toggle, a step it has reached) uses `defineButton`: its initial state, how an input event changes the state, its actions, and `render` from state and freshness to a frame.
 
 ## 4. The layout entry (the designer)

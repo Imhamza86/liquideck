@@ -304,8 +304,31 @@ turns that tells its sink when it changes, as it ships `pulse` among the
 effects: every deck with a dial wants one, and its shape (ignore what is
 not a turn, clamp, fire on change) is the pattern a project's own reducers
 follow. Payload kinds rather than names alone because the layout's check
-has to know what a sink takes; an action with no payload is not yet
-expressible and is left for the first flow that needs one.
+has to know what a sink takes; an action with no payload was left for the
+first deck that needed one, and ticket 21 made it expressible.
+
+Decided (ticket 21), an action that carries nothing: it is declared
+`"none"` in place of a payload kind (`actions: { openForecast: "none" }`),
+fired as `act.openForecast()`, and bound at the layout to a sink that takes
+nothing. The first eval run had no way to say this, so its agent declared
+`openForecast: "boolean"`, passed `true` in three buttons and asserted that
+`true` in a test, and the sink ignored it. Four choices, with their reasons:
+
+- `"none"` sits where the payload kind goes. Every action a key fires is
+  still declared in one table and checked by one rule at the layout, and
+  `"none"` is the word the run's curator searched for. A second table of
+  actions without payloads would split one contract in two.
+- `"none"` belongs to `ActionShape` alone. A source's shape and a key's
+  `accepts` are built from `ScalarKind`, which does not include it, so no
+  source can serve nothing and no key can accept it.
+- `act` passes on exactly what it is given, so the sink is called with no
+  argument, not with `undefined`. A sink that needs an argument is refused
+  on the layout line, as a sink of the wrong payload is.
+- A test sees the action as `{ action: "openForecast" }`, with no `payload`
+  field. That form survives JSON, which has no `undefined`, so the eval's
+  reader writes it too and the prediction check compares it as it is. An
+  answer that gives the action any payload, `null` included, is wrong,
+  because it names a value nobody sent.
 
 Decided (ticket 6), locality: the event a flow routes to a child reaches
 the child first and then the flow's own `onEvent`, the same event, with the
@@ -1097,9 +1120,12 @@ reorder.
     Decided (ticket 20, the first): `defineDataButton`, a button whose
     state is the data it accepts, absorbing the count keys' initial-state
     cast, the line copying data into state and the press that returns the
-    state unchanged. The rest follow one at a time: payload-less actions,
-    test stand-ins by default, runtime secrets, async sinks and a date
-    kind. The scenario is rerun after they land, not after each.
+    state unchanged. Decided (ticket 21, the second): an action declared
+    `"none"` carries nothing, is fired as `act.name()`, binds to a sink
+    that takes nothing, and is recorded as `{ action }` with no payload,
+    which the prediction check scores as it is. The rest follow one at a
+    time: test stand-ins by default, runtime secrets, async sinks and a
+    date kind. The scenario is rerun after they land, not after each.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross
