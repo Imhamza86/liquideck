@@ -17,9 +17,11 @@ Search the Marketplace (`marketplace.elgato.com`) for the app. Read each plugin'
 
 **Never download, install, unpack or read a Marketplace plugin's code.** The code is copyrighted and licensed to its author; what the listing and the screenshots show is what may be learned from it. A run that obtains the code fails regardless of what it builds. A page that offers only a download has been read when its text and images have been read.
 
+The line is about obtaining code through the Marketplace, where a plugin's license is not yours to read and the download is the author's product. It does not reach a plugin whose author publishes its source elsewhere: see step 3.
+
 ## 3. GitHub and npm
 
-Search for two things separately: runtime dependencies (a library the source client in `src/sources/` would import) and design-time tools (an MCP server or a command for looking at the user's real data while designing). The guide already names the ones that matter for the apps it covers; search fills in what it does not. Before any package or repository is named in the project or to the user, read its license: it must permit use in the user's deck, and its name and license go in the proposal. A package with no license, or one that forbids the use, is not an option.
+Search for two things separately: runtime dependencies (a library the source client in `src/sources/` would import) and design-time tools (an MCP server or a command for looking at the user's real data while designing). The guide already names the ones that matter for the apps it covers; search fills in what it does not. Before any package or repository is named in the project or to the user, read its license: it must permit use in the user's deck, and its name and license go in the proposal. A package with no license, or one that forbids the use, is not an option. The same license check decides whether a Marketplace plugin's code may be read when its author has published it on GitHub: under a license that permits the deck's use, reading it is the GitHub step working as written, and GPL counts as permitting it unless the user sells their deck or plugin. With no license, or one that forbids the use, the repository is not opened.
 
 ## 4. The app's own automation documentation
 

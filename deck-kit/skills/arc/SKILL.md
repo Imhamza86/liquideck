@@ -24,5 +24,5 @@ The orchestrating agent talks to the user and dispatches the roles. It writes no
 
 ## The two lines that fail a run outright
 
-- A Marketplace plugin's code is never downloaded, unpacked or read, by any role or by the orchestrator, for any reason. Listings, descriptions and screenshots only.
+- A Marketplace plugin's code is never obtained through the Marketplace, by any role or by the orchestrator, for any reason: listings, descriptions and screenshots only. Source an author publishes on GitHub is read under its license, as the research skill says.
 - No test, check or eval ever writes to the user's real app. Sources are mocked in every test; a design-time look at real data reads and never writes.

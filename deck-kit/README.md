@@ -73,7 +73,7 @@ and due soon") becomes keys in four steps, each with its skill:
 
 The orchestrating agent, the one the user talks to, dispatches the roles and
 writes nothing under `src/` itself. Two lines fail a run whatever it builds:
-a Marketplace plugin's code obtained, and a test or eval that writes to the
+a Marketplace plugin's code obtained through the Marketplace, and a test or eval that writes to the
 user's real app.
 
 ## How it is checked

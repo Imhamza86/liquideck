@@ -122,6 +122,13 @@ The agent researches before it proposes (Mike's), in this order:
   obtains the code fails regardless of what it builds.
 - **GitHub and npm**, for runtime dependencies and design-time tools, with
   a license check on anything used.
+  Call (Mike, ticket 18): the license check also decides whether a
+  Marketplace plugin's code may be read when its author publishes it on
+  GitHub. A license that permits the deck's use makes it fine to look at,
+  and GPL permits it unless the user sells their deck or plugin; the
+  Marketplace line is about obtaining code through the Marketplace. The dry
+  run (finding 07) raised the question when the designer read two such
+  repositories.
 - **The app's own automation documentation**, for what is actually
   possible.
 
