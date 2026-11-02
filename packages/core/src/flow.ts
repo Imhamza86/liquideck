@@ -17,7 +17,8 @@
  *   to a sink, and `onEvent` fires them through `act`. Calls on `act` are
  *   recorded while the reducer runs and performed after it returns, so
  *   `onEvent` stays a function of its arguments and a test or a replay runs
- *   with a recorder in place of the sinks.
+ *   with a recorder in place of the sinks. A sink may fail; how it went
+ *   never reaches the flow.
  * - **Children.** A flow composes other reducers ({@link Reducer}) without
  *   holding their state: the runtime holds it, `route` says which child an
  *   event goes to, and the children's states are handed to `onEvent` and
@@ -52,7 +53,7 @@
  */
 
 import { boundSinks, checkSinks, recordingAct } from "./actions.js";
-import type { Act, ActionShape, ActionSinks, NoEntries } from "./actions.js";
+import type { Act, ActionShape, ActionSinks, NoEntries, SinksOf } from "./actions.js";
 import type { Freshness } from "./button.js";
 import type { FrameDescription } from "./frame.js";
 import type { HoldEvent } from "./input.js";
@@ -425,7 +426,7 @@ export function defineFlow<
  *
  * @public
  */
-export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actions] extends [never] ? unknown : Act<Actions>) &
+export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actions] extends [never] ? unknown : SinksOf<Actions>) &
   ([C] extends [never]
     ? unknown
     : {
@@ -433,7 +434,7 @@ export type FlowSinks<Actions extends ActionShape, C extends Children> = ([Actio
           ? [ChildActions] extends [never]
             ? never
             : Name
-          : never]: C[Name] extends Reducer<unknown, infer ChildActions> ? Act<ChildActions> : never;
+          : never]: C[Name] extends Reducer<unknown, infer ChildActions> ? SinksOf<ChildActions> : never;
       });
 
 /**
@@ -459,8 +460,8 @@ export interface Flow {
    * Apply an event and describe what the flow shows afterwards.
    *
    * A control's event goes to the child `route` names, if any, then to the
-   * flow's own `onEvent`; the actions either fired are then performed, in
-   * the order they were fired. If a reducer throws, nothing is fired and no
+   * flow's own `onEvent`; the actions either fired are then started, in
+   * the order they were fired, none waiting for another. If a reducer throws, nothing is fired and no
    * state changes. A source's data event reaches `onEvent` too, and marks
    * the data fresh. A source's failure reaches `onEvent` not at all: the
    * state is kept, and if data has arrived before, it is marked stale, so
@@ -499,7 +500,9 @@ function declaredActions(definition: FlowDefinition<unknown, unknown, ActionShap
  *
  * @param definition - The flow to mount.
  * @param sinks - The sinks for its actions: its own by name, a child's under
- * the child's name.
+ * the child's name. A surface passes the sinks `bindActions` bound, which
+ * report their own failures; a sink passed otherwise is called as it is,
+ * so one that throws throws out of `deliver`.
  * @returns A live flow a surface can drive.
  * @throws RangeError when an action the flow declares has no sink, or a sink
  * is given for an action it does not declare.

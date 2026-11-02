@@ -11,7 +11,8 @@
  * with a quiet mock for every source it names and a recorder for every sink
  * it binds, so a key that shows data is proven from layout to description
  * without a client in sight, and no test reaches a real app unless it asks
- * for one by name. `createStandIns` makes the same stand-ins for the
+ * for one by name. A test makes a sink's stand-in fail by naming it in
+ * `failing`, and reads what the deck reported from `failed`. `createStandIns` makes the same stand-ins for the
  * simulator, which mounts nothing it is not given. A flow is proven the same
  * way: `createHeadlessFlow` mounts one alone with recorders for its actions,
  * and a headless deck's `dial` drives the flow the layout placed there. It
@@ -25,4 +26,4 @@ export type { HeadlessDeck, HeadlessDeckOptions, HeadlessFlow, HeadlessSurface }
 export { mockSource } from "./mock-source.js";
 export type { MockSource, MockSourceOptions } from "./mock-source.js";
 export { createStandIns } from "./stand-ins.js";
-export type { FiredAction, StandIns, StandInsOptions } from "./stand-ins.js";
+export type { FailedAction, FiredAction, StandIns, StandInsOptions } from "./stand-ins.js";

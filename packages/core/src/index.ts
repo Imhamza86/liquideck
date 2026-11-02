@@ -62,7 +62,7 @@ export type { DataButtonDefinition } from "./data-button.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "./device.js";
 export type { DeviceFacts, DeviceType } from "./device.js";
 export { defineEffect } from "./effect.js";
-export type { Act, ActionShape, ActionSink, ActionSinks, NoEntries, PayloadOf } from "./actions.js";
+export type { Act, ActionShape, ActionSink, ActionSinks, NoEntries, PayloadOf, SinksOf } from "./actions.js";
 export type { Effect } from "./effect.js";
 export { pulse } from "./effects/pulse.js";
 export type { PulseParams } from "./effects/pulse.js";
@@ -132,4 +132,4 @@ export type {
   SourceOptions,
 } from "./source.js";
 export { bindActions, bindSources } from "./wiring.js";
-export type { ActionStandIn, DialStandIn, KeyStandIn, RegionStandIn } from "./wiring.js";
+export type { ActionStandIn, DialStandIn, KeyStandIn, RegionStandIn, SinkFailure, SinkLog, SinkOptions } from "./wiring.js";

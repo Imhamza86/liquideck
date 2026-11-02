@@ -12,6 +12,15 @@
  * that the calls are performed only after it has returned. A button and a
  * flow therefore fire actions the same way, and a test runs either with a
  * recorder in the sinks' place.
+ *
+ * A sink may fail. It may return a promise, and a promise that rejects, or
+ * a sink that throws, is reported by the deck rather than by the sink: a
+ * sink bound at mount reports its failure to the surface's sink log, naming
+ * the action and where it was fired from, and never throws into the event
+ * that fired it. A sink feeds nothing back. The reducer has returned before
+ * any sink runs, so what a key shows is the same whether its sinks succeed
+ * or fail, and nothing waits for a sink: the next action of the same event
+ * starts at once, and so does the next event.
  */
 
 import type { DataOf, DataShape, ScalarKind } from "./schema.js";
@@ -57,16 +66,15 @@ export type PayloadOf<Kind> = Kind extends "integer" | "number"
         : never;
 
 /**
- * The sinks for a set of actions: one function per action name, taking the
- * payload the action declared, or no argument for an action declared
- * `"none"`.
+ * What a reducer fires its actions through: one function per action name,
+ * taking the payload the action declared, or no argument for an action
+ * declared `"none"`. A call is recorded, not performed, and returns
+ * nothing: the reducer never waits for a sink and never hears how one did.
  *
- * This is both what `onEvent` fires through (`act`) and what the layout
- * binds to the names. Each sink is written as a method so that it is
- * compared bivariantly: a reducer typed for its own actions then stands
- * where a layout holds reducers with the action types erased, as a button
- * typed for its own state stands in a `KeyPlacement`. The layout's check
- * still rejects a sink whose payload type is unrelated to the action's.
+ * Each function is written as a method so that it is compared
+ * bivariantly: a reducer typed for its own actions then stands where a
+ * layout holds reducers with the action types erased, as a button typed
+ * for its own state stands in a `KeyPlacement`.
  *
  * @typeParam Actions - The actions, as the reducer declared them.
  *
@@ -76,6 +84,35 @@ export type Act<Actions extends ActionShape> = [Actions] extends [never]
   ? NoEntries
   : {
       readonly [Name in keyof Actions]: Actions[Name] extends "none" ? { sink(): void }["sink"] : { sink(payload: PayloadOf<Actions[Name]>): void }["sink"];
+    };
+
+/**
+ * The sinks a layout binds for a set of actions: one function per action
+ * name, taking the payload the action declared, or no argument for an
+ * action declared `"none"`.
+ *
+ * A sink may return a promise: `open: (url) => run("open", [url])`. When
+ * it rejects, or the sink throws, the deck reports the failure with the
+ * action's name and where it was fired from, so the sink neither catches
+ * nor logs its own failure. The result is typed `unknown` so that a sink
+ * returning anything binds, `(n) => calls.push(n)` included: the deck waits
+ * on a promise for its failure and ignores any other value, and what a
+ * promise resolves to.
+ *
+ * Each sink is written as a method, as in {@link Act}, so it is compared
+ * bivariantly; the layout's check still rejects a sink whose payload type
+ * is unrelated to the action's.
+ *
+ * @typeParam Actions - The actions, as the reducer declared them.
+ *
+ * @public
+ */
+export type SinksOf<Actions extends ActionShape> = [Actions] extends [never]
+  ? NoEntries
+  : {
+      readonly [Name in keyof Actions]: Actions[Name] extends "none"
+        ? { sink(): unknown }["sink"]
+        : { sink(payload: PayloadOf<Actions[Name]>): unknown }["sink"];
     };
 
 /**
@@ -90,13 +127,14 @@ export type NoEntries = Readonly<Record<string, never>>;
 
 /**
  * A sink bound to one action: it takes the action's payload, or nothing for
- * an action declared `"none"`. The parameter is `never` so that a sink of
- * any payload type, or of none, can stand here once the layout's types have
- * checked it against the action's kind.
+ * an action declared `"none"`, and may return a promise, whose rejection the
+ * deck reports; any other result is ignored. The parameter is `never` so
+ * that a sink of any payload type, or of none, can stand here once the
+ * layout's types have checked it against the action's kind.
  *
  * @public
  */
-export type ActionSink = (payload: never) => void;
+export type ActionSink = (payload: never) => unknown;
 
 /**
  * The sinks bound to a flow's actions, by name, as a layout or a surface
@@ -186,4 +224,49 @@ export function recordingAct(what: string, bound: ReadonlyMap<string, ActionSink
       });
     },
   });
+}
+
+/**
+ * The same table of sinks, each now reporting its failure instead of
+ * throwing it: a sink that throws, or returns a promise that rejects, has
+ * the failure handed to `report` with the action's dotted name, once. A
+ * reporting sink returns nothing and never throws, so the next sink of the
+ * same event runs whatever this one did, and nothing waits for it.
+ *
+ * @param sinks - The table as the layout or a surface binds it.
+ * @param report - Told the dotted name of the failed action and what it
+ * threw or rejected with.
+ * @param prefix - The dotted prefix of the names in `sinks`: empty for a
+ * whole table, `child.` for a child's.
+ * @returns The table, the same shape, every sink reporting.
+ */
+export function reportingSinks(sinks: ActionSinks, report: (action: string, error: unknown) => void, prefix = ""): ActionSinks {
+  return Object.fromEntries(
+    Object.entries(sinks).map(([name, entry]: [string, ActionSink | ActionSinks]): [string, ActionSink | ActionSinks] => {
+      if (typeof entry !== "function") {
+        return [name, reportingSinks(entry, report, `${prefix}${name}.`)];
+      }
+      const action = `${prefix}${name}`;
+      const reporting = (...payload: [] | [never]): void => {
+        let result: unknown;
+        try {
+          result = Reflect.apply(entry, undefined, payload);
+        } catch (error: unknown) {
+          report(action, error);
+          return;
+        }
+        if (isThenable(result)) {
+          void result.then(undefined, (error: unknown) => {
+            report(action, error);
+          });
+        }
+      };
+      return [name, reporting];
+    }),
+  );
+}
+
+/** Whether a sink's result is a promise, or anything else with a `then` to wait on. */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (typeof value === "object" || typeof value === "function") && value !== null && typeof (value as { then?: unknown }).then === "function";
 }

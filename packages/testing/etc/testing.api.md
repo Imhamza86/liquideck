@@ -18,6 +18,7 @@ import type { KeyInput } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
 import type { RenderDescription } from '@liquideck/core';
 import type { SecretStore } from '@liquideck/core';
+import type { SinkLog } from '@liquideck/core';
 import type { Source } from '@liquideck/core';
 import type { SourceDefinition } from '@liquideck/core';
 import type { SourceLog } from '@liquideck/core';
@@ -33,6 +34,12 @@ export function createHeadlessSurface<State, Data, Actions extends ActionShape>(
 
 // @public
 export function createStandIns(layout: DeckLayout, options?: StandInsOptions): StandIns;
+
+// @public
+export interface FailedAction {
+    readonly action: string;
+    readonly message: string;
+}
 
 // @public
 export interface FiredAction {
@@ -60,6 +67,7 @@ export interface HeadlessFlow {
     advance(ms: number): Promise<void>;
     deliver(event: FlowInput): FlowSurface;
     down(): void;
+    readonly failed: readonly FailedAction[];
     readonly fired: readonly FiredAction[];
     readonly frames: readonly FrameDescription[];
     press(): FlowSurface;
@@ -74,6 +82,7 @@ export interface HeadlessSurface {
     advance(ms: number): Promise<void>;
     deliver(event: KeyInput): RenderDescription;
     down(): void;
+    readonly failed: readonly FailedAction[];
     readonly fired: readonly FiredAction[];
     readonly frames: readonly FrameDescription[];
     readonly renders: readonly RenderDescription[];
@@ -99,13 +108,17 @@ export interface MockSourceOptions<Data = unknown> {
 // @public
 export interface StandIns {
     readonly actions: readonly ActionStandIn[];
+    failed(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FailedAction[];
     fired(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FiredAction[];
+    settled(): Promise<void>;
+    readonly sinkLog: SinkLog;
     readonly sources: readonly Source<unknown>[];
 }
 
 // @public
 export interface StandInsOptions {
     readonly actions?: readonly ActionStandIn[];
+    readonly failing?: readonly ActionSink[];
     readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
     readonly secrets?: Readonly<Record<string, string>>;
     readonly secretStore?: SecretStore;

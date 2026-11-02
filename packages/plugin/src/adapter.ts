@@ -21,7 +21,8 @@
  * when long, and the flow's surface is the image on the strip slice above
  * the dial, sent through the same scheduler and rendered with core's slice
  * renderer. A flow's actions, and a button's, reach the sinks the layout
- * bound to them; the deck supplies no stand-ins. A flow on keys is hosted by
+ * bound to them; the deck supplies no stand-ins, and a sink's failure goes
+ * to the sink log. A flow on keys is hosted by
  * its home key and region: the adapter tracks which app context shows each
  * slot, resolves what a slot shows through core's overlay (the flow's frame
  * while it borrows the slot, the button underneath otherwise), and routes a
@@ -73,7 +74,19 @@ import {
   renderKeyImage,
   renderSliceImage,
 } from "@liquideck/core";
-import type { Button, DeckLayout, Flow, FlowSurface, KeySlot, RegionPlacement, RenderDescription, SecretStore, SourceLog } from "@liquideck/core";
+import type {
+  Button,
+  DeckLayout,
+  Flow,
+  FlowSurface,
+  KeySlot,
+  RegionPlacement,
+  RenderDescription,
+  SecretStore,
+  SinkFailure,
+  SinkLog,
+  SourceLog,
+} from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
 
 import type { DeckSdk, SlotAppearance } from "./sdk.js";
@@ -128,6 +141,13 @@ export interface MountOptions {
    */
   readonly sourceLog?: SourceLog;
   /**
+   * Where a sink's failure is reported: a sink that threw, or whose promise
+   * rejected, with the action's name and the placement that fired it. The
+   * plugin writes {@link describeSinkFailure}'s line at error level.
+   * Defaults to the console, as core's `bindActions` does.
+   */
+  readonly sinkLog?: SinkLog;
+  /**
    * Where the sources read the secrets they declare. Defaults to the user's
    * own store, `userSecrets`, which the plugin reaches with nothing but the
    * `HOME` the Stream Deck app sets; a test hands in a store of its own.
@@ -153,6 +173,22 @@ export interface MountOptions {
 /** The map key for a slot, so slots compare by position rather than identity. */
 function slotKey(slot: KeySlot): string {
   return `${String(slot.row)},${String(slot.column)}`;
+}
+
+/**
+ * A sink's failure as one line of the plugin's log, naming the action and
+ * the control that fired it as the input log names controls:
+ * `Action "open" on key 0,1 failed: not installed`, or
+ * `Action "volume.set" on dial 0 failed: …` for a flow's child.
+ *
+ * @param failure - The failure core reported.
+ * @returns The line, without the cause, which the logger writes beside it.
+ */
+export function describeSinkFailure(failure: SinkFailure): string {
+  const { placement } = failure;
+  const place =
+    "slot" in placement ? `key ${slotKey(placement.slot)}` : "dial" in placement ? `dial ${String(placement.dial)}` : `the flow with home key ${slotKey(placement.home)}`;
+  return `Action ${JSON.stringify(failure.action)} on ${place} failed: ${failure.message}`;
 }
 
 /**
@@ -208,8 +244,9 @@ function assertValidLayout(layout: DeckLayout): void {
  * region, shows what the overlay says is there, and a press on it, whatever
  * its length, reaches the flow as a tap by its key's name, or the button
  * underneath as a tap or a hold when the slot is not borrowed. Each press
- * measured is reported on the input log. Slots without a placement and slots
- * inside multi-actions are left alone.
+ * measured is reported on the input log. A sink that fails is reported on
+ * the sink log, and the deck goes on handling events. Slots without a
+ * placement and slots inside multi-actions are left alone.
  *
  * @param sdk - The deck, real or fake.
  * @param layout - The user project's layout.
@@ -242,7 +279,7 @@ export function mountLayout(sdk: DeckSdk, layout: DeckLayout, options: MountOpti
   const regionFlows = new Map<RegionPlacement, Flow>();
   // One pass over every placement with the sinks the layout bound to it: a
   // button is mounted with its own, a flow with its own and its children's.
-  for (const [placement, sinks] of bindActions(layout)) {
+  for (const [placement, sinks] of bindActions(layout, [], options.sinkLog === undefined ? {} : { log: options.sinkLog })) {
     if ("slot" in placement) {
       buttons.set(slotKey(placement.slot), createButton(placement.button, sinks));
     } else if ("dial" in placement) {

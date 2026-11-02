@@ -25,7 +25,7 @@
  * and no button ever names a client.
  */
 
-import type { Act, ActionShape, ActionSinks } from "./actions.js";
+import type { ActionShape, ActionSinks, SinksOf } from "./actions.js";
 import type { ButtonDefinition } from "./button.js";
 import type { DeviceType } from "./device.js";
 import type { Children, FlowDefinition, FlowSinks } from "./flow.js";
@@ -211,9 +211,9 @@ export type BoundKeyActions<P> = P extends {
     ? P
     : string extends keyof Actions
       ? P
-      : P extends { readonly actions: Act<Actions> }
+      : P extends { readonly actions: SinksOf<Actions> }
         ? P
-        : { readonly actions: Act<Actions> }
+        : { readonly actions: SinksOf<Actions> }
   : P;
 
 /**

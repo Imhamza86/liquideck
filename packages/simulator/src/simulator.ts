@@ -83,6 +83,7 @@ import type {
   RegionPlacement,
   RenderDescription,
   SecretStore,
+  SinkLog,
   Source,
 } from "@liquideck/core";
 
@@ -121,6 +122,13 @@ export interface SimulatorOptions {
    * runs a layout's own sink it was not given. Defaults to none.
    */
   readonly actions?: readonly ActionStandIn[];
+  /**
+   * Where a failed sink is reported, with the action's name and the
+   * placement that fired it. `createStandIns` makes one that records each
+   * failure for its `failed`, so spreading the stand-ins in wires it.
+   * Defaults to the console, as core's `bindActions` does.
+   */
+  readonly sinkLog?: SinkLog;
 }
 
 /**
@@ -485,7 +493,7 @@ function mountSimulator(options: SimulatorOptions, dev: { readonly secretStore: 
   const overlay = createOverlay(options.layout);
   const supplied = new Set((options.actions ?? []).map(standInAddress));
   const actions = new Map(
-    [...bindActions(options.layout, options.actions)].map(([placement, sinks]) => [
+    [...bindActions(options.layout, options.actions, options.sinkLog === undefined ? {} : { log: options.sinkLog })].map(([placement, sinks]) => [
       placement,
       connectLayout || supplied.has(placementAddress(placement)) ? sinks : unconnected(sinks),
     ]),
