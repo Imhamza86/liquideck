@@ -42,8 +42,8 @@ import type { DataOf, FieldKind, FieldValue } from "./schema.js";
 export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionShape = never> {
   /**
    * The kind of the one field each key shows, as a source's shape names a
-   * field's kind: `"integer"` for a count, `"date"`, or the shape of a record
-   * or a list. See `FieldKind`.
+   * field's kind: `"integer"` for a whole number such as a count, `"date"`,
+   * or the shape of a record or a list. See `FieldKind`.
    *
    * Every key shows a field of this kind. Each button in the set accepts only
    * its own field, `{ pastDue: "integer" }` for the key named `pastDue`, so
@@ -66,8 +66,10 @@ export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionSha
    * A name ends in `?` when the source may have no value for the field, as in
    * the source's shape; `render` then gets `undefined` for it after data as
    * well as before. As in a shape, the `?` is not part of the name: the
-   * button for `"due?"` is the set's `due`. A name is never only `?`, and
-   * never given both with and without it.
+   * button for `"due?"` is the set's `due`. A name is never empty, never
+   * only `?`, and never given both with and without it: `defineDataButtonSet`
+   * refuses a set that breaks any of these with a `RangeError` naming the
+   * field.
    */
   readonly buttons: Readonly<Record<string, Entry>>;
 
@@ -161,9 +163,9 @@ export interface DataButtonSetDefinition<Value, Entry, Actions extends ActionSha
  * layout as accepting its own field. A name written with `?` is returned
  * without it, as the data names the field: `export const { due } = …` for
  * `"due?"`.
- * @throws `RangeError` when a name is only `?`, or is given both with and
- * without `?`, naming the field: either would leave a button without a
- * name of its own.
+ * @throws RangeError when a name in `buttons` is empty or only `?`, or the
+ * same name is given twice, once with the `?` and once without: each would
+ * leave a button without a name of its own. The message names the field.
  *
  * @public
  */
@@ -188,8 +190,8 @@ export function defineDataButtonSet<
   for (const [field, entry] of Object.entries<Buttons[keyof Buttons]>(buttons)) {
     // A field that may be missing is written with its `?`; the data and the set name it without.
     const name = field.endsWith("?") ? field.slice(0, -1) : field;
-    if (name === "") throw new RangeError(`A data button set names a button only "?": give the field a name.`);
-    if (name in set) throw new RangeError(`A data button set names "${name}" both with and without "?": name each field once.`);
+    if (name === "") throw new RangeError(`A data button set names a field ${JSON.stringify(field)}; a field needs a name.`);
+    if (name in set) throw new RangeError(`A data button set names the field ${JSON.stringify(name)} twice, with and without "?"; name it once.`);
     set[name] = defineDataButton({
       accepts: { [field]: kind },
       ...(actions === undefined ? {} : { actions }),

@@ -155,21 +155,28 @@ describe("defineDataButtonSet", () => {
     expect(button.deliver({ type: "data", data: { due: undefined } })).toEqual({ type: "text", text: "next due: none" });
   });
 
-  it("refuses a name that is only ?, or a field named both with and without ?, naming the field", () => {
+  it("refuses a name that is empty or only ?, or a field named both with and without ?, naming the field", () => {
+    expect(() =>
+      defineDataButtonSet({
+        kind: "integer",
+        buttons: { "": {} },
+        render: () => ({ type: "text", text: "" }),
+      }),
+    ).toThrow(new RangeError(`A data button set names a field ""; a field needs a name.`));
     expect(() =>
       defineDataButtonSet({
         kind: "integer",
         buttons: { "?": {} },
         render: () => ({ type: "text", text: "" }),
       }),
-    ).toThrow(new RangeError(`A data button set names a button only "?": give the field a name.`));
+    ).toThrow(new RangeError(`A data button set names a field "?"; a field needs a name.`));
     expect(() =>
       defineDataButtonSet({
         kind: "date",
         buttons: { due: {}, "due?": {} },
         render: () => ({ type: "text", text: "" }),
       }),
-    ).toThrow(new RangeError(`A data button set names "due" both with and without "?": name each field once.`));
+    ).toThrow(new RangeError(`A data button set names the field "due" twice, with and without "?"; name it once.`));
   });
 
   it("gives the layout one key per button, fed from one source and each bound to its own sinks", () => {
