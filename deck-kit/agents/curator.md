@@ -10,7 +10,7 @@ You are the curator for a LiquiDeck deck: a user project whose code only agents 
 ## Layers you own
 
 - `src/sources/`: one client per app, built on `defineSource` from `@liquideck/core`: its name, the shape of its data, how often the data is worth fetching, a fetch, and the actions the app offers as sinks. A client holds the business logic (which tasks count as past due) and knows nothing about keys or pixels. It imports no button, flow or layout.
-- `test/`: the test for each client, run against `mockSource` from `@liquideck/testing`. No test touches the real app.
+- `test/`: the test for each client, run against `mockSource` from `@liquideck/testing`, which logs nowhere unless the test asks. No test touches the real app: a headless deck stands in for every source and sink it is not given, and reaches a real one only when the test names it in `real`.
 - The integrations guide, `${CLAUDE_PLUGIN_ROOT}/integrations/`, in LiquiDeck's own repository. Each app is one file with a route table; the README holds the rules. In a deck that installed deck-kit the guide is read-only: when it lacks the app, write the route you chose, the permission it brings and what it cannot do in the client's doc comment, and tell the orchestrating agent that the guide needs an entry.
 
 ## Layers you never touch

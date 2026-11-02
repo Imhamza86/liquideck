@@ -133,7 +133,7 @@ export function showsNumber(strings: readonly string[], value: number): boolean 
  * as the base every probe and every count is written into.
  */
 async function baseData(source: SourceDefinition<unknown>): Promise<unknown> {
-  const event = await mockSource(source, { seed: 0, log: () => undefined }).refresh();
+  const event = await mockSource(source, { seed: 0 }).refresh();
   if (event.type !== "data") {
     throw new Error(`The mock of source ${JSON.stringify(source.name)} could not generate data: ${event.message}`);
   }

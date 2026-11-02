@@ -5,6 +5,7 @@
 ```ts
 
 import type { ActionShape } from '@liquideck/core';
+import type { ActionSink } from '@liquideck/core';
 import type { ActionStandIn } from '@liquideck/core';
 import type { ButtonDefinition } from '@liquideck/core';
 import type { Children } from '@liquideck/core';
@@ -30,6 +31,9 @@ export function createHeadlessFlow<State, Data, Actions extends ActionShape, C e
 export function createHeadlessSurface<State, Data, Actions extends ActionShape>(definition: ButtonDefinition<State, Data, Actions>): HeadlessSurface;
 
 // @public
+export function createStandIns(layout: DeckLayout, options?: StandInsOptions): StandIns;
+
+// @public
 export interface FiredAction {
     readonly action: string;
     readonly payload?: unknown;
@@ -38,20 +42,17 @@ export interface FiredAction {
 // @public
 export interface HeadlessDeck {
     advance(ms: number): Promise<void>;
-    dial(dial: number): HeadlessFlow;
-    down(slot: KeySlot): void;
-    home(slot: KeySlot): HeadlessFlow;
-    key(slot: KeySlot): HeadlessSurface;
-    shown(slot: KeySlot): readonly FrameDescription[];
-    tap(slot: KeySlot): void;
-    up(slot: KeySlot): void;
+    dial(dial: number | FlowDefinition<unknown, unknown, ActionShape, Children>): HeadlessFlow;
+    down(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
+    home(home: KeySlot | FlowDefinition<unknown, unknown, ActionShape, Children>): HeadlessFlow;
+    key(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): HeadlessSurface;
+    shown(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): readonly FrameDescription[];
+    tap(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
+    up(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
 }
 
 // @public
-export interface HeadlessDeckOptions {
-    readonly actions?: readonly ActionStandIn[];
-    readonly sources?: readonly Source<unknown>[];
-}
+export type HeadlessDeckOptions = StandInsOptions;
 
 // @public
 export interface HeadlessFlow {
@@ -92,6 +93,20 @@ export interface MockSourceOptions<Data = unknown> {
     readonly data?: Data;
     readonly log?: SourceLog;
     readonly seed?: number;
+}
+
+// @public
+export interface StandIns {
+    readonly actions: readonly ActionStandIn[];
+    fired(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FiredAction[];
+    readonly sources: readonly Source<unknown>[];
+}
+
+// @public
+export interface StandInsOptions {
+    readonly actions?: readonly ActionStandIn[];
+    readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
+    readonly sources?: readonly Source<unknown>[];
 }
 
 ```

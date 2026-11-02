@@ -109,8 +109,9 @@ no configuration for them.
   effect at mount, a still bell after a tap, the pulse again after another.
   How the pulse looks over time is proven once, in core, for the effect.
 - `test/overdue-count.test.ts` mounts the whole layout on the headless deck
-  with a `mockSource` of the task counts supplied in place of the real
-  source and moves the deck's clock: past one cadence the overdue key shows
+  with its sources quiet mocks and its sinks recorders, as every test's
+  mount is, a `mockSource` of the task counts supplied where the test
+  needs to see what it served, and moves the deck's clock: past one cadence the overdue key shows
   the generated count with nobody calling `refresh`, and once the mock fails
   and another cadence passes it shows the same count marked stale.
 - `test/omnifocus-counts.test.ts` mounts the whole layout on the headless
@@ -129,8 +130,8 @@ no configuration for them.
   press on the past-due ring released one ms under the threshold opens
   nothing and leaves the ring as it was; one held to the threshold fires
   `open` with `past due` and nothing else; the other rings open `due
-  today` and `due soon`; the layout's own sink fires when nobody stands
-  in; and the attention key still acknowledges a tap and the AV dial still
+  today` and `due soon`; with nobody standing in, the open is recorded
+  and nothing real runs; and the attention key still acknowledges a tap and the AV dial still
   switches mode on a short press.
 - `test/av-dial.test.ts` mounts the whole layout on the headless deck with
   recorders supplied in place of the audio and display controls, turns and

@@ -4,7 +4,8 @@
  * A user project's tests never reach a real app. They mount the mock in place
  * of the client, and because the mock is just another definition on the same
  * base, the schema, the failure shape, the logging and the `Source` interface
- * are the real ones: nothing downstream can tell the two apart. The mock's
+ * are the real ones: nothing downstream can tell the two apart. Its log is
+ * quiet unless a test asks for it, since a test makes it fail on purpose. The mock's
  * data is generated from the client's published JSON Schema, so no fixture
  * is written by hand, and generated deterministically from a seed, so a test
  * that passed once passes again. Told to fail, it fails the way a real client
@@ -32,8 +33,9 @@ export interface MockSourceOptions<Data = unknown> {
   readonly seed?: number;
 
   /**
-   * Where the base's log lines go, so a test can assert that a failure was
-   * logged. Defaults to the console, as for a real source.
+   * Where the base's log lines go, for a test that asserts a failure was
+   * logged. Defaults to nowhere: a mock told to fail is a test doing what it
+   * meant to, and its failure is not news for the console.
    */
   readonly log?: SourceLog;
 
@@ -118,7 +120,7 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
         return Promise.resolve(fixed ?? (generate(definition.schema, random) as Data));
       },
     },
-    options.log === undefined ? {} : { log: options.log },
+    { log: options.log ?? quiet },
   );
 
   return {
@@ -131,6 +133,11 @@ export function mockSource<Data>(definition: SourceDefinition<Data>, options: Mo
       failure = undefined;
     },
   };
+}
+
+/** The default log: a mock's lines go nowhere unless a test asks for them. */
+function quiet(): void {
+  // Nothing: see `MockSourceOptions.log`.
 }
 
 /** The most items a generated list holds; the fewest is one, so a list key always has something to show. */

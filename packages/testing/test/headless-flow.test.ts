@@ -86,33 +86,23 @@ describe("createHeadlessFlow", () => {
 describe("createHeadlessDeck dials", () => {
   const noop = (value: number): number => value;
 
-  /** The dial on dial 2 with the layout's own sinks recording into `layoutHeard`. */
+  /** The dial on dial 2 with the layout's own volume sink recording into `layoutHeard`. */
   function withDial() {
     const layoutHeard: number[] = [];
+    const setVolume = (value: number) => {
+      layoutHeard.push(value);
+    };
     const layout = defineLayout({
       device: STREAM_DECK_PLUS_XL,
       keys: [],
-      flows: [
-        {
-          flow: avDial,
-          dial: 2,
-          actions: {
-            volume: {
-              set: (value: number) => {
-                layoutHeard.push(value);
-              },
-            },
-            brightness: { set: noop },
-          },
-        },
-      ],
+      flows: [{ flow: avDial, dial: 2, actions: { volume: { set: setVolume }, brightness: { set: noop } } }],
     });
-    return { layout, layoutHeard };
+    return { layout, layoutHeard, setVolume };
   }
 
-  it("fires the layout's own sinks when none are supplied, and records the actions too", () => {
-    const { layout, layoutHeard } = withDial();
-    const deck = createHeadlessDeck(layout);
+  it("fires the layout's own sink when the test asks for it by name, and records the actions too", () => {
+    const { layout, layoutHeard, setVolume } = withDial();
+    const deck = createHeadlessDeck(layout, { real: [setVolume] });
     deck.dial(2).rotate(4);
     expect(layoutHeard).toEqual([54]);
     expect(deck.dial(2).fired).toEqual([{ action: "volume.set", payload: 54 }]);

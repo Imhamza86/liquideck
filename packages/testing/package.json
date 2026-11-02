@@ -31,5 +31,8 @@
   },
   "dependencies": {
     "@liquideck/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@liquideck/simulator": "workspace:^"
   }
 }

@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { createHeadlessDeck, mockSource } from "../src/index.js";
 
-/** A client serving one count; its fetch is never reached, the mock replaces it. */
+/** A client serving one count; its fetch is reached only where a test asks for it by name. */
 const taskCounts = defineSource({
   name: "task-counts",
   shape: { overdue: "integer" },
@@ -134,8 +134,8 @@ describe("createHeadlessDeck", () => {
     ]);
   });
 
-  it("mounts a definition no mock stands in for as the real client, and polls it too", async () => {
-    const deck = createHeadlessDeck(layout);
+  it("mounts the real client of a definition the test asks for by name, and polls it too", async () => {
+    const deck = createHeadlessDeck(layout, { real: [taskCounts] });
     expect(deck.key(COUNT).renders).toEqual([{ type: "text", text: "?" }]);
 
     await deck.advance(0);
@@ -189,27 +189,22 @@ describe("createHeadlessDeck presses by slot", () => {
   /** The counter and the opener, the opener's `open` bound to a recorder the layout owns. */
   function withOpener() {
     const layoutHeard: string[] = [];
+    const open = (state: string) => {
+      layoutHeard.push(state);
+    };
     const layout = defineLayout({
       device: STREAM_DECK_PLUS_XL,
       keys: [
         { slot: COUNTER, button: counter },
-        {
-          slot: OPENER,
-          button: opener,
-          actions: {
-            open: (state: string) => {
-              layoutHeard.push(state);
-            },
-          },
-        },
+        { slot: OPENER, button: opener, actions: { open } },
       ],
     });
-    return { layout, layoutHeard };
+    return { layout, layoutHeard, open };
   }
 
   it("delivers a tap to the button when the slot comes up under the threshold, and a hold from it", async () => {
-    const { layout, layoutHeard } = withOpener();
-    const deck = createHeadlessDeck(layout);
+    const { layout, layoutHeard, open } = withOpener();
+    const deck = createHeadlessDeck(layout, { real: [open] });
     deck.down(OPENER);
     await deck.advance(LONG_PRESS_MS - 1);
     deck.up(OPENER);
