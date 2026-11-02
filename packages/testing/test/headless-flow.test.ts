@@ -4,7 +4,7 @@
  * headless deck a dial's flow fires into the sinks the test supplied for
  * that dial, or the layout's own, and records either way.
  */
-import { STREAM_DECK_PLUS_XL, defineFlow, defineLayout, level } from "@liquideck/core";
+import { LONG_PRESS_MS, STREAM_DECK_PLUS_XL, defineFlow, defineLayout, level } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createHeadlessDeck, createHeadlessFlow } from "../src/index.js";
@@ -160,5 +160,44 @@ describe("createHeadlessDeck dials", () => {
     deck.dial(2).press();
     await deck.advance(0);
     expect(deck.dial(2).frames).toEqual([{ type: "text", text: "brightness\n80" }]);
+  });
+});
+
+describe("createHeadlessFlow presses measured on the clock", () => {
+  it("delivers a press when the dial comes up under the threshold, which switches the mode", async () => {
+    const dial = createHeadlessFlow(avDial);
+    dial.down();
+    await dial.advance(LONG_PRESS_MS - 1);
+    expect(dial.up()).toEqual({ strip: { type: "text", text: "brightness\n80" } });
+  });
+
+  it("delivers a hold when the dial comes up at the threshold, which this dial ignores", async () => {
+    const dial = createHeadlessFlow(avDial);
+    dial.down();
+    await dial.advance(LONG_PRESS_MS);
+    expect(dial.up()).toEqual({ strip: { type: "text", text: "volume\n50" } });
+    expect(dial.surfaces).toHaveLength(2);
+  });
+
+  it("hands a hold to a flow that asks for it", async () => {
+    const holder = defineFlow({
+      actions: { say: "string" },
+      initialState: 0,
+      onEvent: (n, event, act) => {
+        if (event.type === "hold") act.say("held");
+        return n;
+      },
+      surface: (n) => ({ strip: { type: "text", text: String(n) } }),
+    });
+    const dial = createHeadlessFlow(holder);
+    dial.down();
+    await dial.advance(LONG_PRESS_MS + 1);
+    dial.up();
+    expect(dial.fired).toEqual([{ action: "say", payload: "held" }]);
+  });
+
+  it("refuses to let a dial up that is not down", () => {
+    const dial = createHeadlessFlow(avDial);
+    expect(() => dial.up()).toThrow(RangeError);
   });
 });

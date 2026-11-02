@@ -27,7 +27,7 @@ export function createHeadlessDeck(layout: DeckLayout, options?: HeadlessDeckOpt
 export function createHeadlessFlow<State, Data, Actions extends ActionShape, C extends Children>(definition: FlowDefinition<State, Data, Actions, C>): HeadlessFlow;
 
 // @public
-export function createHeadlessSurface<State, Data>(definition: ButtonDefinition<State, Data>): HeadlessSurface;
+export function createHeadlessSurface<State, Data, Actions extends ActionShape>(definition: ButtonDefinition<State, Data, Actions>): HeadlessSurface;
 
 // @public
 export interface FiredAction {
@@ -39,10 +39,12 @@ export interface FiredAction {
 export interface HeadlessDeck {
     advance(ms: number): Promise<void>;
     dial(dial: number): HeadlessFlow;
+    down(slot: KeySlot): void;
     home(slot: KeySlot): HeadlessFlow;
     key(slot: KeySlot): HeadlessSurface;
     shown(slot: KeySlot): readonly FrameDescription[];
     tap(slot: KeySlot): void;
+    up(slot: KeySlot): void;
 }
 
 // @public
@@ -55,20 +57,25 @@ export interface HeadlessDeckOptions {
 export interface HeadlessFlow {
     advance(ms: number): Promise<void>;
     deliver(event: FlowInput): FlowSurface;
+    down(): void;
     readonly fired: readonly FiredAction[];
     readonly frames: readonly FrameDescription[];
     press(): FlowSurface;
     rotate(ticks: number): FlowSurface;
     readonly surfaces: readonly FlowSurface[];
     tap(key: string): FlowSurface;
+    up(): FlowSurface;
 }
 
 // @public
 export interface HeadlessSurface {
     advance(ms: number): Promise<void>;
     deliver(event: KeyInput): RenderDescription;
+    down(): void;
+    readonly fired: readonly FiredAction[];
     readonly frames: readonly FrameDescription[];
     readonly renders: readonly RenderDescription[];
+    up(): RenderDescription;
 }
 
 // @public

@@ -1,12 +1,14 @@
 /**
- * The deck model: slots host buttons, a click becomes a tap, and what a key
- * shows is what the FIFO has delivered to it, not what the button last
- * emitted. A key fed from a source is fed by the model's own polling: the
- * source is refreshed at the first tick and once per cadence after that.
+ * The deck model: slots host buttons, a press measured on the clock becomes
+ * a tap or a hold, and what a key shows is what the FIFO has delivered to
+ * it, not what the button last emitted. A key fed from a source is fed by
+ * the model's own polling: the source is refreshed at the first tick and
+ * once per cadence after that.
  */
 import {
   DEFAULT_CADENCE_MS,
   KEY_IMAGE_MS,
+  LONG_PRESS_MS,
   STREAM_DECK_PLUS_XL,
   createSource,
   defineButton,
@@ -52,6 +54,17 @@ const overdueCount = defineButton({
   initialState: "?",
   onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : shown),
   render: (shown, { stale }) => ({ type: "text", text: `${shown}${stale ? "!" : ""}` }),
+});
+
+/** A button that opens a target on a hold and shows nothing in particular. */
+const opener = defineButton({
+  actions: { open: "string" },
+  initialState: null,
+  onInput: (state, event, act) => {
+    if (event.type === "hold") act.open("inbox");
+    return state;
+  },
+  render: () => ({ type: "text", text: "open" }),
 });
 
 /** Everything a source emits from now on, so a test can see what the model's own refreshes delivered. */
@@ -172,6 +185,117 @@ describe("createSimulator", () => {
     clock.now = 5;
     simulator.tick();
     expect(simulator.displayed(slot)).toBeUndefined();
+  });
+
+  it("delivers a tap when a key comes up just short of the long-press threshold", () => {
+    const { clock, simulator } = plusXl();
+    simulator.place(slot, recorder);
+    clock.now = 100;
+    simulator.down(slot);
+    clock.now = 100 + LONG_PRESS_MS - 1;
+    simulator.up(slot);
+    clock.now += 10;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "tap" });
+  });
+
+  it("delivers a hold when a key is held for exactly the long-press threshold", () => {
+    const { clock, simulator } = plusXl();
+    simulator.place(slot, recorder);
+    clock.now = 100;
+    simulator.down(slot);
+    clock.now = 100 + LONG_PRESS_MS;
+    simulator.up(slot);
+    clock.now += 10;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "hold" });
+  });
+
+  it("delivers nothing on the way down, only when the key comes up", () => {
+    const { clock, simulator } = plusXl();
+    simulator.place(slot, recorder);
+    clock.now = 10;
+    simulator.tick();
+    simulator.down(slot);
+    clock.now = 20;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "" });
+    expect(simulator.backlog).toBe(0);
+  });
+
+  it("ignores a release with no press before it", () => {
+    const { clock, simulator } = plusXl();
+    simulator.place(slot, recorder);
+    clock.now = 10;
+    simulator.tick();
+    simulator.up(slot);
+    expect(simulator.backlog).toBe(0);
+    clock.now = 20;
+    simulator.tick();
+    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "" });
+  });
+
+  it("fires the layout's sink when a button with actions is held", () => {
+    const opened: string[] = [];
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        {
+          slot,
+          button: opener,
+          actions: {
+            open: (target: string) => {
+              opened.push(target);
+            },
+          },
+        },
+      ],
+    });
+    const clock = { now: 0 };
+    const simulator = createSimulator({ layout, now: () => clock.now });
+    simulator.click(slot);
+    expect(opened).toEqual([]);
+    simulator.down(slot);
+    clock.now = LONG_PRESS_MS;
+    simulator.up(slot);
+    expect(opened).toEqual(["inbox"]);
+  });
+
+  it("fires a stand-in supplied for the button's slot in the layout's sink's place", () => {
+    const opened: string[] = [];
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [{ slot, button: opener, actions: { open: () => undefined } }],
+    });
+    const clock = { now: 0 };
+    const simulator = createSimulator({
+      layout,
+      now: () => clock.now,
+      actions: [
+        {
+          slot,
+          actions: {
+            open: (target: string) => {
+              opened.push(target);
+            },
+          },
+        },
+      ],
+    });
+    simulator.down(slot);
+    clock.now = LONG_PRESS_MS;
+    simulator.up(slot);
+    expect(opened).toEqual(["inbox"]);
+  });
+
+  it("refuses to place a button that declares actions without sinks for them", () => {
+    const { simulator } = plusXl();
+    expect(() => {
+      simulator.place(slot, opener);
+    }).toThrow(RangeError);
+    expect(() => {
+      simulator.place(slot, opener, { open: () => undefined });
+    }).not.toThrow();
   });
 
   it("keeps the state of each slot's button apart", () => {
@@ -430,6 +554,35 @@ describe("createSimulator with flows", () => {
     expect(fired).toEqual(["brightness 78"]);
   });
 
+  it("delivers a short press of the dial as a press and a long one as a hold, which the flow ignores", () => {
+    const { clock, simulator, fired } = withDial();
+    simulator.dialDown(1);
+    clock.now = LONG_PRESS_MS;
+    simulator.dialUp(1);
+    simulator.rotate(1, 2);
+    clock.now += 10;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 52" });
+
+    simulator.dialDown(1);
+    clock.now += LONG_PRESS_MS - 1;
+    simulator.dialUp(1);
+    simulator.rotate(1, -1);
+    clock.now += 10;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "brightness 79" });
+    expect(fired).toEqual(["volume 52", "brightness 79"]);
+  });
+
+  it("ignores a dial release with no press before it", () => {
+    const { clock, simulator } = withDial();
+    simulator.dialUp(1);
+    simulator.rotate(1, 1);
+    clock.now = 10;
+    simulator.tick();
+    expect(simulator.displayedSlice(1)).toEqual({ type: "text", text: "volume 51" });
+  });
+
   it("shows a slice frame one key image time after the turn, through the same FIFO as a key", () => {
     const { clock, simulator } = withDial();
     clock.now = 10;
@@ -447,6 +600,8 @@ describe("createSimulator with flows", () => {
     const { clock, simulator, fired } = withDial();
     simulator.rotate(0, 3);
     simulator.pressDial(5);
+    simulator.dialDown(5);
+    simulator.dialUp(5);
     simulator.rotate(1, 0);
     clock.now = 10;
     simulator.tick();
@@ -604,6 +759,31 @@ describe("createSimulator with a flow on keys", () => {
     // The flow closed on completion; the counter is back with the count it kept.
     expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "1" });
     expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "1 tasks" });
+  });
+
+  it("routes a hold on a borrowed slot to the flow as a tap by the key's name, whatever its length", async () => {
+    const { clock, simulator, settle, completed } = await withCascade();
+    simulator.click(HOME);
+    await settle();
+    simulator.down(COUNTER);
+    clock.now += LONG_PRESS_MS * 2;
+    simulator.up(COUNTER);
+    await settle();
+    expect(completed).toEqual(["t2"]);
+    // The counter never saw the hold: it is back showing the count it kept.
+    expect(simulator.displayed(COUNTER)).toEqual({ type: "text", text: "0" });
+  });
+
+  it("swallows a hold on a blank slot of the region", async () => {
+    const { clock, simulator, settle, completed } = await withCascade();
+    simulator.click(HOME);
+    await settle();
+    simulator.down({ row: 1, column: 6 });
+    clock.now += LONG_PRESS_MS;
+    simulator.up({ row: 1, column: 6 });
+    await settle();
+    expect(completed).toEqual([]);
+    expect(simulator.displayed(HOME)).toEqual({ type: "text", text: "close" });
   });
 
   it("swallows a click on a blank slot of the region", async () => {

@@ -26,6 +26,9 @@ mountLayout(connectElgatoSdk(streamDeck, KEY_ACTION_UUID), layout, {
   log: (message: string) => {
     streamDeck.logger.warn(message);
   },
+  inputLog: (message: string) => {
+    streamDeck.logger.info(message);
+  },
   sourceLog: (entry) => {
     if (entry.event.type === "failure") {
       streamDeck.logger.error(`Source ${entry.source} failed: ${entry.event.message}`, entry.cause);

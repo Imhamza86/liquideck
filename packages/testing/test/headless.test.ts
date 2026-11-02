@@ -2,7 +2,7 @@
  * The headless surface records every render description a button emits, the
  * mount render first, and hands back each event's description directly.
  */
-import { defineButton, defineEffect } from "@liquideck/core";
+import { LONG_PRESS_MS, defineButton, defineEffect } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { createHeadlessSurface } from "../src/index.js";
@@ -92,5 +92,71 @@ describe("createHeadlessSurface", () => {
     ]);
     await surface.advance(1000);
     expect(surface.frames).toHaveLength(2);
+  });
+});
+
+describe("createHeadlessSurface presses measured on the clock", () => {
+  /** A button whose text lists the kinds of event it has received. */
+  const kinds = defineButton({
+    initialState: [] as readonly string[],
+    onInput: (seen, event) => [...seen, event.type],
+    render: (seen) => ({ type: "text", text: seen.join(",") }),
+  });
+
+  it("delivers a tap when the key comes up one ms under the threshold", async () => {
+    const surface = createHeadlessSurface(kinds);
+    surface.down();
+    await surface.advance(LONG_PRESS_MS - 1);
+    expect(surface.up()).toEqual({ type: "text", text: "tap" });
+  });
+
+  it("delivers a hold when the key comes up at the threshold", async () => {
+    const surface = createHeadlessSurface(kinds);
+    surface.down();
+    await surface.advance(LONG_PRESS_MS);
+    expect(surface.up()).toEqual({ type: "text", text: "hold" });
+  });
+
+  it("delivers nothing while the key is down, and measures each press from its own down", async () => {
+    const surface = createHeadlessSurface(kinds);
+    surface.down();
+    await surface.advance(LONG_PRESS_MS + 1);
+    expect(surface.renders).toEqual([{ type: "text", text: "" }]);
+    surface.up();
+    surface.down();
+    await surface.advance(10);
+    expect(surface.up()).toEqual({ type: "text", text: "hold,tap" });
+  });
+
+  it("refuses to let a key up that is not down", () => {
+    const surface = createHeadlessSurface(kinds);
+    expect(() => surface.up()).toThrow(RangeError);
+  });
+});
+
+describe("createHeadlessSurface with a button that fires actions", () => {
+  /** A key that opens its app on a hold. */
+  const opener = defineButton({
+    actions: { open: "string" },
+    initialState: 0,
+    onInput: (taps, event, act) => {
+      if (event.type === "hold") act.open("past due");
+      return event.type === "tap" ? taps + 1 : taps;
+    },
+    render: (taps) => ({ type: "text", text: String(taps) }),
+  });
+
+  it("records what the button fired, with recorders in place of sinks nobody bound", () => {
+    const surface = createHeadlessSurface(opener);
+    surface.deliver({ type: "tap" });
+    expect(surface.fired).toEqual([]);
+    surface.deliver({ type: "hold" });
+    expect(surface.fired).toEqual([{ action: "open", payload: "past due" }]);
+  });
+
+  it("records nothing for a button that declares no actions", () => {
+    const surface = createHeadlessSurface(tally);
+    surface.deliver({ type: "tap" });
+    expect(surface.fired).toEqual([]);
   });
 });

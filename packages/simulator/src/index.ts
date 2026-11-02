@@ -2,8 +2,9 @@
  * The LiquiDeck simulator: a Stream Deck in the browser.
  *
  * `createSimulator` builds a deck in memory from a user project's layout:
- * slots that host buttons, clicks that become taps, dials whose turns and
- * presses reach the flows on them, strip slices that show those flows'
+ * slots that host buttons, presses measured on its clock that become taps
+ * or holds, dials whose turns and presses reach the flows on them, strip
+ * slices that show those flows'
  * surfaces, and the same image FIFO the real Stream Deck app pushes images
  * through. `mountViewer` draws that deck into a page and wires the mouse
  * and the wheel to it. The `liquideck-simulator`

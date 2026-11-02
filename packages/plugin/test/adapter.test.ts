@@ -1,12 +1,14 @@
 /**
  * The adapter hosts a layout on a deck: a key slot that appears gets its
- * button's image, a key-down/key-up pair on it is one tap, every image is a
- * base64 SVG, and the layout's sources are polled on their cadences from the
- * adapter's own timer, their data drawn on the keys that show them. Proven
- * against the fake SDK, which also fails on anything the real app would get
- * wrong silently.
+ * button's image, a key-down/key-up pair on it is measured on the adapter's
+ * clock and is one tap when short or one hold when long (core's
+ * `LONG_PRESS_MS` draws the line), every image is a base64 SVG, and the
+ * layout's sources are polled on their cadences from the adapter's own
+ * timer, their data drawn on the keys that show them. Proven against the
+ * fake SDK, which also fails on anything the real app would get wrong
+ * silently.
  */
-import { KEY_IMAGE_MS, STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource, level, pulse } from "@liquideck/core";
+import { KEY_IMAGE_MS, LONG_PRESS_MS, STREAM_DECK_PLUS_XL, defineButton, defineFlow, defineLayout, defineSource, level, pulse } from "@liquideck/core";
 import type { DeckLayout, InputEvent, SourceLogEntry } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -486,6 +488,116 @@ describe("mountLayout on the fake deck", () => {
   });
 });
 
+describe("mountLayout measuring each press on the clock", () => {
+  /** A button that opens something on a hold and ignores a tap, like a task count that opens its list. */
+  const opener = defineButton({
+    actions: { open: "string" },
+    initialState: 0,
+    onInput: (state, event, act) => {
+      if (event.type === "hold") {
+        act.open("past due");
+      }
+      return state;
+    },
+    render: (state) => ({ type: "text", text: String(state) }),
+  });
+  const openerSlot = { row: 2, column: 0 };
+
+  /** The counter and the opener on a deck with a manual clock, with every press line the adapter logs recorded. */
+  function withClock() {
+    const opened: string[] = [];
+    const logged: string[] = [];
+    const layout = defineLayout({
+      device: STREAM_DECK_PLUS_XL,
+      keys: [
+        { slot: counterSlot, button: counter },
+        {
+          slot: openerSlot,
+          button: opener,
+          actions: {
+            open: (what: string) => {
+              opened.push(what);
+            },
+          },
+        },
+      ],
+    });
+    const ticker = manualTicker();
+    const sdk = createFakeSdk({ now: ticker.now });
+    mountLayout(sdk, layout, {
+      ticker,
+      inputLog: (message) => {
+        logged.push(message);
+      },
+    });
+    return { sdk, ticker, opened, logged };
+  }
+
+  it("delivers a pair held just under the threshold as a tap and logs it with the length measured", () => {
+    const { sdk, ticker, logged } = withClock();
+    const context = sdk.appear(counterSlot);
+    sdk.keyDown(context);
+    ticker.run(LONG_PRESS_MS - 1);
+    sdk.keyUp(context);
+    expect(svgOf(sdk.imageAt(context))).toContain(">1</tspan>");
+    expect(logged).toEqual(["key 0,0: tap (499 ms)"]);
+  });
+
+  it("delivers a pair held for the threshold as a hold, which fires the button's action, and logs it", () => {
+    const { sdk, ticker, opened, logged } = withClock();
+    const context = sdk.appear(openerSlot);
+    sdk.keyDown(context);
+    ticker.run(LONG_PRESS_MS);
+    sdk.keyUp(context);
+    expect(opened).toEqual(["past due"]);
+    expect(logged).toEqual(["key 2,0: hold (500 ms)"]);
+  });
+
+  it("fires nothing for a tap on the button that acts on a hold", () => {
+    const { sdk, ticker, opened, logged } = withClock();
+    const context = sdk.appear(openerSlot);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.tap(context);
+    expect(opened).toEqual([]);
+    expect(logged).toEqual(["key 2,0: tap (0 ms)"]);
+  });
+
+  it("hears a tap as a tap however many taps came before, each measured on its own", () => {
+    const { sdk, ticker, logged } = withClock();
+    const context = sdk.appear(counterSlot);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.keyDown(context);
+    ticker.run(120);
+    sdk.keyUp(context);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.keyDown(context);
+    ticker.run(30);
+    sdk.keyUp(context);
+    expect(svgOf(sdk.imageAt(context))).toContain(">2</tspan>");
+    expect(logged).toEqual(["key 0,0: tap (120 ms)", "key 0,0: tap (30 ms)"]);
+  });
+
+  it("logs nothing for a key-up with no key-down before it", () => {
+    const { sdk, logged } = withClock();
+    const context = sdk.appear(counterSlot);
+    sdk.keyUp(context);
+    expect(logged).toEqual([]);
+  });
+
+  it("logs nothing by default", () => {
+    const ticker = manualTicker();
+    const sdk = createFakeSdk({ now: ticker.now });
+    mountLayout(sdk, sampleLayout, { ticker });
+    const context = sdk.appear(counterSlot);
+    sdk.keyDown(context);
+    ticker.run(LONG_PRESS_MS);
+    expect(() => {
+      sdk.keyUp(context);
+    }).not.toThrow();
+    expect(svgOf(sdk.imageAt(context))).toContain(">1</tspan>");
+  });
+});
+
 describe("mountLayout with a flow on a dial", () => {
   /** Which level the dial turns. */
   type Mode = "volume" | "brightness";
@@ -498,9 +610,10 @@ describe("mountLayout with a flow on a dial", () => {
     surface: (mode, levels) => ({ strip: { type: "text", text: `${mode}\n${String(levels[mode])}` } }),
   });
 
-  /** The dial on dial 1 beside the counter, with recorders as the layout's sinks. */
+  /** The dial on dial 1 beside the counter, with recorders as the layout's sinks and the press lines logged. */
   function withDial() {
     const fired: string[] = [];
+    const logged: string[] = [];
     const record = (name: string) => (value: number) => {
       fired.push(`${name} ${String(value)}`);
     };
@@ -511,8 +624,13 @@ describe("mountLayout with a flow on a dial", () => {
     });
     const ticker = manualTicker();
     const sdk = createFakeSdk({ now: ticker.now });
-    mountLayout(sdk, layout, { ticker });
-    return { sdk, ticker, fired };
+    mountLayout(sdk, layout, {
+      ticker,
+      inputLog: (message) => {
+        logged.push(message);
+      },
+    });
+    return { sdk, ticker, fired, logged };
   }
 
   /** The lines of text in a slice image. */
@@ -540,7 +658,7 @@ describe("mountLayout with a flow on a dial", () => {
   });
 
   it("turns a dial-down/dial-up pair into one press, which switches the mode", () => {
-    const { sdk, ticker, fired } = withDial();
+    const { sdk, ticker, fired, logged } = withDial();
     const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
     ticker.run(KEY_IMAGE_MS);
     sdk.dialDown(dial);
@@ -551,6 +669,30 @@ describe("mountLayout with a flow on a dial", () => {
     sdk.rotate(dial, -1);
     expect(linesOf(sdk.imageAt(dial))).toEqual(["brightness", "79"]);
     expect(fired).toEqual(["brightness 79"]);
+    expect(logged).toEqual(["dial 1: press (0 ms)"]);
+  });
+
+  it("turns a dial held past the threshold into one hold, which this flow leaves unread, and logs it", () => {
+    const { sdk, ticker, fired, logged } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    ticker.run(KEY_IMAGE_MS);
+    sdk.dialDown(dial);
+    ticker.run(LONG_PRESS_MS + 112);
+    sdk.dialUp(dial);
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["volume", "50"]);
+    expect(fired).toEqual([]);
+    expect(logged).toEqual(["dial 1: hold (612 ms)"]);
+  });
+
+  it("switches the mode on a pair held just under the threshold", () => {
+    const { sdk, ticker, logged } = withDial();
+    const dial = sdk.appear({ row: 0, column: 1 }, "Encoder");
+    ticker.run(KEY_IMAGE_MS);
+    sdk.dialDown(dial);
+    ticker.run(LONG_PRESS_MS - 1);
+    sdk.dialUp(dial);
+    expect(linesOf(sdk.imageAt(dial))).toEqual(["brightness", "80"]);
+    expect(logged).toEqual(["dial 1: press (499 ms)"]);
   });
 
   it("ignores a dial-up with no dial-down before it", () => {
@@ -626,9 +768,10 @@ describe("mountLayout with a flow on keys", () => {
   const REGION = { from: { row: 1, column: 4 }, to: { row: 1, column: 6 } };
   const COVERED = { row: 1, column: 5 };
 
-  /** The cascade on row 1 with a counter under the middle of its region and one outside; every slot on screen. */
+  /** The cascade on row 1 with a counter under the middle of its region and one outside; every slot on screen, every press logged. */
   function withCascade() {
     const completed: string[] = [];
+    const logged: string[] = [];
     const layout = defineLayout({
       device: STREAM_DECK_PLUS_XL,
       keys: [
@@ -650,11 +793,16 @@ describe("mountLayout with a flow on keys", () => {
     });
     const ticker = manualTicker();
     const sdk = createFakeSdk({ now: ticker.now });
-    mountLayout(sdk, layout, { ticker });
+    mountLayout(sdk, layout, {
+      ticker,
+      inputLog: (message) => {
+        logged.push(message);
+      },
+    });
     const home = sdk.appear(HOME);
     const region = [4, 5, 6].map((column) => sdk.appear({ row: 1, column }));
     const [left = "", middle = "", right = ""] = region;
-    return { sdk, ticker, completed, home, left, middle, right };
+    return { sdk, ticker, completed, logged, home, left, middle, right };
   }
 
   /** Press and release a key. */
@@ -698,6 +846,18 @@ describe("mountLayout with a flow on keys", () => {
     expect(completed).toEqual(["t2"]);
     expect(svgOf(sdk.imageAt(middle))).toContain(">1</tspan>");
     expect(svgOf(sdk.imageAt(home))).toContain(">1 tasks</tspan>");
+  });
+
+  it("delivers a press held past the threshold on the flow's key as a tap, and logs the hold it measured", () => {
+    const { sdk, ticker, completed, logged, home, middle } = withCascade();
+    ticker.run(KEY_IMAGE_MS);
+    tap(sdk, home);
+    ticker.run(KEY_IMAGE_MS);
+    sdk.keyDown(middle);
+    ticker.run(LONG_PRESS_MS);
+    sdk.keyUp(middle);
+    expect(completed).toEqual(["t2"]);
+    expect(logged).toEqual(["key 1,3: tap (0 ms)", "key 1,5: hold (500 ms)"]);
   });
 
   it("swallows a tap on a blank slot of the region", () => {
