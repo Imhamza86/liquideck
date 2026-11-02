@@ -721,9 +721,47 @@ Four choices, with their reasons:
   dev run, through a route on its loopback-only server that answers the
   page's own same-origin requests and is never cached or written to a
   file.
-- Sinks declare nothing yet. A sink is a plain function with no
-  definition to declare on. When sinks gain one, with async sinks, it
-  takes the same `secrets` declaration through the same store.
+- Sinks declare nothing yet. Ticket 24 kept a sink a plain function, so
+  there is still nothing to declare on. A sink that needs a secret gains a
+  definition when one does, as ticket 24 below sets out, and it takes the
+  same `secrets` declaration through the same store.
+
+Decided (ticket 24), a sink may fail, and the framework reports it. A
+sink may return a promise. A rejection, or a throw, is reported once to
+the sink log with the action's dotted name and the placement that fired
+it, as a failed refresh is reported to the source log. The plugin writes
+it at error level: `Action "open" on key 0,1 failed: …`. The deck's code
+never catches or logs a sink's failure. Four choices, with their reasons:
+
+- A plain function, not a definition. The report names the action and
+  the placement, and the layout already holds both. A definition would
+  wrap every sink in a call and repeat the action's name, and neither
+  says anything about the deck. A sink's result is typed `unknown`, so
+  `(n) => calls.push(n)` still binds. The deck reads a promise and
+  ignores any other result. When a sink needs a secret (#118), it gains
+  `defineSink({ secrets: ["mactsApiKey"], run: (payload, { secrets }) =>
+  … })`. The layout takes that or a plain function in the same place.
+  The framework reads the secrets before `run`, as it does before a
+  fetch. A missing secret, or a failure with the values scrubbed, goes
+  to the same sink log. A sink that needs no secret stays a function.
+- Nothing waits for a sink. One event's sinks start in the order fired,
+  and none waits for the one before. The next press does not wait for
+  this press's sinks. A reducer is synchronous and a sink feeds nothing
+  back, so nothing in the next event depends on a sink finishing.
+  Waiting would leave a key dead behind a slow app, and with no timeout a
+  hung sink would freeze it for good. Two effects that must happen in
+  order belong in one sink.
+- The report is made where a sink is bound. `bindActions` is where a
+  sink meets its placement, and every surface binds through it, so it
+  wraps each sink to report its own failure, with a log option like
+  `bindSources` has. `createButton` and `createFlow` call the sinks they
+  are handed as they are.
+- A test reads a failure without wiring a log. `failing: [openOmniFocus]`
+  makes that sink's stand-in reject wherever the layout binds it.
+  `deck.key(pastDue).failed` and `deck.dial(avDial).failed` hold what the
+  deck reported, and the headless deck's `advance` waits for every sink
+  in flight. On the simulator, `createStandIns` hands in its own
+  `sinkLog`, and `standIns.settled()` waits.
 
 ## The instrument: a LiquiDeck plugin for the user's agent
 
@@ -1206,9 +1244,13 @@ reorder.
     declares its secrets by name and its fetch is handed them; the user
     stores each once in a private file under the home folder with
     `liquideck-secrets set`, read by the plugin and the dev run and by a
-    test only when it names the store. The rest follow one at a time:
-    async sinks and a date kind. The scenario is rerun after they
-    land, not after each.
+    test only when it names the store. Decided (ticket 24, the fifth): a
+    sink may return a promise, and a rejection or a throw is reported to
+    the sink log with the action and the placement, and the plugin logs it.
+    Nothing waits for a sink. A sink stays a plain function until a secret
+    needs a definition, and a test makes a stand-in fail with `failing`
+    and reads `failed`. The last is a date kind. The scenario is rerun
+    after it lands.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross
