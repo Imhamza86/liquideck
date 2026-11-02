@@ -1,8 +1,8 @@
 /**
  * The task cascade borrows the second row and gives it back. Proven on the
  * headless deck with the layout mounted as the deck would mount it, a mock
- * of the task list serving four known tasks, and a recorder in place of the
- * task action: every frame below is written by hand from the flow and the
+ * of the task list serving four known tasks, and the task action recorded
+ * by the deck: every frame below is written by hand from the flow and the
  * layout as they are written, not read back from a run.
  */
 import { BLANK_KEY } from "@liquideck/core";
@@ -30,24 +30,11 @@ const tasks = [
 
 const text = (text: string) => ({ type: "text", text }) as const;
 
-/** The layout on a headless deck fed the four tasks, its first frames shown, with the task action recorded. */
+/** The layout on a headless deck fed the four tasks, its first frames shown. */
 async function deckWithTasks() {
-  const completed: string[] = [];
-  const deck = createHeadlessDeck(layout, {
-    sources: [mockSource(taskList, { data: { tasks } })],
-    actions: [
-      {
-        home: HOME,
-        actions: {
-          complete: (id: string) => {
-            completed.push(id);
-          },
-        },
-      },
-    ],
-  });
+  const deck = createHeadlessDeck(layout, { sources: [mockSource(taskList, { data: { tasks } })] });
   await deck.advance(taskList.cadenceMs);
-  return { deck, cascade: deck.home(taskCascade), completed };
+  return { deck, cascade: deck.home(taskCascade) };
 }
 
 /** What every slot of the region shows right now. */
@@ -72,15 +59,14 @@ describe("the task cascade", () => {
   });
 
   it("shows the tapped task alone with done beside it, and completes it on done", async () => {
-    const { deck, cascade, completed } = await deckWithTasks();
+    const { deck, cascade } = await deckWithTasks();
     cascade.tap("home");
     cascade.tap("t2");
     await deck.advance(0);
     expect(regionShows(deck)).toEqual([text("Call mum"), text("done"), BLANK_KEY, BLANK_KEY, BLANK_KEY]);
-    expect(completed).toEqual([]);
+    expect(cascade.fired).toEqual([]);
     cascade.tap("done");
     await deck.advance(0);
-    expect(completed).toEqual(["t2"]);
     expect(cascade.fired).toEqual([{ action: "complete", payload: "t2" }]);
     expect(deck.shown(HOME).at(-1)).toEqual(text("3 tasks"));
     expect(regionShows(deck)).toEqual([text("0"), BLANK_KEY, text("off"), BLANK_KEY, BLANK_KEY]);
@@ -109,12 +95,12 @@ describe("the task cascade", () => {
   });
 
   it("closes the row when the shown task is tapped again, completing nothing", async () => {
-    const { deck, cascade, completed } = await deckWithTasks();
+    const { deck, cascade } = await deckWithTasks();
     cascade.tap("home");
     cascade.tap("t3");
     cascade.tap("t3");
     await deck.advance(0);
-    expect(completed).toEqual([]);
+    expect(cascade.fired).toEqual([]);
     expect(regionShows(deck)).toEqual([text("0"), BLANK_KEY, text("off"), BLANK_KEY, BLANK_KEY]);
     expect(() => cascade.tap("done")).toThrow(RangeError);
   });

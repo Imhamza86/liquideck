@@ -1,9 +1,8 @@
 /**
  * A hold on an OmniFocus ring opens OmniFocus on that ring's state; a short
  * press does nothing. Proven on the headless deck with the layout mounted as
- * the deck would mount it, a mock of the OmniFocus counts and a recorder in
- * place of the OmniFocus client, pressing each key against the
- * deck's clock: a press released under core's threshold leaves the ring as
+ * the deck would mount it, a mock of the OmniFocus counts and the OmniFocus
+ * client recorded by the deck, pressing each key against the deck's clock: a press released under core's threshold leaves the ring as
  * it was and fires nothing; a press held to the threshold fires `open` with
  * the ring's own state and nothing else, and leaves the ring as it was. The
  * other keys keep their short press: the attention key still acknowledges a
@@ -21,13 +20,24 @@ import { avDial } from "../src/flows/av-dial.js";
 import layout from "../src/layout.js";
 import { omnifocusCounts } from "../src/sources/omnifocus.js";
 
+/** The sample deck fed from a mock of the OmniFocus counts. */
+function deckWithCounts() {
+  const mock = mockSource(omnifocusCounts, { data: { pastDue: 3, dueToday: 0, dueSoon: 7 } });
+  return { deck: createHeadlessDeck(layout, { sources: [mock] }) };
+}
+
+/** Everything the three rings fired, ring by ring: empty when nothing opened. */
+function ringsFired(deck: ReturnType<typeof deckWithCounts>["deck"]) {
+  return [pastDue, dueToday, dueSoon].flatMap((ring) => deck.key(ring).fired);
+}
+
 /** The rings' slots, as the layout places them: a stand-in is addressed by where it sits. */
 const RINGS = [0, 1, 2].map((column) => ({ row: 2, column }));
 
 /**
- * The sample deck fed from a mock of the OmniFocus counts, with a recorder
- * in place of the OmniFocus client on every ring, the states it was asked
- * to open collected in `opened`.
+ * The sample deck with one recorder in place of the OmniFocus client on
+ * every ring, the states it was asked to open collected in `opened` in the
+ * order they reached it: the one record that orders opens across keys.
  */
 function deckWithRecorder() {
   const opened: string[] = [];
@@ -44,7 +54,7 @@ function deckWithRecorder() {
 
 describe("a press on an OmniFocus ring", () => {
   it("does nothing when released under the threshold: nothing opens and the ring is as it was", async () => {
-    const { deck, opened } = deckWithRecorder();
+    const { deck } = deckWithCounts();
     await deck.advance(omnifocusCounts.cadenceMs);
     const before = deck.key(pastDue).renders.length;
 
@@ -52,14 +62,14 @@ describe("a press on an OmniFocus ring", () => {
     await deck.advance(LONG_PRESS_MS - 1);
     deck.up(pastDue);
 
-    expect(opened).toEqual([]);
+    expect(ringsFired(deck)).toEqual([]);
     expect(deck.key(pastDue).fired).toEqual([]);
     expect(deck.key(pastDue).renders).toHaveLength(before + 1);
     expect(deck.key(pastDue).renders.at(-1)).toEqual(deck.key(pastDue).renders.at(-2));
   });
 
   it("opens OmniFocus on past due when held to the threshold, and nothing else", async () => {
-    const { deck, opened } = deckWithRecorder();
+    const { deck } = deckWithCounts();
     await deck.advance(omnifocusCounts.cadenceMs);
     const before = deck.key(pastDue).renders.at(-1);
 
@@ -67,7 +77,6 @@ describe("a press on an OmniFocus ring", () => {
     await deck.advance(LONG_PRESS_MS);
     deck.up(pastDue);
 
-    expect(opened).toEqual(["past due"]);
     expect(deck.key(pastDue).fired).toEqual([{ action: "open", payload: "past due" }]);
     expect(deck.key(dueToday).fired).toEqual([]);
     expect(deck.key(dueSoon).fired).toEqual([]);
@@ -103,18 +112,18 @@ describe("a press on an OmniFocus ring", () => {
 
 describe("the other keys keep their short press", () => {
   it("lets the attention key acknowledge a tap", async () => {
-    const { deck, opened } = deckWithRecorder();
+    const { deck } = deckWithCounts();
 
     deck.down(attention);
     await deck.advance(LONG_PRESS_MS - 1);
     deck.up(attention);
 
     expect(deck.key(attention).renders.at(-1)).toEqual({ type: "icon", icon: "bell", color: "#ff3b30", glow: 0 });
-    expect(opened).toEqual([]);
+    expect(ringsFired(deck)).toEqual([]);
   });
 
   it("lets the AV dial switch mode on a short press", async () => {
-    const { deck } = deckWithRecorder();
+    const { deck } = deckWithCounts();
 
     deck.dial(avDial).down();
     await deck.advance(LONG_PRESS_MS - 1);
