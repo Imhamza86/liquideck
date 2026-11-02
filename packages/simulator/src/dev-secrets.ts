@@ -12,8 +12,15 @@
  * The route answers only the page itself: a request must be a GET the
  * browser marks as coming from the same origin, so another site open in
  * the browser, or another local dev server, cannot read a secret through
- * it. A process on the machine needs no route to read the user's files, so
- * the route opens nothing the store did not.
+ * it. That mark alone is not enough: a page on a host name its owner points
+ * at this machine (DNS rebinding) is same-origin to the browser too. Such
+ * a request names that host in its `Host` header, and Vite's host check
+ * refuses it before any middleware the server adds runs, this route
+ * included. So the route must stay behind that check: on a Vite server
+ * whose `allowedHosts` is not `true` and that is not served over HTTPS,
+ * where Vite skips it. `dev-server.test.ts` proves the refusal. A process
+ * on the machine needs no route to read the user's files, so the route
+ * opens nothing the store did not.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

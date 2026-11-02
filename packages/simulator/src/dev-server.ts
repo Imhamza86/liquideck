@@ -63,6 +63,8 @@ export async function startDevServer(options: DevServerOptions): Promise<ViteDev
     logLevel: options.open ? "info" : "silent",
     resolve: { alias: { "liquideck:layout": options.layoutModule } },
     server: {
+      // Loopback only, with Vite's host check left on (no `allowedHosts: true`,
+      // no HTTPS): it is what refuses a rebound host the secrets route would not.
       host: "localhost",
       ...(options.port === undefined ? {} : { port: options.port }),
       open: options.open,

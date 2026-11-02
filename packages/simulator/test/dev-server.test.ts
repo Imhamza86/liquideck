@@ -6,11 +6,17 @@
  * served and the page's request for the secret is answered, and then
  * neither anything the server served but that answer nor any file it
  * wrote holds the value: not under the temporary project, the page's
- * directory or Vite's cache. The value is a sentinel made for this run.
+ * directory or Vite's cache. A page on another host name that resolves
+ * to this machine (DNS rebinding) is same-origin to the browser, so its
+ * request carries `Sec-Fetch-Site: same-origin`; the server refuses it by
+ * its `Host` before the secrets route sees it. The value is a sentinel made
+ * for this run.
  *
  * @see https://vite.dev/guide/api-javascript#createserver
+ * @see https://vite.dev/config/server-options#server-allowedhosts
  */
 import { randomUUID } from "node:crypto";
+import { get } from "node:http";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +43,23 @@ async function filesUnder(dir: string): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * A GET sent with headers a browser sets itself, `Host` among them, which
+ * `fetch` will not let a caller choose.
+ */
+function getAs(address: AddressInfo, path: string, headers: Readonly<Record<string, string>>): Promise<{ status: number | undefined; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = get({ host: address.address, port: address.port, path, headers }, (response) => {
+      let body = "";
+      response.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      response.on("end", () => {
+        resolve({ status: response.statusCode, body });
+      });
+    });
+    request.on("error", reject);
+  });
 }
 
 describe("the dev server", () => {
@@ -72,5 +95,28 @@ describe("the dev server", () => {
     await rm(project, { recursive: true, force: true });
     expect(served.join("\n")).not.toContain(SENTINEL);
     expect(holding).toEqual([]);
+  });
+
+  it("refuses a request for a secret from a page on another host name, though the browser marks it same-origin", async () => {
+    const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
+    const layoutModule = join(project, "layout.ts");
+    await writeFile(layoutModule, "export default { device: 13, keys: [] };\n");
+    const server = await startDevServer({ layoutModule, secrets: store, open: false, port: 0 });
+    try {
+      const address = server.httpServer?.address() as AddressInfo;
+      const port = String(address.port);
+      const rebound = await getAs(address, "/__liquideck/secrets/mactsApiKey", {
+        Host: `attacker.example:${port}`,
+        "Sec-Fetch-Site": "same-origin",
+      });
+      expect(rebound.status).toBe(403);
+      expect(rebound.body).not.toContain(SENTINEL);
+
+      const page = await getAs(address, "/__liquideck/secrets/mactsApiKey", { Host: `localhost:${port}`, "Sec-Fetch-Site": "same-origin" });
+      expect(page).toEqual({ status: 200, body: SENTINEL });
+    } finally {
+      await server.close();
+      await rm(project, { recursive: true, force: true });
+    }
   });
 });
