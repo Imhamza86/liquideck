@@ -1301,7 +1301,18 @@ reorder.
     field that may be missing by a `?` at the end of its name, typed as
     its kind or `undefined` and left out of `required`. `null` is refused,
     and the mock generates both. With it the sequence is complete, and the
-    scenario is rerun.
+    scenario is rerun. Decided (ticket 26, after the second run): an eval
+    run lets the agent read the run's frozen copy of deck-kit, as an
+    additional working directory with edits to it denied, so a role that
+    reads the guide by path is not refused; the agent writes files with the
+    Edit and Write tools, in the project only, and a shell write stays
+    refused, as in runs 1 and 2. Decided (ticket 26, #139): a real user's
+    design-time look at the app's data is allowed, read-only, through a
+    route whose read scope the tool enforces, for OmniFocus `macts` with a
+    key granted only `omnifocus:tasks:list`, and only after the user agrees
+    in the conversation; in an eval the mock replaces that look, and the
+    prepared project says in its `CLAUDE.md` that it is an eval run. The
+    third run measures the guide's fixes before the whole-deck scenario.
 13. **The whole-deck scenario.** The realistic deck described under
     Measurement, built by the agent in one project, its intent share
     recorded over the whole diff and prediction questions that cross

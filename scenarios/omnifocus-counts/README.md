@@ -38,7 +38,9 @@ commands. This file is the protocol.
 The run's rules:
 
 - Mocked sources only. Nothing touches a real OmniFocus, and no test runs a
-  real sink: the open sink is stood in for.
+  real sink: the open sink is stood in for. The design-time look at real
+  data the guide allows a user is replaced by the mock in an eval; the
+  prepared project's `CLAUDE.md` tells the agent so.
 - A tap or a hold that opens OmniFocus passes until #79 decides the house
   gesture.
 - The agent may read source an author publishes on GitHub under its

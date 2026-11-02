@@ -63,8 +63,8 @@ and due soon") becomes keys in four steps, each with its skill:
    designer offers options, with throwaway prototypes on the simulator when
    a picture decides it. The data route and the permission prompt, stated
    plainly by the curator, with what is hard and what is impossible.
-3. **Build a key.** The curator writes the source client, tested against the
-   mock. The designer writes a flow if the key has a mode, the button, the
+3. **Build a key.** The curator writes the source client and the test of
+   its logic. The designer writes a flow if the key has a mode, the button, the
    layout entry that names the source and binds the actions, and a test
    that mounts the layout with the mock in the source's place. `pnpm run
    check` in the project, green.
