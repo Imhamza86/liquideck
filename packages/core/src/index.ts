@@ -114,7 +114,7 @@ export type { SourcePoller, SourcePollerOptions } from "./polling.js";
 export { createRenderScheduler } from "./scheduler.js";
 export type { RenderScheduler, RenderSchedulerOptions } from "./scheduler.js";
 export { schemaViolations } from "./schema.js";
-export type { ArraySchema, DataOf, DataSchema, DataShape, ListShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
+export type { ArraySchema, DataOf, DataSchema, DataShape, DateSchema, ListShape, ObjectSchema, ScalarKind, ScalarSchema } from "./schema.js";
 export { regionSlots } from "./slot.js";
 export type { KeyRegion, KeySlot } from "./slot.js";
 export { DEFAULT_CADENCE_MS, createSource, defineSource } from "./source.js";

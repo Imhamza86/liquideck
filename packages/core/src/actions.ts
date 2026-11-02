@@ -39,8 +39,10 @@ import type { DataOf, DataShape, ScalarKind } from "./schema.js";
  * bound to a sink that takes nothing.
  *
  * `"none"` belongs to actions alone. A source's data and a button's
- * `accepts` are built from `ScalarKind`, which does not include it, so no
- * source can serve nothing and no key can ask for it.
+ * `accepts` are built from `ScalarKind` and `"date"`, neither of which is
+ * it, so no source can serve nothing and no key can ask for it. A record
+ * payload is a `DataShape`, so it may hold a date or a field that may be
+ * missing as a source's data does.
  *
  * @public
  */

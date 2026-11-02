@@ -154,15 +154,21 @@ export interface DataEvent<Data> {
 
 // @public
 export type DataOf<Shape extends DataShape> = {
-    readonly [Field in keyof Shape]: Shape[Field] extends "integer" | "number" ? number : Shape[Field] extends "string" ? string : Shape[Field] extends "boolean" ? boolean : Shape[Field] extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Shape[Field] extends DataShape ? DataOf<Shape[Field]> : never;
+    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]: (Shape[Field] extends "integer" | "number" ? number : Shape[Field] extends "string" ? string : Shape[Field] extends "boolean" ? boolean : Shape[Field] extends "date" ? Date : Shape[Field] extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Shape[Field] extends DataShape ? DataOf<Shape[Field]> : never) | (Field extends `${string}?` ? undefined : never);
 };
 
 // @public
-export type DataSchema = ScalarSchema | ObjectSchema | ArraySchema;
+export type DataSchema = ScalarSchema | DateSchema | ObjectSchema | ArraySchema;
 
 // @public
 export interface DataShape {
-    readonly [field: string]: ScalarKind | DataShape | ListShape;
+    readonly [field: string]: ScalarKind | "date" | DataShape | ListShape;
+}
+
+// @public
+export interface DateSchema {
+    readonly format: "date-time";
+    readonly type: "string";
 }
 
 // @public

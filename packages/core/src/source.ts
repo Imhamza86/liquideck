@@ -169,8 +169,9 @@ export interface SourceDefinition<Data> {
   readonly name: string;
 
   /**
-   * The JSON Schema of the data, published for tools: a closed object with
-   * every field of the client's shape required.
+   * The JSON Schema of the data, published for tools: a closed object
+   * requiring every field of the client's shape but those marked as
+   * possibly missing.
    */
   readonly schema: ObjectSchema;
 
@@ -234,7 +235,8 @@ export interface SourceDefinition<Data> {
  * ready to mount or mock.
  * @throws RangeError when `cadenceMs` is given and is not a positive number,
  * or a secret's name is not 1 to 64 letters and digits starting with a
- * letter, or is named twice.
+ * letter, or is named twice, or the shape names a field only `?` or names
+ * one field twice, with and without its `?`.
  *
  * @public
  */

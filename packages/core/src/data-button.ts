@@ -44,7 +44,9 @@ import type { DataOf, DataShape } from "./schema.js";
 export interface DataButtonDefinition<Data, Actions extends ActionShape = never> {
   /**
    * The shape of data this button accepts, in the shorthand a source's shape
-   * is written in (`{ pastDue: "integer" }`); see `DataShape`.
+   * is written in: `{ pastDue: "integer" }`, or
+   * `{ title: "string", "due?": "date" }` for a task whose due date may be
+   * missing. See `DataShape`.
    *
    * As on any button, this names the fields the button reads and nothing
    * more, and the layout is checked against it when it binds a source.
@@ -82,7 +84,9 @@ export interface DataButtonDefinition<Data, Actions extends ActionShape = never>
    * @param data - The data the source last delivered, typed by `accepts`;
    * `undefined` before the first data has arrived, so the button writes
    * what "nothing yet" looks like. A failure after data keeps the last data
-   * here and marks it stale.
+   * here and marks it stale. Within the data, a `"date"` field is a `Date`,
+   * and a field `accepts` marks with `?` is `undefined` when the source had
+   * none.
    * @param freshness - Whether the data shown is current or stale: `stale`
    * is `true` while the source has failed since it last delivered, and
    * `false` before any data and whenever the data is current.
