@@ -620,6 +620,45 @@ package: no API Extractor, publint or changesets, since it ships prompts
 and skills, not code. The integrations guide lives inside it, because the
 guide exists to be read by its agents.
 
+Decided (ticket 17), the guide is a directory, `deck-kit/integrations/`,
+not one file: `README.md` holds what every designer reads on every deck
+(the route order and the rule for each step, design time against runtime,
+the permissions a user sees, the Marketplace line, how the guide is
+checked), and one file per app holds the entry read only when that app is
+the subject. The reason is the reader's cost under the standard: the rules
+are a page and an app entry several, so a second app must not lengthen
+what a designer reads for the first, and the curator adds an app by adding
+a file. Each entry carries its own route table, since the routes that
+exist are the app's, and the check treats the union of the tables as the
+one source.
+
+Decided (ticket 17), the check lives in `scripts/integrations-guide/` with
+the other workspace checks, not under `deck-kit/`: deck-kit ships prose and
+skills, not code, and `scripts/` is where lint, the type-check and Vitest
+already reach. The check verifies every route table row (an npm package
+the registry serves at the stated version or newer, prereleases excluded;
+a command on the `PATH` on macOS) and fails on a route named in prose
+without a row, so the table is the one source and a sentence cannot
+introduce a package the registry does not know. It needs no secret and no
+server; when the registry is unreachable it prints a skip and passes,
+never silently, so the rest of `pnpm run check` is not held hostage to the
+network.
+
+Decided (ticket 17), the third route is widened from "hand-written
+`osascript`" to hand-written automation, which includes an `open` of the
+app's URL scheme, and the OmniFocus entry puts opening the app on a state
+there with the reason written: neither `macts` as published (0.2.0) nor
+`@ofocus/sdk` (0.8.0) opens a perspective, and OmniFocus's documented
+`omnifocus:///forecast` does, with no Automation prompt expected. The
+entry describes `macts` as it is published, an HTTP client to a local
+server with `tasks.list()` and no filter, so the three counts are computed
+in the source client from the whole list; the in-process `macts` is
+another thread and the entry says nothing about it. Where the entry could
+not verify a claim without a running OmniFocus or a deck (the target form
+`markComplete` accepts, which app name the Automation prompt shows for
+the plugin, whether OmniJS's `DueSoon` follows the user's setting) it says
+so rather than guessing, since a designer who trusts a guess builds on it.
+
 ## Measurement
 
 The fixture runner from the build phase is the scoring side. Its three
@@ -811,6 +850,17 @@ reorder.
 9. **Integrations guide.** `macts` first, app packages second, `osascript`
    last, with permissions and limits, OmniFocus as the first entry.
    Proof: a documentation check that every route named is installable.
+   Decided: `deck-kit/integrations/`, a README of rules and one file per
+   app, each entry carrying a route table that is the check's one source;
+   the check in `scripts/integrations-guide/`, run by `pnpm run check` and
+   CI, resolving every npm route on the registry at the stated version or
+   newer and `osascript` on the `PATH`, failing a route named in prose
+   without a row, skipping aloud when the registry is unreachable. The
+   OmniFocus entry covers the three counts, opening on a state and
+   completing a task on each route, with the permission the user sees,
+   what the route cannot do, and `macts` as published: a client to a local
+   server the user starts, a key scoped to `omnifocus:tasks:list`, a stale
+   marker when the server is down. Unverified claims are marked as such.
 10. **Deck-kit.** Subagent definitions and skills for the arc. Proof: a
    dry run of the OmniFocus scenario by the supervisor against mocks.
 11. **The OmniFocus scenario and the first eval run.** The agent-driven
