@@ -9,6 +9,7 @@ import { Deck } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
 import { EventSource as EventSource_2 } from '@liquideck/core';
 import { Node } from '@liquideck/core';
+import { ShownControl } from '@liquideck/core';
 import { Source } from '@liquideck/core';
 
 // @public
@@ -25,12 +26,6 @@ export interface Serving<Data> {
 
 // @public
 export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Serving<Data>;
-
-// @public
-export interface Shown {
-    readonly shows: Node | null;
-    readonly texts: readonly string[];
-}
 
 // @public
 export function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck>;
@@ -59,7 +54,7 @@ export interface TestDeck {
 }
 
 // @public
-export interface TestDial extends Shown {
+export interface TestDial extends ShownControl {
     hold(): Promise<void>;
     press(): Promise<void>;
     touch(): Promise<void>;
@@ -67,7 +62,7 @@ export interface TestDial extends Shown {
 }
 
 // @public
-export interface TestKey extends Shown {
+export interface TestKey extends ShownControl {
     hold(): Promise<void>;
     tap(): Promise<void>;
 }

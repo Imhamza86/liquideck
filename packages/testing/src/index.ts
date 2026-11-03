@@ -30,6 +30,7 @@ import {
   type MountedDeck,
   type Node,
   type RunRequest,
+  type ShownControl,
   type Source,
   type World,
 } from "@liquideck/core";
@@ -42,17 +43,18 @@ import {
  * @public
  */
 export interface Serving<Data> {
-  /** The source. */
+  /** The polled or event source the test serves. */
   readonly source: Source<Data>;
-  /** What it serves. */
+  /** What the source reports when the deck starts, checked against its shape: `startDeck` rejects data outside it. */
   readonly data: Data;
 }
 
 /**
  * Pair a source with the data it serves when the deck starts.
  *
- * @param source - The source.
- * @param data - Its data, checked against its shape when the deck starts.
+ * @param source - The polled or event source the test serves.
+ * @param data - What it reports when the deck starts, checked against its
+ * shape then.
  * @returns The pair, for `startDeck`'s `data`.
  *
  * @public
@@ -62,7 +64,7 @@ export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Servin
 }
 
 /**
- * An action the deck performed.
+ * An action a press fired; the test deck records it and runs nothing.
  *
  * @public
  */
@@ -74,42 +76,30 @@ export interface Fired {
 }
 
 /**
- * What a control shows now: its tree after the style, animations as
- * declared (not evaluated), and the text in it, in order.
- *
- * @public
- */
-export interface Shown {
-  /** The tree, or `null` for a blank control. */
-  readonly shows: Node | null;
-  /** One string per text element, in document order. */
-  readonly texts: readonly string[];
-}
-
-/**
  * A key of the page showing, by where it sits. What it shows is read when
  * asked, so one held across presses reads what is there now.
  *
  * @public
  */
-export interface TestKey extends Shown {
-  /** Press and release before a hold. */
+export interface TestKey extends ShownControl {
+  /** Press and release before `HOLD_MS`: the key's `tap`, then its `up`. */
   tap(): Promise<void>;
-  /** Press, keep it down for the hold threshold on the deck clock, and release. */
+  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the key's `hold`, then its `up`. */
   hold(): Promise<void>;
 }
 
 /**
- * A dial and its strip slice.
+ * A dial and its strip slice: what it shows is the dial's own tree, without
+ * the strip layer over it.
  *
  * @public
  */
-export interface TestDial extends Shown {
-  /** Turn it: positive ticks clockwise. */
+export interface TestDial extends ShownControl {
+  /** Turn it by `ticks` detents: positive clockwise. */
   turn(ticks: number): Promise<void>;
-  /** Press it. */
+  /** Press and release before `HOLD_MS`: the dial's `press`. */
   press(): Promise<void>;
-  /** Press and hold it. */
+  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the dial's `hold`. */
   hold(): Promise<void>;
   /** A tap on this dial's slice of the strip: the strip layer's while it draws. */
   touch(): Promise<void>;
@@ -149,7 +139,7 @@ export interface TestDeck {
   flipTo(page: string): Promise<void>;
   /** The device was replugged: every control shows again, and every source is asked again, which here only the test answers. */
   replug(): Promise<void>;
-  /** Every action performed so far, in order. */
+  /** Every action presses fired so far, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /** A source reports data, settling as worked every open run that expects a change to it. */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
@@ -169,9 +159,13 @@ export interface TestDeck {
  * @public
  */
 export interface StartOptions {
-  /** Local time, ISO without a zone: `2026-11-02T10:40`. */
+  /** Where the deck clock starts: a local time, ISO without a zone, such as `2026-11-02T10:40`. */
   readonly at: string;
-  /** The data each source serves from the start. */
+  /**
+   * The data each source serves from the start, made with {@link serving}.
+   * Left out, no source has data: each reads `undefined`, not stale, until
+   * the test serves it.
+   */
   readonly data?: readonly Serving<unknown>[];
 }
 
@@ -232,7 +226,7 @@ function recordingWorld(): { readonly world: World; readonly runs: RecordedRun[]
   return { world, runs };
 }
 
-function shown(deck: MountedDeck, read: (deck: MountedDeck) => Shown): Shown {
+function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): ShownControl {
   return {
     get shows() {
       return read(deck).shows;
@@ -248,7 +242,8 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => Shown): Shown {
  *
  * @param deck - The deck, from `defineDeck`.
  * @param options - When it starts, and what each source serves.
- * @returns The running test deck. Rejects with the deck's refusals:
+ * @returns The running test deck. Rejects with a `RangeError` when `at`
+ * is not a local ISO time without a zone, and with the deck's refusals:
  * overlaps, unknown pages, UI state made while drawing, a stateful key
  * placed twice, and data outside a source's shape.
  *
@@ -293,7 +288,7 @@ function start(deck: Deck, options: StartOptions): TestDeck {
     },
     key: (row, column) => {
       const face = shown(running, (each) => each.key(row, column));
-      return Object.assign(Object.create(face) as Shown, {
+      return Object.assign(Object.create(face) as ShownControl, {
         tap: () =>
           act(() => {
             running.keyDown(row, column);
@@ -309,7 +304,7 @@ function start(deck: Deck, options: StartOptions): TestDeck {
     },
     dial: (number) => {
       const face = shown(running, (each) => each.dial(number));
-      return Object.assign(Object.create(face) as Shown, {
+      return Object.assign(Object.create(face) as ShownControl, {
         turn: (ticks: number) => act(() => { running.dialTurn(number, ticks); }),
         press: () =>
           act(() => {

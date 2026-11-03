@@ -154,7 +154,12 @@ const STYLE = `
 export interface DeckViewerOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
-  /** Where a refusal at a press, a failed run or a failed refresh is logged. Defaults to the console's error stream. */
+  /**
+   * Where a refusal at a press, a failed run or a failed refresh is logged,
+   * one line each. A refusal also passes what was thrown as `cause`, so a
+   * browser console can show its stack; the deck's own lines have none.
+   * Left out, the console's error stream.
+   */
   readonly log?: (line: string, cause?: unknown) => void;
   /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
