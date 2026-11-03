@@ -1,0 +1,119 @@
+/**
+ * Time a test drives by hand, shared by the surface and the emulated app.
+ *
+ * The surface draws frames on timers, and the emulated app answers page
+ * requests and lets keys come up on timers, so both must run on one clock
+ * for their orderings to mean anything. A test moves that clock; every
+ * timer fires at its own moment, in order, including timers set by timers
+ * that fire on the way.
+ *
+ * It also holds the seeded random numbers the model-based tests draw from,
+ * so that a test that varies timings is the same test on every run.
+ *
+ * This is internal test infrastructure for `@liquideck/stream-deck-app`.
+ */
+
+import { SWITCH_DELAY_MS, type PageRequest, type SetTimer } from "../src/index.js";
+
+/**
+ * A wall clock and its timers, moved only by the test.
+ */
+export interface FakeTime {
+  /** The wall clock, in milliseconds since the epoch. */
+  readonly now: () => number;
+  /** Set a timer on this clock. */
+  readonly setTimer: SetTimer;
+  /** How many timers are set and not yet fired or cancelled. */
+  readonly pending: () => number;
+  /** Move the clock by `ms`, firing each timer at its moment, oldest moment first. */
+  advance(ms: number): void;
+  /** Fire whatever is due now. */
+  flush(): void;
+}
+
+/** The moment every fake clock starts at: a fixed date, so no test depends on when it runs. */
+export const FAKE_TIME_START = new Date("2026-11-02T10:40:00.000Z").getTime();
+
+/**
+ * Make a clock that starts at {@link FAKE_TIME_START} and moves only when told.
+ *
+ * Timers due at the same moment fire in the order they were set.
+ *
+ * @returns The clock.
+ */
+export function fakeTime(): FakeTime {
+  let now = FAKE_TIME_START;
+  let order = 0;
+  const timers: { at: number; order: number; fire: () => void }[] = [];
+
+  const advance = (ms: number): void => {
+    const target = now + ms;
+    for (;;) {
+      const next = timers.filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at || a.order - b.order)[0];
+      if (next === undefined) break;
+      now = Math.max(now, next.at);
+      timers.splice(timers.indexOf(next), 1);
+      next.fire();
+    }
+    now = target;
+  };
+
+  return {
+    now: () => now,
+    setTimer(fire, ms) {
+      order += 1;
+      const timer = { at: now + ms, order, fire };
+      timers.push(timer);
+      return () => {
+        const index = timers.indexOf(timer);
+        if (index !== -1) timers.splice(index, 1);
+      };
+    },
+    pending: () => timers.length,
+    advance,
+    flush() {
+      advance(0);
+    },
+  };
+}
+
+/**
+ * A seeded source of random numbers in [0, 1): the same seed gives the same
+ * sequence on every run (mulberry32).
+ *
+ * @param seed - Any 32-bit integer.
+ * @returns The next number, each time it is called.
+ */
+export function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * A whole number drawn evenly from `min` to `max`, both included.
+ *
+ * @param random - The source, from {@link seededRandom}.
+ * @param min - The smallest number it may draw.
+ * @param max - The largest number it may draw.
+ * @returns The number.
+ */
+export function between(random: () => number, min: number, max: number): number {
+  return min + Math.floor(random() * (max - min + 1));
+}
+
+/**
+ * Switch delays drawn from a seed: each request gets a whole number of ms
+ * within `SWITCH_DELAY_MS`, the same sequence on every run.
+ *
+ * @param random - The source, from {@link seededRandom}.
+ * @returns A `switchDelayMs` for `emulateStreamDeckApp`.
+ */
+export function seededSwitchDelays(random: () => number): (request: PageRequest) => number {
+  return () => between(random, SWITCH_DELAY_MS.shortest, SWITCH_DELAY_MS.longest);
+}

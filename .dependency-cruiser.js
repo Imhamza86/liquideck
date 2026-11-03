@@ -12,6 +12,10 @@
  *    depend on `@liquideck/testing`, even from its own tests.
  * 3. The Elgato SDK appears only in `plugin`.
  *
+ * Two keep the hosts apart: `stream-deck-app`, which the plugin and the
+ * simulator share, uses no Node built-in, so the simulator's page can bundle
+ * it; and the plugin and the simulator never depend on each other.
+ *
  * Two more keep the user's secret store where it belongs. The test library
  * never imports it, so the recording test deck cannot read live secrets; and the simulator's browser page never imports it, since
  * the store reads files and the page reaches it through the dev server.
@@ -49,6 +53,20 @@ export default {
       severity: "error",
       from: { pathNot: "^packages/plugin/" },
       to: { path: "(^|node_modules/)@elgato/" },
+    },
+    {
+      name: "stream-deck-app-runs-anywhere",
+      comment: "@liquideck/stream-deck-app runs in Node and in the simulator's browser page alike, so its runtime code imports no Node built-in.",
+      severity: "error",
+      from: { path: "^packages/stream-deck-app/src/" },
+      to: { dependencyTypes: ["core"] },
+    },
+    {
+      name: "plugin-and-simulator-apart",
+      comment: "The plugin and the simulator share @liquideck/stream-deck-app and never depend on each other.",
+      severity: "error",
+      from: { path: "^packages/(plugin|simulator)/" },
+      to: { path: ["^packages/(plugin|simulator)/", "(^|node_modules/)@liquideck/(plugin|simulator)(/|$)"], pathNot: "^packages/$1/" },
     },
     {
       name: "tests-read-the-user-secrets-only-by-name",

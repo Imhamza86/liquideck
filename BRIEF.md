@@ -52,7 +52,8 @@ Deck-kit's `the-model` skill teaches the model to the agents that write decks, a
 * core: the model, the authoring API, device facts, the drawing and its projection, and strip slicing. It never imports the Elgato SDK.
 * testing: the user-facing test library, including the test deck. User projects use it as a dev dependency.
 * simulator: the browser surface and development server for a JSX deck. It never depends on the test library.
-* plugin: the Stream Deck plugin. It is the only package that imports the Elgato SDK.
+* stream-deck-app: LiquiDeck's model of the Stream Deck app, with none of the Elgato SDK. It hosts a deck on the slots the app reports (the surface the plugin and the simulator share), lays out the deck's profile, and emulates the app as hardware runs observed it. It runs in Node and in a browser, and depends on core only.
+* plugin: the Stream Deck plugin. It is the only package that imports the Elgato SDK. It and the simulator depend on stream-deck-app, never on each other.
 * secrets: the user's secret store, outside every project, which the deck reads a source's secrets from, and the `liquideck-secrets` command that stores one.
 
 Split a package only when one of the dependency rules below would otherwise get messy. Ask before adding one.
@@ -66,7 +67,7 @@ Split a package only when one of the dependency rules below would otherwise get 
 
 * Fast tests: in-memory, on the test deck, milliseconds. A test starts the whole deck at a fixed time, serves each source the data it names, presses the controls, moves the clock, and asserts on what each control shows and the actions it fired. The test deck runs no action and fetches nothing, so no test touches anything real.
 * Fixture infrastructure: fixture user projects (a project snapshot at some starting point) plus scenarios (a fixture, a change, and checks). Checks stay deterministic: the change stays in scope, the keys show what the scenario says, and the project's tests pass. Fixture tests run in CI and take seconds. Agent-driven evals reuse the same fixtures and run deliberately, not on every pull request. `docs/fixtures.md` has the formats.
-* Fake Stream Deck app: internal test infrastructure for the plugin's adapter. It answers as the real app was seen to on hardware (the install, page switches, swipes, taps), so tests cover what hardware runs taught and no change needs a hardware run to check it. It records every call the adapter would make, and it fails loudly on the things the real app gets wrong silently: layout items out of bounds, inline SVG, and going over the frame budget. User projects test against our facade, not this fake.
+* Emulated Stream Deck app (in stream-deck-app): it answers as the real app was seen to on hardware (the install, page switches, swipes, taps), so tests cover what hardware runs taught and no change needs a hardware run to check it. It records every image command and page request the surface sends, and reports loudly what the real app gets wrong silently: slots off the grid, inline SVG, and going over the frame budget. User projects test against our facade, not this emulation.
 * Tests are type-checked like runtime code. Vitest strips types without checking them, so every package's tests go through `tsc` in CI.
 
 ## Facts from Phase 1 you can rely on
