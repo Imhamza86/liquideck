@@ -9,7 +9,7 @@
  * control, change where it is placed here; this is the only module that
  * places controls.
  */
-import { across, at, defineDeck, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, across, at, defineDeck, page } from "@liquideck/core";
 
 import { attention } from "./keys/attention.js";
 import { avDial } from "./keys/av-dial.js";
@@ -28,7 +28,7 @@ const home = page("Home", [
 ]);
 
 export default defineDeck({
-  device: "stream-deck-plus-xl",
+  device: STREAM_DECK_PLUS_XL,
   pages: [home],
   dials: { 1: avDial() },
 });

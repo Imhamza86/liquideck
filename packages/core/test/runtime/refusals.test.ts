@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { across, at, container, defineDeck, defineRoles, defineStyle, dial, key, mountDeck, page, showPage, state, type Do } from "../../src/index.js";
+import { STREAM_DECK_PLUS_XL, across, at, container, defineDeck, defineRoles, defineStyle, dial, key, mountDeck, page, showPage, state, type Do } from "../../src/index.js";
 import { MONDAY, label, onePage, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
@@ -40,7 +40,7 @@ describe("UI state made while the deck draws or presses", () => {
         state({ initial: 0, on: {} });
         return label("x");
       } });
-    const deck = defineDeck({ device: "stream-deck-plus-xl", pages: [page("home", []), page("away", [at(2, 2, drawsState)])] });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("away", [at(2, 2, drawsState)])] });
     expect(() => mount(deck)).toThrow("state(...) was made while drawing the key at away 2,2");
   });
 
@@ -49,7 +49,7 @@ describe("UI state made while the deck draws or presses", () => {
         state({ initial: 0, on: {} });
         return label("x");
       } });
-    const deck = defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [])], dials: { 2: drawsState } });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 2: drawsState } });
     expect(() => mount(deck)).toThrow(`state(...) was made while drawing the dial 2, so it would be new every frame. ${fixWhereToMake}`);
   });
 
@@ -72,7 +72,7 @@ describe("UI state made while the deck draws or presses", () => {
   it("is refused in the style's look", () => {
     const roles = defineRoles("plain");
     const style = defineStyle(roles, { look: () => state({ initial: 0, on: {} }), key: (tree) => tree });
-    const deck = defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [at(0, 0, key({ show: () => label("x") }))])], style });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ show: () => label("x") }))])], style });
     expect(() => mount(deck)).toThrow(`state(...) was made while drawing the style's look, so it would be new every frame. ${fixWhereToMake}`);
   });
 
@@ -109,7 +109,7 @@ describe("one key that changes UI state, placed at two places", () => {
 
   it("is refused across pages too", () => {
     const counter = key({ show: () => label("x"), hold: [openApp("a"), count.up()] });
-    const deck = defineDeck({ device: "stream-deck-plus-xl", pages: [page("a", [at(0, 0, counter)]), page("b", [at(3, 8, counter)])] });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, counter)]), page("b", [at(3, 8, counter)])] });
     expect(() => mount(deck)).toThrow(refusal("a 0,0", "b 3,8"));
   });
 
@@ -155,11 +155,11 @@ describe("what the layout refuses", () => {
   });
 
   it("refuses two pages with one name", () => {
-    expect(() => mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", []), page("p", [])] }))).toThrow('Two pages are named "p".');
+    expect(() => mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", []), page("p", [])] }))).toThrow('Two pages are named "p".');
   });
 
   it("refuses a start page no page has", () => {
-    expect(() => mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("work", [])], start: () => "home" }))).toThrow(
+    expect(() => mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", [])], start: () => "home" }))).toThrow(
       'The deck\'s start shows the page "home", but no page has that name. The pages are "work".',
     );
   });

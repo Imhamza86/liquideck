@@ -11,6 +11,6 @@ export type { Component } from "../jsx-runtime.js";
 export type { IconName } from "./icons.js";
 export { Animate, Breathe, Icon, KEY_SIZE, Lines, Ring, SLICE_SIZE, STRIP_SIZE, Words } from "./parts.js";
 export { dim, recolor, recolorWhite } from "./restyle.js";
-export { defineStyle, type Style } from "./style.js";
+export { defineStyle, type Style, type StyleSpec } from "./style.js";
 export { projectTree, type TreeMotion, type TreeProjection } from "./projection.js";
 export { keySvg, svgDataUrl } from "./svg.js";

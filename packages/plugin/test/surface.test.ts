@@ -13,7 +13,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, action, at, defineActions, defineDeck, defineSource, dial, key, page, showPage, state, stripLayer, type Node, type World } from "@liquideck/core";
+import { FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, dial, key, page, showPage, state, stripLayer, type Node, type World } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { hostDeck } from "../src/surface.js";
@@ -95,7 +95,7 @@ function host(deck: Parameters<typeof hostDeck>[1], withLog?: (line: string, cau
 
 /** A deck of one page with the given key at 0,0, and a second page `away`. */
 const oneKey = (control: ReturnType<typeof key>) =>
-  defineDeck({ device: "stream-deck-plus-xl", pages: [page("home", [at(0, 0, control)]), page("away", [at(0, 0, key({ show: () => label("away") }))])] });
+  defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, control)]), page("away", [at(0, 0, key({ show: () => label("away") }))])] });
 
 describe("slots", () => {
   it("send every visible key's image when the page appears, once, and nothing more while nothing changes", () => {
@@ -110,7 +110,7 @@ describe("slots", () => {
   });
 
   it("send the slices too when the deck draws on the strip", () => {
-    const deck = defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [])], dials: { 2: dial({ slice: () => label("two") }) } });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 2: dial({ slice: () => label("two") }) } });
     const { time, sdk } = host(deck);
     sdk.showPage("p");
     time.flush();
@@ -189,7 +189,7 @@ describe("presses", () => {
   it("reach a dial as press, hold, turn and touch, and the strip layer's tap while it draws", () => {
     const showing = state({ initial: false, on: { toggle: (on: boolean) => !on } });
     const deck = defineDeck({
-      device: "stream-deck-plus-xl",
+      device: STREAM_DECK_PLUS_XL,
       pages: [page("p", [at(0, 0, key({ show: () => null, tap: showing.toggle() }))])],
       dials: { 3: dial({ slice: () => null, press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), touch: fire("touch") }) },
       strip: stripLayer({ read: (view) => view.state(showing), draw: (on) => (on ? label("layer") : null), tap: fire("layer") }),
@@ -211,7 +211,7 @@ describe("presses", () => {
   it("redraw what the press changed, and only that", () => {
     const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
     const deck = defineDeck({
-      device: "stream-deck-plus-xl",
+      device: STREAM_DECK_PLUS_XL,
       pages: [page("p", [at(0, 0, key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: count.up() })), at(0, 1, key({ show: () => label("still") }))])],
     });
     const { time, sdk } = host(deck);
@@ -225,7 +225,7 @@ describe("presses", () => {
 
   it("follow a press that shows a page: the deck's page changes and its keys are drawn on the slots in view", () => {
     const deck = defineDeck({
-      device: "stream-deck-plus-xl",
+      device: STREAM_DECK_PLUS_XL,
       pages: [page("home", [at(0, 0, key({ show: () => label("home"), tap: showPage("away") }))]), page("away", [at(0, 0, key({ show: () => label("away") }))])],
     });
     const { time, sdk, hosted } = host(deck);
@@ -308,7 +308,7 @@ describe("frames", () => {
     const time = fakeTime();
     const sdk = createFakeSdk({ now: () => time.now });
     const { world } = recording();
-    hostDeck(sdk, defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", everywhere)] }), {
+    hostDeck(sdk, defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", everywhere)] }), {
       world,
       log: () => undefined,
       now: () => time.now,

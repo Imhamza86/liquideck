@@ -32,36 +32,59 @@ export type Color = `#${string}`;
 export type Paint = Color | "none" | `url(#${string})`;
 
 /**
- * The attributes every drawn element takes: paint, opacity, a static transform and a clip.
+ * The attributes every drawn element takes: paint, opacity, a static
+ * transform and a clip. Lengths are in device pixels, as in the box the
+ * element is drawn into.
  *
  * @public
  */
 export interface Presentation {
+  /** What fills the element's inside: a colour, `"none"`, or a gradient by its `url(#id)`. Left out, SVG's default, black. */
   readonly fill?: Paint;
+  /** What draws the element's outline, as `fill` takes it. Left out, no outline. */
   readonly stroke?: Paint;
+  /** The outline's width, in device pixels. Left out, 1. */
   readonly strokeWidth?: number;
+  /** How the ends of an open outline are drawn. Left out, `"butt"`. */
   readonly strokeLinecap?: "butt" | "round" | "square";
+  /** The outline's dashes and gaps, alternating, in device pixels, as SVG writes them: `"4 2"`. Left out, a solid line. */
   readonly strokeDasharray?: string;
+  /** How opaque the element and its children are, from 0 (invisible) to 1. Left out, 1. */
   readonly opacity?: number;
   /** An SVG transform list, such as `rotate(30 72 72)`. Motion is not written here: see {@link AnimateNode}. */
   readonly transform?: string;
+  /** A `clipPath` element in the same tree, by its `url(#id)`: only what lies inside it is drawn. */
   readonly clipPath?: `url(#${string})`;
 }
 
 /**
  * The SVG elements a deck may draw, by tag, with the attributes each takes.
+ * Coordinates and lengths are in device pixels from the top-left of the box
+ * drawn into (144 × 144 for a key).
  *
  * @public
  */
 export interface Intrinsics {
-  g: Presentation;
-  rect: Presentation & { readonly x?: number; readonly y?: number; readonly width: number; readonly height: number; readonly rx?: number };
-  circle: Presentation & { readonly cx: number; readonly cy: number; readonly r: number };
-  ellipse: Presentation & { readonly cx: number; readonly cy: number; readonly rx: number; readonly ry: number };
-  line: Presentation & { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number };
-  path: Presentation & { readonly d: string };
-  polygon: Presentation & { readonly points: string };
-  text: Presentation & {
+  /** A group: its presentation applies to every child. */
+  readonly g: Presentation;
+  /** A rectangle from its top-left `x`, `y` (0 when left out), with corners rounded by `rx` when given. */
+  readonly rect: Presentation & { readonly x?: number; readonly y?: number; readonly width: number; readonly height: number; readonly rx?: number };
+  /** A circle about its centre `cx`, `cy`. */
+  readonly circle: Presentation & { readonly cx: number; readonly cy: number; readonly r: number };
+  /** An ellipse about its centre `cx`, `cy`, with radii `rx` across and `ry` down. */
+  readonly ellipse: Presentation & { readonly cx: number; readonly cy: number; readonly rx: number; readonly ry: number };
+  /** A straight line from `x1`, `y1` to `x2`, `y2`; it shows only with a `stroke`. */
+  readonly line: Presentation & { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number };
+  /** A path, by SVG path data: `"M0 0L10 10"`. */
+  readonly path: Presentation & { readonly d: string };
+  /** A closed shape through points, as SVG writes them: `"0,0 10,0 5,8"`. */
+  readonly polygon: Presentation & { readonly points: string };
+  /**
+   * A line of text. `x`, `y` is where its baseline starts, or centres or
+   * ends by `textAnchor`; its children are the words, and `tspan`s.
+   * `fontSize` is in device pixels; the deck's font stack is always used.
+   */
+  readonly text: Presentation & {
     readonly x: number;
     readonly y: number;
     readonly fontSize?: number;
@@ -69,12 +92,22 @@ export interface Intrinsics {
     readonly textAnchor?: "start" | "middle" | "end";
     readonly letterSpacing?: number;
   };
-  tspan: Presentation & { readonly x?: number; readonly dy?: number; readonly fontSize?: number };
-  defs: object;
-  linearGradient: { readonly id: string; readonly x1?: number; readonly y1?: number; readonly x2?: number; readonly y2?: number };
-  radialGradient: { readonly id: string; readonly cx?: number; readonly cy?: number; readonly r?: number };
-  stop: { readonly offset: number; readonly stopColor: Color; readonly stopOpacity?: number };
-  clipPath: { readonly id: string };
+  /** A run of text inside a `text`, moved to `x` or down by `dy` when given. */
+  readonly tspan: Presentation & { readonly x?: number; readonly dy?: number; readonly fontSize?: number };
+  /**
+   * Definitions drawn only where referenced: gradients and clip paths, by
+   * their `id`. It takes no attributes; `object` is the type that adds none
+   * to the node it is part of.
+   */
+  readonly defs: object;
+  /** A gradient along the line from `x1`, `y1` to `x2`, `y2`, as fractions of the element it paints (left to right when left out). */
+  readonly linearGradient: { readonly id: string; readonly x1?: number; readonly y1?: number; readonly x2?: number; readonly y2?: number };
+  /** A gradient out from `cx`, `cy` to radius `r`, as fractions of the element it paints (from the centre to the edge when left out). */
+  readonly radialGradient: { readonly id: string; readonly cx?: number; readonly cy?: number; readonly r?: number };
+  /** One colour of a gradient, at `offset` from 0 (its start) to 1 (its end), with `stopOpacity` from 0 to 1 (1 when left out). */
+  readonly stop: { readonly offset: number; readonly stopColor: Color; readonly stopOpacity?: number };
+  /** A clip path, by its `id`; its children are the shape an element's `clipPath` keeps. */
+  readonly clipPath: { readonly id: string };
 }
 
 /**
@@ -98,19 +131,25 @@ export type Easing = "linear" | "in" | "out" | "in-out" | "sine";
  * @public
  */
 export interface AnimateNode {
+  /** Tells an animation from an element. */
   readonly type: "animate";
+  /** When it starts, snapped to the beat unless made with `exact(...)`. Left out, see above. */
   readonly start?: Date | undefined;
-  /** A one-shot animation's length, after which it holds its end. */
+  /** A one-shot animation's length, in milliseconds, after which it holds its second end. */
   readonly duration?: number | undefined;
-  /** A periodic animation's period; it runs there and back. */
+  /** A periodic animation's period, in milliseconds: there and back once a period. */
   readonly period?: number | undefined;
+  /** How it moves between its ends. Left out, `"linear"`. */
   readonly easing?: Easing | undefined;
-  /** Degrees, about the centre of the box drawn into. */
+  /** From one angle to another, in degrees clockwise, about the centre of the box drawn into. */
   readonly rotate?: readonly [number, number] | undefined;
+  /** From one offset to another, each `[x, y]` in device pixels: `[[0, 0], [0, 100]]` slides down 100. */
   readonly translate?: readonly [readonly [number, number], readonly [number, number]] | undefined;
-  /** About the centre of the box drawn into. */
+  /** From one size factor to another, 1 as drawn, about the centre of the box drawn into. */
   readonly scale?: readonly [number, number] | undefined;
+  /** From one opacity to another, each from 0 (invisible) to 1. */
   readonly opacity?: readonly [number, number] | undefined;
+  /** The nodes that move. */
   readonly children?: readonly Child[];
 }
 

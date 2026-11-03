@@ -22,30 +22,38 @@
  *   calls with equal props make equal trees.
  */
 import { snapToBeat } from "../clock.js";
+import { STREAM_DECK_PLUS_XL, deviceFacts } from "../device.js";
 import { LINE_HEIGHT, fitLine, fitText, lineSize, type FittedText } from "./fit.js";
 import { ICON_CANVAS, iconShapes, type IconName } from "./icons.js";
 import { flattenChildren, type AnimateNode, type Child, type Children, type Color, type Easing, type Node } from "./tree.js";
 
-/**
- * The side of a key's box, in pixels.
- *
- * @public
- */
-export const KEY_SIZE = 144;
+/** The device every part is laid out for: the + XL. */
+const DEVICE = deviceFacts(STREAM_DECK_PLUS_XL);
 
 /**
- * A strip slice's box, in pixels.
+ * The side of a key's box, in device pixels: the + XL's key image size,
+ * `deviceFacts(STREAM_DECK_PLUS_XL).keyImageSize` (144).
  *
  * @public
  */
-export const SLICE_SIZE = { width: 200, height: 100 } as const;
+export const KEY_SIZE: number = DEVICE.keyImageSize;
 
 /**
- * The whole strip's box, in pixels: six slices side by side.
+ * A strip slice's box, in device pixels: the + XL's slice from
+ * `deviceFacts(STREAM_DECK_PLUS_XL).strip` (200 × 100, the Phase 1 strip
+ * finding).
  *
  * @public
  */
-export const STRIP_SIZE = { width: 1200, height: 100 } as const;
+export const SLICE_SIZE: { readonly width: number; readonly height: number } = Object.freeze({ width: DEVICE.strip.sliceWidth, height: DEVICE.strip.sliceHeight });
+
+/**
+ * The whole strip's box, in device pixels: the + XL's slices side by side
+ * (1200 × 100), what the strip layer draws into.
+ *
+ * @public
+ */
+export const STRIP_SIZE: { readonly width: number; readonly height: number } = Object.freeze({ width: DEVICE.strip.sliceWidth * DEVICE.strip.slices, height: DEVICE.strip.sliceHeight });
 
 /**
  * How far below a line's centre its baseline sits, as a share of the font
@@ -257,7 +265,9 @@ export function Ring(props: {
  * <Icon name="bulb" color="#ffe4ce" glow={0.8} label="desk" mark="◉" />
  * ```
  *
- * @param props - The icon, its colour, glow, label and mark.
+ * @param props - The icon, its colour, glow, label and mark. `glow` is
+ * how lit it is: 0 is unlit, 1 fully lit, and values outside are clamped.
+ * `label` and `mark` are left off when not given.
  * @returns The icon, for a key.
  *
  * @public
@@ -302,7 +312,10 @@ export function Icon(props: {
  * <Words text="10:40" label="Mon 2 Nov" size="large" />
  * ```
  *
- * @param props - The text, its colour, label, glow and size.
+ * @param props - The text, its colour, label, glow and size. `size` caps
+ * the font at 56, 32 or 20 device pixels for `"large"`, `"normal"` and
+ * `"small"` (the smallest it shrinks to is 14, 12 and 10), and is
+ * `"normal"` when left out. `glow` is 0 to 1, clamped, and 0 when left out.
  * @returns The words, for a key.
  *
  * @public

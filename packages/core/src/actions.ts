@@ -66,21 +66,39 @@ interface SpecInternals {
 const specs = new WeakMap<object, SpecInternals>();
 
 /**
+ * What an action may declare besides its run.
+ *
+ * @typeParam Payload - What the action is called with.
+ *
+ * @public
+ */
+export interface ActionOptions<Payload> {
+  /**
+   * The change to the data the run makes when it works, made with
+   * `Source.patch`. It is laid over the data from the press until the first
+   * report fetched after the run finished, and dropped at once if the run
+   * fails or is superseded in an exclusive group. Left out, the deck shows
+   * the world's data unchanged while the run is open.
+   *
+   * @param payload - What the action was called with.
+   * @returns One expected change, or several for several sources.
+   */
+  expect?(payload: Payload): Patch | readonly Patch[];
+}
+
+/**
  * One action: its run, and what the data becomes when it works (see
  * `Source.patch`). The payload is the run's first parameter; `expect` and
  * the secrets the group declares are typed from it and from the group.
  *
  * @param run - What the action does to the world.
- * @param options - `expect`: the change to the data the run makes when it
- * works, laid over the data from the press until the world reports it.
+ * @param options - What the data is expected to become while the run is
+ * open; left out, nothing is expected.
  * @returns The action, to be named in `defineActions`.
  *
  * @public
  */
-export function action<Payload, Secret extends string = never>(
-  run: Run<Payload, Secret>,
-  options?: { expect?(payload: Payload): Patch | readonly Patch[] },
-): ActionSpec<Payload, Secret> {
+export function action<Payload, Secret extends string = never>(run: Run<Payload, Secret>, options?: ActionOptions<Payload>): ActionSpec<Payload, Secret> {
   const spec: ActionSpec<Payload, Secret> = Object.freeze({});
   specs.set(spec, {
     run: run as Run<unknown, string>,
@@ -103,7 +121,10 @@ export type Action<Payload> = (unknown extends Payload
       // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
       [Payload] extends [void]
       ? () => Do
-      : (payload: Payload) => Do) & { readonly actionName: string };
+      : (payload: Payload) => Do) & {
+  /** The action's name, its key in `defineActions`, as a fired action and a `RunRequest` report it. */
+  readonly actionName: string;
+};
 
 /**
  * The actions of a group, by name.
@@ -113,14 +134,24 @@ export type Action<Payload> = (unknown extends Payload
 export type Actions<Specs> = { readonly [Name in keyof Specs]: Specs[Name] extends ActionSpec<infer Payload, string> ? Action<Payload> : never };
 
 /**
- * The options a group of actions shares.
+ * What the actions of one `defineActions` call share.
+ *
+ * @typeParam Secret - The names of the secrets the group declares.
  *
  * @public
  */
-export interface ActionGroup<Secret extends string> {
-  /** The secrets every action in the group is given, declared once. */
+export interface ActionGroupOptions<Secret extends string> {
+  /**
+   * The secrets every action in the group is given, declared once. Each is
+   * 1 to 64 letters and digits, starting with a letter. Left out, the
+   * group's runs are given none.
+   */
   readonly secrets?: readonly Secret[];
-  /** A run of any action in the group aborts the group's run before it: a timer that is paused, reset or started again. */
+  /**
+   * Whether a run of any action in the group aborts the group's run before
+   * it, as a timer that is paused, reset or started again must. Left out,
+   * `false`: runs overlap.
+   */
   readonly exclusive?: boolean;
 }
 
@@ -192,11 +223,20 @@ export function doTarget(effect: Do): DoTarget {
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
 /**
- * Actions, named by their keys:
- * `defineActions({ openApp: action((bundleId: string) => ...) })`.
+ * Actions, named by their keys. Calling one makes a `Do`, which runs
+ * nothing until a press returns it.
+ *
+ * @example
+ * ```ts
+ * export const apps = defineActions({
+ *   openApp: action((bundleId: string) => openApplication(bundleId)),
+ * });
+ * // A key's tap: apps.openApp("com.mitchellh.ghostty")
+ * ```
  *
  * @param actions - Each action by its name.
  * @returns Each action as a function that makes its `Do`.
+ * @throws TypeError when an entry was not made by {@link action}.
  *
  * @public
  */
@@ -204,19 +244,28 @@ export function defineActions<const Specs extends Readonly<Record<string, Action
 /**
  * Actions sharing a group's secrets or exclusivity, named by their keys.
  *
- * @param group - What the group's actions share.
+ * @example
+ * ```ts
+ * export const { setPower } = defineActions(
+ *   { secrets: ["goveeApiKey"] },
+ *   { setPower: action((on: boolean, { secrets }) => goveeApi.power(secrets.goveeApiKey, on)) },
+ * );
+ * ```
+ *
+ * @param options - What the group's actions share.
  * @param actions - Each action by its name.
  * @returns Each action as a function that makes its `Do`.
  * @throws RangeError when a secret's name is malformed or declared twice.
+ * @throws TypeError when an entry was not made by {@link action}.
  *
  * @public
  */
 export function defineActions<const Secret extends string, const Specs extends Readonly<Record<string, ActionSpec<never, Secret>>>>(
-  group: ActionGroup<Secret>,
+  options: ActionGroupOptions<Secret>,
   actions: Specs,
 ): Actions<Specs>;
 export function defineActions(first: object, second?: object): Readonly<Record<string, unknown>> {
-  const [options, named] = (second === undefined ? [{}, first] : [first, second]) as [ActionGroup<string>, Readonly<Record<string, object>>];
+  const [options, named] = (second === undefined ? [{}, first] : [first, second]) as [ActionGroupOptions<string>, Readonly<Record<string, object>>];
   const secrets = options.secrets ?? [];
   for (const [index, name] of secrets.entries()) {
     if (!SECRET_NAME.test(name)) {

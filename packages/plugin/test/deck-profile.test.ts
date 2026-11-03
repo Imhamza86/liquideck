@@ -27,9 +27,9 @@ function fixedUuids(): () => string {
 
 const blank = () => key({ show: () => null });
 
-const twoPages = defineDeck({ device: "stream-deck-plus-xl", pages: [page("work", []), page("home", [])] });
-const withDial = defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [])], dials: { 3: dial({ slice: () => null }) } });
-const withLayer = defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [])], strip: stripLayer({ draw: () => null }) });
+const twoPages = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", []), page("home", [])] });
+const withDial = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ slice: () => null }) } });
+const withLayer = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], strip: stripLayer({ draw: () => null }) });
 
 const plugin = { uuid: "com.liquideck.plugin", name: "LiquiDeck", version: "0.0.0.0", actionUuid: "com.liquideck.plugin.key", actionName: "Key" };
 
@@ -135,7 +135,7 @@ describe("generateDeckProfile", () => {
   });
 
   it("places a deck with one empty page: a blank deck still takes the whole device", () => {
-    const files = deckProfileFiles(options(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [at(0, 0, blank())])] })));
+    const files = deckProfileFiles(options(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, blank())])] })));
     expect(files.size).toBe(4);
   });
 });

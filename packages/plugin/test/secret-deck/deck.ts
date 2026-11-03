@@ -3,7 +3,7 @@
  * step bundles this deck, and the test proves the stored secret's value
  * reaches no file the pack writes. The fetch never runs in the test.
  */
-import { at, defineDeck, defineSource, key, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, at, defineDeck, defineSource, key, page } from "@liquideck/core";
 
 /** A source that needs the macts key and serves a fixed count. */
 const tasks = defineSource({
@@ -19,4 +19,4 @@ const pastDue = key({
   show: (count) => ({ type: "text", x: 72, y: 72, children: [count === undefined ? "…" : String(count)] }),
 });
 
-export default defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [at(0, 0, pastDue)])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, pastDue)])] });

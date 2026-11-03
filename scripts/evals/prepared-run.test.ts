@@ -87,13 +87,13 @@ export const dueSoon = countKey("dueSoon", "due soon", "#ffcc00", "Due Soon");
 `;
 
 /** The deck: the counter where the starter put it, and the three count keys beside it. */
-const DECK = `import { across, at, defineDeck, page } from "@liquideck/core";
+const DECK = `import { STREAM_DECK_PLUS_XL, across, at, defineDeck, page } from "@liquideck/core";
 
 import { counter } from "./keys/counter.js";
 import { dueSoon, dueToday, pastDue } from "./keys/omnifocus.js";
 
 export default defineDeck({
-  device: "stream-deck-plus-xl",
+  device: STREAM_DECK_PLUS_XL,
   pages: [page("Home", [at(0, 0, counter()), across(1, 2, [pastDue, dueToday, dueSoon])])],
 });
 `;

@@ -64,6 +64,32 @@ export type Messages<S, Handlers> = {
  */
 export type State<S, Handlers> = StateRef<S> & Messages<S, Handlers>;
 
+/**
+ * A piece of UI state as its author writes it, for {@link state}.
+ *
+ * @typeParam S - The state's value.
+ * @typeParam Handlers - Its message handlers, by message name.
+ *
+ * @public
+ */
+export interface StateSpec<S, Handlers> {
+  /** Shown in errors and logs. Left out, the file and line `state(...)` was called at. */
+  readonly name?: string;
+  /** The value before any message, and the value an expiry or the owner's closing puts back. */
+  readonly initial: S;
+  /** The handlers by message name; each is pure, the state and the message in, the new state out. */
+  readonly on: Handlers;
+  /**
+   * When a value a message set goes back to `initial`, snapped to the beat
+   * unless made with `exact(...)`. Left out, or returning `undefined`, the
+   * value never expires.
+   *
+   * @param state - The value a message just set.
+   * @returns When it expires, or `undefined` for never.
+   */
+  expires?(state: S): Date | undefined;
+}
+
 /** Where state made in a container's content belongs: one showing of the container. */
 export interface ContentScope {
   /** Every definition made during this showing's `content`, dropped when it closes. */
@@ -148,14 +174,7 @@ function callerLocation(): string {
  *
  * @public
  */
-export function state<S, const Handlers extends Readonly<Record<string, Handler<S>>>>(spec: {
-  /** Shown in errors and logs; the file and line when left out. */
-  readonly name?: string;
-  readonly initial: S;
-  readonly on: Handlers;
-  /** When a value goes back to `initial`, snapped to the beat unless `exact(...)`. */
-  expires?(state: S): Date | undefined;
-}): State<S, Handlers> {
+export function state<S, const Handlers extends Readonly<Record<string, Handler<S>>>>(spec: StateSpec<S, Handlers>): State<S, Handlers> {
   if (phase !== undefined && phase.kind !== "content") {
     const every = phase.kind === "drawing" ? "frame" : "press";
     throw new Error(

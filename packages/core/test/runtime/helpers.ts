@@ -8,13 +8,13 @@
  * tests draw with JSX.
  */
 import type { Deck, Effects, EventSource, Key, MountedDeck, Node, Placement, RunRequest, SecretStore, Source, World } from "../../src/index.js";
-import { HOLD_MS, action, at, defineActions, defineDeck, page } from "../../src/index.js";
+import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, page } from "../../src/index.js";
 
 /** A tree that shows one string, so a test can read what a control shows from `texts`. */
 export const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
 
 /** A deck of one page, `p`, with the given placements. */
-export const onePage = (...placements: readonly Placement[]): Deck => defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", placements)] });
+export const onePage = (...placements: readonly Placement[]): Deck => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", placements)] });
 
 /** A deck of one page with one key at 0,0. */
 export const oneKey = (control: Key): Deck => onePage(at(0, 0, control));

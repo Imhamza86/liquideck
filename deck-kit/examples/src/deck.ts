@@ -3,7 +3,7 @@
  * and the focus and Night keys on row 0, and the cascade over row 1 while a
  * ring has it open; Tasks has the grid, one armed state per column.
  */
-import { across, at, defineDeck, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, across, at, defineDeck, page } from "@liquideck/core";
 import { cascadeRow } from "./keys/cascade.js";
 import { focusDial, focusKey } from "./keys/focus.js";
 import { perColumn } from "./keys/grid.js";
@@ -22,7 +22,7 @@ const work = page("work", [
 const tasks = page("tasks", [perColumn, at(3, 8, goTo("work"))]);
 
 export default defineDeck({
-  device: "stream-deck-plus-xl",
+  device: STREAM_DECK_PLUS_XL,
   pages: [work, tasks],
   dials: { 6: focusDial },
   strip: toast,

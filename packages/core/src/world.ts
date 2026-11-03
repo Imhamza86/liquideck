@@ -19,7 +19,8 @@
  * change laid over the data while it is open. The world only carries the
  * run to reality and reports how it went.
  */
-import { createSource, type SecretStore, type Source as SourceClient } from "./source-client.js";
+import type { SecretStore } from "./secret-store.js";
+import { createSource, type Source as SourceClient } from "./source-client.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals } from "./source.js";
 import type { Effects, EventSource, Source } from "./types.js";
@@ -61,23 +62,41 @@ export interface Connection {
 /**
  * Where a deck's runs, fetches and connections go.
  *
+ * Payloads and data are erased to `unknown` at this boundary: the world
+ * carries them between the deck and reality without knowing their types,
+ * and the deck checks what comes back against each source's shape.
+ *
  * @public
  */
 export interface World {
   /**
-   * Perform a run. Resolves to what the action's run resolved to, which
-   * the deck performs next; rejects as the run rejected, or when a secret
-   * the group declares is not stored. The deck ignores the outcome of a run
-   * it has already superseded or stopped.
+   * Perform a run. The deck ignores the outcome of a run it has already
+   * superseded or stopped.
+   *
+   * @param request - The run: the action, its payload, the secrets its
+   * group declares and the deck's context for it.
+   * @returns What the action's run resolved to, which the deck performs
+   * next. Rejects as the run rejected, or when a secret the group declares
+   * is not stored.
    */
   perform(request: RunRequest): Promise<Effects | undefined>;
-  /** Fetch a polled source's data once. Rejects when the fetch fails or the data is outside the source's shape. */
+  /**
+   * Fetch a polled source's data once.
+   *
+   * @param source - The polled source.
+   * @returns The data. Rejects when the fetch fails or the data is outside
+   * the source's shape; the deck then keeps the last data, marked stale.
+   */
   fetch(source: Source<unknown>): Promise<unknown>;
   /**
    * Hold an event source's connection open, delivering events through
-   * `connection.emit`. Resolves when the connection ends and rejects when
-   * it fails; either way the deck connects again later. The source counts
-   * as connected from this call until the promise settles.
+   * `connection.emit`. The source counts as connected from this call until
+   * the promise settles.
+   *
+   * @param source - The event source.
+   * @param connection - Where events go, and the signal that ends the connection.
+   * @returns A promise that resolves when the connection ends and rejects
+   * when it fails; either way the deck connects again later.
    */
   connect(source: EventSource<unknown>, connection: Connection): Promise<void>;
 }
@@ -88,9 +107,9 @@ export interface World {
  * @public
  */
 export interface LiveWorldOptions {
-  /** Where the secrets of sources and action groups are read. Defaults to a store that holds nothing. */
+  /** Where the secrets of sources and action groups are read. Left out, a store that holds nothing, so anything that declares a secret fails. */
   readonly secrets?: SecretStore;
-  /** Where a failed refresh is logged. Defaults to the console's error stream. */
+  /** Where a failed refresh is logged, one line each. Left out, the console's error stream. */
   readonly log?: (line: string) => void;
 }
 

@@ -15,14 +15,17 @@ Payload
 };
 
 // @public
-export function action<Payload, Secret extends string = never>(run: Run<Payload, Secret>, options?: {
-    expect?(payload: Payload): Patch | readonly Patch[];
-}): ActionSpec<Payload, Secret>;
+export function action<Payload, Secret extends string = never>(run: Run<Payload, Secret>, options?: ActionOptions<Payload>): ActionSpec<Payload, Secret>;
 
 // @public
-export interface ActionGroup<Secret extends string> {
+export interface ActionGroupOptions<Secret extends string> {
     readonly exclusive?: boolean;
     readonly secrets?: readonly Secret[];
+}
+
+// @public
+export interface ActionOptions<Payload> {
+    expect?(payload: Payload): Patch | readonly Patch[];
 }
 
 // @public
@@ -44,21 +47,15 @@ export function Animate(props: Omit<AnimateNode, "type" | "children"> & {
 
 // @public
 export interface AnimateNode {
-    // (undocumented)
     readonly children?: readonly Child[];
     readonly duration?: number | undefined;
-    // (undocumented)
     readonly easing?: Easing | undefined;
-    // (undocumented)
     readonly opacity?: readonly [number, number] | undefined;
     readonly period?: number | undefined;
     readonly rotate?: readonly [number, number] | undefined;
     readonly scale?: readonly [number, number] | undefined;
-    // (undocumented)
     readonly start?: Date | undefined;
-    // (undocumented)
     readonly translate?: readonly [readonly [number, number], readonly [number, number]] | undefined;
-    // (undocumented)
     readonly type: "animate";
 }
 
@@ -153,7 +150,7 @@ export interface DeckDescription {
 
 // @public
 export interface DeckSpec {
-    readonly device: "stream-deck-plus-xl";
+    readonly device: typeof STREAM_DECK_PLUS_XL;
     readonly dials?: Partial<Record<DialNumber, Dial>>;
     readonly pages: readonly Page[];
     start?(now: Date): string;
@@ -165,44 +162,22 @@ export interface DeckSpec {
 export function defineActions<const Specs extends Readonly<Record<string, ActionSpec<never, never>>>>(actions: Specs): Actions<Specs>;
 
 // @public
-export function defineActions<const Secret extends string, const Specs extends Readonly<Record<string, ActionSpec<never, Secret>>>>(group: ActionGroup<Secret>, actions: Specs): Actions<Specs>;
+export function defineActions<const Secret extends string, const Specs extends Readonly<Record<string, ActionSpec<never, Secret>>>>(options: ActionGroupOptions<Secret>, actions: Specs): Actions<Specs>;
 
 // @public
 export function defineDeck(spec: DeckSpec): Deck;
 
 // @public
-export function defineEventSource<const Shape extends DataShape, const Secret extends string = never>(client: {
-    readonly name: string;
-    readonly shape: Shape;
-    readonly keep: number;
-    readonly secrets?: readonly Secret[];
-    connect(context: {
-        readonly emit: (event: DataOf<Shape>) => void;
-        readonly signal: AbortSignal;
-        readonly secrets: Readonly<Record<Secret, string>>;
-    }): Promise<void>;
-}): EventSource_2<DataOf<Shape>>;
+export function defineEventSource<const Shape extends DataShape, const Secret extends string = never>(spec: EventSourceSpec<Shape, Secret>): EventSource_2<DataOf<Shape>>;
 
 // @public
 export function defineRoles<const Names extends readonly string[]>(...names: Names): Roles<Names[number]>;
 
 // @public
-export function defineSource<const Shape extends DataShape, const Secret extends string = never>(client: {
-    readonly name: string;
-    readonly shape: Shape;
-    readonly cadenceMs?: number;
-    readonly secrets?: readonly Secret[];
-    fetch(context: {
-        readonly secrets: Readonly<Record<Secret, string>>;
-    }): Promise<DataOf<Shape>>;
-}): Source<DataOf<Shape>>;
+export function defineSource<const Shape extends DataShape, const Secret extends string = never>(spec: SourceSpec<Shape, Secret>): Source<DataOf<Shape>>;
 
 // @public
-export function defineStyle<RoleName extends string, Look>(roles: Roles<RoleName>, spec: {
-    look(view: View): Look;
-    key(tree: Node, role: RoleName | undefined, look: Look): Node | null;
-    strip?(tree: Node, role: RoleName | undefined, look: Look): Node | null;
-}): Style;
+export function defineStyle<RoleName extends string, Look>(roles: Roles<RoleName>, spec: StyleSpec<RoleName, Look>): Style;
 
 // @public
 export function describeDeck(deck: Deck): DeckDescription;
@@ -283,6 +258,19 @@ interface EventSource_2<Event> extends Source<readonly Stamped<Event>[]> {
 export { EventSource_2 as EventSource }
 
 // @public
+export interface EventSourceSpec<Shape extends DataShape, Secret extends string = never> {
+    connect(context: {
+        readonly emit: (event: DataOf<Shape>) => void;
+        readonly signal: AbortSignal;
+        readonly secrets: Readonly<Record<Secret, string>>;
+    }): Promise<void>;
+    readonly keep: number;
+    readonly name: string;
+    readonly secrets?: readonly Secret[];
+    readonly shape: Shape;
+}
+
+// @public
 export function exact(moment: Date): ExactMoment;
 
 // @public
@@ -329,73 +317,60 @@ export const IMAGES_PER_SECOND = 540;
 
 // @public
 export interface Intrinsics {
-    // (undocumented)
-    circle: Presentation & {
+    readonly circle: Presentation & {
         readonly cx: number;
         readonly cy: number;
         readonly r: number;
     };
-    // (undocumented)
-    clipPath: {
+    readonly clipPath: {
         readonly id: string;
     };
-    // (undocumented)
-    defs: object;
-    // (undocumented)
-    ellipse: Presentation & {
+    readonly defs: Record<never, never>;
+    readonly ellipse: Presentation & {
         readonly cx: number;
         readonly cy: number;
         readonly rx: number;
         readonly ry: number;
     };
-    // (undocumented)
-    g: Presentation;
-    // (undocumented)
-    line: Presentation & {
+    readonly g: Presentation;
+    readonly line: Presentation & {
         readonly x1: number;
         readonly y1: number;
         readonly x2: number;
         readonly y2: number;
     };
-    // (undocumented)
-    linearGradient: {
+    readonly linearGradient: {
         readonly id: string;
         readonly x1?: number;
         readonly y1?: number;
         readonly x2?: number;
         readonly y2?: number;
     };
-    // (undocumented)
-    path: Presentation & {
+    readonly path: Presentation & {
         readonly d: string;
     };
-    // (undocumented)
-    polygon: Presentation & {
+    readonly polygon: Presentation & {
         readonly points: string;
     };
-    // (undocumented)
-    radialGradient: {
+    readonly radialGradient: {
         readonly id: string;
         readonly cx?: number;
         readonly cy?: number;
         readonly r?: number;
     };
-    // (undocumented)
-    rect: Presentation & {
+    readonly rect: Presentation & {
         readonly x?: number;
         readonly y?: number;
         readonly width: number;
         readonly height: number;
         readonly rx?: number;
     };
-    // (undocumented)
-    stop: {
+    readonly stop: {
         readonly offset: number;
         readonly stopColor: Color;
         readonly stopOpacity?: number;
     };
-    // (undocumented)
-    text: Presentation & {
+    readonly text: Presentation & {
         readonly x: number;
         readonly y: number;
         readonly fontSize?: number;
@@ -403,8 +378,7 @@ export interface Intrinsics {
         readonly textAnchor?: "start" | "middle" | "end";
         readonly letterSpacing?: number;
     };
-    // (undocumented)
-    tspan: Presentation & {
+    readonly tspan: Presentation & {
         readonly x?: number;
         readonly dy?: number;
         readonly fontSize?: number;
@@ -420,7 +394,7 @@ export interface Key {
 export function key<It = undefined>(spec: KeySpec<It>): Key;
 
 // @public
-export const KEY_SIZE = 144;
+export const KEY_SIZE: number;
 
 // @public
 export interface KeyControl {
@@ -494,13 +468,13 @@ export interface MountedDeck {
     key(row: number, column: number): ShownControl;
     keyDown(row: number, column: number): void;
     keyUp(row: number, column: number): void;
-    readonly layer: ShownControl;
     nextDue(): Date | undefined;
     readonly page: string;
     pageShown(name: string): void;
     replugged(): void;
     report<Data>(source: Source<Data>, data: Data): void;
     stop(): void;
+    readonly stripLayer: ShownControl;
     touch(slice: DialNumber): void;
 }
 
@@ -546,19 +520,12 @@ export interface Placement {
 
 // @public
 export interface Presentation {
-    // (undocumented)
     readonly clipPath?: `url(#${string})`;
-    // (undocumented)
     readonly fill?: Paint;
-    // (undocumented)
     readonly opacity?: number;
-    // (undocumented)
     readonly stroke?: Paint;
-    // (undocumented)
     readonly strokeDasharray?: string;
-    // (undocumented)
     readonly strokeLinecap?: "butt" | "round" | "square";
-    // (undocumented)
     readonly strokeWidth?: number;
     readonly transform?: string;
 }
@@ -646,8 +613,8 @@ export function showPage(name: string): Do;
 
 // @public
 export const SLICE_SIZE: {
-    readonly width: 200;
-    readonly height: 100;
+    readonly width: number;
+    readonly height: number;
 };
 
 // @public
@@ -665,6 +632,17 @@ export interface Source<Data> {
 }
 
 // @public
+export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
+    readonly cadenceMs?: number;
+    fetch(context: {
+        readonly secrets: Readonly<Record<Secret, string>>;
+    }): Promise<DataOf<Shape>>;
+    readonly name: string;
+    readonly secrets?: readonly Secret[];
+    readonly shape: Shape;
+}
+
+// @public
 export type Stamped<Event> = Event & {
     readonly at: Date;
     readonly seq: number;
@@ -674,16 +652,19 @@ export type Stamped<Event> = Event & {
 export type State<S, Handlers> = StateRef<S> & Messages<S, Handlers>;
 
 // @public
-export function state<S, const Handlers extends Readonly<Record<string, Handler<S>>>>(spec: {
-    readonly name?: string;
-    readonly initial: S;
-    readonly on: Handlers;
-    expires?(state: S): Date | undefined;
-}): State<S, Handlers>;
+export function state<S, const Handlers extends Readonly<Record<string, Handler<S>>>>(spec: StateSpec<S, Handlers>): State<S, Handlers>;
 
 // @public
 export interface StateRef<S> {
     readonly __state?: S;
+}
+
+// @public
+export interface StateSpec<S, Handlers> {
+    expires?(state: S): Date | undefined;
+    readonly initial: S;
+    readonly name?: string;
+    readonly on: Handlers;
 }
 
 // @public
@@ -699,8 +680,8 @@ export const STREAM_DECK_PLUS_XL = 13;
 
 // @public
 export const STRIP_SIZE: {
-    readonly width: 1200;
-    readonly height: 100;
+    readonly width: number;
+    readonly height: number;
 };
 
 // @public
@@ -724,6 +705,13 @@ export interface Style {
 }
 
 // @public
+export interface StyleSpec<RoleName extends string, Look> {
+    key(tree: Node, role: RoleName | undefined, look: Look): Node | null;
+    look(view: View): Look;
+    strip?(tree: Node, role: RoleName | undefined, look: Look): Node | null;
+}
+
+// @public
 export function svgDataUrl(svg: string): string;
 
 // @public
@@ -737,9 +725,7 @@ export interface TreeMotion {
 export interface TreeProjection {
     readonly color: Color | undefined;
     readonly glow: number;
-    // (undocumented)
     readonly moves: TreeMotion | undefined;
-    // (undocumented)
     readonly texts: readonly string[];
 }
 

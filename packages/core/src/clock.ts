@@ -19,8 +19,8 @@
 
 /**
  * The beat, in milliseconds: when things happen. Delays, expiries, an
- * action's `after`, a toast starting to leave and an animation's start all
- * snap to it, so things meant to happen together do. Set here, once.
+ * action's `after` and an animation's start all snap to it, so things
+ * meant to happen together do. Set here, once.
  *
  * @public
  */
@@ -28,10 +28,14 @@ export const BEAT_MS = 125;
 
 /**
  * The frame tick: how often a surface draws while an `animate` node is
- * moving, in milliseconds. 16 fps, which all 36 keys sustain without the
- * Stream Deck app queuing, and which divides the beat so every beat falls
- * on a frame. Only controls whose tree is moving are drawn on the tick, and
- * an image is sent only when a tree changed.
+ * moving, in milliseconds (16 frames a second), which divides the beat so
+ * every beat falls on a frame. Only controls whose tree is moving are drawn
+ * on the tick, and an image is sent only when a tree changed. The frames
+ * keep to the image budget, `IMAGES_PER_SECOND`: at most
+ * `IMAGES_PER_SECOND / 16` moving trees are drawn a frame, and beyond that
+ * they move on the beat instead. The Phase 1 animation finding saw all 36
+ * keys keep up only at about 15 frames a second, so 16 is a rate for the
+ * few keys that move, not for the whole deck.
  *
  * @public
  */

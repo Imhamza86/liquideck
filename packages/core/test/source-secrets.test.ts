@@ -11,7 +11,8 @@ import { inspect } from "node:util";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { createSource, defineClient } from "../src/source-client.js";
-import type { SecretStore, SourceLogEntry } from "../src/source-client.js";
+import type { SecretStore } from "../src/secret-store.js";
+import type { SourceLogEntry } from "../src/source-client.js";
 
 /** The value the test stores; no real secret looks like it. */
 const SENTINEL = "sentinel-7f3c-not-a-real-key";

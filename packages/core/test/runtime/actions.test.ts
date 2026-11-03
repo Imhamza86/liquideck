@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { across, action, defineActions, defineDeck, defineSource, key, liveWorld, mountDeck, page, type Do, type World } from "../../src/index.js";
+import { STREAM_DECK_PLUS_XL, across, action, defineActions, defineDeck, defineSource, key, liveWorld, mountDeck, page, type Do, type World } from "../../src/index.js";
 import { heldRuns } from "../../src/runtime.js";
 import { MONDAY, flush, label, later, oneKey, outcomes, recordingWorld, storeWith, tap, watching } from "./helpers.js";
 
@@ -126,7 +126,7 @@ describe("an exclusive group", () => {
       },
     );
     const watched = watching(liveWorld());
-    const running = mountDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [across(0, 0, [firing(start()), firing(pause())])])] }), {
+    const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [across(0, 0, [firing(start()), firing(pause())])])] }), {
       at: MONDAY,
       world: watched.world,
       log: () => undefined,
@@ -146,7 +146,7 @@ describe("an exclusive group", () => {
     const { slow } = defineActions({ exclusive: true }, { slow: action(async (_: undefined, { after }) => { await after(5_000); }) });
     const { other } = defineActions({ exclusive: true }, { other: action(() => undefined) });
     const watched = watching(liveWorld());
-    const running = mountDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [across(0, 0, [firing(slow()), firing(other())])])] }), {
+    const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [across(0, 0, [firing(slow()), firing(other())])])] }), {
       at: MONDAY,
       world: watched.world,
       log: () => undefined,

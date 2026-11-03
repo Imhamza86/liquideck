@@ -34,16 +34,20 @@ export interface TreeMotion {
 }
 
 /**
- * What the eval compares of a control's tree.
+ * A control's finished tree reduced to its words, main colour, glow and
+ * motion: what a reader can predict from a deck's code, for comparing what
+ * controls show without comparing coordinates.
  *
  * @public
  */
 export interface TreeProjection {
+  /** The words shown, in drawing order; empty for a blank control. */
   readonly texts: readonly string[];
   /** The first colour paint that is not black, or `undefined` for a tree with none. */
   readonly color: Color | undefined;
   /** The halo's opacity under its ancestors' opacities, rounded to hundredths; 0 without a halo. */
   readonly glow: number;
+  /** How the first animation in drawing order is timed, outermost first, or `undefined` when nothing animates. */
   readonly moves: TreeMotion | undefined;
 }
 

@@ -6,7 +6,7 @@
  *
  * @see ../../../../brief-simplification.md, "Four columns of three"
  */
-import { Words, defineDeck, page, type Placement } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, Words, defineDeck, page, type Placement } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
 import { omnifocus } from "../src/shared/sources/omnifocus.js";
 import { OMNIFOCUS_NORMAL } from "../src/shared/test-data.js";
@@ -16,7 +16,7 @@ import { perColumn } from "../src/grid/per-column.js";
 import { perKey } from "../src/grid/per-key.js";
 
 const start = (grid: Placement) =>
-  startDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("tasks", [grid])] }), { at: "2026-11-02T10:40", data: [serving(omnifocus, OMNIFOCUS_NORMAL)] });
+  startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("tasks", [grid])] }), { at: "2026-11-02T10:40", data: [serving(omnifocus, OMNIFOCUS_NORMAL)] });
 
 const pastDueDone = (armed: boolean, title = "Renew pas…") => (
   <Words text={armed ? "Done?" : "Done"} color="#ff3b30" label={`past due · ${title}`} glow={armed ? 1 : 0.6} />

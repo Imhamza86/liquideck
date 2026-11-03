@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { at, defineDeck, defineEventSource, defineSource, key, liveWorld, mountDeck, oneOf, page, type Reading, type View, type World } from "../../src/index.js";
+import { STREAM_DECK_PLUS_XL, at, defineDeck, defineEventSource, defineSource, key, liveWorld, mountDeck, oneOf, page, type Reading, type View, type World } from "../../src/index.js";
 import { MONDAY, flush, label, later, oneKey, recordingWorld, storeWith } from "./helpers.js";
 
 /** A key that shows a reading: its value as JSON and whether it is stale. */
@@ -55,7 +55,7 @@ describe("a polled source", () => {
     const recording = recordingWorld();
     const tasks = defineSource({ name: "tasks", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
     const away = key({ read: (view) => view.data(tasks), show: () => null });
-    mountDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("home", []), page("away", [at(0, 0, away)])] }), { at: MONDAY, world: recording.world });
+    mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("away", [at(0, 0, away)])] }), { at: MONDAY, world: recording.world });
     expect(recording.fetched).toEqual([tasks]);
   });
 

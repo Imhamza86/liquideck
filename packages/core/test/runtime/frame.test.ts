@@ -20,6 +20,7 @@ import {
   BEAT_MS,
   FRAME_MS,
   HOLD_MS,
+  STREAM_DECK_PLUS_XL,
   across,
   action,
   at,
@@ -70,7 +71,7 @@ describe("a frame", () => {
     expect(first.changed.every(({ control }) => control.kind === "key")).toBe(true);
     expect(first.changed[0]?.image.startsWith("data:image/svg+xml;base64,")).toBe(true);
 
-    const withDial = mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [])], dials: { 3: dial({ slice: () => label("d") }) } }));
+    const withDial = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ slice: () => label("d") }) } }));
     expect(names(withDial.frame().changed).filter((name) => name.startsWith("slice"))).toEqual(["slice 1", "slice 2", "slice 3", "slice 4", "slice 5", "slice 6"]);
   });
 
@@ -137,7 +138,7 @@ describe("a frame", () => {
   it("names the page the device flipped to, with the keys that differ between the pages", () => {
     const running = mount(
       defineDeck({
-        device: "stream-deck-plus-xl",
+        device: STREAM_DECK_PLUS_XL,
         pages: [page("home", [at(0, 0, key({ show: () => label("home") })), at(1, 1, key({ show: () => label("same") }))]), page("away", [at(0, 0, key({ show: () => label("away") })), at(1, 1, key({ show: () => label("same") }))])],
       }),
     );
@@ -150,7 +151,7 @@ describe("a frame", () => {
   });
 
   it("names the page a press showed, so a surface that can flip the device follows the deck", () => {
-    const running = mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("home", [at(0, 0, key({ show: () => null, tap: showPage("away") }))]), page("away", [])] }));
+    const running = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ show: () => null, tap: showPage("away") }))]), page("away", [])] }));
     tap(running, 0, 0);
     expect(running.frame().page).toBe("away");
   });
@@ -214,7 +215,7 @@ describe("a dial and the strip", () => {
     const { fire } = defineActions({ fire: action<string>(() => undefined) });
     const layerShowing = state({ initial: false, on: { toggle: (on: boolean) => !on } });
     const deck = defineDeck({
-      device: "stream-deck-plus-xl",
+      device: STREAM_DECK_PLUS_XL,
       pages: [page("p", [at(0, 0, key({ show: () => null, tap: layerShowing.toggle() }))])],
       dials: {
         2: dial({ slice: () => label("two"), press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), touch: fire("touch 2") }),
@@ -253,7 +254,7 @@ describe("a dial and the strip", () => {
     tap(running, 0, 0);
     running.touch(2);
     expect(fired()).toEqual(["touch 2", "layer tap"]);
-    expect(running.layer.texts).toEqual(["layer"]);
+    expect(running.stripLayer.texts).toEqual(["layer"]);
     expect(running.dial(2).texts).toEqual(["two"]);
   });
 
@@ -268,7 +269,7 @@ describe("a dial and the strip", () => {
 describe("describeDeck", () => {
   it("names the device, the pages in order, the dials placed and whether the strip layer is", () => {
     const deck = defineDeck({
-      device: "stream-deck-plus-xl",
+      device: STREAM_DECK_PLUS_XL,
       pages: [page("work", []), page("home", [])],
       dials: { 4: dial({ slice: () => null }), 1: dial({ slice: () => null }) },
       strip: stripLayer({ draw: () => null }),

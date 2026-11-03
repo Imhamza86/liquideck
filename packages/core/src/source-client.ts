@@ -7,6 +7,7 @@
 
 import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
+import type { SecretStore } from "./secret-store.js";
 import type { DataOf, DataShape } from "./shape.js";
 
 /**
@@ -84,44 +85,6 @@ export interface FetchContext<Name extends string> {
    * missing or stored empty. Empty for a client that declares none.
    */
   readonly secrets: Readonly<Record<Name, string>>;
-}
-
-/**
- * Where a surface reads the secrets its sources declare.
- *
- * The deck and the dev run read the user's own store, which lives outside
- * every project, so a secret is never under version control and never
- * packed into the plugin. A test hands in values of its own. Deck code
- * never reads a store: the source base reads it for a refresh of a client
- * that declares secrets, and the dev server reads it for the simulator
- * page's sources.
- *
- * @public
- */
-export interface SecretStore {
-  /**
-   * The value stored under a name.
-   *
-   * @param name - A secret's name, as a client declares it: 1 to 64 letters
-   * and digits starting with a letter.
-   * @returns The value, or `undefined` when nothing is stored under the
-   * name. Rejects when the store cannot be read. The base passes only
-   * names `defineClient` has checked, so a store need not check them; a
-   * store may reject a name that is not a secret's name, as `userSecrets`
-   * does.
-   */
-  read(name: string): Promise<string | undefined>;
-
-  /**
-   * How a person stores a secret in this store, as a sentence for the
-   * failure a missing one causes: the command to run, never a value.
-   *
-   * @param name - The missing secret's name.
-   * @returns One sentence a person can follow to store the secret, such as
-   * the command to pipe it into; it never contains a value. The base
-   * appends it to the failure for a missing secret.
-   */
-  howToStore(name: string): string;
 }
 
 /**

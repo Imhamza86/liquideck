@@ -31,9 +31,9 @@ export { BEAT_MS, FRAME_MS, exact, type ExactMoment } from "./clock.js";
 export { oneOf, type DataOf, type DataShape, type FieldKind, type FieldValue, type ListShape, type OneOf, type ScalarKind } from "./shape.js";
 export type { Do, Effects, EventSource, Patch, Reading, Source, Stamped, StateRef, View } from "./types.js";
 export { defineRoles, type Role, type Roles } from "./roles.js";
-export { defineEventSource, defineSource } from "./source.js";
-export { action, defineActions, type Action, type ActionGroup, type ActionSpec, type Actions, type Run, type RunContext } from "./actions.js";
-export { state, type Handler, type Message, type Messages, type State } from "./state.js";
+export { defineEventSource, defineSource, type EventSourceSpec, type SourceSpec } from "./source.js";
+export { action, defineActions, type Action, type ActionGroupOptions, type ActionOptions, type ActionSpec, type Actions, type Run, type RunContext } from "./actions.js";
+export { state, type Handler, type Message, type Messages, type State, type StateSpec } from "./state.js";
 export {
   container,
   dial,
@@ -55,5 +55,5 @@ export { mountDeck, type MountOptions, type MountedDeck, type ShownControl } fro
 export { liveWorld, type Connection, type LiveWorldOptions, type RunRequest, type World } from "./world.js";
 export { HOLD_MS, IMAGES_PER_SECOND, controlId, describeDeck, type Control, type ControlImage, type DeckDescription, type Frame, type KeyControl, type SliceControl } from "./surface.js";
 export { STREAM_DECK_PLUS_XL, deviceFacts, type DeviceFacts, type DeviceType } from "./device.js";
-export type { SecretStore } from "./source-client.js";
+export type { SecretStore } from "./secret-store.js";
 export * from "./draw/index.js";

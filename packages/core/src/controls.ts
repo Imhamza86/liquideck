@@ -25,9 +25,9 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * a pure function of that; presses get it too. Without `read`, `show`
  * takes nothing. `null` from `show` is a blank key.
  *
- * Refused, with an error naming the fix: one key object placed at two
- * places when its presses send a message to UI state, or are functions,
- * which may; both are refused when the deck mounts.
+ * A key whose presses send a message to UI state, or are functions (which
+ * may), can be placed only once: placed twice, `mountDeck` throws, naming
+ * the fix.
  *
  * @public
  */
@@ -38,13 +38,13 @@ export interface KeySpec<It> {
   readonly role?: Role | ((it: It) => Role);
   /** The key's picture, a pure function of what it read; `null` is blank. */
   show(it: It): Node | null;
-  /** A tap: the key went down and up again before a hold. */
+  /** A tap: released less than `HOLD_MS` after it went down, on the deck clock. */
   readonly tap?: Press<It>;
-  /** Left out, a hold does what a tap does. */
+  /** A hold: released `HOLD_MS` or longer after it went down. Left out, a hold does what `tap` does. */
   readonly hold?: Press<It>;
-  /** The key went down; a hold still arrives on release. */
+  /** The key went down. A tap or hold still arrives on release. */
   readonly down?: Press<It>;
-  /** The key came up. */
+  /** The key came up: on every release, after its `tap` or `hold`. */
   readonly up?: Press<It>;
 }
 
@@ -59,8 +59,8 @@ export interface Key {
 }
 
 /**
- * A dial and its slice of the strip, 200 × 100. `slice` draws it; `touch`
- * is a tap on it while no strip layer shows.
+ * A dial and its slice of the strip, 200 × 100 device pixels. `slice` draws
+ * it; `touch` is a tap on it while no strip layer shows.
  *
  * @public
  */
@@ -71,11 +71,21 @@ export interface DialSpec<It> {
   readonly role?: Role;
   /** The dial's slice of the strip, a pure function of what it read; `null` is blank. */
   slice(it: It): Node | null;
-  /** The dial turned: positive ticks clockwise. */
+  /**
+   * The dial turned.
+   *
+   * @param ticks - How far, in detents: positive clockwise, negative
+   * anticlockwise. The app reports turns on a 50 ms grid, so a
+   * fast spin arrives as fewer turns with more ticks each (up to 7 seen in
+   * the Phase 1 dial finding).
+   * @param it - What the dial read.
+   * @param view - The view at the turn.
+   * @returns What to do.
+   */
   turn?(ticks: number, it: It, view: View): Effects;
-  /** The dial was pressed. */
+  /** A press: released less than `HOLD_MS` after it went down, on the deck clock. */
   readonly press?: Press<It>;
-  /** Left out, a hold does what a press does. */
+  /** A hold: released `HOLD_MS` or longer after it went down. Left out, a hold does what `press` does. */
   readonly hold?: Press<It>;
   /** A tap on the dial's slice while no strip layer shows. */
   readonly touch?: Press<It>;
@@ -92,7 +102,8 @@ export interface Dial {
 }
 
 /**
- * A layer over the whole strip, 1200 × 100, cut into the six slices. While
+ * A layer over the whole strip, 1200 × 100 device pixels, cut into the six
+ * 200 × 100 slices. While
  * `draw` returns a node it is drawn over the dials' slices, which show
  * through where it draws nothing, and a tap anywhere on the strip is its
  * `tap`; while it returns `null`, each slice is its dial's and a tap is that

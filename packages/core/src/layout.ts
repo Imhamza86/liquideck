@@ -57,7 +57,9 @@ function placement(placed: readonly Placed[]): Placement {
 }
 
 /**
- * One key or container at a row and column.
+ * One key or container at a row and column. The place, and a container's
+ * whole area from it, must lie on the device's 9 × 4 key grid; `mountDeck`
+ * throws otherwise.
  *
  * @param row - The row, from 0 at the top.
  * @param column - The column, from 0 at the left.
@@ -71,10 +73,11 @@ export function at(row: number, column: number, control: Key | Container): Place
 }
 
 /**
- * Keys left to right from a row and column.
+ * Keys left to right from a row and column. Every key, the last included,
+ * must lie on the device's 9 × 4 key grid; `mountDeck` throws otherwise.
  *
- * @param row - The row.
- * @param column - The first key's column.
+ * @param row - The row, from 0 at the top.
+ * @param column - The first key's column, from 0 at the left.
  * @param keys - The keys, left to right.
  * @returns The placement.
  *
@@ -86,10 +89,12 @@ export function across(row: number, column: number, keys: readonly Key[]): Place
 
 /**
  * Columns of keys, each top to bottom, side by side from a row and column.
+ * Every key must lie on the device's 9 × 4 key grid; `mountDeck` throws
+ * otherwise.
  *
- * @param row - The top row.
- * @param column - The first column's column.
- * @param keys - Each column's keys, top to bottom.
+ * @param row - The top row, from 0 at the top.
+ * @param column - The left column, from 0 at the left.
+ * @param keys - Each column's keys, top to bottom, the columns left to right.
  * @returns The placement.
  *
  * @public
@@ -128,9 +133,12 @@ export function pagePlacements(page: Page): readonly Placement[] {
 /**
  * Make a page.
  *
- * @param name - Its name.
- * @param placed - What is placed on it.
- * @returns The page.
+ * @param name - The page's name, unique in the deck: what `showPage` takes
+ * and `view.page` reads. The generated profile tags the page's keys with
+ * it, so the device reports which page it shows.
+ * @param placed - What is placed on it: keys and containers, made with
+ * `at`, `across` and `columns`.
+ * @returns The page, for `DeckSpec.pages`.
  *
  * @public
  */
@@ -161,22 +169,33 @@ export function showPage(name: string): Do {
 export type DialNumber = 1 | 2 | 3 | 4 | 5 | 6;
 
 /**
- * What a deck is made of.
+ * A deck as its author writes it, for {@link defineDeck}: the pages of keys
+ * the device flips between, the six dials and the strip layer, the same on
+ * every page, and the style every control is drawn through. `mountDeck`
+ * checks it and refuses a deck that breaks a rule given here.
  *
  * @public
  */
 export interface DeckSpec {
-  /** The device the deck is for. */
-  readonly device: "stream-deck-plus-xl";
-  /** Its pages; the names are unique. */
+  /** The device the deck is for, by the type the Stream Deck app reports: the + XL, the one device a deck runs on. */
+  readonly device: typeof STREAM_DECK_PLUS_XL;
+  /**
+   * Its pages, in the order the device flips through them: at least one,
+   * each with its own name. `mountDeck` throws when there is none or two
+   * share a name.
+   */
   readonly pages: readonly Page[];
-  /** The page the deck starts on, from the deck clock when it mounts. The first, when left out. */
+  /**
+   * The name of the page the deck starts on, from the deck clock when it
+   * mounts. Left out, the first page. `mountDeck` throws for a name no page
+   * has.
+   */
   start?(now: Date): string;
-  /** The dials by number, 1 to 6, left to right; the same on every page. */
+  /** The dials by number, 1 to 6, left to right; the same on every page. Left out, or a number left out, a dial does nothing and its slice is blank. */
   readonly dials?: Partial<Record<DialNumber, Dial>>;
-  /** The layer over the whole strip. */
+  /** The layer over the whole strip. Left out, each slice is its dial's, and a tap on it is the dial's `touch`. */
   readonly strip?: StripLayer;
-  /** How the deck restyles every finished tree. */
+  /** How the deck restyles every finished tree. Left out, every tree is drawn as its control drew it. */
   readonly style?: Style;
 }
 
@@ -205,10 +224,20 @@ export function deckSpec(deck: Deck): DeckSpec {
 }
 
 /**
- * Define the deck.
+ * Define the deck: pages of keys for one Stream Deck + XL, its six dials,
+ * the strip layer and the style. Nothing runs and nothing is checked yet: a
+ * surface mounts the deck with `mountDeck`, which checks it.
+ *
+ * @example
+ * ```ts
+ * export default defineDeck({
+ *   device: STREAM_DECK_PLUS_XL,
+ *   pages: [page("home", [at(0, 0, counter())])],
+ * });
+ * ```
  *
  * @param spec - The device, pages, start page, dials, strip layer and style.
- * @returns The deck. It is checked when it starts, not here.
+ * @returns The deck, for a surface to mount.
  *
  * @public
  */
@@ -219,11 +248,14 @@ export function defineDeck(spec: DeckSpec): Deck {
 }
 
 /**
- * A number moved by dial ticks, `by` a tick, kept within `min` and `max`,
- * or wrapping round.
+ * A number moved by dial ticks, `by` a tick. Without `wrap` it is clamped
+ * to [`min`, `max`], so `max` is reached and held. With `wrap` it stays in
+ * [`min`, `max`): a value that reaches `max` lands on `min`, as an hour of
+ * a clock face wraps from 12 to 0. `wrap` is `false` when left out. With
+ * `wrap` and `max` not above `min`, the value is `min`.
  *
  * @param value - Where it is now.
- * @param ticks - How far the dial turned.
+ * @param ticks - How far the dial turned, positive clockwise.
  * @param range - The step, the bounds, and whether it wraps.
  * @returns The new value.
  *

@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { BEAT_MS, at, defineDeck, defineRoles, defineSource, defineStyle, key, mountDeck, page, state } from "../../src/index.js";
+import { BEAT_MS, STREAM_DECK_PLUS_XL, at, defineDeck, defineRoles, defineSource, defineStyle, key, mountDeck, page, state } from "../../src/index.js";
 import { MONDAY, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
 const tasks = defineSource({ name: "tasks", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
@@ -120,7 +120,7 @@ describe("tracked reads", () => {
       key: (tree) => tree,
     });
     const keys = [0, 1, 2].map((column) => at(0, column, key({ role: roles.plain, show: () => label(String(column)) })));
-    const running = mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", keys)], style }));
+    const running = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", keys)], style }));
     const before = looks;
     for (const column of [0, 1, 2]) running.key(0, column);
     expect(looks).toBe(before);
@@ -136,7 +136,7 @@ describe("tracked reads", () => {
         return tree;
       },
     });
-    const running = mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [at(0, 0, key({ role: roles.plain, show: () => label("x") }))])], style }));
+    const running = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ role: roles.plain, show: () => label("x") }))])], style }));
     running.key(0, 0);
     const before = styled;
     running.advanceTo(later(10 * BEAT_MS));

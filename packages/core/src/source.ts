@@ -79,34 +79,109 @@ function sourceFace<Data>(name: string, shape: DataShape): Source<Data> {
 }
 
 /**
- * Define a polled source: a name, the shape of
- * the data, how to fetch it, how often, and the secrets the fetch needs.
+ * A polled source as its author writes it, for {@link defineSource}.
  *
- * Data outside the shape is a failed refresh, including a value
- * outside a `oneOf`.
- *
- * @param client - The source's name, shape, fetch, cadence and secrets.
- * @returns The source.
- * @throws RangeError for a cadence that is not
- * positive, a malformed or repeated secret's name, a malformed shape.
+ * @typeParam Shape - The shape of the data, inferred from `shape` so that
+ * `fetch` is checked against it.
+ * @typeParam Secret - The names of the secrets the source declares,
+ * inferred from `secrets` so that `fetch` can read only those.
  *
  * @public
  */
-export function defineSource<const Shape extends DataShape, const Secret extends string = never>(client: {
+export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
+  /** The source's name, as logs, refusals and a patch's `source` show it. Unique within a deck. */
   readonly name: string;
+  /** The shape of the data each fetch resolves to; data outside it is a failed fetch. */
   readonly shape: Shape;
+  /**
+   * How often the deck fetches, in milliseconds; a positive number. Left
+   * out, every 30 000 ms (30 s), which suits counts and states a person
+   * reads at a glance.
+   */
   readonly cadenceMs?: number;
+  /**
+   * The names of the secrets the fetch needs, such as an API key. Each is 1
+   * to 64 letters and digits, starting with a letter, and declared once.
+   * Left out, the source needs none.
+   */
   readonly secrets?: readonly Secret[];
+  /**
+   * Get the data once from the outside world. It may reject or throw: a
+   * failure leaves the last data in place, marked stale. The live world
+   * runs it only when every declared secret is stored.
+   *
+   * @param context - The value of every secret the source declares, by name.
+   * @returns The data, as the shape describes it.
+   */
   fetch(context: { readonly secrets: Readonly<Record<Secret, string>> }): Promise<DataOf<Shape>>;
-}): Source<DataOf<Shape>> {
+}
+
+/**
+ * An event source as its author writes it, for {@link defineEventSource}.
+ *
+ * @typeParam Shape - The shape of one event, inferred from `shape` so that
+ * `emit` is checked against it.
+ * @typeParam Secret - The names of the secrets the connection needs.
+ *
+ * @public
+ */
+export interface EventSourceSpec<Shape extends DataShape, Secret extends string = never> {
+  /** The source's name, as logs, refusals and a patch's `source` show it. Unique within a deck. */
+  readonly name: string;
+  /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
+  readonly shape: Shape;
+  /** How many of the latest events the deck keeps, oldest dropped first; a whole number, at least 1. */
+  readonly keep: number;
+  /** The names of the secrets the connection needs, such as an API key. Left out, it needs none. */
+  readonly secrets?: readonly Secret[];
+  /**
+   * Open the connection and call `emit` for each event. Resolve when the
+   * connection ends and reject when it fails; either way the deck connects
+   * again, after 1 s, doubling to 60 s while it fails.
+   *
+   * @param context - `emit` for each event, the `signal` aborted when the
+   * deck no longer wants the connection, and the declared secrets by name.
+   * @returns A promise that settles when the connection ends.
+   */
+  connect(context: {
+    readonly emit: (event: DataOf<Shape>) => void;
+    readonly signal: AbortSignal;
+    readonly secrets: Readonly<Record<Secret, string>>;
+  }): Promise<void>;
+}
+
+/**
+ * Define a polled source: data the deck fetches on a cadence. A source is a
+ * definition and holds no data; each running deck keeps what it last
+ * fetched. Data outside the shape is a failed fetch, including a value
+ * outside a `oneOf`.
+ *
+ * @example
+ * ```ts
+ * export const tasks = defineSource({
+ *   name: "tasks",
+ *   shape: { overdue: "integer" },
+ *   cadenceMs: 60_000,
+ *   fetch: async () => ({ overdue: await countOverdue() }),
+ * });
+ * ```
+ *
+ * @param spec - The source's name, shape, fetch, cadence and secrets.
+ * @returns The source, for `view.data(source)` and an action's `expect`.
+ * @throws RangeError for a cadence that is not positive, a secret's name
+ * that is malformed or declared twice, or a malformed shape.
+ *
+ * @public
+ */
+export function defineSource<const Shape extends DataShape, const Secret extends string = never>(spec: SourceSpec<Shape, Secret>): Source<DataOf<Shape>> {
   const definition = defineClient({
-    name: client.name,
-    shape: client.shape,
-    ...(client.cadenceMs === undefined ? {} : { cadenceMs: client.cadenceMs }),
-    ...(client.secrets === undefined ? {} : { secrets: client.secrets }),
-    fetch: (context) => client.fetch(context),
+    name: spec.name,
+    shape: spec.shape,
+    ...(spec.cadenceMs === undefined ? {} : { cadenceMs: spec.cadenceMs }),
+    ...(spec.secrets === undefined ? {} : { secrets: spec.secrets }),
+    fetch: (context) => spec.fetch(context),
   });
-  const source = sourceFace<DataOf<Shape>>(client.name, client.shape);
+  const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape);
   sources.set(source, { kind: "polled", definition });
   return source;
 }
@@ -116,40 +191,27 @@ export function defineSource<const Shape extends DataShape, const Secret extends
  * than polled. Its data is the last `keep` events, oldest first, each
  * stamped with when it arrived on the deck clock and numbered.
  *
- * - `connect` opens the connection and calls `emit` for each event; it
- *   resolves when the connection ends and rejects when it fails. Either way
- *   the runtime connects again, after 1 s, doubling to 60 s while it fails.
  * - Before the first connection the data is `undefined`; connected with
  *   nothing yet it is `[]`.
  * - Stale means not connected now. The events already received stay.
  *
- * @param client - The source's name, event shape, how many events to keep,
+ * @param spec - The source's name, event shape, how many events to keep,
  * how to connect, and the secrets the connection needs.
  * @returns The event source.
  * @throws RangeError when `keep` is not a whole number of at least 1.
  *
  * @public
  */
-export function defineEventSource<const Shape extends DataShape, const Secret extends string = never>(client: {
-  readonly name: string;
-  readonly shape: Shape;
-  readonly keep: number;
-  readonly secrets?: readonly Secret[];
-  connect(context: {
-    readonly emit: (event: DataOf<Shape>) => void;
-    readonly signal: AbortSignal;
-    readonly secrets: Readonly<Record<Secret, string>>;
-  }): Promise<void>;
-}): EventSource<DataOf<Shape>> {
-  if (!Number.isInteger(client.keep) || client.keep < 1) {
-    throw new RangeError(`Event source ${JSON.stringify(client.name)} must keep at least one event; got ${String(client.keep)}.`);
+export function defineEventSource<const Shape extends DataShape, const Secret extends string = never>(spec: EventSourceSpec<Shape, Secret>): EventSource<DataOf<Shape>> {
+  if (!Number.isInteger(spec.keep) || spec.keep < 1) {
+    throw new RangeError(`Event source ${JSON.stringify(spec.name)} must keep at least one event; got ${String(spec.keep)}.`);
   }
-  const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(client.name, client.shape) as EventSource<DataOf<Shape>>;
+  const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape) as EventSource<DataOf<Shape>>;
   sources.set(source, {
     kind: "event",
-    keep: client.keep,
-    secrets: client.secrets ?? [],
-    connect: (context) => client.connect(context),
+    keep: spec.keep,
+    secrets: spec.secrets ?? [],
+    connect: (context) => spec.connect(context),
   });
   return source;
 }

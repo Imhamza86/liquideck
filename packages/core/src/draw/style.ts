@@ -30,6 +30,44 @@ export interface Style {
   readonly kind: "style";
 }
 
+/**
+ * A style as its author writes it, for {@link defineStyle}.
+ *
+ * @typeParam RoleName - The deck's role names, from `defineRoles`.
+ * @typeParam Look - What `look` computes for a frame.
+ *
+ * @public
+ */
+export interface StyleSpec<RoleName extends string, Look> {
+  /**
+   * The look for a frame: computed once a frame from the view, and again
+   * only when what it read changed.
+   *
+   * @param view - The deck's view: its data, UI state, clock and page.
+   * @returns The look, handed to `key` and `strip`.
+   */
+  look(view: View): Look;
+  /**
+   * The tree to draw for a key.
+   *
+   * @param tree - The key's finished tree.
+   * @param role - The key's role, or `undefined` for a key with none or with a role not among the deck's roles.
+   * @param look - The frame's look.
+   * @returns The tree to draw; `null` is blank.
+   */
+  key(tree: Node, role: RoleName | undefined, look: Look): Node | null;
+  /**
+   * The tree to draw for a dial's slice or the strip layer. Left out, each
+   * is drawn as its control drew it.
+   *
+   * @param tree - The finished tree.
+   * @param role - The dial's role, or `undefined`; the strip layer has none.
+   * @param look - The frame's look.
+   * @returns The tree to draw; `null` is blank.
+   */
+  strip?(tree: Node, role: RoleName | undefined, look: Look): Node | null;
+}
+
 /** A style's functions as the runtime calls them: the spec's, with the look and the role's type erased. */
 export interface StyleFunctions {
   /** The look for this frame, computed once a frame from the tracked view. */
@@ -78,14 +116,7 @@ export function styleFunctions(style: Style): StyleFunctions {
  *
  * @public
  */
-export function defineStyle<RoleName extends string, Look>(
-  roles: Roles<RoleName>,
-  spec: {
-    look(view: View): Look;
-    key(tree: Node, role: RoleName | undefined, look: Look): Node | null;
-    strip?(tree: Node, role: RoleName | undefined, look: Look): Node | null;
-  },
-): Style {
+export function defineStyle<RoleName extends string, Look>(roles: Roles<RoleName>, spec: StyleSpec<RoleName, Look>): Style {
   const known = new Set<string>(Object.keys(roles));
   const roleName = (role: string | undefined): RoleName | undefined => (role !== undefined && known.has(role) ? (role as RoleName) : undefined);
   const style: Style = Object.freeze({ kind: "style" });

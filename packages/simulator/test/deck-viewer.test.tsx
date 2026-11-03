@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { Breathe, FRAME_MS, HOLD_MS, Lines, Words, at, defineDeck, dial, key, page, state, type Message, type World } from "@liquideck/core";
+import { Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, at, defineDeck, dial, key, page, state, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 
@@ -176,7 +176,7 @@ function shown(deck: Parameters<typeof mountDeckViewer>[1]) {
 
 const twoPages = () =>
   defineDeck({
-    device: "stream-deck-plus-xl",
+    device: STREAM_DECK_PLUS_XL,
     pages: [page("a", [at(0, 0, counterKey())]), page("b", [at(0, 0, key({ show: () => <Words text="b" /> }))])],
     dials: { 2: counterDial() },
   });
@@ -242,7 +242,7 @@ describe("the deck viewer", () => {
   });
 
   it("comes back on the frame tick while something moves, and waits for what is next due while nothing does", () => {
-    const moving = shown(defineDeck({ device: "stream-deck-plus-xl", pages: [page("a", [at(1, 1, spinning)])] }));
+    const moving = shown(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(1, 1, spinning)])] }));
     moving.timers.fire();
     expect(moving.timers.delays()).toEqual([FRAME_MS]);
     const stillDeck = shown(twoPages());
@@ -252,7 +252,7 @@ describe("the deck viewer", () => {
 
   it("logs what the deck refuses at a press and goes on, and stops drawing once stopped", () => {
     const refusing = key({ show: () => <Words text="x" />, tap: () => { throw new Error("no"); } });
-    const { viewer, timers, logged, key: keyAt, press } = shown(defineDeck({ device: "stream-deck-plus-xl", pages: [page("a", [at(0, 0, refusing)])] }));
+    const { viewer, timers, logged, key: keyAt, press } = shown(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, refusing)])] }));
     timers.fire();
     press(keyAt(0, 0));
     expect(logged).toEqual(["A key coming up was refused"]);

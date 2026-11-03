@@ -5,11 +5,11 @@
  * with the option being discussed, then discard it after the user decides.
  */
 import { writeFile } from "node:fs/promises";
-import { Ring, at, defineDeck, key, keySvg, page } from "@liquideck/core";
+import { Ring, STREAM_DECK_PLUS_XL, at, defineDeck, key, keySvg, page } from "@liquideck/core";
 import { startDeck } from "@liquideck/testing";
 
 const prototype = defineDeck({
-  device: "stream-deck-plus-xl",
+  device: STREAM_DECK_PLUS_XL,
   pages: [page("Proposal", [at(0, 0, key({
     read: () => undefined,
     show: () => <Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />,

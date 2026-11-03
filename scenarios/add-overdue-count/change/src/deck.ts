@@ -5,7 +5,7 @@
  * beside it. To move a key, change where it is placed here; this is the
  * only module that places keys.
  */
-import { at, defineDeck, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, at, defineDeck, page } from "@liquideck/core";
 
 import { counter } from "./keys/counter.js";
 import { overdueCount } from "./keys/overdue-count.js";
@@ -15,6 +15,6 @@ import { overdueCount } from "./keys/overdue-count.js";
  * count on the key to its right.
  */
 export default defineDeck({
-  device: "stream-deck-plus-xl",
+  device: STREAM_DECK_PLUS_XL,
   pages: [page("Home", [at(0, 0, counter()), at(0, 1, overdueCount())])],
 });

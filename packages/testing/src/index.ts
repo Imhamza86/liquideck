@@ -327,10 +327,10 @@ function start(deck: Deck, options: StartOptions): TestDeck {
     },
     strip: {
       get layer() {
-        return running.layer.shows;
+        return running.stripLayer.shows;
       },
       get texts() {
-        return running.layer.texts;
+        return running.stripLayer.texts;
       },
       tap: () => act(() => { running.touch(1); }),
     },

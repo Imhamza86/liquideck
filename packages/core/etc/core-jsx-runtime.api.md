@@ -6,21 +6,15 @@
 
 // @public
 export interface AnimateNode {
-    // (undocumented)
     readonly children?: readonly Child[];
     readonly duration?: number | undefined;
-    // (undocumented)
     readonly easing?: Easing | undefined;
-    // (undocumented)
     readonly opacity?: readonly [number, number] | undefined;
     readonly period?: number | undefined;
     readonly rotate?: readonly [number, number] | undefined;
     readonly scale?: readonly [number, number] | undefined;
-    // (undocumented)
     readonly start?: Date | undefined;
-    // (undocumented)
     readonly translate?: readonly [readonly [number, number], readonly [number, number]] | undefined;
-    // (undocumented)
     readonly type: "animate";
 }
 
@@ -54,73 +48,60 @@ export function Fragment(props: {
 
 // @public
 export interface Intrinsics {
-    // (undocumented)
-    circle: Presentation & {
+    readonly circle: Presentation & {
         readonly cx: number;
         readonly cy: number;
         readonly r: number;
     };
-    // (undocumented)
-    clipPath: {
+    readonly clipPath: {
         readonly id: string;
     };
-    // (undocumented)
-    defs: object;
-    // (undocumented)
-    ellipse: Presentation & {
+    readonly defs: Record<never, never>;
+    readonly ellipse: Presentation & {
         readonly cx: number;
         readonly cy: number;
         readonly rx: number;
         readonly ry: number;
     };
-    // (undocumented)
-    g: Presentation;
-    // (undocumented)
-    line: Presentation & {
+    readonly g: Presentation;
+    readonly line: Presentation & {
         readonly x1: number;
         readonly y1: number;
         readonly x2: number;
         readonly y2: number;
     };
-    // (undocumented)
-    linearGradient: {
+    readonly linearGradient: {
         readonly id: string;
         readonly x1?: number;
         readonly y1?: number;
         readonly x2?: number;
         readonly y2?: number;
     };
-    // (undocumented)
-    path: Presentation & {
+    readonly path: Presentation & {
         readonly d: string;
     };
-    // (undocumented)
-    polygon: Presentation & {
+    readonly polygon: Presentation & {
         readonly points: string;
     };
-    // (undocumented)
-    radialGradient: {
+    readonly radialGradient: {
         readonly id: string;
         readonly cx?: number;
         readonly cy?: number;
         readonly r?: number;
     };
-    // (undocumented)
-    rect: Presentation & {
+    readonly rect: Presentation & {
         readonly x?: number;
         readonly y?: number;
         readonly width: number;
         readonly height: number;
         readonly rx?: number;
     };
-    // (undocumented)
-    stop: {
+    readonly stop: {
         readonly offset: number;
         readonly stopColor: Color;
         readonly stopOpacity?: number;
     };
-    // (undocumented)
-    text: Presentation & {
+    readonly text: Presentation & {
         readonly x: number;
         readonly y: number;
         readonly fontSize?: number;
@@ -128,8 +109,7 @@ export interface Intrinsics {
         readonly textAnchor?: "start" | "middle" | "end";
         readonly letterSpacing?: number;
     };
-    // (undocumented)
-    tspan: Presentation & {
+    readonly tspan: Presentation & {
         readonly x?: number;
         readonly dy?: number;
         readonly fontSize?: number;
@@ -163,19 +143,12 @@ export type Paint = Color | "none" | `url(#${string})`;
 
 // @public
 export interface Presentation {
-    // (undocumented)
     readonly clipPath?: `url(#${string})`;
-    // (undocumented)
     readonly fill?: Paint;
-    // (undocumented)
     readonly opacity?: number;
-    // (undocumented)
     readonly stroke?: Paint;
-    // (undocumented)
     readonly strokeDasharray?: string;
-    // (undocumented)
     readonly strokeLinecap?: "butt" | "round" | "square";
-    // (undocumented)
     readonly strokeWidth?: number;
     readonly transform?: string;
 }

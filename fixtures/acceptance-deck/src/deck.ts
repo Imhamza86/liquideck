@@ -3,7 +3,7 @@
  * where each key sits; the cascade is a container over Work row 2, which
  * covers the launchers while it shows.
  */
-import { across, at, defineDeck, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, across, at, defineDeck, page } from "@liquideck/core";
 import { isWeekend } from "./shared/domain.js";
 import { LIGHTS } from "./shared/sources/govee.js";
 import { perColumn } from "./grid/per-column.js";
@@ -35,7 +35,7 @@ const home = page("home", [
 const tasks = page("tasks", [perColumn, at(3, 8, toWork)]);
 
 export default defineDeck({
-  device: "stream-deck-plus-xl",
+  device: STREAM_DECK_PLUS_XL,
   pages: [work, home, tasks],
   start: (now) => (isWeekend(now) ? "home" : "work"),
   dials: { 1: gaugeDial(), 3: goveeKnob, 6: focusDial },

@@ -66,17 +66,21 @@ import type { World } from "./world.js";
  * @public
  */
 export interface MountOptions {
-  /** The deck clock when the deck mounts. */
+  /**
+   * The deck clock when the deck mounts. The clock is set to it exactly; a
+   * view reads the beat it is in, and what is scheduled snaps to the beat.
+   */
   readonly at: Date;
-  /** Where the deck's runs, fetches and connections go. */
+  /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
-  /** Where the deck logs a failed run or refresh, and an event outside its shape. Defaults to the console's error stream. */
+  /** Where the deck logs a failed run or refresh, and an event outside its shape, one line each. Left out, the console's error stream. */
   readonly log?: (line: string) => void;
   /**
    * Called when the deck changed on its own, between the surface's calls: a
    * report arrived, a run finished or failed, a connection delivered or
    * dropped. The surface draws a frame in answer. What the surface's own
-   * calls change needs no call: the surface knows.
+   * calls change needs no call: the surface knows. Left out, the surface
+   * learns of such changes only by calling `frame()` on its own schedule.
    */
   readonly changed?: () => void;
 }
@@ -89,7 +93,7 @@ export interface MountOptions {
 export interface ShownControl {
   /** Its tree after the style, with animations as declared; `null` is blank. */
   readonly shows: Node | null;
-  /** The text in it, in order. */
+  /** The words in its tree, in drawing order; empty for a blank control. */
   readonly texts: readonly string[];
 }
 
@@ -104,44 +108,115 @@ export interface ShownControl {
  * @public
  */
 export interface MountedDeck {
-  /** The deck clock, exactly (not snapped). */
+  /** The deck clock, exactly (not snapped to the beat): where `advanceTo` last moved it, or the mount's `at`. */
   readonly clock: Date;
   /** The name of the page showing. */
   readonly page: string;
 
-  /** What the key at a row and column of the page showing shows. */
+  /**
+   * What a key of the page showing shows now.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left.
+   * @returns Its tree after the style and its words; blank (`null`, no
+   * words) where no key sits, including off the grid.
+   */
   key(row: number, column: number): ShownControl;
-  /** What a dial's strip slice shows: the dial's own tree, without the layer. */
+  /**
+   * What a dial's strip slice shows now: the dial's own tree, without the
+   * strip layer over it.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   * @returns Its tree after the style and its words; blank for a dial not placed.
+   */
   dial(number: DialNumber): ShownControl;
-  /** What the strip layer draws, or `null` while it draws nothing. */
-  readonly layer: ShownControl;
+  /** What the strip layer shows now; its `shows` is `null` while it draws nothing or none is placed. */
+  readonly stripLayer: ShownControl;
 
-  /** The key at a row and column of the page showing went down. */
+  /**
+   * A key of the page showing went down: its `down` is performed.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left. A place with no key does nothing.
+   */
   keyDown(row: number, column: number): void;
-  /** The key came up: a tap when it was down for less than `HOLD_MS` on the deck clock, else a hold. */
+  /**
+   * The key came up: a tap when it was down for less than `HOLD_MS` on the
+   * deck clock, else a hold, then its `up`. A release with no down is a tap.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left.
+   */
   keyUp(row: number, column: number): void;
-  /** A dial went down. */
+  /**
+   * A dial went down. Its press is decided on release.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   */
   dialDown(number: DialNumber): void;
-  /** A dial came up: a press when it was down for less than `HOLD_MS`, else a hold. */
+  /**
+   * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   */
   dialUp(number: DialNumber): void;
-  /** A dial turned: positive ticks clockwise. */
+  /**
+   * A dial turned: its `turn` is performed.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   * @param ticks - How far, in detents: positive clockwise.
+   */
   dialTurn(number: DialNumber, ticks: number): void;
-  /** The strip was touched over a dial's slice: the layer's tap while it draws, else that dial's touch. */
+  /**
+   * The strip was touched over a dial's slice: the strip layer's `tap`
+   * while it draws, else that dial's `touch`.
+   *
+   * @param slice - The dial whose slice was touched, 1 to 6 from the left.
+   */
   touch(slice: DialNumber): void;
-  /** The device flipped to a page (a swipe, or a profile switch); the deck shows it. */
+  /**
+   * The device flipped to a page (a swipe, or a profile switch); the deck shows it.
+   *
+   * @param name - The page's name.
+   * @throws Error when no page of the deck has that name.
+   */
   pageShown(name: string): void;
-  /** A control came into view on the device; its image is in the next frame whether or not it changed. */
+  /**
+   * A control came into view on the device; its image is in the next frame
+   * whether or not it changed.
+   *
+   * @param control - The key or slice.
+   */
   appeared(control: Control): void;
-  /** A control went out of view; its images are left out of frames until it appears again. */
+  /**
+   * A control went out of view; its images are left out of frames until it appears again.
+   *
+   * @param control - The key or slice.
+   */
   disappeared(control: Control): void;
   /** The device was replugged: every polled source is fetched again now, every event source connected again, and every control's image is in the next frame. */
   replugged(): void;
 
-  /** Move the deck clock to a moment, performing on the way what falls due, on the beat. A moment not after the clock leaves it. */
+  /**
+   * Move the deck clock to a moment, performing on the way what falls due,
+   * on the beat. A moment not after the clock leaves it where it is.
+   *
+   * @param moment - Where the clock moves to.
+   * @throws RangeError for an invalid `Date`.
+   */
   advanceTo(moment: Date): void;
-  /** The next moment after the clock at which something falls due (an expiry, an `after`, a poll, a reconnection), if any. */
+  /**
+   * When something next falls due: an expiry, an `after`, a poll or a reconnection.
+   *
+   * @returns The next such moment after the clock, or `undefined` when nothing is due.
+   */
   nextDue(): Date | undefined;
-  /** The images that changed since the last frame, for the controls in view, and whether anything is moving. */
+  /**
+   * The images that changed since the last frame, for the controls in view.
+   *
+   * @returns The changed images, and whether anything is moving, so the
+   * surface knows whether to come back on the frame tick.
+   */
   frame(): Frame;
 
   /** A source reports data, as a fetch would. */
@@ -339,11 +414,12 @@ export function heldRuns(deck: MountedDeck): number {
  * @param deck - The deck, from `defineDeck`.
  * @param options - When the clock starts, the world, the log, and what to call when the deck changed on its own.
  * @returns The running deck.
- * @throws Error with the deck's refusals: placements off the grid or
- * overlapping (but a container over keys), two pages with one name, a page
- * that `start` or a press value names but no page has, a key placed twice
- * whose presses change UI state or are functions, and UI state made while
- * the first frame draws.
+ * @throws Error with the deck's refusals: a deck with no page, placements
+ * off the grid or overlapping (but a container over keys), a dial or strip
+ * layer placed on a page, two pages with one name, a page that `start` or a
+ * press value names but no page has, a key placed twice whose presses
+ * change UI state or are functions, and UI state made while the first frame
+ * draws.
  *
  * @public
  */
@@ -1311,7 +1387,7 @@ class Running {
       },
       key: (row, column) => self.shown(self.keyTree(self.page, row, column)),
       dial: (number) => self.shown(self.dialTree(number)),
-      get layer() {
+      get stripLayer() {
         return self.shown(self.layerTree());
       },
       keyDown: (row, column) => { self.keyDown(row, column); },
