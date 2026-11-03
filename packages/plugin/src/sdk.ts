@@ -8,9 +8,10 @@
  * connects; to set a key's image or a dial's strip-slice image; and to
  * show one of the deck's pages on a device. The
  * real deck implements it over `@elgato/streamdeck` (`elgato.ts`); the test
- * suite implements it with a fake that records every call and checks the
- * things the real app gets wrong silently. Keeping the seam this small is
- * what lets one surface be proven against the fake and run against the deck.
+ * suite implements it with a fake app that answers as the real app was seen
+ * to, records every call, and checks the things the real app gets wrong
+ * silently. Keeping the seam this small is what lets one surface be proven
+ * against the fake and run against the deck.
  */
 
 /**
