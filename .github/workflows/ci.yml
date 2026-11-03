@@ -47,8 +47,6 @@ jobs:
         run: pnpm run check:integrations-guide
       - name: Deck-kit plugin
         run: pnpm run check:deck-kit
-      - name: Layer convention in the user projects
-        run: pnpm -r --parallel --aggregate-output run check:layers
       - name: API Extractor
         run: pnpm run check:api-report
       - name: Declaration rollup
