@@ -56,7 +56,7 @@ export interface Intrinsics {
     readonly clipPath: {
         readonly id: string;
     };
-    readonly defs: Record<never, never>;
+    readonly defs: object;
     readonly ellipse: Presentation & {
         readonly cx: number;
         readonly cy: number;
