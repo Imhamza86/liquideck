@@ -19,7 +19,7 @@ import { toast } from "./keys/toast.js";
 import { style } from "./style.js";
 
 const work = page("work", [
-  across(0, 0, [sessionKey(0), sessionKey(1), sessionKey(2), sessionKey(3), allClaude, ring("pastDue"), ring("dueToday"), ring("dueSoon"), quickEntryKey]),
+  across(0, 0, [sessionKey(0), sessionKey(1), sessionKey(2), sessionKey(3), allClaude(), ring("pastDue"), ring("dueToday"), ring("dueSoon"), quickEntryKey]),
   across(1, 0, launchers),
   at(1, 0, cascadeRow),
   across(3, 4, [toTasks, focusKey, clockKey, lightKey("desk"), toHome]),
@@ -28,7 +28,7 @@ const work = page("work", [
 const home = page("home", [
   across(0, 0, LIGHTS.map(({ id }) => lightKey(id))),
   across(3, 1, [nightKey, clockKey]),
-  across(3, 4, [allClaude, ring("dueToday")]),
+  across(3, 4, [allClaude(), ring("dueToday")]),
   at(3, 8, toWork),
 ]);
 

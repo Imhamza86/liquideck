@@ -23,7 +23,8 @@ describe("the toast", () => {
     expect(live.strip.texts).toEqual(["Build passed", "liquideck main, 2m 14s", "10:40"]);
     expect(live.strip.layer).toMatchObject({ type: "animate", start: new Date("2026-11-02T10:40:03"), duration: 300, translate: [[0, 0], [0, 100]] });
 
-    await live.advance(3_300);
+    // Gone once the beat the clock is in is 3.3 s or more after it arrived: the beat at 3.375 s.
+    await live.advance(3_375);
     expect(live.strip.layer).toBeNull();
     expect(live.dial(6).shows).toEqual(<Lines lines={["focus", "25:00"]} />);
   });

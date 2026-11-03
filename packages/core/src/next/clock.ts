@@ -1,13 +1,18 @@
 /**
  * The deck's one clock, on a beat.
  *
- * Everything that happens at a moment (a view's `now`, a message's `now`,
- * an expiry, an action's `after`, an event's arrival, an animation's start)
- * snaps to the beat, so things meant to happen together do. Snapping is
- * always upward, to the beat at or after the moment: nothing happens before
- * the moment it was asked for, and the beat a moment belongs to is the one
- * that ends the 125 ms it falls in. A moment made with {@link exact} is the
- * one opt-out.
+ * Everything that happens at a moment snaps to the beat, so things meant to
+ * happen together do. The beat a moment *is in* and the beat a moment is
+ * *scheduled for* are snapped differently:
+ *
+ * - What is read (a view's `now`, a message's `now`, a run's `now`, an
+ *   event's arrival) is the beat at or before the clock: the beat the clock
+ *   is in. A view never reads a moment that has not come.
+ * - What is scheduled (an expiry, an action's `after`, an animation's
+ *   start) is the beat at or after the moment asked for: nothing happens
+ *   before the moment it was asked for.
+ *
+ * A moment made with {@link exact} is the one opt-out from scheduling's snap.
  *
  * This module is a leaf: the drawing half imports it, so it imports nothing.
  */
@@ -22,14 +27,15 @@
 export const BEAT_MS = 125;
 
 /**
- * The frame tick: how often motion is drawn while an `animate` node is
- * moving. 15 fps is what all 36 keys sustain without the app queuing. Only
- * controls whose tree is moving are drawn on the tick, and an image is sent
- * only when a tree changed.
+ * The frame tick: how often a surface draws while an `animate` node is
+ * moving, in milliseconds. 16 fps, which all 36 keys sustain without the
+ * Stream Deck app queuing, and which divides the beat so every beat falls
+ * on a frame. Only controls whose tree is moving are drawn on the tick, and
+ * an image is sent only when a tree changed.
  *
  * @public
  */
-export const FRAME_MS = 66.67;
+export const FRAME_MS = 62.5;
 
 declare const exactBrand: unique symbol;
 
@@ -72,9 +78,9 @@ export function isExact(moment: Date): moment is ExactMoment {
 }
 
 /**
- * The beat a moment happens on: the beat at or after it, counted from the
- * clock's zero (the Unix epoch, which is on a beat). An exact moment is
- * returned as it is.
+ * The beat a scheduled moment happens on: the beat at or after it, counted
+ * from the clock's zero (the Unix epoch, which is on a beat). An exact
+ * moment is returned as it is.
  *
  * @param moment - The moment asked for.
  * @returns The moment it happens: the same object when exact, otherwise a
@@ -88,7 +94,8 @@ export function snapToBeat(moment: Date): Date {
 }
 
 /**
- * The beat at or after a time, in milliseconds since the epoch.
+ * The beat at or after a time, in milliseconds since the epoch: when
+ * something asked for at that time happens.
  *
  * @param ms - A time in milliseconds since the epoch.
  * @returns The first multiple of {@link BEAT_MS} that is not before it.
@@ -97,4 +104,17 @@ export function snapToBeat(moment: Date): Date {
  */
 export function beatAtOrAfter(ms: number): number {
   return Math.ceil(ms / BEAT_MS) * BEAT_MS;
+}
+
+/**
+ * The beat at or before a time, in milliseconds since the epoch: the beat
+ * the time is in, which is what a view reads as `now`.
+ *
+ * @param ms - A time in milliseconds since the epoch.
+ * @returns The last multiple of {@link BEAT_MS} that is not after it.
+ *
+ * @public
+ */
+export function beatAtOrBefore(ms: number): number {
+  return Math.floor(ms / BEAT_MS) * BEAT_MS;
 }

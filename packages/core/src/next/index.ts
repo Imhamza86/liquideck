@@ -28,7 +28,7 @@
  *
  * @packageDocumentation
  */
-export { BEAT_MS, FRAME_MS, exact, type ExactMoment } from "./clock.js";
+export { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, exact, type ExactMoment } from "./clock.js";
 export { oneOf, type DataOf, type DataShape, type FieldKind, type FieldValue, type ListShape, type OneOf, type ScalarKind } from "./shape.js";
 export type { Do, Effects, EventSource, Patch, Reading, Source, Stamped, StateRef, View } from "./types.js";
 export { defineRoles, type Role, type Roles } from "./roles.js";
@@ -52,6 +52,9 @@ export {
   type StripLayerSpec,
 } from "./controls.js";
 export { across, at, columns, defineDeck, page, showPage, step, type Deck, type DeckSpec, type DialNumber, type Page, type Placement } from "./layout.js";
-export { mountDeck, type MountOptions, type MountedDeck, type RunRecord, type ShownControl } from "./runtime.js";
+export { mountDeck, type MountOptions, type MountedDeck, type ShownControl } from "./runtime.js";
+export { liveWorld, type Connection, type LiveWorldOptions, type RunRequest, type World } from "./world.js";
+export { HOLD_MS, describeDeck, type Control, type ControlImage, type DeckDescription, type Frame, type KeyControl, type SliceControl } from "./surface.js";
+export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, type DeviceFacts, type DeviceType } from "../device.js";
 export type { SecretStore } from "../source.js";
 export * from "./draw/index.js";

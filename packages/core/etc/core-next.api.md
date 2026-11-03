@@ -78,6 +78,12 @@ export const BASELINE_OFFSET = 0.35;
 export const BEAT_MS = 125;
 
 // @public
+export function beatAtOrAfter(ms: number): number;
+
+// @public
+export function beatAtOrBefore(ms: number): number;
+
+// @public
 export function Breathe(props: {
     readonly period: number;
     readonly children?: Children;
@@ -99,6 +105,12 @@ export function columns(row: number, column: number, keys: readonly (readonly Ke
 export type Component<Props> = (props: Props) => Node | null;
 
 // @public
+export interface Connection {
+    readonly emit: (event: unknown) => void;
+    readonly signal: AbortSignal;
+}
+
+// @public
 export interface Container {
     readonly kind: "container";
 }
@@ -114,6 +126,15 @@ export interface ContainerSpec<Item extends string | number> {
 }
 
 // @public
+export type Control = KeyControl | SliceControl;
+
+// @public
+export interface ControlImage {
+    readonly control: Control;
+    readonly image: string;
+}
+
+// @public
 export type DataOf<Shape extends DataShape> = {
     readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]: FieldValue<Shape[Field]> | (Field extends `${string}?` ? undefined : never);
 };
@@ -126,6 +147,14 @@ export interface DataShape {
 // @public
 export interface Deck {
     readonly kind: "deck";
+}
+
+// @public
+export interface DeckDescription {
+    readonly device: DeviceFacts;
+    readonly dials: readonly DialNumber[];
+    readonly pages: readonly string[];
+    readonly strip: boolean;
 }
 
 // @public
@@ -180,6 +209,30 @@ export function defineStyle<RoleName extends string, Look>(roles: Roles<RoleName
     key(tree: Node, role: RoleName | undefined, look: Look): Node | null;
     strip?(tree: Node, role: RoleName | undefined, look: Look): Node | null;
 }): Style;
+
+// @public
+export function describeDeck(deck: Deck): DeckDescription;
+
+// @public
+export interface DeviceFacts {
+    readonly dials: number;
+    readonly keyImageSize: number;
+    readonly keys: {
+        readonly columns: number;
+        readonly rows: number;
+    };
+    readonly name: string;
+    readonly profileModel?: string;
+    readonly strip: {
+        readonly slices: number;
+        readonly sliceWidth: number;
+        readonly sliceHeight: number;
+    };
+    readonly type: DeviceType;
+}
+
+// @public
+export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
 
 // @public
 export interface Dial {
@@ -261,16 +314,23 @@ export interface FittedText {
 export function fitText(text: string, box: TextBox): FittedText;
 
 // @public
-export function flattenChildren(children: Children): readonly Child[];
+export interface Frame {
+    readonly changed: readonly ControlImage[];
+    readonly moving: boolean;
+    readonly page: string;
+}
 
 // @public
-export const FRAME_MS = 66.67;
+export const FRAME_MS = 62.5;
 
 // @public
 export const GLYPH_WIDTH_RATIO = 0.6;
 
 // @public
 export type Handler<S> = (state: S, message: Message) => S;
+
+// @public
+export const HOLD_MS = 500;
 
 // @public
 export function Icon(props: {
@@ -383,6 +443,13 @@ export function key<It = undefined>(spec: KeySpec<It>): Key;
 export const KEY_SIZE = 144;
 
 // @public
+export interface KeyControl {
+    readonly column: number;
+    readonly kind: "key";
+    readonly row: number;
+}
+
+// @public
 export interface KeySpec<It> {
     readonly down?: Press<It>;
     readonly hold?: Press<It>;
@@ -414,6 +481,15 @@ export function lineSize(text: string, width: number, maxSize: number, minSize: 
 export type ListShape = readonly [DataShape];
 
 // @public
+export function liveWorld(options?: LiveWorldOptions): World;
+
+// @public
+export interface LiveWorldOptions {
+    readonly log?: (line: string) => void;
+    readonly secrets?: SecretStore;
+}
+
+// @public
 export interface Message<Payload = never> {
     readonly now: Date;
     readonly payload: Payload;
@@ -429,32 +505,37 @@ export function mountDeck(deck: Deck, options: MountOptions): MountedDeck;
 
 // @public
 export interface MountedDeck {
-    advance(ms: number): Promise<void>;
+    advanceTo(moment: Date): void;
+    appeared(control: Control): void;
     readonly clock: Date;
     dial(number: DialNumber): ShownControl;
-    disconnect(source: Source<unknown>): Promise<void>;
-    emit(source: Source<unknown>, event: unknown): Promise<void>;
-    fail(source: Source<unknown>, message: string): Promise<void>;
-    failRun(action: string, message: string): Promise<void>;
+    dialDown(number: DialNumber): void;
+    dialTurn(number: DialNumber, ticks: number): void;
+    dialUp(number: DialNumber): void;
+    disappeared(control: Control): void;
+    disconnect(source: EventSource_2<unknown>): void;
+    emit(source: EventSource_2<unknown>, event: unknown): void;
+    fail(source: Source<unknown>, message: string): void;
+    frame(): Frame;
     key(row: number, column: number): ShownControl;
+    keyDown(row: number, column: number): void;
+    keyUp(row: number, column: number): void;
     readonly layer: ShownControl;
+    nextDue(): Date | undefined;
     readonly page: string;
-    pressDial(number: DialNumber, how: "press" | "hold" | "touch" | {
-        readonly turn: number;
-    }): Promise<void>;
-    pressKey(row: number, column: number, how: "tap" | "hold"): Promise<void>;
-    report<Data>(source: Source<Data>, data: Data): Promise<void>;
-    readonly runs: readonly RunRecord[];
+    pageShown(name: string): void;
+    replugged(): void;
+    report<Data>(source: Source<Data>, data: Data): void;
     stop(): void;
-    tapStrip(dial: DialNumber): Promise<void>;
+    touch(slice: DialNumber): void;
 }
 
 // @public
 export interface MountOptions {
     readonly at: Date;
+    readonly changed?: () => void;
     readonly log?: (line: string) => void;
-    readonly mode: "live" | "record";
-    readonly secretStore?: SecretStore;
+    readonly world: World;
 }
 
 // @public
@@ -570,12 +651,14 @@ export interface RunContext<Secret extends string> {
 }
 
 // @public
-export interface RunRecord {
+export interface RunRequest {
     readonly action: string;
-    readonly failure: string | undefined;
+    readonly context: Omit<RunContext<string>, "secrets">;
+    readonly expects: readonly Source<unknown>[];
     readonly hasPayload: boolean;
     readonly payload: unknown;
-    readonly status: "open" | "worked" | "failed" | "superseded";
+    readonly run: Run<unknown, string>;
+    readonly secrets: readonly string[];
 }
 
 // @public
@@ -601,6 +684,12 @@ export const SLICE_SIZE: {
     readonly width: 200;
     readonly height: 100;
 };
+
+// @public
+export interface SliceControl {
+    readonly dial: DialNumber;
+    readonly kind: "slice";
+}
 
 // @public
 export function sliceSvg(tree: Node | null, now?: Date): string;
@@ -642,6 +731,12 @@ export function step(value: number, ticks: number, range: {
     readonly max: number;
     readonly wrap?: boolean;
 }): number;
+
+// @public
+export const STREAM_DECK_MOBILE = 3;
+
+// @public
+export const STREAM_DECK_PLUS_XL = 13;
 
 // @public
 export const STRIP_SIZE: {
@@ -729,5 +824,12 @@ export function Words(props: {
     readonly glow?: number | undefined;
     readonly size?: "large" | "normal" | "small" | undefined;
 }): Node;
+
+// @public
+export interface World {
+    connect(source: EventSource_2<unknown>, connection: Connection): Promise<void>;
+    fetch(source: Source<unknown>): Promise<unknown>;
+    perform(request: RunRequest): Promise<Effects | undefined>;
+}
 
 ```

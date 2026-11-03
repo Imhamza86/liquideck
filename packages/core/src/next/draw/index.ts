@@ -5,7 +5,6 @@
  * all of it; the JSX factory is `@liquideck/core/next/jsx-runtime`.
  */
 export type { AnimateNode, Child, Children, Color, Easing, ElementNode, Intrinsics, Node, Paint, Presentation } from "./tree.js";
-export { flattenChildren } from "./tree.js";
 export type { Component } from "../jsx-runtime.js";
 export type { IconName } from "./icons.js";
 export { Animate, BASELINE_OFFSET, Breathe, Icon, KEY_SIZE, Lines, Ring, SLICE_SIZE, STRIP_SIZE, Words } from "./parts.js";

@@ -1,18 +1,29 @@
 /**
- * The v2 runtime: one running deck, headless.
+ * The runtime: one running deck, as a surface drives it.
  *
  * `mountDeck` checks a deck (placements, pages, the refusals that can be
  * decided before anything runs), draws its first frame, and returns a
- * running deck that a surface drives: the test deck, and later the plugin.
- * The surface moves the deck clock with `advance`, reads what each control
- * shows, presses controls by where they sit, and hands in what the world
- * reports.
+ * running deck. A surface (the plugin on the device, the simulator, the
+ * test deck) drives it through one contract, so the deck behaves the same
+ * everywhere:
+ *
+ * - **Inbound**, the surface tells the deck what the device did, as it
+ *   happens and synchronously: a key or dial went down or came up, a dial
+ *   turned, the strip was touched, the device flipped to a page, a control
+ *   appeared or disappeared, the device was replugged. The surface also
+ *   moves the deck clock with `advanceTo`, and may hand in what the world
+ *   reported (`report`, `fail`, `emit`, `disconnect`) in place of the world.
+ * - **Outbound**, the surface asks for a `frame()`: the image of every
+ *   control whose picture changed since the last frame, and whether
+ *   anything is moving. The deck holds the frame budget: a still control is
+ *   drawn once; a moving one on the frame tick, or on the beat when more
+ *   trees move than the app's image queue takes at the frame rate.
  *
  * What the running deck holds, and nothing else does:
  *
- * - **The clock.** One `now` for the whole deck, read on the beat. Expiries,
- *   `after`s, polls and reconnections happen on the way when the clock is
- *   advanced.
+ * - **The clock.** One `now` for the whole deck, read on the beat (the beat
+ *   the clock is in). Expiries, `after`s, polls and reconnections happen
+ *   on the way when the clock is advanced; `nextDue` says when the next is.
  * - **Data.** What each source last reported, whether it is stale, and the
  *   expected changes laid over it. An expected change lasts from the press
  *   until the first report *fetched after* its run finished, and is dropped
@@ -20,33 +31,34 @@
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
  *   until changed, until it expires, or until its container closes.
- * - **Runs.** Every action performed, in order, and whether it is open,
- *   worked, failed or was superseded.
+ * - **Runs**, while they matter: a run is held while it is open or while
+ *   an expected change of its is still laid over the data, and let go after.
  *
- * Two modes. In `live` mode, runs are performed and sources are fetched
- * and connected, with secrets read from the surface's store. In `record`
- * mode, which the test deck uses, nothing reaches the world: a run is only
- * recorded and stays open until the surface settles or fails it, and data
- * arrives only when the surface hands it in.
+ * The deck reaches the world only through the `World` it was mounted with
+ * (./world.ts): runs, fetches and connections go there, so what a deck does
+ * to reality is the world's business, not a mode of the runtime.
  *
- * Reading is tracked. Each control's `read` (and the style's `look`)
- * records what it touched: the clock, the page, each source's data, each
- * state. A control is drawn again only when one of those changed, or on a
- * new beat if it read the clock.
+ * Reading is tracked. Each control's `read` (and the style's `look`, and a
+ * container's `shows`) records what it touched: the clock, the page, each
+ * source's data, each state. A control is drawn again only when one of
+ * those changed, and then only if what `read` returned differs by value
+ * from what it returned before.
  */
-import type { SecretStore } from "../source.js";
-import { createSource, type Source as TodaySource } from "../source.js";
-import { doTarget, type ActionTarget, type DoTarget } from "./actions.js";
-import { beatAtOrAfter, snapToBeat } from "./clock.js";
+import { doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
+import { isMoving } from "./draw/motion.js";
 import type { Style } from "./draw/style.js";
+import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { shapeViolations } from "./shape.js";
 import { patchInternals, sourceInternals, type EventInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
-import type { Do, Effects, Reading, Source, StateRef, View } from "./types.js";
+import { HOLD_MS, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
+import type { Do, Effects, EventSource, Reading, Source, StateRef, View } from "./types.js";
+import type { World } from "./world.js";
 
 /**
  * How a deck is mounted.
@@ -56,34 +68,17 @@ import type { Do, Effects, Reading, Source, StateRef, View } from "./types.js";
 export interface MountOptions {
   /** The deck clock when the deck mounts. */
   readonly at: Date;
-  /**
-   * `live` performs runs and fetches and connects sources; `record`, for
-   * tests, records runs without performing them and takes data only from
-   * the surface.
-   */
-  readonly mode: "live" | "record";
-  /** Where the secrets of sources and action groups are read in `live` mode. Defaults to a store that holds nothing. */
-  readonly secretStore?: SecretStore;
-  /** Where the deck logs a failed run or refresh. Defaults to the console's error stream. */
+  /** Where the deck's runs, fetches and connections go. */
+  readonly world: World;
+  /** Where the deck logs a failed run or refresh, and an event outside its shape. Defaults to the console's error stream. */
   readonly log?: (line: string) => void;
-}
-
-/**
- * One action run, as the running deck records it.
- *
- * @public
- */
-export interface RunRecord {
-  /** The action's name. */
-  readonly action: string;
-  /** Whether the action was given a payload. */
-  readonly hasPayload: boolean;
-  /** The payload, when it was given one. */
-  readonly payload: unknown;
-  /** `open` while running (or, recorded, until settled); then `worked`, `failed` or `superseded`. */
-  readonly status: "open" | "worked" | "failed" | "superseded";
-  /** Why it failed, for a failed run. */
-  readonly failure: string | undefined;
+  /**
+   * Called when the deck changed on its own, between the surface's calls: a
+   * report arrived, a run finished or failed, a connection delivered or
+   * dropped. The surface draws a frame in answer. What the surface's own
+   * calls change needs no call: the surface knows.
+   */
+  readonly changed?: () => void;
 }
 
 /**
@@ -101,6 +96,11 @@ export interface ShownControl {
 /**
  * A running deck, as a surface drives it.
  *
+ * An input may throw a refusal (UI state made while pressing, a press that
+ * shows a page no page has, a page the device named that the deck lacks).
+ * A test rethrows it to its author; a surface on the device logs it and
+ * goes on.
+ *
  * @public
  */
 export interface MountedDeck {
@@ -108,40 +108,67 @@ export interface MountedDeck {
   readonly clock: Date;
   /** The name of the page showing. */
   readonly page: string;
+
   /** What the key at a row and column of the page showing shows. */
   key(row: number, column: number): ShownControl;
-  /** What a dial's strip slice shows. */
+  /** What a dial's strip slice shows: the dial's own tree, without the layer. */
   dial(number: DialNumber): ShownControl;
   /** What the strip layer draws, or `null` while it draws nothing. */
   readonly layer: ShownControl;
-  /**
-   * Press the key at a row and column of the page showing: down, then the
-   * tap or hold, then up.
-   */
-  pressKey(row: number, column: number, how: "tap" | "hold"): Promise<void>;
-  /** Press, hold or touch a dial, or turn it by ticks. */
-  pressDial(number: DialNumber, how: "press" | "hold" | "touch" | { readonly turn: number }): Promise<void>;
-  /** A tap on the strip: the layer's while it draws, else the given dial's touch. */
-  tapStrip(dial: DialNumber): Promise<void>;
-  /** Move the deck clock, performing on the way what falls due, on the beat. */
-  advance(ms: number): Promise<void>;
-  /** Every action run so far, in order. */
-  readonly runs: readonly RunRecord[];
-  /** A source reports data; in `record` mode the source's open runs are settled as worked first. */
-  report<Data>(source: Source<Data>, data: Data): Promise<void>;
+
+  /** The key at a row and column of the page showing went down. */
+  keyDown(row: number, column: number): void;
+  /** The key came up: a tap when it was down for less than `HOLD_MS` on the deck clock, else a hold. */
+  keyUp(row: number, column: number): void;
+  /** A dial went down. */
+  dialDown(number: DialNumber): void;
+  /** A dial came up: a press when it was down for less than `HOLD_MS`, else a hold. */
+  dialUp(number: DialNumber): void;
+  /** A dial turned: positive ticks clockwise. */
+  dialTurn(number: DialNumber, ticks: number): void;
+  /** The strip was touched over a dial's slice: the layer's tap while it draws, else that dial's touch. */
+  touch(slice: DialNumber): void;
+  /** The device flipped to a page (a swipe, or a profile switch); the deck shows it. */
+  pageShown(name: string): void;
+  /** A control came into view on the device; its image is in the next frame whether or not it changed. */
+  appeared(control: Control): void;
+  /** A control went out of view; its images are left out of frames until it appears again. */
+  disappeared(control: Control): void;
+  /** The device was replugged: every polled source is fetched again now, every event source connected again, and every control's image is in the next frame. */
+  replugged(): void;
+
+  /** Move the deck clock to a moment, performing on the way what falls due, on the beat. A moment not after the clock leaves it. */
+  advanceTo(moment: Date): void;
+  /** The next moment after the clock at which something falls due (an expiry, an `after`, a poll, a reconnection), if any. */
+  nextDue(): Date | undefined;
+  /** The images that changed since the last frame, for the controls in view, and whether anything is moving. */
+  frame(): Frame;
+
+  /** A source reports data, as a fetch would. */
+  report<Data>(source: Source<Data>, data: Data): void;
   /** A source's refresh failed: it is stale, and keeps its data. */
-  fail(source: Source<unknown>, message: string): Promise<void>;
-  /** An event source receives an event, connecting it first if it has not connected. */
-  emit(source: Source<unknown>, event: unknown): Promise<void>;
+  fail(source: Source<unknown>, message: string): void;
+  /** An event source receives an event, as its connection would deliver it. */
+  emit(source: EventSource<unknown>, event: unknown): void;
   /** An event source's connection drops; it is stale until it connects or receives again. */
-  disconnect(source: Source<unknown>): Promise<void>;
-  /** The oldest open run of an action fails, and its expected change drops. */
-  failRun(action: string, message: string): Promise<void>;
+  disconnect(source: EventSource<unknown>): void;
+
   /** Stop: abort every open run and close every connection. */
   stop(): void;
 }
 
 // ================================================================ internals
+
+/**
+ * How many images a second the Stream Deck app's image queue takes without
+ * building a backlog, with headroom under what it drained in the stress
+ * finding (740 to 850 a second idle). When more controls move than this
+ * allows at the frame rate, moving trees are drawn on the beat instead.
+ */
+const IMAGES_PER_SECOND = 540;
+
+/** How many controls may move and still be drawn on every frame. */
+const MOVING_PER_FRAME = Math.floor(IMAGES_PER_SECOND / (1000 / FRAME_MS));
 
 /** What a read touched, with the versions it saw. */
 interface Deps {
@@ -153,6 +180,13 @@ interface Deps {
 
 const newDeps = (): Deps => ({ now: false, page: false, sources: new Map(), states: new Map() });
 
+/** Something computed from a view, with what it read and when, so it can be told stale. */
+interface Tracked {
+  readonly deps: Deps;
+  readonly beat: number;
+  readonly page: string;
+}
+
 /** What the deck last heard from one source. */
 interface SourceState {
   readonly source: Source<unknown>;
@@ -163,11 +197,9 @@ interface SourceState {
   seq: number;
   /** For an event source: whether a connection was ever made. */
   everConnected: boolean;
-  /** In live mode, the mounted client for a polled source. */
-  client: TodaySource<unknown> | undefined;
+  /** For a polled source: when the next fetch is due; `undefined` while one is in flight. */
   nextPollAt: number | undefined;
-  polling: boolean;
-  /** In live mode, an event source's connection. */
+  /** For an event source: the connection the world holds open. */
   connection: AbortController | undefined;
   nextConnectAt: number | undefined;
   backoffMs: number;
@@ -176,7 +208,8 @@ interface SourceState {
 /** One run as the deck holds it. */
 interface Run {
   readonly target: ActionTarget;
-  readonly record: { -readonly [Field in keyof RunRecord]: RunRecord[Field] };
+  readonly action: string;
+  status: "open" | "worked" | "failed" | "superseded";
   readonly overlays: Overlay[];
   /** Where its finishing falls in the deck's order of events, for a run that worked. */
   finishedAt: number | undefined;
@@ -210,19 +243,22 @@ interface ContainerInstance {
   readonly column: number;
   readonly spec: ContainerSpec<string | number>;
   item: string | number | undefined;
+  /** What its `shows` last read, so it is asked again only when that changed. */
+  shown: Tracked | undefined;
   scope: ContentScope | undefined;
   content: readonly Key[] | ((view: View) => readonly Key[]) | undefined;
-  /** Whether `shows` read the clock the last time it ran, so it must run each beat. */
-  readsNow: boolean;
+  /** The keys its content gave for this frame, when content is a function of the view. */
+  keys: (Tracked & { readonly value: readonly Key[] }) | undefined;
 }
 
 /** A cached drawing of one control. */
-interface Drawing {
-  readonly deps: Deps;
-  readonly beat: number;
-  readonly page: string;
+interface Drawing extends Tracked {
+  /** What `read` returned, compared by value before `show` is called again. */
+  readonly it: unknown;
   readonly tree: Node | null;
   readonly role: string | undefined;
+  /** The tree after the style, for the look it was styled with. */
+  styled: { readonly lookVersion: number; readonly tree: Node | null } | undefined;
 }
 
 /** What is placed at one cell of a page. */
@@ -231,14 +267,18 @@ interface Cell {
   readonly containers: readonly ContainerInstance[];
 }
 
-const PRESS_REFUSAL = (first: string, second: string) =>
-  `The key at ${first} is also at ${second}, and its presses change UI state, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
+/** The image a control was last given, and what it was made from. */
+interface Rendered {
+  readonly styled: Node | null;
+  readonly layer: Node | null;
+  /** The moment animations were evaluated at, or `undefined` for a still tree. */
+  readonly at: number | undefined;
+  readonly image: string;
+}
 
-/** The store a deck mounted without one reads: nothing is ever stored in it. */
-const NO_SECRETS: SecretStore = {
-  read: () => Promise.resolve(undefined),
-  howToStore: () => "This deck was mounted with no secret store, so nothing can hand it one.",
-};
+/** The refusal of one key placed twice whose presses change, or may change, UI state. */
+const PRESS_REFUSAL = (first: string, second: string, why: string) =>
+  `The key at ${first} is also at ${second}, and ${why}, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
 
 /** Whether effects are a list rather than one `Do`. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
@@ -258,22 +298,67 @@ const isMessage = (effect: Do) => doTarget(effect).kind === "message";
 /** Every `Do` a press holds when it is a value, not a function. */
 const valueEffects = (press: Press<unknown>): readonly Do[] => (typeof press === "function" ? [] : effectsOf(press));
 
+/** The six dials, in order. */
+const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
+
+/**
+ * Whether two values are the same by value: primitives by `Object.is`,
+ * dates by their time, arrays element by element, plain objects key by key,
+ * and anything else (a function, a class instance) by identity. What `read`
+ * returns is compared this way, so a key whose read came to the same thing
+ * is not shown again.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((each, index) => sameValue(each, b[index]));
+  }
+  const protoA: unknown = Object.getPrototypeOf(a);
+  const protoB: unknown = Object.getPrototypeOf(b);
+  if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  const recordB = b as Record<string, unknown>;
+  return keysA.every((key) => Object.hasOwn(recordB, key) && sameValue((a as Record<string, unknown>)[key], recordB[key]));
+}
+
+const runnings = new WeakMap<MountedDeck, Running>();
+
+/**
+ * What a running deck holds, for the runtime's own tests; not part of the
+ * authoring API or the surface contract.
+ *
+ * @param deck - A running deck from `mountDeck`.
+ * @returns How many runs it holds: open, or with an expected change still laid over the data.
+ */
+export function heldRuns(deck: MountedDeck): number {
+  const running = runnings.get(deck);
+  if (running === undefined) throw new TypeError("This deck was not mounted by mountDeck.");
+  return running.heldCount();
+}
+
 /**
  * Mount a deck: check it, draw its first frame, and start it.
  *
  * @param deck - The deck, from `defineDeck`.
- * @param options - When the clock starts, the mode, the secret store and the log.
+ * @param options - When the clock starts, the world, the log, and what to call when the deck changed on its own.
  * @returns The running deck.
  * @throws Error with the deck's refusals: placements off the grid or
  * overlapping (but a container over keys), two pages with one name, a page
- * that `start` or a press value names but no page has, a stateful key placed
- * twice whose presses are values, and UI state made while the first frame
- * draws.
+ * that `start` or a press value names but no page has, a key placed twice
+ * whose presses change UI state or are functions, and UI state made while
+ * the first frame draws.
  *
  * @public
  */
 export function mountDeck(deck: Deck, options: MountOptions): MountedDeck {
-  return new Running(deckSpec(deck), options).mounted;
+  const running = new Running(deckSpec(deck), options);
+  runnings.set(running.mounted, running);
+  return running.mounted;
 }
 
 class Running {
@@ -281,23 +366,42 @@ class Running {
   private clock: number;
   private page: string;
   private readonly spec: DeckSpec;
-  private readonly live: boolean;
-  private readonly store: SecretStore;
+  private readonly world: World;
   private readonly log: (line: string) => void;
+  private readonly changed: () => void;
   private readonly pageNames: ReadonlySet<string>;
   private readonly cells = new Map<string, Map<string, Cell>>();
   private readonly containers = new Map<string, readonly ContainerInstance[]>();
   /** Where each placed key sits, as `page row,column`, in page order. */
   private readonly places = new Map<Key, string[]>();
   private readonly sourceStates = new Map<Source<unknown>, SourceState>();
+  private readonly overlays = new Map<Source<unknown>, Overlay[]>();
   private readonly values = new Map<StateDefinition, StateEntry>();
   private readonly stateVersions = new Map<StateDefinition, number>();
   private readonly openScopes = new Set<ContentScope>();
-  private readonly runs: Run[] = [];
+  /** Runs still open, or whose expected change is still laid over the data. */
+  private readonly held = new Set<Run>();
   private readonly timers = new Set<Timer>();
-  private readonly drawings = new Map<string, Drawing>();
-  private look: { readonly deps: Deps; readonly beat: number; readonly page: string; readonly value: unknown } | undefined;
+  private readonly keyDrawings = new WeakMap<Key, Drawing>();
+  private readonly dialDrawings = new Map<DialNumber, Drawing>();
+  private layerDrawing: Drawing | undefined;
+  private look: (Tracked & { readonly value: unknown }) | undefined;
   private lookVersion = 0;
+  /** When each key or dial went down, by control id, for the press measured on release. */
+  private readonly downAt = new Map<string, number>();
+  /** Controls out of view on the device, whose images frames leave out. */
+  private readonly hidden = new Set<string>();
+  /** Controls whose image goes in the next frame whether or not it changed. */
+  private readonly resend = new Set<string>();
+  /** What each control was last given, by control id. */
+  private readonly rendered = new Map<string, Rendered>();
+  /**
+   * Counts up whenever something a view could read changed (a source, a
+   * state, the page, the beat), so work done once per state of the deck
+   * (resolving containers) can tell it has been done.
+   */
+  private revision = 0;
+  private resolvedAt = -1;
   /**
    * The deck's order of events: a run finishing and a fetch starting each
    * take the next number, so "fetched after the run finished" is decided by
@@ -309,18 +413,22 @@ class Running {
   constructor(spec: DeckSpec, options: MountOptions) {
     this.spec = spec;
     this.clock = options.at.getTime();
-    this.live = options.mode === "live";
-    this.store = options.secretStore ?? NO_SECRETS;
+    this.world = options.world;
     this.log = options.log ?? ((line) => { console.error(line); });
+    this.changed = options.changed ?? (() => undefined);
     this.pageNames = this.checkPages();
     const startPage = spec.start === undefined ? spec.pages[0]?.name : spec.start(new Date(this.beat()));
     if (startPage === undefined) throw new Error("A deck needs at least one page.");
     this.refuseUnknownPage(startPage, "The deck's start");
     this.page = startPage;
-    this.checkValuePresses();
+    this.checkPresses();
     this.mounted = this.face();
     this.drawEverything();
     this.fireDue();
+  }
+
+  heldCount(): number {
+    return this.held.size;
   }
 
   // ------------------------------------------------------------ checks
@@ -361,7 +469,7 @@ class Running {
             placesOfKey.push(where);
             this.places.set(control as Key, placesOfKey);
           } else if (kind.kind === "container") {
-            const instance: ContainerInstance = { page: page.name, row, column, spec: kind.spec, item: undefined, scope: undefined, content: undefined, readsNow: false };
+            const instance: ContainerInstance = { page: page.name, row, column, spec: kind.spec, item: undefined, shown: undefined, scope: undefined, content: undefined, keys: undefined };
             for (let down = 0; down < rows; down += 1) {
               for (let across = 0; across < columnsWide; across += 1) {
                 const cell = cellAt(row + down, column + across);
@@ -390,8 +498,15 @@ class Running {
     }
   }
 
-  /** What can be decided before anything runs: a value press naming an unknown page, and a stateful key placed twice. */
-  private checkValuePresses(): void {
+  /**
+   * What can be decided before anything runs: a value press naming an
+   * unknown page, and one key placed twice whose presses could change UI
+   * state. A press that is a value is read: it is refused when it sends a
+   * message. A press that is a function cannot be read, so a key placed
+   * twice may not have one: the refusal is decided here, at mount, never on
+   * the device at press time.
+   */
+  private checkPresses(): void {
     const check = (presses: readonly (Press<unknown> | undefined)[], who: string) => {
       for (const press of presses) {
         if (press === undefined) continue;
@@ -403,11 +518,13 @@ class Running {
     };
     for (const [placed, where] of this.places) {
       const { spec } = controlSpec(placed);
-      const presses = [spec.tap, spec.hold, spec.down, spec.up];
+      const presses = [spec.tap, spec.hold, spec.down, spec.up].filter((press) => press !== undefined);
       check(presses, `The key at ${where[0] ?? ""}`);
       const [first, second] = where;
-      if (first !== undefined && second !== undefined && presses.some((press) => press !== undefined && valueEffects(press).some(isMessage))) {
-        throw new Error(PRESS_REFUSAL(first, second));
+      if (first === undefined || second === undefined) continue;
+      if (presses.some((press) => valueEffects(press).some(isMessage))) throw new Error(PRESS_REFUSAL(first, second, "its presses change UI state"));
+      if (presses.some((press) => typeof press === "function")) {
+        throw new Error(PRESS_REFUSAL(first, second, "its presses are functions, so they may change UI state"));
       }
     }
     for (const [number, dialControl] of Object.entries(this.spec.dials ?? {})) {
@@ -419,29 +536,39 @@ class Running {
 
   // ------------------------------------------------------------ the clock
 
-  /** The deck clock on the beat: the beat at or after the exact clock. */
+  /** The deck clock on the beat: the beat the exact clock is in. */
   private beat(): number {
-    return beatAtOrAfter(this.clock);
+    return beatAtOrBefore(this.clock);
   }
 
-  /** The earliest moment after the exact clock at which something falls due, if any. */
+  private now(): Date {
+    return new Date(this.beat());
+  }
+
+  /**
+   * The earliest moment after the exact clock at which something falls due,
+   * if any. A container on the page showing whose `shows` read the clock
+   * makes the next beat due: it closes, or opens, on the beat its answer
+   * changes, whether or not anything is drawn then.
+   */
   private nextDue(): number | undefined {
     let next: number | undefined;
     const consider = (at: number | undefined) => {
       if (at !== undefined && at > this.clock && (next === undefined || at < next)) next = at;
     };
+    if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
     for (const state of this.sourceStates.values()) {
       consider(state.nextPollAt);
       consider(state.nextConnectAt);
     }
-    if ((this.containers.get(this.page) ?? []).some((instance) => instance.readsNow)) consider(beatAtOrAfter(this.clock + 1));
     return next;
   }
 
-  /** Perform what is due at the clock: expiries, timers, polls and connections. */
+  /** Perform what is due at the clock: expiries, timers, polls and connections, and containers whose answer may have changed. */
   private fireDue(): void {
+    this.resolveContainers();
     for (const [definition, entry] of this.values) {
       if (entry.expiresAt !== undefined && entry.expiresAt <= this.clock) this.resetState(definition);
     }
@@ -451,38 +578,37 @@ class Running {
         timer.resolve();
       }
     }
-    if (this.live) {
+    if (!this.stopped) {
       for (const state of this.sourceStates.values()) {
         if (state.nextPollAt !== undefined && state.nextPollAt <= this.clock) this.poll(state);
         if (state.nextConnectAt !== undefined && state.nextConnectAt <= this.clock) this.connect(state);
       }
     }
-    this.resolveContainers();
   }
 
-  private async advance(ms: number): Promise<void> {
-    if (!(ms >= 0)) throw new RangeError(`advance takes a number of ms that is not negative; got ${String(ms)}.`);
-    const target = this.clock + ms;
-    // What happened since the last step (a fetch answering, a connection ending) is seen at the moment it happened, before the clock moves.
-    await this.settle();
+  private setClock(ms: number): void {
+    const before = this.beat();
+    this.clock = ms;
+    if (this.beat() !== before) this.touched();
+  }
+
+  private advanceTo(moment: Date): void {
+    const target = moment.getTime();
+    if (Number.isNaN(target)) throw new RangeError("advanceTo takes a moment; got an invalid Date.");
+    if (target <= this.clock) return;
     for (;;) {
       const next = this.nextDue();
       if (next === undefined || next > target) break;
-      this.clock = next;
+      this.setClock(next);
       this.fireDue();
-      await this.settle();
     }
-    this.clock = target;
+    this.setClock(target);
     this.fireDue();
-    await this.settle();
   }
 
-  /** Let the work the deck started (fetches, runs, their continuations) take its next steps. */
-  private async settle(): Promise<void> {
-    if (!this.live) return;
-    for (let turn = 0; turn < 4; turn += 1) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
+  /** Something a view could read changed. */
+  private touched(): void {
+    this.revision += 1;
   }
 
   // ------------------------------------------------------------ the view
@@ -497,7 +623,7 @@ class Running {
     return {
       get now() {
         if (deps !== undefined) deps.now = true;
-        return new Date(self.beat());
+        return self.now();
       },
       get page() {
         if (deps !== undefined) deps.page = true;
@@ -517,12 +643,13 @@ class Running {
   }
 
   private reading(state: SourceState): Reading<unknown> {
-    const overlays = this.runs.flatMap((run) => run.overlays.filter((overlay) => overlay.source === state.source));
+    const overlays = this.overlays.get(state.source) ?? [];
     let value = state.value;
     if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
     return { value, stale: state.stale, expected: overlays.length > 0 };
   }
 
+  /** What the deck knows of a source, starting its polling or connection the first time it is asked. */
   private sourceState(source: Source<unknown>): SourceState {
     let state = this.sourceStates.get(source);
     if (state === undefined) {
@@ -534,22 +661,12 @@ class Running {
         version: 0,
         seq: 1,
         everConnected: false,
-        client: undefined,
-        nextPollAt: undefined,
-        polling: false,
+        nextPollAt: internals.kind === "polled" ? this.clock : undefined,
         connection: undefined,
-        nextConnectAt: undefined,
+        nextConnectAt: internals.kind === "event" ? this.clock : undefined,
         backoffMs: 1_000,
       };
       this.sourceStates.set(source, state);
-      if (this.live && !this.stopped) {
-        if (internals.kind === "polled") {
-          state.client = createSource(internals.definition, { secretStore: this.store, log: (entry) => { if (entry.event.type === "failure") this.log(`${entry.source}: ${entry.event.message}`); } });
-          state.nextPollAt = this.clock;
-        } else {
-          state.nextConnectAt = this.clock;
-        }
-      }
     }
     return state;
   }
@@ -561,6 +678,7 @@ class Running {
 
   private bumpSource(state: SourceState): void {
     state.version += 1;
+    this.touched();
   }
 
   // ------------------------------------------------------------ UI state
@@ -573,6 +691,7 @@ class Running {
 
   private bumpState(definition: StateDefinition): void {
     this.stateVersions.set(definition, (this.stateVersions.get(definition) ?? 0) + 1);
+    this.touched();
   }
 
   private resetState(definition: StateDefinition): void {
@@ -584,8 +703,7 @@ class Running {
     if (definition.scope !== undefined && !this.openScopes.has(definition.scope)) return;
     const handle = definition.on[handler];
     if (handle === undefined) throw new Error(`${definition.name} has no message ${JSON.stringify(handler)}.`);
-    const now = new Date(this.beat());
-    const value = handle(this.valueOf(definition), { now, payload: effect.payload });
+    const value = handle(this.valueOf(definition), { now: this.now(), payload: effect.payload });
     const ends = definition.expires?.(value);
     const expiresAt = ends === undefined ? undefined : snapToBeat(ends).getTime();
     if (expiresAt !== undefined && expiresAt <= this.clock) this.values.delete(definition);
@@ -602,7 +720,7 @@ class Running {
    * @param fetchedFrom - Where the fetch's start falls in the deck's order of events.
    */
   private takeReport(state: SourceState, value: unknown, fetchedFrom: number): void {
-    for (const run of this.runs) {
+    for (const run of [...this.held]) {
       if (run.finishedAt !== undefined && run.finishedAt <= fetchedFrom) this.dropOverlays(run, state.source);
     }
     state.value = value;
@@ -615,9 +733,20 @@ class Running {
       const overlay = run.overlays[index];
       if (overlay !== undefined && (source === undefined || overlay.source === source)) {
         run.overlays.splice(index, 1);
+        const laid = this.overlays.get(overlay.source);
+        if (laid !== undefined) {
+          laid.splice(laid.indexOf(overlay), 1);
+          if (laid.length === 0) this.overlays.delete(overlay.source);
+        }
         this.bumpSource(this.sourceState(overlay.source));
       }
     }
+    this.release(run);
+  }
+
+  /** Let a run go once it is neither open nor laying an expected change over the data. */
+  private release(run: Run): void {
+    if (run.status !== "open" && run.overlays.length === 0) this.held.delete(run);
   }
 
   private checkData(source: Source<unknown>, data: unknown): void {
@@ -626,29 +755,16 @@ class Running {
     if (violations.length > 0) throw new TypeError(`${source.name} was given data outside its shape: ${violations.join("; ")}`);
   }
 
-  private async report(source: Source<unknown>, data: unknown): Promise<void> {
+  private report(source: Source<unknown>, data: unknown): void {
     this.checkData(source, data);
-    const state = this.sourceState(source);
-    if (!this.live) this.settleRecordedRuns(source);
-    this.takeReport(state, data, this.nextInOrder());
-    this.resolveContainers();
-    await this.settle();
+    this.takeReport(this.sourceState(source), data, this.nextInOrder());
   }
 
-  /** In record mode, a report settles every open run that expects a change to this source as worked. */
-  private settleRecordedRuns(source: Source<unknown>): void {
-    for (const run of this.runs) {
-      if (run.record.status === "open" && run.overlays.some((overlay) => overlay.source === source)) this.finishRun(run);
-    }
-  }
-
-  private async fail(source: Source<unknown>, message: string): Promise<void> {
+  private fail(source: Source<unknown>, message: string): void {
     const state = this.sourceState(source);
     state.stale = true;
     this.bumpSource(state);
     this.log(`${source.name}: ${message}`);
-    this.resolveContainers();
-    await this.settle();
   }
 
   private receive(state: SourceState, event: unknown): void {
@@ -658,7 +774,7 @@ class Running {
       this.log(`${state.source.name}: an event outside its shape was dropped: ${violations.join("; ")}`);
       return;
     }
-    const stamped = { ...(event as object), at: new Date(this.beat()), seq: state.seq };
+    const stamped = { ...(event as object), at: this.now(), seq: state.seq };
     state.seq += 1;
     const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
     this.takeReport(state, kept, this.nextInOrder());
@@ -673,52 +789,55 @@ class Running {
     this.bumpSource(state);
   }
 
-  private async emit(source: Source<unknown>, event: unknown): Promise<void> {
-    if (sourceInternals(source).kind !== "event") throw new TypeError(`${source.name} is a polled source; emit is for an event source. Use serve for a polled source.`);
+  private emit(source: Source<unknown>, event: unknown): void {
+    if (sourceInternals(source).kind !== "event") throw new TypeError(`${source.name} is a polled source; emit is for an event source. Use report for a polled source.`);
     const state = this.sourceState(source);
     this.markConnected(state);
-    if (!this.live) this.settleRecordedRuns(source);
     this.receive(state, event);
-    this.resolveContainers();
-    await this.settle();
   }
 
-  private async disconnect(source: Source<unknown>): Promise<void> {
+  private disconnect(source: Source<unknown>): void {
     if (sourceInternals(source).kind !== "event") throw new TypeError(`${source.name} is a polled source; only an event source connects.`);
     const state = this.sourceState(source);
-    state.connection?.abort();
+    state.connection?.abort(new Error(`${source.name} was disconnected.`));
     state.stale = true;
     this.bumpSource(state);
-    this.resolveContainers();
-    await this.settle();
   }
 
-  /** In live mode: fetch a polled source once, on its cadence, remembering when the fetch started. */
+  /**
+   * Fetch a polled source once through the world. The next fetch is due one
+   * cadence after this one answers, so a slow fetch is never doubled.
+   */
   private poll(state: SourceState): void {
-    const client = state.client;
-    if (client === undefined) return;
-    state.nextPollAt = this.clock + client.cadenceMs;
-    if (state.polling) return;
-    state.polling = true;
+    const internals = sourceInternals(state.source);
+    if (internals.kind !== "polled") return;
+    state.nextPollAt = undefined;
     const startedAt = this.nextInOrder();
-    void client.refresh().then((event) => {
-      state.polling = false;
-      if (this.stopped) return;
-      if (event.type === "data") this.takeReport(state, event.data, startedAt);
-      else {
+    const cadence = internals.definition.cadenceMs;
+    this.world.fetch(state.source).then(
+      (data) => {
+        if (this.stopped) return;
+        state.nextPollAt = this.clock + cadence;
+        this.takeReport(state, data, startedAt);
+        this.changed();
+      },
+      (error: unknown) => {
+        if (this.stopped) return;
+        state.nextPollAt = this.clock + cadence;
         state.stale = true;
         this.bumpSource(state);
-      }
-      this.resolveContainers();
-    });
+        this.log(`${state.source.name}: ${error instanceof Error ? error.message : String(error)}`);
+        this.changed();
+      },
+    );
   }
 
-  /** In live mode: connect an event source, and connect again when the connection ends or fails. */
+  /** Connect an event source through the world, and connect again when the connection ends or fails. */
   private connect(state: SourceState): void {
     state.nextConnectAt = undefined;
-    const internals = sourceInternals(state.source) as EventInternals;
     const controller = new AbortController();
     state.connection = controller;
+    this.markConnected(state);
     const again = (failed: boolean, why?: string) => {
       if (this.stopped || state.connection !== controller) return;
       state.connection = undefined;
@@ -727,22 +846,18 @@ class Running {
       if (why !== undefined) this.log(`${state.source.name}: ${why}`);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
-      this.resolveContainers();
+      this.changed();
     };
-    void this.secretsFor(internals.secrets, state.source.name)
-      .then(async (secrets) => {
-        this.markConnected(state);
-        await internals.connect({
-          emit: (event) => {
-            if (state.connection === controller && !controller.signal.aborted) {
-              state.backoffMs = 1_000;
-              this.receive(state, event);
-              this.resolveContainers();
-            }
-          },
-          signal: controller.signal,
-          secrets,
-        });
+    this.world
+      .connect(state.source as EventSource<unknown>, {
+        emit: (event) => {
+          if (state.connection === controller && !controller.signal.aborted) {
+            state.backoffMs = 1_000;
+            this.receive(state, event);
+            this.changed();
+          }
+        },
+        signal: controller.signal,
       })
       .then(
         () => { again(false); },
@@ -750,16 +865,23 @@ class Running {
       );
   }
 
-  private async secretsFor(names: readonly string[], who: string): Promise<Readonly<Record<string, string>>> {
-    const secrets: Record<string, string> = {};
-    for (const name of names) {
-      const value = await this.store.read(name);
-      if (value === undefined || value === "") {
-        throw new Error(`${who} needs the secret ${JSON.stringify(name)}, which is not stored. ${this.store.howToStore(name)}`);
+  /** The device was replugged: fetch every polled source now, connect every event source again, and show everything again. */
+  private replugged(): void {
+    for (const state of this.sourceStates.values()) {
+      const internals = sourceInternals(state.source);
+      if (internals.kind === "polled") {
+        // Fetched again even with a fetch in flight: one that hangs on the old connection would otherwise end polling for good.
+        state.nextPollAt = this.clock;
+      } else {
+        const connection = state.connection;
+        state.connection = undefined;
+        connection?.abort(new Error("The device was replugged."));
+        state.backoffMs = 1_000;
+        state.nextConnectAt = this.clock;
       }
-      secrets[name] = value;
     }
-    return secrets;
+    for (const id of this.rendered.keys()) this.resend.add(id);
+    this.fireDue();
   }
 
   // ------------------------------------------------------------ runs
@@ -767,53 +889,44 @@ class Running {
   private startRun(target: ActionTarget, effect: Do): void {
     const hasPayload = "payload" in effect;
     if (target.group.exclusive) {
-      for (const run of this.runs) {
-        if (run.target.group === target.group && run.record.status === "open") this.supersede(run);
+      for (const run of this.held) {
+        if (run.target.group === target.group && run.status === "open") this.supersede(run);
       }
     }
-    const run: Run = {
-      target,
-      record: { action: target.name, hasPayload, payload: effect.payload, status: "open", failure: undefined },
-      overlays: [],
-      finishedAt: undefined,
-      controller: new AbortController(),
-    };
+    const run: Run = { target, action: target.name, status: "open", overlays: [], finishedAt: undefined, controller: new AbortController() };
     for (const patch of effectsOfPatches(target.expect?.(effect.payload))) {
       const { source, change } = patchInternals(patch);
-      run.overlays.push({ run, source, change });
+      const overlay: Overlay = { run, source, change };
+      run.overlays.push(overlay);
+      const laid = this.overlays.get(source) ?? [];
+      laid.push(overlay);
+      this.overlays.set(source, laid);
       this.bumpSource(this.sourceState(source));
     }
-    this.runs.push(run);
-    if (this.live) this.perform(run);
+    this.held.add(run);
+    this.perform(run, effect.payload, hasPayload);
   }
 
   private supersede(run: Run): void {
-    run.record.status = "superseded";
-    run.controller.abort(new Error(`${run.record.action} was superseded by another run of its group.`));
+    run.status = "superseded";
+    run.controller.abort(new Error(`${run.action} was superseded by another run of its group.`));
     this.dropOverlays(run);
   }
 
   private finishRun(run: Run): void {
-    run.record.status = "worked";
+    run.status = "worked";
     run.finishedAt = this.nextInOrder();
+    this.release(run);
   }
 
   private failRunWith(run: Run, message: string): void {
-    run.record.status = "failed";
-    run.record.failure = message;
+    run.status = "failed";
+    this.log(`${run.action} failed: ${message}`);
     this.dropOverlays(run);
   }
 
-  private async failRun(action: string, message: string): Promise<void> {
-    const run = this.runs.find((each) => each.record.action === action && each.record.status === "open");
-    if (run === undefined) throw new Error(`No run of ${action} is open to fail. Runs so far: ${this.runs.map((each) => `${each.record.action} (${each.record.status})`).join(", ") || "none"}.`);
-    this.failRunWith(run, message);
-    this.resolveContainers();
-    await this.settle();
-  }
-
-  /** In live mode: perform a run with its context, then what it resolves to. */
-  private perform(run: Run): void {
+  /** Hand a run to the world with its context, then perform what it resolves to. */
+  private perform(run: Run, payload: unknown, hasPayload: boolean): void {
     const { signal } = run.controller;
     const after = (ms: number, options?: { readonly exact?: boolean }) =>
       new Promise<void>((resolve, reject) => {
@@ -829,22 +942,28 @@ class Running {
           reject(abortError(signal));
         }, { once: true });
       });
-    const now = new Date(this.beat());
-    void this.secretsFor(run.target.group.secrets, run.target.name)
-      .then((secrets) => run.target.run(run.record.payload, { secrets, now, signal, after }))
+    const context: Omit<RunContext<string>, "secrets"> = { now: this.now(), signal, after };
+    this.world
+      .perform({
+        action: run.action,
+        payload,
+        hasPayload,
+        secrets: run.target.group.secrets,
+        expects: run.overlays.map((overlay) => overlay.source),
+        run: run.target.run,
+        context,
+      })
       .then(
         (next) => {
-          if (run.record.status !== "open") return;
+          if (run.status !== "open" || this.stopped) return;
           this.finishRun(run);
-          for (const effect of effectsOf(next ?? undefined)) this.performEffect(effect);
-          this.resolveContainers();
+          for (const effect of effectsOf(next)) this.performEffect(effect);
+          this.changed();
         },
         (error: unknown) => {
-          if (run.record.status !== "open") return;
-          const message = error instanceof Error ? error.message : String(error);
-          this.log(`${run.record.action} failed: ${message}`);
-          this.failRunWith(run, message);
-          this.resolveContainers();
+          if (run.status !== "open" || this.stopped) return;
+          this.failRunWith(run, error instanceof Error ? error.message : String(error));
+          this.changed();
         },
       );
   }
@@ -858,45 +977,43 @@ class Running {
     else if (target.kind === "message") this.sendMessage(target.state as StateDefinition, target.handler, effect);
     else {
       this.refuseUnknownPage(target.page, "A press");
-      if (this.page !== target.page) {
-        this.page = target.page;
-      }
+      this.showPage(target.page);
     }
   }
 
-  /** Perform a press's effects in order, refusing first a stateful key placed twice. */
-  private performPress(effects: readonly Do[], presser: Key | undefined): void {
-    if (presser !== undefined) {
-      const [first, second] = this.places.get(presser) ?? [];
-      if (first !== undefined && second !== undefined && effects.some(isMessage)) throw new Error(PRESS_REFUSAL(first, second));
-    }
-    for (const effect of effects) this.performEffect(effect);
-    this.resolveContainers();
+  private showPage(name: string): void {
+    if (this.page === name) return;
+    this.page = name;
+    this.touched();
   }
 
-  /** Evaluate a press of a control, in the pressing phase. */
-  private pressEffects<It>(read: ((view: View) => It) | undefined, press: Press<It> | undefined, what: string): readonly Do[] {
-    if (press === undefined) return [];
+  /** Evaluate a press of a control, in the pressing phase, and perform its effects in order. */
+  private press<It>(read: ((view: View) => It) | undefined, press: Press<It> | undefined, what: string): void {
+    if (press === undefined) return;
     const phase: Phase = { kind: "pressing", what };
-    return inPhase(phase, () => {
+    const effects = inPhase(phase, () => {
       const view = this.view(undefined);
       const it = read === undefined ? (undefined as It) : read(view);
       return effectsOf(typeof press === "function" ? press(it, view) : press);
     });
+    for (const effect of effects) this.performEffect(effect);
   }
 
   // ------------------------------------------------------------ containers
 
-  /** Open, close or re-key every container on the page showing. */
+  /** Open, close or re-key every container on the page showing, once per state of the deck. */
   private resolveContainers(): void {
+    if (this.resolvedAt === this.revision) return;
     for (const instance of this.containers.get(this.page) ?? []) this.resolveContainer(instance);
+    this.resolvedAt = this.revision;
   }
 
   private resolveContainer(instance: ContainerInstance): void {
-    const deps = newDeps();
+    if (instance.shown !== undefined && this.fresh(instance.shown)) return;
     const where = `the container at ${instance.page} ${String(instance.row)},${String(instance.column)}`;
+    const deps = newDeps();
     const item = inPhase({ kind: "drawing", what: where }, () => instance.spec.shows(this.view(deps)));
-    instance.readsNow = deps.now;
+    instance.shown = { deps, beat: this.beat(), page: this.page };
     if (item === instance.item) return;
     if (instance.scope !== undefined) {
       this.openScopes.delete(instance.scope);
@@ -905,6 +1022,7 @@ class Running {
     instance.item = item;
     instance.scope = undefined;
     instance.content = undefined;
+    instance.keys = undefined;
     if (item === undefined) return;
     const scope: ContentScope = { made: [] };
     instance.scope = scope;
@@ -912,43 +1030,48 @@ class Running {
     instance.content = inPhase({ kind: "content", scope }, () => instance.spec.content(item));
   }
 
-  /** The keys a showing container lays over its area, in reading order. */
+  /** The keys a showing container lays over its area, in reading order; content that is a function of the view runs once per state of the deck. */
   private containerKeys(instance: ContainerInstance): readonly Key[] {
     const content = instance.content;
     if (content === undefined) return [];
     if (typeof content !== "function") return content;
+    if (instance.keys !== undefined && this.fresh(instance.keys)) return instance.keys.value;
     const where = `the container at ${instance.page} ${String(instance.row)},${String(instance.column)}`;
-    return inPhase({ kind: "drawing", what: where }, () => content(this.view(undefined)));
+    const deps = newDeps();
+    const value = inPhase({ kind: "drawing", what: where }, () => content(this.view(deps)));
+    instance.keys = { deps, beat: this.beat(), page: this.page, value };
+    return value;
   }
 
-  /** The key at a cell of the page showing, and how to name it: a showing container's, else the one placed there. */
-  private keyAt(row: number, column: number): { readonly key: Key | undefined; readonly cached: boolean; readonly where: string } {
-    const where = `${this.page} ${String(row)},${String(column)}`;
-    const cell = this.cells.get(this.page)?.get(`${String(row)},${String(column)}`);
-    const showing = cell?.containers.find((instance) => instance.item !== undefined);
-    if (showing !== undefined) {
-      const index = (row - showing.row) * showing.spec.area.columns + (column - showing.column);
-      return { key: this.containerKeys(showing)[index], cached: false, where };
+  /** The key at a cell of a page: a showing container's, else the one placed there. Containers show only on the page showing. */
+  private keyAt(page: string, row: number, column: number): Key | undefined {
+    const cell = this.cells.get(page)?.get(`${String(row)},${String(column)}`);
+    if (page === this.page) {
+      const showing = cell?.containers.find((instance) => instance.item !== undefined);
+      if (showing !== undefined) {
+        const index = (row - showing.row) * showing.spec.area.columns + (column - showing.column);
+        return this.containerKeys(showing)[index];
+      }
     }
-    return { key: cell?.key, cached: true, where };
+    return cell?.key;
   }
 
   // ------------------------------------------------------------ drawing
 
-  /** The style's look for this frame, computed again only when what it read changed. */
+  /** The style's look for this frame, computed again only when what it read changed, and counted as new only when its value is. */
   private currentLook(): unknown {
     const style = this.spec.style;
     if (style === undefined) return undefined;
     if (this.look !== undefined && this.fresh(this.look)) return this.look.value;
     const deps = newDeps();
     const value = inPhase({ kind: "drawing", what: "the style's look" }, () => style.look(this.view(deps)));
+    if (this.look === undefined || !sameValue(this.look.value, value)) this.lookVersion += 1;
     this.look = { deps, beat: this.beat(), page: this.page, value };
-    this.lookVersion += 1;
     return value;
   }
 
-  /** Whether a drawing's dependencies are as they were when it was drawn. */
-  private fresh(drawn: { readonly deps: Deps; readonly beat: number; readonly page: string }): boolean {
+  /** Whether something computed from the view would read the same now. */
+  private fresh(drawn: Tracked): boolean {
     if (drawn.deps.now && drawn.beat !== this.beat()) return false;
     if (drawn.deps.page && drawn.page !== this.page) return false;
     for (const [source, version] of drawn.deps.sources) if (this.sourceState(source).version !== version) return false;
@@ -956,44 +1079,59 @@ class Running {
     return true;
   }
 
-  /** Draw a control through its cache: `read` tracked, then its look, then its role. */
-  private draw<It>(cacheId: string | undefined, what: string, read: ((view: View) => It) | undefined, look: (it: It) => Node | null, role: (it: It) => string | undefined): Drawing {
-    const cached = cacheId === undefined ? undefined : this.drawings.get(cacheId);
+  /**
+   * Draw a control through its cache: `read` tracked, and `look` and `role`
+   * only when what `read` returned differs by value from last time.
+   */
+  private draw<It>(cached: Drawing | undefined, what: string, read: ((view: View) => It) | undefined, look: (it: It) => Node | null, role: (it: It) => string | undefined): Drawing {
     if (cached !== undefined && this.fresh(cached)) return cached;
     const deps = newDeps();
-    const drawing = inPhase({ kind: "drawing", what }, () => {
+    return inPhase({ kind: "drawing", what }, () => {
       const it = read === undefined ? (undefined as It) : read(this.view(deps));
-      return { deps, beat: this.beat(), page: this.page, tree: look(it), role: role(it) };
+      const same = cached !== undefined && sameValue(cached.it, it);
+      return {
+        deps,
+        beat: this.beat(),
+        page: this.page,
+        it,
+        tree: same ? cached.tree : look(it),
+        role: same ? cached.role : role(it),
+        styled: same ? cached.styled : undefined,
+      };
     });
-    if (cacheId !== undefined) this.drawings.set(cacheId, drawing);
-    return drawing;
   }
 
-  private styled(drawing: Drawing, apply: ((style: Style, tree: Node, role: string | undefined, look: unknown) => Node | null) | undefined): Node | null {
+  /** A drawing after the style, kept with the drawing for the look it was styled with. */
+  private styled(drawing: Drawing, apply: (style: Style, tree: Node, role: string | undefined, look: unknown) => Node | null): Node | null {
     const style = this.spec.style;
     const tree = drawing.tree;
-    if (tree === null || style === undefined || apply === undefined) return tree;
+    if (tree === null || style === undefined) return tree;
     const look = this.currentLook();
-    return inPhase({ kind: "drawing", what: "the style" }, () => apply(style, tree, drawing.role, look));
+    if (drawing.styled?.lookVersion === this.lookVersion) return drawing.styled.tree;
+    const result = inPhase({ kind: "drawing", what: "the style" }, () => apply(style, tree, drawing.role, look));
+    drawing.styled = { lookVersion: this.lookVersion, tree: result };
+    return result;
   }
 
   private shown(tree: Node | null): ShownControl {
     return { shows: tree, texts: textsOf(tree) };
   }
 
-  private drawKey(row: number, column: number): ShownControl {
+  /** The styled tree of the key at a cell of a page, or `null` for an empty cell. */
+  private keyTree(page: string, row: number, column: number): Node | null {
     this.resolveContainers();
-    const { key: found, cached, where } = this.keyAt(row, column);
-    if (found === undefined) return this.shown(null);
+    const found = this.keyAt(page, row, column);
+    if (found === undefined) return null;
     const spec: KeySpec<unknown> = controlSpec(found).spec;
     const drawing = this.draw(
-      cached ? `key ${where}` : undefined,
-      `the key at ${where}`,
+      this.keyDrawings.get(found),
+      `the key at ${page} ${String(row)},${String(column)}`,
       spec.read?.bind(spec),
       (it) => spec.show(it),
       (it) => (typeof spec.role === "function" ? spec.role(it) : spec.role)?.name,
     );
-    return this.shown(this.styled(drawing, (style, tree, role, look) => style.key(tree, role, look)));
+    this.keyDrawings.set(found, drawing);
+    return this.styled(drawing, (style, tree, role, look) => style.key(tree, role, look));
   }
 
   private dialSpec(number: DialNumber): DialSpec<unknown> | undefined {
@@ -1001,93 +1139,166 @@ class Running {
     return placed === undefined ? undefined : controlSpec(placed).spec;
   }
 
-  private drawDial(number: DialNumber): ShownControl {
+  /** The styled tree of a dial's slice, or `null` for a dial not placed. */
+  private dialTree(number: DialNumber): Node | null {
     this.resolveContainers();
     const spec = this.dialSpec(number);
-    if (spec === undefined) return this.shown(null);
-    const drawing = this.draw(`dial ${String(number)}`, `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.slice(it), () => spec.role?.name);
-    return this.shown(this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look)));
+    if (spec === undefined) return null;
+    const drawing = this.draw(this.dialDrawings.get(number), `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.slice(it), () => spec.role?.name);
+    this.dialDrawings.set(number, drawing);
+    return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
   }
 
   private layerSpec(): StripLayerSpec<unknown> | undefined {
     return this.spec.strip === undefined ? undefined : controlSpec(this.spec.strip).spec;
   }
 
-  private drawLayer(): ShownControl {
+  /** The styled tree of the strip layer, or `null` while it draws nothing. */
+  private layerTree(): Node | null {
     this.resolveContainers();
     const spec = this.layerSpec();
-    if (spec === undefined) return this.shown(null);
-    const drawing = this.draw("strip", "the strip layer", spec.read?.bind(spec), (it) => spec.draw(it), () => undefined);
-    return this.shown(this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look)));
+    if (spec === undefined) return null;
+    const drawing = this.draw(this.layerDrawing, "the strip layer", spec.read?.bind(spec), (it) => spec.draw(it), () => undefined);
+    this.layerDrawing = drawing;
+    return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
   }
 
-  /** Draw every control of the first frame, so a refusal while drawing is reported when the deck starts. */
+  /**
+   * Draw every control of every page once, so a refusal while drawing is
+   * reported when the deck starts, and every source a control reads is
+   * known, and fetched, from the start, whichever page it is on.
+   */
   private drawEverything(): void {
-    this.resolveContainers();
-    for (let row = 0; row < DEVICE.keys.rows; row += 1) {
-      for (let column = 0; column < DEVICE.keys.columns; column += 1) this.drawKey(row, column);
-    }
-    for (const number of [1, 2, 3, 4, 5, 6] as const) this.drawDial(number);
-    this.drawLayer();
-  }
-
-  // ------------------------------------------------------------ pressing
-
-  private async pressKey(row: number, column: number, how: "tap" | "hold"): Promise<void> {
-    this.resolveContainers();
-    const { key: found, where } = this.keyAt(row, column);
-    if (found !== undefined) {
-      const spec: KeySpec<unknown> = controlSpec(found).spec;
-      const read = spec.read?.bind(spec);
-      const what = `the key at ${where}`;
-      const presses = [spec.down, how === "tap" ? spec.tap : (spec.hold ?? spec.tap), spec.up];
-      for (const press of presses) this.performPress(this.pressEffects(read, press, what), found);
-    }
-    await this.settle();
-  }
-
-  private async pressDial(number: DialNumber, how: "press" | "hold" | "touch" | { readonly turn: number }): Promise<void> {
-    this.resolveContainers();
-    const spec = this.dialSpec(number);
-    if (spec !== undefined) {
-      const read = spec.read?.bind(spec);
-      const what = `the dial ${String(number)}`;
-      if (typeof how === "object") {
-        const turn = spec.turn?.bind(spec);
-        if (turn !== undefined) this.performPress(this.pressEffects(read, (it: unknown, view: View) => turn(how.turn, it, view), what), undefined);
-      } else if (how === "touch" && this.layerDraws()) {
-        await this.tapLayer();
-        return;
-      } else {
-        const press = how === "press" ? spec.press : how === "hold" ? (spec.hold ?? spec.press) : spec.touch;
-        this.performPress(this.pressEffects(read, press, what), undefined);
+    for (const page of this.spec.pages) {
+      for (let row = 0; row < DEVICE.keys.rows; row += 1) {
+        for (let column = 0; column < DEVICE.keys.columns; column += 1) this.keyTree(page.name, row, column);
       }
     }
-    await this.settle();
+    for (const number of DIALS) this.dialTree(number);
+    this.layerTree();
   }
 
-  private layerDraws(): boolean {
-    return this.drawLayer().shows !== null;
+  /** Whether the deck draws on the strip at all: a dial placed, or a strip layer. */
+  private hasStrip(): boolean {
+    return this.spec.strip !== undefined || DIALS.some((number) => this.spec.dials?.[number] !== undefined);
   }
 
-  private async tapLayer(): Promise<void> {
-    const spec = this.layerSpec();
-    if (spec !== undefined) this.performPress(this.pressEffects(spec.read?.bind(spec), spec.tap, "the strip layer"), undefined);
-    await this.settle();
+  /**
+   * The frame: every control in view whose image is not the one last given.
+   * Each still tree is serialized once; a moving tree at the clock, or on the
+   * beat when more trees move than the app takes at the frame rate.
+   */
+  private frame(): Frame {
+    const controls: { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] = [];
+    for (let row = 0; row < DEVICE.keys.rows; row += 1) {
+      for (let column = 0; column < DEVICE.keys.columns; column += 1) {
+        controls.push({ control: { kind: "key", row, column }, styled: this.keyTree(this.page, row, column), layer: null });
+      }
+    }
+    if (this.hasStrip()) {
+      const layer = this.layerTree();
+      for (const dial of DIALS) controls.push({ control: { kind: "slice", dial }, styled: this.dialTree(dial), layer });
+    }
+    const now = new Date(this.clock);
+    const moving = controls.filter(({ styled, layer }) => isMoving(styled, now) || isMoving(layer, now));
+    const movingAt = moving.length > MOVING_PER_FRAME ? this.beat() : this.clock;
+    const changed: ControlImage[] = [];
+    for (const { control, styled, layer } of controls) {
+      const id = controlId(control);
+      const last = this.rendered.get(id);
+      const moves = isMoving(styled, now) || isMoving(layer, now);
+      const at = moves ? movingAt : undefined;
+      let image: string;
+      if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
+      else {
+        const moment = at === undefined ? undefined : new Date(at);
+        const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
+        image = svgDataUrl(svg);
+        this.rendered.set(id, { styled, layer, at, image });
+      }
+      if (this.hidden.has(id)) continue;
+      if (this.resend.has(id) || last?.image !== image) {
+        this.resend.delete(id);
+        changed.push({ control, image });
+      }
+    }
+    return { page: this.page, changed, moving: moving.length > 0 };
   }
 
-  private async tapStrip(dial: DialNumber): Promise<void> {
+  // ------------------------------------------------------------ inputs
+
+  private keyDown(row: number, column: number): void {
+    const id = controlId({ kind: "key", row, column });
+    this.downAt.set(id, this.clock);
     this.resolveContainers();
-    if (this.layerDraws()) await this.tapLayer();
-    else await this.pressDial(dial, "touch");
+    const found = this.keyAt(this.page, row, column);
+    if (found === undefined) return;
+    const spec: KeySpec<unknown> = controlSpec(found).spec;
+    this.press(spec.read?.bind(spec), spec.down, `the key at ${this.page} ${String(row)},${String(column)}`);
+  }
+
+  /** Whether a control released now was held: down for `HOLD_MS` or longer on the deck clock. A release with no down is a tap. */
+  private wasHeld(id: string): boolean {
+    const down = this.downAt.get(id);
+    this.downAt.delete(id);
+    return down !== undefined && this.clock - down >= HOLD_MS;
+  }
+
+  private keyUp(row: number, column: number): void {
+    const held = this.wasHeld(controlId({ kind: "key", row, column }));
+    this.resolveContainers();
+    const found = this.keyAt(this.page, row, column);
+    if (found === undefined) return;
+    const spec: KeySpec<unknown> = controlSpec(found).spec;
+    const read = spec.read?.bind(spec);
+    const what = `the key at ${this.page} ${String(row)},${String(column)}`;
+    this.press(read, held ? (spec.hold ?? spec.tap) : spec.tap, what);
+    this.press(read, spec.up, what);
+  }
+
+  private dialDown(number: DialNumber): void {
+    this.downAt.set(`dial ${String(number)}`, this.clock);
+  }
+
+  private dialUp(number: DialNumber): void {
+    const held = this.wasHeld(`dial ${String(number)}`);
+    this.resolveContainers();
+    const spec = this.dialSpec(number);
+    if (spec === undefined) return;
+    this.press(spec.read?.bind(spec), held ? (spec.hold ?? spec.press) : spec.press, `the dial ${String(number)}`);
+  }
+
+  private dialTurn(number: DialNumber, ticks: number): void {
+    this.resolveContainers();
+    const spec = this.dialSpec(number);
+    const turn = spec?.turn?.bind(spec);
+    if (spec === undefined || turn === undefined) return;
+    this.press(spec.read?.bind(spec), (it: unknown, view: View) => turn(ticks, it, view), `the dial ${String(number)}`);
+  }
+
+  private touch(slice: DialNumber): void {
+    this.resolveContainers();
+    const layer = this.layerSpec();
+    if (layer !== undefined && this.layerTree() !== null) {
+      this.press(layer.read?.bind(layer), layer.tap, "the strip layer");
+      return;
+    }
+    const spec = this.dialSpec(slice);
+    if (spec === undefined) return;
+    this.press(spec.read?.bind(spec), spec.touch, `the dial ${String(slice)}`);
+  }
+
+  private pageShown(name: string): void {
+    this.refuseUnknownPage(name, "The device");
+    this.showPage(name);
   }
 
   // ------------------------------------------------------------ the face
 
   private stop(): void {
     this.stopped = true;
-    for (const run of this.runs) if (run.record.status === "open") run.controller.abort(new Error("The deck stopped."));
-    for (const state of this.sourceStates.values()) state.connection?.abort();
+    for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
+    for (const state of this.sourceStates.values()) state.connection?.abort(new Error("The deck stopped."));
     this.timers.clear();
   }
 
@@ -1101,23 +1312,37 @@ class Running {
       get page() {
         return self.page;
       },
-      key: (row, column) => self.drawKey(row, column),
-      dial: (number) => self.drawDial(number),
+      key: (row, column) => self.shown(self.keyTree(self.page, row, column)),
+      dial: (number) => self.shown(self.dialTree(number)),
       get layer() {
-        return self.drawLayer();
+        return self.shown(self.layerTree());
       },
-      pressKey: (row, column, how) => self.pressKey(row, column, how),
-      pressDial: (number, how) => self.pressDial(number, how),
-      tapStrip: (dial) => self.tapStrip(dial),
-      advance: (ms) => self.advance(ms),
-      get runs() {
-        return self.runs.map((run) => ({ ...run.record }));
+      keyDown: (row, column) => { self.keyDown(row, column); },
+      keyUp: (row, column) => { self.keyUp(row, column); },
+      dialDown: (number) => { self.dialDown(number); },
+      dialUp: (number) => { self.dialUp(number); },
+      dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
+      touch: (slice) => { self.touch(slice); },
+      pageShown: (name) => { self.pageShown(name); },
+      appeared: (control) => {
+        const id = controlId(control);
+        self.hidden.delete(id);
+        self.resend.add(id);
       },
-      report: (source, data) => self.report(source, data),
-      fail: (source, message) => self.fail(source, message),
-      emit: (source, event) => self.emit(source, event),
-      disconnect: (source) => self.disconnect(source),
-      failRun: (action, message) => self.failRun(action, message),
+      disappeared: (control) => {
+        self.hidden.add(controlId(control));
+      },
+      replugged: () => { self.replugged(); },
+      advanceTo: (moment) => { self.advanceTo(moment); },
+      nextDue: () => {
+        const next = self.nextDue();
+        return next === undefined ? undefined : new Date(next);
+      },
+      frame: () => self.frame(),
+      report: (source, data) => { self.report(source, data); },
+      fail: (source, message) => { self.fail(source, message); },
+      emit: (source, event) => { self.emit(source, event); },
+      disconnect: (source) => { self.disconnect(source); },
       stop: () => { self.stop(); },
     };
   }

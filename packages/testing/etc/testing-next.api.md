@@ -50,8 +50,10 @@ export interface TestDeck {
     fail(source: Source<unknown>, message: string): Promise<void>;
     failRun(action: Pick<Action<unknown>, "actionName">, message: string): Promise<void>;
     readonly fired: readonly Fired[];
+    flipTo(page: string): Promise<void>;
     key(row: number, column: number): TestKey;
     readonly page: string;
+    replug(): Promise<void>;
     serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
     readonly strip: TestStrip;
 }

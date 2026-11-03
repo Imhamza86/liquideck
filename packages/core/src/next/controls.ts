@@ -26,8 +26,8 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * takes nothing. `null` from `show` is a blank key.
  *
  * Refused, with an error naming the fix: one key object placed at two
- * places when its presses send a message to UI state (when the deck starts
- * if the presses are values, else at the first such press).
+ * places when its presses send a message to UI state, or are functions,
+ * which may; both are refused when the deck mounts.
  *
  * @public
  */

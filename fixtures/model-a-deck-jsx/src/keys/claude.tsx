@@ -55,7 +55,8 @@ export function sessionKey(index: 0 | 1 | 2 | 3) {
   });
 }
 
-export const allClaude = key({
+/** All of Claude on one key: how many sessions need me, a tap jumping to the one waiting longest. A factory, since it sits on two pages. */
+export const allClaude = () => key({
   read: (view) => {
     const { value, stale } = view.data(claude);
     const needing = value?.sessions.filter((session) => needsMe(session.state));

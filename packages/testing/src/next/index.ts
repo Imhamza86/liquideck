@@ -1,24 +1,38 @@
 /**
- * `@liquideck/testing/next`: the test deck for the v2 model.
+ * `@liquideck/testing/next`: the test deck.
  *
  * Start the whole deck headless at a fixed local time with the data each
  * source serves, press controls by where they sit, and read what they show
  * and what fired. A control shows a tree after the deck's style, with its
  * animations as declared (not evaluated), and the text in it, in order.
  *
- * Every action is recorded and none runs. A recorded run stays open, with
- * its expected change laid over the data, until the test fails it
- * (`failRun`), or the source it expects a change of reports again (`serve`,
- * or `emit` for an event source), which settles it as worked. Sources are
- * never fetched: data arrives only when the test serves it, and a source
- * nothing served reads as `undefined`, not stale.
- *
- * The deck runs on the core runtime (`mountDeck` from `@liquideck/core/next`)
- * in its recording mode, so what a test sees is what the deck draws.
+ * The test deck drives the same running deck a device does, through the
+ * same contract (`mountDeck` from `@liquideck/core/next`): a tap is the key
+ * going down and coming up, a hold the same with the hold threshold passing
+ * on the deck clock between, and the device's page flips and replugs are
+ * inputs too. What differs is the world the deck is mounted with: here a
+ * recording one. Every action is recorded and none runs. A recorded run
+ * stays open, with its expected change laid over the data, until the test
+ * fails it (`failRun`), or the source it expects a change of reports again
+ * (`serve`, or `emit` for an event source), which settles it as worked.
+ * Sources are never fetched: data arrives only when the test serves it, and
+ * a source nothing served reads as `undefined`, not stale.
  *
  * @packageDocumentation
  */
-import { mountDeck, type Action, type Deck, type DialNumber, type EventSource, type MountedDeck, type Node, type Source } from "@liquideck/core/next";
+import {
+  HOLD_MS,
+  mountDeck,
+  type Action,
+  type Deck,
+  type DialNumber,
+  type EventSource,
+  type MountedDeck,
+  type Node,
+  type RunRequest,
+  type Source,
+  type World,
+} from "@liquideck/core/next";
 
 /**
  * A source paired with the data it serves when the deck starts.
@@ -81,7 +95,7 @@ export interface Shown {
 export interface TestKey extends Shown {
   /** Press and release before a hold. */
   tap(): Promise<void>;
-  /** Press and hold, then release. */
+  /** Press, keep it down for the hold threshold on the deck clock, and release. */
   hold(): Promise<void>;
 }
 
@@ -131,13 +145,17 @@ export interface TestDeck {
   readonly strip: TestStrip;
   /** Move the deck clock; expiries happen on the way, on the beat. */
   advance(ms: number): Promise<void>;
+  /** The device flipped to a page, as a swipe or a profile switch does; the deck shows it. */
+  flipTo(page: string): Promise<void>;
+  /** The device was replugged: every control shows again, and every source is asked again, which here only the test answers. */
+  replug(): Promise<void>;
   /** Every action performed so far, in order. */
   readonly fired: readonly Fired[];
   /** A source reports data, settling as worked every open run that expects a change to it. */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
   /** A source's refresh fails: it is stale, and keeps its data. */
   fail(source: Source<unknown>, message: string): Promise<void>;
-  /** An event source pushes an event (connecting it first if it has not connected). */
+  /** An event source pushes an event (connecting it first if it has not connected), settling as worked every open run that expects a change to it. */
   emit<Event>(source: EventSource<Event>, event: NoInfer<Event>): Promise<void>;
   /** An event source's connection drops; it is stale until the next `emit`. */
   disconnect(source: EventSource<unknown>): Promise<void>;
@@ -174,6 +192,46 @@ function localTime(at: string): Date {
   return moment;
 }
 
+/** A run the recording world holds, open until the test settles it or the deck supersedes it. */
+interface RecordedRun {
+  readonly request: RunRequest;
+  settled: boolean;
+  readonly work: () => void;
+  readonly fail: (message: string) => void;
+}
+
+/** Let what the world answered reach the deck: every settled promise's continuation runs. */
+const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+/**
+ * The recording world: runs are held for the test to settle, and no fetch
+ * or connection ever answers.
+ */
+function recordingWorld(): { readonly world: World; readonly runs: RecordedRun[] } {
+  const runs: RecordedRun[] = [];
+  const world: World = {
+    perform: (request) =>
+      new Promise((resolve, reject) => {
+        const run: RecordedRun = {
+          request,
+          settled: false,
+          work: () => {
+            run.settled = true;
+            resolve(undefined);
+          },
+          fail: (message) => {
+            run.settled = true;
+            reject(new Error(message));
+          },
+        };
+        runs.push(run);
+      }),
+    fetch: () => new Promise(() => undefined),
+    connect: () => new Promise(() => undefined),
+  };
+  return { world, runs };
+}
+
 function shown(deck: MountedDeck, read: (deck: MountedDeck) => Shown): Shown {
   return {
     get shows() {
@@ -196,9 +254,39 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => Shown): Shown {
  *
  * @public
  */
-export async function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck> {
-  const running = mountDeck(deck, { at: localTime(options.at), mode: "record" });
-  for (const { source, data } of options.data ?? []) await running.report(source, data);
+export function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck> {
+  try {
+    return Promise.resolve(start(deck, options));
+  } catch (error: unknown) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
+/** Mount the deck and build its test face; the refusals throw from here. */
+function start(deck: Deck, options: StartOptions): TestDeck {
+  const recording = recordingWorld();
+  const running = mountDeck(deck, { at: localTime(options.at), world: recording.world, log: () => undefined });
+  for (const { source, data } of options.data ?? []) running.report(source, data);
+
+  /** A run the test may still settle: not settled, and not aborted by the deck (superseded, or the deck stopped). */
+  const open = () => recording.runs.filter((run) => !run.settled && !run.request.context.signal.aborted);
+
+  /** Settle as worked every open run that expects a change to a source, and let that reach the deck before its report does. */
+  const settleExpecting = async (source: Source<unknown>) => {
+    const expecting = open().filter((run) => run.request.expects.includes(source));
+    for (const run of expecting) run.work();
+    if (expecting.length > 0) await flush();
+  };
+
+  const act = (input: () => void) => {
+    input();
+    return flush();
+  };
+
+  const holdFor = () => {
+    running.advanceTo(new Date(running.clock.getTime() + HOLD_MS));
+  };
+
   return {
     get page() {
       return running.page;
@@ -206,17 +294,35 @@ export async function startDeck(deck: Deck, options: StartOptions): Promise<Test
     key: (row, column) => {
       const face = shown(running, (each) => each.key(row, column));
       return Object.assign(Object.create(face) as Shown, {
-        tap: () => running.pressKey(row, column, "tap"),
-        hold: () => running.pressKey(row, column, "hold"),
+        tap: () =>
+          act(() => {
+            running.keyDown(row, column);
+            running.keyUp(row, column);
+          }),
+        hold: () =>
+          act(() => {
+            running.keyDown(row, column);
+            holdFor();
+            running.keyUp(row, column);
+          }),
       });
     },
     dial: (number) => {
       const face = shown(running, (each) => each.dial(number));
       return Object.assign(Object.create(face) as Shown, {
-        turn: (ticks: number) => running.pressDial(number, { turn: ticks }),
-        press: () => running.pressDial(number, "press"),
-        hold: () => running.pressDial(number, "hold"),
-        touch: () => running.pressDial(number, "touch"),
+        turn: (ticks: number) => act(() => { running.dialTurn(number, ticks); }),
+        press: () =>
+          act(() => {
+            running.dialDown(number);
+            running.dialUp(number);
+          }),
+        hold: () =>
+          act(() => {
+            running.dialDown(number);
+            holdFor();
+            running.dialUp(number);
+          }),
+        touch: () => act(() => { running.touch(number); }),
       });
     },
     strip: {
@@ -226,16 +332,29 @@ export async function startDeck(deck: Deck, options: StartOptions): Promise<Test
       get texts() {
         return running.layer.texts;
       },
-      tap: () => running.tapStrip(1),
+      tap: () => act(() => { running.touch(1); }),
     },
-    advance: (ms) => running.advance(ms),
+    advance: (ms) => act(() => { running.advanceTo(new Date(running.clock.getTime() + ms)); }),
+    flipTo: (page) => act(() => { running.pageShown(page); }),
+    replug: () => act(() => { running.replugged(); }),
     get fired() {
-      return running.runs.map((run): Fired => (run.hasPayload ? { action: run.action, payload: run.payload } : { action: run.action }));
+      return recording.runs.map(({ request }): Fired => (request.hasPayload ? { action: request.action, payload: request.payload } : { action: request.action }));
     },
-    serve: (source, data) => running.report(source, data),
-    fail: (source, message) => running.fail(source, message),
-    emit: (source, event) => running.emit(source, event),
-    disconnect: (source) => running.disconnect(source),
-    failRun: (action, message) => running.failRun(action.actionName, message),
+    serve: async (source, data) => {
+      await settleExpecting(source);
+      running.report(source, data);
+    },
+    fail: (source, message) => act(() => { running.fail(source, message); }),
+    emit: async (source, event) => {
+      await settleExpecting(source);
+      running.emit(source, event);
+    },
+    disconnect: (source) => act(() => { running.disconnect(source); }),
+    failRun: async (action, message) => {
+      const run = open().find((each) => each.request.action === action.actionName);
+      if (run === undefined) throw new Error(`No run of ${action.actionName} is open to fail.`);
+      run.fail(message);
+      await flush();
+    },
   };
 }

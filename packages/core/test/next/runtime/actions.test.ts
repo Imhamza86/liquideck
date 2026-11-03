@@ -1,16 +1,18 @@
 /**
- * Actions in a live deck: runs performed with their group's secrets, `after`
- * on the deck clock, exclusive groups, chaining, and expected changes
- * settled by the pass's rule: laid over the data from the press until the
- * first report *fetched after* the run finished, and dropped at once if the
- * run fails or is superseded.
+ * Actions: runs handed to the world with their group's secrets, `after` on
+ * the deck clock, exclusive groups, chaining, and expected changes settled
+ * by the pass's rule: laid over the data from the press until the first
+ * report *fetched after* the run finished, and dropped at once if the run
+ * fails or is superseded. A run is held only while it is open or lays an
+ * expected change over the data (architecture review, finding 4).
  *
  * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decisions 4 and 6, and section 3, question 8
  */
 import { describe, expect, it } from "vitest";
 
-import { across, action, defineActions, defineDeck, defineSource, key, mountDeck, page, type Do, type MountedDeck } from "../../../src/next/index.js";
-import { MONDAY, label, oneKey, storeWith } from "./helpers.js";
+import { across, action, defineActions, defineDeck, defineSource, key, liveWorld, mountDeck, page, type Do, type World } from "../../../src/next/index.js";
+import { heldRuns } from "../../../src/next/runtime.js";
+import { MONDAY, flush, label, later, oneKey, outcomes, recordingWorld, storeWith, tap, watching } from "./helpers.js";
 
 /** Something a test resolves by hand: a run or a fetch that waits until the test says. */
 interface Gate<T> {
@@ -32,30 +34,32 @@ function gate<T = void>(): Gate<T> {
 /** A key that fires `effect` on a tap. */
 const firing = (effect: Do) => key({ show: () => label("go"), tap: effect });
 
-const live = (effect: Do, secrets: Readonly<Record<string, string>> = {}) =>
-  mountDeck(oneKey(firing(effect)), { at: MONDAY, mode: "live", secretStore: storeWith(secrets), log: () => undefined });
-
-const statuses = (running: MountedDeck) => running.runs.map((run) => `${run.action}:${run.status}`);
+/** One key firing `effect`, mounted on the live world with the given secrets, watched. */
+const live = (effect: Do, secrets: Readonly<Record<string, string>> = {}) => {
+  const watched = watching(liveWorld({ secrets: storeWith(secrets), log: () => undefined }));
+  const running = mountDeck(oneKey(firing(effect)), { at: MONDAY, world: watched.world, log: () => undefined });
+  return { running, watched };
+};
 
 describe("a run", () => {
   it("is given its group's secrets, read from the store", async () => {
     const seen: string[] = [];
     const { call } = defineActions({ secrets: ["apiKey"] }, { call: action((_: undefined, { secrets }) => { seen.push(secrets.apiKey); }) });
-    const running = live(call(), { apiKey: "sentinel-for-the-test" });
-    await running.pressKey(0, 0, "tap");
-    await running.advance(0);
+    const { running, watched } = live(call(), { apiKey: "sentinel-for-the-test" });
+    tap(running, 0, 0);
+    await flush();
     expect(seen).toEqual(["sentinel-for-the-test"]);
-    expect(statuses(running)).toEqual(["call:worked"]);
+    expect(outcomes(watched)).toEqual(["call:worked"]);
   });
 
   it("fails without running when a secret its group declares is not stored, naming the secret", async () => {
     let ran = false;
     const { call } = defineActions({ secrets: ["apiKey"] }, { call: action(() => { ran = true; }) });
-    const running = live(call());
-    await running.pressKey(0, 0, "tap");
-    await running.advance(0);
+    const { running, watched } = live(call());
+    tap(running, 0, 0);
+    await flush();
     expect(ran).toBe(false);
-    expect(running.runs[0]).toMatchObject({ status: "failed", failure: 'call needs the secret "apiKey", which is not stored. Store apiKey first.' });
+    expect(watched.runs[0]).toMatchObject({ outcome: "failed", failure: 'call needs the secret "apiKey", which is not stored. Store apiKey first.' });
   });
 
   it("waits with after on the deck clock, snapped up to the beat, and exactly when asked", async () => {
@@ -65,29 +69,45 @@ describe("a run", () => {
       }),
     });
     const snapped = live(wait(false));
-    await snapped.pressKey(0, 0, "tap");
-    await snapped.advance(1_124);
-    expect(statuses(snapped)).toEqual(["wait:open"]);
-    await snapped.advance(1);
-    expect(statuses(snapped)).toEqual(["wait:worked"]);
+    tap(snapped.running, 0, 0);
+    await flush();
+    snapped.running.advanceTo(later(1_124));
+    await flush();
+    expect(outcomes(snapped.watched)).toEqual(["wait:open"]);
+    snapped.running.advanceTo(later(1_125));
+    await flush();
+    expect(outcomes(snapped.watched)).toEqual(["wait:worked"]);
 
     const exactly = live(wait(true));
-    await exactly.pressKey(0, 0, "tap");
-    await exactly.advance(1_009);
-    expect(statuses(exactly)).toEqual(["wait:open"]);
-    await exactly.advance(1);
-    expect(statuses(exactly)).toEqual(["wait:worked"]);
+    tap(exactly.running, 0, 0);
+    await flush();
+    exactly.running.advanceTo(later(1_009));
+    await flush();
+    expect(outcomes(exactly.watched)).toEqual(["wait:open"]);
+    exactly.running.advanceTo(later(1_010));
+    await flush();
+    expect(outcomes(exactly.watched)).toEqual(["wait:worked"]);
   });
 
   it("performs what it resolves to next, in order", async () => {
     const order: string[] = [];
     const { second } = defineActions({ second: action(() => { order.push("second"); }) });
     const { first } = defineActions({ first: action(() => { order.push("first"); return second(); }) });
-    const running = live(first());
-    await running.pressKey(0, 0, "tap");
-    await running.advance(0);
+    const { running, watched } = live(first());
+    tap(running, 0, 0);
+    await flush();
     expect(order).toEqual(["first", "second"]);
-    expect(statuses(running)).toEqual(["first:worked", "second:worked"]);
+    expect(outcomes(watched)).toEqual(["first:worked", "second:worked"]);
+  });
+
+  it("tells the surface the deck changed when it finishes, since no input of the surface's did that", async () => {
+    let changed = 0;
+    const { call } = defineActions({ call: action(() => undefined) });
+    const running = mountDeck(oneKey(firing(call())), { at: MONDAY, world: liveWorld(), changed: () => { changed += 1; } });
+    tap(running, 0, 0);
+    expect(changed).toBe(0);
+    await flush();
+    expect(changed).toBe(1);
   });
 });
 
@@ -105,33 +125,38 @@ describe("an exclusive group", () => {
         pause: action(() => undefined),
       },
     );
-    const startKey = firing(start());
-    const pauseKey = firing(pause());
-    const running = mountDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [across(0, 0, [startKey, pauseKey])])] }), {
+    const watched = watching(liveWorld());
+    const running = mountDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [across(0, 0, [firing(start()), firing(pause())])])] }), {
       at: MONDAY,
-      mode: "live",
+      world: watched.world,
       log: () => undefined,
     });
-    await running.pressKey(0, 0, "tap");
-    await running.advance(1_000);
-    await running.pressKey(0, 1, "tap");
-    await running.advance(120_000);
+    tap(running, 0, 0);
+    await flush();
+    running.advanceTo(later(1_000));
+    tap(running, 0, 1);
+    await flush();
+    running.advanceTo(later(120_000));
+    await flush();
     expect(chimed).toEqual([]);
-    expect(statuses(running)).toEqual(["start:superseded", "pause:worked"]);
+    expect(outcomes(watched)).toEqual(["start:superseded", "pause:worked"]);
   });
 
   it("leaves runs of another group alone", async () => {
     const { slow } = defineActions({ exclusive: true }, { slow: action(async (_: undefined, { after }) => { await after(5_000); }) });
     const { other } = defineActions({ exclusive: true }, { other: action(() => undefined) });
+    const watched = watching(liveWorld());
     const running = mountDeck(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [across(0, 0, [firing(slow()), firing(other())])])] }), {
       at: MONDAY,
-      mode: "live",
+      world: watched.world,
       log: () => undefined,
     });
-    await running.pressKey(0, 0, "tap");
-    await running.pressKey(0, 1, "tap");
-    await running.advance(5_000);
-    expect(statuses(running)).toEqual(["slow:worked", "other:worked"]);
+    tap(running, 0, 0);
+    tap(running, 0, 1);
+    await flush();
+    running.advanceTo(later(5_000));
+    await flush();
+    expect(outcomes(watched)).toEqual(["slow:worked", "other:worked"]);
   });
 });
 
@@ -139,64 +164,62 @@ describe("an expected change", () => {
   /** A light that reports `on`, fetched through a gate the test opens; and a toggle that expects the change. */
   const setup = () => {
     const fetches: Gate<{ on: boolean }>[] = [];
-    const light = defineSource({
-      name: "light",
-      cadenceMs: 10_000,
-      shape: { on: "boolean" },
+    const runs: Gate<void>[] = [];
+    const logged: string[] = [];
+    const light = defineSource({ name: "light", cadenceMs: 10_000, shape: { on: "boolean" }, fetch: () => Promise.reject(new Error("the test's world fetches")) });
+    const { setOn } = defineActions({ setOn: action<boolean>(() => undefined, { expect: (on) => light.patch(() => ({ on })) }) });
+    const world: World = {
+      perform: () => {
+        const next = gate();
+        runs.push(next);
+        return next.promise.then(() => undefined);
+      },
       fetch: () => {
         const next = gate<{ on: boolean }>();
         fetches.push(next);
         return next.promise;
       },
-    });
-    const runs: Gate<void>[] = [];
-    const { setOn } = defineActions({
-      setOn: action<boolean>(
-        () => {
-          const next = gate();
-          runs.push(next);
-          return next.promise;
-        },
-        { expect: (on) => light.patch(() => ({ on })) },
-      ),
-    });
+      connect: () => new Promise(() => undefined),
+    };
     const toggle = key({ read: (view) => view.data(light), show: ({ value, expected }) => label(`${String(value?.on)}${expected ? " expected" : ""}`), tap: setOn(true) });
-    const running = mountDeck(oneKey(toggle), { at: MONDAY, mode: "live", log: () => undefined });
-    return { running, fetches, runs };
+    const running = mountDeck(oneKey(toggle), { at: MONDAY, world, log: (line) => { logged.push(line); } });
+    return { running, fetches, runs, logged };
   };
 
   it("shows at once, holds through a report fetched before the run finished, and drops at the first fetched after", async () => {
     const { running, fetches, runs } = setup();
     fetches[0]?.open({ on: false });
-    await running.advance(0);
+    await flush();
     expect(running.key(0, 0).texts).toEqual(["false"]);
 
-    await running.pressKey(0, 0, "tap");
+    tap(running, 0, 0);
     expect(running.key(0, 0).texts).toEqual(["true expected"]);
 
     // A poll starts while the write is in flight, and the world has not caught up when it answers.
-    await running.advance(10_000);
+    running.advanceTo(later(10_000));
+    expect(fetches).toHaveLength(2);
     runs[0]?.open();
-    await running.advance(0);
+    await flush();
     fetches[1]?.open({ on: false });
-    await running.advance(0);
+    await flush();
     expect(running.key(0, 0).texts).toEqual(["true expected"]);
 
     // The next poll starts after the run finished: its report replaces the expected change.
-    await running.advance(10_000);
+    running.advanceTo(later(20_000));
     fetches[2]?.open({ on: true });
-    await running.advance(0);
+    await flush();
     expect(running.key(0, 0).texts).toEqual(["true"]);
   });
 
-  it("drops at once when the run fails", async () => {
-    const { running, fetches, runs } = setup();
+  it("drops at once when the run fails, and logs the failure", async () => {
+    const { running, fetches, runs, logged } = setup();
     fetches[0]?.open({ on: false });
-    await running.pressKey(0, 0, "tap");
+    await flush();
+    tap(running, 0, 0);
     runs[0]?.shut(new Error("device busy"));
-    await running.advance(0);
+    await flush();
     expect(running.key(0, 0).texts).toEqual(["false"]);
-    expect(running.runs[0]).toMatchObject({ status: "failed", failure: "device busy" });
+    expect(logged).toEqual(["setOn failed: device busy"]);
   });
 
   it("lays several changes on one source in the order they were pressed", () => {
@@ -206,11 +229,37 @@ describe("an expected change", () => {
       double: action<undefined>(() => undefined, { expect: () => counter.patch(({ n }) => ({ n: n * 2 })) }),
     });
     const shows = key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)), tap: [add(), double(), add()] });
-    const running = mountDeck(oneKey(shows), { at: MONDAY, mode: "record" });
-    return running.report(counter, { n: 3 }).then(async () => {
-      await running.pressKey(0, 0, "tap");
-      // ((3 + 1) × 2) + 1
-      expect(running.key(0, 0).texts).toEqual(["9"]);
-    });
+    const running = mountDeck(oneKey(shows), { at: MONDAY, world: recordingWorld().world });
+    running.report(counter, { n: 3 });
+    tap(running, 0, 0);
+    // ((3 + 1) × 2) + 1
+    expect(running.key(0, 0).texts).toEqual(["9"]);
+  });
+});
+
+describe("what the deck holds of its runs", () => {
+  it("lets a run go once it worked and no expected change of its is laid over the data, so a deck pressed all day holds nothing", async () => {
+    const recording = recordingWorld();
+    const { ping } = defineActions({ ping: action(() => undefined) });
+    const running = mountDeck(oneKey(firing(ping())), { at: MONDAY, world: recording.world });
+    for (let presses = 0; presses < 1_000; presses += 1) tap(running, 0, 0);
+    expect(heldRuns(running)).toBe(1_000);
+    for (const run of recording.runs) run.work();
+    await flush();
+    expect(heldRuns(running)).toBe(0);
+  });
+
+  it("holds a worked run while its expected change is still laid over the data, and lets it go with the change", async () => {
+    const recording = recordingWorld();
+    const light = defineSource({ name: "light", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: false }) });
+    const { setOn } = defineActions({ setOn: action<boolean>(() => undefined, { expect: (on) => light.patch(() => ({ on })) }) });
+    const running = mountDeck(oneKey(key({ read: (view) => view.data(light), show: () => null, tap: setOn(true) })), { at: MONDAY, world: recording.world });
+    running.report(light, { on: false });
+    tap(running, 0, 0);
+    recording.runs[0]?.work();
+    await flush();
+    expect(heldRuns(running)).toBe(1);
+    running.report(light, { on: true });
+    expect(heldRuns(running)).toBe(0);
   });
 });

@@ -2,20 +2,22 @@
  * The deck's refusals, each with an error that names the fix.
  *
  * The two refusals of decision 3: UI state made while the deck draws or
- * presses, and one key that changes UI state placed at two places (at start
- * when its presses are values, else at the first press that sends a
- * message). Then what the layout refuses: overlaps (but a container over
- * keys), places off the grid, two pages with one name, and a page that is
- * shown but does not exist.
+ * presses, and one key that changes UI state placed at two places. Both
+ * placements are refused when the deck mounts: a key whose presses are
+ * values is read, and one whose presses are functions may change UI state,
+ * so it is refused too rather than at a press on the device (architecture
+ * review, finding 6). Then what the layout refuses: overlaps (but a
+ * container over keys), places off the grid, two pages with one name, and
+ * a page that is shown but does not exist.
  *
  * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 3
  */
 import { describe, expect, it } from "vitest";
 
 import { across, at, container, defineDeck, defineRoles, defineStyle, dial, key, mountDeck, page, showPage, state, type Do } from "../../../src/next/index.js";
-import { MONDAY, label, onePage, oneKey, openApp } from "./helpers.js";
+import { MONDAY, label, onePage, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, mode: "record" });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
 
 const fixWhereToMake = "Make it in the key's factory, a container's content, or at module scope.";
 
@@ -33,6 +35,15 @@ describe("UI state made while the deck draws or presses", () => {
     expect(() => mount(onePage(at(1, 2, readsState)))).toThrow(`state(...) was made while drawing the key at p 1,2, so it would be new every frame. ${fixWhereToMake}`);
   });
 
+  it("is refused in a key on a page not shown, when the deck mounts", () => {
+    const drawsState = key({ show: () => {
+        state({ initial: 0, on: {} });
+        return label("x");
+      } });
+    const deck = defineDeck({ device: "stream-deck-plus-xl", pages: [page("home", []), page("away", [at(2, 2, drawsState)])] });
+    expect(() => mount(deck)).toThrow("state(...) was made while drawing the key at away 2,2");
+  });
+
   it("is refused in a dial's slice, naming the dial", () => {
     const drawsState = dial({ slice: () => {
         state({ initial: 0, on: {} });
@@ -42,12 +53,12 @@ describe("UI state made while the deck draws or presses", () => {
     expect(() => mount(deck)).toThrow(`state(...) was made while drawing the dial 2, so it would be new every frame. ${fixWhereToMake}`);
   });
 
-  it("is refused in a press, when it is pressed, as new every press", async () => {
+  it("is refused in a press, when it is pressed, as new every press", () => {
     const pressesState = key({ show: () => label("x"), tap: () => {
         state({ initial: 0, on: {} });
       } });
     const running = mount(oneKey(pressesState));
-    await expect(running.pressKey(0, 0, "tap")).rejects.toThrow(`state(...) was made while pressing the key at p 0,0, so it would be new every press. ${fixWhereToMake}`);
+    expect(() => { tap(running, 0, 0); }).toThrow(`state(...) was made while pressing the key at p 0,0, so it would be new every press. ${fixWhereToMake}`);
   });
 
   it("is refused in a container's shows", () => {
@@ -88,10 +99,10 @@ describe("UI state made while the deck draws or presses", () => {
 
 describe("one key that changes UI state, placed at two places", () => {
   const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
-  const refusal = (first: string, second: string) =>
-    `The key at ${first} is also at ${second}, and its presses change UI state, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
+  const refusal = (first: string, second: string, why = "its presses change UI state") =>
+    `The key at ${first} is also at ${second}, and ${why}, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
 
-  it("is refused when the deck starts if its presses are values", () => {
+  it("is refused when the deck mounts if its presses are values", () => {
     const counter = key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: count.up() });
     expect(() => mount(onePage(at(0, 0, counter), at(0, 1, counter)))).toThrow(refusal("p 0,0", "p 0,1"));
   });
@@ -102,22 +113,24 @@ describe("one key that changes UI state, placed at two places", () => {
     expect(() => mount(deck)).toThrow(refusal("a 0,0", "b 3,8"));
   });
 
-  it("is refused at the first press that sends a message, when its presses are functions", async () => {
-    const counting = state({ initial: false, on: { start: () => true } });
-    const starter = key({ show: () => label("start"), tap: counting.start() });
-    const counter = key({ read: (view) => view.state(counting), show: () => label("count"), tap: (on) => (on ? count.up() : openApp("x")) });
-    const running = mount(onePage(at(0, 0, counter), at(2, 3, counter), at(3, 0, starter)));
-    await running.pressKey(0, 0, "tap");
-    expect(running.runs.map((run) => run.action)).toEqual(["openApp"]);
-    await running.pressKey(3, 0, "tap");
-    await expect(running.pressKey(2, 3, "tap")).rejects.toThrow(refusal("p 0,0", "p 2,3"));
+  it("is refused when the deck mounts if its presses are functions, which cannot be read, rather than at a press on the device", () => {
+    const counter = key({ read: (view) => view.state(count), show: () => label("count"), tap: (on) => (on > 0 ? count.up() : openApp("x")) });
+    expect(() => mount(onePage(at(0, 0, counter), at(2, 3, counter)))).toThrow(refusal("p 0,0", "p 2,3", "its presses are functions, so they may change UI state"));
   });
 
-  it("is fine when its presses only fire actions", async () => {
+  it("is fine when its presses only fire actions", () => {
+    const recording = recordingWorld();
     const launcher = key({ show: () => label("app"), tap: openApp("com.example") });
-    const running = mount(onePage(at(0, 0, launcher), at(0, 1, launcher)));
-    await running.pressKey(0, 1, "tap");
-    expect(running.runs.map((run) => run.action)).toEqual(["openApp"]);
+    const running = mountDeck(onePage(at(0, 0, launcher), at(0, 1, launcher)), { at: MONDAY, world: recording.world });
+    tap(running, 0, 1);
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["openApp"]);
+  });
+
+  it("is fine for one key placed once whose presses are functions", () => {
+    const counter = key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: () => count.up() });
+    const running = mount(oneKey(counter));
+    tap(running, 0, 0);
+    expect(running.key(0, 0).texts).toEqual(["1"]);
   });
 });
 
@@ -151,12 +164,17 @@ describe("what the layout refuses", () => {
     );
   });
 
-  it("refuses a press value that shows a page no page has, when the deck starts", () => {
+  it("refuses a press value that shows a page no page has, when the deck mounts", () => {
     expect(() => mount(oneKey(key({ show: () => null, tap: showPage("nowhere") })))).toThrow('The key at p 0,0 shows the page "nowhere"');
   });
 
-  it("refuses a press function that shows a page no page has, when pressed", async () => {
+  it("refuses a press function that shows a page no page has, when pressed", () => {
     const running = mount(oneKey(key({ show: () => null, tap: (): Do => showPage("nowhere") })));
-    await expect(running.pressKey(0, 0, "tap")).rejects.toThrow('A press shows the page "nowhere"');
+    expect(() => { tap(running, 0, 0); }).toThrow('A press shows the page "nowhere"');
+  });
+
+  it("refuses a page the device shows that the deck lacks", () => {
+    const running = mount(onePage());
+    expect(() => { running.pageShown("nowhere"); }).toThrow('The device shows the page "nowhere", but no page has that name.');
   });
 });

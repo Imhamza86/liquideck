@@ -16,9 +16,9 @@
 import { describe, expect, it } from "vitest";
 
 import { at, container, defineSource, exact, key, mountDeck, state, type Do, type Message, type StateRef } from "../../../src/next/index.js";
-import { MONDAY, label, onePage, oneKey } from "./helpers.js";
+import { MONDAY, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, mode: "record" });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
 
 /** A key that shows a state's value and sends `message` on a tap. */
 const showing = <S>(ref: StateRef<S>, tap: Do) =>
@@ -31,17 +31,17 @@ const word = (spec: { readonly expires?: (value: string) => Date | undefined } =
 const setTo = (ref: ReturnType<typeof word>, value: string) => ref.set(value);
 
 describe("until changed", () => {
-  it("keeps a value set by a message however long the deck runs", async () => {
+  it("keeps a value set by a message however long the deck runs", () => {
     const held = word();
     const running = mount(oneKey(showing(held, setTo(held, "set"))));
-    await running.pressKey(0, 0, "tap");
-    await running.advance(24 * 60 * 60_000);
+    tap(running, 0, 0);
+    running.advanceTo(later(24 * 60 * 60_000));
     expect(running.key(0, 0).texts).toEqual(["set"]);
   });
 });
 
 describe("expires", () => {
-  it("goes back to initial on the beat at or after the moment expires gives", async () => {
+  it("goes back to initial on the beat at or after the moment expires gives", () => {
     const at = { value: undefined as Date | undefined };
     const timed = state({
       initial: "initial",
@@ -54,45 +54,53 @@ describe("expires", () => {
       expires: () => (at.value === undefined ? undefined : new Date(at.value.getTime() + 1_010)),
     });
     const running = mount(oneKey(showing(timed, timed.set())));
-    await running.advance(50);
-    await running.pressKey(0, 0, "tap");
-    // The message's now is the beat at or after 10:40:00.050.
-    expect(at.value).toEqual(new Date("2026-11-02T10:40:00.125"));
-    // 00.125 + 1.010 = 01.135, which snaps up to 01.250.
-    await running.advance(1_249 - 50);
+    running.advanceTo(later(50));
+    tap(running, 0, 0);
+    // The message's now is the beat the clock is in: 10:40:00.000, not a beat that has not come.
+    expect(at.value).toEqual(new Date("2026-11-02T10:40:00.000"));
+    // 00.000 + 1.010 = 01.010, which snaps up to 01.125.
+    running.advanceTo(later(1_124));
     expect(running.key(0, 0).texts).toEqual(["set"]);
-    await running.advance(1);
+    running.advanceTo(later(1_125));
     expect(running.key(0, 0).texts).toEqual(["initial"]);
   });
 
-  it("goes back exactly at an exact moment", async () => {
-    const timed = word({ expires: () => exact(new Date(MONDAY.getTime() + 1_135)) });
+  it("goes back exactly at an exact moment", () => {
+    const timed = word({ expires: () => exact(later(1_135)) });
     const running = mount(oneKey(showing(timed, setTo(timed, "set"))));
-    await running.pressKey(0, 0, "tap");
-    await running.advance(1_134);
+    tap(running, 0, 0);
+    running.advanceTo(later(1_134));
     expect(running.key(0, 0).texts).toEqual(["set"]);
-    await running.advance(1);
+    running.advanceTo(later(1_135));
     expect(running.key(0, 0).texts).toEqual(["initial"]);
   });
 
-  it("takes the value set again, with its own expiry", async () => {
+  it("takes the value set again, with its own expiry", () => {
     let ends = MONDAY.getTime() + 1_000;
     const timed = word({ expires: () => new Date(ends) });
     const running = mount(oneKey(showing(timed, setTo(timed, "set"))));
-    await running.pressKey(0, 0, "tap");
+    tap(running, 0, 0);
     ends += 5_000;
-    await running.pressKey(0, 0, "tap");
-    await running.advance(1_000);
+    tap(running, 0, 0);
+    running.advanceTo(later(1_000));
     expect(running.key(0, 0).texts).toEqual(["set"]);
-    await running.advance(5_000);
+    running.advanceTo(later(6_000));
     expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+
+  it("is what nextDue tells the surface, so it need not tick to see it", () => {
+    const timed = word({ expires: () => later(1_000) });
+    const running = mount(oneKey(showing(timed, setTo(timed, "set"))));
+    expect(running.nextDue()).toBeUndefined();
+    tap(running, 0, 0);
+    expect(running.nextDue()).toEqual(later(1_000));
   });
 });
 
 describe("a source's reports", () => {
   const polled = defineSource({ name: "polled", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
 
-  it("leave UI state as it is: there is no clearedBy lifetime to reset it on a report", async () => {
+  it("leave UI state as it is: there is no clearedBy lifetime to reset it on a report", () => {
     const note = state({
       initial: "initial",
       on: { set: (_value: string, { payload }: Message<string>) => payload },
@@ -100,24 +108,24 @@ describe("a source's reports", () => {
       clearedBy: polled,
     });
     const running = mount(oneKey(showing(note, note.set("noted"))));
-    await running.report(polled, { count: 1 });
-    await running.pressKey(0, 0, "tap");
-    await running.report(polled, { count: 1 });
-    await running.report(polled, { count: 2 });
+    running.report(polled, { count: 1 });
+    tap(running, 0, 0);
+    running.report(polled, { count: 1 });
+    running.report(polled, { count: 2 });
     expect(running.key(0, 0).texts).toEqual(["noted"]);
   });
 });
 
 describe("owners", () => {
-  it("gives each running deck its own value of a module's state", async () => {
+  it("gives each running deck its own value of a module's state", () => {
     const shared = word();
     const deck = oneKey(showing(shared, setTo(shared, "pressed")));
     const [first, second] = [mount(deck), mount(deck)];
-    await first.pressKey(0, 0, "tap");
+    tap(first, 0, 0);
     expect([first.key(0, 0).texts, second.key(0, 0).texts]).toEqual([["pressed"], ["initial"]]);
   });
 
-  it("gives each factory call its own value, and couples two factories given one state", async () => {
+  it("gives each factory call its own value, and couples two factories given one state", () => {
     const own = () => {
       const mine = word();
       return showing(mine, setTo(mine, "mine"));
@@ -125,8 +133,8 @@ describe("owners", () => {
     const shared = word();
     const sharing = () => showing(shared, setTo(shared, "ours"));
     const running = mount(onePage(at(0, 0, own()), at(0, 1, own()), at(1, 0, sharing()), at(1, 1, sharing())));
-    await running.pressKey(0, 0, "tap");
-    await running.pressKey(1, 0, "tap");
+    tap(running, 0, 0);
+    tap(running, 1, 0);
     expect([0, 1].map((column) => running.key(0, column).texts[0])).toEqual(["mine", "initial"]);
     expect([0, 1].map((column) => running.key(1, column).texts[0])).toEqual(["ours", "ours"]);
   });
@@ -148,36 +156,36 @@ describe("the owner closes", () => {
     return onePage(at(0, 0, row), picks("a", 0), picks("b", 1), picks(undefined, 2));
   };
 
-  it("keeps the container's state across redraws while it shows one item", async () => {
+  it("keeps the container's state across redraws while it shows one item", () => {
     const running = mount(containerDeck());
-    await running.pressKey(3, 0, "tap");
-    await running.pressKey(0, 0, "tap");
-    await running.advance(60_000);
+    tap(running, 3, 0);
+    tap(running, 0, 0);
+    running.advanceTo(later(60_000));
     expect(running.key(0, 0).texts).toEqual(["chosen in a"]);
     expect(running.key(0, 1).shows).toBeNull();
   });
 
-  it("drops the container's state when it closes, so it shows afresh", async () => {
+  it("drops the container's state when it closes, so it shows afresh", () => {
     const running = mount(containerDeck());
-    await running.pressKey(3, 0, "tap");
-    await running.pressKey(0, 0, "tap");
-    await running.pressKey(3, 2, "tap");
+    tap(running, 3, 0);
+    tap(running, 0, 0);
+    tap(running, 3, 2);
     expect(running.key(0, 0).shows).toBeNull();
-    await running.pressKey(3, 0, "tap");
+    tap(running, 3, 0);
     expect(running.key(0, 0).texts).toEqual(["initial"]);
   });
 
-  it("is keyed by its item: a different item closes it and shows it afresh", async () => {
+  it("is keyed by its item: a different item closes it and shows it afresh", () => {
     const running = mount(containerDeck());
-    await running.pressKey(3, 0, "tap");
-    await running.pressKey(0, 0, "tap");
-    await running.pressKey(3, 1, "tap");
+    tap(running, 3, 0);
+    tap(running, 0, 0);
+    tap(running, 3, 1);
     expect(running.key(0, 0).texts).toEqual(["initial"]);
-    await running.pressKey(3, 0, "tap");
+    tap(running, 3, 0);
     expect(running.key(0, 0).texts).toEqual(["initial"]);
   });
 
-  it("closes on the beat its shows stops returning an item, even if it reads the same item again later", async () => {
+  it("closes on the beat its shows stops returning an item, whether or not anything is drawn then", () => {
     const opened = state({ initial: new Date(0), on: { open: (_at: Date, { now }: Message) => now } });
     const flicker = container({
       area: { rows: 1, columns: 1 },
@@ -192,9 +200,10 @@ describe("the owner closes", () => {
       },
     });
     const running = mount(onePage(at(0, 0, flicker), at(3, 0, key({ show: () => null, tap: opened.open() }))));
-    await running.pressKey(3, 0, "tap");
-    await running.pressKey(0, 0, "tap");
-    await running.advance(2_500);
+    tap(running, 3, 0);
+    tap(running, 0, 0);
+    expect(running.key(0, 0).texts).toEqual(["chosen"]);
+    running.advanceTo(later(2_500));
     expect(running.key(0, 0).texts).toEqual(["initial"]);
   });
 });
