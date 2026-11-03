@@ -1,0 +1,74 @@
+/**
+ * The deck's style: how every control is restyled, by its role, after it
+ * has drawn.
+ *
+ * The style applies to the finished tree, never to a control's props: it
+ * cannot reach into a key's props without coupling to every key's prop
+ * names, while a tree transform (./restyle.ts) needs only the paint
+ * conventions the parts follow. Its `look` is computed once a frame from
+ * the view, so a look that depends on the time or on UI state is worked out
+ * once for the whole deck, not once per key.
+ *
+ * `defineStyle` is typed by the deck's roles and its look. What it returns
+ * carries the same functions, untyped, for the runtime to call: the runtime
+ * computes `look(view)` once a frame and passes each finished key tree to
+ * `key`, and each dial slice's tree and the strip layer's tree to `strip`.
+ */
+import type { Roles } from "../roles.js";
+import type { View } from "../types.js";
+import type { Node } from "./tree.js";
+
+/**
+ * A deck's style, as the runtime calls it.
+ *
+ * @public
+ */
+export interface Style {
+  readonly kind: "style";
+  /** The look for this frame, computed once a frame from the tracked view. */
+  look(view: View): unknown;
+  /** The tree to draw for a key, from its finished tree, its role's name and the frame's look; `null` is blank. */
+  key(tree: Node, role: string | undefined, look: unknown): Node | null;
+  /** The tree to draw for a dial's slice or the strip layer; the tree as it is when the style gives no `strip`. */
+  strip(tree: Node, role: string | undefined, look: unknown): Node | null;
+}
+
+/**
+ * How the deck restyles every control. `look` is computed once a frame from
+ * the view; `key` and `strip` take each finished tree with its role's name
+ * and that look, and return the tree to draw (`null` is blank). The style
+ * sees only the finished tree, never a control's props. Without `strip`,
+ * the strip is drawn as its controls drew it. A role that is not one of
+ * `roles` reaches `key` and `strip` as `undefined`.
+ *
+ * @example
+ * ```ts
+ * export const style = defineStyle(roles, {
+ *   look: (view) => (view.now.getHours() >= 22 ? "night" : "day"),
+ *   key: (tree, role, look) => (look === "night" && role !== "clock" ? null : tree),
+ * });
+ * ```
+ *
+ * @param roles - The deck's roles, from `defineRoles`, which type the role names.
+ * @param spec - The look, and how a key's and the strip's trees are restyled.
+ * @returns The style, for `defineDeck`.
+ *
+ * @public
+ */
+export function defineStyle<RoleName extends string, Look>(
+  roles: Roles<RoleName>,
+  spec: {
+    look(view: View): Look;
+    key(tree: Node, role: RoleName | undefined, look: Look): Node | null;
+    strip?(tree: Node, role: RoleName | undefined, look: Look): Node | null;
+  },
+): Style {
+  const known = new Set<string>(Object.keys(roles));
+  const roleName = (role: string | undefined): RoleName | undefined => (role !== undefined && known.has(role) ? (role as RoleName) : undefined);
+  return Object.freeze({
+    kind: "style",
+    look: (view: View): unknown => spec.look(view),
+    key: (tree: Node, role: string | undefined, look: unknown) => spec.key(tree, roleName(role), look as Look),
+    strip: (tree: Node, role: string | undefined, look: unknown) => (spec.strip === undefined ? tree : spec.strip(tree, roleName(role), look as Look)),
+  });
+}
