@@ -110,7 +110,12 @@ export interface World {
 export interface LiveWorldOptions {
   /** Where the secrets of sources and action groups are read. Left out, a store that holds nothing, so anything that declares a secret fails. */
   readonly secrets?: SecretStore;
-  /** Where a failed refresh is logged, one line each. Left out, the console's error stream. */
+  /**
+   * Receives no line from fetches: a failed fetch reaches the deck as a
+   * rejection, and the deck's own `log` (`mountDeck`'s option) reports it once
+   * per reason, then once on recovery. Logging it here too would write one
+   * line per fetch.
+   */
   readonly log?: (line: string) => void;
 }
 
@@ -141,14 +146,13 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  * feeds connected, each with the secrets it declares read from the
  * store.
  *
- * @param options - The secret store and the log.
+ * @param options - The secret store.
  * @returns A world for `mountDeck`.
  *
  * @public
  */
 export function liveWorld(options: LiveWorldOptions = {}): World {
   const store = options.secrets ?? NO_SECRETS;
-  const log = options.log ?? ((line: string) => { console.error(line); });
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
 
@@ -165,9 +169,9 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       if (live === undefined) {
         live = createSource(internals.definition, {
           secretStore: store,
-          log: (entry) => {
-            if (entry.event.type === "failure") log(`${entry.source}: ${entry.event.message}`);
-          },
+          // A failure is the deck's to log (once per reason); the source's own
+          // default would write each one to the console.
+          log: () => undefined,
         });
         lives.set(source, live);
       }
