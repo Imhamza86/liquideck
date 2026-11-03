@@ -200,9 +200,9 @@ export function hostDeck(sdk: DeckSdk, deck: Deck, options: HostOptions): Hosted
       if (control === undefined) return;
       controls.set(slot.context, control);
       contexts.set(controlId(control), slot.context);
+      running.appeared(control);
       input(`Showing the page ${JSON.stringify(slot.page ?? "")}`, () => {
         if (slot.page !== undefined) deviceShows(slot.device, slot.page);
-        running.appeared(control);
       });
     },
     slotDisappeared(context) {
