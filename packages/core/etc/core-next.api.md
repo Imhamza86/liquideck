@@ -525,7 +525,7 @@ export function projectTree(tree: Node | null): TreeProjection;
 
 // @public
 export interface Reading<Data> {
-    readonly pending: boolean;
+    readonly expected: boolean;
     readonly stale: boolean;
     readonly value: Data | undefined;
 }

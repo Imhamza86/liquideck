@@ -96,8 +96,8 @@ export interface Reading<Data> {
   readonly value: Data | undefined;
   /** The last refresh failed, or an event source is not connected. */
   readonly stale: boolean;
-  /** An expected change is laid over the data. */
-  readonly pending: boolean;
+  /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
+  readonly expected: boolean;
 }
 
 /**

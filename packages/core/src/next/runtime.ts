@@ -520,7 +520,7 @@ class Running {
     const overlays = this.runs.flatMap((run) => run.overlays.filter((overlay) => overlay.source === state.source));
     let value = state.value;
     if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
-    return { value, stale: state.stale, pending: overlays.length > 0 };
+    return { value, stale: state.stale, expected: overlays.length > 0 };
   }
 
   private sourceState(source: Source<unknown>): SourceState {
