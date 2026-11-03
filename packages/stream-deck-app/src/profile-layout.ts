@@ -52,8 +52,10 @@ export interface ProfileLayout {
  * each placing the plugin's action on every key of the device's grid, and on
  * every dial when the deck places a dial or a strip layer.
  *
- * The layout is frozen throughout, and no two pages share a value, so
- * nothing a reader does to one page reaches another.
+ * Every page, its keys and its dials are frozen, as are the layout and its
+ * list of pages, and no two pages share a value, so nothing a reader does
+ * to one page reaches another. `device` is the deck's own facts, passed
+ * through as core gives them.
  *
  * @param deck - The deck, as {@link @liquideck/core#describeDeck} describes it.
  * @returns The profile's pages and the slots each places the plugin's action on.

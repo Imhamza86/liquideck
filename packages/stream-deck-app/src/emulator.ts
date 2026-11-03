@@ -110,11 +110,11 @@ export const INSTALL_SWITCH_MS = 4_850;
 export const INSTALLED_MS = INSTALL_CONNECT_MS + INSTALL_SWITCH_MS;
 
 /**
- * How a plugin's manifest declares the deck's profile, as far as the app's
- * handling of it goes.
+ * How the deck's profile installs.
  *
- * A declared profile is one the plugin can switch the device between the
- * pages of; this is how it installs.
+ * The pack declares the deck's profile in the plugin's manifest, which is
+ * what lets the plugin switch the device between its pages. These are that
+ * declaration's two install settings.
  *
  * @public
  */
