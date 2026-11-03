@@ -116,7 +116,7 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
   const profileId = uuid();
   const pageIds = options.deck.pages.map(() => uuid());
   const defaultPageId = uuid();
-  const onStrip = options.deck.strip || options.deck.dials.length > 0;
+  const onStrip = options.deck.stripLayer || options.deck.dials.length > 0;
 
   /** One placement of the plugin's action, as the page manifest lists it, carrying the page it is on. */
   const action = (page: string): Record<string, unknown> => ({

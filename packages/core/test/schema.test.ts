@@ -1,5 +1,5 @@
 /**
- * The data schema subset: `defineClient` compiles a client's shape into a
+ * The data schema subset: `compileSource` compiles a source's shape into a
  * JSON Schema, and `schemaViolations` checks a value against one, naming
  * every place the value departs from it.
  *
@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { schemaViolations } from "../src/schema.js";
 import { oneOf } from "../src/shape.js";
-import { defineClient } from "../src/source-client.js";
+import { compileSource } from "../src/source-client.js";
 import type { DataSchema } from "../src/schema.js";
 
 /** A schema with every scalar kind and one nested object. */
@@ -33,9 +33,9 @@ const everyKind: DataSchema = {
   additionalProperties: false,
 };
 
-describe("defineClient's published schema", () => {
+describe("compileSource's published schema", () => {
   it("publishes closed string choices at every depth and checks the same choices on delivery", () => {
-    const source = defineClient({
+    const source = compileSource({
       name: "lights",
       shape: { state: oneOf("on", "off"), rooms: [{ "mode?": oneOf("dim", "bright") }] },
       fetch: () => Promise.resolve({ state: "on", rooms: [{ mode: "dim" }] } as const),
@@ -50,7 +50,7 @@ describe("defineClient's published schema", () => {
   });
 
   it("is a JSON Schema object with every field required and no others allowed", () => {
-    const source = defineClient({
+    const source = compileSource({
       name: "counts",
       shape: { overdue: "integer", dueToday: "integer" },
       fetch: () => Promise.resolve({ overdue: 0, dueToday: 0 }),
@@ -65,7 +65,7 @@ describe("defineClient's published schema", () => {
   });
 
   it("compiles a nested shape into a nested object schema", () => {
-    const source = defineClient({
+    const source = compileSource({
       name: "nested",
       shape: { name: "string", counts: { overdue: "integer" }, ok: "boolean", load: "number" },
       fetch: () => Promise.resolve({ name: "", counts: { overdue: 0 }, ok: true, load: 0.5 }),
@@ -83,7 +83,7 @@ describe("defineClient's published schema", () => {
   });
 
   it("compiles a list shape into an array schema of closed objects", () => {
-    const source = defineClient({
+    const source = compileSource({
       name: "tasks",
       shape: { tasks: [{ id: "string", title: "string" }] },
       fetch: () => Promise.resolve({ tasks: [{ id: "t1", title: "Pay rent" }] }),
@@ -102,13 +102,13 @@ describe("defineClient's published schema", () => {
   });
 
   it("types a list field as a readonly array of the item shape", () => {
-    defineClient({
+    compileSource({
       name: "tasks",
       shape: { tasks: [{ id: "string" }] },
       // @ts-expect-error a list field holds an array, not one item
       fetch: () => Promise.resolve({ tasks: { id: "t1" } }),
     });
-    defineClient({
+    compileSource({
       name: "tasks",
       shape: { tasks: [{ id: "string" }] },
       // @ts-expect-error every item carries every field of the item shape
@@ -117,13 +117,13 @@ describe("defineClient's published schema", () => {
   });
 
   it("types the fetched data from the shape", () => {
-    defineClient({
+    compileSource({
       name: "typed",
       shape: { overdue: "integer" },
       // @ts-expect-error a string is not what an integer field holds
       fetch: () => Promise.resolve({ overdue: "three" }),
     });
-    defineClient({
+    compileSource({
       name: "typed",
       shape: { overdue: "integer" },
       // @ts-expect-error every field in the shape must be fetched

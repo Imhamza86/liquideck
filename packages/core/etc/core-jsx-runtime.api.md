@@ -107,7 +107,6 @@ export interface Intrinsics {
         readonly fontSize?: number;
         readonly fontWeight?: "normal" | "bold";
         readonly textAnchor?: "start" | "middle" | "end";
-        readonly letterSpacing?: number;
     };
     readonly tspan: Presentation & {
         readonly x?: number;
@@ -130,10 +129,10 @@ export namespace JSX {
 }
 
 // @public
-export function jsx(type: keyof Intrinsics | Component<never>, props: object): Node;
+export function jsx(type: keyof Intrinsics | Component<never>, props: object): Node | null;
 
 // @public
-export function jsxs(type: keyof Intrinsics | Component<never>, props: object): Node;
+export function jsxs(type: keyof Intrinsics | Component<never>, props: object): Node | null;
 
 // @public
 export type Node = ElementNode | AnimateNode;

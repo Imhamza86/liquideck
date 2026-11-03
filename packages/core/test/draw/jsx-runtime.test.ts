@@ -17,11 +17,19 @@ import { Fragment, jsx, jsxs } from "../../src/jsx-runtime.js";
 const dot: Node = { type: "circle", cx: 1, cy: 2, r: 3 };
 const bar: Node = { type: "rect", width: 4, height: 5 };
 
+describe("jsx with a component that draws nothing", () => {
+  // jsx is typed Node | null because a Component may return null.
+  it("returns null, as the component did", () => {
+    const blank = (): null => null;
+    expect(jsx(blank, {})).toBeNull();
+  });
+});
+
 describe("jsx with an SVG tag", () => {
   it("makes { type, ...props } with no children key when none were written", () => {
     const node = jsx("rect", { width: 10, height: 5, fill: "#ffffff" });
     expect(node).toStrictEqual({ type: "rect", width: 10, height: 5, fill: "#ffffff" });
-    expect("children" in node).toBe(false);
+    expect(node).not.toHaveProperty("children");
   });
 
   it("holds a single text child as a one-element array", () => {

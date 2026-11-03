@@ -1,17 +1,17 @@
 /**
  * The data schema: what a source says about the shape of its data.
  *
- * A client on the source base publishes a JSON Schema for the data it
+ * A polled source publishes a JSON Schema for the data it
  * delivers, so that tools can inspect the contract and every report is checked against
  * the same rules before it becomes visible to a view. This
  * module holds the small, hand-written subset of JSON Schema the framework
  * uses: scalar kinds, closed string choices and dates, closed objects nested as deep
- * as a client likes, lists of such objects, and fields that may be missing.
+ * as a source likes, lists of such objects, and fields that may be missing.
  * It is deliberately not a general JSON Schema implementation; the subset
  * describes the data a source may deliver, independently of controls and
  * presentation.
  *
- * A client author never writes the schema itself. They write a
+ * A source author never writes the schema itself. They write a
  * {@link DataShape}, the shorthand `{ overdue: "integer" }`, and
  * `defineSource` compiles it into the {@link DataSchema} that is published
  * and checked against the inferred data type. The three are one fact in three forms:
@@ -28,8 +28,6 @@ import type { DataShape, ListShape, OneOf, ScalarKind } from "./shape.js";
 
 /**
  * A JSON Schema for one scalar value.
- *
- * @public
  */
 export interface ScalarSchema {
   /** The JSON Schema type of the value. */
@@ -46,8 +44,6 @@ export interface ScalarSchema {
  * In the data a source delivers the value is a `Date`, and
  * {@link schemaViolations} checks it as one: a `Date` naming a real moment
  * conforms, and a string, even a well-formed one, does not.
- *
- * @public
  */
 export interface DateSchema {
   /**
@@ -70,8 +66,6 @@ export interface DateSchema {
  * present, the rest may be missing, and no other property is allowed. This
  * is the shape every source publishes at its root, and the shape a nested
  * {@link DataShape} compiles to.
- *
- * @public
  */
 export interface ObjectSchema {
   /** Discriminates an object schema from a scalar one. */
@@ -91,8 +85,6 @@ export interface ObjectSchema {
 /**
  * A JSON Schema for a list of records: any number of items, each a closed
  * object. This is what a {@link ListShape} compiles to.
- *
- * @public
  */
 export interface ArraySchema {
   /** Discriminates a list from a scalar and an object. */
@@ -106,8 +98,6 @@ export interface ArraySchema {
  * date, a closed object of scalars, dates, objects and lists, or a list of
  * such objects. A document in this subset is a valid JSON Schema any
  * standard tool can read; the runtime validates reports using only this subset.
- *
- * @public
  */
 export type DataSchema = ScalarSchema | DateSchema | ObjectSchema | ArraySchema;
 
@@ -124,9 +114,9 @@ function isListShape(kind: DataShape | ListShape): kind is ListShape {
 const MAY_BE_MISSING = "?";
 
 /**
- * Compile a client's shorthand shape into the JSON Schema it publishes.
+ * Compile a source's shorthand shape into the JSON Schema it publishes.
  *
- * @param shape - The shape a client author wrote.
+ * @param shape - The shape a source author wrote.
  * @returns A closed object schema whose `required` lists every field not
  * marked as possibly missing, nested shapes compiled the same way.
  * @throws RangeError when a field's name is only the `?`, or the same name
@@ -196,8 +186,6 @@ function schemaOfKind(kind: DataShape[string]): DataSchema {
  * @param value - Any value, usually data a source is about to deliver.
  * @returns The violations found, in document order; empty when the value
  * conforms.
- *
- * @public
  */
 export function schemaViolations(schema: DataSchema, value: unknown): readonly string[] {
   const violations: string[] = [];

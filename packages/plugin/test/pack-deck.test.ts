@@ -91,7 +91,7 @@ describe("packDeck", () => {
   it("describes the deck for the profile: its pages in order, its dials and its strip", () => {
     expect(result.deck.pages).toEqual(["work", "home", "tasks"]);
     expect(result.deck.dials.length).toBeGreaterThan(0);
-    expect(result.deck.strip).toBe(true);
+    expect(result.deck.stripLayer).toBe(true);
   });
 
   it("writes a profile with one page per page of the deck, every key placed on each", async () => {

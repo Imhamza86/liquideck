@@ -21,13 +21,13 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { schemaViolations } from "../src/schema.js";
 import type { DataOf } from "../src/shape.js";
-import { createSource, defineClient, type SourceDefinition, type SourceLogEntry } from "../src/source-client.js";
+import { createSource, compileSource, type SourceDefinition, type SourceLogEntry } from "../src/source-client.js";
 
 /** The moment the tests' tasks are due: fixed, never the clock's. */
 const DUE = new Date("2026-11-02T17:00:00.000Z");
 
 /** A task as a source hands it to the deck: a title, and a due date it may not have. */
-const nextTask = defineClient({
+const nextTask = compileSource({
   name: "next-task",
   shape: { title: "string", "due?": "date" },
   fetch: () => Promise.resolve({ title: "Pay rent", due: DUE }),
@@ -58,7 +58,7 @@ describe("the published schema of a shape with a date and a field that may be mi
   });
 
   it("marks a nested shape, a list and a scalar as possibly missing the same way", () => {
-    const project = defineClient({
+    const project = compileSource({
       name: "project",
       shape: { "folder?": { name: "string" }, "tasks?": [{ id: "string" }], "flagged?": "boolean" },
       fetch: () => Promise.resolve({ folder: undefined, tasks: undefined, flagged: undefined }),
@@ -76,18 +76,18 @@ describe("the published schema of a shape with a date and a field that may be mi
   });
 });
 
-describe("defineClient and a field's ?", () => {
+describe("compileSource and a field's ?", () => {
   it("refuses a field named only ?", () => {
-    expect(() => defineClient({ name: "blank", shape: { "?": "date" }, fetch: () => Promise.resolve({ "": undefined }) })).toThrow(
+    expect(() => compileSource({ name: "blank", shape: { "?": "date" }, fetch: () => Promise.resolve({ "": undefined }) })).toThrow(
       new RangeError('A data shape names a field "?"; a field needs a name before its "?".'),
     );
   });
 
   it("refuses a field named twice, with and without ?, at any depth", () => {
     const twice = new RangeError('A data shape names the field "due" twice, with and without "?"; name it once.');
-    expect(() => defineClient({ name: "twice", shape: { due: "date", "due?": "date" }, fetch: () => Promise.resolve({ due: DUE }) })).toThrow(twice);
+    expect(() => compileSource({ name: "twice", shape: { due: "date", "due?": "date" }, fetch: () => Promise.resolve({ due: DUE }) })).toThrow(twice);
     expect(() =>
-      defineClient({ name: "nested", shape: { task: { "due?": "date", due: "date" } }, fetch: () => Promise.resolve({ task: { due: DUE } }) }),
+      compileSource({ name: "nested", shape: { task: { "due?": "date", due: "date" } }, fetch: () => Promise.resolve({ task: { due: DUE } }) }),
     ).toThrow(twice);
   });
 });
@@ -109,7 +109,7 @@ describe("schemaViolations on a date", () => {
   });
 
   it("refuses a Date where the shape says a number or an object, and shows it as a Date", () => {
-    const counts = defineClient({ name: "counts", shape: { overdue: "integer", nested: { n: "integer" } }, fetch: () => Promise.resolve({ overdue: 0, nested: { n: 0 } }) });
+    const counts = compileSource({ name: "counts", shape: { overdue: "integer", nested: { n: "integer" } }, fetch: () => Promise.resolve({ overdue: 0, nested: { n: 0 } }) });
     expect(schemaViolations(counts.schema, { overdue: DUE, nested: DUE })).toEqual([
       "$.overdue: expected an integer, got Date(2026-11-02T17:00:00.000Z)",
       "$.nested: expected an object, got Date(2026-11-02T17:00:00.000Z)",
@@ -130,7 +130,7 @@ describe("schemaViolations on a field that may be missing", () => {
   });
 
   it("refuses the same field missing where the shape does not mark it", () => {
-    const strict = defineClient({ name: "strict", shape: { title: "string", due: "date" }, fetch: () => Promise.resolve({ title: "x", due: DUE }) });
+    const strict = compileSource({ name: "strict", shape: { title: "string", due: "date" }, fetch: () => Promise.resolve({ title: "x", due: DUE }) });
     expect(schemaViolations(strict.schema, { title: "x" })).toEqual(["$.due: missing"]);
     expect(schemaViolations(strict.schema, { title: "x", due: undefined })).toEqual(["$.due: expected a date, got undefined"]);
   });
@@ -152,21 +152,21 @@ describe("a refresh of a source with a date and a field that may be missing", ()
   });
 
   it("delivers a task with no due date where the shape marks it", async () => {
-    const someday = defineClient({ name: "someday", shape: { title: "string", "due?": "date" }, fetch: () => Promise.resolve({ title: "Someday", due: undefined }) });
+    const someday = compileSource({ name: "someday", shape: { title: "string", "due?": "date" }, fetch: () => Promise.resolve({ title: "Someday", due: undefined }) });
     expect((await refreshOnce(someday)).event).toEqual({ type: "data", data: { title: "Someday", due: undefined } });
   });
 
   it("fails a refresh whose task has no due date where the shape does not mark it, naming the field", async () => {
     // A client whose typings promise every task a due date, handing back a task with none.
     const promised = { title: "Someday" } as { title: string; due: Date };
-    const strict = defineClient({ name: "strict", shape: { title: "string", due: "date" }, fetch: () => Promise.resolve(promised) });
+    const strict = compileSource({ name: "strict", shape: { title: "string", due: "date" }, fetch: () => Promise.resolve(promised) });
     const { event, logged } = await refreshOnce(strict);
     expect(event).toEqual({ type: "failure", message: "strict returned data outside its schema: $.due: missing" });
     expect(logged).toEqual([{ source: "strict", event, cause: ["$.due: missing"] }]);
   });
 
   it("fails a refresh whose fetch returns an invalid Date, naming the field", async () => {
-    const unreadable = defineClient({ name: "unreadable", shape: { "due?": "date" }, fetch: () => Promise.resolve({ due: new Date("not a date") }) });
+    const unreadable = compileSource({ name: "unreadable", shape: { "due?": "date" }, fetch: () => Promise.resolve({ due: new Date("not a date") }) });
     const { event, logged } = await refreshOnce(unreadable);
     expect(event).toEqual({ type: "failure", message: "unreadable returned data outside its schema: $.due: expected a date, got Date(invalid)" });
     expect(logged).toEqual([{ source: "unreadable", event, cause: ["$.due: expected a date, got Date(invalid)"] }]);
@@ -175,7 +175,7 @@ describe("a refresh of a source with a date and a field that may be missing", ()
   it("fails a refresh whose client hands back null where its typings promise a Date", async () => {
     // `@macts/omnifocus` types a due date as `Date`, with no null, so a task with none arrives as something its typings do not admit.
     const promised = null as unknown as Date;
-    const nullish = defineClient({ name: "nullish", shape: { "due?": "date" }, fetch: () => Promise.resolve({ due: promised }) });
+    const nullish = compileSource({ name: "nullish", shape: { "due?": "date" }, fetch: () => Promise.resolve({ due: promised }) });
     const { event } = await refreshOnce(nullish);
     expect(event).toEqual({ type: "failure", message: "nullish returned data outside its schema: $.due: expected a date, got null" });
   });
@@ -193,7 +193,7 @@ describe("the types of a date and a field that may be missing", () => {
   });
 
   it("refuses a fetch that leaves out a field that may be missing rather than saying it is undefined", () => {
-    defineClient({
+    compileSource({
       name: "forgetful",
       shape: { title: "string", "due?": "date" },
       // @ts-expect-error `due` is missing: a fetch says `due: undefined` where a task has none.
@@ -202,13 +202,13 @@ describe("the types of a date and a field that may be missing", () => {
   });
 
   it("refuses a fetch that returns null or a string for a date", () => {
-    defineClient({
+    compileSource({
       name: "loose",
       shape: { "due?": "date" },
       // @ts-expect-error null is not how a missing value is said.
       fetch: () => Promise.resolve({ due: null }),
     });
-    defineClient({
+    compileSource({
       name: "stringly",
       shape: { due: "date" },
       // @ts-expect-error a date is a Date, not its ISO string.

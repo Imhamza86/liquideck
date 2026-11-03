@@ -277,8 +277,8 @@ describe("describeDeck", () => {
     const described = describeDeck(deck);
     expect(described.pages).toEqual(["work", "home"]);
     expect(described.dials).toEqual([1, 4]);
-    expect(described.strip).toBe(true);
+    expect(described.stripLayer).toBe(true);
     expect(described.device.type).toBe(13);
-    expect(describeDeck(onePage()).strip).toBe(false);
+    expect(describeDeck(onePage()).stripLayer).toBe(false);
   });
 });

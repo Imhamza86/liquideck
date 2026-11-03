@@ -25,7 +25,7 @@ export interface ActionGroupOptions<Secret extends string> {
 
 // @public
 export interface ActionOptions<Payload> {
-    expect?(payload: Payload): Patch | readonly Patch[];
+    expect?(payload: Payload): ExpectedChange | readonly ExpectedChange[];
 }
 
 // @public
@@ -93,6 +93,13 @@ export function columns(row: number, column: number, keys: readonly (readonly Ke
 export type Component<Props> = (props: Props) => Node | null;
 
 // @public
+export interface ConnectContext<Shape extends DataShape, Secret extends string = never> {
+    readonly emit: (event: DataOf<Shape>) => void;
+    readonly secrets: Readonly<Record<Secret, string>>;
+    readonly signal: AbortSignal;
+}
+
+// @public
 export interface Connection {
     readonly emit: (event: unknown) => void;
     readonly signal: AbortSignal;
@@ -145,7 +152,7 @@ export interface DeckDescription {
     readonly device: DeviceFacts;
     readonly dials: readonly DialNumber[];
     readonly pages: readonly string[];
-    readonly strip: boolean;
+    readonly stripLayer: boolean;
 }
 
 // @public
@@ -233,8 +240,7 @@ export function dim(tree: Node, factor: number): Node;
 
 // @public
 export interface Do {
-    readonly do: string;
-    readonly payload?: unknown;
+    readonly kind: "do";
 }
 
 // @public
@@ -260,21 +266,27 @@ export type ExactMoment = Date & {
 };
 
 // @public
+export interface ExpectedChange {
+    readonly source: string;
+}
+
+// @public
 export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
     readonly __event?: Event;
 }
 
 // @public
 export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
-    connect(context: {
-        readonly emit: (event: DataOf<Shape>) => void;
-        readonly signal: AbortSignal;
-        readonly secrets: Readonly<Record<Secret, string>>;
-    }): Promise<void>;
+    connect(context: ConnectContext<Shape, Secret>): Promise<void>;
     readonly keep: number;
     readonly name: string;
     readonly secrets?: readonly Secret[];
     readonly shape: Shape;
+}
+
+// @public
+export interface FetchContext<Secret extends string> {
+    readonly secrets: Readonly<Record<Secret, string>>;
 }
 
 // @public
@@ -375,7 +387,6 @@ export interface Intrinsics {
         readonly fontSize?: number;
         readonly fontWeight?: "normal" | "bold";
         readonly textAnchor?: "start" | "middle" | "end";
-        readonly letterSpacing?: number;
     };
     readonly tspan: Presentation & {
         readonly x?: number;
@@ -391,9 +402,6 @@ export interface Key {
 
 // @public
 export function key<It = undefined>(spec: KeySpec<It>): Key;
-
-// @public
-export const KEY_SIZE: number;
 
 // @public
 export interface KeyControl {
@@ -493,20 +501,15 @@ export interface OneOf<Value extends string> {
 export function oneOf<const Values extends readonly [string, ...string[]]>(...values: Values): OneOf<Values[number]>;
 
 // @public
-export interface Page<Name extends string = string> {
-    readonly name: Name;
+export interface Page {
+    readonly name: string;
 }
 
 // @public
-export function page<const Name extends string>(name: Name, placed: readonly Placement[]): Page<Name>;
+export function page(name: string, placed: readonly Placement[]): Page;
 
 // @public
 export type Paint = Color | "none" | `url(#${string})`;
-
-// @public
-export interface Patch {
-    readonly source: string;
-}
 
 // @public
 export interface Placement {
@@ -607,12 +610,6 @@ export interface ShownControl {
 export function showPage(name: string): Do;
 
 // @public
-export const SLICE_SIZE: {
-    readonly width: number;
-    readonly height: number;
-};
-
-// @public
 export interface SliceControl {
     readonly dial: DialNumber;
     readonly kind: "slice";
@@ -622,16 +619,14 @@ export interface SliceControl {
 export interface Source<Data> {
     readonly __data?: Data;
     readonly name: string;
-    patch(change: (data: Data) => Data): Patch;
+    patch(change: (data: Data) => Data): ExpectedChange;
     readonly shape: DataShape;
 }
 
 // @public
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
     readonly cadenceMs?: number;
-    fetch(context: {
-        readonly secrets: Readonly<Record<Secret, string>>;
-    }): Promise<DataOf<Shape>>;
+    fetch(context: FetchContext<Secret>): Promise<DataOf<Shape>>;
     readonly name: string;
     readonly secrets?: readonly Secret[];
     readonly shape: Shape;
@@ -672,12 +667,6 @@ export function step(value: number, ticks: number, range: {
 
 // @public
 export const STREAM_DECK_PLUS_XL = 13;
-
-// @public
-export const STRIP_SIZE: {
-    readonly width: number;
-    readonly height: number;
-};
 
 // @public
 export interface StripLayer {

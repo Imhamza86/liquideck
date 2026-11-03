@@ -33,8 +33,6 @@ const DEVICE = deviceFacts(STREAM_DECK_PLUS_XL);
 /**
  * The side of a key's box, in device pixels: the + XL's key image size,
  * `deviceFacts(STREAM_DECK_PLUS_XL).keyImageSize` (144).
- *
- * @public
  */
 export const KEY_SIZE: number = DEVICE.keyImageSize;
 
@@ -42,16 +40,12 @@ export const KEY_SIZE: number = DEVICE.keyImageSize;
  * A strip slice's box, in device pixels: the + XL's slice from
  * `deviceFacts(STREAM_DECK_PLUS_XL).strip` (200 × 100, the Phase 1 strip
  * finding).
- *
- * @public
  */
 export const SLICE_SIZE: { readonly width: number; readonly height: number } = Object.freeze({ width: DEVICE.strip.sliceWidth, height: DEVICE.strip.sliceHeight });
 
 /**
  * The whole strip's box, in device pixels: the + XL's slices side by side
  * (1200 × 100), what the strip layer draws into.
- *
- * @public
  */
 export const STRIP_SIZE: { readonly width: number; readonly height: number } = Object.freeze({ width: DEVICE.strip.sliceWidth * DEVICE.strip.slices, height: DEVICE.strip.sliceHeight });
 
@@ -59,8 +53,6 @@ export const STRIP_SIZE: { readonly width: number; readonly height: number } = O
  * How far below a line's centre its baseline sits, as a share of the font
  * size: about half a capital's height, so a line looks centred where it was
  * placed.
- *
- * @public
  */
 export const BASELINE_OFFSET = 0.35;
 

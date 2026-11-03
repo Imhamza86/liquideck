@@ -1,7 +1,7 @@
 /**
- * A source that needs a secret names it, and the base hands its value to the
- * fetch from the store the source was mounted with; the client reads nothing
- * itself. A secret that is not stored, or a store that cannot be read, is a
+ * A source that needs a secret names it, and the live source hands its value
+ * to the fetch from the store the source was mounted with; the fetch reads
+ * nothing itself. A secret that is not stored, or a store that cannot be read, is a
  * failure like any other, naming the secret and how to store it, and the
  * fetch never runs. A secret's value never reaches a failure, a log line or
  * a logged cause, whatever the fetch throws. Every secret here is a sentinel
@@ -10,7 +10,8 @@
 import { inspect } from "node:util";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { createSource, defineClient } from "../src/source-client.js";
+import { createSource, compileSource } from "../src/source-client.js";
+import { defineFeed } from "../src/source.js";
 import type { SecretStore } from "../src/secret-store.js";
 import type { SourceLogEntry } from "../src/source-client.js";
 
@@ -44,7 +45,7 @@ function everythingSaid(entries: readonly SourceLogEntry[]): string {
 describe("a source that declares a secret", () => {
   it("hands its fetch the stored value, and the fetch's data is delivered", async () => {
     const handed: string[] = [];
-    const tasks = defineClient({
+    const tasks = compileSource({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],
@@ -66,7 +67,7 @@ describe("a source that declares a secret", () => {
   it("reads the store on every refresh, so a secret stored while the deck runs is used from the next one", async () => {
     const values: Record<string, string> = {};
     const store = storeWith(values);
-    const tasks = defineClient({
+    const tasks = compileSource({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],
@@ -80,7 +81,7 @@ describe("a source that declares a secret", () => {
   });
 
   it("types the fetch's secrets by the names declared, and a client that declares none is handed none", () => {
-    defineClient({
+    compileSource({
       name: "typed",
       shape: {},
       secrets: ["mactsApiKey"],
@@ -90,7 +91,7 @@ describe("a source that declares a secret", () => {
         return Promise.resolve({});
       },
     });
-    defineClient({
+    compileSource({
       name: "plain",
       shape: {},
       fetch: ({ secrets }) => {
@@ -98,27 +99,44 @@ describe("a source that declares a secret", () => {
         return Promise.resolve({});
       },
     });
-    expect(defineClient({ name: "plain", shape: {}, fetch: () => Promise.resolve({}) }).secrets).toEqual([]);
+    expect(compileSource({ name: "plain", shape: {}, fetch: () => Promise.resolve({}) }).secrets).toEqual([]);
   });
 
   it("refuses a secret's name that is not letters and digits, and a name declared twice", () => {
     for (const name of ["macts-api-key", "../key", "", "1key", ".key"]) {
-      expect(() => defineClient({ name: "odd", shape: {}, secrets: [name], fetch: () => Promise.resolve({}) })).toThrow(
+      expect(() => compileSource({ name: "odd", shape: {}, secrets: [name], fetch: () => Promise.resolve({}) })).toThrow(
         new RangeError(
           `Source "odd" declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "mactsApiKey".`,
         ),
       );
     }
-    expect(() => defineClient({ name: "odd", shape: {}, secrets: ["key", "key"], fetch: () => Promise.resolve({}) })).toThrow(
+    expect(() => compileSource({ name: "odd", shape: {}, secrets: ["key", "key"], fetch: () => Promise.resolve({}) })).toThrow(
       new RangeError('Source "odd" declares the secret "key" twice.'),
     );
+  });
+});
+
+describe("a feed's secret names", () => {
+  // Bug: defineFeed did not check the names it declared, so a malformed name failed only when the live world read it.
+  it("refuses a name that is not letters and digits, and a name declared twice, as a polled source does", () => {
+    const connect = () => Promise.resolve();
+    for (const name of ["api-key", "", "1key"]) {
+      expect(() => defineFeed({ name: "odd", keep: 1, shape: {}, secrets: [name], connect })).toThrow(
+        new RangeError(`Feed "odd" declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "mactsApiKey".`),
+      );
+    }
+    expect(() => defineFeed({ name: "odd", keep: 1, shape: {}, secrets: ["key", "key"], connect })).toThrow(new RangeError('Feed "odd" declares the secret "key" twice.'));
+  });
+
+  it("accepts well-formed names", () => {
+    expect(() => defineFeed({ name: "fine", keep: 1, shape: {}, secrets: ["pushToken"], connect: () => Promise.resolve() })).not.toThrow();
   });
 });
 
 describe("a source whose secret is missing", () => {
   /** A client needing `mactsApiKey` whose fetch records that it ran. */
   function needingKey(ran: string[]) {
-    return defineClient({
+    return compileSource({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],
@@ -174,7 +192,7 @@ describe("a secret's value", () => {
   /** A source handed the sentinel whose fetch does what `fetch` does with it. */
   function handedSentinel(fetch: (key: string) => Promise<{ readonly pastDue: number }>) {
     const { entries, log } = recordingLog();
-    const definition = defineClient({
+    const definition = compileSource({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],

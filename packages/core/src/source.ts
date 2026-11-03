@@ -8,11 +8,11 @@
  * secrets through {@link sourceInternals}, which is not part of the
  * authoring API.
  */
-import { defineClient, type SourceDefinition } from "./source-client.js";
+import { checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
-import type { Feed, Patch, Source, Stamped } from "./types.js";
+import type { ExpectedChange, Feed, Source, Stamped } from "./types.js";
 
-/** What the runtime needs of a polled source: the client definition, which carries the fetch, cadence and secrets. */
+/** What the runtime needs of a polled source: the compiled definition, which carries the fetch, cadence and secrets. */
 export interface PolledInternals {
   readonly kind: "polled";
   readonly definition: SourceDefinition<unknown>;
@@ -29,14 +29,14 @@ export interface FeedInternals {
 /** What the runtime knows of a source beyond the authoring API. */
 export type SourceInternals = PolledInternals | FeedInternals;
 
-/** What a patch carries for the runtime: its source and its change. */
-export interface PatchInternals {
+/** What an expected change carries for the runtime: its source and its change. */
+export interface ExpectedChangeInternals {
   readonly source: Source<unknown>;
   readonly change: (data: unknown) => unknown;
 }
 
 const sources = new WeakMap<object, SourceInternals>();
-const patches = new WeakMap<object, PatchInternals>();
+const expectedChanges = new WeakMap<object, ExpectedChangeInternals>();
 
 /**
  * The runtime's view of a source.
@@ -54,13 +54,13 @@ export function sourceInternals(source: Source<unknown>): SourceInternals {
 /**
  * The runtime's view of an expected change.
  *
- * @param patch - A patch made by `source.patch`.
+ * @param expected - An expected change made by `source.patch`.
  * @returns Its source and change.
  * @throws TypeError for an object no `patch` made.
  */
-export function patchInternals(patch: Patch): PatchInternals {
-  const found = patches.get(patch);
-  if (found === undefined) throw new TypeError(`An expected change for ${JSON.stringify(patch.source)} was not made by its source's patch.`);
+export function expectedChangeInternals(expected: ExpectedChange): ExpectedChangeInternals {
+  const found = expectedChanges.get(expected);
+  if (found === undefined) throw new TypeError(`An expected change for ${JSON.stringify(expected.source)} was not made by its source's patch.`);
   return found;
 }
 
@@ -70,9 +70,9 @@ function sourceFace<Data>(name: string, shape: DataShape): Source<Data> {
     name,
     shape,
     patch(change) {
-      const patch: Patch = Object.freeze({ source: name });
-      patches.set(patch, { source: source, change: change as (data: unknown) => unknown });
-      return patch;
+      const expected: ExpectedChange = Object.freeze({ source: name });
+      expectedChanges.set(expected, { source: source, change: change as (data: unknown) => unknown });
+      return expected;
     },
   };
   return Object.freeze(source);
@@ -89,7 +89,7 @@ function sourceFace<Data>(name: string, shape: DataShape): Source<Data> {
  * @public
  */
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and a patch's `source` show it. Unique within a deck. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck. */
   readonly name: string;
   /** The shape of the data each fetch resolves to; data outside it is a failed fetch. */
   readonly shape: Shape;
@@ -110,10 +110,27 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
    * failure leaves the last data in place, marked stale. The live world
    * runs it only when every declared secret is stored.
    *
-   * @param context - The value of every secret the source declares, by name.
+   * @param context - The secrets the source declares, by name.
    * @returns The data, as the shape describes it.
    */
-  fetch(context: { readonly secrets: Readonly<Record<Secret, string>> }): Promise<DataOf<Shape>>;
+  fetch(context: FetchContext<Secret>): Promise<DataOf<Shape>>;
+}
+
+/**
+ * What a feed's `connect` is given.
+ *
+ * @typeParam Shape - The shape of one event, which `emit` is checked against.
+ * @typeParam Secret - The names of the secrets the feed declares.
+ *
+ * @public
+ */
+export interface ConnectContext<Shape extends DataShape, Secret extends string = never> {
+  /** Deliver one event; it is stamped on the deck clock when it arrives. An event outside the shape is dropped and logged. */
+  readonly emit: (event: DataOf<Shape>) => void;
+  /** Aborted when the deck no longer wants the connection: it stopped, or the device was replugged. */
+  readonly signal: AbortSignal;
+  /** The value of every secret the feed declares, by name; none is empty, because the deck does not connect while one is missing or stored empty. */
+  readonly secrets: Readonly<Record<Secret, string>>;
 }
 
 /**
@@ -126,13 +143,17 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
  * @public
  */
 export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and a patch's `source` show it. Unique within a deck. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck. */
   readonly name: string;
   /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
   readonly shape: Shape;
   /** How many of the latest events the deck keeps, oldest dropped first; a whole number, at least 1. */
   readonly keep: number;
-  /** The names of the secrets the connection needs, such as an API key. Left out, it needs none. */
+  /**
+   * The names of the secrets the connection needs, such as an API key. Each
+   * is 1 to 64 letters and digits, starting with a letter, and declared
+   * once. Left out, it needs none.
+   */
   readonly secrets?: readonly Secret[];
   /**
    * Open the connection and call `emit` for each event. Resolve when the
@@ -143,11 +164,7 @@ export interface FeedSpec<Shape extends DataShape, Secret extends string = never
    * deck no longer wants the connection, and the declared secrets by name.
    * @returns A promise that settles when the connection ends.
    */
-  connect(context: {
-    readonly emit: (event: DataOf<Shape>) => void;
-    readonly signal: AbortSignal;
-    readonly secrets: Readonly<Record<Secret, string>>;
-  }): Promise<void>;
+  connect(context: ConnectContext<Shape, Secret>): Promise<void>;
 }
 
 /**
@@ -174,7 +191,7 @@ export interface FeedSpec<Shape extends DataShape, Secret extends string = never
  * @public
  */
 export function defineSource<const Shape extends DataShape, const Secret extends string = never>(spec: SourceSpec<Shape, Secret>): Source<DataOf<Shape>> {
-  const definition = defineClient({
+  const definition = compileSource({
     name: spec.name,
     shape: spec.shape,
     ...(spec.cadenceMs === undefined ? {} : { cadenceMs: spec.cadenceMs }),
@@ -195,10 +212,28 @@ export function defineSource<const Shape extends DataShape, const Secret extends
  *   nothing yet it is `[]`.
  * - Stale means not connected now. The events already received stay.
  *
+ * @example
+ * ```ts
+ * export const pushes = defineFeed({
+ *   name: "pushes",
+ *   shape: { title: "string" },
+ *   keep: 20,
+ *   connect: async ({ emit, signal }) => {
+ *     const socket = new WebSocket("ws://localhost:8123/pushes");
+ *     signal.addEventListener("abort", () => { socket.close(); });
+ *     socket.addEventListener("message", (message) => { emit({ title: String(message.data) }); });
+ *     await new Promise((resolve) => { socket.addEventListener("close", resolve); });
+ *   },
+ * });
+ * ```
+ *
  * @param spec - The source's name, event shape, how many events to keep,
  * how to connect, and the secrets the connection needs.
- * @returns The feed.
- * @throws RangeError when `keep` is not a whole number of at least 1.
+ * @returns The feed, for `view.data(feed)`, a test's `emit` and an
+ * action's `expect`.
+ * @throws RangeError when `keep` is not a whole number of at least 1, or a
+ * secret's name is not 1 to 64 letters and digits starting with a letter,
+ * or is declared twice.
  *
  * @public
  */
@@ -206,6 +241,7 @@ export function defineFeed<const Shape extends DataShape, const Secret extends s
   if (!Number.isInteger(spec.keep) || spec.keep < 1) {
     throw new RangeError(`Feed ${JSON.stringify(spec.name)} must keep at least one event; got ${String(spec.keep)}.`);
   }
+  checkSecretNames(`Feed ${JSON.stringify(spec.name)}`, spec.secrets ?? []);
   const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape) as Feed<DataOf<Shape>>;
   sources.set(source, {
     kind: "feed",

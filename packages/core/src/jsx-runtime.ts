@@ -41,12 +41,15 @@ export type Component<Props> = (props: Props) => Node | null;
  *
  * @param type - An SVG tag of the subset, or a component.
  * @param props - The element's attributes, with `children` as written.
- * @returns The node, or what the component returned.
+ * Untyped here: the compiler checks props against `JSX.IntrinsicElements`
+ * or the component's own props before it calls this.
+ * @returns The node, or what the component returned, which is `null` for a
+ * component that draws nothing.
  *
  * @public
  */
-export function jsx(type: keyof Intrinsics | Component<never>, props: object): Node {
-  if (typeof type === "function") return (type as (props: object) => Node)(props);
+export function jsx(type: keyof Intrinsics | Component<never>, props: object): Node | null {
+  if (typeof type === "function") return (type as (props: object) => Node | null)(props);
   const { children, ...attributes } = props as { readonly children?: Children };
   return (children === undefined ? { type, ...attributes } : { type, ...attributes, children: flattenChildren(children) }) as Node;
 }
@@ -55,12 +58,14 @@ export function jsx(type: keyof Intrinsics | Component<never>, props: object): N
  * {@link jsx} for an element with several static children; the same node.
  *
  * @param type - An SVG tag of the subset, or a component.
- * @param props - The element's attributes, with `children` as written.
- * @returns The node, or what the component returned.
+ * @param props - The element's attributes, with `children` as written;
+ * untyped for the reason `jsx` gives.
+ * @returns The node, or what the component returned, which is `null` for a
+ * component that draws nothing.
  *
  * @public
  */
-export function jsxs(type: keyof Intrinsics | Component<never>, props: object): Node {
+export function jsxs(type: keyof Intrinsics | Component<never>, props: object): Node | null {
   return jsx(type, props);
 }
 

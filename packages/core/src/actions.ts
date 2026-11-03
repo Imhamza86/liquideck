@@ -10,7 +10,7 @@
  * The runtime reaches an action's run, expected change and group through
  * {@link doTarget}, which is not part of the authoring API.
  */
-import type { Do, Effects, Patch } from "./types.js";
+import type { Do, Effects, ExpectedChange } from "./types.js";
 
 /**
  * What an action's `run` is given.
@@ -60,7 +60,7 @@ export interface ActionSpec<Payload, Secret extends string> {
 /** What `action` records for its group. */
 interface SpecInternals {
   readonly run: Run<unknown, string>;
-  readonly expect: ((payload: unknown) => Patch | readonly Patch[]) | undefined;
+  readonly expect: ((payload: unknown) => ExpectedChange | readonly ExpectedChange[]) | undefined;
 }
 
 const specs = new WeakMap<object, SpecInternals>();
@@ -83,7 +83,7 @@ export interface ActionOptions<Payload> {
    * @param payload - What the action was called with.
    * @returns One expected change, or several for several sources.
    */
-  expect?(payload: Payload): Patch | readonly Patch[];
+  expect?(payload: Payload): ExpectedChange | readonly ExpectedChange[];
 }
 
 /**
@@ -166,7 +166,7 @@ export interface ActionTarget {
   readonly kind: "action";
   readonly name: string;
   readonly run: Run<unknown, string>;
-  readonly expect: ((payload: unknown) => Patch | readonly Patch[]) | undefined;
+  readonly expect: ((payload: unknown) => ExpectedChange | readonly ExpectedChange[]) | undefined;
   readonly group: GroupInternals;
 }
 
@@ -187,20 +187,26 @@ export interface PageTarget {
 /** What the runtime performs for a `Do`. */
 export type DoTarget = ActionTarget | MessageTarget | PageTarget;
 
-const targets = new WeakMap<object, DoTarget>();
+/** What the runtime keeps for a `Do`: what to perform, and the payload it was made with. */
+interface DoRecord {
+  readonly target: DoTarget;
+  readonly hasPayload: boolean;
+  readonly payload: unknown;
+}
+
+const targets = new WeakMap<object, DoRecord>();
 
 /**
  * Make a `Do` and record what the runtime performs for it.
  *
  * @param target - What it performs.
- * @param name - Its `do`.
  * @param payload - Its payload; only `has` decides whether it has one.
  * @param has - Whether a payload was given.
  * @returns The `Do`, frozen.
  */
-export function makeDo(target: DoTarget, name: string, payload: unknown, has: boolean): Do {
-  const made: Do = Object.freeze(has ? { do: name, payload } : { do: name });
-  targets.set(made, target);
+export function makeDo(target: DoTarget, payload: unknown, has: boolean): Do {
+  const made: Do = Object.freeze({ kind: "do" });
+  targets.set(made, { target, payload, hasPayload: has });
   return made;
 }
 
@@ -212,9 +218,25 @@ export function makeDo(target: DoTarget, name: string, payload: unknown, has: bo
  * @throws TypeError for a `Do` that no action, message or `showPage` made.
  */
 export function doTarget(effect: Do): DoTarget {
+  return recordOf(effect).target;
+}
+
+/**
+ * The payload a `Do` was made with.
+ *
+ * @param effect - A `Do` a press returned.
+ * @returns Whether a payload was given, and the payload (`undefined` when not).
+ * @throws TypeError for a `Do` that no action, message or `showPage` made.
+ */
+export function doPayload(effect: Do): { readonly hasPayload: boolean; readonly payload: unknown } {
+  const { hasPayload, payload } = recordOf(effect);
+  return { hasPayload, payload };
+}
+
+function recordOf(effect: Do): DoRecord {
   const found = targets.get(effect);
   if (found === undefined) {
-    throw new TypeError(`${JSON.stringify(effect.do)} was not made by an action, a UI state's message or showPage, so the deck cannot perform it.`);
+    throw new TypeError("A press returned a value that no action, UI state message or showPage made, so the deck cannot perform it.");
   }
   return found;
 }
@@ -279,7 +301,7 @@ export function defineActions(first: object, second?: object): Readonly<Record<s
     const internals = specs.get(spec);
     if (internals === undefined) throw new TypeError(`The action ${JSON.stringify(name)} was not made by action(...).`);
     const target: ActionTarget = Object.freeze({ kind: "action", name, run: internals.run, expect: internals.expect, group });
-    const make = (...payload: readonly unknown[]) => makeDo(target, name, payload[0], payload.length > 0);
+    const make = (...payload: readonly unknown[]) => makeDo(target, payload[0], payload.length > 0);
     out[name] = Object.assign(make, { actionName: name });
   }
   return Object.freeze(out);

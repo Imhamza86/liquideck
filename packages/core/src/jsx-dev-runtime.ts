@@ -30,11 +30,13 @@ export {
  * Build one node, as development-mode JSX calls it; the same node as `jsx`.
  *
  * @param type - An SVG tag of the subset, or a component.
- * @param props - The element's attributes, with `children` as written.
- * @returns The node, or what the component returned.
+ * @param props - The element's attributes, with `children` as written;
+ * untyped for the reason `jsx` gives.
+ * @returns The node, or what the component returned, which is `null` for a
+ * component that draws nothing.
  *
  * @public
  */
-export function jsxDEV(type: keyof Intrinsics | Component<never>, props: object): Node {
+export function jsxDEV(type: keyof Intrinsics | Component<never>, props: object): Node | null {
   return jsx(type, props);
 }

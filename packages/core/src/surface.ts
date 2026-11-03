@@ -117,11 +117,12 @@ export interface DeckDescription {
   /** The dials the deck places, by number, in order. */
   readonly dials: readonly DialNumber[];
   /** Whether the deck has a strip layer. */
-  readonly strip: boolean;
+  readonly stripLayer: boolean;
 }
 
 /**
- * Describe a deck for a surface: its device, pages, dials and strip.
+ * Describe a deck for a surface: its device, pages, dials and whether it has
+ * a strip layer.
  *
  * @param deck - The deck, from `defineDeck`.
  * @returns What a surface lays itself out from.
@@ -131,7 +132,7 @@ export interface DeckDescription {
 export function describeDeck(deck: Deck): DeckDescription {
   const spec = deckSpec(deck);
   const dials = ([1, 2, 3, 4, 5, 6] as const).filter((number) => spec.dials?.[number] !== undefined);
-  return { device: DEVICE, pages: spec.pages.map((page) => page.name), dials, strip: spec.strip !== undefined };
+  return { device: DEVICE, pages: spec.pages.map((page) => page.name), dials, stripLayer: spec.strip !== undefined };
 }
 
 /**

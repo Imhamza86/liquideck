@@ -18,7 +18,11 @@
  */
 
 /**
- * A colour as hex.
+ * A colour as CSS hex: `#rgb` or `#rrggbb`, either with an alpha digit or
+ * pair. `recolor` and `recolorWhite` recognise black and white only at full
+ * alpha (`#000`, `#000f`, `#000000`, `#000000ff`, and the same for white),
+ * in any case. The type does not check what follows the `#`: any other
+ * string reaches the SVG attribute, XML-escaped, as written.
  *
  * @public
  */
@@ -90,7 +94,6 @@ export interface Intrinsics {
     readonly fontSize?: number;
     readonly fontWeight?: "normal" | "bold";
     readonly textAnchor?: "start" | "middle" | "end";
-    readonly letterSpacing?: number;
   };
   /** A run of text inside a `text`, moved to `x` or down by `dy` when given. */
   readonly tspan: Presentation & { readonly x?: number; readonly dy?: number; readonly fontSize?: number };
@@ -111,7 +114,10 @@ export interface Intrinsics {
 }
 
 /**
- * How an animation moves between its two ends.
+ * How an animation moves between its two ends. `linear` moves at a
+ * constant speed and is the default. `in` starts slow, `out` ends slow, and
+ * `in-out` does both, each on a cubic curve. `sine` is a gentler in-out
+ * along a half cosine, as `Breathe` uses.
  *
  * @public
  */
@@ -124,6 +130,9 @@ export type Easing = "linear" | "in" | "out" | "in-out" | "sine";
  * animation on the deck is in phase with the clock, not with when its key
  * was first drawn.
  *
+ * Give `period` for a periodic animation or `duration` for a one-shot;
+ * given both, `period` wins; given neither, the node holds its first end.
+ *
  * `start` snaps to the beat unless it is `exact(...)`. Left out, a periodic
  * animation runs from the clock's zero, so two keys breathing at one period
  * breathe together; a one-shot animation with no start never starts.
@@ -133,7 +142,11 @@ export type Easing = "linear" | "in" | "out" | "in-out" | "sine";
 export interface AnimateNode {
   /** Tells an animation from an element. */
   readonly type: "animate";
-  /** When it starts, snapped to the beat unless made with `exact(...)`. Left out, see above. */
+  /**
+   * When it starts, snapped to the beat unless made with `exact(...)`. Left
+   * out, a periodic animation runs from the clock's zero and a one-shot
+   * animation never starts.
+   */
   readonly start?: Date | undefined;
   /** A one-shot animation's length, in milliseconds, after which it holds its second end. */
   readonly duration?: number | undefined;
@@ -188,8 +201,6 @@ export type Children = Child | null | undefined | false | readonly Children[];
  *
  * @param children - Children as written.
  * @returns The children in order, flat.
- *
- * @public
  */
 export function flattenChildren(children: Children): readonly Child[] {
   const out: Child[] = [];

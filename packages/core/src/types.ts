@@ -11,15 +11,15 @@ import type { DataShape } from "./shape.js";
 
 /**
  * Something to perform: an action with its payload, a message to UI state,
- * or a page to show. Making one runs nothing.
+ * or a page to show. Making one runs nothing. Opaque: only an action, a
+ * state's message or `showPage` makes one, and a press returns it for the
+ * deck to perform.
  *
  * @public
  */
 export interface Do {
-  /** What is performed: an action's name, a message's `state.handler`, or `showPage`. */
-  readonly do: string;
-  /** What it is performed with; absent when it takes nothing. */
-  readonly payload?: unknown;
+  /** Tells a `Do` from other values. */
+  readonly kind: "do";
 }
 
 /**
@@ -30,12 +30,13 @@ export interface Do {
 export type Effects = Do | readonly Do[] | undefined;
 
 /**
- * What a data change expects: made by `source.patch`, laid over the
- * source's data by the runtime.
+ * What an action expects a source's data to become, made by `source.patch`
+ * for `ActionOptions.expect`. The deck shows it until the world reports
+ * again.
  *
  * @public
  */
-export interface Patch {
+export interface ExpectedChange {
   /** The name of the source whose data it changes. */
   readonly source: string;
 }
@@ -59,8 +60,10 @@ export interface Source<Data> {
    * change is dropped and the view reads what the world said.
    *
    * @param change - The data as it is in, the data expected out; pure.
+   * @returns The expected change, for an action's `expect`; on its own it
+   * changes nothing.
    */
-  patch(change: (data: Data) => Data): Patch;
+  patch(change: (data: Data) => Data): ExpectedChange;
   /** Carries the data's type; never set. */
   readonly __data?: Data;
 }

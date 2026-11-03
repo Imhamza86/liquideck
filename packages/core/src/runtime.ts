@@ -44,7 +44,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
 import { isMoving } from "./draw/motion.js";
@@ -54,7 +54,7 @@ import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { schemaFor, schemaViolations } from "./schema.js";
-import { patchInternals, sourceInternals, type FeedInternals } from "./source.js";
+import { expectedChangeInternals, sourceInternals, type FeedInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, Reading, Source, StateRef, View } from "./types.js";
@@ -777,7 +777,7 @@ class Running {
     if (definition.scope !== undefined && !this.openScopes.has(definition.scope)) return;
     const handle = definition.on[handler];
     if (handle === undefined) throw new Error(`${definition.name} has no message ${JSON.stringify(handler)}.`);
-    const value = handle(this.valueOf(definition), { now: this.now(), payload: effect.payload });
+    const value = handle(this.valueOf(definition), { now: this.now(), payload: doPayload(effect).payload });
     const ends = definition.expires?.(value);
     const expiresAt = ends === undefined ? undefined : snapToBeat(ends).getTime();
     if (expiresAt !== undefined && expiresAt <= this.clock) this.values.delete(definition);
@@ -935,15 +935,15 @@ class Running {
   // ------------------------------------------------------------ runs
 
   private startRun(target: ActionTarget, effect: Do): void {
-    const hasPayload = "payload" in effect;
+    const { hasPayload, payload } = doPayload(effect);
     if (target.group.exclusive) {
       for (const run of this.held) {
         if (run.target.group === target.group && run.status === "open") this.supersede(run);
       }
     }
     const run: Run = { target, action: target.name, status: "open", overlays: [], finishedAt: undefined, controller: new AbortController() };
-    for (const patch of effectsOfPatches(target.expect?.(effect.payload))) {
-      const { source, change } = patchInternals(patch);
+    for (const expected of expectedChangesOf(target.expect?.(payload))) {
+      const { source, change } = expectedChangeInternals(expected);
       const overlay: Overlay = { run, source, change };
       run.overlays.push(overlay);
       const laid = this.overlays.get(source) ?? [];
@@ -952,7 +952,7 @@ class Running {
       this.bumpSource(this.sourceState(source));
     }
     this.held.add(run);
-    this.perform(run, effect.payload, hasPayload);
+    this.perform(run, payload, hasPayload);
   }
 
   private supersede(run: Run): void {
@@ -1398,6 +1398,6 @@ class Running {
 }
 
 /** An action's expected changes, as a list. */
-function effectsOfPatches<P>(patches: P | readonly P[] | undefined): readonly P[] {
+function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P[] {
   return patches === undefined ? [] : Array.isArray(patches) ? (patches as readonly P[]) : [patches as P];
 }

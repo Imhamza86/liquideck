@@ -29,14 +29,28 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
  * the fix.
  *
+ * @typeParam It - What `read` returns: `show`, `role` and the presses are
+ * given it. Without `read`, it is `undefined`.
+ *
  * @public
  */
 export interface KeySpec<It> {
-  /** What the key needs from the view; tracked, so the key is drawn again when it changes. */
+  /**
+   * What the key needs from the view; tracked, so the key is drawn again
+   * when it changes.
+   *
+   * @param view - What the key can read: data, UI state and the clock.
+   * @returns What `show`, `role` and the presses are given.
+   */
   read?(view: View): It;
   /** What the deck's style calls the key, fixed or from what it read. */
   readonly role?: Role | ((it: It) => Role);
-  /** The key's picture, a pure function of what it read; `null` is blank. */
+  /**
+   * The key's picture, a pure function of what it read.
+   *
+   * @param it - What `read` returned.
+   * @returns The key's tree before the style; `null` is a blank key.
+   */
   show(it: It): Node | null;
   /** A tap: released less than `HOLD_MS` after it went down, on the deck clock. */
   readonly tap?: Press<It>;
@@ -62,14 +76,29 @@ export interface Key {
  * A dial and its slice of the strip, 200 × 100 device pixels. `show` draws
  * the slice; `tap` is a tap on it while no strip layer shows.
  *
+ * @typeParam It - What `read` returns: `show`, `turn` and the presses are
+ * given it. Without `read`, it is `undefined`.
+ *
  * @public
  */
 export interface DialSpec<It> {
-  /** What the dial needs from the view. */
+  /**
+   * What the dial needs from the view; tracked, so the dial is drawn again
+   * when it changes.
+   *
+   * @param view - What the dial can read: data, UI state and the clock.
+   * @returns What `show`, `turn` and the presses are given.
+   */
   read?(view: View): It;
   /** What the deck's style calls the dial. */
   readonly role?: Role;
-  /** The dial's slice of the strip, a pure function of what it read; `null` is blank. */
+  /**
+   * The dial's slice of the strip, a pure function of what it read.
+   *
+   * @param it - What `read` returned.
+   * @returns The tree, drawn into the dial's 200 × 100 slice, under the
+   * strip layer while one shows; `null` is a blank slice.
+   */
   show(it: It): Node | null;
   /**
    * The dial turned.
@@ -108,12 +137,27 @@ export interface Dial {
  * the strip is its `tap`; while it returns `null`, each slice is its dial's
  * and a tap on a slice is that dial's `tap`.
  *
+ * @typeParam It - What `read` returns: `show` and `tap` are given it.
+ * Without `read`, it is `undefined`.
+ *
  * @public
  */
 export interface StripLayerSpec<It> {
-  /** What the layer needs from the view. */
+  /**
+   * What the layer needs from the view; tracked, so the layer is drawn
+   * again when it changes.
+   *
+   * @param view - What the layer can read: data, UI state and the clock.
+   * @returns What `show` and `tap` are given.
+   */
   read?(view: View): It;
-  /** The layer's picture over the strip, a pure function of what it read; `null` while it draws nothing. */
+  /**
+   * The layer's picture over the strip, a pure function of what it read.
+   *
+   * @param it - What `read` returned.
+   * @returns The layer's tree, drawn into the 1200 × 100 strip, or `null`
+   * to give each slice back to its dial.
+   */
   show(it: It): Node | null;
   /** A tap anywhere on the strip while the layer draws. */
   readonly tap?: Press<It>;
@@ -152,14 +196,28 @@ export interface Area {
  * the rest of the area is blank. It may return a function of the view, for
  * keys that follow the data.
  *
+ * @typeParam Item - What the container shows, compared by value: a
+ * different item closes it and shows it afresh.
+ *
  * @public
  */
 export interface ContainerSpec<Item extends string | number> {
   /** The keys it covers. */
   readonly area: Area;
-  /** The item it shows, or `undefined` while it is closed. */
+  /**
+   * The item it shows, or `undefined` while it is closed.
+   *
+   * @param view - What the container can read: data, UI state and the clock.
+   * @returns The item to show, or `undefined` for closed.
+   */
   shows(view: View): Item | undefined;
-  /** Its keys for an item, made each time it shows. */
+  /**
+   * Its keys for an item, made each time it shows.
+   *
+   * @param item - The item `shows` returned.
+   * @returns The keys in reading order, or a function of the view that
+   * returns them.
+   */
   content(item: Item): readonly Key[] | ((view: View) => readonly Key[]);
 }
 
@@ -209,6 +267,18 @@ function made<Control extends object>(face: Control, spec: AnySpec): Control {
 /**
  * Make a key. Write `read` first: the key's other parts are typed from it.
  *
+ * @example
+ * ```tsx
+ * const count = state({ initial: 0, on: { up: (n) => n + 1 } });
+ *
+ * export const counter = () =>
+ *   key({
+ *     read: (view) => view.state(count),
+ *     show: (n) => <Words text={String(n)} />,
+ *     tap: count.up(),
+ *   });
+ * ```
+ *
  * @param spec - What it reads, how it looks and what its presses do.
  * @returns The key, to place with `at` or `across`.
  *
@@ -220,6 +290,17 @@ export function key<It = undefined>(spec: KeySpec<It>): Key {
 
 /**
  * Make a dial.
+ *
+ * @example
+ * ```tsx
+ * const level = state({ initial: 5, on: { set: (_, { payload }: { payload: number }) => payload } });
+ *
+ * export const volume = dial({
+ *   read: (view) => view.state(level),
+ *   show: (n) => <Lines lines={["Volume", String(n)]} bar={n / 10} />,
+ *   turn: (ticks, n) => level.set(step(n, ticks, { by: 1, min: 0, max: 10 })),
+ * });
+ * ```
  *
  * @param spec - What it reads, its slice of the strip, and what turning and
  * pressing do.
@@ -234,6 +315,18 @@ export function dial<It = undefined>(spec: DialSpec<It>): Dial {
 /**
  * Make the strip layer.
  *
+ * @example
+ * ```tsx
+ * // Shows while `toast` says so; a tap then dismisses it, and returns the strip to the dials.
+ * const toast = state({ initial: "", on: { show: (_, { payload }: { payload: string }) => payload, clear: () => "" } });
+ *
+ * export const layer = stripLayer({
+ *   read: (view) => view.state(toast),
+ *   show: (text) => (text === "" ? null : <Lines lines={[text]} />),
+ *   tap: toast.clear(),
+ * });
+ * ```
+ *
  * @param spec - What it reads, what it draws over the strip, and its tap.
  * @returns The layer, to give `defineDeck` as `strip`.
  *
@@ -245,6 +338,21 @@ export function stripLayer<It = undefined>(spec: StripLayerSpec<It>): StripLayer
 
 /**
  * Make a container.
+ *
+ * @example
+ * ```tsx
+ * // A cascade of two keys that a key's message opens: `open.show("tasks")` shows it, `open.close()` closes it.
+ * const open = state({ initial: "", on: { show: (_, { payload }: { payload: string }) => payload, close: () => "" } });
+ *
+ * export const cascade = container({
+ *   area: { rows: 1, columns: 2 },
+ *   shows: (view) => view.state(open) || undefined,
+ *   content: (list) => [
+ *     key({ show: () => <Words text={list} />, tap: open.close() }),
+ *     key({ show: () => <Words text="Back" />, tap: open.close() }),
+ *   ],
+ * });
+ * ```
  *
  * @param spec - The area it covers, the item it shows, and its keys for
  * an item.

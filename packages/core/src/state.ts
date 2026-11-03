@@ -164,6 +164,12 @@ function callerLocation(): string {
  * shows. A value lasts until a message changes it, until it expires, or
  * until its owner closes; each of the last two puts it back to `initial`.
  *
+ * @example
+ * ```ts
+ * const count = state({ initial: 0, on: { up: (n) => n + 1 } });
+ * // A control reads it with `view.state(count)` and changes it by returning `count.up()` from a press.
+ * ```
+ *
  * @param spec - The initial value, the handlers by message name, and the
  * lifetime: `expires`, when a value set by a message goes back to
  * `initial`, snapped to the beat unless `exact(...)`.
@@ -192,7 +198,7 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
   const ref: Record<string, unknown> = {};
   for (const handler of Object.keys(spec.on)) {
     ref[handler] = (...payload: readonly unknown[]) =>
-      makeDo({ kind: "message", state: definition, handler }, `${definition.name}.${handler}`, payload[0], payload.length > 0);
+      makeDo({ kind: "message", state: definition, handler }, payload[0], payload.length > 0);
   }
   Object.freeze(ref);
   definitions.set(ref, definition);

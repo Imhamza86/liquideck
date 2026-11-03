@@ -20,7 +20,7 @@
  * run to reality and reports how it went.
  */
 import type { SecretStore } from "./secret-store.js";
-import { createSource, type Source as SourceClient } from "./source-client.js";
+import { createSource, type Source as LiveSource } from "./source-client.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals } from "./source.js";
 import type { Effects, Feed, Source } from "./types.js";
@@ -149,8 +149,8 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
 export function liveWorld(options: LiveWorldOptions = {}): World {
   const store = options.secrets ?? NO_SECRETS;
   const log = options.log ?? ((line: string) => { console.error(line); });
-  /** The client that fetches each polled source, made at its first fetch. */
-  const clients = new Map<Source<unknown>, SourceClient<unknown>>();
+  /** The live source that fetches each polled source, made at its first fetch. */
+  const lives = new Map<Source<unknown>, LiveSource<unknown>>();
 
   return {
     async perform(request) {
@@ -161,17 +161,17 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     async fetch(source) {
       const internals = sourceInternals(source);
       if (internals.kind !== "polled") throw new TypeError(`${source.name} is a feed; only a polled source is fetched.`);
-      let client = clients.get(source);
-      if (client === undefined) {
-        client = createSource(internals.definition, {
+      let live = lives.get(source);
+      if (live === undefined) {
+        live = createSource(internals.definition, {
           secretStore: store,
           log: (entry) => {
             if (entry.event.type === "failure") log(`${entry.source}: ${entry.event.message}`);
           },
         });
-        clients.set(source, client);
+        lives.set(source, live);
       }
-      const event = await client.refresh();
+      const event = await live.refresh();
       if (event.type === "failure") throw new Error(event.message);
       return event.data;
     },

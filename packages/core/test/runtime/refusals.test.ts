@@ -21,6 +21,15 @@ const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: M
 
 const fixWhereToMake = "Make it in the key's factory, a container's content, or at module scope.";
 
+describe("a Do that no action, message or showPage made", () => {
+  // Do is opaque: a hand-built one carries no target, so performing it is refused.
+  it("is refused when its press is performed", () => {
+    const handBuilt = key({ show: () => label("x"), tap: () => ({ kind: "do" }) });
+    const running = mount(oneKey(handBuilt));
+    expect(() => { tap(running, 0, 0); }).toThrow("no action, UI state message or showPage made");
+  });
+});
+
 describe("UI state made while the deck draws or presses", () => {
   it("is refused in a key's show, naming the key", () => {
     const drawsState = key({ show: () => {

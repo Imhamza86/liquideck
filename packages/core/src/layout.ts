@@ -64,7 +64,7 @@ function placement(placed: readonly Placed[]): Placement {
  * @param row - The row, from 0 at the top.
  * @param column - The column, from 0 at the left.
  * @param control - What sits there; a container covers its area from here.
- * @returns The placement.
+ * @returns The placement, for `page`'s list.
  *
  * @public
  */
@@ -79,7 +79,7 @@ export function at(row: number, column: number, control: Key | Container): Place
  * @param row - The row, from 0 at the top.
  * @param column - The first key's column, from 0 at the left.
  * @param keys - The keys, left to right.
- * @returns The placement.
+ * @returns The placement, for `page`'s list.
  *
  * @public
  */
@@ -95,7 +95,7 @@ export function across(row: number, column: number, keys: readonly Key[]): Place
  * @param row - The top row, from 0 at the top.
  * @param column - The left column, from 0 at the left.
  * @param keys - Each column's keys, top to bottom, the columns left to right.
- * @returns The placement.
+ * @returns The placement, for `page`'s list.
  *
  * @public
  */
@@ -107,13 +107,11 @@ export function columns(row: number, column: number, keys: readonly (readonly Ke
  * A page: what is placed on it. On the device it is a page of the profile,
  * so the swipe flips it.
  *
- * @typeParam Name - The page's name.
- *
  * @public
  */
-export interface Page<Name extends string = string> {
+export interface Page {
   /** The page's name, as `showPage` and `view.page` give it. */
-  readonly name: Name;
+  readonly name: string;
 }
 
 const pages = new WeakMap<object, readonly Placement[]>();
@@ -142,8 +140,8 @@ export function pagePlacements(page: Page): readonly Placement[] {
  *
  * @public
  */
-export function page<const Name extends string>(name: Name, placed: readonly Placement[]): Page<Name> {
-  const made: Page<Name> = Object.freeze({ name });
+export function page(name: string, placed: readonly Placement[]): Page {
+  const made: Page = Object.freeze({ name });
   pages.set(made, Object.freeze([...placed]));
   return made;
 }
@@ -158,7 +156,7 @@ export function page<const Name extends string>(name: Name, placed: readonly Pla
  * @public
  */
 export function showPage(name: string): Do {
-  return makeDo({ kind: "page", page: name }, "showPage", name, true);
+  return makeDo({ kind: "page", page: name }, name, true);
 }
 
 /**
@@ -189,6 +187,9 @@ export interface DeckSpec {
    * The name of the page the deck starts on, from the deck clock when it
    * mounts. Left out, the first page. `mountDeck` throws for a name no page
    * has.
+   *
+   * @param now - The deck clock when the deck mounts, on the beat.
+   * @returns The name of the page to start on.
    */
   start?(now: Date): string;
   /** The dials by number, 1 to 6, left to right; the same on every page. Left out, or a number left out, a dial does nothing and its slice is blank. */
