@@ -22,7 +22,7 @@ const reading = (read: (view: View) => Reading<unknown>) =>
   key({ read, show: ({ value, stale }) => label(`${value === undefined ? "undefined" : JSON.stringify(value)}${stale ? " stale" : ""}`) });
 
 const liveDeck = (control: Parameters<typeof oneKey>[0], secrets: Readonly<Record<string, string>> = {}) =>
-  mountDeck(oneKey(control), { at: MONDAY, world: liveWorld({ secrets: storeWith(secrets), log: () => undefined }), log: () => undefined });
+  mountDeck(oneKey(control), { at: MONDAY, world: liveWorld({ secrets: storeWith(secrets) }), log: () => undefined });
 
 describe("a polled source", () => {
   it("is fetched when the deck mounts, then on its cadence, with its secrets", async () => {

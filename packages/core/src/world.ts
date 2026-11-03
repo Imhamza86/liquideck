@@ -103,15 +103,14 @@ export interface World {
 }
 
 /**
- * What a live world is given.
+ * What a live world needs from outside the deck: the secret store its
+ * sources, feeds and action groups read their declared secrets from.
  *
  * @public
  */
 export interface LiveWorldOptions {
   /** Where the secrets of sources and action groups are read. Left out, a store that holds nothing, so anything that declares a secret fails. */
   readonly secrets?: SecretStore;
-  /** Where a failed refresh is logged, one line each. Left out, the console's error stream. */
-  readonly log?: (line: string) => void;
 }
 
 /** The store a world made without one reads: nothing is ever stored in it. */
@@ -141,14 +140,17 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  * feeds connected, each with the secrets it declares read from the
  * store.
  *
- * @param options - The secret store and the log.
+ * When a polled source's fetch fails, the world's `fetch` rejects and the
+ * world logs nothing itself; the deck reports the failure once per reason,
+ * and once more when the source recovers.
+ *
+ * @param options - The secret store.
  * @returns A world for `mountDeck`.
  *
  * @public
  */
 export function liveWorld(options: LiveWorldOptions = {}): World {
   const store = options.secrets ?? NO_SECRETS;
-  const log = options.log ?? ((line: string) => { console.error(line); });
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
 
@@ -165,9 +167,10 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       if (live === undefined) {
         live = createSource(internals.definition, {
           secretStore: store,
-          log: (entry) => {
-            if (entry.event.type === "failure") log(`${entry.source}: ${entry.event.message}`);
-          },
+          // A failed fetch reaches the deck as a rejection, and the deck logs it
+          // once per reason, then once on recovery. The source's own default log
+          // would write every one to the console.
+          log: () => undefined,
         });
         lives.set(source, live);
       }
