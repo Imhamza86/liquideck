@@ -19,9 +19,15 @@
  * the control's `read`. The JSX `key` argument has no meaning here: a tree
  * is compared by value, not reconciled.
  *
+ * The entry also exports the drawing types its declarations name (`Node`,
+ * `Intrinsics`, `Children` and the types they are made of), the same types
+ * `@liquideck/core` exports, so its declarations stand on their own.
+ *
  * @packageDocumentation
  */
 import { flattenChildren, type Children, type Intrinsics, type Node } from "./draw/tree.js";
+
+export type { AnimateNode, Child, Children, Color, Easing, ElementNode, Intrinsics, Node, Paint, Presentation } from "./draw/tree.js";
 
 /**
  * A component: props in, a node out (or `null` for nothing).

@@ -4,12 +4,137 @@
 
 ```ts
 
-// Warning: (ae-forgotten-export) The symbol "Node" needs to be exported by the entry point jsx-dev-runtime.d.ts
-//
+// @public
+export interface AnimateNode {
+    // (undocumented)
+    readonly children?: readonly Child[];
+    readonly duration?: number | undefined;
+    // (undocumented)
+    readonly easing?: Easing | undefined;
+    // (undocumented)
+    readonly opacity?: readonly [number, number] | undefined;
+    readonly period?: number | undefined;
+    readonly rotate?: readonly [number, number] | undefined;
+    readonly scale?: readonly [number, number] | undefined;
+    // (undocumented)
+    readonly start?: Date | undefined;
+    // (undocumented)
+    readonly translate?: readonly [readonly [number, number], readonly [number, number]] | undefined;
+    // (undocumented)
+    readonly type: "animate";
+}
+
+// @public
+export type Child = Node | string;
+
+// @public
+export type Children = Child | null | undefined | false | readonly Children[];
+
+// @public
+export type Color = `#${string}`;
+
+// @public
+export type Component<Props> = (props: Props) => Node | null;
+
+// @public
+export type Easing = "linear" | "in" | "out" | "in-out" | "sine";
+
+// @public
+export type ElementNode = {
+    [Tag in keyof Intrinsics]: {
+        readonly type: Tag;
+        readonly children?: readonly Child[];
+    } & Intrinsics[Tag];
+}[keyof Intrinsics];
+
 // @public
 export function Fragment(props: {
     readonly children?: Children;
 }): Node;
+
+// @public
+export interface Intrinsics {
+    // (undocumented)
+    circle: Presentation & {
+        readonly cx: number;
+        readonly cy: number;
+        readonly r: number;
+    };
+    // (undocumented)
+    clipPath: {
+        readonly id: string;
+    };
+    // (undocumented)
+    defs: object;
+    // (undocumented)
+    ellipse: Presentation & {
+        readonly cx: number;
+        readonly cy: number;
+        readonly rx: number;
+        readonly ry: number;
+    };
+    // (undocumented)
+    g: Presentation;
+    // (undocumented)
+    line: Presentation & {
+        readonly x1: number;
+        readonly y1: number;
+        readonly x2: number;
+        readonly y2: number;
+    };
+    // (undocumented)
+    linearGradient: {
+        readonly id: string;
+        readonly x1?: number;
+        readonly y1?: number;
+        readonly x2?: number;
+        readonly y2?: number;
+    };
+    // (undocumented)
+    path: Presentation & {
+        readonly d: string;
+    };
+    // (undocumented)
+    polygon: Presentation & {
+        readonly points: string;
+    };
+    // (undocumented)
+    radialGradient: {
+        readonly id: string;
+        readonly cx?: number;
+        readonly cy?: number;
+        readonly r?: number;
+    };
+    // (undocumented)
+    rect: Presentation & {
+        readonly x?: number;
+        readonly y?: number;
+        readonly width: number;
+        readonly height: number;
+        readonly rx?: number;
+    };
+    // (undocumented)
+    stop: {
+        readonly offset: number;
+        readonly stopColor: Color;
+        readonly stopOpacity?: number;
+    };
+    // (undocumented)
+    text: Presentation & {
+        readonly x: number;
+        readonly y: number;
+        readonly fontSize?: number;
+        readonly fontWeight?: "normal" | "bold";
+        readonly textAnchor?: "start" | "middle" | "end";
+        readonly letterSpacing?: number;
+    };
+    // (undocumented)
+    tspan: Presentation & {
+        readonly x?: number;
+        readonly dy?: number;
+        readonly fontSize?: number;
+    };
+}
 
 // @public
 export namespace JSX {
@@ -17,7 +142,6 @@ export namespace JSX {
     export interface ElementChildrenAttribute {
         children: object;
     }
-    // Warning: (ae-forgotten-export) The symbol "Intrinsics" needs to be exported by the entry point jsx-dev-runtime.d.ts
     export type IntrinsicElements = {
         readonly [Tag in keyof Intrinsics]: Intrinsics[Tag] & {
             readonly children?: Children;
@@ -25,13 +149,32 @@ export namespace JSX {
     };
 }
 
-// Warning: (ae-forgotten-export) The symbol "Component" needs to be exported by the entry point jsx-dev-runtime.d.ts
-//
 // @public
 export function jsxDEV(type: keyof Intrinsics | Component<never>, props: object): Node;
 
-// Warnings were encountered during analysis:
-//
-// src/jsx-runtime.ts:69:35 - (ae-forgotten-export) The symbol "Children" needs to be exported by the entry point jsx-dev-runtime.d.ts
+// @public
+export type Node = ElementNode | AnimateNode;
+
+// @public
+export type Paint = Color | "none" | `url(#${string})`;
+
+// @public
+export interface Presentation {
+    // (undocumented)
+    readonly clipPath?: `url(#${string})`;
+    // (undocumented)
+    readonly fill?: Paint;
+    // (undocumented)
+    readonly opacity?: number;
+    // (undocumented)
+    readonly stroke?: Paint;
+    // (undocumented)
+    readonly strokeDasharray?: string;
+    // (undocumented)
+    readonly strokeLinecap?: "butt" | "round" | "square";
+    // (undocumented)
+    readonly strokeWidth?: number;
+    readonly transform?: string;
+}
 
 ```
