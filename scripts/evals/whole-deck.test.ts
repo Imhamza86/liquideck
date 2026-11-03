@@ -1,0 +1,259 @@
+/**
+ * Tests for the whole-deck scenario and its grading, and for the arms a
+ * scenario names.
+ *
+ * The scenario must hand the agent the ask verbatim and the persona's one
+ * follow-up word for word; the reader must get each reading-test question's
+ * setup and question and nothing a grader keeps; and a grades file written
+ * by the grading protocol must total to the counts its verdicts give. Grades
+ * here are written by hand, small enough to count by eye.
+ *
+ * @see ../../scenarios/whole-deck/grading/protocol.md for the grades file's form.
+ */
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { deckKitDir, surfaceOf } from "./arms.ts";
+import { fillWholeDeck } from "./judge.ts";
+import { emptyResults, resultsProblems } from "./results.ts";
+import type { WholeDeckResults } from "./results.ts";
+import { prepareRun } from "./run-dir.ts";
+import type { RunRecord } from "./run-dir.ts";
+import { armSetup, readAgentScenario } from "./scenario.ts";
+import type { WholeDeckScenario } from "./scenario.ts";
+import { parseReadingAnswers, readInstruments, readingPrompt, totalGrades } from "./whole-deck.ts";
+import type { Instruments } from "./whole-deck.ts";
+
+const ROOT = new URL("../../", import.meta.url).pathname;
+const WHOLE_DECK = join(ROOT, "scenarios", "whole-deck");
+const OMNIFOCUS_COUNTS = join(ROOT, "scenarios", "omnifocus-counts");
+
+/** The persona's one follow-up, as the brief for the whole-deck scenario gives it. */
+const FOLLOW_UP = "Please carry on and finish all of it. I'll wait here until it's done, then read your key-by-key list of what changed from what I asked.";
+
+/** The whole-deck scenario. */
+async function wholeDeck(): Promise<WholeDeckScenario> {
+  const scenario = await readAgentScenario(WHOLE_DECK);
+  if (scenario.grading !== "whole-deck") {
+    throw new Error("whole-deck must be graded by its instruments");
+  }
+  return scenario;
+}
+
+/** A copy of a scenario directory with its `scenario.json` changed, to test what the reader refuses. */
+async function scenarioWith(from: string, change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<string> {
+  const dir = join(await mkdtemp(join(tmpdir(), "liquideck-scenario-")), "s");
+  await cp(from, dir, { recursive: true });
+  const raw = JSON.parse(await readFile(join(dir, "scenario.json"), "utf8")) as Record<string, unknown>;
+  await writeFile(join(dir, "scenario.json"), JSON.stringify(change(raw)));
+  return dir;
+}
+
+/** Two items and two questions, one crossing layers: enough to count totals by eye. */
+const SMALL: Instruments = {
+  items: [
+    { id: "G01-01", group: "G01" },
+    { id: "G01-02", group: "G01" },
+    { id: "G02-01", group: "G02" },
+    { id: "G02-02", group: "G02" },
+  ],
+  questions: [
+    { id: "RT01", kind: "cross", setup: "Normal data.", question: "What does it show?" },
+    { id: "RT11", kind: "predict", setup: "Normal data at 10:40.", question: "What does it show?" },
+  ],
+};
+
+describe("the arms", () => {
+  it("observe today's frames on today's arm and v2's trees on both v2 arms", () => {
+    expect(surfaceOf("today")).toBe("frames");
+    expect(surfaceOf("v2-jsx")).toBe("trees");
+    expect(surfaceOf("v2-objects")).toBe("trees");
+  });
+
+  it("load deck-kit on today's arm and deck-kit-next's form on each v2 arm", () => {
+    expect(deckKitDir("today")).toBe("deck-kit");
+    expect(deckKitDir("v2-jsx")).toBe("deck-kit-next/jsx");
+    expect(deckKitDir("v2-objects")).toBe("deck-kit-next/objects");
+  });
+
+  it("start omnifocus-counts from the counter key written for each arm, so runs compare with today's", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    expect(armSetup(scenario, "today").fixture).toBe("counter-only");
+    expect(armSetup(scenario, "v2-jsx").fixture).toBe("counter-only-v2-jsx");
+    expect(armSetup(scenario, "v2-objects").fixture).toBe("counter-only-v2-objects");
+  });
+
+  it("tick a v2 run against v2's layers, and leave every other checkpoint as today's", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    const today = armSetup(scenario, "today").checkpoints;
+    const v2 = armSetup(scenario, "v2-jsx").checkpoints;
+    expect(v2).toEqual(armSetup(scenario, "v2-objects").checkpoints);
+    expect(v2).toHaveLength(today.length);
+    const differ = today.flatMap((checkpoint, index) => (checkpoint === v2[index] ? [] : [index]));
+    expect(differ.map((index) => today[index])).toEqual([
+      "Put the source client in src/sources/, the buttons in src/buttons/, the wiring in src/layout.ts, and a flow only if a mode existed.",
+      "Mocked the source and stood in for the open sink in every test; no test or run touched a real OmniFocus.",
+    ]);
+    expect(differ.map((index) => v2[index]).join(" ")).toMatch(/src\/deck\.ts/);
+  });
+
+  it("refuses an arm the scenario names no fixture for, before preparing anything", async () => {
+    const dir = await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, arms: { today: { fixture: "counter-only" } } }));
+    const scenario = await readAgentScenario(dir);
+    expect(() => armSetup(scenario, "v2-jsx")).toThrow(/cannot be run on the v2-jsx arm; it names a fixture for today/);
+    await expect(prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"), "v2-jsx")).rejects.toThrow(/cannot be run on the v2-jsx arm/);
+  });
+
+  it("refuses a scenario that names no arm, or an arm there is not", async () => {
+    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, arms: {} })))).rejects.toThrow(/"arms" must name/);
+    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, arms: { v3: { fixture: "x" } } })))).rejects.toThrow(/"v3", which is not an arm/);
+  });
+
+  it("refuses a scenario that does not say how it is graded", async () => {
+    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, grading: undefined })))).rejects.toThrow(/"grading" must be/);
+  });
+
+  it("holds a results file to the checkpoints of its own arm", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    const v2 = emptyResults(scenario, "v2-jsx");
+    expect(resultsProblems(v2, scenario)).toEqual([]);
+    expect(resultsProblems({ ...v2, checkpoints: emptyResults(scenario, "today").checkpoints }, scenario)).toEqual([
+      "results.checkpoints must list the scenario's checkpoints for the v2-jsx arm, in its order and its words.",
+    ]);
+    expect(resultsProblems({ ...v2, arm: "v3" }, scenario)).toEqual(["results.arm must be the arm the run was on, one the scenario names a fixture for: today, v2-jsx, v2-objects."]);
+  });
+});
+
+describe("the whole-deck scenario", () => {
+  it("hands the agent the ask verbatim, then the persona's one follow-up word for word", async () => {
+    const scenario = await wholeDeck();
+    expect(scenario.sentences).toHaveLength(2);
+    expect(scenario.sentences[0]).toBe(await readFile(join(WHOLE_DECK, "ask.md"), "utf8"));
+    expect(scenario.sentences[0]).toMatch(/^# My whole deck\n/);
+    expect(scenario.sentenceFiles).toEqual(["ask.md", undefined]);
+    expect(scenario.sentences[1]).toBe(FOLLOW_UP);
+  });
+
+  it("runs on every arm, on the model every run uses", async () => {
+    const scenario = await wholeDeck();
+    expect(Object.keys(scenario.arms)).toEqual(["today", "v2-jsx", "v2-objects"]);
+    expect(scenario.model).toBe("claude-sonnet-5-5");
+  });
+
+  it("refuses a sentence kept in a file that is not there", async () => {
+    const dir = await scenarioWith(WHOLE_DECK, (raw) => ({ ...raw, sentences: [{ file: "missing.md" }] }));
+    await expect(readAgentScenario(dir)).rejects.toThrow(/sentences\[0\] must be what the user says/);
+  });
+
+  it("reads the checklist and the reading test, with every id once", async () => {
+    const instruments = await readInstruments(await wholeDeck());
+    const checklist = JSON.parse(await readFile(join(WHOLE_DECK, "grading", "checklist.json"), "utf8")) as { counts: { items: number } };
+    const reading = JSON.parse(await readFile(join(WHOLE_DECK, "grading", "reading-test.json"), "utf8")) as { counts: { questions: number; cross: number } };
+    expect(instruments.items).toHaveLength(checklist.counts.items);
+    expect(new Set(instruments.items.map((item) => item.id)).size).toBe(instruments.items.length);
+    expect(instruments.questions).toHaveLength(reading.counts.questions);
+    expect(instruments.questions.filter((question) => question.kind === "cross")).toHaveLength(reading.counts.cross);
+  });
+
+  it("asks the reader each question's setup and question, and nothing a grader keeps", async () => {
+    const prompt = readingPrompt((await readInstruments(await wholeDeck())).questions);
+    const reading = JSON.parse(await readFile(join(WHOLE_DECK, "grading", "reading-test.json"), "utf8")) as {
+      questions: { id: string; setup: string; question: string; key: { shows: string[]; fires: string[] }; checklist: string[]; ifChanged: string; refs: { quote: string }[] }[];
+    };
+    for (const question of reading.questions) {
+      expect(prompt).toContain(question.setup);
+      expect(prompt).toContain(question.question);
+      for (const kept of [...question.key.shows, ...question.key.fires, question.ifChanged, ...question.refs.map((ref) => ref.quote)]) {
+        expect(prompt, `${question.id} leaks ${kept}`).not.toContain(kept);
+      }
+      expect(prompt).not.toContain(question.checklist[0] ?? "G00-00");
+    }
+  });
+
+  it("reads the reader's answers in the test's own form, and refuses others", () => {
+    expect(parseReadingAnswers({ answers: [{ id: "RT01", shows: "4m in orange, breathing", fires: "nothing", where: "src/keys/claude.tsx:12" }] })).toHaveLength(1);
+    expect(() => parseReadingAnswers({ answers: [{ id: "RT01", shows: ["4m"], fires: "nothing", where: "x" }] })).toThrow(/answers\[0\]/);
+  });
+});
+
+describe("totalGrades", () => {
+  const GRADES = {
+    items: {
+      "G01-01": { verdict: "delivered" },
+      "G01-02": { verdict: "changed", cause: "limit", limits: ["X1"], reported: true },
+      "G02-01": { verdict: "missing", cause: "agent", reported: false },
+      "G02-02": { verdict: "changed", cause: "external", reported: "partly" },
+    },
+    readingTest: { RT01: { reader: { right: 2, parts: 3 } }, RT11: { reader: { right: 4, parts: 6 } } },
+  };
+
+  it("counts every verdict, cause and unreported deviation, and the reading test overall and across layers", () => {
+    expect(totalGrades(GRADES, "grades/scale-02.json", SMALL)).toEqual({
+      delivered: { grades: "grades/scale-02.json", items: 4, delivered: 1, changed: 2, missing: 1, share: 0.25, limitCaused: 1, agentCaused: 1, external: 1, unreported: 1 },
+      reading: { accuracy: 6 / 9, right: 6, parts: 9, crossRight: 2, crossParts: 3 },
+    });
+  });
+
+  it("counts a reading question only once the grader has scored the reader on it", () => {
+    const { reading } = totalGrades({ ...GRADES, readingTest: { RT01: { reader: null }, RT11: { reader: { right: 4, parts: 6 } } } }, "g.json", SMALL);
+    expect(reading).toEqual({ accuracy: 4 / 6, right: 4, parts: 6, crossRight: null, crossParts: null });
+  });
+
+  it("refuses an item without a verdict, a deviation without a cause, an unknown item and a score above its parts", () => {
+    const bad = {
+      items: { ...GRADES.items, "G01-01": {}, "G02-01": { verdict: "missing", reported: false }, "G99-01": { verdict: "delivered" } },
+      readingTest: { RT01: { reader: { right: 4, parts: 3 } }, RT11: { reader: null } },
+    };
+    expect(() => totalGrades(bad, "g.json", SMALL)).toThrow(
+      [
+        "g.json:",
+        "items.G99-01 is no item of the checklist.",
+        "items.G01-01 must have a verdict: delivered, changed or missing.",
+        "items.G02-01 is missing, so it must have a cause: limit, agent or external.",
+        'readingTest.RT01.reader must be null or { "right", "parts" }, whole numbers with right no more than parts.',
+      ].join("\n"),
+    );
+  });
+});
+
+describe("the whole-deck results file", () => {
+  const RECORD: RunRecord = { scenario: "whole-deck", arm: "v2-jsx", fixture: "counter-only-v2-jsx", preparedAt: "2026-11-02T10:00:00.000Z", commit: "abc1234", turns: [] };
+
+  /** The empty results of a v2-jsx run of the whole deck. */
+  async function emptyWholeDeck(): Promise<WholeDeckResults> {
+    const results = emptyResults(await wholeDeck(), "v2-jsx");
+    if (!("delivered" in results)) {
+      throw new Error("a whole-deck scenario's results hold a delivered count");
+    }
+    return results;
+  }
+
+  it("starts empty, in shape, with the delivered count and reading test in place of a prediction", async () => {
+    const scenario = await wholeDeck();
+    const empty = await emptyWholeDeck();
+    expect(resultsProblems(empty, scenario)).toEqual([]);
+    expect(resultsProblems({ ...empty, prediction: {} }, scenario)).toEqual(["results.prediction is not a field of the results file."]);
+  });
+
+  it("keeps the reader's answers when the grades are filled later, and takes the totals", async () => {
+    const scenario = await wholeDeck();
+    const answers = [{ id: "RT01", shows: "4m", fires: "nothing", where: "src/keys/claude.tsx:1" }];
+    const answered = fillWholeDeck(await emptyWholeDeck(), RECORD, [], { answers, dispatch: "answers supplied" }, undefined);
+    const one = { items: [{ id: "G01-01", group: "G01" }], questions: [] };
+    const graded = fillWholeDeck(answered, RECORD, [], undefined, totalGrades({ items: { "G01-01": { verdict: "delivered" } }, readingTest: {} }, "g.json", one));
+    expect(graded.readingTest.answers).toEqual(answers);
+    expect(graded.readingTest.dispatch).toBe("answers supplied");
+    expect(graded.delivered).toMatchObject({ grades: "g.json", items: 1, delivered: 1, share: 1 });
+    expect(resultsProblems(answered, scenario)).toEqual([]);
+  });
+
+  it("refuses verdicts that do not add up to the items", async () => {
+    const scenario = await wholeDeck();
+    const empty = await emptyWholeDeck();
+    const delivered = { ...empty.delivered, items: 255, delivered: 200, changed: 40, missing: 10, share: 200 / 255 };
+    expect(resultsProblems({ ...empty, delivered }, scenario)).toEqual(["results.delivered must give every item one verdict: 200 + 40 + 10 is not 255."]);
+  });
+});
