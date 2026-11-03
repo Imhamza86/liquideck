@@ -22,7 +22,7 @@ const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: M
 
 /** A key that shows a state's value and sends `message` on a tap. */
 const showing = <S>(ref: StateRef<S>, tap: Do) =>
-  key({ read: (view) => view.get(ref), show: (value) => label(String(value)), tap });
+  key({ read: (view) => view.state(ref), show: (value) => label(String(value)), tap });
 
 /** A state holding a string, set by a message. */
 const word = (spec: { readonly expires?: (value: string) => Date | undefined } = {}) =>
@@ -138,7 +138,7 @@ describe("the owner closes", () => {
     const item = state({ initial: undefined as string | undefined, on: { show: (_item: string | undefined, { payload }: Message<string | undefined>) => payload } });
     const row = container({
       area: { rows: 1, columns: 2 },
-      shows: (view) => view.get(item),
+      shows: (view) => view.state(item),
       content: (shown) => {
         const chosen = word();
         return [showing(chosen, setTo(chosen, `chosen in ${shown}`))];
@@ -183,7 +183,7 @@ describe("the owner closes", () => {
       area: { rows: 1, columns: 1 },
       // Shown for 1 s after opening, hidden for the next second, then shown again.
       shows: (view) => {
-        const since = view.now.getTime() - view.get(opened).getTime();
+        const since = view.now.getTime() - view.state(opened).getTime();
         return since < 1_000 || since >= 2_000 ? "x" : undefined;
       },
       content: () => {

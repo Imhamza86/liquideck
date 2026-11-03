@@ -23,7 +23,7 @@ const LEVELS: Readonly<Record<"info" | "urgent", { readonly background: Color; r
 const dismissed = state({ initial: -1, on: { upTo: (_, { payload: seq }: Message<number>) => seq } });
 
 export const toast = stripLayer({
-  read: (view) => ({ latest: view.data(notifications).value?.at(-1), dismissedUpTo: view.get(dismissed), now: view.now }),
+  read: (view) => ({ latest: view.data(notifications).value?.at(-1), dismissedUpTo: view.state(dismissed), now: view.now }),
   draw: ({ latest, dismissedUpTo, now }) => {
     if (latest === undefined || latest.seq <= dismissedUpTo) return null;
     const { background, stays } = LEVELS[latest.level];

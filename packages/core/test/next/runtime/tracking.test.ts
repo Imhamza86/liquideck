@@ -60,7 +60,7 @@ describe("tracked reads", () => {
     const mine = state({ initial: 0, on: { up: (n: number) => n + 1 } });
     const other = state({ initial: 0, on: { up: (n: number) => n + 1 } });
     const reads = key({
-      read: (view) => view.get(mine),
+      read: (view) => view.state(mine),
       show: (n) => {
         shown += 1;
         return label(String(n));

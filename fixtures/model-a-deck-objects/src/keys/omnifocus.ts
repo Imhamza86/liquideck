@@ -21,7 +21,7 @@ const tasksIn = (view: View, list: List) => (view.data(omnifocus).value?.[list] 
 
 /** The list the cascade shows: open, and with tasks left. */
 const shownList = (view: View) => {
-  const list = openList(view.get(cascade), view.now);
+  const list = openList(view.state(cascade), view.now);
   return list !== undefined && tasksIn(view, list).length > 0 ? list : undefined;
 };
 
@@ -60,7 +60,7 @@ export const cascadeRow = container({
     });
     return (view) => {
       const tasks = tasksIn(view, list);
-      const task = tasks.find((each) => each.id === view.get(chosen));
+      const task = tasks.find((each) => each.id === view.state(chosen));
       if (task !== undefined) {
         const finish = tasks.length === 1 ? cascade.close() : cascade.touch();
         return [

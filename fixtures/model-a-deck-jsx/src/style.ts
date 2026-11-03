@@ -33,7 +33,7 @@ const LOOKS: Readonly<Record<DayLook, { readonly roles: Partial<Record<RoleName,
 };
 
 export const style = defineStyle(roles, {
-  look: (view) => LOOKS[dayLook(view.now, view.get(night).on)],
+  look: (view) => LOOKS[dayLook(view.now, view.state(night).on)],
   key: (tree, role, look) => ((role === undefined ? undefined : look.roles[role]) ?? look.other)(tree),
   strip: (tree, _role, look) => look.strip(tree),
 });

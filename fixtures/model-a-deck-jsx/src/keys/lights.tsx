@@ -32,7 +32,7 @@ const powerToggle = (id: LightId, light: Light | undefined): Do | undefined => (
 export function lightKey(id: LightId) {
   const label = labelOf(id);
   return key({
-    read: (view) => ({ light: lightIn(view.data(govee).value, id), stale: view.data(govee).stale, driven: view.get(goveeDial).light === id }),
+    read: (view) => ({ light: lightIn(view.data(govee).value, id), stale: view.data(govee).stale, driven: view.state(goveeDial).light === id }),
     role: roles.light,
     show: ({ light, stale, driven }) => {
       const { icon, lit, says } = LOOKS[statusOf(light)];
@@ -61,7 +61,7 @@ const MODES: Readonly<
 };
 
 const readDial = (view: View) => {
-  const driving = view.get(goveeDial);
+  const driving = view.state(goveeDial);
   return { id: driving.light, light: lightIn(view.data(govee).value, driving.light), mode: modeNow(driving, view.now) };
 };
 

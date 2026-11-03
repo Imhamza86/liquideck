@@ -508,7 +508,7 @@ class Running {
         deps?.sources.set(source, state.version);
         return self.reading(state) as Reading<Data>;
       },
-      get<S>(ref: StateRef<S>): S {
+      state<S>(ref: StateRef<S>): S {
         const definition = stateDefinition(ref);
         deps?.states.set(definition, self.stateVersions.get(definition) ?? 0);
         return self.valueOf(definition) as S;

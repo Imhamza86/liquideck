@@ -58,7 +58,7 @@ export type Messages<S, Handlers> = {
 };
 
 /**
- * A piece of UI state: read with `view.get(state)`, changed by its messages.
+ * A piece of UI state: read with `view.state(state)`, changed by its messages.
  *
  * @public
  */
@@ -116,7 +116,7 @@ const definitions = new WeakMap<object, StateDefinition>();
  */
 export function stateDefinition(ref: StateRef<unknown>): StateDefinition {
   const found = definitions.get(ref);
-  if (found === undefined) throw new TypeError("view.get was given something state(...) did not make.");
+  if (found === undefined) throw new TypeError("view.state was given something state(...) did not make.");
   return found;
 }
 

@@ -716,9 +716,9 @@ export interface TreeProjection {
 // @public
 export interface View {
     data<Data>(source: Source<Data>): Reading<Data>;
-    get<S>(state: StateRef<S>): S;
     readonly now: Date;
     readonly page: string;
+    state<S>(state: StateRef<S>): S;
 }
 
 // @public

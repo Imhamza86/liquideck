@@ -15,7 +15,7 @@ export const clockKey = key({
 });
 
 export const nightKey = key({
-  read: (view) => view.get(night).on,
+  read: (view) => view.state(night).on,
   role: roles.night,
   show: (on) => <Icon name="moon" color={PALETTE.indigo} glow={on ? 1 : 0} label="night" />,
   tap: night.toggle(),

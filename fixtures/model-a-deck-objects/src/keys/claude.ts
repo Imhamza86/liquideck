@@ -23,7 +23,7 @@ const needsMe = (state: ClaudeState) => NEEDS_ME.includes(state);
 /** What a session key reads: every session (to count the overflow), its own, and the time. */
 const readSessions = (view: View, index: number) => {
   const { value, stale } = view.data(claude);
-  return { sessions: value?.sessions, session: value?.sessions[index], stale, seen: view.get(claudeSeen), now: view.now };
+  return { sessions: value?.sessions, session: value?.sessions[index], stale, seen: view.state(claudeSeen), now: view.now };
 };
 
 export function sessionKey(index: 0 | 1 | 2 | 3) {

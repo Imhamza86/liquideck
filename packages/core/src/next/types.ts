@@ -127,5 +127,5 @@ export interface View {
   /** What the deck last heard from a source. */
   data<Data>(source: Source<Data>): Reading<Data>;
   /** A piece of UI state's value, for the owner this control belongs to. */
-  get<S>(state: StateRef<S>): S;
+  state<S>(state: StateRef<S>): S;
 }
