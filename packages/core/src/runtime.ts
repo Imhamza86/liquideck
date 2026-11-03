@@ -225,7 +225,15 @@ export interface MountedDeck {
 
 // ================================================================ internals
 
-/** How many controls may move and still be drawn on every frame. */
+/**
+ * How many controls may move and still be drawn on every frame. Past it the
+ * moving trees are drawn on the beat instead. The device check measured the
+ * rule: with 36 keys, or 42 controls, moving at 16 frames a second ("over
+ * cap → beat") the deck sent 288 and 336 images a second, kept every control
+ * moving at about 12 a second, and left no backlog (drain 267 to 302 ms
+ * against about 180 to 270 ms for one key). See
+ * `findings/08-device-checks.md`, check 2.
+ */
 const MOVING_PER_FRAME = Math.floor(IMAGES_PER_SECOND / (1000 / FRAME_MS));
 
 /** What a read touched, with the versions it saw. */
@@ -250,6 +258,12 @@ interface SourceState {
   readonly source: Source<unknown>;
   value: unknown;
   stale: boolean;
+  /**
+   * The reason the source's last failure was logged, while it is failing;
+   * `undefined` once it has recovered. A failure is logged only when it
+   * differs from this, so an outage reads as one line, not one per attempt.
+   */
+  failure: string | undefined;
   version: number;
   /** For a feed: the next event's number. */
   seq: number;
@@ -733,6 +747,7 @@ class Running {
         source,
         value: undefined,
         stale: false,
+        failure: undefined,
         version: 0,
         seq: 1,
         everConnected: false,
@@ -859,7 +874,9 @@ class Running {
    * Fetch a polled source once through the world. The next fetch is due one
    * cadence after this one answers, so a slow fetch is never doubled. Data
    * outside the source's shape is a failed fetch: the source keeps its last
-   * data, marked stale, and the log says what was outside.
+   * data, marked stale, and the log says what was outside. A failure is
+   * logged once, again only when its reason changes, and a recovery is logged
+   * once.
    */
   private poll(state: SourceState): void {
     const internals = sourceInternals(state.source);
@@ -870,7 +887,7 @@ class Running {
     const failed = (why: string) => {
       state.stale = true;
       this.bumpSource(state);
-      this.log(`${state.source.name}: ${why}`);
+      this.logFailure(state, why);
     };
     this.world.fetch(state.source).then(
       (data) => {
@@ -878,7 +895,10 @@ class Running {
         state.nextPollAt = this.clock + cadence;
         const violations = schemaViolations(schemaFor(state.source.shape), data);
         if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
-        else this.takeReport(state, data, startedAt);
+        else {
+          this.logRecovery(state);
+          this.takeReport(state, data, startedAt);
+        }
         this.changed();
       },
       (error: unknown) => {
@@ -888,6 +908,24 @@ class Running {
         this.changed();
       },
     );
+  }
+
+  /** Log a source's failure unless the log already says the source is failing for this same reason. */
+  private logFailure(state: SourceState, why: string): void {
+    if (state.failure === why) return;
+    state.failure = why;
+    this.log(`${state.source.name}: ${why}`);
+  }
+
+  /**
+   * Log, once, that a failing source is working again: a polled source's
+   * fetch gave data in its shape, a feed delivered an event. Nothing is
+   * logged for a source that was not failing.
+   */
+  private logRecovery(state: SourceState): void {
+    if (state.failure === undefined) return;
+    state.failure = undefined;
+    this.log(`${state.source.name}: recovered`);
   }
 
   /** Connect a feed through the world, and connect again when the connection ends or fails. */
@@ -901,7 +939,7 @@ class Running {
       state.connection = undefined;
       state.stale = true;
       this.bumpSource(state);
-      if (why !== undefined) this.log(`${state.source.name}: ${why}`);
+      if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
       this.changed();
@@ -911,6 +949,7 @@ class Running {
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
+            this.logRecovery(state);
             this.receive(state, event);
             this.changed();
           }
