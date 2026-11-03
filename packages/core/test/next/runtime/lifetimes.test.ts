@@ -1,0 +1,194 @@
+/**
+ * UI state's owners and lifetimes, from decision 2 of the simplification
+ * pass.
+ *
+ * - The owner is where `state(...)` is called: the deck (module scope or a
+ *   factory) or a container's content. A value lives in the running deck,
+ *   so two decks running the same module each have their own.
+ * - The four lifetimes: until changed; until it expires (snapped up to the
+ *   beat unless `exact`); until the `clearedBy` source reports data; until
+ *   the owning container closes, or shows a different item.
+ *
+ * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 2
+ */
+import { describe, expect, it } from "vitest";
+
+import { at, container, defineSource, exact, key, mountDeck, state, type Do, type Message, type Source, type StateRef } from "../../../src/next/index.js";
+import { MONDAY, label, onePage, oneKey } from "./helpers.js";
+
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, mode: "record" });
+
+/** A key that shows a state's value and sends `message` on a tap. */
+const showing = <S>(ref: StateRef<S>, tap: Do) =>
+  key({ read: (view) => view.get(ref), show: (value) => label(String(value)), tap });
+
+/** A state holding a string, set by a message. */
+const word = (spec: { readonly expires?: (value: string) => Date | undefined; readonly clearedBy?: Source<unknown> } = {}) =>
+  state({ initial: "initial", on: { set: (_value: string, { payload }: Message<string>) => payload }, ...spec });
+
+const setTo = (ref: ReturnType<typeof word>, value: string) => ref.set(value);
+
+describe("until changed", () => {
+  it("keeps a value set by a message however long the deck runs", async () => {
+    const held = word();
+    const running = mount(oneKey(showing(held, setTo(held, "set"))));
+    await running.pressKey(0, 0, "tap");
+    await running.advance(24 * 60 * 60_000);
+    expect(running.key(0, 0).texts).toEqual(["set"]);
+  });
+});
+
+describe("expires", () => {
+  it("goes back to initial on the beat at or after the moment expires gives", async () => {
+    const at = { value: undefined as Date | undefined };
+    const timed = state({
+      initial: "initial",
+      on: {
+        set: (_value: string, { now }: Message) => {
+          at.value = now;
+          return "set";
+        },
+      },
+      expires: () => (at.value === undefined ? undefined : new Date(at.value.getTime() + 1_010)),
+    });
+    const running = mount(oneKey(showing(timed, timed.set())));
+    await running.advance(50);
+    await running.pressKey(0, 0, "tap");
+    // The message's now is the beat at or after 10:40:00.050.
+    expect(at.value).toEqual(new Date("2026-11-02T10:40:00.125"));
+    // 00.125 + 1.010 = 01.135, which snaps up to 01.250.
+    await running.advance(1_249 - 50);
+    expect(running.key(0, 0).texts).toEqual(["set"]);
+    await running.advance(1);
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+
+  it("goes back exactly at an exact moment", async () => {
+    const timed = word({ expires: () => exact(new Date(MONDAY.getTime() + 1_135)) });
+    const running = mount(oneKey(showing(timed, setTo(timed, "set"))));
+    await running.pressKey(0, 0, "tap");
+    await running.advance(1_134);
+    expect(running.key(0, 0).texts).toEqual(["set"]);
+    await running.advance(1);
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+
+  it("takes the value set again, with its own expiry", async () => {
+    let ends = MONDAY.getTime() + 1_000;
+    const timed = word({ expires: () => new Date(ends) });
+    const running = mount(oneKey(showing(timed, setTo(timed, "set"))));
+    await running.pressKey(0, 0, "tap");
+    ends += 5_000;
+    await running.pressKey(0, 0, "tap");
+    await running.advance(1_000);
+    expect(running.key(0, 0).texts).toEqual(["set"]);
+    await running.advance(5_000);
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+});
+
+describe("clearedBy", () => {
+  const pending = defineSource({ name: "pending", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
+
+  it("goes back to initial when the source next reports data, and not when its refresh fails", async () => {
+    const note = word({ clearedBy: pending });
+    const running = mount(oneKey(showing(note, setTo(note, "noted"))));
+    await running.report(pending, { count: 1 });
+    await running.pressKey(0, 0, "tap");
+    await running.fail(pending, "offline");
+    expect(running.key(0, 0).texts).toEqual(["noted"]);
+    await running.report(pending, { count: 2 });
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+});
+
+describe("owners", () => {
+  it("gives each running deck its own value of a module's state", async () => {
+    const shared = word();
+    const deck = oneKey(showing(shared, setTo(shared, "pressed")));
+    const [first, second] = [mount(deck), mount(deck)];
+    await first.pressKey(0, 0, "tap");
+    expect([first.key(0, 0).texts, second.key(0, 0).texts]).toEqual([["pressed"], ["initial"]]);
+  });
+
+  it("gives each factory call its own value, and couples two factories given one state", async () => {
+    const own = () => {
+      const mine = word();
+      return showing(mine, setTo(mine, "mine"));
+    };
+    const shared = word();
+    const sharing = () => showing(shared, setTo(shared, "ours"));
+    const running = mount(onePage(at(0, 0, own()), at(0, 1, own()), at(1, 0, sharing()), at(1, 1, sharing())));
+    await running.pressKey(0, 0, "tap");
+    await running.pressKey(1, 0, "tap");
+    expect([0, 1].map((column) => running.key(0, column).texts[0])).toEqual(["mine", "initial"]);
+    expect([0, 1].map((column) => running.key(1, column).texts[0])).toEqual(["ours", "ours"]);
+  });
+});
+
+describe("the owner closes", () => {
+  /** A deck where the key at 3,0 picks the item a container over row 0 shows, and the container's one key holds content-owned state. */
+  const containerDeck = () => {
+    const item = state({ initial: undefined as string | undefined, on: { show: (_item: string | undefined, { payload }: Message<string | undefined>) => payload } });
+    const row = container({
+      area: { rows: 1, columns: 2 },
+      shows: (view) => view.get(item),
+      content: (shown) => {
+        const chosen = word();
+        return [showing(chosen, setTo(chosen, `chosen in ${shown}`))];
+      },
+    });
+    const picks = (value: string | undefined, column: number) => at(3, column, key({ show: () => null, tap: item.show(value) }));
+    return onePage(at(0, 0, row), picks("a", 0), picks("b", 1), picks(undefined, 2));
+  };
+
+  it("keeps the container's state across redraws while it shows one item", async () => {
+    const running = mount(containerDeck());
+    await running.pressKey(3, 0, "tap");
+    await running.pressKey(0, 0, "tap");
+    await running.advance(60_000);
+    expect(running.key(0, 0).texts).toEqual(["chosen in a"]);
+    expect(running.key(0, 1).shows).toBeNull();
+  });
+
+  it("drops the container's state when it closes, so it shows afresh", async () => {
+    const running = mount(containerDeck());
+    await running.pressKey(3, 0, "tap");
+    await running.pressKey(0, 0, "tap");
+    await running.pressKey(3, 2, "tap");
+    expect(running.key(0, 0).shows).toBeNull();
+    await running.pressKey(3, 0, "tap");
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+
+  it("is keyed by its item: a different item closes it and shows it afresh", async () => {
+    const running = mount(containerDeck());
+    await running.pressKey(3, 0, "tap");
+    await running.pressKey(0, 0, "tap");
+    await running.pressKey(3, 1, "tap");
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+    await running.pressKey(3, 0, "tap");
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+
+  it("closes on the beat its shows stops returning an item, even if it reads the same item again later", async () => {
+    const opened = state({ initial: new Date(0), on: { open: (_at: Date, { now }: Message) => now } });
+    const flicker = container({
+      area: { rows: 1, columns: 1 },
+      // Shown for 1 s after opening, hidden for the next second, then shown again.
+      shows: (view) => {
+        const since = view.now.getTime() - view.get(opened).getTime();
+        return since < 1_000 || since >= 2_000 ? "x" : undefined;
+      },
+      content: () => {
+        const chosen = word();
+        return [showing(chosen, setTo(chosen, "chosen"))];
+      },
+    });
+    const running = mount(onePage(at(0, 0, flicker), at(3, 0, key({ show: () => null, tap: opened.open() }))));
+    await running.pressKey(3, 0, "tap");
+    await running.pressKey(0, 0, "tap");
+    await running.advance(2_500);
+    expect(running.key(0, 0).texts).toEqual(["initial"]);
+  });
+});
