@@ -3,7 +3,10 @@
 Work stayed in the pivot worktree on `claude/pivot`. Both halves were already
 merged at `57fab64`, and the deletion was already committed at `220e735`.
 The in-progress root-path move was continued in place and completed in
-`b34931d` (Mike North, no AI attribution).
+`b34931d` (Mike North, no AI attribution). After that, `1df85fe` dropped the
+layers step from CI, four API-review commits (`51f9c33`..`c9289b1`) named and
+documented the public API exactly, and `885bdc2` gave `@liquideck/testing`
+tests of its own; it had none, so its `test` script failed standalone.
 
 ## What was deleted, by package
 
@@ -41,7 +44,7 @@ reviewer guidance now use the deck vocabulary.
 - `@liquideck/core/jsx-runtime`: automatic JSX factory (`jsx`, `jsxs`, `Fragment`, `JSX`, `Component`).
 - `@liquideck/core/jsx-dev-runtime`: development JSX factory (`jsxDEV`, `Fragment`, `JSX`).
 - `@liquideck/core/package.json`: package metadata.
-- `@liquideck/testing`: `startDeck`, `serving`, and `Serving`, `Fired`, `Shown`, `TestKey`, `TestDial`, `TestStrip`, `TestDeck`, `StartOptions`.
+- `@liquideck/testing`: `startDeck`, `serving`, and `Serving`, `Fired`, `TestKey`, `TestDial`, `TestStrip`, `TestDeck`, `StartOptions`; `TestKey` and `TestDial` extend core's `ShownControl`. Exact declarations: `packages/testing/etc/testing.api.md`.
 - `@liquideck/testing/package.json`: package metadata.
 - `@liquideck/plugin`: no JavaScript library exports; the plugin runtime and packer are internal.
 - `liquideck-plugin pack <deck-module> [--out <dir>] [--name <profile>]`: pack the deck's plugin and profile.
@@ -71,12 +74,26 @@ Decks are authored in JSX; node types describe the resulting drawing.
 
 ## Validation
 
-`pnpm run check` **passed, exit 0**: all package builds and API reports,
-workspace lint/types/dependency checks, package publication/type checks,
-declaration rollups, no-major check, recorded scenarios, eval records,
-integration guide and deck-kit validation. **58 test files, 574 tests passed.**
+`pnpm run check` **passed, exit 0** at `f38059e`: all package builds and API
+reports, workspace lint/types/dependency checks, package publication/type
+checks, declaration rollups, no-major check, recorded scenarios, eval records,
+integration guide and deck-kit validation. **591 tests passed** (574 before the
+testing package's 17).
 The official Claude plugin validator also passed; it did not install a plugin
 or create or manage a Claude session.
+
+The testing package's own tests (`packages/testing/test/test-deck.test.ts`)
+assert the test deck's documented contract: data served at the start, a polled
+source read as `undefined` and an event source as no events until served, tap
+and hold told apart on the deck clock, runs recorded and never performed,
+expected changes laid over data until a serve or a failed run settles them,
+stale readings after a failed refresh or a disconnect, expiry on advance, page
+flips and their refusal, dial turns, presses and touches, strip layers, and a
+replug. Two tests are worth knowing about: an unserved event source reads an
+empty list, not `undefined`, because its data is the kept events; and
+`flipTo` of an unknown page currently throws synchronously from a method typed
+to return a promise, so the test wraps the call to hold either way. Making the
+test deck's verbs reject rather than throw is a follow-up.
 
 A clean build was checked after removing generated distribution output.
 The final successful full-check log is `scratch/check-pivot-final.log`.
@@ -132,6 +149,13 @@ the existing fake world and document tests, without reading real secrets.
 - The JSX factory API reports retain API Extractor's inherited notes about
   drawing types not separately exported by those factory entry points; the
   types are exported by core's root and all publication/type checks pass.
+- The API review pending on the pull request for this branch has four findings
+  held for Mike's decision (its items 16, 22, 23 and 37/39); the other findings
+  are fixed in `51f9c33`..`f38059e`. The review has to run again on the new head.
+- Make every `TestDeck` verb report a refusal as a rejection rather than a
+  synchronous throw, so callers that chain `.catch` see it.
+- The brief asked for `scripts/evals/truth.ts` to be deleted as old-model
+  code; it is the test-deck truth implementation and was kept. See above.
 - Keep the authoring half's recorded limits visible: kit examples use an SDK
   declaration stub, and scenario JSON currently has no date-serving format.
 
