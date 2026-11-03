@@ -25,7 +25,7 @@ const dismissed = state({ initial: -1, on: { upTo: (_, { payload: seq }: Message
 
 export const toast = stripLayer({
   read: (view) => ({ latest: view.data(notifications).value?.at(-1), dismissedUpTo: view.state(dismissed), now: view.now }),
-  draw: ({ latest, dismissedUpTo, now }) => {
+  show: ({ latest, dismissedUpTo, now }) => {
     if (latest === undefined || latest.seq <= dismissedUpTo) return null;
     const { background, stays } = LEVELS[latest.level];
     const leaves = stays ? undefined : new Date(latest.at.getTime() + SHOW_MS);

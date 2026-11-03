@@ -40,6 +40,8 @@ describe("the task cascade", () => {
   it("marks the count stale when the task list stops answering, and waits with … before it first answers", async () => {
     const live = await started();
     await live.fail(tasks, "the task app is not running");
+    // The deck sees the failure at its next fetch, one 30 s cadence later.
+    await live.advance(30_000);
     expect(live.key(1, 3).texts).toEqual(["4 tasks (stale)"]);
     expect((await startDeck(deck, { at: "2026-11-02T10:40" })).key(1, 3).texts).toEqual(["…"]);
   });

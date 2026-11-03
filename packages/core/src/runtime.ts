@@ -11,8 +11,8 @@
  *   happens and synchronously: a key or dial went down or came up, a dial
  *   turned, the strip was touched, the device flipped to a page, a control
  *   appeared or disappeared, the device was replugged. The surface also
- *   moves the deck clock with `advanceTo`, and may hand in what the world
- *   reported (`report`, `fail`, `emit`, `disconnect`) in place of the world.
+ *   moves the deck clock with `advanceTo`. What the world reports reaches
+ *   the deck only through the `World` it was mounted with.
  * - **Outbound**, the surface asks for a `frame()`: the image of every
  *   control whose picture changed since the last frame, and whether
  *   anything is moving. The deck holds the frame budget: a still control is
@@ -54,10 +54,10 @@ import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { schemaFor, schemaViolations } from "./schema.js";
-import { patchInternals, sourceInternals, type EventInternals } from "./source.js";
+import { patchInternals, sourceInternals, type FeedInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
-import type { Do, Effects, EventSource, Reading, Source, StateRef, View } from "./types.js";
+import type { Do, Effects, Feed, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
 
 /**
@@ -169,7 +169,7 @@ export interface MountedDeck {
   dialTurn(number: DialNumber, ticks: number): void;
   /**
    * The strip was touched over a dial's slice: the strip layer's `tap`
-   * while it draws, else that dial's `touch`.
+   * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
    */
@@ -194,7 +194,7 @@ export interface MountedDeck {
    * @param control - The key or slice.
    */
   disappeared(control: Control): void;
-  /** The device was replugged: every polled source is fetched again now, every event source connected again, and every control's image is in the next frame. */
+  /** The device was replugged: every polled source is fetched again now, every feed connected again, and every control's image is in the next frame. */
   replugged(): void;
 
   /**
@@ -218,15 +218,6 @@ export interface MountedDeck {
    * surface knows whether to come back on the frame tick.
    */
   frame(): Frame;
-
-  /** A source reports data, as a fetch would. */
-  report<Data>(source: Source<Data>, data: Data): void;
-  /** A source's refresh failed: it is stale, and keeps its data. */
-  fail(source: Source<unknown>, message: string): void;
-  /** An event source receives an event, as its connection would deliver it. */
-  emit(source: EventSource<unknown>, event: unknown): void;
-  /** An event source's connection drops; it is stale until it connects or receives again. */
-  disconnect(source: EventSource<unknown>): void;
 
   /** Stop: abort every open run and close every connection. */
   stop(): void;
@@ -260,13 +251,13 @@ interface SourceState {
   value: unknown;
   stale: boolean;
   version: number;
-  /** For an event source: the next event's number. */
+  /** For a feed: the next event's number. */
   seq: number;
-  /** For an event source: whether a connection was ever made. */
+  /** For a feed: whether a connection was ever made. */
   everConnected: boolean;
   /** For a polled source: when the next fetch is due; `undefined` while one is in flight. */
   nextPollAt: number | undefined;
-  /** For an event source: the connection the world holds open. */
+  /** For a feed: the connection the world holds open. */
   connection: AbortController | undefined;
   nextConnectAt: number | undefined;
   backoffMs: number;
@@ -597,7 +588,7 @@ class Running {
     }
     for (const [number, dialControl] of Object.entries(this.spec.dials ?? {})) {
       const { spec } = controlSpec(dialControl);
-      check([spec.press, spec.hold, spec.touch], `Dial ${number}`);
+      check([spec.press, spec.hold, spec.tap], `Dial ${number}`);
     }
     if (this.spec.strip !== undefined) check([controlSpec(this.spec.strip).spec.tap], "The strip layer");
   }
@@ -717,12 +708,18 @@ class Running {
     return { value, stale: state.stale, expected: overlays.length > 0 };
   }
 
-  /** What the deck knows of a source, starting its polling or connection the first time it is asked. */
+  /**
+   * What the deck knows of a source, starting its polling or connection the
+   * first time it is asked. A source first read while drawing or pressing
+   * is fetched or connected once that read is over, not at the next moment
+   * something falls due, so a control that starts reading it does not wait
+   * for the clock to move.
+   */
   private sourceState(source: Source<unknown>): SourceState {
     let state = this.sourceStates.get(source);
     if (state === undefined) {
       const internals = sourceInternals(source);
-      state = {
+      const created: SourceState = {
         source,
         value: undefined,
         stale: false,
@@ -731,10 +728,19 @@ class Running {
         everConnected: false,
         nextPollAt: internals.kind === "polled" ? this.clock : undefined,
         connection: undefined,
-        nextConnectAt: internals.kind === "event" ? this.clock : undefined,
+        nextConnectAt: internals.kind === "feed" ? this.clock : undefined,
         backoffMs: 1_000,
       };
-      this.sourceStates.set(source, state);
+      state = created;
+      this.sourceStates.set(source, created);
+      queueMicrotask(() => {
+        if (this.stopped) return;
+        const due = (at: number | undefined) => at !== undefined && at <= this.clock;
+        if (!due(created.nextPollAt) && !due(created.nextConnectAt)) return;
+        if (due(created.nextPollAt)) this.poll(created);
+        if (due(created.nextConnectAt)) this.connect(created);
+        this.changed();
+      });
     }
     return state;
   }
@@ -817,26 +823,8 @@ class Running {
     if (run.status !== "open" && run.overlays.length === 0) this.held.delete(run);
   }
 
-  private checkData(source: Source<unknown>, data: unknown): void {
-    const internals = sourceInternals(source);
-    const violations = internals.kind === "event" ? [] : schemaViolations(schemaFor(source.shape), data);
-    if (violations.length > 0) throw new TypeError(`${source.name} was given data outside its shape: ${violations.join("; ")}`);
-  }
-
-  private report(source: Source<unknown>, data: unknown): void {
-    this.checkData(source, data);
-    this.takeReport(this.sourceState(source), data, this.nextInOrder());
-  }
-
-  private fail(source: Source<unknown>, message: string): void {
-    const state = this.sourceState(source);
-    state.stale = true;
-    this.bumpSource(state);
-    this.log(`${source.name}: ${message}`);
-  }
-
   private receive(state: SourceState, event: unknown): void {
-    const internals = sourceInternals(state.source) as EventInternals;
+    const internals = sourceInternals(state.source) as FeedInternals;
     const violations = schemaViolations(schemaFor(state.source.shape), event);
     if (violations.length > 0) {
       this.log(`${state.source.name}: an event outside its shape was dropped: ${violations.join("; ")}`);
@@ -857,24 +845,11 @@ class Running {
     this.bumpSource(state);
   }
 
-  private emit(source: Source<unknown>, event: unknown): void {
-    if (sourceInternals(source).kind !== "event") throw new TypeError(`${source.name} is a polled source; emit is for an event source. Use report for a polled source.`);
-    const state = this.sourceState(source);
-    this.markConnected(state);
-    this.receive(state, event);
-  }
-
-  private disconnect(source: Source<unknown>): void {
-    if (sourceInternals(source).kind !== "event") throw new TypeError(`${source.name} is a polled source; only an event source connects.`);
-    const state = this.sourceState(source);
-    state.connection?.abort(new Error(`${source.name} was disconnected.`));
-    state.stale = true;
-    this.bumpSource(state);
-  }
-
   /**
    * Fetch a polled source once through the world. The next fetch is due one
-   * cadence after this one answers, so a slow fetch is never doubled.
+   * cadence after this one answers, so a slow fetch is never doubled. Data
+   * outside the source's shape is a failed fetch: the source keeps its last
+   * data, marked stale, and the log says what was outside.
    */
   private poll(state: SourceState): void {
     const internals = sourceInternals(state.source);
@@ -882,25 +857,30 @@ class Running {
     state.nextPollAt = undefined;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
+    const failed = (why: string) => {
+      state.stale = true;
+      this.bumpSource(state);
+      this.log(`${state.source.name}: ${why}`);
+    };
     this.world.fetch(state.source).then(
       (data) => {
         if (this.stopped) return;
         state.nextPollAt = this.clock + cadence;
-        this.takeReport(state, data, startedAt);
+        const violations = schemaViolations(schemaFor(state.source.shape), data);
+        if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
+        else this.takeReport(state, data, startedAt);
         this.changed();
       },
       (error: unknown) => {
         if (this.stopped) return;
         state.nextPollAt = this.clock + cadence;
-        state.stale = true;
-        this.bumpSource(state);
-        this.log(`${state.source.name}: ${error instanceof Error ? error.message : String(error)}`);
+        failed(error instanceof Error ? error.message : String(error));
         this.changed();
       },
     );
   }
 
-  /** Connect an event source through the world, and connect again when the connection ends or fails. */
+  /** Connect a feed through the world, and connect again when the connection ends or fails. */
   private connect(state: SourceState): void {
     state.nextConnectAt = undefined;
     const controller = new AbortController();
@@ -917,7 +897,7 @@ class Running {
       this.changed();
     };
     this.world
-      .connect(state.source as EventSource<unknown>, {
+      .connect(state.source as Feed<unknown>, {
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
@@ -933,7 +913,7 @@ class Running {
       );
   }
 
-  /** The device was replugged: fetch every polled source now, connect every event source again, and show everything again. */
+  /** The device was replugged: fetch every polled source now, connect every feed again, and show everything again. */
   private replugged(): void {
     for (const state of this.sourceStates.values()) {
       const internals = sourceInternals(state.source);
@@ -1217,7 +1197,7 @@ class Running {
     this.resolveContainers();
     const spec = this.dialSpec(number);
     if (spec === undefined) return null;
-    const drawing = this.draw(this.dialDrawings.get(number), `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.slice(it), () => spec.role?.name);
+    const drawing = this.draw(this.dialDrawings.get(number), `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.show(it), () => spec.role?.name);
     this.dialDrawings.set(number, drawing);
     return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
   }
@@ -1231,7 +1211,7 @@ class Running {
     this.resolveContainers();
     const spec = this.layerSpec();
     if (spec === undefined) return null;
-    const drawing = this.draw(this.layerDrawing, "the strip layer", spec.read?.bind(spec), (it) => spec.draw(it), () => undefined);
+    const drawing = this.draw(this.layerDrawing, "the strip layer", spec.read?.bind(spec), (it) => spec.show(it), () => undefined);
     this.layerDrawing = drawing;
     return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
   }
@@ -1358,7 +1338,7 @@ class Running {
     }
     const spec = this.dialSpec(slice);
     if (spec === undefined) return;
-    this.press(spec.read?.bind(spec), spec.touch, `the dial ${String(slice)}`);
+    this.press(spec.read?.bind(spec), spec.tap, `the dial ${String(slice)}`);
   }
 
   private pageShown(name: string): void {
@@ -1412,10 +1392,6 @@ class Running {
         return next === undefined ? undefined : new Date(next);
       },
       frame: () => self.frame(),
-      report: (source, data) => { self.report(source, data); },
-      fail: (source, message) => { self.fail(source, message); },
-      emit: (source, event) => { self.emit(source, event); },
-      disconnect: (source) => { self.disconnect(source); },
       stop: () => { self.stop(); },
     };
   }

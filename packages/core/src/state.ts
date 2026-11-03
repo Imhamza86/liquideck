@@ -168,9 +168,9 @@ function callerLocation(): string {
  * lifetime: `expires`, when a value set by a message goes back to
  * `initial`, snapped to the beat unless `exact(...)`.
  * @returns The state: a reference to read and a function per message.
- * @throws Error while the deck draws or presses (inside `read`, `show`,
- * `slice`, `draw`, a press, a container's `shows` or the style's `look`),
- * naming where to make it instead.
+ * @throws Error while the deck draws or presses (inside `read`, `show`, a
+ * press, a container's `shows` or the style's `look`), naming where to make
+ * it instead.
  *
  * @public
  */

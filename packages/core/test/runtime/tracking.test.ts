@@ -12,14 +12,14 @@
 import { describe, expect, it } from "vitest";
 
 import { BEAT_MS, STREAM_DECK_PLUS_XL, at, defineDeck, defineRoles, defineSource, defineStyle, key, mountDeck, page, state } from "../../src/index.js";
-import { MONDAY, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
+import { MONDAY, flush, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
 const tasks = defineSource({ name: "tasks", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
 
 describe("tracked reads", () => {
-  it("draws a key that reads only data again when the data changes, not when the clock moves", () => {
+  it("draws a key that reads only data again when the data changes, not when the clock moves", async () => {
     let shown = 0;
     const counted = key({
       read: (view) => view.data(tasks).value?.count,
@@ -28,14 +28,18 @@ describe("tracked reads", () => {
         return label(String(count));
       },
     });
-    const running = mount(oneKey(counted));
-    running.report(tasks, { count: 3 });
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(counted), { at: MONDAY, world: recording.world });
+    recording.answer(tasks, { count: 3 });
+    await flush();
     running.key(0, 0);
     const before = shown;
+    // The next fetch falls due 30 s after the answer, and stays open.
     running.advanceTo(later(60_000));
     running.key(0, 0);
     expect(shown).toBe(before);
-    running.report(tasks, { count: 4 });
+    recording.answer(tasks, { count: 4 });
+    await flush();
     expect(running.key(0, 0).texts).toEqual(["4"]);
     expect(shown).toBe(before + 1);
   });

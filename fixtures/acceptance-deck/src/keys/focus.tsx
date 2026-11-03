@@ -42,7 +42,7 @@ export const focusKey = key({
 export const focusDial = dial({
   read: readFocus,
   role: roles.focus,
-  slice: ({ status, left }) => <Lines lines={status === "done" ? ["done"] : [STATUS[status].label, mmss(left)]} color={status === "done" ? PALETTE.green : undefined} />,
+  show: ({ status, left }) => <Lines lines={status === "done" ? ["done"] : [STATUS[status].label, mmss(left)]} color={status === "done" ? PALETTE.green : undefined} />,
   turn: (ticks, { status }) => (status === "stopped" ? focusLength.lengthen(ticks) : undefined),
   press: startPause,
   hold: resetFocus(),

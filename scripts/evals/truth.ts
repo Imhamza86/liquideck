@@ -296,11 +296,14 @@ export async function observe(loaded: LoadedDeck, key: LocatedKey, located: Loca
     const sent = toDelivered(event, key, located);
     delivered.push(sent);
     switch (event.type) {
+      // A question's counts or failure is what the source reports now: the deck sees it at its next fetch, which a replug starts without moving the clock.
       case "counts":
         await live.serve(key.source, sent.type === "data" ? sent.data : undefined);
+        await live.replug();
         break;
       case "failure":
         await live.fail(key.source, event.message);
+        await live.replug();
         break;
       case "tap":
         await live.key(key.slot.row, key.slot.column).tap();

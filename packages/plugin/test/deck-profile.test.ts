@@ -28,8 +28,8 @@ function fixedUuids(): () => string {
 const blank = () => key({ show: () => null });
 
 const twoPages = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", []), page("home", [])] });
-const withDial = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ slice: () => null }) } });
-const withLayer = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], strip: stripLayer({ draw: () => null }) });
+const withDial = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ show: () => null }) } });
+const withLayer = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], strip: stripLayer({ show: () => null }) });
 
 const plugin = { uuid: "com.liquideck.plugin", name: "LiquiDeck", version: "0.0.0.0", actionUuid: "com.liquideck.plugin.key", actionName: "Key" };
 

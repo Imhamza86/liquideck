@@ -45,7 +45,7 @@ describe("UI state made while the deck draws or presses", () => {
   });
 
   it("is refused in a dial's slice, naming the dial", () => {
-    const drawsState = dial({ slice: () => {
+    const drawsState = dial({ show: () => {
         state({ initial: 0, on: {} });
         return label("x");
       } });

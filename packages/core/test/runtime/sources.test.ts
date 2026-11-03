@@ -4,7 +4,7 @@
  * 5), then on its cadence from each answer; the live world fetches through
  * the polled client, so data outside the shape (a value outside a `oneOf`
  * included) is a failed refresh, and the deck reads the source as stale with
- * its last data. An event source follows the pass's answer to open question
+ * its last data. A feed follows the pass's answer to open question
  * 5: `undefined` before it first connects, `[]` once connected, the last
  * `keep` events stamped with `at` (the beat the clock is in) and `seq`,
  * stale while not connected, and connected again after 1 s, doubling to
@@ -14,8 +14,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, at, defineDeck, defineEventSource, defineSource, key, liveWorld, mountDeck, oneOf, page, type Reading, type View, type World } from "../../src/index.js";
-import { MONDAY, flush, label, later, oneKey, recordingWorld, storeWith } from "./helpers.js";
+import { STREAM_DECK_PLUS_XL, at, defineDeck, defineFeed, defineSource, key, liveWorld, mountDeck, oneOf, page, state, type Reading, type View, type World } from "../../src/index.js";
+import { MONDAY, flush, label, later, oneKey, recordingWorld, storeWith, tap } from "./helpers.js";
 
 /** A key that shows a reading: its value as JSON and whether it is stale. */
 const reading = (read: (view: View) => Reading<unknown>) =>
@@ -100,11 +100,35 @@ describe("a polled source", () => {
   });
 });
 
-describe("an event source", () => {
-  /** A deck reading an event source through a world whose connections the test drives: each is recorded with its emit, how to end it, and when it was asked for. */
+describe("a source first read after the deck mounted", () => {
+  it("is fetched, or connected, once the read is over, without waiting for the clock to move", async () => {
+    const recording = recordingWorld();
+    const lateSource = defineSource({ name: "later", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const pushedLater = defineFeed({ name: "pushed later", keep: 1, shape: { text: "string" }, connect: () => Promise.resolve() });
+    const reads = state({ initial: false, on: { start: () => true } });
+    const control = key({
+      read: (view) => (view.state(reads) ? [view.data(lateSource).value?.n, view.data(pushedLater).value?.length] : "idle"),
+      show: (it) => label(JSON.stringify(it)),
+      tap: reads.start(),
+    });
+    const running = mountDeck(oneKey(control), { at: MONDAY, world: recording.world });
+    expect(recording.fetched).toEqual([]);
+    tap(running, 0, 0);
+    expect(running.key(0, 0).texts).toEqual(["[null,null]"]);
+    await flush();
+    expect(recording.fetched).toEqual([lateSource]);
+    expect(recording.connected).toEqual([pushedLater]);
+    recording.answer(lateSource, { n: 4 });
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(["[4,0]"]);
+  });
+});
+
+describe("a feed", () => {
+  /** A deck reading a feed through a world whose connections the test drives: each is recorded with its emit, how to end it, and when it was asked for. */
   const pushed = () => {
     const connections: { emit: (event: unknown) => void; end: (error?: Error) => void; at: number }[] = [];
-    const source = defineEventSource({ name: "pushed", keep: 2, shape: { text: "string" }, connect: () => Promise.reject(new Error("the test's world connects")) });
+    const source = defineFeed({ name: "pushed", keep: 2, shape: { text: "string" }, connect: () => Promise.reject(new Error("the test's world connects")) });
     const control = reading((view) => view.data(source));
     let clock = () => 0;
     const world: World = {
@@ -167,7 +191,7 @@ describe("an event source", () => {
 
   it("is given its emit by the live world, with the source's secrets", async () => {
     const seen: string[] = [];
-    const source = defineEventSource({
+    const source = defineFeed({
       name: "pushed",
       keep: 5,
       secrets: ["token"],
@@ -185,31 +209,20 @@ describe("an event source", () => {
   });
 });
 
-describe("the surface in place of the world", () => {
-  it("reports data for a polled source, which is checked against its shape", () => {
+describe("what the world answers", () => {
+  it("counts a fetch answered with data outside the source's shape as failed: stale, keeping the last data, and logged", async () => {
+    const recording = recordingWorld();
+    const logged: string[] = [];
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const running = mountDeck(oneKey(reading((view) => view.data(counter))), { at: MONDAY, world: recordingWorld().world });
-    expect(running.key(0, 0).texts).toEqual(["undefined"]);
-    running.report(counter, { n: 2 });
-    expect(running.key(0, 0).texts).toEqual(['{"n":2}']);
-    expect(() => { running.report(counter, { n: 2.5 }); }).toThrow("counter was given data outside its shape");
-  });
-
-  it("fails a source, which is stale with its last data, and emits to and disconnects an event source", () => {
-    const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const pushed = defineEventSource({ name: "pushed", keep: 5, shape: { text: "string" }, connect: () => Promise.resolve() });
-    const running = mountDeck(oneKey(key({ read: (view) => [view.data(counter), view.data(pushed)] as const, show: ([a, b]) => label(`${JSON.stringify(a)} ${JSON.stringify(b)}`) })), {
-      at: MONDAY,
-      world: recordingWorld().world,
-      log: () => undefined,
-    });
-    running.report(counter, { n: 1 });
-    running.fail(counter, "offline");
-    running.emit(pushed, { text: "hi" });
-    running.disconnect(pushed);
-    expect(running.key(0, 0).texts).toEqual([
-      `{"value":{"n":1},"stale":true,"expected":false} {"value":[{"text":"hi","at":"${MONDAY.toISOString()}","seq":1}],"stale":true,"expected":false}`,
-    ]);
-    expect(() => { running.emit(counter as unknown as typeof pushed, {}); }).toThrow("counter is a polled source; emit is for an event source.");
+    const running = mountDeck(oneKey(reading((view) => view.data(counter))), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    recording.answer(counter, { n: 1 });
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(['{"n":1}']);
+    running.advanceTo(later(30_000));
+    recording.answer(counter, { n: 2.5 });
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(['{"n":1} stale']);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^counter: fetched data outside its shape: /);
   });
 });

@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 
 import { at, container, defineSource, exact, key, mountDeck, state, type Do, type Message, type StateRef } from "../../src/index.js";
-import { MONDAY, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
+import { MONDAY, flush, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
 
@@ -100,18 +100,26 @@ describe("expires", () => {
 describe("a source's reports", () => {
   const polled = defineSource({ name: "polled", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
 
-  it("leave UI state as it is: there is no clearedBy lifetime to reset it on a report", () => {
+  it("leave UI state as it is: there is no clearedBy lifetime to reset it on a report", async () => {
     const note = state({
       initial: "initial",
       on: { set: (_value: string, { payload }: Message<string>) => payload },
       // @ts-expect-error -- `clearedBy` is not a lifetime: it reset the state on every report, changed or not.
       clearedBy: polled,
     });
-    const running = mount(oneKey(showing(note, note.set("noted"))));
-    running.report(polled, { count: 1 });
+    const recording = recordingWorld();
+    const running = mountDeck(
+      oneKey(key({ read: (view) => ({ value: view.state(note), count: view.data(polled).value?.count }), show: ({ value }) => label(value), tap: note.set("noted") })),
+      { at: MONDAY, world: recording.world },
+    );
+    recording.answer(polled, { count: 1 });
+    await flush();
     tap(running, 0, 0);
-    running.report(polled, { count: 1 });
-    running.report(polled, { count: 2 });
+    for (const [ms, count] of [[30_000, 1], [60_000, 2]] as const) {
+      running.advanceTo(later(ms));
+      recording.answer(polled, { count });
+      await flush();
+    }
     expect(running.key(0, 0).texts).toEqual(["noted"]);
   });
 });

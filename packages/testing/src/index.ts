@@ -14,9 +14,20 @@
  * recording one. Every action is recorded and none runs. A recorded run
  * stays open, with its expected change laid over the data, until the test
  * fails it (`failRun`), or the source it expects a change of reports again
- * (`serve`, or `emit` for an event source), which settles it as worked.
- * Sources are never fetched: data arrives only when the test serves it, and
- * a source nothing served reads as `undefined`, not stale.
+ * (`serve`, or `emit` for a feed), which settles it as worked.
+ *
+ * The recording world answers the deck as a real one would, with what the
+ * test said. A polled source's fetch answers the data the test last served
+ * (or fails, after `fail`), so the deck sees a change at its next fetch: one
+ * still open is answered at once, and otherwise the deck fetches again one
+ * cadence later (`advance`) or when the device is replugged (`replug`). A
+ * fetch of a source nothing served stays open until the test serves it, so
+ * the source reads as `undefined`, not stale. A feed's connection delivers
+ * the events the test emits, and the deck connects again after `disconnect`
+ * as it would to a real feed.
+ *
+ * Every verb that returns a promise reports a refusal by rejecting, never
+ * by throwing.
  *
  * @packageDocumentation
  */
@@ -24,9 +35,10 @@ import {
   HOLD_MS,
   mountDeck,
   type Action,
+  type Connection,
   type Deck,
   type DialNumber,
-  type EventSource,
+  type Feed,
   type MountedDeck,
   type Node,
   type RunRequest,
@@ -36,25 +48,25 @@ import {
 } from "@liquideck/core";
 
 /**
- * A source paired with the data it serves when the deck starts.
+ * A polled source paired with the data its fetches answer from the start.
  *
  * @typeParam Data - The source's data.
  *
  * @public
  */
 export interface Serving<Data> {
-  /** The polled or event source the test serves. */
+  /** The polled source the test serves. */
   readonly source: Source<Data>;
-  /** What the source reports when the deck starts, checked against its shape: `startDeck` rejects data outside it. */
+  /** What the source's fetches answer from the start; data outside its shape answers as a failed fetch. */
   readonly data: Data;
 }
 
 /**
- * Pair a source with the data it serves when the deck starts.
+ * Pair a polled source with the data its fetches answer from the start.
  *
- * @param source - The polled or event source the test serves.
- * @param data - What it reports when the deck starts, checked against its
- * shape then.
+ * @param source - The polled source the test serves. A feed has no data to
+ * serve: the test emits its events.
+ * @param data - What the source's fetches answer from the start.
  * @returns The pair, for `startDeck`'s `data`.
  *
  * @public
@@ -101,7 +113,7 @@ export interface TestDial extends ShownControl {
   press(): Promise<void>;
   /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the dial's `hold`. */
   hold(): Promise<void>;
-  /** A tap on this dial's slice of the strip: the strip layer's while it draws. */
+  /** A touch on this dial's slice of the strip: the strip layer's `tap` while it shows, else the dial's `tap`. */
   touch(): Promise<void>;
 }
 
@@ -111,11 +123,11 @@ export interface TestDial extends ShownControl {
  * @public
  */
 export interface TestStrip {
-  /** The strip layer's tree, or `null` while it draws nothing. */
+  /** The strip layer's tree, or `null` while it shows nothing. */
   readonly layer: Node | null;
   /** The text in the layer, in order. */
   readonly texts: readonly string[];
-  /** A tap on the strip: the layer's while it draws, else the first dial's touch. */
+  /** A touch on the strip: the layer's `tap` while it shows, else the first dial's `tap`. */
   tap(): Promise<void>;
 }
 
@@ -133,22 +145,62 @@ export interface TestDeck {
   dial(number: DialNumber): TestDial;
   /** The strip. */
   readonly strip: TestStrip;
-  /** Move the deck clock; expiries happen on the way, on the beat. */
+  /** Move the deck clock; expiries, fetches and reconnections fall due on the way, on the beat. */
   advance(ms: number): Promise<void>;
-  /** The device flipped to a page, as a swipe or a profile switch does; the deck shows it. */
+  /** The device flipped to a page, as a swipe or a profile switch does; the deck shows it. Rejects for a page the deck lacks. */
   flipTo(page: string): Promise<void>;
-  /** The device was replugged: every control shows again, and every source is asked again, which here only the test answers. */
+  /** The device was replugged: every control shows again, every polled source is fetched again and every feed connected again. */
   replug(): Promise<void>;
   /** Every action presses fired so far, in order; none of them ran. */
   readonly fired: readonly Fired[];
-  /** A source reports data, settling as worked every open run that expects a change to it. */
+  /**
+   * A polled source reports new data: every open run that expects a change
+   * to it settles as worked, and the source's fetches answer the data from
+   * now on. A fetch still open is answered at once; otherwise the deck sees
+   * the data at its next fetch, one cadence later (`advance`) or after a
+   * `replug`.
+   *
+   * @param source - The polled source.
+   * @param data - What its fetches answer now.
+   * @returns A promise that resolves once what was answered reached the
+   * deck. Rejects with a TypeError for a feed, whose events are emitted.
+   */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
-  /** A source's refresh fails: it is stale, and keeps its data. */
+  /**
+   * A polled source's fetches fail from now on, until the test serves it
+   * again: the deck marks it stale and keeps its data. A fetch still open
+   * fails at once; otherwise the deck sees it at its next fetch, as `serve`
+   * says.
+   *
+   * @param source - The polled source.
+   * @param message - Why the fetch failed, as the deck logs it.
+   * @returns A promise that resolves once a failure answered reached the
+   * deck. Rejects with a TypeError for a feed, whose connection drops with
+   * `disconnect`.
+   */
   fail(source: Source<unknown>, message: string): Promise<void>;
-  /** An event source pushes an event (connecting it first if it has not connected), settling as worked every open run that expects a change to it. */
-  emit<Event>(source: EventSource<Event>, event: NoInfer<Event>): Promise<void>;
-  /** An event source's connection drops; it is stale until the next `emit`. */
-  disconnect(source: EventSource<unknown>): Promise<void>;
+  /**
+   * A feed pushes an event: every open run that expects a change to it
+   * settles as worked, and the event is delivered over the feed's
+   * connection, or when the deck next connects while it has none.
+   *
+   * @typeParam Event - The feed's event, without the stamp the deck adds.
+   * @param feed - The feed.
+   * @param event - The event.
+   * @returns A promise that resolves once the event reached the deck.
+   * Rejects with a TypeError for a polled source, which is served.
+   */
+  emit<Event>(feed: Feed<Event>, event: NoInfer<Event>): Promise<void>;
+  /**
+   * A feed's connection drops: the deck marks the feed stale, and connects
+   * again a second later on the deck clock (`advance`), when the feed is
+   * fresh again and receives what was emitted in between.
+   *
+   * @param feed - The feed.
+   * @returns A promise that resolves once the drop reached the deck.
+   * Rejects with a TypeError for a polled source.
+   */
+  disconnect(feed: Feed<unknown>): Promise<void>;
   /** The oldest open run of this action fails; its expected change drops. Rejects when none is open. */
   failRun(action: Pick<Action<unknown>, "actionName">, message: string): Promise<void>;
 }
@@ -162,9 +214,9 @@ export interface StartOptions {
   /** Where the deck clock starts: a local time, ISO without a zone, such as `2026-11-02T10:40`. */
   readonly at: string;
   /**
-   * The data each source serves from the start, made with {@link serving}.
-   * Left out, no source has data: each reads `undefined`, not stale, until
-   * the test serves it.
+   * The data each polled source serves from the start, made with
+   * {@link serving}. Left out, no source has data: each reads `undefined`,
+   * not stale, until the test serves it.
    */
   readonly data?: readonly Serving<unknown>[];
 }
@@ -194,36 +246,161 @@ interface RecordedRun {
   readonly fail: (message: string) => void;
 }
 
+/** A fetch the deck started that the recording world has not answered yet. */
+interface OpenFetch {
+  readonly resolve: (data: unknown) => void;
+  readonly reject: (error: Error) => void;
+}
+
+/** What the recording world answers a polled source's fetches with. */
+interface Answers {
+  /** Whether the test served data, so that a fetch answers `data` rather than staying open. */
+  served: boolean;
+  /** The data last served. */
+  data: unknown;
+  /** Why fetches fail, from `fail` until the next `serve`; `undefined` while they answer. */
+  failing: string | undefined;
+  /** Fetches the deck started that wait for the test to serve or fail the source. */
+  readonly open: OpenFetch[];
+}
+
+/** What the recording world knows of one feed's connection. */
+interface Pushes {
+  /** The connection the deck holds open, and how to end it from the feed's side; `undefined` while the deck has none. */
+  live: { readonly connection: Connection; readonly end: () => void } | undefined;
+  /** Events emitted while the deck held no connection, delivered when it next connects. */
+  readonly queued: unknown[];
+}
+
 /** Let what the world answered reach the deck: every settled promise's continuation runs. */
 const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
 
+/** How many rounds of drawing and answering `settle` takes at most; a deck whose reads chain deeper than this is still settling. */
+const SETTLE_ROUNDS = 10;
+
 /**
- * The recording world: runs are held for the test to settle, and no fetch
- * or connection ever answers.
+ * The recording world: runs are held for the test to settle, fetches are
+ * answered with what the test served, and feeds deliver what it emitted.
+ * Which sources are polled and which are feeds it learns from the deck,
+ * which fetches the one and connects the other.
  */
-function recordingWorld(): { readonly world: World; readonly runs: RecordedRun[] } {
-  const runs: RecordedRun[] = [];
-  const world: World = {
-    perform: (request) =>
-      new Promise((resolve, reject) => {
-        const run: RecordedRun = {
-          request,
-          settled: false,
-          work: () => {
-            run.settled = true;
-            resolve(undefined);
-          },
-          fail: (message) => {
-            run.settled = true;
-            reject(new Error(message));
-          },
-        };
-        runs.push(run);
-      }),
-    fetch: () => new Promise(() => undefined),
-    connect: () => new Promise(() => undefined),
-  };
-  return { world, runs };
+class RecordingWorld implements World {
+  readonly runs: RecordedRun[] = [];
+  /** How many fetches and connections the deck has asked for, so a test step can tell when the deck stops asking. */
+  asked = 0;
+  private readonly answers = new Map<Source<unknown>, Answers>();
+  private readonly pushes = new Map<Source<unknown>, Pushes>();
+  private readonly kinds = new Map<Source<unknown>, "polled" | "feed">();
+
+  perform(request: RunRequest): Promise<undefined> {
+    return new Promise((resolve, reject) => {
+      const run: RecordedRun = {
+        request,
+        settled: false,
+        work: () => {
+          run.settled = true;
+          resolve(undefined);
+        },
+        fail: (message) => {
+          run.settled = true;
+          reject(new Error(message));
+        },
+      };
+      this.runs.push(run);
+    });
+  }
+
+  fetch(source: Source<unknown>): Promise<unknown> {
+    this.kinds.set(source, "polled");
+    this.asked += 1;
+    const answers = this.answersFor(source);
+    if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
+    if (answers.served) return Promise.resolve(answers.data);
+    return new Promise((resolve, reject) => { answers.open.push({ resolve, reject }); });
+  }
+
+  connect(source: Feed<unknown>, connection: Connection): Promise<void> {
+    this.kinds.set(source, "feed");
+    this.asked += 1;
+    const pushes = this.pushesFor(source);
+    return new Promise((resolve) => {
+      const live = { connection, end: () => { resolve(); } };
+      pushes.live = live;
+      connection.signal.addEventListener(
+        "abort",
+        () => {
+          if (pushes.live === live) pushes.live = undefined;
+          resolve();
+        },
+        { once: true },
+      );
+      for (const event of pushes.queued.splice(0)) connection.emit(event);
+    });
+  }
+
+  /** Whether the deck has connected this source, which makes it a feed. */
+  isFeed(source: Source<unknown>): boolean {
+    return this.kinds.get(source) === "feed";
+  }
+
+  /** Refuse to serve or fail a feed. */
+  refuseFeed(source: Source<unknown>, instead: string): void {
+    if (this.isFeed(source)) throw new TypeError(`${source.name} is a feed, so it has no data to serve or fail; ${instead} instead.`);
+  }
+
+  /** Refuse to emit to or disconnect a polled source. */
+  refusePolled(source: Source<unknown>, verb: string): void {
+    if (this.kinds.get(source) === "polled") throw new TypeError(`${source.name} is a polled source; ${verb} is for a feed. Serve or fail a polled source.`);
+  }
+
+  serve(source: Source<unknown>, data: unknown): void {
+    this.refuseFeed(source, "emit its events");
+    const answers = this.answersFor(source);
+    answers.served = true;
+    answers.data = data;
+    answers.failing = undefined;
+    for (const fetch of answers.open.splice(0)) fetch.resolve(data);
+  }
+
+  fail(source: Source<unknown>, message: string): void {
+    this.refuseFeed(source, "disconnect it");
+    const answers = this.answersFor(source);
+    answers.failing = message;
+    for (const fetch of answers.open.splice(0)) fetch.reject(new Error(message));
+  }
+
+  emit(feed: Feed<unknown>, event: unknown): void {
+    this.refusePolled(feed, "emit");
+    const pushes = this.pushesFor(feed);
+    if (pushes.live === undefined) pushes.queued.push(event);
+    else pushes.live.connection.emit(event);
+  }
+
+  disconnect(feed: Feed<unknown>): void {
+    this.refusePolled(feed, "disconnect");
+    const pushes = this.pushesFor(feed);
+    const live = pushes.live;
+    pushes.live = undefined;
+    live?.end();
+  }
+
+  private answersFor(source: Source<unknown>): Answers {
+    let answers = this.answers.get(source);
+    if (answers === undefined) {
+      answers = { served: false, data: undefined, failing: undefined, open: [] };
+      this.answers.set(source, answers);
+    }
+    return answers;
+  }
+
+  private pushesFor(source: Source<unknown>): Pushes {
+    let pushes = this.pushes.get(source);
+    if (pushes === undefined) {
+      pushes = { live: undefined, queued: [] };
+      this.pushes.set(source, pushes);
+    }
+    return pushes;
+  }
 }
 
 function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): ShownControl {
@@ -238,44 +415,63 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
 }
 
 /**
- * Mount the deck headless at a local time, with the data each source serves.
+ * Mount the deck headless at a local time, with the data each polled
+ * source serves.
  *
  * @param deck - The deck, from `defineDeck`.
- * @param options - When it starts, and what each source serves.
- * @returns The running test deck. Rejects with a `RangeError` when `at`
- * is not a local ISO time without a zone, and with the deck's refusals:
- * overlaps, unknown pages, UI state made while drawing, a stateful key
- * placed twice, and data outside a source's shape.
+ * @param options - When it starts, and what each polled source serves.
+ * @returns The running test deck, once what was served reached it.
+ * Rejects with a `RangeError` when `at` is not a local ISO time without a
+ * zone, with a `TypeError` when a feed is given data to serve, and with
+ * the deck's refusals: overlaps, unknown pages, UI state made while
+ * drawing, and a stateful key placed twice.
  *
  * @public
  */
-export function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck> {
-  try {
-    return Promise.resolve(start(deck, options));
-  } catch (error: unknown) {
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+export async function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck> {
+  const world = new RecordingWorld();
+  for (const { source, data } of options.data ?? []) world.serve(source, data);
+  const running = mountDeck(deck, { at: localTime(options.at), world, log: () => undefined });
+  const feed = (options.data ?? []).find(({ source }) => world.isFeed(source));
+  if (feed !== undefined) {
+    running.stop();
+    throw new TypeError(`${feed.source.name} is a feed, so it has no data to serve; emit its events instead.`);
+  }
+  await settle(running, world);
+  return testDeck(running, world);
+}
+
+/**
+ * Draw a frame, as a device surface does after every input, and let what
+ * the world answers reach the deck; again while drawing made the deck ask
+ * for a source it had not read before, such as one a control reads only
+ * once another source's data arrived.
+ */
+async function settle(running: MountedDeck, world: RecordingWorld): Promise<void> {
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+    const asked = world.asked;
+    running.frame();
+    await flush();
+    if (world.asked === asked) return;
   }
 }
 
-/** Mount the deck and build its test face; the refusals throw from here. */
-function start(deck: Deck, options: StartOptions): TestDeck {
-  const recording = recordingWorld();
-  const running = mountDeck(deck, { at: localTime(options.at), world: recording.world, log: () => undefined });
-  for (const { source, data } of options.data ?? []) running.report(source, data);
-
+/** The test face of a running deck on a recording world. */
+function testDeck(running: MountedDeck, world: RecordingWorld): TestDeck {
   /** A run the test may still settle: not settled, and not aborted by the deck (superseded, or the deck stopped). */
-  const open = () => recording.runs.filter((run) => !run.settled && !run.request.context.signal.aborted);
+  const open = () => world.runs.filter((run) => !run.settled && !run.request.context.signal.aborted);
 
-  /** Settle as worked every open run that expects a change to a source, and let that reach the deck before its report does. */
+  /** Settle as worked every open run that expects a change to a source, and let that reach the deck before what the source reports does. */
   const settleExpecting = async (source: Source<unknown>) => {
     const expecting = open().filter((run) => run.request.expects.includes(source));
     for (const run of expecting) run.work();
     if (expecting.length > 0) await flush();
   };
 
-  const act = (input: () => void) => {
+  /** Tell the deck something and let what it set off settle; a refusal rejects rather than throws. */
+  const act = async (input: () => void): Promise<void> => {
     input();
-    return flush();
+    await settle(running, world);
   };
 
   const holdFor = () => {
@@ -333,23 +529,25 @@ function start(deck: Deck, options: StartOptions): TestDeck {
     flipTo: (page) => act(() => { running.pageShown(page); }),
     replug: () => act(() => { running.replugged(); }),
     get fired() {
-      return recording.runs.map(({ request }): Fired => (request.hasPayload ? { action: request.action, payload: request.payload } : { action: request.action }));
+      return world.runs.map(({ request }): Fired => (request.hasPayload ? { action: request.action, payload: request.payload } : { action: request.action }));
     },
     serve: async (source, data) => {
+      world.refuseFeed(source, "emit its events");
       await settleExpecting(source);
-      running.report(source, data);
+      await act(() => { world.serve(source, data); });
     },
-    fail: (source, message) => act(() => { running.fail(source, message); }),
-    emit: async (source, event) => {
-      await settleExpecting(source);
-      running.emit(source, event);
+    fail: (source, message) => act(() => { world.fail(source, message); }),
+    emit: async (feed, event) => {
+      world.refusePolled(feed, "emit");
+      await settleExpecting(feed);
+      await act(() => { world.emit(feed, event); });
     },
-    disconnect: (source) => act(() => { running.disconnect(source); }),
+    disconnect: (feed) => act(() => { world.disconnect(feed); }),
     failRun: async (action, message) => {
       const run = open().find((each) => each.request.action === action.actionName);
       if (run === undefined) throw new Error(`No run of ${action.actionName} is open to fail.`);
       run.fail(message);
-      await flush();
+      await settle(running, world);
     },
   };
 }

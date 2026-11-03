@@ -168,7 +168,7 @@ export function defineActions<const Secret extends string, const Specs extends R
 export function defineDeck(spec: DeckSpec): Deck;
 
 // @public
-export function defineEventSource<const Shape extends DataShape, const Secret extends string = never>(spec: EventSourceSpec<Shape, Secret>): EventSource_2<DataOf<Shape>>;
+export function defineFeed<const Shape extends DataShape, const Secret extends string = never>(spec: FeedSpec<Shape, Secret>): Feed<DataOf<Shape>>;
 
 // @public
 export function defineRoles<const Names extends readonly string[]>(...names: Names): Roles<Names[number]>;
@@ -223,8 +223,8 @@ export interface DialSpec<It> {
     readonly press?: Press<It>;
     read?(view: View): It;
     readonly role?: Role;
-    slice(it: It): Node | null;
-    readonly touch?: Press<It>;
+    show(it: It): Node | null;
+    readonly tap?: Press<It>;
     turn?(ticks: number, it: It, view: View): Effects;
 }
 
@@ -252,13 +252,20 @@ export type ElementNode = {
 }[keyof Intrinsics];
 
 // @public
-interface EventSource_2<Event> extends Source<readonly Stamped<Event>[]> {
-    readonly __event?: Event;
-}
-export { EventSource_2 as EventSource }
+export function exact(moment: Date): ExactMoment;
 
 // @public
-export interface EventSourceSpec<Shape extends DataShape, Secret extends string = never> {
+export type ExactMoment = Date & {
+    readonly [exactBrand]: true;
+};
+
+// @public
+export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
+    readonly __event?: Event;
+}
+
+// @public
+export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
     connect(context: {
         readonly emit: (event: DataOf<Shape>) => void;
         readonly signal: AbortSignal;
@@ -269,14 +276,6 @@ export interface EventSourceSpec<Shape extends DataShape, Secret extends string 
     readonly secrets?: readonly Secret[];
     readonly shape: Shape;
 }
-
-// @public
-export function exact(moment: Date): ExactMoment;
-
-// @public
-export type ExactMoment = Date & {
-    readonly [exactBrand]: true;
-};
 
 // @public
 export type FieldKind = ScalarKind | "date" | OneOf<string> | DataShape | ListShape;
@@ -461,9 +460,6 @@ export interface MountedDeck {
     dialTurn(number: DialNumber, ticks: number): void;
     dialUp(number: DialNumber): void;
     disappeared(control: Control): void;
-    disconnect(source: EventSource_2<unknown>): void;
-    emit(source: EventSource_2<unknown>, event: unknown): void;
-    fail(source: Source<unknown>, message: string): void;
     frame(): Frame;
     key(row: number, column: number): ShownControl;
     keyDown(row: number, column: number): void;
@@ -472,7 +468,6 @@ export interface MountedDeck {
     readonly page: string;
     pageShown(name: string): void;
     replugged(): void;
-    report<Data>(source: Source<Data>, data: Data): void;
     stop(): void;
     readonly stripLayer: ShownControl;
     touch(slice: DialNumber): void;
@@ -694,8 +689,8 @@ export function stripLayer<It = undefined>(spec: StripLayerSpec<It>): StripLayer
 
 // @public
 export interface StripLayerSpec<It> {
-    draw(it: It): Node | null;
     read?(view: View): It;
+    show(it: It): Node | null;
     readonly tap?: Press<It>;
 }
 
@@ -748,7 +743,7 @@ export function Words(props: {
 
 // @public
 export interface World {
-    connect(source: EventSource_2<unknown>, connection: Connection): Promise<void>;
+    connect(source: Feed<unknown>, connection: Connection): Promise<void>;
     fetch(source: Source<unknown>): Promise<unknown>;
     perform(request: RunRequest): Promise<Effects | undefined>;
 }

@@ -2,7 +2,7 @@
  * The world: the port through which a running deck reaches outside itself.
  *
  * A deck changes the world only by performing an action's run, and hears
- * from it only by fetching a polled source or holding an event source's
+ * from it only by fetching a polled source or holding a feed's
  * connection. Those three are the whole of a {@link World}, so what a deck
  * does to reality is decided by the world it is mounted with, not by a mode
  * the runtime switches on:
@@ -10,9 +10,9 @@
  * - {@link liveWorld} performs runs, fetches and connects for real, reading
  *   the secrets a group or source declares from a secret store.
  * - The test deck mounts a recording world (`@liquideck/testing`), which
- *   records each run and settles it when the test says, and lets no fetch
- *   or connection answer: data reaches the deck only when the test hands
- *   it in.
+ *   records each run and settles it when the test says, answers each fetch
+ *   with the data the test last served, and delivers over each connection
+ *   the events the test emits.
  *
  * The runtime owns everything else about a run: its clock, its `after`,
  * its abort when it is superseded, what it resolves to, and the expected
@@ -23,7 +23,7 @@ import type { SecretStore } from "./secret-store.js";
 import { createSource, type Source as SourceClient } from "./source-client.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals } from "./source.js";
-import type { Effects, EventSource, Source } from "./types.js";
+import type { Effects, Feed, Source } from "./types.js";
 
 /**
  * One run of an action, as the deck hands it to the world to perform.
@@ -48,7 +48,7 @@ export interface RunRequest {
 }
 
 /**
- * An event source's connection, as the deck holds it open.
+ * A feed's connection, as the deck holds it open.
  *
  * @public
  */
@@ -84,21 +84,22 @@ export interface World {
    * Fetch a polled source's data once.
    *
    * @param source - The polled source.
-   * @returns The data. Rejects when the fetch fails or the data is outside
-   * the source's shape; the deck then keeps the last data, marked stale.
+   * @returns The data, which the deck checks against the source's shape.
+   * Rejects when the fetch fails. Data outside the shape counts as a failed
+   * fetch too; either way the deck keeps the last data, marked stale.
    */
   fetch(source: Source<unknown>): Promise<unknown>;
   /**
-   * Hold an event source's connection open, delivering events through
+   * Hold a feed's connection open, delivering events through
    * `connection.emit`. The source counts as connected from this call until
    * the promise settles.
    *
-   * @param source - The event source.
+   * @param source - The feed.
    * @param connection - Where events go, and the signal that ends the connection.
    * @returns A promise that resolves when the connection ends and rejects
    * when it fails; either way the deck connects again later.
    */
-  connect(source: EventSource<unknown>, connection: Connection): Promise<void>;
+  connect(source: Feed<unknown>, connection: Connection): Promise<void>;
 }
 
 /**
@@ -137,7 +138,7 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
 
 /**
  * The world as it is: runs are performed, polled sources are fetched and
- * event sources connected, each with the secrets it declares read from the
+ * feeds connected, each with the secrets it declares read from the
  * store.
  *
  * @param options - The secret store and the log.
@@ -159,7 +160,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     },
     async fetch(source) {
       const internals = sourceInternals(source);
-      if (internals.kind !== "polled") throw new TypeError(`${source.name} is an event source; only a polled source is fetched.`);
+      if (internals.kind !== "polled") throw new TypeError(`${source.name} is a feed; only a polled source is fetched.`);
       let client = clients.get(source);
       if (client === undefined) {
         client = createSource(internals.definition, {
@@ -176,7 +177,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     },
     async connect(source, connection) {
       const internals = sourceInternals(source);
-      if (internals.kind !== "event") throw new TypeError(`${source.name} is a polled source; only an event source connects.`);
+      if (internals.kind !== "feed") throw new TypeError(`${source.name} is a polled source; only a feed connects.`);
       const secrets = await secretsFor(store, internals.secrets, source.name);
       await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });
     },

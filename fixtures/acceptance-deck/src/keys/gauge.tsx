@@ -70,7 +70,7 @@ export function gaugeDial() {
   return dial({
     read: (view) => ({ gauge: GAUGES[shownIndex(view.state(turned), view.now)] ?? GAUGES[0], loads: view.data(system).value }),
     role: roles.gauge,
-    slice: ({ gauge, loads }) => <Meter label={gauge.label} value={loads?.[gauge.load]} color={gauge.color} />,
+    show: ({ gauge, loads }) => <Meter label={gauge.label} value={loads?.[gauge.load]} color={gauge.color} />,
     turn: (ticks) => turned.turn(ticks),
   });
 }

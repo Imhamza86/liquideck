@@ -49,7 +49,7 @@ export const focusKey = key({
 export const focusDial = dial({
   read: readFocus,
   role: roles.focus,
-  slice: ({ status, left, lengthMs }) => (
+  show: ({ status, left, lengthMs }) => (
     <Meter share={status === "stopped" ? 0 : 1 - left / lengthMs} color={STATUS[status].color} text={status === "done" ? "done" : `${STATUS[status].label} ${mmss(left)}`} />
   ),
   turn: (ticks, { status }) => (status === "stopped" ? focusLength.lengthen(ticks) : undefined),

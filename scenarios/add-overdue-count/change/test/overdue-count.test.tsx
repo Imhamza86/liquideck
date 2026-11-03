@@ -28,8 +28,11 @@ describe("the overdue key", () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40" });
     await live.serve(taskCounts, { overdue: 3, dueToday: 5 });
     await live.fail(taskCounts, "OmniFocus is not running");
+    // The deck sees the failure at its next fetch, one 30 s cadence later.
+    await live.advance(30_000);
     expect(live.key(0, 1).texts).toEqual(["3 (stale)"]);
     await live.serve(taskCounts, { overdue: 2, dueToday: 5 });
+    await live.advance(30_000);
     expect(live.key(0, 1).texts).toEqual(["2"]);
   });
 

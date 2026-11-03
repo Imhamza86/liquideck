@@ -1,6 +1,6 @@
 /**
  * Sources: definitions of how data reaches a deck. Polled sources fetch on
- * their own cadence; event sources hold a connection that pushes reports.
+ * their own cadence; feeds hold a connection that pushes reports.
  *
  * A source is a definition: it holds no data. A running deck holds what
  * each source last reported, so the same module run by two test decks gives
@@ -10,7 +10,7 @@
  */
 import { defineClient, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
-import type { EventSource, Patch, Source, Stamped } from "./types.js";
+import type { Feed, Patch, Source, Stamped } from "./types.js";
 
 /** What the runtime needs of a polled source: the client definition, which carries the fetch, cadence and secrets. */
 export interface PolledInternals {
@@ -18,16 +18,16 @@ export interface PolledInternals {
   readonly definition: SourceDefinition<unknown>;
 }
 
-/** What the runtime needs of an event source. */
-export interface EventInternals {
-  readonly kind: "event";
+/** What the runtime needs of a feed. */
+export interface FeedInternals {
+  readonly kind: "feed";
   readonly keep: number;
   readonly secrets: readonly string[];
   connect(context: { emit(event: unknown): void; readonly signal: AbortSignal; readonly secrets: Readonly<Record<string, string>> }): Promise<void>;
 }
 
 /** What the runtime knows of a source beyond the authoring API. */
-export type SourceInternals = PolledInternals | EventInternals;
+export type SourceInternals = PolledInternals | FeedInternals;
 
 /** What a patch carries for the runtime: its source and its change. */
 export interface PatchInternals {
@@ -41,13 +41,13 @@ const patches = new WeakMap<object, PatchInternals>();
 /**
  * The runtime's view of a source.
  *
- * @param source - A source made by `defineSource` or `defineEventSource`.
+ * @param source - A source made by `defineSource` or `defineFeed`.
  * @returns Its internals.
  * @throws TypeError for an object no `define…Source` made.
  */
 export function sourceInternals(source: Source<unknown>): SourceInternals {
   const found = sources.get(source);
-  if (found === undefined) throw new TypeError(`${JSON.stringify(source.name)} is not a source made by defineSource or defineEventSource.`);
+  if (found === undefined) throw new TypeError(`${JSON.stringify(source.name)} is not a source made by defineSource or defineFeed.`);
   return found;
 }
 
@@ -117,7 +117,7 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
 }
 
 /**
- * An event source as its author writes it, for {@link defineEventSource}.
+ * A feed as its author writes it, for {@link defineFeed}.
  *
  * @typeParam Shape - The shape of one event, inferred from `shape` so that
  * `emit` is checked against it.
@@ -125,7 +125,7 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
  *
  * @public
  */
-export interface EventSourceSpec<Shape extends DataShape, Secret extends string = never> {
+export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
   /** The source's name, as logs, refusals and a patch's `source` show it. Unique within a deck. */
   readonly name: string;
   /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
@@ -187,7 +187,7 @@ export function defineSource<const Shape extends DataShape, const Secret extends
 }
 
 /**
- * Define an event source: one pushed to (a WebSocket, a file watch) rather
+ * Define a feed: one pushed to (a WebSocket, a file watch) rather
  * than polled. Its data is the last `keep` events, oldest first, each
  * stamped with when it arrived on the deck clock and numbered.
  *
@@ -197,18 +197,18 @@ export function defineSource<const Shape extends DataShape, const Secret extends
  *
  * @param spec - The source's name, event shape, how many events to keep,
  * how to connect, and the secrets the connection needs.
- * @returns The event source.
+ * @returns The feed.
  * @throws RangeError when `keep` is not a whole number of at least 1.
  *
  * @public
  */
-export function defineEventSource<const Shape extends DataShape, const Secret extends string = never>(spec: EventSourceSpec<Shape, Secret>): EventSource<DataOf<Shape>> {
+export function defineFeed<const Shape extends DataShape, const Secret extends string = never>(spec: FeedSpec<Shape, Secret>): Feed<DataOf<Shape>> {
   if (!Number.isInteger(spec.keep) || spec.keep < 1) {
-    throw new RangeError(`Event source ${JSON.stringify(spec.name)} must keep at least one event; got ${String(spec.keep)}.`);
+    throw new RangeError(`Feed ${JSON.stringify(spec.name)} must keep at least one event; got ${String(spec.keep)}.`);
   }
-  const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape) as EventSource<DataOf<Shape>>;
+  const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape) as Feed<DataOf<Shape>>;
   sources.set(source, {
-    kind: "event",
+    kind: "feed",
     keep: spec.keep,
     secrets: spec.secrets ?? [],
     connect: (context) => spec.connect(context),

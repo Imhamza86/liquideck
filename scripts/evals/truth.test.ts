@@ -30,7 +30,7 @@ function source(name: string, shape: Record<string, unknown>): RuntimeSource {
 const OMNIFOCUS = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer", fetchedAt: "date" });
 const CLAUDE = source("claude", { waiting: "integer" });
 
-/** An event source: its shape is one event's, so it is never served a probe. */
+/** A feed: its shape is one event's, so it is never served a probe. */
 const TOASTS = { ...source("toasts", { level: "integer", text: "string" }), keep: 3 };
 
 /** The stand-in deck's keys: a label, the field it counts, and what a tap fires. */
@@ -92,7 +92,7 @@ function standIn(sources: readonly RuntimeSource[], counted: RuntimeSource, coun
         fired,
         serve: (served: RuntimeSource, value: unknown) => {
           if (served.keep !== undefined) {
-            throw new Error(`an event source's data is its events; ${served.name} cannot be served one record`);
+            throw new Error(`a feed's data is its events; ${served.name} cannot be served one record`);
           }
           data.set(served.name, value as Record<string, unknown>);
           stale.delete(served.name);
@@ -102,6 +102,8 @@ function standIn(sources: readonly RuntimeSource[], counted: RuntimeSource, coun
           stale.add(failed.name);
           return Promise.resolve();
         },
+        // The stand-in shows what was served or failed at once, so a fetch started by a replug changes nothing.
+        replug: () => Promise.resolve(),
       });
     },
     projectTree: (tree: unknown) => {

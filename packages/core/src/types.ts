@@ -79,7 +79,7 @@ export type Stamped<Event> = Event & { readonly at: Date; readonly seq: number }
  *
  * @public
  */
-export interface EventSource<Event> extends Source<readonly Stamped<Event>[]> {
+export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
   /** Carries the event's type; never set. */
   readonly __event?: Event;
 }
@@ -94,7 +94,7 @@ export interface EventSource<Event> extends Source<readonly Stamped<Event>[]> {
 export interface Reading<Data> {
   /** The data, with every open expected change laid over it in the order the presses made them. */
   readonly value: Data | undefined;
-  /** The last refresh failed, or an event source is not connected. */
+  /** The last refresh failed, or a feed is not connected. */
   readonly stale: boolean;
   /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
   readonly expected: boolean;

@@ -7,7 +7,7 @@
  * runtime's own tests check the runtime, not the drawing half; a deck's
  * tests draw with JSX.
  */
-import type { Deck, Effects, EventSource, Key, MountedDeck, Node, Placement, RunRequest, SecretStore, Source, World } from "../../src/index.js";
+import type { Deck, Effects, Feed, Key, MountedDeck, Node, Placement, RunRequest, SecretStore, Source, World } from "../../src/index.js";
 import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, page } from "../../src/index.js";
 
 /** A tree that shows one string, so a test can read what a control shows from `texts`. */
@@ -63,10 +63,16 @@ export interface RecordingWorld {
   readonly world: World;
   /** Every run performed, in order. */
   readonly runs: RecordedRun[];
-  /** Every fetch asked for, in order; none ever answers. */
+  /** Every fetch asked for, in order; each stays open until the test answers it. */
   readonly fetched: Source<unknown>[];
   /** Every connection asked for, in order; none ever settles. */
-  readonly connected: EventSource<unknown>[];
+  readonly connected: Feed<unknown>[];
+  /**
+   * Answer every open fetch of a source with data, as the world would.
+   *
+   * @throws Error when no fetch of the source is open: the deck fetches again one cadence after an answer.
+   */
+  answer(source: Source<unknown>, data: unknown): void;
 }
 
 /**
@@ -76,11 +82,18 @@ export interface RecordingWorld {
 export function recordingWorld(): RecordingWorld {
   const runs: RecordedRun[] = [];
   const fetched: Source<unknown>[] = [];
-  const connected: EventSource<unknown>[] = [];
+  const connected: Feed<unknown>[] = [];
+  const open = new Map<Source<unknown>, ((data: unknown) => void)[]>();
   return {
     runs,
     fetched,
     connected,
+    answer: (source, data) => {
+      const waiting = open.get(source) ?? [];
+      if (waiting.length === 0) throw new Error(`No fetch of ${source.name} is open to answer.`);
+      open.delete(source);
+      for (const resolve of waiting) resolve(data);
+    },
     world: {
       perform: (request) =>
         new Promise<Effects | undefined>((resolve, reject) => {
@@ -88,7 +101,7 @@ export function recordingWorld(): RecordingWorld {
         }),
       fetch: (source) => {
         fetched.push(source);
-        return new Promise(() => undefined);
+        return new Promise((resolve) => { open.set(source, [...(open.get(source) ?? []), resolve]); });
       },
       connect: (source) => {
         connected.push(source);

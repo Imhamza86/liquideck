@@ -7,7 +7,7 @@
 import { Action } from '@liquideck/core';
 import { Deck } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
-import { EventSource as EventSource_2 } from '@liquideck/core';
+import { Feed } from '@liquideck/core';
 import { Node } from '@liquideck/core';
 import { ShownControl } from '@liquideck/core';
 import { Source } from '@liquideck/core';
@@ -40,8 +40,8 @@ export interface StartOptions {
 export interface TestDeck {
     advance(ms: number): Promise<void>;
     dial(number: DialNumber): TestDial;
-    disconnect(source: EventSource_2<unknown>): Promise<void>;
-    emit<Event>(source: EventSource_2<Event>, event: NoInfer<Event>): Promise<void>;
+    disconnect(feed: Feed<unknown>): Promise<void>;
+    emit<Event>(feed: Feed<Event>, event: NoInfer<Event>): Promise<void>;
     fail(source: Source<unknown>, message: string): Promise<void>;
     failRun(action: Pick<Action<unknown>, "actionName">, message: string): Promise<void>;
     readonly fired: readonly Fired[];

@@ -26,7 +26,7 @@ import {
   at,
   defineActions,
   defineDeck,
-  defineEventSource,
+  defineFeed,
   defineSource,
   describeDeck,
   dial,
@@ -71,7 +71,7 @@ describe("a frame", () => {
     expect(first.changed.every(({ control }) => control.kind === "key")).toBe(true);
     expect(first.changed[0]?.image.startsWith("data:image/svg+xml;base64,")).toBe(true);
 
-    const withDial = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ slice: () => label("d") }) } }));
+    const withDial = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ show: () => label("d") }) } }));
     expect(names(withDial.frame().changed).filter((name) => name.startsWith("slice"))).toEqual(["slice 1", "slice 2", "slice 3", "slice 4", "slice 5", "slice 6"]);
   });
 
@@ -123,10 +123,10 @@ describe("a frame", () => {
     expect(names(running.frame().changed)).toEqual(["key 0,0"]);
   });
 
-  it("holds every control again after a replug, which also fetches every polled source and connects every event source again", () => {
+  it("holds every control again after a replug, which also fetches every polled source and connects every feed again", () => {
     const recording = recordingWorld();
     const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const pushed = defineEventSource({ name: "pushed", keep: 5, shape: { text: "string" }, connect: () => Promise.resolve() });
+    const pushed = defineFeed({ name: "pushed", keep: 5, shape: { text: "string" }, connect: () => Promise.resolve() });
     const running = mountDeck(onePage(at(0, 0, key({ read: (view) => [view.data(polled), view.data(pushed)], show: () => null }))), { at: MONDAY, world: recording.world });
     running.frame();
     expect([recording.fetched.length, recording.connected.length]).toEqual([1, 1]);
@@ -218,10 +218,10 @@ describe("a dial and the strip", () => {
       device: STREAM_DECK_PLUS_XL,
       pages: [page("p", [at(0, 0, key({ show: () => null, tap: layerShowing.toggle() }))])],
       dials: {
-        2: dial({ slice: () => label("two"), press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), touch: fire("touch 2") }),
-        5: dial({ slice: () => label("five"), press: fire("press 5") }),
+        2: dial({ show: () => label("two"), press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), tap: fire("touch 2") }),
+        5: dial({ show: () => label("five"), press: fire("press 5") }),
       },
-      strip: stripLayer({ read: (view) => view.state(layerShowing), draw: (on) => (on ? label("layer") : null), tap: fire("layer tap") }),
+      strip: stripLayer({ read: (view) => view.state(layerShowing), show: (on) => (on ? label("layer") : null), tap: fire("layer tap") }),
     });
     const running = mountDeck(deck, { at: MONDAY, world: recording.world });
     return { running, fired: () => recording.runs.map((run) => run.request.payload) };
@@ -271,8 +271,8 @@ describe("describeDeck", () => {
     const deck = defineDeck({
       device: STREAM_DECK_PLUS_XL,
       pages: [page("work", []), page("home", [])],
-      dials: { 4: dial({ slice: () => null }), 1: dial({ slice: () => null }) },
-      strip: stripLayer({ draw: () => null }),
+      dials: { 4: dial({ show: () => null }), 1: dial({ show: () => null }) },
+      strip: stripLayer({ show: () => null }),
     });
     const described = describeDeck(deck);
     expect(described.pages).toEqual(["work", "home"]);

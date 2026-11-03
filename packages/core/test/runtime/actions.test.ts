@@ -222,15 +222,17 @@ describe("an expected change", () => {
     expect(logged).toEqual(["setOn failed: device busy"]);
   });
 
-  it("lays several changes on one source in the order they were pressed", () => {
+  it("lays several changes on one source in the order they were pressed", async () => {
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
     const { add, double } = defineActions({
       add: action<undefined>(() => undefined, { expect: () => counter.patch(({ n }) => ({ n: n + 1 })) }),
       double: action<undefined>(() => undefined, { expect: () => counter.patch(({ n }) => ({ n: n * 2 })) }),
     });
     const shows = key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)), tap: [add(), double(), add()] });
-    const running = mountDeck(oneKey(shows), { at: MONDAY, world: recordingWorld().world });
-    running.report(counter, { n: 3 });
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(shows), { at: MONDAY, world: recording.world });
+    recording.answer(counter, { n: 3 });
+    await flush();
     tap(running, 0, 0);
     // ((3 + 1) × 2) + 1
     expect(running.key(0, 0).texts).toEqual(["9"]);
@@ -254,12 +256,16 @@ describe("what the deck holds of its runs", () => {
     const light = defineSource({ name: "light", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: false }) });
     const { setOn } = defineActions({ setOn: action<boolean>(() => undefined, { expect: (on) => light.patch(() => ({ on })) }) });
     const running = mountDeck(oneKey(key({ read: (view) => view.data(light), show: () => null, tap: setOn(true) })), { at: MONDAY, world: recording.world });
-    running.report(light, { on: false });
+    recording.answer(light, { on: false });
+    await flush();
     tap(running, 0, 0);
     recording.runs[0]?.work();
     await flush();
     expect(heldRuns(running)).toBe(1);
-    running.report(light, { on: true });
+    // The next fetch, started after the run worked, takes the change off.
+    running.advanceTo(later(30_000));
+    recording.answer(light, { on: true });
+    await flush();
     expect(heldRuns(running)).toBe(0);
   });
 });

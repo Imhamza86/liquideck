@@ -59,8 +59,8 @@ export interface Key {
 }
 
 /**
- * A dial and its slice of the strip, 200 × 100 device pixels. `slice` draws
- * it; `touch` is a tap on it while no strip layer shows.
+ * A dial and its slice of the strip, 200 × 100 device pixels. `show` draws
+ * the slice; `tap` is a tap on it while no strip layer shows.
  *
  * @public
  */
@@ -70,7 +70,7 @@ export interface DialSpec<It> {
   /** What the deck's style calls the dial. */
   readonly role?: Role;
   /** The dial's slice of the strip, a pure function of what it read; `null` is blank. */
-  slice(it: It): Node | null;
+  show(it: It): Node | null;
   /**
    * The dial turned.
    *
@@ -87,8 +87,8 @@ export interface DialSpec<It> {
   readonly press?: Press<It>;
   /** A hold: released `HOLD_MS` or longer after it went down. Left out, a hold does what `press` does. */
   readonly hold?: Press<It>;
-  /** A tap on the dial's slice while no strip layer shows. */
-  readonly touch?: Press<It>;
+  /** A tap on the dial's slice of the strip while no strip layer shows. */
+  readonly tap?: Press<It>;
 }
 
 /**
@@ -103,19 +103,18 @@ export interface Dial {
 
 /**
  * A layer over the whole strip, 1200 × 100 device pixels, cut into the six
- * 200 × 100 slices. While
- * `draw` returns a node it is drawn over the dials' slices, which show
- * through where it draws nothing, and a tap anywhere on the strip is its
- * `tap`; while it returns `null`, each slice is its dial's and a tap is that
- * dial's `touch`.
+ * 200 × 100 slices. While `show` returns a node it is drawn over the dials'
+ * slices, which show through where it draws nothing, and a tap anywhere on
+ * the strip is its `tap`; while it returns `null`, each slice is its dial's
+ * and a tap on a slice is that dial's `tap`.
  *
  * @public
  */
 export interface StripLayerSpec<It> {
   /** What the layer needs from the view. */
   read?(view: View): It;
-  /** The layer's picture over the strip; `null` while it draws nothing. */
-  draw(it: It): Node | null;
+  /** The layer's picture over the strip, a pure function of what it read; `null` while it draws nothing. */
+  show(it: It): Node | null;
   /** A tap anywhere on the strip while the layer draws. */
   readonly tap?: Press<It>;
 }

@@ -110,7 +110,7 @@ describe("slots", () => {
   });
 
   it("send the slices too when the deck draws on the strip", () => {
-    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 2: dial({ slice: () => label("two") }) } });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 2: dial({ show: () => label("two") }) } });
     const { time, sdk } = host(deck);
     sdk.showPage("p");
     time.flush();
@@ -191,8 +191,8 @@ describe("presses", () => {
     const deck = defineDeck({
       device: STREAM_DECK_PLUS_XL,
       pages: [page("p", [at(0, 0, key({ show: () => null, tap: showing.toggle() }))])],
-      dials: { 3: dial({ slice: () => null, press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), touch: fire("touch") }) },
-      strip: stripLayer({ read: (view) => view.state(showing), draw: (on) => (on ? label("layer") : null), tap: fire("layer") }),
+      dials: { 3: dial({ show: () => null, press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), tap: fire("touch") }) },
+      strip: stripLayer({ read: (view) => view.state(showing), show: (on) => (on ? label("layer") : null), tap: fire("layer") }),
     });
     const { time, sdk, fired } = host(deck);
     const contexts = sdk.showPage("p");

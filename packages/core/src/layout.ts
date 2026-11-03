@@ -193,7 +193,7 @@ export interface DeckSpec {
   start?(now: Date): string;
   /** The dials by number, 1 to 6, left to right; the same on every page. Left out, or a number left out, a dial does nothing and its slice is blank. */
   readonly dials?: Partial<Record<DialNumber, Dial>>;
-  /** The layer over the whole strip. Left out, each slice is its dial's, and a tap on it is the dial's `touch`. */
+  /** The layer over the whole strip. Left out, each slice is its dial's, and a tap on it is the dial's `tap`. */
   readonly strip?: StripLayer;
   /** How the deck restyles every finished tree. Left out, every tree is drawn as its control drew it. */
   readonly style?: Style;

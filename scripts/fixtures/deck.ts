@@ -35,7 +35,7 @@ export type Shape = Readonly<Record<string, unknown>>;
 
 /**
  * A source as the runtime makes it: its name, and the shape it was
- * defined with. An event source also has `keep`, and its shape is one
+ * defined with. A feed also has `keep`, and its shape is one
  * event's, not its data's (its data is the last `keep` events).
  */
 export interface RuntimeSource {
@@ -71,6 +71,8 @@ export interface RuntimeTestDeck {
   readonly fired: readonly RuntimeFired[];
   serve(source: RuntimeSource, data: unknown): Promise<void>;
   fail(source: RuntimeSource, message: string): Promise<void>;
+  /** The device was replugged: the deck fetches every polled source now, so it sees what was served or failed since its last fetch. */
+  replug(): Promise<void>;
 }
 
 /** What the project's bundle exports. */

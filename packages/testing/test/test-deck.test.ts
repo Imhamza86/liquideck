@@ -5,12 +5,13 @@
  * (`src/index.ts`) and the model's words: a tap is a key down and up, a
  * hold has the hold threshold pass on the deck clock between them, every
  * action is recorded and none runs, a run stays open with its expected
- * change laid over the data until the test settles it, and a source reads
- * as `undefined` until the test serves it.
+ * change laid over the data until the test settles it, a source reads as
+ * `undefined` until the test serves it, and the deck sees what the test
+ * serves at its next fetch, as it would from a real world.
  *
  * @see ../src/index.ts
  */
-import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineEventSource, defineSource, dial, key, page, showPage, state, stripLayer } from "@liquideck/core";
+import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineSource, dial, key, page, showPage, state, stripLayer } from "@liquideck/core";
 import type { Node, Reading, Stamped } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -25,8 +26,8 @@ const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [
 /** A polled source: how many tasks are overdue. */
 const counts = defineSource({ name: "counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 0 }) });
 
-/** An event source: pings, the last three kept. */
-const pings = defineEventSource({ name: "pings", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+/** A feed: pings, the last three kept. */
+const pings = defineFeed({ name: "pings", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
 
 /** What the actions would do to the world if they ran; stays empty, since the test deck records runs and never performs them. */
 const completed: string[] = [];
@@ -51,7 +52,7 @@ function counter() {
   return key({ read: (view) => view.state(count), show: (taps) => label(String(taps)), tap: count.add() });
 }
 
-/** How many pings are kept: an event source's data is the kept events, so it is an empty list, never undefined, from the start. */
+/** How many pings are kept: a feed's data is the kept events, so it is an empty list, never undefined, from the start. */
 const lastPing = key({
   read: (view) => view.data(pings),
   show: (reading: Reading<readonly Stamped<{ readonly n: number }>[]>) =>
@@ -76,11 +77,11 @@ function level() {
   const value = state({ initial: 5, on: { by: (level: number, message: { readonly payload: number }) => level + message.payload, reset: () => 5 } });
   return dial({
     read: (view) => view.state(value),
-    slice: (it) => label(`level ${String(it)}`),
+    show: (it) => label(`level ${String(it)}`),
     turn: (ticks) => value.by(ticks),
     press: value.reset(),
     hold: nudge(),
-    touch: complete("touched"),
+    tap: complete("touched"),
   });
 }
 
@@ -88,7 +89,7 @@ function level() {
 function banner() {
   const shown = state({ initial: false, on: { show: () => true, hide: () => false } });
   return {
-    layer: stripLayer({ read: (view) => view.state(shown), draw: (it) => (it ? label("banner") : null), tap: nudge() }),
+    layer: stripLayer({ read: (view) => view.state(shown), show: (it) => (it ? label("banner") : null), tap: nudge() }),
     show: key({ show: () => label("show"), tap: shown.show() }),
   };
 }
@@ -112,7 +113,7 @@ describe("starting the test deck", () => {
     await expect(startDeck(deck(), { at: "yesterday" })).rejects.toThrow(RangeError);
   });
 
-  it("serves the data each source is given from the start; a polled source nothing served reads undefined, an event source reads no events", async () => {
+  it("serves the data each source is given from the start; a polled source nothing served reads undefined, a feed reads no events", async () => {
     const served = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
     expect(served.key(0, 0).texts).toEqual(["3"]);
     const bare = await startDeck(deck(), { at: AT });
@@ -120,8 +121,15 @@ describe("starting the test deck", () => {
     expect(bare.key(0, 4).texts).toEqual(["0 pings"]);
   });
 
-  it("rejects data outside a source's shape with the deck's refusal", async () => {
-    await expect(startDeck(deck(), { at: AT, data: [serving(counts, { overdue: "many" as unknown as number })] })).rejects.toThrow(/counts/);
+  it("reads data outside a source's shape as a failed fetch: stale, keeping the last data", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.serve(counts, { overdue: "many" as unknown as number });
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["2 stale"]);
+  });
+
+  it("rejects a feed given data to serve, since a feed's data is the events emitted to it", async () => {
+    await expect(startDeck(deck(), { at: AT, data: [serving(pings, [])] })).rejects.toThrow(TypeError);
   });
 });
 
@@ -159,11 +167,23 @@ describe("a run and its expected change", () => {
     expect(live.key(0, 0).texts).toEqual(["1 expected"]);
   });
 
-  it("serve settles the run as worked and shows what the source reports", async () => {
+  it("serve settles the run as worked, and the deck shows what the source reports at its next fetch", async () => {
     const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
     await live.key(0, 0).tap();
     await live.serve(counts, { overdue: 1 });
+    // The deck has not fetched since the run worked, so the expected change still lies over the data.
+    expect(live.key(0, 0).texts).toEqual(["1 expected"]);
+    expect(live.fired).toEqual([{ action: "complete", payload: "task-1" }]);
+    // The source's cadence is the default, 30 s.
+    await live.advance(30_000);
     expect(live.key(0, 0).texts).toEqual(["1"]);
+  });
+
+  it("serve answers at once a fetch still open: one of a source nothing served yet", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    expect(live.key(0, 0).texts).toEqual(["…"]);
+    await live.serve(counts, { overdue: 4 });
+    expect(live.key(0, 0).texts).toEqual(["4"]);
   });
 
   it("failRun drops the expected change, and rejects when no run of the action is open", async () => {
@@ -174,17 +194,22 @@ describe("a run and its expected change", () => {
     await expect(live.failRun(complete, "again")).rejects.toThrow(/complete/);
   });
 
-  it("fail marks the source stale and keeps its data", async () => {
+  it("fail fails the source's fetches until it is served again: stale at the next fetch, keeping its data", async () => {
     const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
     await live.fail(counts, "not running");
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["2 stale"]);
+    await live.advance(30_000);
     expect(live.key(0, 0).texts).toEqual(["2 stale"]);
     await live.serve(counts, { overdue: 4 });
+    await live.replug();
     expect(live.key(0, 0).texts).toEqual(["4"]);
   });
 });
 
-describe("an event source", () => {
-  it("emit delivers events, disconnect marks it stale until the next emit", async () => {
+describe("a feed", () => {
+  it("emit delivers events over the connection; disconnect marks it stale until the deck connects again a second later", async () => {
     const live = await startDeck(deck(), { at: AT });
     await live.emit(pings, { n: 1 });
     await live.emit(pings, { n: 2 });
@@ -192,7 +217,19 @@ describe("an event source", () => {
     await live.disconnect(pings);
     expect(live.key(0, 4).texts).toEqual(["2 pings stale"]);
     await live.emit(pings, { n: 3 });
+    expect(live.key(0, 4).texts).toEqual(["2 pings stale"]);
+    await live.advance(1_000);
     expect(live.key(0, 4).texts).toEqual(["3 pings"]);
+  });
+
+  it("refuses to serve or fail a feed, and to emit to or disconnect a polled source, by rejecting", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await expect(live.serve(pings, [])).rejects.toThrow(TypeError);
+    await expect(live.fail(pings, "down")).rejects.toThrow(TypeError);
+    const polledAsFeed = counts as unknown as typeof pings;
+    await expect(live.emit(polledAsFeed, { n: 1 })).rejects.toThrow(TypeError);
+    await expect(live.disconnect(polledAsFeed)).rejects.toThrow(TypeError);
+    expect(live.key(0, 0).texts).toEqual(["2"]);
   });
 });
 
@@ -218,9 +255,12 @@ describe("pages", () => {
     expect(live.page).toBe("first");
   });
 
-  it("refuses to flip to a page the deck lacks", async () => {
+  it("refuses to flip to a page the deck lacks, by rejecting rather than throwing", async () => {
     const live = await startDeck(deck(), { at: AT });
-    await expect(async () => live.flipTo("third")).rejects.toThrow(/third/);
+    let flipping: Promise<void> | undefined;
+    expect(() => { flipping = live.flipTo("third"); }).not.toThrow();
+    await expect(flipping).rejects.toThrow(/third/);
+    expect(live.page).toBe("first");
   });
 });
 
@@ -253,11 +293,14 @@ describe("a dial and the strip", () => {
 });
 
 describe("a replug", () => {
-  it("keeps what the test served, since only the test answers a fetch", async () => {
+  it("fetches again at once, answered with what the test served last, and keeps UI state", async () => {
     const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
     await live.key(0, 1).tap();
     await live.replug();
     expect(live.key(0, 0).texts).toEqual(["2"]);
+    await live.serve(counts, { overdue: 5 });
+    await live.replug();
+    expect(live.key(0, 0).texts).toEqual(["5"]);
     expect(live.key(0, 1).texts).toEqual(["1"]);
   });
 });

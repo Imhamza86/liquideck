@@ -32,7 +32,7 @@ export function avDial(): Dial {
       const current = view.state(mode);
       return { mode: current, level: current === "volume" ? view.data(audio).value?.volume : view.data(display).value?.brightness };
     },
-    slice: ({ mode: current, level }) =>
+    show: ({ mode: current, level }) =>
       level === undefined ? <Lines lines={[current, "…"]} /> : <Lines lines={[current, String(level)]} bar={level / 100} />,
     turn: (ticks, { mode: current, level }) => {
       if (level === undefined) return undefined;

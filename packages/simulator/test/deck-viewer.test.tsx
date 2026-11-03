@@ -106,10 +106,10 @@ function counterDial() {
   const turned = state({ initial: 0, on: { add: (n: number, { payload }: Message<number>) => n + payload, reset: () => 0 } });
   return dial({
     read: (view) => view.state(turned),
-    slice: (n) => <Lines lines={[String(n)]} />,
+    show: (n) => <Lines lines={[String(n)]} />,
     turn: (ticks) => turned.add(ticks),
     press: () => turned.add(1),
-    touch: () => turned.reset(),
+    tap: () => turned.reset(),
   });
 }
 

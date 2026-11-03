@@ -140,6 +140,8 @@ async function deliver(loaded: LoadedDeck, live: RuntimeTestDeck, slot: { row: n
       } else {
         await live.fail(source, event.message);
       }
+      // A scenario's event is what the source reports now: the deck sees it at its next fetch, which a replug starts without moving the clock.
+      await live.replug();
     }
   }
 }

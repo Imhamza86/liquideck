@@ -69,7 +69,7 @@ const readDial = (view: View) => {
 export const goveeKnob = dial({
   read: readDial,
   role: roles.light,
-  slice: ({ id, light, mode }) => {
+  show: ({ id, light, mode }) => {
     const status = statusOf(light);
     if (light === undefined || status !== "on") return <Lines lines={[labelOf(id), LOOKS[status].slice ?? ""]} />;
     const { word, unit, reported } = MODES[mode];

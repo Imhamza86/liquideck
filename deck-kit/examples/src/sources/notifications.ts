@@ -6,18 +6,18 @@
  *
  * While the folder cannot be watched the source is stale, and a
  * notification written then is missed. After a replug the ten are gone: an
- * event source has no past to fetch, and the folder is not read back.
+ * feed has no past to fetch, and the folder is not read back.
  */
 import { readFile, watch } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defineEventSource, oneOf, type DataOf } from "@liquideck/core";
+import { defineFeed, oneOf, type DataOf } from "@liquideck/core";
 
 const FOLDER = join(homedir(), ".liquideck", "notifications");
 
 const note = { title: "string", message: "string", level: oneOf("info", "urgent") } as const;
 
-export const notifications = defineEventSource({
+export const notifications = defineFeed({
   name: "notifications",
   keep: 10,
   shape: note,
