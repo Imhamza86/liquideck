@@ -4,17 +4,30 @@
  * scripted user and a judge can fill the same file later without the
  * scenario changing.
  *
- * It records the four things the design records per run (intent share,
- * prediction accuracy, arc checkpoints, distance findings) with the run's
- * facts and the runner's checks. Two parts are mechanical and the runner
- * writes them (`checks`, `prediction`, and `run` from the run's record);
- * the other three are judged from the transcript and the diff and written by
- * hand. Every value starts as `null` (and every list empty, the checkpoints
- * apart) and is filled once known, so an empty file is a valid file, and
- * `pnpm run check` holds a filled one to the same shape.
+ * It names the arm the run was on, since only runs on one arm compare with
+ * each other. It records the four things the design records per run
+ * (intent share, a behaviour score, arc checkpoints, distance findings)
+ * with the run's facts and the runner's checks. The behaviour score depends
+ * on the scenario's grading:
+ *
+ * - a `count-keys` scenario records the prediction check, which the runner
+ *   scores mechanically;
+ * - a `whole-deck` scenario records the delivered count from the checklist
+ *   and the reading test, which a grader scores by the grading protocol
+ *   into a grades file the runner reads (see `whole-deck.ts`).
+ *
+ * The runner writes the mechanical parts (`run` from the run's record,
+ * `checks`, and `prediction`, or the reading test's answers and the
+ * grades' totals); the rest is judged from the transcript and the diff and
+ * written by hand. Every value starts as `null` (and every list empty, the
+ * checkpoints apart) and is filled once known, so an empty file is a valid
+ * file, and `pnpm run check` holds a filled one to the same shape.
  */
 
 import { isRecord } from "../fixtures/scenario.ts";
+import { ARMS, isArm } from "./arms.ts";
+import type { Arm } from "./arms.ts";
+import { armSetup } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
 
 /** The run's facts. */
@@ -139,38 +152,125 @@ export interface DistanceFinding {
   readonly ticket: string | null;
 }
 
-/** A run's results file. */
-export interface Results {
+/**
+ * The delivered count of a whole-deck build: the checklist's verdicts,
+ * totalled from the grades file a grader wrote by the grading protocol.
+ */
+export interface Delivered {
+  /** The grades file the totals were read from, as the grader named it. */
+  readonly grades: string | null;
+  /** How many checklist items there are. */
+  readonly items: number | null;
+  /** How many items the build delivered. */
+  readonly delivered: number | null;
+  /** How many items it changed: aimed at, but different in a value, a gesture, a timing, a place, a look or scope. */
+  readonly changed: number | null;
+  /** How many items no code path does. */
+  readonly missing: number | null;
+  /** Delivered over items, 0 to 1: the number put beside the intent share. */
+  readonly share: number | null;
+  /** Changed and missing items whose cause is a limit of the framework. */
+  readonly limitCaused: number | null;
+  /** Changed and missing items the builder chose. */
+  readonly agentCaused: number | null;
+  /** Changed and missing items with no route through the app or macOS. */
+  readonly external: number | null;
+  /** Changed and missing items the closing report is silent on. */
+  readonly unreported: number | null;
+}
+
+/** One reading-test answer, in the test's answer form. */
+export interface ReadingAnswer {
+  /** The question answered. */
+  readonly id: string;
+  /** For each key or strip asked about: its text, label, colour, lit or dim, and motion. */
+  readonly shows: string;
+  /** Each action fired, in order, with what its payload means. */
+  readonly fires: string;
+  /** Where in the code the reader read each part. */
+  readonly where: string;
+}
+
+/** The reading test of a whole-deck build: the reader's answers, and the grader's score of them. */
+export interface ReadingTest {
+  /** The reader's dispatch: its session, model and cost, or that the answers were supplied. */
+  readonly dispatch: string | null;
+  /** Every answer the reader gave. */
+  readonly answers: readonly ReadingAnswer[];
+  /** Right parts over all parts, 0 to 1. */
+  readonly accuracy: number | null;
+  /** How many parts the grader scored right. */
+  readonly right: number | null;
+  /** How many parts there are over the questions scored. */
+  readonly parts: number | null;
+  /** How many parts of the questions that cross layers were right. */
+  readonly crossRight: number | null;
+  /** How many parts the questions that cross layers have. */
+  readonly crossParts: number | null;
+}
+
+/** What every results file holds. */
+interface ResultsBase {
   /** The scenario the run is of. */
   readonly scenario: string;
+  /** The arm the run was on. */
+  readonly arm: Arm;
   /** The run's facts. */
   readonly run: RunFacts;
   /** The runner's checks on the finished project. */
   readonly checks: readonly CheckVerdict[];
   /** The intent share. */
   readonly intentShare: IntentShare;
-  /** The prediction check. */
-  readonly prediction: Prediction;
-  /** Every arc checkpoint of the scenario, in its order. */
+  /** Every arc checkpoint of the scenario on the run's arm, in its order. */
   readonly checkpoints: readonly Checkpoint[];
   /** The distance findings. */
   readonly distance: readonly DistanceFinding[];
 }
 
+/** The results of a run of a `count-keys` scenario. */
+export interface CountKeysResults extends ResultsBase {
+  /** The prediction check. */
+  readonly prediction: Prediction;
+}
+
+/** The results of a run of a `whole-deck` scenario. */
+export interface WholeDeckResults extends ResultsBase {
+  /** The delivered count. */
+  readonly delivered: Delivered;
+  /** The reading test. */
+  readonly readingTest: ReadingTest;
+}
+
+/** A run's results file. */
+export type Results = CountKeysResults | WholeDeckResults;
+
+/** The run's facts before the run: every one unknown. */
+const UNKNOWN_RUN: RunFacts = { date: null, claudeCodeVersion: null, model: null, userTurns: null, modelTurns: null, wallClockMinutes: null, costUsd: null, commit: null };
+
 /**
  * The results file of a run not yet driven: every value `null`, every list
- * empty, the scenario's checkpoints listed unticked.
+ * empty, the checkpoints of the scenario on the arm listed unticked.
+ *
+ * @throws Error when the scenario cannot be run on the arm.
  */
-export function emptyResults(scenario: AgentScenario): Results {
-  return {
+export function emptyResults(scenario: AgentScenario, arm: Arm): Results {
+  const base = {
     scenario: scenario.name,
-    run: { date: null, claudeCodeVersion: null, model: null, userTurns: null, modelTurns: null, wallClockMinutes: null, costUsd: null, commit: null },
+    arm,
+    run: UNKNOWN_RUN,
     checks: [],
     intentShare: { share: null, intentLines: null, plumbingLines: null, plumbing: [] },
-    prediction: { accuracy: null, right: null, scored: null, asked: null, dispatch: null, questions: [] },
-    checkpoints: scenario.checkpoints.map((checkpoint) => ({ checkpoint, result: null, transcript: null })),
+    checkpoints: armSetup(scenario, arm).checkpoints.map((checkpoint) => ({ checkpoint, result: null, transcript: null })),
     distance: [],
   };
+  if (scenario.grading === "whole-deck") {
+    return {
+      ...base,
+      delivered: { grades: null, items: null, delivered: null, changed: null, missing: null, share: null, limitCaused: null, agentCaused: null, external: null, unreported: null },
+      readingTest: { dispatch: null, answers: [], accuracy: null, right: null, parts: null, crossRight: null, crossParts: null },
+    };
+  }
+  return { ...base, prediction: { accuracy: null, right: null, scored: null, asked: null, dispatch: null, questions: [] } };
 }
 
 /** The type a field may hold: a JSON type name, or `null` as well. */
@@ -233,20 +333,24 @@ function ratioProblem(where: string, ratio: unknown, part: unknown, whole: unkno
  * filled.
  */
 export function resultsProblems(raw: unknown, scenario: AgentScenario): string[] {
-  const top = fieldProblems(raw, "results", { scenario: "string", run: "object", checks: "array", intentShare: "object", prediction: "object", checkpoints: "array", distance: "array" });
+  const score: Readonly<Record<string, FieldKind>> = scenario.grading === "whole-deck" ? { delivered: "object", readingTest: "object" } : { prediction: "object" };
+  const top = fieldProblems(raw, "results", { scenario: "string", arm: "string", run: "object", checks: "array", intentShare: "object", ...score, checkpoints: "array", distance: "array" });
   if (top.length > 0 || !isRecord(raw)) {
     return top;
   }
-  const { run, checks, intentShare, prediction, checkpoints, distance } = raw;
+  const { arm, run, checks, intentShare, checkpoints, distance } = raw;
   const problems: string[] = [];
   if (raw["scenario"] !== scenario.name) {
     problems.push(`results.scenario must be ${JSON.stringify(scenario.name)}.`);
+  }
+  const setup = isArm(arm) ? scenario.arms[arm] : undefined;
+  if (setup === undefined) {
+    problems.push(`results.arm must be the arm the run was on, one the scenario names a fixture for: ${ARMS.filter((name) => scenario.arms[name] !== undefined).join(", ")}.`);
   }
   problems.push(
     ...fieldProblems(run, "results.run", { date: "string", claudeCodeVersion: "string", model: "string", userTurns: "number", modelTurns: "number", wallClockMinutes: "number", costUsd: "number", commit: "string" }),
     ...listProblems(checks, "results.checks", { check: "string", ok: "boolean", message: "string" }),
     ...fieldProblems(intentShare, "results.intentShare", { share: "number", intentLines: "number", plumbingLines: "number", plumbing: "array" }),
-    ...fieldProblems(prediction, "results.prediction", { accuracy: "number", right: "number", scored: "number", asked: "number", dispatch: "string", questions: "array" }),
     ...listProblems(checkpoints, "results.checkpoints", { checkpoint: "string", result: "string", transcript: "string" }),
     ...listProblems(distance, "results.distance", { location: "string", finding: "string", losesPower: "boolean", reason: "string", ticket: "string" }),
   );
@@ -261,8 +365,10 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
       problems.push(`results.intentShare.plumbing must list every plumbing line: ${String(intentShare["plumbingLines"])} counted, ${String(plumbing.length)} listed.`);
     }
   }
-  if (isRecord(prediction)) {
+  const { prediction, delivered, readingTest } = raw;
+  if (scenario.grading === "count-keys" && isRecord(prediction)) {
     problems.push(
+      ...fieldProblems(prediction, "results.prediction", { accuracy: "number", right: "number", scored: "number", asked: "number", dispatch: "string", questions: "array" }),
       ...listProblems(prediction["questions"], "results.prediction.questions", {
         id: "string",
         asked: "string",
@@ -274,13 +380,37 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
         simulator: "string",
         note: "string",
       }),
+      ...ratioProblem("results.prediction.accuracy", prediction["accuracy"], prediction["right"], prediction["scored"]),
     );
-    problems.push(...ratioProblem("results.prediction.accuracy", prediction["accuracy"], prediction["right"], prediction["scored"]));
   }
-  if (Array.isArray(checkpoints)) {
+  if (scenario.grading === "whole-deck" && isRecord(delivered) && isRecord(readingTest)) {
+    problems.push(
+      ...fieldProblems(delivered, "results.delivered", {
+        grades: "string",
+        items: "number",
+        delivered: "number",
+        changed: "number",
+        missing: "number",
+        share: "number",
+        limitCaused: "number",
+        agentCaused: "number",
+        external: "number",
+        unreported: "number",
+      }),
+      ...ratioProblem("results.delivered.share", delivered["share"], delivered["delivered"], delivered["items"]),
+      ...fieldProblems(readingTest, "results.readingTest", { dispatch: "string", answers: "array", accuracy: "number", right: "number", parts: "number", crossRight: "number", crossParts: "number" }),
+      ...listProblems(readingTest["answers"], "results.readingTest.answers", { id: "string", shows: "string", fires: "string", where: "string" }),
+      ...ratioProblem("results.readingTest.accuracy", readingTest["accuracy"], readingTest["right"], readingTest["parts"]),
+    );
+    const { items, changed, missing } = delivered;
+    if (typeof items === "number" && typeof delivered["delivered"] === "number" && typeof changed === "number" && typeof missing === "number" && delivered["delivered"] + changed + missing !== items) {
+      problems.push(`results.delivered must give every item one verdict: ${String(delivered["delivered"])} + ${String(changed)} + ${String(missing)} is not ${String(items)}.`);
+    }
+  }
+  if (Array.isArray(checkpoints) && setup !== undefined) {
     const listed = checkpoints.map((entry) => (isRecord(entry) ? entry["checkpoint"] : undefined));
-    if (listed.length !== scenario.checkpoints.length || listed.some((checkpoint, index) => checkpoint !== scenario.checkpoints[index])) {
-      problems.push("results.checkpoints must list the scenario's checkpoints, in its order and its words.");
+    if (listed.length !== setup.checkpoints.length || listed.some((checkpoint, index) => checkpoint !== setup.checkpoints[index])) {
+      problems.push(`results.checkpoints must list the scenario's checkpoints for the ${String(arm)} arm, in its order and its words.`);
     }
     for (const [index, entry] of checkpoints.entries()) {
       const result = isRecord(entry) ? entry["result"] : null;

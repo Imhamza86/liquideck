@@ -45,10 +45,11 @@ import { checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judg
 import { accuracy, parseAnswers } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
+import type { CountKeysResults } from "./results.ts";
 import { EVAL_STATEMENT_FILE, evalStatement, pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
-import type { AgentScenario } from "./scenario.ts";
+import type { CountKeysScenario } from "./scenario.ts";
 import { locateKeys } from "./truth.ts";
 import type { Located, Observation } from "./truth.ts";
 
@@ -95,6 +96,15 @@ const RIGHT_ANSWERS: readonly Answer[] = [
   { id: "past-due-cleared", renders: { ...PAST_DUE_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
 ];
 
+/** The omnifocus-counts scenario, which is graded by its count keys. */
+async function omnifocusCounts(): Promise<CountKeysScenario> {
+  const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+  if (scenario.grading !== "count-keys") {
+    throw new Error("omnifocus-counts must be graded by its count keys");
+  }
+  return scenario;
+}
+
 /** Replace some of the right answers with others. */
 function answersWith(...replacements: readonly Answer[]): Map<string, Answer> {
   const answers = new Map(RIGHT_ANSWERS.map((answer) => [answer.id, answer]));
@@ -115,8 +125,8 @@ function rightAnswer(id: string): Answer {
 
 describe("the omnifocus-counts scenario", () => {
   it("is read as an agent-driven scenario and refused by the recorded runner", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    expect(scenario.fixture).toBe("counter-only");
+    const scenario = await omnifocusCounts();
+    expect(scenario.arms.today?.fixture).toBe("counter-only");
     expect(scenario.keys.map((key) => key.state)).toEqual(["pastDue", "dueToday", "dueSoon"]);
     expect(scenario.questions.length).toBeGreaterThan(0);
     await expect(readScenario(OMNIFOCUS_COUNTS)).rejects.toThrow(/agent-driven scenario/);
@@ -134,7 +144,7 @@ describe("the omnifocus-counts scenario", () => {
   });
 
   it("is listed with the agent-driven scenarios and never with the recorded ones", async () => {
-    expect(await listScenarioDirs(SCENARIOS, "agent")).toEqual([OMNIFOCUS_COUNTS]);
+    expect(await listScenarioDirs(SCENARIOS, "agent")).toEqual([OMNIFOCUS_COUNTS, join(SCENARIOS, "whole-deck")]);
     expect(await listScenarioDirs(SCENARIOS)).not.toContain(OMNIFOCUS_COUNTS);
   });
 
@@ -151,13 +161,13 @@ describe("the omnifocus-counts scenario", () => {
 });
 
 describe("the prediction check on examples/sample-deck", () => {
-  let scenario: AgentScenario;
+  let scenario: CountKeysScenario;
   let layout: DeckLayout;
   let located: Located;
   let observations: Map<string, Observation | string>;
 
   beforeAll(async () => {
-    scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    scenario = await omnifocusCounts();
     layout = await loadLayout(SAMPLE_DECK, join(await mkdtemp(join(tmpdir(), "liquideck-layout-")), "layout.mjs"));
     located = await locateKeys(layout, scenario);
     observations = await observeQuestions(layout, scenario, located);
@@ -250,12 +260,12 @@ describe("the prediction check on an action that carries nothing", () => {
   // past-due.ts above: three past due shows `3` lit, and a tap fires openForecast, which carries nothing.
   const RIGHT: Answer = { id: "past-due-tap", renders: { ...PAST_DUE_RING, text: "3", glow: 1 }, fired: [{ action: "openForecast" }], where: "past-due.ts" };
 
-  let scenario: AgentScenario;
+  let scenario: CountKeysScenario;
   let located: Located;
   let observations: Map<string, Observation | string>;
 
   beforeAll(async () => {
-    const omnifocus = await readAgentScenario(OMNIFOCUS_COUNTS);
+    const omnifocus = await omnifocusCounts();
     scenario = {
       ...omnifocus,
       keys: [{ state: "pastDue", shows: /past due/i }],
@@ -294,25 +304,25 @@ describe("the prediction check on an action that carries nothing", () => {
 describe("the results file", () => {
   it("accepts the empty shape and the committed run", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    expect(resultsProblems(emptyResults(scenario), scenario)).toEqual([]);
+    expect(resultsProblems(emptyResults(scenario, "today"), scenario)).toEqual([]);
     const committed: unknown = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "results", "run-01.json"), "utf8"));
     expect(resultsProblems(committed, scenario)).toEqual([]);
   });
 
   it("refuses a field missing, a field of its own, and checkpoints out of the scenario's order", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    const empty = emptyResults(scenario);
+    const empty = emptyResults(scenario, "today");
     const run = Object.fromEntries(Object.entries(empty.run).filter(([field]) => field !== "model"));
     expect(resultsProblems({ ...empty, run }, scenario)).toEqual(["results.run.model is missing; write null until it is known."]);
     expect(resultsProblems({ ...empty, verdict: "good" }, scenario)).toEqual(["results.verdict is not a field of the results file."]);
     expect(resultsProblems({ ...empty, checkpoints: [...empty.checkpoints].reverse() }, scenario)).toEqual([
-      "results.checkpoints must list the scenario's checkpoints, in its order and its words.",
+      "results.checkpoints must list the scenario's checkpoints for the today arm, in its order and its words.",
     ]);
   });
 
   it("refuses a share that does not agree with its counts, or plumbing lines counted and not listed", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    const empty = emptyResults(scenario);
+    const empty = emptyResults(scenario, "today");
     const intentShare = { share: 0.5, intentLines: 9, plumbingLines: 1, plumbing: [] };
     expect(resultsProblems({ ...empty, intentShare }, scenario)).toEqual([
       "results.intentShare.share must be 9 / 10.",
@@ -322,6 +332,15 @@ describe("the results file", () => {
 });
 
 describe("fillResults", () => {
+  /** The empty results of a today run of omnifocus-counts. */
+  async function emptyCountKeysResults(): Promise<CountKeysResults> {
+    const results = emptyResults(await omnifocusCounts(), "today");
+    if (!("prediction" in results)) {
+      throw new Error("a count-keys scenario's results hold a prediction");
+    }
+    return results;
+  }
+
   /** A turn as turn.ts records it, with the session's running total Claude Code reported. */
   function turnAt(costUsd: number, modelTurns: number): TurnRecord {
     return { line: "whatever you recommend", startedAt: "2026-11-01T10:00:00.000Z", durationMs: 60_000, costUsd, modelTurns, isError: false };
@@ -329,6 +348,7 @@ describe("fillResults", () => {
 
   const RECORD: RunRecord = {
     scenario: "omnifocus-counts",
+    arm: "today",
     fixture: "counter-only",
     preparedAt: "2026-11-01T09:55:00.000Z",
     commit: "b3e0004",
@@ -340,15 +360,13 @@ describe("fillResults", () => {
   };
 
   it("takes the run's cost from the last turn's running total, never the sum of the totals (run-01 recorded US$4.42 for US$1.34)", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    const { run } = fillResults(emptyResults(scenario), RECORD, [], [], "answers supplied");
+    const { run } = fillResults(await emptyCountKeysResults(), RECORD, [], [], "answers supplied");
     expect(run.costUsd).toBe(1.34);
     expect(run).toMatchObject({ userTurns: 4, modelTurns: 73, wallClockMinutes: 4, date: "2026-11-01", commit: "b3e0004" });
   });
 
   it("leaves the cost unknown for a run with no turn", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    expect(fillResults(emptyResults(scenario), { ...RECORD, turns: [] }, [], [], "answers supplied").run.costUsd).toBeNull();
+    expect(fillResults(await emptyCountKeysResults(), { ...RECORD, turns: [] }, [], [], "answers supplied").run.costUsd).toBeNull();
   });
 });
 
@@ -464,14 +482,14 @@ describe("the eval statement", () => {
 describe("prepareRun", () => {
   it("refuses a run directory inside the repository", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    await expect(prepareRun(ROOT, scenario, join(ROOT, "temp", "run"))).rejects.toThrow(/inside the repository/);
+    await expect(prepareRun(ROOT, scenario, join(ROOT, "temp", "run"), "today")).rejects.toThrow(/inside the repository/);
   });
 
   it(
     "prepares a standalone project that installs a package and passes check with no install warning",
     async () => {
       const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-      const paths = await prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"));
+      const paths = await prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"), "today");
 
       const added = await pnpm(paths.project, ["add", "fflate@0.8.3"]);
       expect(added.output).not.toMatch(/ERR_PNPM/);

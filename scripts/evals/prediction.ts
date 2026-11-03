@@ -27,7 +27,7 @@ import type { FiredAction } from "@liquideck/testing";
 
 import { isRecord, slotName } from "../fixtures/scenario.ts";
 import type { SerializedDescription } from "../fixtures/scenario.ts";
-import type { AgentScenario, Question } from "./scenario.ts";
+import type { CountKeysScenario, Question } from "./scenario.ts";
 import type { Located, Observation } from "./truth.ts";
 
 /** Identity tag for the Markdown the reader is given, for editors and linters. */
@@ -156,7 +156,7 @@ export function scoreQuestion(question: Question, slot: string | undefined, obse
 }
 
 /** The prediction accuracy over every question that was observed and answered. */
-export function accuracy(results: readonly QuestionResult[]): { right: number; scored: number; asked: number; accuracy: number | undefined } {
+export function accuracy(results: readonly Pick<QuestionResult, "right">[]): { right: number; scored: number; asked: number; accuracy: number | undefined } {
   const scored = results.filter((result) => result.right !== undefined);
   const right = scored.filter((result) => result.right === true).length;
   return { right, scored: scored.length, asked: results.length, accuracy: scored.length === 0 ? undefined : right / scored.length };
@@ -190,7 +190,7 @@ function eventInWords(event: KeyInput): string {
  * a question missing here is not asked.
  * @returns The prompt.
  */
-export function readerPrompt(scenario: AgentScenario, located: Located, delivered: ReadonlyMap<string, readonly KeyInput[]>): string {
+export function readerPrompt(scenario: CountKeysScenario, located: Located, delivered: ReadonlyMap<string, readonly KeyInput[]>): string {
   const questions = scenario.questions.flatMap((question) => {
     const key = located.keys.get(question.key);
     const events = delivered.get(question.id);

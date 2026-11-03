@@ -23,9 +23,11 @@
  *   agent works.
  * - `baseline/`: the project as the agent first saw it, without
  *   `node_modules`, so the agent's change is the difference between the two.
- * - `deck-kit/`: a copy of the plugin, frozen for the run, loaded with
- *   `--plugin-dir`, so the run measures the plugin as it was when it started
- *   and no session path leads back into this repository.
+ * - `deck-kit/`: a copy of the arm's plugin (`deck-kit/` for today's
+ *   model, `deck-kit-next/<form>/` for v2; see `arms.ts`), frozen for the
+ *   run, loaded with `--plugin-dir`, so the run measures the plugin as it
+ *   was when it started and no session path leads back into this
+ *   repository.
  * - `claude-config/`: the agent's `CLAUDE_CONFIG_DIR`, empty at the start,
  *   so the supervisor's own instructions, rules, skills, plugins and MCP
  *   servers are not loaded; and `reader/claude-config/` for the reader,
@@ -43,6 +45,9 @@ import { promisify } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
+import { deckKitDir } from "./arms.ts";
+import type { Arm } from "./arms.ts";
+import { armSetup } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
 
 const run = promisify(execFile);
@@ -153,6 +158,8 @@ export interface TurnRecord {
 export interface RunRecord {
   /** The scenario the run is of. */
   readonly scenario: string;
+  /** The arm the run is on. */
+  readonly arm: Arm;
   /** The fixture the project was prepared from. */
   readonly fixture: string;
   /** When the run directory was prepared, as an ISO date. */
@@ -169,9 +176,13 @@ export interface RunRecord {
   readonly turns: readonly TurnRecord[];
 }
 
-/** Read a run's record. */
+/**
+ * Read a run's record. A record written before runs had arms names none,
+ * and every such run was on today's model, so it is read as `today`.
+ */
 export async function readRunRecord(paths: RunPaths): Promise<RunRecord> {
-  return JSON.parse(await readFile(paths.record, "utf8")) as RunRecord;
+  const record = JSON.parse(await readFile(paths.record, "utf8")) as Omit<RunRecord, "arm"> & { arm?: Arm };
+  return { ...record, arm: record.arm ?? "today" };
 }
 
 /** Write a run's record. */
@@ -304,20 +315,22 @@ async function copyProject(from: string, to: string): Promise<void> {
 }
 
 /**
- * Prepare a run directory for a scenario: pack the framework, make the
- * fixture a standalone installed project, keep its baseline, copy deck-kit,
- * and make the empty configuration directories.
+ * Prepare a run directory for a scenario on an arm: pack the framework,
+ * make the arm's fixture a standalone installed project, keep its baseline,
+ * copy the arm's deck-kit, and make the empty configuration directories.
  *
  * @param root - This repository's root, with the packages built.
  * @param scenario - The scenario the run is of.
  * @param dir - The run directory; must not exist, and must lie outside the
  * repository.
+ * @param arm - The arm the run is on.
  * @returns The run's paths.
- * @throws Error when the directory exists or lies inside the repository, a
- * package is not built, the fixture already carries the eval statement's
- * file, or the install fails.
+ * @throws Error when the scenario cannot be run on the arm, the directory
+ * exists or lies inside the repository, a package is not built, the fixture
+ * already carries the eval statement's file, or the install fails.
  */
-export async function prepareRun(root: string, scenario: AgentScenario, dir: string): Promise<RunPaths> {
+export async function prepareRun(root: string, scenario: AgentScenario, dir: string, arm: Arm): Promise<RunPaths> {
+  const { fixture } = armSetup(scenario, arm);
   const paths = runPaths(resolve(dir));
   const fromRoot = relative(root, paths.dir);
   if (!fromRoot.startsWith("..") && !isAbsolute(fromRoot)) {
@@ -329,7 +342,7 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   await mkdir(dirname(paths.dir), { recursive: true });
   const packed = await packFramework(root, paths.framework);
 
-  const fixtureDir = join(root, "fixtures", scenario.fixture);
+  const fixtureDir = join(root, "fixtures", fixture);
   await copyProject(fixtureDir, paths.project);
   const manifest = JSON.parse(await readFile(join(fixtureDir, "package.json"), "utf8")) as Record<string, unknown>;
   await writeFile(join(paths.project, "package.json"), `${JSON.stringify(standaloneManifest(manifest, packed), null, 2)}\n`);
@@ -347,10 +360,10 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   }
   await copyProject(paths.project, paths.baseline);
 
-  await cp(join(root, "deck-kit"), paths.deckKit, { recursive: true });
+  await cp(join(root, deckKitDir(arm)), paths.deckKit, { recursive: true });
   await mkdir(paths.agentConfig, { recursive: true });
   await mkdir(paths.readerConfig, { recursive: true });
   const { stdout: commit } = await run("git", ["rev-parse", "HEAD"], { cwd: root });
-  await writeRunRecord(paths, { scenario: scenario.name, fixture: scenario.fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
+  await writeRunRecord(paths, { scenario: scenario.name, arm, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
   return paths;
 }

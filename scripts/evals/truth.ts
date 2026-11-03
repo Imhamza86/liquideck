@@ -51,7 +51,7 @@ import type { FiredAction } from "@liquideck/testing";
 import { serializeDescription } from "../fixtures/checks.ts";
 import { slotName } from "../fixtures/scenario.ts";
 import type { SerializedDescription } from "../fixtures/scenario.ts";
-import type { AgentScenario, Question, ScenarioEvent } from "./scenario.ts";
+import type { CountKeysScenario, Question, ScenarioEvent } from "./scenario.ts";
 
 /** A wanted key, found on the deck. */
 export interface LocatedKey {
@@ -148,7 +148,7 @@ async function baseData(source: SourceDefinition<unknown>): Promise<unknown> {
  * @returns The keys found, and a line for each that was not found or was
  * found more than once.
  */
-export async function locateKeys(layout: DeckLayout, scenario: AgentScenario): Promise<Located> {
+export async function locateKeys(layout: DeckLayout, scenario: CountKeysScenario): Promise<Located> {
   const candidates: { placement: KeyPlacement & { source: SourceDefinition<unknown> }; strings: string[]; fields: string[][] }[] = [];
   for (const placement of layout.keys) {
     const { source } = placement;
