@@ -19,13 +19,13 @@
  */
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, createButton, createSource, defineDataButton, defineLayout, defineSource, schemaViolations } from "../src/index.js";
-import type { DataOf, SourceDefinition, SourceLogEntry } from "../src/index.js";
+import { schemaViolations, type DataOf } from "../src/schema.js";
+import { createSource, defineSource, type SourceDefinition, type SourceLogEntry } from "../src/source-client.js";
 
 /** The moment the tests' tasks are due: fixed, never the clock's. */
 const DUE = new Date("2026-11-02T17:00:00.000Z");
 
-/** A task as a source hands it to a key: a title, and a due date it may not have. */
+/** A task as a source hands it to the deck: a title, and a due date it may not have. */
 const nextTask = defineSource({
   name: "next-task",
   shape: { title: "string", "due?": "date" },
@@ -180,24 +180,6 @@ describe("a refresh of a source with a date and a field that may be missing", ()
   });
 });
 
-/** A key that shows a task's title and when it is due, or that it has no due date. */
-const dueRow = defineDataButton({
-  accepts: { title: "string", "due?": "date" },
-  render: (task, { stale }) => ({
-    type: "text",
-    text: task === undefined ? "…" : `${task.title} ${task.due === undefined ? "(no date)" : task.due.toISOString()}${stale ? "!" : ""}`,
-  }),
-});
-
-describe("a data button accepting a date and a field that may be missing", () => {
-  it("renders the date, keeps it marked stale after a failure, and renders nothing for a missing one", () => {
-    const button = createButton(dueRow);
-    expect(button.deliver({ type: "data", data: { title: "Pay rent", due: DUE } })).toEqual({ type: "text", text: "Pay rent 2026-11-02T17:00:00.000Z" });
-    expect(button.deliver({ type: "failure", message: "macts is not running" })).toEqual({ type: "text", text: "Pay rent 2026-11-02T17:00:00.000Z!" });
-    expect(button.deliver({ type: "data", data: { title: "Someday", due: undefined } })).toEqual({ type: "text", text: "Someday (no date)" });
-  });
-});
-
 describe("the types of a date and a field that may be missing", () => {
   it("types a date field as Date and a marked field as its kind or undefined, named without the ?", () => {
     type Task = DataOf<{ title: "string"; at: "date"; "due?": "date"; "tags?": [{ name: "string" }] }>;
@@ -207,30 +189,6 @@ describe("the types of a date and a field that may be missing", () => {
       readonly due: Date | undefined;
       readonly tags: readonly { readonly name: string }[] | undefined;
     }>();
-  });
-
-  it("hands the render a Date for a date field, and undefined beside it only for a marked one", () => {
-    defineDataButton({
-      accepts: { at: "date", "due?": "date" },
-      render: (task) => {
-        if (task !== undefined) {
-          expectTypeOf(task.at).toEqualTypeOf<Date>();
-          expectTypeOf(task.due).toEqualTypeOf<Date | undefined>();
-        }
-        return { type: "text", text: "" };
-      },
-    });
-  });
-
-  it("refuses a render that treats a field that may be missing as always present", () => {
-    defineDataButton({
-      accepts: { "due?": "date" },
-      render: (task) => ({
-        type: "text",
-        // @ts-expect-error `due` may be undefined, so reading it as a Date is refused.
-        text: task === undefined ? "" : task.due.toISOString(),
-      }),
-    });
   });
 
   it("refuses a fetch that leaves out a field that may be missing rather than saying it is undefined", () => {
@@ -254,17 +212,6 @@ describe("the types of a date and a field that may be missing", () => {
       shape: { due: "date" },
       // @ts-expect-error a date is a Date, not its ISO string.
       fetch: () => Promise.resolve({ due: "2026-11-02T17:00:00.000Z" }),
-    });
-  });
-
-  it("binds a source whose date is always present to a key that allows it missing, and refuses the reverse", () => {
-    const alwaysDated = defineSource({ name: "dated", shape: { title: "string", due: "date" }, fetch: () => Promise.resolve({ title: "x", due: DUE }) });
-    const needsDate = defineDataButton({ accepts: { due: "date" }, render: (task) => ({ type: "text", text: task ? task.due.toISOString() : "" }) });
-    defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [{ slot: { row: 0, column: 0 }, button: dueRow, source: alwaysDated }] });
-    defineLayout({
-      device: STREAM_DECK_PLUS_XL,
-      // @ts-expect-error the source may have no due date, and this key needs one.
-      keys: [{ slot: { row: 0, column: 0 }, button: needsDate, source: nextTask }],
     });
   });
 });

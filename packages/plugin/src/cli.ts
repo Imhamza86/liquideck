@@ -10,17 +10,12 @@
  * page per page of the deck into the output directory (`dist` by default),
  * and prints the two `open` commands that install them. The profile is
  * named after the project's `package.json` unless `--name` says otherwise.
- *
- * A module whose default export is a `DeckLayout` of the model being
- * retired is packed by the pack that still serves `examples/` and the
- * `counter-only` fixture, and goes when they do.
  */
 
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { pack } from "./pack/pack.js";
 import { packDeck } from "./pack/pack-deck.js";
 
 const USAGE = [
@@ -38,12 +33,6 @@ async function projectName(): Promise<string | undefined> {
   } catch {
     return undefined;
   }
-}
-
-/** Whether a module's source defines a deck, by the one call that makes one; a `DeckLayout` module calls `defineLayout`. */
-async function definesDeck(modulePath: string): Promise<boolean> {
-  const source = await readFile(modulePath, "utf8");
-  return /\bdefineDeck\s*\(/.test(source) || !/\bdefineLayout\s*\(/.test(source);
 }
 
 const { values, positionals } = parseArgs({
@@ -65,9 +54,7 @@ const profileName = values.name ?? (await projectName()) ?? "LiquiDeck";
 const modulePath = resolve(deckModule);
 const outDir = resolve(values.out);
 
-const result = (await definesDeck(modulePath))
-  ? await packDeck({ deckModule: modulePath, outDir, profileName })
-  : await pack({ layoutModule: modulePath, outDir, profileName });
+const result = await packDeck({ deckModule: modulePath, outDir, profileName });
 
 console.log(`Plugin:  ${result.pluginFile}`);
 console.log(`Profile: ${result.profileFile}`);

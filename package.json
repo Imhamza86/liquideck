@@ -55,7 +55,6 @@
     "@changesets/parse": "1.0.0",
     "@eslint/js": "10.0.1",
     "@liquideck/core": "workspace:^",
-    "@liquideck/layers": "workspace:^",
     "@liquideck/simulator": "workspace:^",
     "@liquideck/testing": "workspace:^",
     "@microsoft/api-documenter": "7.30.20",

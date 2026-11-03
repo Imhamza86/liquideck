@@ -212,9 +212,6 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:packages/core
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:packages/layers
       '@liquideck/simulator':
         specifier: workspace:^
         version: link:packages/simulator
@@ -326,12 +323,6 @@ importers:
 
   packages/core: {}
 
-  packages/layers:
-    dependencies:
-      dependency-cruiser:
-        specifier: 18.7.0
-        version: 18.7.0
-
   packages/plugin:
     dependencies:
       '@elgato/streamdeck':
@@ -373,10 +364,6 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:../core
-    devDependencies:
-      '@liquideck/simulator':
-        specifier: workspace:^
-        version: link:../simulator
 
 packages:
 

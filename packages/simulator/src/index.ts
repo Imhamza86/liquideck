@@ -11,13 +11,8 @@
  * surface, not a test tool: it depends on `@liquideck/core` only and never
  * on `@liquideck/testing`, which is where a test gets its recording world.
  *
- * `createSimulator` is the retired model's deck in memory, kept for the
- * projects still written against it.
- *
  * @packageDocumentation
  */
 
 export { mountDeckViewer } from "./deck-viewer.js";
 export type { DeckViewer, DeckViewerOptions } from "./deck-viewer.js";
-export { createSimulator } from "./simulator.js";
-export type { Simulator, SimulatorOptions } from "./simulator.js";
