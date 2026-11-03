@@ -24,6 +24,7 @@ import {
   checkManifest,
   checkMarketplace,
   checkPlugin,
+  checkQuotes,
   checkReaderTools,
   checkReferences,
   checkRole,
@@ -113,6 +114,8 @@ describe("checkSkill", () => {
 
 describe("checkRole", () => {
   const designer = ROLES[0];
+  /** What the designer owns, as the model assigns it: the keys, the deck's UI state, the roles, the style and the deck. */
+  const OWNED = "- `src/state/`\n- `src/keys/`\n- `src/roles.ts`\n- `src/style.ts`\n- `src/deck.ts`";
   const body = (owns: string, never: string): string => `Intro.\n\n${OWNS_HEADING}\n\n${owns}\n\n${NEVER_HEADING}\n\n${never}\n\n## Later\n\nsrc/sources/ mentioned again here is fine.\n`;
 
   it("accepts a role that names every place under the right heading", () => {
@@ -120,16 +123,16 @@ describe("checkRole", () => {
     if (designer === undefined) {
       return;
     }
-    expect(checkRole(designer, "f", body("- `src/buttons/`\n- `src/flows/`\n- `src/layout.ts`", "- `src/sources/`"))).toEqual([]);
+    expect(checkRole(designer, "f", body(OWNED, "- `src/sources/`"))).toEqual([]);
   });
 
   it("refuses a missing heading, an owned place left out, and a place under the wrong heading", () => {
     if (designer === undefined) {
       return;
     }
-    expect(problems(checkRole(designer, "f", `${OWNS_HEADING}\n- src/buttons/\n`))).toEqual([`no \`${NEVER_HEADING}\` section`]);
-    expect(problems(checkRole(designer, "f", body("- `src/buttons/`\n- `src/flows/`", "- `src/sources/`")))).toEqual(["src/layout.ts is the designer's but is not named under `## Layers you own`"]);
-    expect(problems(checkRole(designer, "f", body("- `src/buttons/`\n- `src/flows/`\n- `src/layout.ts`\n- `src/sources/`", "- `src/sources/`")))).toEqual(["src/sources/ is not the designer's but is named under `## Layers you own`"]);
+    expect(problems(checkRole(designer, "f", `${OWNS_HEADING}\n- src/keys/\n`))).toEqual([`no \`${NEVER_HEADING}\` section`]);
+    expect(problems(checkRole(designer, "f", body(OWNED.replace("\n- `src/deck.ts`", ""), "- `src/sources/`")))).toEqual(["src/deck.ts is the designer's but is not named under `## Layers you own`"]);
+    expect(problems(checkRole(designer, "f", body(`${OWNED}\n- \`src/sources/\``, "- `src/sources/`")))).toEqual(["src/sources/ is not the designer's but is named under `## Layers you own`"]);
   });
 
   it("covers every layer place between the two roles' lists", () => {
@@ -172,6 +175,26 @@ describe("references", () => {
   });
 });
 
+describe("checkQuotes", () => {
+  const SKILL = "deck-kit/skills/the-model/SKILL.md";
+  const EXAMPLE = "deck-kit/examples/src/state/night.ts";
+  const examples = new Map([[EXAMPLE, 'import { state } from "x";\n\nexport const night = state({\n  initial: false,\n});\n']]);
+  const quoting = (block: string, link = "../../examples/src/state/night.ts", label = "src/state/night.ts"): Map<string, string> =>
+    new Map([[SKILL, `Intro.\n\nFrom [\`${label}\`](${link}):\n\n\`\`\`ts\n${block}\n\`\`\`\n`]]);
+
+  it("accepts a block whose lines appear in the example it links to, whole or in part, and shell commands", () => {
+    expect(checkQuotes(quoting("export const night = state({\n  initial: false,\n});"), examples)).toEqual([]);
+    expect(checkQuotes(new Map([[SKILL, "Run:\n\n```bash\npnpm run check\n```\n\n```\nsome output\n```\n"]]), examples)).toEqual([]);
+  });
+
+  it("refuses a hand-written block, a block that differs from its example, and a link to another file", () => {
+    expect(problems(checkQuotes(new Map([[SKILL, "Like this:\n\n```ts\nconst x = 1;\n```\n"]]), examples))[0]).toMatch(/is hand-written/);
+    expect(problems(checkQuotes(quoting("export const night = state({\n  initial: true,\n});"), examples))[0]).toMatch(/is not a verbatim excerpt of src\/state\/night\.ts/);
+    expect(problems(checkQuotes(quoting("x", "../../examples/src/state/day.ts"), examples))[0]).toMatch(/is not that example file/);
+    expect(problems(checkQuotes(quoting("x", "../../examples/src/state/night.ts", "src/state/day.ts"), examples))[0]).toMatch(/is not that example file/);
+  });
+});
+
 describe("formatReport", () => {
   it("prints one line per finding and the official verdict", () => {
     expect(formatReport([{ file: "a", problem: "b" }], { status: "skipped", detail: "no claude" })).toEqual(["deck-kit: a: b", "deck-kit: skipped: no claude"]);
@@ -179,11 +202,11 @@ describe("formatReport", () => {
 });
 
 describe("the real plugin", () => {
-  it("is structurally sound, with the two roles, the reader and the five skills", async () => {
+  it("is structurally sound, with the two roles, the reader and the seven skills", async () => {
     const files = await readPlugin(ROOT);
     expect(checkPlugin(files)).toEqual([]);
     expect([...files.agents.keys()].sort()).toEqual([`${PLUGIN_DIR}/agents/curator.md`, `${PLUGIN_DIR}/agents/designer.md`, `${PLUGIN_DIR}/agents/reader.md`]);
-    expect([...files.skills.keys()].map((dir) => dir.split("/").at(-1)).sort()).toEqual(["arc", "before-any-code", "build-a-key", "research-before-proposing", "tell-the-user"]);
+    expect([...files.skills.keys()].map((dir) => dir.split("/").at(-1)).sort()).toEqual(["arc", "before-any-code", "build-a-key", "draw-a-key", "research-before-proposing", "tell-the-user", "the-model"]);
     for (const reader of GUIDE_READERS) {
       expect(files.markdown.has(`${PLUGIN_DIR}/${reader}`)).toBe(true);
     }

@@ -41,15 +41,15 @@
     "check:declaration-rollup": "node scripts/declaration-rollup/check.ts",
     "check:no-major-changeset": "node scripts/no-major-changeset/check.ts",
     "clean": "node scripts/clean/clean.ts",
-    "dev": "pnpm --filter sample-deck dev",
-    "build:deck": "pnpm run build && pnpm --filter sample-deck run build:deck",
     "fix:lint": "eslint . --fix",
     "fix:api-report": "pnpm -r fix:api-report",
     "fix:syncpack": "syncpack fix",
     "test": "vitest run",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm run build && changeset publish"
+    "release": "pnpm run build && changeset publish",
+    "dev": "pnpm --filter sample-deck dev",
+    "build:deck": "pnpm --filter sample-deck build:deck"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
@@ -57,7 +57,6 @@
     "@changesets/parse": "1.0.0",
     "@eslint/js": "10.0.1",
     "@liquideck/core": "workspace:^",
-    "@liquideck/layers": "workspace:^",
     "@liquideck/simulator": "workspace:^",
     "@liquideck/testing": "workspace:^",
     "@microsoft/api-documenter": "7.30.20",

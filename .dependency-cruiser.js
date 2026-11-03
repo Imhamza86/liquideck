@@ -13,8 +13,7 @@
  * 3. The Elgato SDK appears only in `plugin`.
  *
  * Two more keep the user's secret store where it belongs. The test library
- * never imports it, so a test reads the user's secrets only by naming the
- * store in `real`; and the simulator's browser page never imports it, since
+ * never imports it, so the recording test deck cannot read live secrets; and the simulator's browser page never imports it, since
  * the store reads files and the page reaches it through the dev server.
  *
  * Workspace packages are resolved through their pnpm symlinks to their real
@@ -53,7 +52,7 @@ export default {
     },
     {
       name: "tests-read-the-user-secrets-only-by-name",
-      comment: "The test library never imports the user's secret store; a test reads it only by naming userSecrets in `real`.",
+      comment: "The test library never imports the user's secret store; the recording test deck never reads live secrets.",
       severity: "error",
       from: { path: "^packages/testing/src/" },
       to: { path: ["^packages/secrets/", "(^|node_modules/)@liquideck/secrets(/|$)"] },

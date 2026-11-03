@@ -1,10 +1,11 @@
 /**
- * The fake Stream Deck SDK: the adapter's test double for the real deck.
+ * The fake Stream Deck SDK: the surface's test double for the real deck.
  *
  * It implements the same `DeckSdk` seam the Elgato wrapper does, records
- * every command the adapter sends, and lets a test play the part of the app
- * and the user's hands: slots appear and disappear, keys go down and up,
- * dials turn and go down and up.
+ * every command the surface sends, and lets a test play the part of the app
+ * and the user's hands: slots appear and disappear, on the page the profile
+ * put them on, keys go down and up, dials turn and go down and up, the strip
+ * is touched, the device is plugged in again.
  *
  * Where the fake differs from the real app is on purpose. Phase 1 found
  * three things the app accepts silently and then gets wrong, so the fake
@@ -20,20 +21,23 @@
  * projects test against `@liquideck/testing`, never against this.
  */
 
-import { KEY_IMAGE_MS, MAX_BACKLOG_MS, STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
-import type { DeviceFacts, DeviceType, KeySlot } from "@liquideck/core";
+import { BEAT_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
+import type { DeviceFacts, DeviceType } from "@liquideck/core";
 
-import type { DeckListeners, DeckSdk, SlotController } from "../src/sdk.js";
+import type { DeckListeners, DeckSdk, SlotController, SlotCoordinates } from "../src/sdk.js";
+
+/** Where a slot is: a key's row and column, or a dial's number from 0 in `column`. */
+type KeySlot = SlotCoordinates;
 
 /**
- * One command the adapter sent to the deck.
+ * One command the surface sent to the deck.
  */
 export interface RecordedCall {
   /** Which command: a key image, or a dial's strip-slice image. */
   readonly method: "setImage" | "setFeedback";
   /** The slot it addressed. */
   readonly context: string;
-  /** The image it carried, as the adapter sent it. */
+  /** The image it carried, as the surface sent it. */
   readonly image: string;
 }
 
@@ -66,8 +70,8 @@ export interface FakeSdkOptions {
   /**
    * The longest an image may wait in the modelled FIFO before the fake
    * fails, in ms. The app's own FIFO never fails, it only lags; this is the
-   * lag the plugin promises never to cause. Defaults to core's
-   * `MAX_BACKLOG_MS`.
+   * lag the plugin promises never to cause. Defaults to one beat
+   * (`BEAT_MS`): what the deck sends in a beat drains within it.
    */
   readonly maxBacklogMs?: number;
 }
@@ -78,7 +82,7 @@ export interface FakeSdkOptions {
 export interface FakeSdk extends DeckSdk {
   /** The device being faked. */
   readonly device: DeviceFacts;
-  /** Every command the adapter has sent, oldest first. */
+  /** Every command the surface has sent, oldest first. */
   readonly calls: readonly RecordedCall[];
 
   /**
@@ -86,10 +90,20 @@ export interface FakeSdk extends DeckSdk {
    *
    * @param slot - Where the slot is.
    * @param controller - Key or dial; defaults to key.
+   * @param page - The deck page in the action's settings, as the profile generator writes it; none for an action placed by hand.
    * @returns The context the app would have assigned, for later events.
    * @throws RangeError when the slot is outside the device's key grid.
    */
-  appear(slot: KeySlot, controller?: SlotController): string;
+  appear(slot: KeySlot, controller?: SlotController, page?: string): string;
+
+  /**
+   * Make every key of the grid and every dial appear on one page, as the
+   * app does when it shows a page the profile generator wrote.
+   *
+   * @param page - The page's name.
+   * @returns The contexts, by `key r,c` and `slice n`.
+   */
+  showPage(page: string): ReadonlyMap<string, string>;
 
   /**
    * Make a key slot appear on a device of another type, as when the user put
@@ -137,6 +151,12 @@ export interface FakeSdk extends DeckSdk {
   /** Press and release a dial. */
   pressDial(context: string): void;
 
+  /** Tap the strip over a dial's slice. */
+  touch(context: string): void;
+
+  /** Plug a device in, as the app reports it. */
+  connectDevice(): void;
+
   /** The last image sent to a context, key or slice, or `undefined` when none was. */
   imageAt(context: string): string | undefined;
 
@@ -148,6 +168,9 @@ export interface FakeSdk extends DeckSdk {
   setFeedbackLayout(context: string, layout: StripLayout): void;
 }
 
+/** The time the app's queue spends on one image, in ms: the deck's image budget, `IMAGES_PER_SECOND`, as a service time. */
+const IMAGE_MS = 1000 / IMAGES_PER_SECOND;
+
 /** The one image encoding the app is known to draw. */
 const BASE64_IMAGE = /^data:image\/(svg\+xml|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 
@@ -155,12 +178,12 @@ const BASE64_IMAGE = /^data:image\/(svg\+xml|png|jpeg);base64,[A-Za-z0-9+/]+=*$/
  * Create a fake deck.
  *
  * @param options - The device, clock and backlog limit.
- * @returns A deck for the adapter to mount on and a test to drive.
+ * @returns A deck for the surface to host a deck on and a test to drive.
  */
 export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
   const device = deviceFacts(options.device ?? STREAM_DECK_PLUS_XL);
   const now = options.now ?? (() => 0);
-  const maxBacklogMs = options.maxBacklogMs ?? MAX_BACKLOG_MS;
+  const maxBacklogMs = options.maxBacklogMs ?? BEAT_MS;
 
   const calls: RecordedCall[] = [];
   const visible = new Map<string, { controller: SlotController; coordinates: KeySlot | undefined }>();
@@ -171,7 +194,7 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
 
   function requireListeners(): DeckListeners {
     if (listeners === undefined) {
-      throw new Error("Nothing is listening to the fake deck: mount a layout first.");
+      throw new Error("Nothing is listening to the fake deck: host a deck first.");
     }
     return listeners;
   }
@@ -200,7 +223,7 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
       );
     }
     const current = now();
-    fifoFreeAt = Math.max(current, fifoFreeAt) + KEY_IMAGE_MS;
+    fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {
       throw new Error(
@@ -211,10 +234,10 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
     return Promise.resolve();
   }
 
-  function show(controller: SlotController, coordinates: KeySlot | undefined, deviceType: number = device.type): string {
+  function show(controller: SlotController, coordinates: KeySlot | undefined, deviceType: number = device.type, page?: string): string {
     const context = newContext();
     visible.set(context, { controller, coordinates });
-    requireListeners().slotAppeared({ context, controller, deviceType, coordinates });
+    requireListeners().slotAppeared({ context, controller, deviceType, coordinates, page });
     return context;
   }
 
@@ -243,7 +266,7 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
       return record("setFeedback", context, image);
     },
 
-    appear(slot, controller = "Keypad") {
+    appear(slot, controller = "Keypad", page) {
       const { rows, columns } = device.keys;
       const inGrid =
         Number.isInteger(slot.row) && Number.isInteger(slot.column) && slot.row >= 0 && slot.row < rows && slot.column >= 0 && slot.column < columns;
@@ -255,7 +278,20 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
       if (controller === "Encoder" && (slot.row !== 0 || slot.column < 0 || slot.column >= device.dials)) {
         throw new RangeError(`Dial ${String(slot.column)} does not exist on the ${device.name}.`);
       }
-      return show(controller, slot);
+      return show(controller, slot, device.type, page);
+    },
+
+    showPage(page) {
+      const contexts = new Map<string, string>();
+      for (let row = 0; row < device.keys.rows; row += 1) {
+        for (let column = 0; column < device.keys.columns; column += 1) {
+          contexts.set(`key ${String(row)},${String(column)}`, show("Keypad", { row, column }, device.type, page));
+        }
+      }
+      for (let dial = 0; dial < device.dials; dial += 1) {
+        contexts.set(`slice ${String(dial + 1)}`, show("Encoder", { row: 0, column: dial }, device.type, page));
+      }
+      return contexts;
     },
 
     appearOnDevice(slot, deviceType) {
@@ -311,6 +347,17 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
     pressDial(context) {
       this.dialDown(context);
       this.dialUp(context);
+    },
+
+    touch(context) {
+      if (requireVisible(context).controller !== "Encoder") {
+        throw new Error(`${context} is a key; the strip is above the dials.`);
+      }
+      requireListeners().touched(context);
+    },
+
+    connectDevice() {
+      requireListeners().deviceConnected();
     },
 
     imageAt(context) {

@@ -1,0 +1,29 @@
+# A small deck, as an example
+
+The `src/` and `test/` of a user project on `@liquideck/core`, which the
+skills quote. Every file type-checks against the API. It is an example to
+read, not a project to copy: a user's deck is built from the user's design.
+
+Its pictures are JSX. A project like it sets `"jsx": "react-jsx"` and `"jsxImportSource": "@liquideck/core"` in `tsconfig.json`, and a file that draws ends in `.tsx`.
+
+What it shows, and which skill explains it:
+
+| File | What it shows | Skill |
+| --- | --- | --- |
+| `src/sources/omnifocus.ts` | a polled source, its logic, and actions that say what they expect | `the-model`, `build-a-key` |
+| `src/sources/focus.ts` | a timer kept as data: an exclusive group, `after`, a chained action | `the-model` |
+| `src/sources/notifications.ts` | a feed | `the-model` |
+| `src/state/night.ts` | deck UI state that expires | `the-model` |
+| `src/state/cascade.ts` | deck UI state with a derived revert after idle | `the-model` |
+| `src/state/focus-length.ts` | the one part of the timer that is UI state | `the-model` |
+| `src/keys/rings.tsx` | a key factory with a look table, reading data that is stale or carries an expected change | `the-model`, `draw-a-key` |
+| `src/keys/cascade.tsx` | a container keyed by its item, owning its state | `the-model` |
+| `src/keys/ops.tsx`, `src/keys/grid.ts` | coupling decided by where state is made | `the-model` |
+| `src/keys/focus.tsx`, `src/keys/meter.tsx` | a key and a dial reading the same data; a component of SVG | `draw-a-key` |
+| `src/keys/toast.tsx` | a strip layer with declared motion | `draw-a-key` |
+| `src/keys/night.tsx`, `src/keys/pages.tsx` | a key sending a message; a key placed on two pages | `build-a-key` |
+| `src/roles.ts`, `src/style.ts` | the deck style, a table by look and role | `draw-a-key` |
+| `src/deck.ts` | pages, placements, a dial, the strip and the style | `build-a-key` |
+| `test/` | the test deck: data served, presses, the clock, failed runs, the style | `build-a-key` |
+
+The sources import `@ofocus/sdk` and Node's own modules, as a real deck's would.

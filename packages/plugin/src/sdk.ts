@@ -1,17 +1,16 @@
 /**
- * The seam between the adapter and the Stream Deck SDK.
+ * The seam between the plugin's surface and the Stream Deck SDK.
  *
- * The adapter never talks to the Elgato SDK directly. It drives this narrow
- * interface, which is all it needs from a deck: to be told when slots appear
- * and disappear, when keys go down and up, when dials turn and go down and
- * up, and to set a key's image or a dial's strip-slice image. The
+ * The surface never talks to the Elgato SDK directly. It drives this narrow
+ * interface, which is all it needs from a deck: to be told when slots
+ * appear and disappear and which page they belong to, when keys and dials
+ * go down and up, when dials turn, when the strip is touched, when a device
+ * connects; and to set a key's image or a dial's strip-slice image. The
  * real deck implements it over `@elgato/streamdeck` (`elgato.ts`); the test
  * suite implements it with a fake that records every call and checks the
  * things the real app gets wrong silently. Keeping the seam this small is
- * what lets one adapter be proven against the fake and run against the deck.
+ * what lets one surface be proven against the fake and run against the deck.
  */
-
-import type { KeySlot } from "@liquideck/core";
 
 /**
  * The kind of control a slot is: a key, or a dial with its touch-strip slice.
@@ -19,6 +18,12 @@ import type { KeySlot } from "@liquideck/core";
  * The names are the Stream Deck app's own.
  */
 export type SlotController = "Keypad" | "Encoder";
+
+/** Where a slot is on the device: a key's row and column, or a dial's number from 0 in `column` with `row` 0. */
+export interface SlotCoordinates {
+  readonly row: number;
+  readonly column: number;
+}
 
 /**
  * A slot the Stream Deck app has placed the plugin's action on.
@@ -34,7 +39,7 @@ export interface SlotAppearance {
   /**
    * The type number of the device the slot is on, as the app reports it.
    *
-   * It may name a device core has no facts for; the adapter still hosts the
+   * It may name a device core has no facts for; the surface still hosts the
    * slot by its coordinates.
    */
   readonly deviceType: number;
@@ -42,11 +47,18 @@ export interface SlotAppearance {
    * Where the slot is on the device, or `undefined` for a slot inside a
    * multi-action, which has no position of its own.
    */
-  readonly coordinates: KeySlot | undefined;
+  readonly coordinates: SlotCoordinates | undefined;
+  /**
+   * The deck page the slot belongs to, from the settings the profile
+   * generator wrote into the action; `undefined` for an action placed by
+   * hand. Every slot of a profile page carries the same name, so the first
+   * to appear tells the surface which page the device shows.
+   */
+  readonly page: string | undefined;
 }
 
 /**
- * What a deck tells the adapter, as it happens.
+ * What a deck tells the surface, as it happens.
  */
 export interface DeckListeners {
   /**
@@ -65,18 +77,10 @@ export interface DeckListeners {
    */
   slotDisappeared(context: string): void;
 
-  /**
-   * A key went down.
-   *
-   * @param context - The id of the key's slot.
-   */
+  /** A key went down. */
   keyDown(context: string): void;
 
-  /**
-   * A key came back up.
-   *
-   * @param context - The id of the key's slot.
-   */
+  /** A key came back up. */
   keyUp(context: string): void;
 
   /**
@@ -90,31 +94,34 @@ export interface DeckListeners {
    */
   dialRotated(context: string, ticks: number): void;
 
-  /**
-   * A dial was pressed down.
-   *
-   * @param context - The id of the dial's slot.
-   */
+  /** A dial was pressed down. */
   dialDown(context: string): void;
 
+  /** A dial was released. */
+  dialUp(context: string): void;
+
   /**
-   * A dial was released.
+   * The strip was tapped over a dial's slice.
    *
    * @param context - The id of the dial's slot.
    */
-  dialUp(context: string): void;
+  touched(context: string): void;
+
+  /**
+   * A device connected: the deck was plugged in, or plugged in again. The
+   * app then makes every slot of the page it shows appear afresh.
+   */
+  deviceConnected(): void;
 }
 
 /**
- * Everything the adapter needs from a Stream Deck.
+ * Everything the surface needs from a Stream Deck.
  */
 export interface DeckSdk {
   /**
    * Start delivering events to the given listeners.
    *
    * Called once, before any event is expected.
-   *
-   * @param listeners - Where events go.
    */
   listen(listeners: DeckListeners): void;
 

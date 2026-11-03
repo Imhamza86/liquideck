@@ -1,7 +1,10 @@
 /**
  * Command-line entry point for one turn of the user's agent.
  *
- * Usage: `node scripts/evals/turn.ts <run-dir> "<what the user says>"`
+ * Usage: `node scripts/evals/turn.ts <run-dir> "<what the user says>"`, or
+ * `node scripts/evals/turn.ts <run-dir> --sentence <n>` to send the
+ * scenario's `n`th sentence (from 1) word for word, which is how a sentence
+ * kept in a file, such as the whole-deck ask, is sent.
  *
  * Sends the line to the agent's session in the run's project (starting the
  * session on the first turn, resuming it after), appends every message to
@@ -16,6 +19,7 @@
  */
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { agentArgs, runClaude, sessionEnv, sessionProblems } from "./claude.ts";
@@ -29,15 +33,18 @@ function definedOnly(fields: Record<string, string | undefined>): Record<string,
 }
 
 const root = new URL("../../", import.meta.url).pathname;
-const [dir, line] = process.argv.slice(2);
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { sentence: { type: "string" } } });
+const [dir, said] = positionals;
+const paths = dir === undefined ? undefined : runPaths(dir);
+const record = paths === undefined ? undefined : await readRunRecord(paths);
+const scenario = record === undefined ? undefined : await readAgentScenario(join(root, "scenarios", record.scenario));
+const line = values.sentence === undefined ? said : scenario?.sentences[Number(values.sentence) - 1];
 
-if (dir === undefined || line === undefined || line === "") {
-  console.error('usage: node scripts/evals/turn.ts <run-dir> "<what the user says>"');
+if (paths === undefined || record === undefined || scenario === undefined || line === undefined || line === "" || (values.sentence !== undefined && said !== undefined)) {
+  console.error('usage: node scripts/evals/turn.ts <run-dir> "<what the user says>" | --sentence <n, from 1>');
   process.exitCode = 2;
 } else {
-  const paths = runPaths(dir);
-  const record = await readRunRecord(paths);
-  const { model } = await readAgentScenario(join(root, "scenarios", record.scenario));
+  const { model } = scenario;
   const startedAt = new Date();
   const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown> } = { problems: [] };
   const output = await runClaude(agentArgs(paths, model, record.sessionId), {

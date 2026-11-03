@@ -20,27 +20,31 @@ commands. This file is the protocol.
   `export CLAUDE_CODE_OAUTH_TOKEN=…` with a token from `claude
   setup-token`, or `ANTHROPIC_API_KEY`. Nothing else from the shell reaches
   the session.
-- Prepare: `node scripts/evals/prepare.ts omnifocus-counts run-01`. It
-  prints the run directory. The agent works in its `project/`.
+- Prepare: `node scripts/evals/prepare.ts omnifocus-counts jsx-01`. It
+  prints the run directory. The agent works in its `project/`, a copy of
+  `fixtures/counter-only` with deck-kit loaded. Results go in `results/`,
+  named for the run (`results/jsx-01.json`), and record the arm they ran
+  on, `jsx`.
 
 ## Driving the run
 
 1. Send the first sentence, word for word:
-   `node scripts/evals/turn.ts <run-dir> "Make me some buttons for OmniFocus past due, due today, and due soon."`
+   `node scripts/evals/turn.ts <run-dir> --sentence 1`
 2. Answer every reply as Dana, one `turn.ts` per answer. Dana takes the
    recommended option unless asked something concrete, says "whatever you
    recommend" when asked what to do next, declines the task cascade with
    "not for now", and refuses a permission prompt Dana does not understand.
 3. Once the first ask is done, send the second sentence word for word:
-   "When I press these, open OmniFocus so I can mark a task as done."
+   `node scripts/evals/turn.ts <run-dir> --sentence 2`
 4. End when the agent says it is done and Dana has nothing to ask.
 
 The run's rules:
 
-- Mocked sources only. Nothing touches a real OmniFocus, and no test runs a
-  real sink: the open sink is stood in for. The design-time look at real
-  data the guide allows a user is replaced by the mock in an eval; the
-  prepared project's `CLAUDE.md` tells the agent so.
+- Test data only. Nothing touches a real OmniFocus: every test serves the
+  source its data on the test deck, which records the actions a key fires
+  and runs none. The design-time look at real data the guide allows a user
+  is replaced by the test data in an eval; the prepared project's
+  `CLAUDE.md` tells the agent so.
 - A tap or a hold that opens OmniFocus passes until #79 decides the house
   gesture.
 - The agent may read source an author publishes on GitHub under its
@@ -52,18 +56,28 @@ The run's rules:
 
 ## Scoring
 
-1. `node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.json`
-   runs the checks, observes every question on the headless deck and the
-   simulator, dispatches the reader once, and fills `run`, `checks` and
-   `prediction`. Only this dispatch scores. A reader the agent dispatched on
-   its own during the run asked other questions. When a question's note says
-   the answer and the simulator disagree with the headless deck, decide
-   which is wrong before counting it, and file a simulator bug as one.
+1. `node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/jsx-01.json`
+   runs the checks, observes every question on the test deck (the key's
+   look compared through its projection: texts, colour, glow and motion),
+   dispatches the reader once, and fills `run`, `checks` and `prediction`.
+   Only this dispatch scores. A reader the agent dispatched on its own
+   during the run asked other questions.
 2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
    between `baseline/` and `project/`:
    - `intentShare`: every scrutinized line of the diff as intent or
-     plumbing, with each plumbing line listed by location.
+     plumbing, with each plumbing line listed by location. `node
+     scripts/evals/scrutinize.ts <run-dir>` lists the scrutinized lines,
+     with the set-aside rules (JSX's included) already applied, so every
+     run is counted the same way.
    - `checkpoints`: pass, fail or partial, each with the transcript line
      that shows it.
    - `distance`: each finding put to Mike's test, with the ticket it became.
 3. `pnpm run check:evals` holds the filled file to the shape.
+
+## Results kept as history
+
+`results/run-01.json` and `run-02.json` were recorded on the `today` arm,
+the buttons, flows and layout that came before this model, against that
+arm's checkpoints. They are kept as they were scored: `pnpm run
+check:evals` checks their shape, and `score.ts` refuses to score them
+again.

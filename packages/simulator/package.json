@@ -1,7 +1,7 @@
 {
   "name": "@liquideck/simulator",
   "version": "0.0.0",
-  "description": "LiquiDeck simulator: a browser viewer that draws a Stream Deck and runs a user project's layout on it",
+  "description": "LiquiDeck simulator: a browser viewer that draws a Stream Deck and runs a user project's deck on it",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

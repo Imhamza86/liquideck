@@ -5,10 +5,11 @@
  *
  * Prepares `<dir>/<run-name>` (by default under the system's temporary
  * directory, never inside this repository) for one run of the agent-driven
- * scenario: the framework packed, the fixture as a standalone installed
- * project, its baseline, deck-kit, and empty configuration directories for
- * the agent and the reader. Prints the run directory and the next command.
- * The workspace must be built first (`pnpm run build`).
+ * scenario: the framework packed, the scenario's fixture as a standalone
+ * installed project, its baseline, a frozen copy of deck-kit, and empty
+ * configuration directories for the agent and the reader. Prints the run
+ * directory and the next command. The workspace must be built first
+ * (`pnpm run build`).
  */
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,7 +27,7 @@ if (scenarioName === undefined || runName === undefined || runName.includes("/")
 } else {
   const scenario = await readAgentScenario(join(root, "scenarios", scenarioName));
   const paths = await prepareRun(root, scenario, join(values.into ?? DEFAULT_RUNS_DIR, runName));
-  console.log(`prepared ${paths.dir}`);
+  console.log(`prepared ${paths.dir} for ${scenario.name}`);
   console.log(`the agent works in ${paths.project}`);
-  console.log(`next: node scripts/evals/turn.ts ${paths.dir} "${scenario.sentences[0] ?? ""}"`);
+  console.log(`next: node scripts/evals/turn.ts ${paths.dir} --sentence 1`);
 }

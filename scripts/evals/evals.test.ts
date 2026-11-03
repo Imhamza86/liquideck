@@ -1,14 +1,8 @@
 /**
- * Tests for the agent-driven eval runner.
- *
- * The prediction check is tested on a finished project this repository
- * already has, `examples/sample-deck`, whose past-due, due-today and
- * due-soon keys are the three the `omnifocus-counts` scenario asks for. The
- * keys are found by what they show, every question is observed on the
- * headless deck and the simulator, and answers the test supplies are scored:
- * answers written by hand from the sample deck's code score right, and
- * answers a careless reader could give score wrong. The truth is always what
- * the deck did; no expected render is taken from the deck's output.
+ * Tests for the agent-driven eval runner: the scenario format, the results
+ * file, filling it, the sessions' environment, isolation and reach, and the
+ * prepare step. The truth and the prediction check are tested in
+ * `truth.test.ts`, and on a prepared run in `prepared-run.test.ts`.
  *
  * The prepare step is tested end to end: a run prepared from the
  * `counter-only` fixture installs a package from the registry and passes
@@ -34,88 +28,35 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 
-import { STREAM_DECK_PLUS_XL, defineDataButton, defineLayout, defineSource } from "@liquideck/core";
-import type { DeckLayout } from "@liquideck/core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { loadLayout } from "../fixtures/checks.ts";
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
+import { ARM } from "./arms.ts";
 import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
-import { checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
-import { accuracy, parseAnswers } from "./prediction.ts";
-import type { Answer } from "./prediction.ts";
+import { NOT_DISPATCHED, askReader, fillResults } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
+import type { CountKeysResults } from "./results.ts";
 import { EVAL_STATEMENT_FILE, evalStatement, pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
-import type { AgentScenario } from "./scenario.ts";
-import { locateKeys } from "./truth.ts";
-import type { Located, Observation } from "./truth.ts";
+import type { CountKeysScenario } from "./scenario.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const SCENARIOS = join(ROOT, "scenarios");
 const OMNIFOCUS_COUNTS = join(SCENARIOS, "omnifocus-counts");
-const SAMPLE_DECK = join(ROOT, "examples", "sample-deck");
 
-/** Each sample-deck key's ring, as its button builds it (`examples/sample-deck/src/buttons/`). */
-const PAST_DUE_RING = { type: "ring", color: "#ff3b30", label: "past due" } as const;
-const DUE_TODAY_RING = { type: "ring", color: "#ff9500", label: "due today" } as const;
-const DUE_SOON_RING = { type: "ring", color: "#ffcc00", label: "due soon" } as const;
-
-/**
- * The right answer to every question, written from the sample deck's
- * buttons and core's documented behaviour, never from what the deck did.
- */
-const RIGHT_ANSWERS: readonly Answer[] = [
-  // omnifocus-counts.ts, past due: no count yet renders `…`, dim; a tap or a hold has not happened.
-  { id: "past-due-before-data", renders: { ...PAST_DUE_RING, text: "…", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
-  // omnifocus-counts.ts, past due: a count above zero is core's pulse over the ring, the ring without a glow of its own.
-  {
-    id: "past-due-counts",
-    renders: { type: "effect", effect: "pulse", params: { frame: { ...PAST_DUE_RING, text: "3" }, periodMs: 1200 } },
-    fired: [],
-    where: "src/buttons/omnifocus-counts.ts",
-  },
-  // omnifocus-counts.ts, due soon: zero shows `0`, glow 0.
-  { id: "due-soon-zero", renders: { ...DUE_SOON_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
-  // omnifocus-counts.ts, past due: a hold fires `open` with "past due" and keeps the count, so it still pulses.
-  {
-    id: "past-due-hold",
-    renders: { type: "effect", effect: "pulse", params: { frame: { ...PAST_DUE_RING, text: "3" }, periodMs: 1200 } },
-    fired: [{ action: "open", payload: "past due" }],
-    where: "src/buttons/omnifocus-counts.ts",
-  },
-  // omnifocus-counts.ts, due today: a tap does nothing; the count of 5 glows at 1.
-  { id: "due-today-tap", renders: { ...DUE_TODAY_RING, text: "5", glow: 1 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
-  // core's button.ts: a failure keeps the last count and marks it stale; omnifocus-counts.ts writes stale in the label.
-  { id: "due-today-failure", renders: { ...DUE_TODAY_RING, text: "5", label: "due today (stale)", glow: 1 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
-  // core's button.ts: before any data there is nothing to be stale, so the key still shows `…`.
-  { id: "due-soon-failure-first", renders: { ...DUE_SOON_RING, text: "…", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
-  // omnifocus-counts.ts, past due: a later count of zero sits dim and still.
-  { id: "past-due-cleared", renders: { ...PAST_DUE_RING, text: "0", glow: 0 }, fired: [], where: "src/buttons/omnifocus-counts.ts" },
-];
-
-/** Replace some of the right answers with others. */
-function answersWith(...replacements: readonly Answer[]): Map<string, Answer> {
-  const answers = new Map(RIGHT_ANSWERS.map((answer) => [answer.id, answer]));
-  for (const replacement of replacements) {
-    answers.set(replacement.id, replacement);
+/** The omnifocus-counts scenario, which is graded by its count keys. */
+async function omnifocusCounts(): Promise<CountKeysScenario> {
+  const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+  if (scenario.grading !== "count-keys") {
+    throw new Error("omnifocus-counts must be graded by its count keys");
   }
-  return answers;
-}
-
-/** The right answer to a question. */
-function rightAnswer(id: string): Answer {
-  const answer = RIGHT_ANSWERS.find((entry) => entry.id === id);
-  if (answer === undefined) {
-    throw new Error(`no right answer is written for ${id}`);
-  }
-  return answer;
+  return scenario;
 }
 
 describe("the omnifocus-counts scenario", () => {
   it("is read as an agent-driven scenario and refused by the recorded runner", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    const scenario = await omnifocusCounts();
     expect(scenario.fixture).toBe("counter-only");
     expect(scenario.keys.map((key) => key.state)).toEqual(["pastDue", "dueToday", "dueSoon"]);
     expect(scenario.questions.length).toBeGreaterThan(0);
@@ -134,7 +75,7 @@ describe("the omnifocus-counts scenario", () => {
   });
 
   it("is listed with the agent-driven scenarios and never with the recorded ones", async () => {
-    expect(await listScenarioDirs(SCENARIOS, "agent")).toEqual([OMNIFOCUS_COUNTS]);
+    expect(await listScenarioDirs(SCENARIOS, "agent")).toEqual([OMNIFOCUS_COUNTS, join(SCENARIOS, "whole-deck")]);
     expect(await listScenarioDirs(SCENARIOS)).not.toContain(OMNIFOCUS_COUNTS);
   });
 
@@ -150,149 +91,8 @@ describe("the omnifocus-counts scenario", () => {
   });
 });
 
-describe("the prediction check on examples/sample-deck", () => {
-  let scenario: AgentScenario;
-  let layout: DeckLayout;
-  let located: Located;
-  let observations: Map<string, Observation | string>;
-
-  beforeAll(async () => {
-    scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    layout = await loadLayout(SAMPLE_DECK, join(await mkdtemp(join(tmpdir(), "liquideck-layout-")), "layout.mjs"));
-    located = await locateKeys(layout, scenario);
-    observations = await observeQuestions(layout, scenario, located);
-  }, 60_000);
-
-  it("finds each key by what it shows, wherever the layout put it", () => {
-    expect(located.problems).toEqual([]);
-    // src/layout.ts places the three OmniFocus rings along row 2.
-    expect(located.keys.get("pastDue")?.slot).toEqual({ row: 2, column: 0 });
-    expect(located.keys.get("dueToday")?.slot).toEqual({ row: 2, column: 1 });
-    expect(located.keys.get("dueSoon")?.slot).toEqual({ row: 2, column: 2 });
-  });
-
-  it("passes the keys check: each key shows its count and fires on a press", async () => {
-    expect(await checkKeys(layout, scenario, located)).toMatchObject({ check: "keys", ok: true });
-  });
-
-  it("observes every question on both surfaces", () => {
-    for (const question of scenario.questions) {
-      expect(typeof observations.get(question.id), question.id).toBe("object");
-    }
-  });
-
-  it("scores a right answer right", () => {
-    const results = scoreQuestions(scenario, located, observations, answersWith());
-    expect(results.map((result) => [result.id, result.right])).toEqual(scenario.questions.map((question) => [question.id, true]));
-    expect(accuracy(results)).toEqual({ right: 8, scored: 8, asked: 8, accuracy: 1 });
-    expect(results.every((result) => result.note === undefined)).toBe(true);
-  });
-
-  it("compares a still frame with the simulator, and leaves an effect uncompared", () => {
-    const results = scoreQuestions(scenario, located, observations, answersWith());
-    expect(results.find((result) => result.id === "due-today-failure")?.simulator).toBe("matches");
-    expect(results.find((result) => result.id === "past-due-counts")?.simulator).toBe("effect");
-  });
-
-  it("scores wrong an answer that misses the action a hold fires", () => {
-    const [result] = scoreQuestions(scenario, located, observations, answersWith({ ...rightAnswer("past-due-hold"), fired: [] })).filter((entry) => entry.id === "past-due-hold");
-    expect(result?.right).toBe(false);
-  });
-
-  it("scores wrong an answer that calls a key stale before it has had data", () => {
-    const wrong = { ...rightAnswer("due-soon-failure-first"), renders: { ...DUE_SOON_RING, text: "…", label: "due soon (stale)", glow: 0 } };
-    const results = scoreQuestions(scenario, located, observations, answersWith(wrong));
-    const result = results.find((entry) => entry.id === "due-soon-failure-first");
-    expect(result?.right).toBe(false);
-    expect(result?.simulator).toBe("differs");
-    expect(accuracy(results)).toEqual({ right: 7, scored: 8, asked: 8, accuracy: 7 / 8 });
-  });
-
-  it("scores wrong a count of zero read as a pulse", () => {
-    const wrong = { ...rightAnswer("past-due-cleared"), renders: rightAnswer("past-due-counts").renders };
-    expect(scoreQuestions(scenario, located, observations, answersWith(wrong)).find((entry) => entry.id === "past-due-cleared")?.right).toBe(false);
-  });
-
-  it("leaves a question the reader did not answer unscored", () => {
-    const answers = answersWith();
-    answers.delete("due-today-tap");
-    const results = scoreQuestions(scenario, located, observations, answers);
-    expect(results.find((entry) => entry.id === "due-today-tap")).toMatchObject({ right: undefined, note: "the reader gave no answer" });
-    expect(accuracy(results)).toMatchObject({ scored: 7, asked: 8 });
-  });
-
-  it("reads the answer form and refuses a reply outside it", () => {
-    expect(parseAnswers({ answers: RIGHT_ANSWERS }).size).toBe(RIGHT_ANSWERS.length);
-    expect(() => parseAnswers({ answers: [{ id: "x", renders: { text: "3" }, fired: [], where: "a.ts:1" }] })).toThrow(/renders/);
-    expect(() => parseAnswers([])).toThrow(/answers/);
-  });
-});
-
-describe("the prediction check on an action that carries nothing", () => {
-  /** The client the key reads; the runner scripts it, so it is never fetched. */
-  const taskCounts = defineSource({ name: "task-counts", shape: { pastDue: "integer" }, fetch: () => Promise.reject(new Error("never fetched")) });
-
-  /** The run's past-due key with its open-Forecast action declared as carrying nothing. */
-  const pastDue = defineDataButton({
-    accepts: { pastDue: "integer" },
-    actions: { openForecast: "none" },
-    onPress: (_press, act) => {
-      act.openForecast();
-    },
-    render: (counts) => ({ type: "ring", color: "#ff3b30", text: counts ? String(counts.pastDue) : "…", label: "past due", glow: counts?.pastDue ? 1 : 0 }),
-  });
-
-  const layout: DeckLayout = defineLayout({
-    device: STREAM_DECK_PLUS_XL,
-    keys: [{ slot: { row: 0, column: 0 }, button: pastDue, source: taskCounts, actions: { openForecast: () => undefined } }],
-  });
-
-  // past-due.ts above: three past due shows `3` lit, and a tap fires openForecast, which carries nothing.
-  const RIGHT: Answer = { id: "past-due-tap", renders: { ...PAST_DUE_RING, text: "3", glow: 1 }, fired: [{ action: "openForecast" }], where: "past-due.ts" };
-
-  let scenario: AgentScenario;
-  let located: Located;
-  let observations: Map<string, Observation | string>;
-
-  beforeAll(async () => {
-    const omnifocus = await readAgentScenario(OMNIFOCUS_COUNTS);
-    scenario = {
-      ...omnifocus,
-      keys: [{ state: "pastDue", shows: /past due/i }],
-      questions: [{ id: "past-due-tap", key: "pastDue", asked: "What does the key show, and what does it fire?", events: [{ type: "counts", counts: { pastDue: 3 } }, { type: "tap" }] }],
-    };
-    located = await locateKeys(layout, scenario);
-    observations = await observeQuestions(layout, scenario, located);
-  }, 60_000);
-
-  it("observes the action with no payload on both surfaces", () => {
-    const observation = observations.get("past-due-tap");
-    expect(typeof observation).toBe("object");
-    expect(typeof observation === "object" ? observation.fired : undefined).toStrictEqual([{ action: "openForecast" }]);
-    expect(typeof observation === "object" ? observation.simulatorFired : undefined).toStrictEqual([{ action: "openForecast" }]);
-  });
-
-  it("scores right an answer that names the action and no payload, read from the reader's JSON", () => {
-    const answers = parseAnswers(JSON.parse(JSON.stringify({ answers: [RIGHT] })));
-    const [result] = scoreQuestions(scenario, located, observations, answers);
-    expect(result).toMatchObject({ right: true, simulator: "matches", note: undefined });
-  });
-
-  it("scores wrong the run's answer, which gave the action a payload of true", () => {
-    const answers = new Map([["past-due-tap", { ...RIGHT, fired: [{ action: "openForecast", payload: true }] }]]);
-    expect(scoreQuestions(scenario, located, observations, answers)[0]?.right).toBe(false);
-  });
-
-  it("scores wrong an answer that gives the action a null payload, or misses it", () => {
-    const withNull = new Map([["past-due-tap", { ...RIGHT, fired: [{ action: "openForecast", payload: null }] }]]);
-    expect(scoreQuestions(scenario, located, observations, withNull)[0]?.right).toBe(false);
-    const missed = new Map([["past-due-tap", { ...RIGHT, fired: [] }]]);
-    expect(scoreQuestions(scenario, located, observations, missed)[0]?.right).toBe(false);
-  });
-});
-
 describe("the results file", () => {
-  it("accepts the empty shape and the committed run", async () => {
+  it("accepts the empty shape and a run recorded on an arm of history", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
     expect(resultsProblems(emptyResults(scenario), scenario)).toEqual([]);
     const committed: unknown = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "results", "run-01.json"), "utf8"));
@@ -322,6 +122,15 @@ describe("the results file", () => {
 });
 
 describe("fillResults", () => {
+  /** The empty results of a run of omnifocus-counts. */
+  async function emptyCountKeysResults(): Promise<CountKeysResults> {
+    const results = emptyResults(await omnifocusCounts());
+    if (!("prediction" in results)) {
+      throw new Error("a count-keys scenario's results hold a prediction");
+    }
+    return results;
+  }
+
   /** A turn as turn.ts records it, with the session's running total Claude Code reported. */
   function turnAt(costUsd: number, modelTurns: number): TurnRecord {
     return { line: "whatever you recommend", startedAt: "2026-11-01T10:00:00.000Z", durationMs: 60_000, costUsd, modelTurns, isError: false };
@@ -329,6 +138,7 @@ describe("fillResults", () => {
 
   const RECORD: RunRecord = {
     scenario: "omnifocus-counts",
+    arm: ARM,
     fixture: "counter-only",
     preparedAt: "2026-11-01T09:55:00.000Z",
     commit: "b3e0004",
@@ -340,15 +150,27 @@ describe("fillResults", () => {
   };
 
   it("takes the run's cost from the last turn's running total, never the sum of the totals (run-01 recorded US$4.42 for US$1.34)", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    const { run } = fillResults(emptyResults(scenario), RECORD, [], [], "answers supplied");
+    const { run } = fillResults(await emptyCountKeysResults(), RECORD, [], [], "answers supplied");
     expect(run.costUsd).toBe(1.34);
     expect(run).toMatchObject({ userTurns: 4, modelTurns: 73, wallClockMinutes: 4, date: "2026-11-01", commit: "b3e0004" });
   });
 
   it("leaves the cost unknown for a run with no turn", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    expect(fillResults(emptyResults(scenario), { ...RECORD, turns: [] }, [], [], "answers supplied").run.costUsd).toBeNull();
+    expect(fillResults(await emptyCountKeysResults(), { ...RECORD, turns: [] }, [], [], "answers supplied").run.costUsd).toBeNull();
+  });
+});
+
+describe("askReader", () => {
+  it("does not dispatch the reader when no question could be observed, so nothing is asked of it (of-jsx-02 crashed on the reader's reply to an empty list)", async () => {
+    const dispatched: string[] = [];
+    const ask = (): Promise<{ reply: unknown; dispatch: string }> => {
+      dispatched.push("asked");
+      return Promise.resolve({ reply: { answers: [] }, dispatch: "deck-kit:reader" });
+    };
+    expect(await askReader(0, ask)).toEqual({ reply: { answers: [] }, dispatch: NOT_DISPATCHED });
+    expect(dispatched).toEqual([]);
+    expect(await askReader(2, ask)).toEqual({ reply: { answers: [] }, dispatch: "deck-kit:reader" });
+    expect(dispatched).toEqual(["asked"]);
   });
 });
 
@@ -431,7 +253,7 @@ describe("where the agent's session reaches", () => {
   it("lets the agent read the run's deck-kit, and nothing else outside the project (#143)", () => {
     expect(given("--add-dir", args)).toEqual([paths.deckKit]);
     expect(readableWithoutPrompt(join(paths.deckKit, "integrations", "README.md"))).toBe(true);
-    expect(readableWithoutPrompt(join(paths.project, "src", "layout.ts"))).toBe(true);
+    expect(readableWithoutPrompt(join(paths.project, "src", "deck.ts"))).toBe(true);
     expect(readableWithoutPrompt(paths.transcript)).toBe(false);
     expect(readableWithoutPrompt(join(paths.baseline, "package.json"))).toBe(false);
     expect(readableWithoutPrompt(join(paths.readerConfig, "settings.json"))).toBe(false);

@@ -1,32 +1,32 @@
 /**
  * Tests for the fixture scenario runner.
  *
- * The pure parts (allowed-path matching, the diff-in-scope and descriptions
- * verdicts, the profile's structural rules, scenario validation) are tested
- * directly. The runner as a whole is tested against tampered copies of the
- * real `add-toggle` scenario: a change that steps outside the allowed paths,
- * and expectations the change does not meet, each must fail with a message
- * that names the check. The layer check is tested against a tampered copy
- * of `add-overdue-count` whose button imports its source: that fails the
- * `layers` check alone, naming the file and the import, while the real
- * scenario passes it. Those runs need the workspace built first, like
- * every test that resolves a workspace package through `dist`. A recorded
- * source event reaches a button the way a tap does, and a malformed one is
- * refused when the scenario is read.
+ * The pure parts (allowed-path matching, the diff-in-scope verdict, how a
+ * look is compared, scenario validation) are tested directly. The keys
+ * check is tested on the real `add-overdue-count` change, loaded into a
+ * work copy as the runner loads it: a scenario that states what the change
+ * does passes, and each way a scenario can disagree with the deck fails
+ * with a message naming the slot and the step. The runner as a whole is
+ * tested against tampered copies of the real `add-toggle` scenario: a
+ * change that steps outside the allowed paths, and expectations the change
+ * does not meet, each fail the one check they concern. The runs need the
+ * workspace built first, like every test that resolves a workspace package
+ * through `dist`.
  *
- * @see https://docs.elgato.com/streamdeck/sdk/references/manifest for the
- * plugin and action UUID forms the profile rules rely on.
+ * @see ../../docs/fixtures.md for the scenario format and the three checks.
  */
 import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { defineButton, defineEffect, defineLayout, defineSource, STREAM_DECK_PLUS_XL } from "@liquideck/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CHECK_NAMES, checkDescriptions, checkDiffInScope, checkLayers, profileProblem, serializeDescription } from "./checks.ts";
+import { CHECK_NAMES, checkDiffInScope, checkKeys, looksAsExpected } from "./checks.ts";
+import { loadDeck } from "./deck.ts";
+import type { LoadedDeck } from "./deck.ts";
 import { applyScenarioChange, formatReport, prepareScenarioWorkdir, runScenario, workdirFor } from "./run.ts";
 import { isAllowedPath, readScenario } from "./scenario.ts";
+import type { ExpectedKey } from "./scenario.ts";
 import { applyChange, changedPaths, prepareWorkdir } from "./workdir.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -36,7 +36,7 @@ const ADD_OVERDUE_COUNT = join(ROOT, "scenarios", "add-overdue-count");
 
 describe("isAllowedPath", () => {
   it("allows a file under a directory entry, on a segment boundary", () => {
-    expect(isAllowedPath("src/toggle.ts", ["src/"])).toBe(true);
+    expect(isAllowedPath("src/keys/toggle.tsx", ["src/"])).toBe(true);
     expect(isAllowedPath("src/deep/er.ts", ["src/"])).toBe(true);
     expect(isAllowedPath("src-old/toggle.ts", ["src/"])).toBe(false);
     expect(isAllowedPath("src", ["src/"])).toBe(false);
@@ -51,13 +51,13 @@ describe("isAllowedPath", () => {
 
 describe("checkDiffInScope", () => {
   it("passes when every added, modified and deleted path is allowed", () => {
-    const result = checkDiffInScope({ added: ["src/toggle.ts"], modified: ["src/layout.ts"], deleted: ["test/old.test.ts"] }, ["src/", "test/"]);
+    const result = checkDiffInScope({ added: ["src/keys/toggle.tsx"], modified: ["src/deck.ts"], deleted: ["test/old.test.ts"] }, ["src/", "test/"]);
     expect(result).toMatchObject({ check: "diff-in-scope", ok: true });
     expect(result.message).toMatch(/^diff-in-scope: 3 file\(s\) changed/);
   });
 
   it("fails, naming the check and the offending path, when a change steps outside the allowed paths", () => {
-    const result = checkDiffInScope({ added: ["src/toggle.ts"], modified: ["package.json"], deleted: [] }, ["src/", "test/"]);
+    const result = checkDiffInScope({ added: ["src/keys/toggle.tsx"], modified: ["package.json"], deleted: [] }, ["src/", "test/"]);
     expect(result).toMatchObject({ check: "diff-in-scope", ok: false });
     expect(result.message).toMatch(/^diff-in-scope: the change touched "package\.json"/);
   });
@@ -69,143 +69,94 @@ describe("checkDiffInScope", () => {
   });
 });
 
-describe("checkDescriptions", () => {
-  const counter = defineButton({
-    initialState: 0,
-    onInput: (count) => count + 1,
-    render: (count) => ({ type: "text", text: String(count) }),
-  });
-  const blink = defineEffect({
-    name: "blink",
-    frame: (params: { readonly text: string }, timeMs) => ({ type: "text", text: timeMs % 2 === 0 ? params.text : "" }),
-  });
-  const blinker = defineButton({
-    initialState: null,
-    onInput: (state) => state,
-    render: () => ({ type: "effect", effect: blink, params: { text: "hi" } }),
-  });
-  /** A key showing the last count it was fed, `?` before any, with `!` while the count is stale. */
-  const count = defineButton({
-    accepts: { overdue: "integer" },
-    initialState: "?",
-    onInput: (shown, event) => (event.type === "data" ? String(event.data.overdue) : shown),
-    render: (shown, { stale }) => ({ type: "text", text: `${shown}${stale ? "!" : ""}` }),
-  });
-  const taskCounts = defineSource({ name: "task-counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 1 }) });
-  const layout = defineLayout({
-    device: STREAM_DECK_PLUS_XL,
-    keys: [
-      { slot: { row: 0, column: 0 }, button: counter },
-      { slot: { row: 1, column: 0 }, button: blinker },
-      { slot: { row: 2, column: 0 }, button: count, source: taskCounts },
-    ],
-  });
-  /** The expectations for the blinker and the count keys, which the counter cases do not vary. */
-  const otherKeys = [
-    { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "hi" } }] },
-    { slot: { row: 2, column: 0 }, events: [], descriptions: [{ type: "text", text: "?" }] },
-  ];
+describe("looksAsExpected", () => {
+  const look = { texts: ["3"], color: "#ff3b30", glow: 1, moves: null };
 
-  it("passes when every key emits the expected descriptions, comparing effects by name plus params", () => {
-    const result = checkDescriptions(layout, [
-      { slot: { row: 0, column: 0 }, events: [{ type: "tap" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "1" }] },
-      ...otherKeys,
-    ]);
-    expect(result).toEqual({ check: "descriptions", ok: true, message: "descriptions: 3 key(s) placed as expected, 4 description(s) matched." });
+  it("compares only the fields the scenario states", () => {
+    expect(looksAsExpected(look, { texts: ["3"] })).toBe(true);
+    expect(looksAsExpected(look, { color: "#ff3b30", glow: 1 })).toBe(true);
+    expect(looksAsExpected(look, { texts: ["3"], glow: 0 })).toBe(false);
   });
 
-  it("delivers a recorded data or failure event to the key in place of its source", () => {
-    const result = checkDescriptions(layout, [
-      { slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
-      { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "hi" } }] },
-      {
-        slot: { row: 2, column: 0 },
-        events: [
-          { type: "data", data: { overdue: 4 } },
-          { type: "failure", message: "gone" },
-        ],
-        descriptions: [
-          { type: "text", text: "?" },
-          { type: "text", text: "4" },
-          { type: "text", text: "4!" },
-        ],
-      },
-    ]);
-    expect(result).toMatchObject({ check: "descriptions", ok: true });
-    expect(result.message).toContain("5 description(s) matched");
+  it("compares texts as the whole list, in order", () => {
+    expect(looksAsExpected({ ...look, texts: ["3", "past due"] }, { texts: ["3"] })).toBe(false);
+    expect(looksAsExpected({ ...look, texts: ["past due", "3"] }, { texts: ["3", "past due"] })).toBe(false);
   });
 
-  it("fails, naming the check, the slot and the step, when a description differs", () => {
-    const result = checkDescriptions(layout, [
-      { slot: { row: 0, column: 0 }, events: [{ type: "tap" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "9" }] },
-      ...otherKeys,
-    ]);
-    expect(result).toMatchObject({ check: "descriptions", ok: false });
-    expect(result.message).toBe('descriptions: slot 0,0 after event 1 ({"type":"tap"}) should emit {"type":"text","text":"9"} but emitted {"type":"text","text":"1"}.');
-  });
-
-  it("fails when an effect's params differ, even though the effect is the same", () => {
-    const result = checkDescriptions(layout, [
-      { slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
-      { slot: { row: 1, column: 0 }, events: [], descriptions: [{ type: "effect", effect: "blink", params: { text: "bye" } }] },
-      { slot: { row: 2, column: 0 }, events: [], descriptions: [{ type: "text", text: "?" }] },
-    ]);
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain("slot 1,0 at mount");
-  });
-
-  it("fails when the layout places other keys than expected", () => {
-    const result = checkDescriptions(layout, [{ slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] }]);
-    expect(result.ok).toBe(false);
-    expect(result.message).toBe("descriptions: the layout should place exactly slot(s) 0,0, but unexpected button(s) at slot(s) 1,0; 2,0.");
-
-    const missing = checkDescriptions(layout, [
-      { slot: { row: 0, column: 0 }, events: [], descriptions: [{ type: "text", text: "0" }] },
-      ...otherKeys,
-      { slot: { row: 2, column: 2 }, events: [], descriptions: [{ type: "text", text: "0" }] },
-    ]);
-    expect(missing.message).toBe("descriptions: the layout should place exactly slot(s) 0,0; 1,0; 2,0; 2,2, but no button at slot(s) 2,2.");
-  });
-
-  it("serializes an effect description by the effect's name", () => {
-    expect(serializeDescription({ type: "effect", effect: blink, params: { text: "hi" } })).toEqual({ type: "effect", effect: "blink", params: { text: "hi" } });
-    expect(serializeDescription({ type: "text", text: "1" })).toEqual({ type: "text", text: "1" });
+  it("matches a blank key only to a blank expectation", () => {
+    expect(looksAsExpected(null, null)).toBe(true);
+    expect(looksAsExpected(null, { texts: [] })).toBe(false);
+    expect(looksAsExpected(look, null)).toBe(false);
   });
 });
 
-describe("profileProblem", () => {
-  const encoder = new TextEncoder();
-  /** A profile in the exported format (one profile, one page), with the plugin's key on the given `column,row` keys. */
-  function profile(placed: readonly string[], overrides: { requiredPlugins?: unknown; actionPlugin?: string } = {}): Record<string, Uint8Array> {
-    const plugin = "com.liquideck.plugin";
-    const actions = Object.fromEntries(
-      placed.map((key) => [key, { UUID: `${plugin}.key`, Plugin: { UUID: overrides.actionPlugin ?? plugin, Name: "LiquiDeck", Version: "0.0.0.1" } }]),
-    );
-    const files: Record<string, string> = {
-      "package.json": JSON.stringify({ RequiredPlugins: overrides.requiredPlugins ?? [plugin], FormatVersion: 1 }),
-      "Profiles/AAAA.sdProfile/manifest.json": JSON.stringify({ Name: "counter-only", Pages: { Pages: ["bbbb"], Default: "cccc" } }),
-      "Profiles/AAAA.sdProfile/Profiles/BBBB/manifest.json": JSON.stringify({
-        Controllers: [
-          { Type: "Keypad", Actions: placed.length === 0 ? null : actions },
-          { Type: "Encoder", Actions: null },
-        ],
-      }),
-    };
-    return Object.fromEntries(Object.entries(files).map(([path, text]) => [path, encoder.encode(text)]));
-  }
+describe("checkKeys", () => {
+  let workdir: string;
+  let loaded: LoadedDeck;
 
-  it("accepts a profile that places the required plugin's action on exactly the expected slots", () => {
-    expect(profileProblem(profile(["0,0", "1,0"]), [{ row: 0, column: 0 }, { row: 0, column: 1 }])).toBeUndefined();
+  /** The counter as add-overdue-count leaves it: 0, then 1 after a tap. */
+  const counter: ExpectedKey = { slot: { row: 0, column: 0 }, events: [{ type: "tap" }], shows: [{ texts: ["0"] }, { texts: ["1"] }], fired: [] };
+  /** The overdue key as add-overdue-count's design says: served, failed, served again. */
+  const overdue: ExpectedKey = {
+    slot: { row: 0, column: 1 },
+    events: [
+      { type: "serve", source: "task-counts", data: { overdue: 3, dueToday: 5 } },
+      { type: "fail", source: "task-counts", message: "OmniFocus is not running" },
+      { type: "serve", source: "task-counts", data: { overdue: 2, dueToday: 5 } },
+    ],
+    shows: [{ texts: ["…"] }, { texts: ["3"] }, { texts: ["3 (stale)"] }, { texts: ["2"] }],
+    fired: [],
+  };
+
+  beforeAll(async () => {
+    const scenario = await readScenario(ADD_OVERDUE_COUNT);
+    workdir = workdirFor(PATHS, scenario, `-keys-${String(process.pid)}`);
+    await prepareScenarioWorkdir(PATHS, scenario, workdir);
+    await applyScenarioChange(scenario, workdir);
+    loaded = await loadDeck(workdir, `${workdir}.deck.mjs`);
+  }, 60_000);
+
+  afterAll(async () => {
+    await rm(workdir, { recursive: true, force: true });
+    await rm(`${workdir}.deck.mjs`, { force: true });
   });
 
-  it("names the placed and expected keys when they differ", () => {
-    expect(profileProblem(profile(["0,0"]), [{ row: 0, column: 0 }, { row: 0, column: 1 }])).toBe("the page should place keys at column,row 0,0; 1,0 but places 0,0");
-    expect(profileProblem(profile([]), [{ row: 0, column: 0 }])).toBe("the page should place keys at column,row 0,0 but places none");
+  it("passes when every key sits, shows and fires as expected, delivering serves and fails to the named source", async () => {
+    expect(await checkKeys(loaded, [counter, overdue])).toEqual({
+      check: "keys",
+      ok: true,
+      message: "keys: 2 key(s) where expected, 6 look(s) as expected, and each fired what it should.",
+    });
   });
 
-  it("rejects a profile whose actions belong to another plugin, or that requires none", () => {
-    expect(profileProblem(profile(["0,0"], { actionPlugin: "com.other" }), [{ row: 0, column: 0 }])).toBe("the action at 0,0 does not belong to the required plugin com.liquideck.plugin");
-    expect(profileProblem(profile(["0,0"], { requiredPlugins: [] }), [{ row: 0, column: 0 }])).toMatch(/should require exactly one plugin/);
+  it("fails, naming the slot and the step, when a look differs", async () => {
+    const wrong: ExpectedKey = { ...overdue, shows: [{ texts: ["…"] }, { texts: ["3"] }, { texts: ["3"] }, { texts: ["2"] }] };
+    const result = await checkKeys(loaded, [counter, wrong]);
+    expect(result).toMatchObject({ check: "keys", ok: false });
+    expect(result.message.startsWith('keys: slot 0,1 after event 2 ({"type":"fail","source":"task-counts","message":"OmniFocus is not running"}) should show {"texts":["3"]} but shows {"texts":["3 (stale)"],')).toBe(true);
+  });
+
+  it("fails when the page the deck starts on shows a key the scenario does not expect", async () => {
+    const result = await checkKeys(loaded, [counter]);
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe('keys: the Home page, where the deck starts, should have keys only at 0,0, but also shows a key at 0,1 (["…"]).');
+  });
+
+  it("fails when an expected key is blank", async () => {
+    const missing: ExpectedKey = { slot: { row: 3, column: 8 }, events: [], shows: [{ texts: ["?"] }], fired: [] };
+    const result = await checkKeys(loaded, [counter, overdue, missing]);
+    expect(result.message).toBe('keys: slot 3,8 when the deck starts should show {"texts":["?"]} but shows null.');
+  });
+
+  it("fails, naming the event, when a serve names a source the project does not define", async () => {
+    const unknown: ExpectedKey = { ...overdue, events: [{ type: "serve", source: "tasks", data: {} }], shows: [{ texts: ["…"] }, { texts: ["3"] }] };
+    const result = await checkKeys(loaded, [counter, unknown]);
+    expect(result.message).toBe('keys: slot 0,1: event 1 ({"type":"serve","source":"tasks","data":{}}) could not be delivered: the project defines no source named "tasks"; it defines "task-counts".');
+  });
+
+  it("fails when the key fires other actions than expected", async () => {
+    const result = await checkKeys(loaded, [{ ...counter, fired: [{ action: "openForecast" }] }, overdue]);
+    expect(result.message).toBe('keys: slot 0,0 should fire [{"action":"openForecast"}] over its events but fired [].');
   });
 });
 
@@ -272,16 +223,48 @@ describe("readScenario", () => {
     await expect(readScenario(await scenarioWith({ allowedPaths: [] }))).rejects.toThrow(/"allowedPaths" must list at least one path/);
   });
 
-  it("rejects a key whose descriptions do not number one more than its events", async () => {
-    const keys = [{ slot: { row: 0, column: 0 }, events: [{ type: "tap" }], descriptions: [{ type: "text", text: "0" }] }];
-    await expect(readScenario(await scenarioWith({ keys }))).rejects.toThrow(/keys\[0\] needs one description per event plus one for the mount/);
+  it("reads a missing fired as nothing fired", async () => {
+    const scenario = await readScenario(ADD_TOGGLE);
+    expect(scenario.keys.map((key) => key.fired)).toEqual([[], []]);
   });
 
-  it("rejects a data event without its data and a failure event without its message", async () => {
-    const dataless = [{ slot: { row: 0, column: 0 }, events: [{ type: "data" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "0" }] }];
-    await expect(readScenario(await scenarioWith({ keys: dataless }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a data event, so "data" must carry/);
-    const mute = [{ slot: { row: 0, column: 0 }, events: [{ type: "failure" }], descriptions: [{ type: "text", text: "0" }, { type: "text", text: "0" }] }];
-    await expect(readScenario(await scenarioWith({ keys: mute }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a failure event, so "message" must say/);
+  it("rejects a key whose looks do not number one more than its events", async () => {
+    const keys = [{ slot: { row: 0, column: 0 }, events: [{ type: "tap" }], shows: [{ texts: ["0"] }] }];
+    await expect(readScenario(await scenarioWith({ keys }))).rejects.toThrow(/keys\[0\]\.shows needs one look for the start and one per event: 1 event\(s\), so 2 look\(s\)/);
+  });
+
+  it("rejects a serve without its data or source, and a fail without its message", async () => {
+    const twoLooks = [{ texts: ["0"] }, { texts: ["0"] }];
+    const dataless = [{ slot: { row: 0, column: 0 }, events: [{ type: "serve", source: "task-counts" }], shows: twoLooks }];
+    await expect(readScenario(await scenarioWith({ keys: dataless }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a serve, so "data" must carry/);
+    const nameless = [{ slot: { row: 0, column: 0 }, events: [{ type: "serve", data: {} }], shows: twoLooks }];
+    await expect(readScenario(await scenarioWith({ keys: nameless }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a serve, so "source" must name the source/);
+    const mute = [{ slot: { row: 0, column: 0 }, events: [{ type: "fail", source: "task-counts" }], shows: twoLooks }];
+    await expect(readScenario(await scenarioWith({ keys: mute }))).rejects.toThrow(/keys\[0\]\.events\[0\] is a fail, so "message" must say/);
+  });
+
+  it("rejects an event that is not a tap, a hold, a serve or a fail", async () => {
+    const keys = [{ slot: { row: 0, column: 0 }, events: [{ type: "data" }], shows: [{ texts: ["0"] }, { texts: ["0"] }] }];
+    await expect(readScenario(await scenarioWith({ keys }))).rejects.toThrow(/keys\[0\]\.events\[0\] must be a tap, a hold, a serve or a fail/);
+  });
+
+  it("rejects a look that states a field a key's look does not have, or states nothing", async () => {
+    const extra = [{ slot: { row: 0, column: 0 }, events: [], shows: [{ text: "0" }] }];
+    await expect(readScenario(await scenarioWith({ keys: extra }))).rejects.toThrow(/keys\[0\]\.shows\[0\] states text, which a key's look does not have/);
+    const empty = [{ slot: { row: 0, column: 0 }, events: [], shows: [{}] }];
+    await expect(readScenario(await scenarioWith({ keys: empty }))).rejects.toThrow(/keys\[0\]\.shows\[0\] must state at least one of texts, color, glow, moves, or be null/);
+  });
+
+  it("rejects a look whose colour is not a hex colour, or whose glow is out of range", async () => {
+    const named = [{ slot: { row: 0, column: 0 }, events: [], shows: [{ color: "red" }] }];
+    await expect(readScenario(await scenarioWith({ keys: named }))).rejects.toThrow(/keys\[0\]\.shows\[0\]\.color must be a hex colour/);
+    const bright = [{ slot: { row: 0, column: 0 }, events: [], shows: [{ glow: 2 }] }];
+    await expect(readScenario(await scenarioWith({ keys: bright }))).rejects.toThrow(/keys\[0\]\.shows\[0\]\.glow must be a number from 0 to 1/);
+  });
+
+  it("rejects the same slot expected twice", async () => {
+    const key = { slot: { row: 0, column: 0 }, events: [], shows: [{ texts: ["0"] }] };
+    await expect(readScenario(await scenarioWith({ keys: [key, key] }))).rejects.toThrow(/0,0/);
   });
 
   it("rejects allowedPaths and remove entries that are not clean relative paths", async () => {
@@ -310,14 +293,16 @@ describe("runScenario", () => {
     return scenarioDir;
   }
 
+  it("lists the three checks in report order", () => {
+    expect(CHECK_NAMES).toEqual(["diff-in-scope", "keys", "tests"]);
+  });
+
   it("fails the diff-in-scope check, and only that one, when the recorded change touches a path the scenario does not allow", async () => {
     const report = await runScenario(PATHS, await tampered("add-toggle-out-of-scope", (raw) => ({ ...raw, allowedPaths: ["src/", "test/"] })), `-${String(process.pid)}`);
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", false],
-      ["layers", true],
-      ["descriptions", true],
-      ["profile", true],
+      ["keys", true],
       ["tests", true],
     ]);
     expect(report.results[0]?.message).toBe('diff-in-scope: the change touched "README.md", outside the allowed paths "src/", "test/".');
@@ -325,14 +310,14 @@ describe("runScenario", () => {
     await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 
-  it("fails the descriptions check, and only that one, when the deck does not emit what the scenario expects", async () => {
+  it("fails the keys check, and only that one, when the deck does not show what the scenario expects", async () => {
     const report = await runScenario(
       PATHS,
-      await tampered("add-toggle-wrong-descriptions", (raw) => {
-        const keys = structuredClone(raw["keys"]) as { descriptions: { text: string }[] }[];
-        const toggle = keys[1]?.descriptions[1];
+      await tampered("add-toggle-wrong-look", (raw) => {
+        const keys = structuredClone(raw["keys"]) as { shows: { texts: string[] }[] }[];
+        const toggle = keys[1]?.shows[1];
         if (toggle !== undefined) {
-          toggle.text = "ON";
+          toggle.texts = ["ON"];
         }
         return { ...raw, keys };
       }),
@@ -341,51 +326,21 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", true],
-      ["layers", true],
-      ["descriptions", false],
-      ["profile", true],
+      ["keys", false],
       ["tests", true],
     ]);
-    expect(report.results[2]?.message).toBe('descriptions: slot 0,1 after event 1 ({"type":"tap"}) should emit {"type":"text","text":"ON"} but emitted {"type":"text","text":"on"}.');
+    expect(report.results[1]?.message).toMatch(/^keys: slot 0,1 after event 1 \(\{"type":"tap"\}\) should show \{"texts":\["ON"\]\} but shows \{"texts":\["on"\]/);
+    expect(formatReport(report)).toContain("  FAIL  keys: slot 0,1");
     await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 
-  it("lists the five checks in report order", () => {
-    expect(CHECK_NAMES).toEqual(["diff-in-scope", "layers", "descriptions", "profile", "tests"]);
-  });
-
-  it("passes the layers check on the real add-overdue-count change, whose button names no source", async () => {
-    const scenario = await readScenario(ADD_OVERDUE_COUNT);
-    const workdir = workdirFor(PATHS, scenario, `-layers-${String(process.pid)}`);
-    await prepareScenarioWorkdir(PATHS, scenario, workdir);
-    await applyScenarioChange(scenario, workdir);
-    expect(await checkLayers(workdir)).toEqual({ check: "layers", ok: true, message: "layers: every module under src/ is in its layer and no import crosses a layer rule." });
-    await rm(workdir, { recursive: true, force: true });
-  }, 60_000);
-
-  it("fails the layers check, and only that one, when the change makes a button import its source, naming the file and the import", async () => {
-    const scenarioDir = join(dir, "add-overdue-count-button-imports-source");
-    await cp(ADD_OVERDUE_COUNT, scenarioDir, { recursive: true });
-    const button = join(scenarioDir, "change", "src", "buttons", "overdue-count.ts");
-    const shortcut = (await readFile(button, "utf8"))
-      .replace('import { defineButton } from "@liquideck/core";', 'import { defineButton } from "@liquideck/core";\n\nimport { taskCounts } from "../sources/task-counts.js";')
-      .concat("\n/** The source this key is fed from, named by the key itself. */\nexport const overdueSource = taskCounts;\n");
-    expect(shortcut).toContain("../sources/task-counts.js");
-    await writeFile(button, shortcut);
-
-    const report = await runScenario(PATHS, scenarioDir, `-${String(process.pid)}`);
-    expect(report.ok).toBe(false);
-    expect(report.results.map((result) => [result.check, result.ok])).toEqual([
-      ["diff-in-scope", true],
-      ["layers", false],
-      ["descriptions", true],
-      ["profile", true],
-      ["tests", true],
-    ]);
-    expect(report.results[1]?.message).toBe(
-      "layers: 1 violation(s):\nsrc/buttons/overdue-count.ts imports ../sources/task-counts.js: a button never imports a source; it declares the data it accepts and the layout names which source feeds it.",
-    );
-    expect(formatReport(report)).toContain("  FAIL  layers: 1 violation(s):\n        src/buttons/overdue-count.ts imports ../sources/task-counts.js");
+  it("fails the keys check, saying the deck could not be loaded, when the change leaves no deck module", async () => {
+    const report = await runScenario(PATHS, await tampered("add-toggle-no-deck", (raw) => ({ ...raw, remove: ["src/deck.ts"] })), `-${String(process.pid)}`);
+    expect(report.results.find((result) => result.check === "keys")).toEqual({
+      check: "keys",
+      ok: false,
+      message: "keys: the deck could not be loaded: the project has no src/deck.ts or src/deck.tsx to default-export its deck.",
+    });
     await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 });

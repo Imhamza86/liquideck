@@ -212,9 +212,6 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:packages/core
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:packages/layers
       '@liquideck/simulator':
         specifier: workspace:^
         version: link:packages/simulator
@@ -273,34 +270,6 @@ importers:
         specifier: workspace:^
         version: link:../../packages/core
     devDependencies:
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:../../packages/layers
-      '@liquideck/plugin':
-        specifier: workspace:^
-        version: link:../../packages/plugin
-      '@liquideck/simulator':
-        specifier: workspace:^
-        version: link:../../packages/simulator
-      '@liquideck/testing':
-        specifier: workspace:^
-        version: link:../../packages/testing
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-      vitest:
-        specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-
-  fixtures/counter-only:
-    dependencies:
-      '@liquideck/core':
-        specifier: workspace:^
-        version: link:../../packages/core
-    devDependencies:
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:../../packages/layers
       '@liquideck/plugin':
         specifier: workspace:^
         version: link:../../packages/plugin
@@ -320,13 +289,45 @@ importers:
         specifier: 5.0.5
         version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
-  packages/core: {}
-
-  packages/layers:
+  fixtures/acceptance-deck:
     dependencies:
-      dependency-cruiser:
-        specifier: 18.7.0
-        version: 18.7.0
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../../packages/core
+    devDependencies:
+      '@liquideck/testing':
+        specifier: workspace:^
+        version: link:../../packages/testing
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.0.5
+        version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  fixtures/counter-only:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../../packages/core
+    devDependencies:
+      '@liquideck/testing':
+        specifier: workspace:^
+        version: link:../../packages/testing
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.0.5
+        version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/core: {}
 
   packages/plugin:
     dependencies:
@@ -369,10 +370,6 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:../core
-    devDependencies:
-      '@liquideck/simulator':
-        specifier: workspace:^
-        version: link:../simulator
 
 packages:
 

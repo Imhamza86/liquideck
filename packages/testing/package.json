@@ -1,7 +1,7 @@
 {
   "name": "@liquideck/testing",
   "version": "0.0.0",
-  "description": "LiquiDeck testing: the user-facing test library, including the headless surface",
+  "description": "LiquiDeck testing: the test deck a user project proves its deck on, headless and on a fixed clock",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -31,8 +31,5 @@
   },
   "dependencies": {
     "@liquideck/core": "workspace:^"
-  },
-  "devDependencies": {
-    "@liquideck/simulator": "workspace:^"
   }
 }

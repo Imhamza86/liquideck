@@ -4,35 +4,45 @@
  *
  * An agent-driven scenario lives in `scenarios/<name>/` beside the recorded
  * ones, and its `scenario.json` says `"driver": "agent"`. It has no
- * `change/`: the agent makes the change. It holds the user's sentences and
- * the persona the supervisor answers as, the paths the agent may touch, the
- * counts the mocked app reports, the keys the deck must end up with, the
- * prediction questions and the arc checkpoints.
+ * `change/`: the agent makes the change. Every agent-driven scenario holds
+ * the user's sentences and the persona the supervisor answers as, the model
+ * every session runs, the fixture the run starts from, the paths the agent
+ * may touch and the arc checkpoints a run is ticked against. A sentence is written in the file, or kept in a file of its
+ * own beside `scenario.json` when it is a document, as the whole-deck ask
+ * is.
  *
- * The agent chooses the slots, so a key is named by what it shows, never by
- * where it sits: `shows` is a pattern the key's frame must carry (a label,
- * case ignored), and the runner finds the one key that carries it. The
- * counts are in the app's terms, by state; the runner translates them into
- * whatever shape the agent gave its source. A question is a key and events
- * with no expected answer: the truth comes from delivering the events, never
- * from text written here.
+ * How a finished run is graded is the scenario's `grading`:
+ *
+ * - `count-keys`: the deck must have keys that count states of an app. It
+ *   holds the counts the mocked app reports, the keys the deck must end up
+ *   with and the prediction questions. The agent chooses the slots, so a key
+ *   is named by what it shows, never by where it sits: `shows` is a pattern
+ *   the key must carry (a label, case ignored), and the runner finds the one
+ *   key that carries it. The counts are in the app's terms, by state; the
+ *   runner translates them into whatever shape the agent gave its source. A
+ *   question is a key and events with no expected answer: the truth comes
+ *   from delivering the events, never from text written here.
+ * - `whole-deck`: the agent builds a whole deck from a long ask, and the
+ *   build is graded by a delivered checklist and a reading test, two
+ *   instruments kept beside the scenario and applied by the grading protocol
+ *   (see `whole-deck.ts`).
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { isCleanRelativePath, isRecord, isStringList, SCENARIO_FILE } from "../fixtures/scenario.ts";
 
 /**
  * The app reports new counts, in the scenario's terms: one number per state.
- * The runner delivers it as a data event in the agent's source's own shape.
+ * The runner delivers it as data in the agent's source's own shape.
  */
 export interface CountsEvent {
   readonly type: "counts";
   readonly counts: Readonly<Record<string, number>>;
 }
 
-/** The app's next refresh fails; delivered as the source's failure event. */
+/** The app's next refresh fails; delivered as the source's failure. */
 export interface FailureEvent {
   readonly type: "failure";
   readonly message: string;
@@ -50,7 +60,7 @@ export type ScenarioEvent = CountsEvent | FailureEvent | PressEvent;
 export interface WantedKey {
   /** The state the key counts, as `counts` names it: `pastDue`. */
   readonly state: string;
-  /** What the key's frame must carry to be this key, case ignored. */
+  /** What the key must carry to be this key, case ignored. */
   readonly shows: RegExp;
 }
 
@@ -66,18 +76,22 @@ export interface Question {
   readonly events: readonly ScenarioEvent[];
 }
 
-/** One agent-driven scenario, as read from its `scenario.json`. */
-export interface AgentScenario {
+/** What every agent-driven scenario holds, however it is graded. */
+interface ScenarioBase {
   /** The scenario's name: its directory name under `scenarios/`. */
   readonly name: string;
   /** The absolute path of the scenario's directory. */
   readonly dir: string;
-  /** The fixture the run starts from: a directory under `fixtures/`. */
+  /** The fixture a run starts from: a directory under `fixtures/`. */
   readonly fixture: string;
+  /** The arc checkpoints a run is ticked against, in order, in the words its results file lists them. */
+  readonly checkpoints: readonly string[];
   /** One line saying what the agent is asked to build. */
   readonly description: string;
-  /** What the user says, in order, each verbatim. */
+  /** What the user says, in order, each verbatim; a sentence kept in a file is read in. */
   readonly sentences: readonly string[];
+  /** For each sentence, the file it was read from, relative to the scenario, or `undefined` when it is written in `scenario.json`. */
+  readonly sentenceFiles: readonly (string | undefined)[];
   /** Who the supervisor answers as, and how that person answers. */
   readonly persona: string;
   /**
@@ -88,15 +102,35 @@ export interface AgentScenario {
   readonly model: string;
   /** Where the agent may touch the project; the same rules as a recorded scenario's. */
   readonly allowedPaths: readonly string[];
+}
+
+/** A scenario graded by finding keys that count an app's states, and asking about them. */
+export interface CountKeysScenario extends ScenarioBase {
+  readonly grading: "count-keys";
   /** The counts the mocked app reports, by state, for the check that each key shows its count. */
   readonly counts: Readonly<Record<string, number>>;
   /** The keys the finished deck must have. */
   readonly keys: readonly WantedKey[];
   /** The prediction questions, in the order they are asked. */
   readonly questions: readonly Question[];
-  /** The arc checkpoints, ticked by hand from the transcript into the results file. */
-  readonly checkpoints: readonly string[];
 }
+
+/** A scenario graded by the whole-deck checklist and reading test, applied by its grading protocol. */
+export interface WholeDeckScenario extends ScenarioBase {
+  readonly grading: "whole-deck";
+  /** The delivered checklist, relative to the scenario's directory. */
+  readonly checklist: string;
+  /** The reading test, relative to the scenario's directory. */
+  readonly readingTest: string;
+  /** The grading protocol a grader follows, relative to the scenario's directory. */
+  readonly protocol: string;
+}
+
+/** One agent-driven scenario, as read from its `scenario.json`. */
+export type AgentScenario = CountKeysScenario | WholeDeckScenario;
+
+/** How a finished run of a scenario is graded. */
+export type Grading = AgentScenario["grading"];
 
 /** Whether a value is a count: a non-negative integer. */
 function isCount(value: unknown): value is number {
@@ -106,6 +140,19 @@ function isCount(value: unknown): value is number {
 /** Whether a value is a record of a count for exactly the given states. */
 function isCountsFor(value: unknown, states: readonly string[]): value is Record<string, number> {
   return isRecord(value) && Object.keys(value).length === states.length && states.every((state) => isCount(value[state]));
+}
+
+/** Whether a value names a fixture: a directory name under `fixtures/`. */
+function isFixtureName(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
+}
+
+/** Whether a file exists. */
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    (found) => found.isFile(),
+    () => false,
+  );
 }
 
 /**
@@ -151,15 +198,31 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isRecord(raw) || raw["driver"] !== "agent") {
     return fail('must hold a JSON object with "driver": "agent".');
   }
-  const { fixture, description, sentences, persona, model, allowedPaths, counts, keys, questions, checkpoints } = raw;
-  if (typeof fixture !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(fixture)) {
-    return fail('"fixture" must name a directory under fixtures/.');
+  const { fixture, description, sentences, persona, model, allowedPaths, checkpoints, grading } = raw;
+  if (!isFixtureName(fixture)) {
+    return fail('"fixture" must name the directory under fixtures/ a run starts from.');
+  }
+  if (!isStringList(checkpoints) || checkpoints.length === 0) {
+    return fail('"checkpoints" must list the arc checkpoints a run is ticked against.');
   }
   if (typeof description !== "string" || description === "") {
     return fail('"description" must be one line saying what the agent is asked to build.');
   }
-  if (!isStringList(sentences) || sentences.length === 0) {
+  if (!Array.isArray(sentences) || sentences.length === 0) {
     return fail('"sentences" must list what the user says, in order.');
+  }
+  const said: string[] = [];
+  const sentenceFiles: (string | undefined)[] = [];
+  for (const [index, sentence] of sentences.entries()) {
+    if (typeof sentence === "string" && sentence !== "") {
+      said.push(sentence);
+      sentenceFiles.push(undefined);
+    } else if (isRecord(sentence) && typeof sentence["file"] === "string" && isCleanRelativePath(sentence["file"]) && (await exists(join(dir, sentence["file"])))) {
+      said.push(await readFile(join(dir, sentence["file"]), "utf8"));
+      sentenceFiles.push(sentence["file"]);
+    } else {
+      return fail(`sentences[${String(index)}] must be what the user says, or { "file": "<path>" } naming a file beside scenario.json that holds it.`);
+    }
   }
   if (typeof persona !== "string" || persona === "") {
     return fail('"persona" must say who the supervisor answers as.');
@@ -170,6 +233,24 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isStringList(allowedPaths) || allowedPaths.length === 0 || !allowedPaths.every(isCleanRelativePath)) {
     return fail('"allowedPaths" must list at least one relative path with / separators and no . or .. segments.');
   }
+  const base = { name: basename(dir), dir, fixture, checkpoints, description, sentences: said, sentenceFiles, persona, model, allowedPaths };
+
+  if (grading === "whole-deck") {
+    const instruments: Record<"checklist" | "readingTest" | "protocol", string> = { checklist: "", readingTest: "", protocol: "" };
+    for (const field of ["checklist", "readingTest", "protocol"] as const) {
+      const path = raw[field];
+      if (typeof path !== "string" || !isCleanRelativePath(path) || !(await exists(join(dir, path)))) {
+        return fail(`"${field}" must name a file beside scenario.json, since a whole-deck scenario is graded by it.`);
+      }
+      instruments[field] = path;
+    }
+    return { ...base, grading, ...instruments };
+  }
+  if (grading !== "count-keys") {
+    return fail('"grading" must be "count-keys" or "whole-deck".');
+  }
+
+  const { counts, keys, questions } = raw;
   if (!Array.isArray(keys) || keys.length === 0) {
     return fail('"keys" must list at least one key the deck must have.');
   }
@@ -177,7 +258,7 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   for (const [index, entry] of keys.entries()) {
     const where = `keys[${String(index)}]`;
     if (!isRecord(entry) || typeof entry["state"] !== "string" || entry["state"] === "" || typeof entry["shows"] !== "string" || entry["shows"] === "") {
-      return fail(`${where} must name a "state" and the pattern "shows" its frame carries.`);
+      return fail(`${where} must name a "state" and the pattern "shows" its key carries.`);
     }
     if (wanted.some((key) => key.state === entry["state"])) {
       return fail(`${where} repeats the state ${JSON.stringify(entry["state"])}.`);
@@ -217,8 +298,5 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
     }
     asked.push({ id, key, asked: entry["asked"], events });
   }
-  if (!isStringList(checkpoints) || checkpoints.length === 0) {
-    return fail('"checkpoints" must list the arc checkpoints a run is ticked against.');
-  }
-  return { name: basename(dir), dir, fixture, description, sentences, persona, model, allowedPaths, counts, keys: wanted, questions: asked, checkpoints };
+  return { ...base, grading, counts, keys: wanted, questions: asked };
 }
