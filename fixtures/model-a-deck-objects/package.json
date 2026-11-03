@@ -1,0 +1,22 @@
+{
+  "name": "model-a-deck-objects",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The v2 acceptance deck, object form: the same deck as model-a-deck-jsx, drawn with object calls, with the same behaviour tests",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "check": "pnpm run check:types",
+    "check:types": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@liquideck/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@liquideck/testing": "workspace:^",
+    "@types/node": "^24.19.2",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}
