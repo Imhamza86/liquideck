@@ -628,7 +628,6 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
     readonly initial: S;
     readonly on: Handlers;
     expires?(state: S): Date | undefined;
-    readonly clearedBy?: Source<unknown>;
 }): State<S, Handlers>;
 
 // @public

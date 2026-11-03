@@ -19,8 +19,7 @@
  *   at once if the run fails or is superseded in an exclusive group.
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
- *   until changed, until it expires, until its `clearedBy` source reports
- *   data, or until its container closes.
+ *   until changed, until it expires, or until its container closes.
  * - **Runs.** Every action performed, in order, and whether it is open,
  *   worked, failed or was superseded.
  *
@@ -609,9 +608,6 @@ class Running {
     state.value = value;
     state.stale = false;
     this.bumpSource(state);
-    for (const definition of [...this.values.keys()]) {
-      if (definition.clearedBy === state.source) this.resetState(definition);
-    }
   }
 
   private dropOverlays(run: Run, source?: Source<unknown>): void {
