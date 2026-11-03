@@ -40,7 +40,7 @@ export interface Message<Payload = never> {
  *
  * @public
  */
-export type Handler<S> = (state: S, message: Message<never>) => S;
+export type Handler<S> = (state: S, message: Message) => S;
 
 /**
  * A state's messages, as functions that make a `Do`.
@@ -165,12 +165,11 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
       `state(...) was made while ${phase.kind} ${phase.what}, so it would be new every ${every}. Make it in the key's factory, a container's content, or at module scope.`,
     );
   }
-  const expires = spec.expires;
   const definition: StateDefinition = Object.freeze({
     name: spec.name ?? callerLocation(),
     initial: spec.initial,
     on: spec.on as unknown as StateDefinition["on"],
-    expires: expires === undefined ? undefined : (value: unknown) => expires.call(spec, value as S),
+    expires: spec.expires === undefined ? undefined : (value: unknown) => spec.expires?.(value as S),
     clearedBy: spec.clearedBy,
     scope: phase?.kind === "content" ? phase.scope : undefined,
   });

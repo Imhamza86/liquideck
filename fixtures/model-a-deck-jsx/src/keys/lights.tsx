@@ -53,7 +53,7 @@ export function lightKey(id: LightId) {
 
 /** Dial 3's modes: what it sets, in what steps, and where it starts from Govee's report. */
 const MODES: Readonly<
-  Record<GoveeMode, { readonly word: string; readonly unit: string; readonly range: Parameters<typeof step>[2]; readonly set: typeof setBrightness; reported(light: Light): number }>
+  Record<GoveeMode, { readonly word: string; readonly unit: string; readonly range: Parameters<typeof step>[2]; readonly set: typeof setBrightness; readonly reported: (light: Light) => number }>
 > = {
   bright: { word: "bright", unit: "", range: { by: 2, min: 1, max: 100 }, set: setBrightness, reported: (light) => light.brightness },
   warm: { word: "warm", unit: "K", range: { by: 100, min: 2700, max: 6500 }, set: setKelvin, reported: (light) => light.kelvin ?? 5000 },

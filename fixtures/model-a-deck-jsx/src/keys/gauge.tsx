@@ -57,6 +57,8 @@ function Meter({ label, value, color }: { readonly label: string; readonly value
 
 export function gaugeDial() {
   const turned = state({
+    // The cast types the state itself (its `S`), which the lint rule does not see.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
     initial: { index: 0, turnedAt: new Date(0) } as Turned,
     on: {
       turn: (gauge, { now, payload: ticks }: Message<number>) => ({

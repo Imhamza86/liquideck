@@ -7,6 +7,8 @@ import { state, type Message } from "@liquideck/core/next";
 import type { ClaudeState } from "../shared/domain.js";
 
 export const claudeSeen = state({
+  // The cast types the state itself (its `S`), which the lint rule does not see.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
   initial: {} as Readonly<Record<string, ClaudeState>>,
   on: {
     see: (seen, { payload: { id, state: saw } }: Message<{ readonly id: string; readonly state: ClaudeState }>) => ({ ...seen, [id]: saw }),

@@ -21,6 +21,8 @@ const NEXT: Readonly<Record<GoveeMode, GoveeMode>> = { bright: "warm", warm: "hu
 export const modeNow = (dial: GoveeDial, now: Date): GoveeMode => (now.getTime() - dial.touchedAt.getTime() >= 10_000 ? "bright" : dial.mode);
 
 export const goveeDial = state({
+  // The cast types the state itself (its `S`), which the lint rule does not see.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
   initial: { light: "desk", mode: "bright", touchedAt: new Date(0) } as GoveeDial,
   on: {
     drive: (_dial, { now, payload: light }: Message<LightId>) => ({ light, mode: "bright", touchedAt: now }),
