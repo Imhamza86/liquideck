@@ -15,7 +15,7 @@ import type { Key } from "@liquideck/core/next";
 export function counter(): Key {
   const count = state({ initial: 0, on: { add: (taps: number) => taps + 1 } });
   return key({
-    read: (view) => view.get(count),
+    read: (view) => view.state(count),
     show: (taps) => Words({ text: String(taps) }),
     tap: count.add(),
   });
