@@ -7,7 +7,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { Animate, Icon, Lines, Ring, Words, dim, isMoving, projectTree, recolor } from "../../src/draw/index.js";
+import { Animate, Icon, Lines, Ring, Words, dim, projectTree, recolor } from "../../src/draw/index.js";
+import { isMoving } from "../../src/draw/motion.js";
 
 describe("projectTree", () => {
   it("projects a lit ring to its texts, its colour and its glow, still", () => {

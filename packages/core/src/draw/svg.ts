@@ -153,19 +153,6 @@ export function keySvg(tree: Node | null, now?: Date): string {
 }
 
 /**
- * A dial's strip-slice tree as the SVG document its 200 × 100 image is.
- *
- * @param tree - The finished tree, or `null` for a blank slice.
- * @param now - When to evaluate its animations; left out, each is drawn at its first end.
- * @returns The SVG document.
- *
- * @public
- */
-export function sliceSvg(tree: Node | null, now?: Date): string {
-  return documentOf(SLICE_SIZE, tree === null ? "" : markup(tree, SLICE_SIZE, now));
-}
-
-/**
  * One slice of the strip as the SVG document its 200 × 100 image is: the
  * dial's own tree, with the strip layer's 1200 × 100 tree over it, cut to
  * the slice. Where the layer draws nothing, the dial shows through.

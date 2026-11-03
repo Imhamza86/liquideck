@@ -72,16 +72,7 @@ export interface Area {
 export function at(row: number, column: number, control: Key | Container): Placement;
 
 // @public
-export const BASELINE_OFFSET = 0.35;
-
-// @public
 export const BEAT_MS = 125;
-
-// @public
-export function beatAtOrAfter(ms: number): number;
-
-// @public
-export function beatAtOrBefore(ms: number): number;
 
 // @public
 export function Breathe(props: {
@@ -238,7 +229,7 @@ export interface DeviceFacts {
 export function deviceFacts(type: DeviceType): DeviceFacts;
 
 // @public
-export type DeviceType = typeof STREAM_DECK_PLUS_XL | typeof STREAM_DECK_MOBILE;
+export type DeviceType = typeof STREAM_DECK_PLUS_XL;
 
 // @public
 export interface Dial {
@@ -306,20 +297,6 @@ export type FieldKind = ScalarKind | "date" | OneOf<string> | DataShape | ListSh
 export type FieldValue<Kind extends FieldKind> = Kind extends OneOf<infer Value> ? Value : Kind extends "integer" | "number" ? number : Kind extends "string" ? string : Kind extends "boolean" ? boolean : Kind extends "date" ? Date : Kind extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Kind extends DataShape ? DataOf<Kind> : never;
 
 // @public
-export function fitLine(text: string, width: number, fontSize: number): string;
-
-// @public
-export interface FittedText {
-    // (undocumented)
-    readonly fontSize: number;
-    // (undocumented)
-    readonly lines: readonly string[];
-}
-
-// @public
-export function fitText(text: string, box: TextBox): FittedText;
-
-// @public
 export interface Frame {
     readonly changed: readonly ControlImage[];
     readonly moving: boolean;
@@ -328,9 +305,6 @@ export interface Frame {
 
 // @public
 export const FRAME_MS = 62.5;
-
-// @public
-export const GLYPH_WIDTH_RATIO = 0.6;
 
 // @public
 export type Handler<S> = (state: S, message: Message) => S;
@@ -438,9 +412,6 @@ export interface Intrinsics {
 }
 
 // @public
-export function isMoving(tree: Node | null, now: Date): boolean;
-
-// @public
 export interface Key {
     readonly kind: "key";
 }
@@ -473,18 +444,12 @@ export interface KeySpec<It> {
 export function keySvg(tree: Node | null, now?: Date): string;
 
 // @public
-export const LINE_HEIGHT = 1.2;
-
-// @public
 export function Lines(props: {
     readonly lines: readonly string[];
     readonly color?: Color | undefined;
     readonly tint?: Color | undefined;
     readonly bar?: number | undefined;
 }): Node;
-
-// @public
-export function lineSize(text: string, width: number, maxSize: number, minSize: number): number;
 
 // @public
 export type ListShape = readonly [DataShape];
@@ -602,15 +567,6 @@ export interface Presentation {
 export type Press<It> = Effects | ((it: It, view: View) => Effects);
 
 // @public
-export interface Progress {
-    readonly at: number;
-    readonly moving: boolean;
-}
-
-// @public
-export function progressAt(node: AnimateNode, now: Date): Progress;
-
-// @public
 export function projectTree(tree: Node | null): TreeProjection;
 
 // @public
@@ -701,9 +657,6 @@ export interface SliceControl {
 }
 
 // @public
-export function sliceSvg(tree: Node | null, now?: Date): string;
-
-// @public
 export interface Source<Data> {
     readonly __data?: Data;
     readonly name: string;
@@ -742,9 +695,6 @@ export function step(value: number, ticks: number, range: {
 }): number;
 
 // @public
-export const STREAM_DECK_MOBILE = 3;
-
-// @public
 export const STREAM_DECK_PLUS_XL = 13;
 
 // @public
@@ -769,36 +719,12 @@ export interface StripLayerSpec<It> {
 }
 
 // @public
-export function stripSliceSvg(slice: {
-    readonly dial: Node | null;
-    readonly layer: Node | null;
-    readonly slice: number;
-    readonly now?: Date | undefined;
-}): string;
-
-// @public
 export interface Style {
-    key(tree: Node, role: string | undefined, look: unknown): Node | null;
-    // (undocumented)
     readonly kind: "style";
-    look(view: View): unknown;
-    strip(tree: Node, role: string | undefined, look: unknown): Node | null;
 }
 
 // @public
 export function svgDataUrl(svg: string): string;
-
-// @public
-export interface TextBox {
-    readonly height: number;
-    readonly maxLines: number;
-    readonly maxSize: number;
-    readonly minSize: number;
-    readonly width: number;
-}
-
-// @public
-export function textsOf(tree: Node | null): readonly string[];
 
 // @public
 export interface TreeMotion {

@@ -10,7 +10,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { Animate, Breathe, Ring, Words, keySvg, sliceSvg, stripSliceSvg, svgDataUrl, type Node } from "../../src/index.js";
+import { Animate, Breathe, Ring, Words, keySvg, svgDataUrl, type Node } from "../../src/index.js";
+import { stripSliceSvg } from "../../src/draw/svg.js";
+
+/** A dial's slice with no strip layer over it. */
+const sliceSvg = (tree: Node | null, now?: Date): string => stripSliceSvg({ dial: tree, layer: null, slice: 0, now });
 
 const SHELL_144 = '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" fill="#000000"/>';
 
@@ -102,7 +106,7 @@ describe("strip slices", () => {
     const layer: Node = { type: "rect", width: 1200, height: 100, fill: "#3a3a3c" };
     const svg = stripSliceSvg({ dial, layer, slice: 2 });
     expect(svg.indexOf(">dial</text>")).toBeLessThan(svg.indexOf('<g transform="translate(-400 0)"><rect width="1200" height="100" fill="#3a3a3c"/></g>'));
-    expect(stripSliceSvg({ dial, layer: null, slice: 2 })).toBe(sliceSvg(dial));
+    expect(stripSliceSvg({ dial, layer: null, slice: 2 })).toBe(stripSliceSvg({ dial, layer: null, slice: 0 }));
   });
 });
 

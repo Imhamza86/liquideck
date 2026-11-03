@@ -22,12 +22,12 @@
  * two controls share state.
  *
  * Pictures are trees of a curated SVG subset; the JSX factory is `@liquideck/core/jsx-runtime`, and the test
- * deck is `@liquideck/testing`. The SVG serializers also turn a finished
- * tree into a preview without mounting a surface.
+ * deck is `@liquideck/testing`. `keySvg` also turns a key's finished tree
+ * into a preview without mounting a surface.
  *
  * @packageDocumentation
  */
-export { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, exact, type ExactMoment } from "./clock.js";
+export { BEAT_MS, FRAME_MS, exact, type ExactMoment } from "./clock.js";
 export { oneOf, type DataOf, type DataShape, type FieldKind, type FieldValue, type ListShape, type OneOf, type ScalarKind } from "./shape.js";
 export type { Do, Effects, EventSource, Patch, Reading, Source, Stamped, StateRef, View } from "./types.js";
 export { defineRoles, type Role, type Roles } from "./roles.js";
@@ -54,6 +54,6 @@ export { across, at, columns, defineDeck, page, showPage, step, type Deck, type 
 export { mountDeck, type MountOptions, type MountedDeck, type ShownControl } from "./runtime.js";
 export { liveWorld, type Connection, type LiveWorldOptions, type RunRequest, type World } from "./world.js";
 export { HOLD_MS, IMAGES_PER_SECOND, controlId, describeDeck, type Control, type ControlImage, type DeckDescription, type Frame, type KeyControl, type SliceControl } from "./surface.js";
-export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, type DeviceFacts, type DeviceType } from "./device.js";
+export { STREAM_DECK_PLUS_XL, deviceFacts, type DeviceFacts, type DeviceType } from "./device.js";
 export type { SecretStore } from "./source-client.js";
 export * from "./draw/index.js";

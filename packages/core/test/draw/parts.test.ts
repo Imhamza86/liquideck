@@ -12,7 +12,9 @@
 import { describe, expect, it } from "vitest";
 
 import { exact } from "../../src/clock.js";
-import { Animate, BASELINE_OFFSET, Breathe, Icon, Lines, Ring, Words, textsOf, type Child, type Node } from "../../src/draw/index.js";
+import { Animate, Breathe, Icon, Lines, Ring, Words, type Child, type Node } from "../../src/draw/index.js";
+import { BASELINE_OFFSET } from "../../src/draw/parts.js";
+import { textsOf } from "../../src/draw/texts.js";
 
 /** Every node of a tree, depth first. */
 function nodes(tree: Node): readonly Node[] {

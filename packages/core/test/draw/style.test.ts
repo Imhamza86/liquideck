@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { defineRoles } from "../../src/roles.js";
 import { Animate, defineStyle, dim, recolor, recolorWhite, type Node } from "../../src/draw/index.js";
+import { styleFunctions } from "../../src/draw/style.js";
 import type { View } from "../../src/types.js";
 
 const tree: Node = {
@@ -69,10 +70,12 @@ describe("defineStyle", () => {
   const view = { now: new Date("2026-11-02T23:00"), page: "home" } as unknown as View;
 
   it("computes the look from the view and hands it, with the role's name, to key", () => {
-    const style = defineStyle(roles, {
-      look: (seen) => (seen.now.getHours() >= 22 ? "night" : "day"),
-      key: (drawn, role, look) => (look === "night" && role !== "clock" ? null : drawn),
-    });
+    const style = styleFunctions(
+      defineStyle(roles, {
+        look: (seen) => (seen.now.getHours() >= 22 ? "night" : "day"),
+        key: (drawn, role, look) => (look === "night" && role !== "clock" ? null : drawn),
+      }),
+    );
     const look = style.look(view);
     expect(look).toBe("night");
     expect(style.key(tree, "clock", look)).toBe(tree);
@@ -82,21 +85,33 @@ describe("defineStyle", () => {
 
   it("hands a role the style does not know to key as undefined", () => {
     const seen: (string | undefined)[] = [];
-    const style = defineStyle(roles, {
-      look: () => undefined,
-      key: (drawn, role) => {
-        seen.push(role);
-        return drawn;
-      },
-    });
+    const style = styleFunctions(
+      defineStyle(roles, {
+        look: () => undefined,
+        key: (drawn, role) => {
+          seen.push(role);
+          return drawn;
+        },
+      }),
+    );
     style.key(tree, "misspelt", undefined);
     expect(seen).toEqual([undefined]);
   });
 
   it("leaves the strip as drawn without a strip rule, and applies one when given", () => {
-    const plain = defineStyle(roles, { look: () => "night", key: (drawn) => drawn });
+    const plain = styleFunctions(defineStyle(roles, { look: () => "night", key: (drawn) => drawn }));
     expect(plain.strip(tree, undefined, "night")).toBe(tree);
-    const red = defineStyle(roles, { look: () => "night", key: (drawn) => drawn, strip: (drawn) => recolor(drawn, "#a00000") });
+    const red = styleFunctions(defineStyle(roles, { look: () => "night", key: (drawn) => drawn, strip: (drawn) => recolor(drawn, "#a00000") }));
     expect(red.strip(tree, undefined, "night")).toStrictEqual(recolor(tree, "#a00000"));
+  });
+
+  it("returns an opaque style: its kind and nothing a deck could call", () => {
+    const style = defineStyle(roles, { look: () => "day", key: (drawn) => drawn });
+    expect(Object.keys(style)).toEqual(["kind"]);
+    expect(style.kind).toBe("style");
+  });
+
+  it("refuses a style that defineStyle did not make", () => {
+    expect(() => styleFunctions({ kind: "style" })).toThrow(TypeError);
   });
 });

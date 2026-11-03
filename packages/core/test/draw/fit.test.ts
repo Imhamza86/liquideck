@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { fitLine, fitText, lineSize } from "../../src/draw/index.js";
+import { fitLine, fitText, lineSize } from "../../src/draw/fit.js";
 
 describe("fitText", () => {
   it("keeps a short word on one line at the largest size", () => {

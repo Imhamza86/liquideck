@@ -48,7 +48,7 @@ import { doTarget, type ActionTarget, type DoTarget, type RunContext } from "./a
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
 import { isMoving } from "./draw/motion.js";
-import type { Style } from "./draw/style.js";
+import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
@@ -1050,9 +1050,14 @@ class Running {
 
   // ------------------------------------------------------------ drawing
 
+  /** The deck's style's functions, or `undefined` for a deck without a style. */
+  private get style(): StyleFunctions | undefined {
+    return this.spec.style === undefined ? undefined : styleFunctions(this.spec.style);
+  }
+
   /** The style's look for this frame, computed again only when what it read changed, and counted as new only when its value is. */
   private currentLook(): unknown {
-    const style = this.spec.style;
+    const style = this.style;
     if (style === undefined) return undefined;
     if (this.look !== undefined && this.fresh(this.look)) return this.look.value;
     const deps = newDeps();
@@ -1094,8 +1099,8 @@ class Running {
   }
 
   /** A drawing after the style, kept with the drawing for the look it was styled with. */
-  private styled(drawing: Drawing, apply: (style: Style, tree: Node, role: string | undefined, look: unknown) => Node | null): Node | null {
-    const style = this.spec.style;
+  private styled(drawing: Drawing, apply: (style: StyleFunctions, tree: Node, role: string | undefined, look: unknown) => Node | null): Node | null {
+    const style = this.style;
     const tree = drawing.tree;
     if (tree === null || style === undefined) return tree;
     const look = this.currentLook();
