@@ -50,6 +50,9 @@ export interface ProfileLayout {
 /**
  * Lay out a deck's profile.
  *
+ * The layout is frozen throughout, and no two pages share a value, so
+ * nothing a reader does to one page reaches another.
+ *
  * @param deck - The deck, as `describeDeck` describes it.
  * @returns The profile's pages and the slots each places the plugin's action on.
  *
@@ -57,11 +60,17 @@ export interface ProfileLayout {
  */
 export function profileLayout(deck: DeckDescription): ProfileLayout {
   const { device } = deck;
-  const keys: SlotCoordinates[] = [];
-  for (let row = 0; row < device.keys.rows; row += 1) {
-    for (let column = 0; column < device.keys.columns; column += 1) keys.push({ row, column });
-  }
   const onStrip = deck.stripLayer || deck.dials.length > 0;
-  const dials = ([1, 2, 3, 4, 5, 6] as const).filter((dial) => onStrip && dial <= device.dials);
-  return { device, pages: deck.pages.map((name) => ({ name, keys, dials })) };
+  /** Every key of the grid, row by row from the top left, as fresh values for one page. */
+  const keys = (): readonly SlotCoordinates[] => {
+    const placed: SlotCoordinates[] = [];
+    for (let row = 0; row < device.keys.rows; row += 1) {
+      for (let column = 0; column < device.keys.columns; column += 1) placed.push(Object.freeze({ row, column }));
+    }
+    return Object.freeze(placed);
+  };
+  /** The dials carrying the action, as a fresh array for one page. */
+  const dials = (): readonly DialNumber[] => Object.freeze(([1, 2, 3, 4, 5, 6] as const).filter((dial) => onStrip && dial <= device.dials));
+  const pages = deck.pages.map((name): ProfilePage => Object.freeze({ name, keys: keys(), dials: dials() }));
+  return Object.freeze({ device, pages: Object.freeze(pages) });
 }

@@ -7,7 +7,7 @@
 import { STREAM_DECK_PLUS_XL, at, defineDeck, describeDeck, dial, key, page, stripLayer } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
-import { profileLayout } from "../src/index.js";
+import { profileLayout, type SlotCoordinates } from "../src/index.js";
 
 const blank = () => key({ show: () => null });
 
@@ -37,5 +37,23 @@ describe("profileLayout", () => {
     const withStrip = profileLayout(describeDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], strip: stripLayer({ show: () => null }) })));
     expect(withDial.pages[0]?.dials).toEqual([1, 2, 3, 4, 5, 6]);
     expect(withStrip.pages[0]?.dials).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  // Regression: every page once shared one `keys` and one `dials` array, so a
+  // change a reader made to one page's slots showed on every page.
+  it("gives each page slots of its own, frozen, so a write to one page cannot reach another", () => {
+    const layout = profileLayout(describeDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", []), page("home", [])], strip: stripLayer({ show: () => null }) })));
+    const [work, home] = layout.pages;
+    expect(work?.keys).not.toBe(home?.keys);
+    expect(work?.keys[0]).not.toBe(home?.keys[0]);
+    expect(work?.dials).not.toBe(home?.dials);
+    expect(Object.isFrozen(layout)).toBe(true);
+    expect(Object.isFrozen(layout.pages)).toBe(true);
+    expect(Object.isFrozen(work)).toBe(true);
+    expect(Object.isFrozen(work?.keys)).toBe(true);
+    expect(Object.isFrozen(work?.keys[0])).toBe(true);
+    expect(Object.isFrozen(work?.dials)).toBe(true);
+    expect(() => (work?.keys as SlotCoordinates[]).push({ row: 9, column: 9 })).toThrow(TypeError);
+    expect(home?.keys).toHaveLength(36);
   });
 });
