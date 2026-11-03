@@ -1,0 +1,22 @@
+{
+  "name": "counter-only-v2-jsx",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A fixture user project on v2 (stores and views), trees written as JSX: the counter key and nothing else",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "check": "pnpm run check:types && pnpm run test",
+    "check:types": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@liquideck/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@liquideck/testing": "workspace:^",
+    "@types/node": "^24.19.2",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}
