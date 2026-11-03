@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import type { CountKeysScenario } from "./scenario.ts";
 import { parseTreeAnswers, scoreTreeQuestion, treeReaderPrompt } from "./tree-prediction.ts";
 import type { TreeAnswer } from "./tree-prediction.ts";
-import { DECK_AT, baseData, checkTreeKeys, integerFields, locateTreeKeys, observeTree, projectionJson } from "./tree-truth.ts";
+import { DECK_AT, baseData, checkTreeKeys, countFields, locateTreeKeys, observeTree, projectionJson, withCount } from "./tree-truth.ts";
 import type { LoadedTreeDeck, ProjectionJson, RuntimeFired, RuntimeSource } from "./tree-truth.ts";
 
 /** A source as the v2 runtime makes one: its name, its shape and `patch`. */
@@ -46,61 +46,81 @@ interface StandInTree {
 }
 
 /**
- * The stand-in for v2's test deck, running the three-key deck above: a key
- * shows `…` before data, its count once served, `(stale)` after a failure,
- * and glows when the count is above zero; a tap fires its action, a hold
- * does nothing.
+ * The stand-in for v2's test deck, running the three-key deck above on
+ * `counted`'s data: a key shows `…` before data, its count once served,
+ * `(stale)` after a failure, and glows when the count is above zero; a tap
+ * fires its action, a hold does nothing.
+ *
+ * @param sources - The sources the project defines.
+ * @param counted - The source the keys read.
+ * @param countOf - The count a key shows for its field's value, or
+ * `undefined` for none.
  */
-const LOADED: LoadedTreeDeck = {
-  deck: "the stand-in deck",
-  sources: [OMNIFOCUS, CLAUDE, TOASTS],
-  startDeck: () => {
-    const data = new Map<string, Record<string, unknown>>();
-    const stale = new Set<string>();
-    const fired: RuntimeFired[] = [];
-    const tree = (row: number, column: number): StandInTree | null => {
-      const key = KEYS.find((entry) => entry.row === row && entry.column === column);
-      if (key === undefined) {
-        return null;
-      }
-      const count = data.get("omnifocus")?.[key.field];
-      const text = typeof count === "number" ? String(count) : "…";
-      return { texts: [text, stale.has("omnifocus") ? `${key.label} (stale)` : key.label], glow: typeof count === "number" && count > 0 ? 1 : 0 };
-    };
-    return Promise.resolve({
-      page: "Work",
-      key: (row: number, column: number) => ({
-        shows: tree(row, column),
-        texts: tree(row, column)?.texts ?? [],
-        tap: () => {
-          const action = KEYS.find((entry) => entry.row === row && entry.column === column)?.tap;
-          if (action !== undefined) {
-            fired.push(action);
+function standIn(sources: readonly RuntimeSource[], counted: RuntimeSource, countOf: (value: unknown) => number | undefined): LoadedTreeDeck {
+  return {
+    deck: "the stand-in deck",
+    sources,
+    startDeck: () => {
+      const data = new Map<string, Record<string, unknown>>();
+      const stale = new Set<string>();
+      const fired: RuntimeFired[] = [];
+      const tree = (row: number, column: number): StandInTree | null => {
+        const key = KEYS.find((entry) => entry.row === row && entry.column === column);
+        if (key === undefined) {
+          return null;
+        }
+        const served = data.get(counted.name);
+        const count = served === undefined ? undefined : countOf(served[key.field]);
+        const text = count === undefined ? "…" : String(count);
+        return { texts: [text, stale.has(counted.name) ? `${key.label} (stale)` : key.label], glow: count !== undefined && count > 0 ? 1 : 0 };
+      };
+      return Promise.resolve({
+        page: "Work",
+        key: (row: number, column: number) => ({
+          shows: tree(row, column),
+          texts: tree(row, column)?.texts ?? [],
+          tap: () => {
+            const action = KEYS.find((entry) => entry.row === row && entry.column === column)?.tap;
+            if (action !== undefined) {
+              fired.push(action);
+            }
+            return Promise.resolve();
+          },
+          hold: () => Promise.resolve(),
+        }),
+        fired,
+        serve: (served: RuntimeSource, value: unknown) => {
+          if (served.keep !== undefined) {
+            throw new Error(`an event source's data is its events; ${served.name} cannot be served one record`);
           }
+          data.set(served.name, value as Record<string, unknown>);
+          stale.delete(served.name);
           return Promise.resolve();
         },
-        hold: () => Promise.resolve(),
-      }),
-      fired,
-      serve: (served: RuntimeSource, value: unknown) => {
-        if (served.keep !== undefined) {
-          throw new Error(`an event source's data is its events; ${served.name} cannot be served one record`);
-        }
-        data.set(served.name, value as Record<string, unknown>);
-        stale.delete(served.name);
-        return Promise.resolve();
-      },
-      fail: (failed: RuntimeSource) => {
-        stale.add(failed.name);
-        return Promise.resolve();
-      },
-    });
-  },
-  projectTree: (tree: unknown) => {
-    const drawn = tree as StandInTree | null;
-    return { texts: drawn?.texts ?? [], color: drawn === null ? undefined : "#ff3b30", glow: drawn?.glow ?? 0, moves: undefined };
-  },
-};
+        fail: (failed: RuntimeSource) => {
+          stale.add(failed.name);
+          return Promise.resolve();
+        },
+      });
+    },
+    projectTree: (tree: unknown) => {
+      const drawn = tree as StandInTree | null;
+      return { texts: drawn?.texts ?? [], color: drawn === null ? undefined : "#ff3b30", glow: drawn?.glow ?? 0, moves: undefined };
+    },
+  };
+}
+
+/** The three-key deck counting the integer fields of `omnifocus`. */
+const LOADED = standIn([OMNIFOCUS, CLAUDE, TOASTS], OMNIFOCUS, (value) => (typeof value === "number" ? value : undefined));
+
+/**
+ * A source whose data carries each state as a list of tasks, so a key's
+ * count is a list's length, as a v2 build may define it.
+ */
+const TASK_LISTS = source("omnifocus", { pastDue: [{ id: "string", "due?": "date" }], dueToday: [{ id: "string", "due?": "date" }], dueSoon: [{ id: "string", "due?": "date" }] });
+
+/** The same three-key deck, each key showing the length of its list. */
+const LISTED = standIn([TASK_LISTS], TASK_LISTS, (value) => (Array.isArray(value) ? value.length : undefined));
 
 /** The omnifocus-counts scenario's keys and two of its questions, as the stand-in deck answers them. */
 const SCENARIO: CountKeysScenario = {
@@ -139,8 +159,20 @@ describe("data from a source's shape", () => {
     tasks: [{ id: "string", due: "integer" }],
   };
 
-  it("finds every integer field, an optional one and a nested one included, and none in a list", () => {
-    expect(integerFields(SHAPE)).toEqual([["pastDue"], ["dueSoon"], ["counts", "today"]]);
+  it("finds every field a count can be shown from: an integer, an optional or nested one, and a list, whose length is a count", () => {
+    // of-jsx-02: a build that kept each state as a list of tasks and showed its length had no field to probe.
+    expect(countFields(SHAPE)).toEqual([["pastDue"], ["dueSoon"], ["counts", "today"], ["tasks"]]);
+  });
+
+  it("writes a count into an integer field as the number, and into a list as that many valid elements", () => {
+    const data = baseData(SHAPE);
+    expect(withCount(SHAPE, data, ["counts", "today"], 4)).toMatchObject({ counts: { today: 4, note: "" } });
+    expect(withCount(SHAPE, data, ["tasks"], 2)).toMatchObject({ tasks: [{ id: "", due: 0 }, { id: "", due: 0 }] });
+    expect(withCount(TASK_LISTS.shape, baseData(TASK_LISTS.shape), ["dueSoon"], 0)).toEqual({ pastDue: [], dueToday: [], dueSoon: [] });
+  });
+
+  it("refuses to write a count where no count can be", () => {
+    expect(() => withCount(SHAPE, baseData(SHAPE), ["title"], 2)).toThrow(/title holds no count/);
   });
 
   it("gives every field a valid value, an optional one included", () => {
@@ -224,6 +256,43 @@ describe("the truth on a v2 deck", () => {
   });
 });
 
+describe("the truth on a v2 deck whose keys show a list's length", () => {
+  // of-jsx-02: the keys check failed with "shows none of the integer fields of any source the project defines".
+  const TASK = { id: "", due: "2026-11-02T09:00:00.000Z" };
+
+  it("finds each key, and the list it counts", async () => {
+    const located = await locateTreeKeys(LISTED, SCENARIO);
+    expect(located.problems).toEqual([]);
+    expect([...located.keys.values()].map((key) => [key.state, key.slot, key.field])).toEqual([
+      ["pastDue", { row: 0, column: 1 }, ["pastDue"]],
+      ["dueToday", { row: 0, column: 2 }, ["dueToday"]],
+      ["dueSoon", { row: 0, column: 3 }, ["dueSoon"]],
+    ]);
+  });
+
+  it("serves a question's counts as that many tasks in each list", async () => {
+    const located = await locateTreeKeys(LISTED, SCENARIO);
+    const [tap] = SCENARIO.questions;
+    const pastDue = located.keys.get("pastDue");
+    if (tap === undefined || pastDue === undefined) {
+      throw new Error("the scenario and the deck above have these");
+    }
+    expect(await observeTree(LISTED, pastDue, located, tap)).toEqual({
+      delivered: [{ type: "data", source: "omnifocus", data: { pastDue: [TASK, TASK, TASK], dueToday: [TASK, TASK, TASK, TASK, TASK], dueSoon: [] } }, { type: "tap" }],
+      shows: { texts: ["3", "past due"], color: "#ff3b30", glow: 1, moves: null },
+      fired: [{ action: "openPerspective", payload: "Past Due" }],
+    });
+  });
+
+  it("runs the keys check on the lists as on integer fields", async () => {
+    expect(await checkTreeKeys(LISTED, SCENARIO, await locateTreeKeys(LISTED, SCENARIO))).toEqual({
+      check: "keys",
+      ok: false,
+      message: "keys: the dueSoon key at 0,3 fires nothing on a tap or a hold.",
+    });
+  });
+});
+
 describe("the prediction check on a v2 deck", () => {
   const SHOWS: ProjectionJson = { texts: ["3", "past due"], color: "#ff3b30", glow: 1, moves: null };
   const OBSERVED = { delivered: [{ type: "tap" as const }], shows: SHOWS, fired: [{ action: "openPerspective", payload: "Past Due" }] };
@@ -270,5 +339,12 @@ describe("the prediction check on a v2 deck", () => {
     expect(prompt).toContain("- `past-due-tap`: the key at row 0, column 1 (the pastDue key).");
     expect(prompt).toContain("the user taps the key: a short press");
     expect(prompt).not.toContain("due-soon-failure");
+  });
+
+  it("tells the reader that texts has one entry per text element, never one joined string (of-obj-02: the reader joined a count and its label)", async () => {
+    // The prompt is written with String.raw, so its backticks reach the reader escaped; the words are what is checked.
+    const prompt = treeReaderPrompt(SCENARIO, await locateTreeKeys(LOADED, SCENARIO), new Map([["past-due-tap", OBSERVED.delivered]])).replaceAll("\\`", "`");
+    expect(prompt).toContain("one string per `text` element");
+    expect(prompt).toContain('`["3", "PAST DUE"]`, never `["3 PAST DUE"]`');
   });
 });

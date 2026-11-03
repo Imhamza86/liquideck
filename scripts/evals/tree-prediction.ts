@@ -205,7 +205,7 @@ export function treeReaderPrompt(scenario: CountKeysScenario, located: LocatedTr
 For each question below, the whole deck is started fresh from \`src/deck.ts\` on its test deck at ${DECK_AT} local time, on the page it starts on, with no source having reported yet. Then the listed events happen, in order. Predict:
 
 - \`shows\`: what that key shows after the last event (with no events, what it shows when the deck starts), described by four things, after the deck's style has been applied:
-  - \`texts\`: the text of every \`text\` element in its tree, in document order, wrapped lines and \`tspan\`s joined by single spaces;
+  - \`texts\`: a list with one string per \`text\` element in its tree that has any words, in document order; only within one element are its own strings and its \`tspan\`s joined, by single spaces. Two elements are two entries: a count drawn over a label is \`["3", "PAST DUE"]\`, never \`["3 PAST DUE"]\`;
   - \`color\`: the first paint in document order (a gradient stop's colour, then a fill, then a stroke) that is not black, \`"none"\` or a gradient, as hex; \`null\` when there is none;
   - \`glow\`: the opacity of the key's halo (the shape filled with a radial gradient, which \`Ring\`, \`Icon\` and \`Words\` draw for \`glow\`) times its ancestors' opacities, to two decimal places; 0 when there is no halo;
   - \`moves\`: \`null\` when the tree has no animation; else the outermost animation's \`period\` and \`duration\` in ms and \`start\` as an ISO date, each \`null\` when not declared.

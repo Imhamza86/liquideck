@@ -19,11 +19,15 @@
  *
  * The agent chose the slots and its source's shape, so the keys are found
  * as on today's arm: every polled source the project defines is served probe data,
- * a distinct number in every integer field, built from the source's
- * `shape`; the key on the starting page that carries a wanted key's pattern
- * is that key, and the probe number it shows names the source and field it
- * counts. A count in the scenario's terms is then served in the source's
- * own shape by writing it into that field.
+ * a distinct number in every field a count can be shown from, built from
+ * the source's `shape`; the key on the starting page that carries a wanted
+ * key's pattern is that key, and the probe number it shows names the
+ * source and field it counts. A count in the scenario's terms is then
+ * served in the source's own shape by writing it into that field.
+ *
+ * A count is shown from an integer field, or from a list field as the
+ * list's length, since a source may carry the items it counts: a number
+ * written into a list is that many valid elements.
  *
  * The project is loaded as one bundle holding its deck, every module under
  * its `src/` (where its sources are found) and its installed
@@ -47,7 +51,7 @@ export const DECK_AT = "2026-11-02T10:40";
 const PAGE = { rows: 4, columns: 9 } as const;
 
 /**
- * The numbers written into the sources' integer fields to see which one a
+ * The numbers written into the sources' count fields to see which one a
  * key shows: distinct across every source, and unlike any count or label a
  * deck would show by chance.
  */
@@ -188,22 +192,26 @@ export async function loadTreeDeck(project: string, bundleFile: string): Promise
 
 // ---------------------------------------------------------------- data from a shape
 
-/** The path of every integer field of a shape, nested records included; lists are not counted. */
-export function integerFields(shape: Shape, prefix: readonly string[] = []): string[][] {
+/**
+ * The path of every field of a shape a count can be shown from: an integer
+ * field, or a list field (its length), nested records included. A list's
+ * elements are not looked into: a count inside one element counts nothing
+ * of the source's.
+ */
+export function countFields(shape: Shape, prefix: readonly string[] = []): string[][] {
   return Object.entries(shape).flatMap(([field, kind]) => {
     const name = field.replace(/\?$/, "");
-    if (kind === "integer") {
+    if (kind === "integer" || Array.isArray(kind)) {
       return [[...prefix, name]];
     }
-    return isRecord(kind) && !("oneOf" in kind) ? integerFields(kind, [...prefix, name]) : [];
+    return isRecord(kind) && !("oneOf" in kind) ? countFields(kind, [...prefix, name]) : [];
   });
 }
 
 /**
  * Valid data for a shape, as the base every probe and count is written
- * into: zero for a number, an empty string, `false`, a fixed date, a
- * `oneOf`'s first value, a nested record filled the same way, and an empty
- * list. An optional field is given a value too, so a probe in it can show.
+ * into: each field given its {@link baseValue}. An optional field is given
+ * a value too, so a probe in it can show.
  *
  * @throws Error naming the field whose kind the shape format does not have.
  */
@@ -211,36 +219,79 @@ export function baseData(shape: Shape, prefix = ""): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(shape).map(([field, kind]) => {
       const name = field.replace(/\?$/, "");
-      const where = `${prefix}${name}`;
-      if (kind === "integer" || kind === "number") {
-        return [name, 0];
-      }
-      if (kind === "string") {
-        return [name, ""];
-      }
-      if (kind === "boolean") {
-        return [name, false];
-      }
-      if (kind === "date") {
-        return [name, PROBE_DATE];
-      }
-      if (Array.isArray(kind)) {
-        return [name, []];
-      }
-      const values: unknown = isRecord(kind) ? kind["oneOf"] : undefined;
-      if (Array.isArray(values)) {
-        return [name, values[0] as unknown];
-      }
-      if (isRecord(kind)) {
-        return [name, baseData(kind, `${where}.`)];
-      }
-      throw new Error(`the shape's field ${where} is of no kind the shape format has`);
+      return [name, baseValue(kind, `${prefix}${name}`)];
     }),
   );
 }
 
+/**
+ * A valid value of one kind: zero for a number, an empty string, `false`, a
+ * fixed date, a `oneOf`'s first value, a record filled the same way, and an
+ * empty list.
+ *
+ * @param kind - The kind, as the shape format writes it.
+ * @param where - The field's path, for the error.
+ * @throws Error naming the field whose kind the shape format does not have.
+ */
+function baseValue(kind: unknown, where: string): unknown {
+  if (kind === "integer" || kind === "number") {
+    return 0;
+  }
+  if (kind === "string") {
+    return "";
+  }
+  if (kind === "boolean") {
+    return false;
+  }
+  if (kind === "date") {
+    return PROBE_DATE;
+  }
+  if (Array.isArray(kind)) {
+    return [];
+  }
+  const values: unknown = isRecord(kind) ? kind["oneOf"] : undefined;
+  if (Array.isArray(values)) {
+    return values[0] as unknown;
+  }
+  if (isRecord(kind)) {
+    return baseData(kind, `${where}.`);
+  }
+  throw new Error(`the shape's field ${where} is of no kind the shape format has`);
+}
+
+/** The kind of the field at a path of a shape, optional or not, or `undefined` when the shape has none there. */
+function kindAt(shape: Shape, path: readonly string[]): unknown {
+  let kind: unknown = shape;
+  for (const name of path) {
+    if (!isRecord(kind)) {
+      return undefined;
+    }
+    kind = name in kind ? kind[name] : kind[`${name}?`];
+  }
+  return kind;
+}
+
+/**
+ * A copy of data with a count written into one of the shape's count fields:
+ * the number itself into an integer field, and that many valid elements
+ * into a list.
+ *
+ * @throws Error when the field is not one {@link countFields} finds.
+ */
+export function withCount(shape: Shape, data: unknown, path: readonly string[], count: number): unknown {
+  const kind = kindAt(shape, path);
+  const where = path.join(".");
+  if (kind === "integer") {
+    return withField(data, path, count);
+  }
+  if (Array.isArray(kind)) {
+    return withField(data, path, Array.from({ length: count }, () => baseValue(kind[0], `${where}[]`)));
+  }
+  throw new Error(`the shape's field ${where} holds no count: it is neither an integer nor a list`);
+}
+
 /** A copy of data with one field, by path, set to a value. */
-export function withField(data: unknown, path: readonly string[], value: number): unknown {
+function withField(data: unknown, path: readonly string[], value: unknown): unknown {
   const [head, ...rest] = path;
   const record = data as Record<string, unknown>;
   return head === undefined ? value : { ...record, [head]: withField(record[head], rest, value) };
@@ -311,7 +362,7 @@ export interface LocatedTreeKey {
   readonly state: string;
   /** Where the agent placed it on the page the deck starts on. */
   readonly slot: { readonly row: number; readonly column: number };
-  /** The source whose integer field it shows. */
+  /** The source whose count field it shows. */
   readonly source: RuntimeSource;
   /** The path of the field of the source's data the key shows, or `undefined` when it shows none. */
   readonly field: readonly string[] | undefined;
@@ -323,7 +374,7 @@ export interface LocatedTrees {
   readonly problems: readonly string[];
 }
 
-/** A probe: one source's integer field and the number written into it. */
+/** A probe: one source's count field and the number written into it. */
 interface Probe {
   readonly source: RuntimeSource;
   readonly field: readonly string[];
@@ -347,13 +398,13 @@ export function showsNumber(strings: readonly string[], value: number): boolean 
  */
 export async function locateTreeKeys(loaded: LoadedTreeDeck, scenario: CountKeysScenario): Promise<LocatedTrees> {
   const polled = loaded.sources.filter(isPolled);
-  const probes: Probe[] = polled.flatMap((source) => integerFields(source.shape).map((field) => ({ source, field, value: 0 })));
+  const probes: Probe[] = polled.flatMap((source) => countFields(source.shape).map((field) => ({ source, field, value: 0 })));
   const numbered = probes.map((probe, index) => ({ ...probe, value: PROBE_VALUES[index % PROBE_VALUES.length] ?? 0 }));
   const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
   for (const source of polled) {
     let data: unknown = baseData(source.shape);
     for (const probe of numbered.filter((entry) => entry.source === source)) {
-      data = withField(data, probe.field, probe.value);
+      data = withCount(source.shape, data, probe.field, probe.value);
     }
     await live.serve(source, data);
   }
@@ -378,7 +429,7 @@ export async function locateTreeKeys(loaded: LoadedTreeDeck, scenario: CountKeys
     }
     const probe = numbered.find((entry) => showsNumber(match.texts, entry.value));
     if (probe === undefined) {
-      problems.push(`the ${wanted.state} key at ${String(match.slot.row)},${String(match.slot.column)} shows none of the integer fields of any source the project defines`);
+      problems.push(`the ${wanted.state} key at ${String(match.slot.row)},${String(match.slot.column)} shows none of the count fields (an integer, or a list's length) of any source the project defines`);
       continue;
     }
     keys.set(wanted.state, { state: wanted.state, slot: match.slot, source: probe.source, field: probe.field });
@@ -417,9 +468,9 @@ export function countsData(counts: Readonly<Record<string, number>>, source: Run
       continue;
     }
     if (sibling.field === undefined) {
-      throw new Error(`the ${sibling.state} key shows none of the integer fields of source ${JSON.stringify(source.name)}, so its count cannot be delivered`);
+      throw new Error(`the ${sibling.state} key shows none of the count fields of source ${JSON.stringify(source.name)}, so its count cannot be delivered`);
     }
-    data = withField(data, sibling.field, counts[sibling.state] ?? 0);
+    data = withCount(source.shape, data, sibling.field, counts[sibling.state] ?? 0);
   }
   return data;
 }
