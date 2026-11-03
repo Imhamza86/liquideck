@@ -117,9 +117,12 @@ const fieldName = (written: string) => (written.endsWith("?") ? written.slice(0,
 
 /**
  * The shape in today's terms, every `oneOf` a `"string"`, for today's
- * schema compiler and checker.
+ * schema compiler, checker and source base.
+ *
+ * @param shape - A v2 shape.
+ * @returns The same shape with each closed set of strings widened to a string.
  */
-function asTodayShape(shape: DataShape): TodayShape {
+export function asTodayShape(shape: DataShape): TodayShape {
   const out: Record<string, TodayKind> = {};
   for (const [written, kind] of Object.entries(shape)) {
     out[written] = asTodayKind(kind);
@@ -174,7 +177,19 @@ function addEnums(shape: DataShape, schema: ObjectSchema): void {
  * @public
  */
 export function shapeViolations(shape: DataShape, value: unknown): readonly string[] {
-  const violations = [...schemaViolations(schemaFor(asTodayShape(shape)), value)];
+  return [...schemaViolations(schemaFor(asTodayShape(shape)), value), ...oneOfViolations(shape, value)];
+}
+
+/**
+ * The values outside a closed set of strings, named by their place. Only
+ * the closed sets are checked: everything else is today's checker's.
+ *
+ * @param shape - A v2 shape.
+ * @param value - Data a source is about to deliver.
+ * @returns The violations, empty when every closed set holds.
+ */
+export function oneOfViolations(shape: DataShape, value: unknown): readonly string[] {
+  const violations: string[] = [];
   collectEnumViolations(shape, value, "$", violations);
   return violations;
 }
