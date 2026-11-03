@@ -104,10 +104,14 @@ Confirmed (high confidence; `evidence/20-slice-pattern.jpg`, `21-slice-layer.jpg
 - When the layer was hidden, every slice went back to its own pattern.
 
 ### Simulator smoke test
-**Skipped: there was no browser in this session.** The Claude-in-Chrome extension reported no connected browser (`list_connected_browsers` returned `[]`) and no built-in browser was available.
-- `experiments/08-device-checks/simulator-smoke.ts` started the dev server on the acceptance deck with a sentinel store that holds nothing.
-- `curl` got `GET /` → 200, 574 B, title "LiquiDeck simulator", and the server was stopped.
-- That only shows the server starts. It is **not** a substitute for the key-tap, dial-turn and page-flip test, which is still to do.
+**Passed** (high confidence; observed directly in the browser). The hardware session had no browser, so the lab manager ran the test afterwards from their desktop session, in a real Chromium pane. They used `experiments/08-device-checks/simulator-smoke.ts`, which serves the acceptance deck with a sentinel store that holds nothing.
+- **The deck drew in full:** 36 keys, 6 strip slices and 6 dials, with the page bar showing `work home tasks`.
+- **Dial turn:** two clockwise steps on dial 6 moved the focus timer from 25:00 to 35:00. Key row 3 column 5 and strip slice 6 changed together.
+- **Key tap:** the "Home ›" key (row 3, column 8) flipped the page from `work` to `home`, and that key then read "‹ Work".
+- **Page flip from the page bar:** clicking `tasks` showed the tasks page (its Done and Tomorrow keys).
+- **Focus key:** tapping it changed nothing visible. That's consistent with its design, not a failure.
+- **Minor layout issue:** at a 1024 px viewport the deck overflows the right edge (only 7 of 9 key columns visible) and nothing scales it down. At 1800 px it fits.
+- **Console noise:** about 190 console errors, all of the form "<client> is not wired in this fixture". They come from the acceptance deck's unwired stand-in sources repeating on every retry, the same noise as on hardware, where they were 6,797 of the 8,195 non-image log lines.
 
 ## Prioritised code changes
 None of these are made on this branch.
@@ -138,8 +142,12 @@ None of these are made on this branch.
    - `packages/core/src/runtime.ts` `MOVING_PER_FRAME`: cite the "over cap → beat" rows.
    - `packages/plugin/test/fake-sdk.ts`: needs no change. Its service time of 1/540 s (1.85 ms) is conservative against the measured ~1.6 ms.
 6. **Simulator.**
-   - Run the real-browser smoke test (key tap, dial turn, page flip on the acceptance deck) in a session with a browser.
+   - Make the deck viewer (`packages/simulator/src/deck-viewer.ts`) scale the deck to the viewport. At 1024 px it overflows the right edge, showing only 7 of 9 key columns.
    - Consider a sentinel-store option on `packages/simulator/src/cli.ts`, which always uses `userSecrets`. The smoke test needed its own script to avoid reading the user's store.
+7. **Quiet the repeated "not wired" warnings.**
+   - **What happens:** the acceptance deck's unwired stand-ins (`fixtures/acceptance-deck/src/shared/clients.ts`) fail on every fetch or connect. The runtime logs each failure again: a polled source at every poll (`failed` in `poll`, `packages/core/src/runtime.ts`), and a connected feed at every reconnect (the `why` log beside the backoff).
+   - **How much:** about 190 console errors in one simulator session, and 6,797 of the 8,195 non-image log lines on hardware.
+   - **Fix:** in core, log a source's failure once, and again only when the reason changes or after the source has recovered. Then a real outage reads as one line instead of a flood. Test it in core's runtime tests: one line for repeated identical failures, a new line when the reason changes.
 
 ## Evidence
 Everything is in `experiments/08-device-checks/`.
@@ -168,7 +176,6 @@ Everything is in `experiments/08-device-checks/`.
 - **`AutoInstall: true`.** Does the profile install with the plugin's own prompt? Does the first `switchToProfile` then honour its page index? Does `DontAutoSwitchWhenInstalled: false` put the device on the profile at install?
 - **Prompt timing.** At 10:02:23, did a prompt appear in the 2.1 s before the switch landed on page 0? This would settle whether the index was ignored or lost to the prompt.
 - **Mid-flip races.** What does a user swipe during a plugin-requested switch do? Neither raced on hardware.
-- **Simulator smoke test**, still to run in a session with a browser.
 
 ## Session notes
 - **Left installed.** OBS was launched for this session and left running. The four `exp0N` lab plugins stayed linked, as asked.
