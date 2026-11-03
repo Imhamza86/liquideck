@@ -47,7 +47,7 @@ export function opKey(list: List, op: Op, armed: Armed) {
   const { color, label } = COLUMNS[list];
   return key({
     read: (view) => {
-      const armedNow = view.get(armed);
+      const armedNow = view.state(armed);
       return { task: view.data(omnifocus).value?.[list][0], isArmed: armedNow.target === target && view.now.getTime() - armedNow.at.getTime() < ARMED_MS };
     },
     role: roles.omnifocus,

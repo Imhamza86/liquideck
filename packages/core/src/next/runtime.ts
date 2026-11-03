@@ -19,8 +19,7 @@
  *   at once if the run fails or is superseded in an exclusive group.
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
- *   until changed, until it expires, until its `clearedBy` source reports
- *   data, or until its container closes.
+ *   until changed, until it expires, or until its container closes.
  * - **Runs.** Every action performed, in order, and whether it is open,
  *   worked, failed or was superseded.
  *
@@ -509,7 +508,7 @@ class Running {
         deps?.sources.set(source, state.version);
         return self.reading(state) as Reading<Data>;
       },
-      get<S>(ref: StateRef<S>): S {
+      state<S>(ref: StateRef<S>): S {
         const definition = stateDefinition(ref);
         deps?.states.set(definition, self.stateVersions.get(definition) ?? 0);
         return self.valueOf(definition) as S;
@@ -521,7 +520,7 @@ class Running {
     const overlays = this.runs.flatMap((run) => run.overlays.filter((overlay) => overlay.source === state.source));
     let value = state.value;
     if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
-    return { value, stale: state.stale, pending: overlays.length > 0 };
+    return { value, stale: state.stale, expected: overlays.length > 0 };
   }
 
   private sourceState(source: Source<unknown>): SourceState {
@@ -609,9 +608,6 @@ class Running {
     state.value = value;
     state.stale = false;
     this.bumpSource(state);
-    for (const definition of [...this.values.keys()]) {
-      if (definition.clearedBy === state.source) this.resetState(definition);
-    }
   }
 
   private dropOverlays(run: Run, source?: Source<unknown>): void {
@@ -1009,7 +1005,7 @@ class Running {
     this.resolveContainers();
     const spec = this.dialSpec(number);
     if (spec === undefined) return this.shown(null);
-    const drawing = this.draw(`dial ${String(number)}`, `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.strip(it), () => spec.role?.name);
+    const drawing = this.draw(`dial ${String(number)}`, `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.slice(it), () => spec.role?.name);
     return this.shown(this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look)));
   }
 

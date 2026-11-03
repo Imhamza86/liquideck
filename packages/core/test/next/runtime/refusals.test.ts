@@ -33,8 +33,8 @@ describe("UI state made while the deck draws or presses", () => {
     expect(() => mount(onePage(at(1, 2, readsState)))).toThrow(`state(...) was made while drawing the key at p 1,2, so it would be new every frame. ${fixWhereToMake}`);
   });
 
-  it("is refused in a dial's strip, naming the dial", () => {
-    const drawsState = dial({ strip: () => {
+  it("is refused in a dial's slice, naming the dial", () => {
+    const drawsState = dial({ slice: () => {
         state({ initial: 0, on: {} });
         return label("x");
       } });
@@ -71,7 +71,7 @@ describe("UI state made while the deck draws or presses", () => {
       shows: () => "open",
       content: () => {
         const chosen = state({ initial: "none", on: {} });
-        return [key({ read: (view) => view.get(chosen), show: (value) => label(value) })];
+        return [key({ read: (view) => view.state(chosen), show: (value) => label(value) })];
       },
     });
     expect(mount(onePage(at(0, 0, opens))).key(0, 0).texts).toEqual(["none"]);
@@ -80,7 +80,7 @@ describe("UI state made while the deck draws or presses", () => {
   it("is allowed at module scope and in a factory", () => {
     const counter = () => {
       const count = state({ initial: 0, on: {} });
-      return key({ read: (view) => view.get(count), show: (n) => label(String(n)) });
+      return key({ read: (view) => view.state(count), show: (n) => label(String(n)) });
     };
     expect(mount(onePage(across(0, 0, [counter(), counter()]))).key(0, 1).texts).toEqual(["0"]);
   });
@@ -92,7 +92,7 @@ describe("one key that changes UI state, placed at two places", () => {
     `The key at ${first} is also at ${second}, and its presses change UI state, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
 
   it("is refused when the deck starts if its presses are values", () => {
-    const counter = key({ read: (view) => view.get(count), show: (n) => label(String(n)), tap: count.up() });
+    const counter = key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: count.up() });
     expect(() => mount(onePage(at(0, 0, counter), at(0, 1, counter)))).toThrow(refusal("p 0,0", "p 0,1"));
   });
 
@@ -105,7 +105,7 @@ describe("one key that changes UI state, placed at two places", () => {
   it("is refused at the first press that sends a message, when its presses are functions", async () => {
     const counting = state({ initial: false, on: { start: () => true } });
     const starter = key({ show: () => label("start"), tap: counting.start() });
-    const counter = key({ read: (view) => view.get(counting), show: () => label("count"), tap: (on) => (on ? count.up() : openApp("x")) });
+    const counter = key({ read: (view) => view.state(counting), show: () => label("count"), tap: (on) => (on ? count.up() : openApp("x")) });
     const running = mount(onePage(at(0, 0, counter), at(2, 3, counter), at(3, 0, starter)));
     await running.pressKey(0, 0, "tap");
     expect(running.runs.map((run) => run.action)).toEqual(["openApp"]);

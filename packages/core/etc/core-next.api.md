@@ -198,7 +198,7 @@ export interface DialSpec<It> {
     readonly press?: Press<It>;
     read?(view: View): It;
     readonly role?: Role;
-    strip(it: It): Node | null;
+    slice(it: It): Node | null;
     readonly touch?: Press<It>;
     turn?(ticks: number, it: It, view: View): Effects;
 }
@@ -525,7 +525,7 @@ export function projectTree(tree: Node | null): TreeProjection;
 
 // @public
 export interface Reading<Data> {
-    readonly pending: boolean;
+    readonly expected: boolean;
     readonly stale: boolean;
     readonly value: Data | undefined;
 }
@@ -628,7 +628,6 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
     readonly initial: S;
     readonly on: Handlers;
     expires?(state: S): Date | undefined;
-    readonly clearedBy?: Source<unknown>;
 }): State<S, Handlers>;
 
 // @public
@@ -717,9 +716,9 @@ export interface TreeProjection {
 // @public
 export interface View {
     data<Data>(source: Source<Data>): Reading<Data>;
-    get<S>(state: StateRef<S>): S;
     readonly now: Date;
     readonly page: string;
+    state<S>(state: StateRef<S>): S;
 }
 
 // @public

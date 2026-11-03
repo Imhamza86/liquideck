@@ -10,7 +10,7 @@
  *   sources, may be stale, and is fetched again after a replug. A write the
  *   deck makes to the world declares what it expects the data to become,
  *   and the deck shows that until the world reports again.
- * - **UI state**, with `view.get(state)`: anything else the deck must
+ * - **UI state**, with `view.state(state)`: anything else the deck must
  *   remember, made with `state(...)`. Losing all of it on an unplug is
  *   acceptable, so nothing the world needs undone may live there.
  * - **The clock**, `view.now`: one clock for the whole deck, on a beat.

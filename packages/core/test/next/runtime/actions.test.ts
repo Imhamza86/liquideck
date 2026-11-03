@@ -160,7 +160,7 @@ describe("an expected change", () => {
         { expect: (on) => light.patch(() => ({ on })) },
       ),
     });
-    const toggle = key({ read: (view) => view.data(light), show: ({ value, pending }) => label(`${String(value?.on)}${pending ? " pending" : ""}`), tap: setOn(true) });
+    const toggle = key({ read: (view) => view.data(light), show: ({ value, expected }) => label(`${String(value?.on)}${expected ? " expected" : ""}`), tap: setOn(true) });
     const running = mountDeck(oneKey(toggle), { at: MONDAY, mode: "live", log: () => undefined });
     return { running, fetches, runs };
   };
@@ -172,7 +172,7 @@ describe("an expected change", () => {
     expect(running.key(0, 0).texts).toEqual(["false"]);
 
     await running.pressKey(0, 0, "tap");
-    expect(running.key(0, 0).texts).toEqual(["true pending"]);
+    expect(running.key(0, 0).texts).toEqual(["true expected"]);
 
     // A poll starts while the write is in flight, and the world has not caught up when it answers.
     await running.advance(10_000);
@@ -180,7 +180,7 @@ describe("an expected change", () => {
     await running.advance(0);
     fetches[1]?.open({ on: false });
     await running.advance(0);
-    expect(running.key(0, 0).texts).toEqual(["true pending"]);
+    expect(running.key(0, 0).texts).toEqual(["true expected"]);
 
     // The next poll starts after the run finished: its report replaces the expected change.
     await running.advance(10_000);

@@ -17,7 +17,7 @@
  * has no way to change the world, so UI state never owes the world anything.
  */
 import { makeDo } from "./actions.js";
-import type { Do, Source, StateRef } from "./types.js";
+import type { Do, StateRef } from "./types.js";
 
 /**
  * What a UI state handler is given besides the state: the time of the
@@ -58,7 +58,7 @@ export type Messages<S, Handlers> = {
 };
 
 /**
- * A piece of UI state: read with `view.get(state)`, changed by its messages.
+ * A piece of UI state: read with `view.state(state)`, changed by its messages.
  *
  * @public
  */
@@ -82,7 +82,6 @@ export interface StateDefinition {
   readonly initial: unknown;
   readonly on: Readonly<Record<string, (state: unknown, message: Message<unknown>) => unknown>>;
   readonly expires: ((state: unknown) => Date | undefined) | undefined;
-  readonly clearedBy: Source<unknown> | undefined;
   /** The container showing that owns it, or undefined for the deck. */
   readonly scope: ContentScope | undefined;
 }
@@ -117,7 +116,7 @@ const definitions = new WeakMap<object, StateDefinition>();
  */
 export function stateDefinition(ref: StateRef<unknown>): StateDefinition {
   const found = definitions.get(ref);
-  if (found === undefined) throw new TypeError("view.get was given something state(...) did not make.");
+  if (found === undefined) throw new TypeError("view.state was given something state(...) did not make.");
   return found;
 }
 
@@ -136,16 +135,15 @@ function callerLocation(): string {
  * once per owner. The owner is where it was called: at module scope, the
  * deck; in a factory, whatever the factory's result is part of; in a
  * container's `content`, the container, which makes it fresh each time it
- * shows. A value lasts until a message changes it, until it expires, until
- * the source in `clearedBy` reports data, or until its owner closes; each of
- * the last three puts it back to `initial`.
+ * shows. A value lasts until a message changes it, until it expires, or
+ * until its owner closes; each of the last two puts it back to `initial`.
  *
  * @param spec - The initial value, the handlers by message name, and the
- * lifetime: `expires` (when a value set by a message goes back to
- * `initial`, snapped to the beat unless `exact(...)`) and `clearedBy`.
+ * lifetime: `expires`, when a value set by a message goes back to
+ * `initial`, snapped to the beat unless `exact(...)`.
  * @returns The state: a reference to read and a function per message.
  * @throws Error while the deck draws or presses (inside `read`, `show`,
- * `strip`, `draw`, a press, a container's `shows` or the style's `look`),
+ * `slice`, `draw`, a press, a container's `shows` or the style's `look`),
  * naming where to make it instead.
  *
  * @public
@@ -157,7 +155,6 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
   readonly on: Handlers;
   /** When a value goes back to `initial`, snapped to the beat unless `exact(...)`. */
   expires?(state: S): Date | undefined;
-  readonly clearedBy?: Source<unknown>;
 }): State<S, Handlers> {
   if (phase !== undefined && phase.kind !== "content") {
     const every = phase.kind === "drawing" ? "frame" : "press";
@@ -170,7 +167,6 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
     initial: spec.initial,
     on: spec.on as unknown as StateDefinition["on"],
     expires: spec.expires === undefined ? undefined : (value: unknown) => spec.expires?.(value as S),
-    clearedBy: spec.clearedBy,
     scope: phase?.kind === "content" ? phase.scope : undefined,
   });
   if (phase?.kind === "content") phase.scope.made.push(definition);

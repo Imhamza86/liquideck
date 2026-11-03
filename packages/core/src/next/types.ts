@@ -96,8 +96,8 @@ export interface Reading<Data> {
   readonly value: Data | undefined;
   /** The last refresh failed, or an event source is not connected. */
   readonly stale: boolean;
-  /** An expected change is laid over the data. */
-  readonly pending: boolean;
+  /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
+  readonly expected: boolean;
 }
 
 /**
@@ -127,5 +127,5 @@ export interface View {
   /** What the deck last heard from a source. */
   data<Data>(source: Source<Data>): Reading<Data>;
   /** A piece of UI state's value, for the owner this control belongs to. */
-  get<S>(state: StateRef<S>): S;
+  state<S>(state: StateRef<S>): S;
 }

@@ -5,25 +5,27 @@
  * - The owner is where `state(...)` is called: the deck (module scope or a
  *   factory) or a container's content. A value lives in the running deck,
  *   so two decks running the same module each have their own.
- * - The four lifetimes: until changed; until it expires (snapped up to the
- *   beat unless `exact`); until the `clearedBy` source reports data; until
- *   the owning container closes, or shows a different item.
+ * - The three lifetimes: until changed; until it expires (snapped up to the
+ *   beat unless `exact`); until the owning container closes, or shows a
+ *   different item. A source's reports never reset UI state: `clearedBy`,
+ *   which reset it on every report whether or not the data changed, is
+ *   gone (architecture review, finding 7).
  *
  * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 2
  */
 import { describe, expect, it } from "vitest";
 
-import { at, container, defineSource, exact, key, mountDeck, state, type Do, type Message, type Source, type StateRef } from "../../../src/next/index.js";
+import { at, container, defineSource, exact, key, mountDeck, state, type Do, type Message, type StateRef } from "../../../src/next/index.js";
 import { MONDAY, label, onePage, oneKey } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, mode: "record" });
 
 /** A key that shows a state's value and sends `message` on a tap. */
 const showing = <S>(ref: StateRef<S>, tap: Do) =>
-  key({ read: (view) => view.get(ref), show: (value) => label(String(value)), tap });
+  key({ read: (view) => view.state(ref), show: (value) => label(String(value)), tap });
 
 /** A state holding a string, set by a message. */
-const word = (spec: { readonly expires?: (value: string) => Date | undefined; readonly clearedBy?: Source<unknown> } = {}) =>
+const word = (spec: { readonly expires?: (value: string) => Date | undefined } = {}) =>
   state({ initial: "initial", on: { set: (_value: string, { payload }: Message<string>) => payload }, ...spec });
 
 const setTo = (ref: ReturnType<typeof word>, value: string) => ref.set(value);
@@ -87,18 +89,22 @@ describe("expires", () => {
   });
 });
 
-describe("clearedBy", () => {
-  const pending = defineSource({ name: "pending", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
+describe("a source's reports", () => {
+  const polled = defineSource({ name: "polled", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
 
-  it("goes back to initial when the source next reports data, and not when its refresh fails", async () => {
-    const note = word({ clearedBy: pending });
-    const running = mount(oneKey(showing(note, setTo(note, "noted"))));
-    await running.report(pending, { count: 1 });
+  it("leave UI state as it is: there is no clearedBy lifetime to reset it on a report", async () => {
+    const note = state({
+      initial: "initial",
+      on: { set: (_value: string, { payload }: Message<string>) => payload },
+      // @ts-expect-error -- `clearedBy` is not a lifetime: it reset the state on every report, changed or not.
+      clearedBy: polled,
+    });
+    const running = mount(oneKey(showing(note, note.set("noted"))));
+    await running.report(polled, { count: 1 });
     await running.pressKey(0, 0, "tap");
-    await running.fail(pending, "offline");
+    await running.report(polled, { count: 1 });
+    await running.report(polled, { count: 2 });
     expect(running.key(0, 0).texts).toEqual(["noted"]);
-    await running.report(pending, { count: 2 });
-    expect(running.key(0, 0).texts).toEqual(["initial"]);
   });
 });
 
@@ -132,7 +138,7 @@ describe("the owner closes", () => {
     const item = state({ initial: undefined as string | undefined, on: { show: (_item: string | undefined, { payload }: Message<string | undefined>) => payload } });
     const row = container({
       area: { rows: 1, columns: 2 },
-      shows: (view) => view.get(item),
+      shows: (view) => view.state(item),
       content: (shown) => {
         const chosen = word();
         return [showing(chosen, setTo(chosen, `chosen in ${shown}`))];
@@ -177,7 +183,7 @@ describe("the owner closes", () => {
       area: { rows: 1, columns: 1 },
       // Shown for 1 s after opening, hidden for the next second, then shown again.
       shows: (view) => {
-        const since = view.now.getTime() - view.get(opened).getTime();
+        const since = view.now.getTime() - view.state(opened).getTime();
         return since < 1_000 || since >= 2_000 ? "x" : undefined;
       },
       content: () => {

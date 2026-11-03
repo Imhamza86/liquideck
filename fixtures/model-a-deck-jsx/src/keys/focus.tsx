@@ -19,7 +19,7 @@ const STATUS: Readonly<Record<FocusStatus, { readonly color: Color; readonly lab
 /** What both views read: the status and the time left, from the record, the length set on dial 6, and the clock. */
 const readFocus = (view: View) => {
   const record = view.data(focus).value ?? { endsAt: undefined, pausedLeftMs: undefined };
-  return { status: focusStatus(record, view.now), left: leftMs(record, view.get(focusLength), view.now) };
+  return { status: focusStatus(record, view.now), left: leftMs(record, view.state(focusLength), view.now) };
 };
 
 type Timer = ReturnType<typeof readFocus>;
@@ -42,7 +42,7 @@ export const focusKey = key({
 export const focusDial = dial({
   read: readFocus,
   role: roles.focus,
-  strip: ({ status, left }) => <Lines lines={status === "done" ? ["done"] : [STATUS[status].label, mmss(left)]} color={status === "done" ? PALETTE.green : undefined} />,
+  slice: ({ status, left }) => <Lines lines={status === "done" ? ["done"] : [STATUS[status].label, mmss(left)]} color={status === "done" ? PALETTE.green : undefined} />,
   turn: (ticks, { status }) => (status === "stopped" ? focusLength.lengthen(ticks) : undefined),
   press: startPause,
   hold: resetFocus(),
