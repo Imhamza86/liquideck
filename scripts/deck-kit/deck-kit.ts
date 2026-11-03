@@ -365,8 +365,8 @@ export function checkRole(role: Role, file: string, body: string): Finding[] {
 /**
  * Check the reader's tools: a `tools` allowlist that is a non-empty subset
  * of the read tools. With an allowlist, every tool not named is denied, so
- * this is what bars the reader from running the project, the headless deck
- * and the simulator and from any browser tool. An omitted `tools` would
+ * this is what bars the reader from running the project or the test deck,
+ * and from any browser tool. An omitted `tools` would
  * inherit everything, and a denylist would miss a tool added later.
  *
  * @param file - The reader's path for findings.

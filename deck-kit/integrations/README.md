@@ -68,7 +68,7 @@ and its fetch or run is handed the value as `secrets.mactsApiKey`; the
 client reads no file and no variable itself. The value lives in the user's secret store,
 `~/.config/liquideck/secrets/`, readable by the user alone, outside every
 project and so never under version control or in the packed plugin. The
-plugin and the simulator's dev run read it there. The user stores it once:
+plugin reads it there. The user stores it once:
 they copy the value, and the command `pbpaste | pnpm exec liquideck-secrets
 set mactsApiKey`, run in the deck's project, stores it from the clipboard,
 so it never appears on a command line, in a shell history or in an agent's

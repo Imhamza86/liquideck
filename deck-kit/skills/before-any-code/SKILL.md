@@ -13,7 +13,7 @@ Say which design language the keys will follow. The rule: match the app the keys
 
 ## 2. The ask is underspecified
 
-The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show, and which keys move together (whether a mode or a choice is one key's own, shared by a group, or the whole deck's). Say which one is recommended and why. When words will not decide it, build a throwaway prototype the user can look at: on the simulator when the project's README names one, otherwise as the key's picture serialised to SVG from the test deck. Then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
+The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show, and which keys move together (whether a mode or a choice is one key's own, shared by a group, or the whole deck's). Say which one is recommended and why. When words will not decide it, build a throwaway prototype on the test deck and tell the user what each option's key shows and does, from what the test deck reports. Then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
 
 ## 3. Data access and the permission prompt
 

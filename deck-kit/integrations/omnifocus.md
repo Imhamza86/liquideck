@@ -164,7 +164,6 @@ folder and is not that.
 
 **Permissions the user sees.** macOS's Automation prompt, naming the
 process that runs the deck, the first time it talks to OmniFocus. On the
-simulator that is the terminal the simulator was started from; on the
 deck the plugin is a Node process started by the Stream Deck app, and the
 prompt is expected to name the Stream Deck app. Not verified on a deck.
 The grant is for the whole app: there is no scope narrower than
