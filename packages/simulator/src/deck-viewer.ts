@@ -18,6 +18,11 @@
  * keeps no deck state of its own; the one thing it remembers is how far
  * each knob was turned, to draw its notch. What the deck refuses at a press
  * is logged and the viewer goes on, as the plugin does.
+ *
+ * The device is drawn at its natural size, and shrunk as a whole, never
+ * enlarged, when the window is narrower than that: one uniform scale on the
+ * whole frame, so proportions hold and the browser maps each pointer to the
+ * control drawn under it. It follows the window as it is resized.
  */
 
 import { FRAME_MS, controlId, describeDeck, mountDeck } from "@liquideck/core";
@@ -38,9 +43,23 @@ const DEGREES_PER_TICK = 15;
 /** The six dial numbers, left to right. */
 const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
 
+/**
+ * The scale that fits a drawing `natural` px wide into `available` px: 1
+ * when it already fits, since the viewer only ever shrinks, and otherwise
+ * the ratio. Nothing is known of a window or drawing with no width yet, so
+ * those stay at 1 too.
+ */
+function fitScale(available: number, natural: number): number {
+  return available > 0 && natural > available ? available / natural : 1;
+}
+
 /** The viewer's look, attached once per document. */
 const STYLE = `
+.liquideck-fit {
+  flex: none;
+}
 .liquideck-deck {
+  transform-origin: 0 0;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -383,7 +402,28 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
   }
 
   frame.append(pages, keys, strip, dials);
-  root.replaceChildren(frame);
+
+  // The frame keeps its natural size and is scaled by a transform, which
+  // moves no layout; the fit box around it takes the scaled size so the page
+  // is no wider or taller than what is drawn.
+  const fit = doc.createElement("div");
+  fit.className = "liquideck-fit";
+  fit.append(frame);
+  root.replaceChildren(fit);
+
+  /** Scale the frame to the window's width, and size the fit box to match. */
+  function rescale(): void {
+    const width = frame.offsetWidth;
+    const height = frame.offsetHeight;
+    if (width <= 0 || height <= 0) return;
+    const scale = fitScale(doc.documentElement.clientWidth, width);
+    frame.style.transform = scale === 1 ? "" : `scale(${String(scale)})`;
+    fit.style.width = `${String(width * scale)}px`;
+    fit.style.height = `${String(height * scale)}px`;
+  }
+  const view = doc.defaultView;
+  view?.addEventListener("resize", rescale);
+  rescale();
 
   /** Draw the deck's frame, and decide when to draw next. */
   function draw(): void {
@@ -406,6 +446,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     deck: running,
     stop() {
       stopped = true;
+      view?.removeEventListener("resize", rescale);
       cancel?.();
       cancel = undefined;
       for (const batch of gathering.values()) batch.cancel();
