@@ -6,7 +6,7 @@
  * stored once and every surface reads it the same way:
  *
  * - it is outside every project, so it is never under version control and
- *   `liquideck-plugin pack`, which copies only the bundled layout and the
+ *   `liquideck-plugin pack`, which copies only the bundled deck and the
  *   plugin's own files, never sees it;
  * - the plugin reaches it in the environment the Stream Deck app gives it,
  *   where `HOME` is set and nothing else from a shell is, with no command

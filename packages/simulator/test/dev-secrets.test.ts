@@ -3,21 +3,18 @@
  * sources declare, and the server reads the user's store. Served here by a
  * real HTTP server on a loopback port, the route answers the page's own
  * requests from a store written for the test, says how to store a secret
- * that is missing, and refuses a request from anywhere else. The dev run's
- * deck, handed the page's store, gives a source the value the store holds.
- * Every value is a sentinel; no real store is read.
+ * that is missing, and refuses a request from anywhere else. Every value
+ * is a sentinel; no real store is read.
  *
  * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site
  */
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { STREAM_DECK_PLUS_XL, defineDataButton, defineLayout, defineSource } from "@liquideck/core";
 import type { SecretStore } from "@liquideck/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { devServerSecrets, secretsRoute } from "../src/dev-secrets.js";
-import { createDevSimulator } from "../src/simulator.js";
 
 /** The value the test stores; no real secret looks like it. */
 const SENTINEL = "sentinel-c41e-not-a-real-key";
@@ -81,38 +78,5 @@ describe("the dev server's secrets route", () => {
 
   it("leaves every other path to the rest of the dev server", async () => {
     expect((await fetch(`${origin}/`)).status).toBe(418);
-  });
-});
-
-describe("the dev run's deck", () => {
-  it("hands a source the value the user's store holds, through the dev server", async () => {
-    vi.spyOn(console, "debug").mockImplementation(() => undefined);
-    const handed: string[] = [];
-    const tasks = defineSource({
-      name: "tasks",
-      shape: { pastDue: "integer" },
-      secrets: ["mactsApiKey"],
-      fetch: ({ secrets }) => {
-        handed.push(secrets.mactsApiKey);
-        return Promise.resolve({ pastDue: 3 });
-      },
-    });
-    const pastDue = defineDataButton({
-      accepts: { pastDue: "integer" },
-      render: (data) => ({ type: "text", text: data === undefined ? "…" : String(data.pastDue) }),
-    });
-    const slot = { row: 0, column: 0 };
-    const clock = { now: 0 };
-    const simulator = createDevSimulator(
-      { layout: defineLayout({ device: STREAM_DECK_PLUS_XL, keys: [{ slot, button: pastDue, source: tasks }] }), now: () => clock.now },
-      pageStore(),
-    );
-    simulator.tick();
-    await simulator.settled();
-    clock.now = 10;
-    simulator.tick();
-
-    expect(handed).toEqual([SENTINEL]);
-    expect(simulator.displayed(slot)).toEqual({ type: "text", text: "3" });
   });
 });

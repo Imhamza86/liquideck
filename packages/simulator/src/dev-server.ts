@@ -1,11 +1,11 @@
 /**
- * The dev server: the simulator's page served for a user project's layout.
+ * The dev server: the simulator's page served for a user project's deck.
  *
  * A Vite dev server rooted at the simulator's own compiled page, with
- * `liquideck:layout` aliased to the project's layout module so the page's
- * bootstrap can import it. Vite serves the project's TypeScript directly,
- * so a change to a button or the layout reloads the page. It also answers
- * the page's requests for the secrets the layout's sources declare, from
+ * `liquideck:deck` aliased to the project's deck module so the page's
+ * bootstrap can import it. Vite serves the project's TypeScript and JSX
+ * directly, so a change to a key or the deck reloads the page. It also answers
+ * the page's requests for the secrets the deck's sources declare, from
  * the user's store (see `dev-secrets.ts`).
  *
  * It listens on the loopback interface only, never on the network, because
@@ -38,8 +38,8 @@ const packageRoot = fileURLToPath(new URL("../", import.meta.url));
  * What the dev server serves.
  */
 export interface DevServerOptions {
-  /** Absolute path of the user project's layout module. */
-  readonly layoutModule: string;
+  /** Absolute path of the user project's deck module: one whose default export is a `Deck`. */
+  readonly deckModule: string;
   /** The user's secret store, which the page's sources read through the server. */
   readonly secretStore: SecretStore;
   /** Whether to open the page in the browser once the server listens. */
@@ -49,9 +49,9 @@ export interface DevServerOptions {
 }
 
 /**
- * Start the dev server for a layout module.
+ * Start the dev server for a deck module.
  *
- * @param options - The layout module, the secret store, and whether to open
+ * @param options - The deck module, the secret store, and whether to open
  * the browser.
  * @returns The listening server.
  */
@@ -61,14 +61,14 @@ export async function startDevServer(options: DevServerOptions): Promise<ViteDev
     root: pageRoot,
     appType: "custom",
     logLevel: options.open ? "info" : "silent",
-    resolve: { alias: { "liquideck:layout": options.layoutModule } },
+    resolve: { alias: { "liquideck:deck": options.deckModule } },
     server: {
       // Loopback only, with Vite's host check left on (no `allowedHosts: true`,
       // no HTTPS): it is what refuses a rebound host the secrets route would not.
       host: "localhost",
       ...(options.port === undefined ? {} : { port: options.port }),
       open: options.open,
-      fs: { allow: [pageRoot, packageRoot, dirname(options.layoutModule), searchForWorkspaceRoot(process.cwd())] },
+      fs: { allow: [pageRoot, packageRoot, dirname(options.deckModule), searchForWorkspaceRoot(process.cwd())] },
     },
   });
 

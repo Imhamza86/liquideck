@@ -8,18 +8,35 @@ import type { ActionShape } from '@liquideck/core';
 import type { ActionSinks } from '@liquideck/core';
 import type { ActionStandIn } from '@liquideck/core';
 import type { ButtonDefinition } from '@liquideck/core';
+import type { Deck } from '@liquideck/core/next';
 import type { DeckLayout } from '@liquideck/core';
 import type { DeviceFacts } from '@liquideck/core';
 import type { FrameDescription } from '@liquideck/core';
 import type { KeySlot } from '@liquideck/core';
+import type { MountedDeck } from '@liquideck/core/next';
 import type { SinkLog } from '@liquideck/core';
 import type { Source } from '@liquideck/core';
+import type { World } from '@liquideck/core/next';
 
 // @public
 export function createSimulator(options: SimulatorOptions): Simulator;
 
 // @public
-export function mountViewer(root: HTMLElement, simulator: Simulator): void;
+export interface DeckViewer {
+    readonly deck: MountedDeck;
+    stop(): void;
+}
+
+// @public
+export interface DeckViewerOptions {
+    readonly log?: (line: string, cause?: unknown) => void;
+    readonly now?: () => number;
+    readonly setTimer?: (fire: () => void, ms: number) => () => void;
+    readonly world: World;
+}
+
+// @public
+export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer;
 
 // @public
 export interface Simulator {
