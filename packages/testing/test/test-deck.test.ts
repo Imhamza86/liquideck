@@ -280,12 +280,12 @@ describe("a dial and the strip", () => {
 
   it("a touch reaches the dial while the strip layer draws nothing, and the layer while it draws", async () => {
     const live = await startDeck(deck(), { at: AT });
-    expect(live.strip.layer).toBeNull();
+    expect(live.strip.shows).toBeNull();
     expect(live.strip.texts).toEqual([]);
-    await live.dial(2).touch();
+    await live.dial(2).tap();
     expect(live.fired).toEqual([{ action: "complete", payload: "touched" }]);
     await live.key(0, 5).tap();
-    expect(live.strip.layer).toEqual(label("banner"));
+    expect(live.strip.shows).toEqual(label("banner"));
     expect(live.strip.texts).toEqual(["banner"]);
     await live.strip.tap();
     expect(live.fired).toEqual([{ action: "complete", payload: "touched" }, { action: "nudge" }]);

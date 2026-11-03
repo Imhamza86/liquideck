@@ -17,15 +17,15 @@ import deck from "../src/deck.js";
 describe("the toast", () => {
   it("shows an info notification for 3 s, slides it down, then gives the dials back", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(focus, FOCUS_STOPPED)] });
-    expect(live.strip.layer).toBeNull();
+    expect(live.strip.shows).toBeNull();
 
     await live.emit(notifications, BUILD_DONE);
     expect(live.strip.texts).toEqual(["Build passed", "liquideck main, 2m 14s", "10:40"]);
-    expect(live.strip.layer).toMatchObject({ type: "animate", start: new Date("2026-11-02T10:40:03"), duration: 300, translate: [[0, 0], [0, 100]] });
+    expect(live.strip.shows).toMatchObject({ type: "animate", start: new Date("2026-11-02T10:40:03"), duration: 300, translate: [[0, 0], [0, 100]] });
 
     // Gone once the beat the clock is in is 3.3 s or more after it arrived: the beat at 3.375 s.
     await live.advance(3_375);
-    expect(live.strip.layer).toBeNull();
+    expect(live.strip.shows).toBeNull();
     expect(live.dial(6).shows).toEqual(<Lines lines={["focus", "25:00"]} />);
   });
 
@@ -36,7 +36,7 @@ describe("the toast", () => {
     expect(live.strip.texts).toEqual(["Paged", "api-gateway 5xx above 2%", "10:40"]);
 
     await live.strip.tap();
-    expect(live.strip.layer).toBeNull();
+    expect(live.strip.shows).toBeNull();
   });
 
   it("sends a tap to the dial under it while no toast shows", async () => {

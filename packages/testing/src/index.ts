@@ -40,7 +40,6 @@ import {
   type DialNumber,
   type Feed,
   type MountedDeck,
-  type Node,
   type RunRequest,
   type ShownControl,
   type Source,
@@ -83,7 +82,11 @@ export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Servin
 export interface Fired {
   /** The action's name, its key in its group. */
   readonly action: string;
-  /** Its payload; absent for an action given none. */
+  /**
+   * The payload the press gave the action, untyped because `fired` lists
+   * every action of the deck; compare it with `toEqual`. Absent for an
+   * action given none.
+   */
   readonly payload?: unknown;
 }
 
@@ -94,9 +97,9 @@ export interface Fired {
  * @public
  */
 export interface TestKey extends ShownControl {
-  /** Press and release before `HOLD_MS`: the key's `tap`, then its `up`. */
+  /** Press and release before `HOLD_MS`: the key's `down`, then its `tap`, then its `up`. */
   tap(): Promise<void>;
-  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the key's `hold`, then its `up`. */
+  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the key's `down`, then its `hold`, then its `up`. */
   hold(): Promise<void>;
 }
 
@@ -114,19 +117,17 @@ export interface TestDial extends ShownControl {
   /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the dial's `hold`. */
   hold(): Promise<void>;
   /** A touch on this dial's slice of the strip: the strip layer's `tap` while it shows, else the dial's `tap`. */
-  touch(): Promise<void>;
+  tap(): Promise<void>;
 }
 
 /**
- * The strip.
+ * The touch strip: what the strip layer shows over the dials' slices, and a
+ * tap anywhere on it. Its `shows` is the layer's tree, `null` while the
+ * layer shows nothing or none is placed.
  *
  * @public
  */
-export interface TestStrip {
-  /** The strip layer's tree, or `null` while it shows nothing. */
-  readonly layer: Node | null;
-  /** The text in the layer, in order. */
-  readonly texts: readonly string[];
+export interface TestStrip extends ShownControl {
   /** A touch on the strip: the layer's `tap` while it shows, else the first dial's `tap`. */
   tap(): Promise<void>;
 }
@@ -139,15 +140,40 @@ export interface TestStrip {
 export interface TestDeck {
   /** The name of the page showing. */
   readonly page: string;
-  /** The key at a row and column (from 0) of the page showing. */
+  /**
+   * The key at a row and column of the page showing.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left.
+   * @returns The key; blank where no key sits, including off the grid.
+   */
   key(row: number, column: number): TestKey;
-  /** A dial by number, 1 to 6. */
+  /**
+   * A dial by number.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   * @returns The dial; blank for a dial not placed.
+   */
   dial(number: DialNumber): TestDial;
-  /** The strip. */
+  /** The touch strip: what the strip layer shows over the dials' slices, and a tap anywhere on it. */
   readonly strip: TestStrip;
-  /** Move the deck clock; expiries, fetches and reconnections fall due on the way, on the beat. */
+  /**
+   * Move the deck clock; expiries, fetches and reconnections fall due on
+   * the way, on the beat.
+   *
+   * @param ms - How far to move the deck clock, in milliseconds; 0 or less
+   * leaves it where it is.
+   * @returns A promise that resolves once what fell due on the way has settled.
+   */
   advance(ms: number): Promise<void>;
-  /** The device flipped to a page, as a swipe or a profile switch does; the deck shows it. Rejects for a page the deck lacks. */
+  /**
+   * The device flipped to a page, as a swipe or a profile switch does; the
+   * deck shows it.
+   *
+   * @param page - The page's name.
+   * @returns A promise that resolves once the deck shows the page. Rejects
+   * for a page the deck lacks.
+   */
   flipTo(page: string): Promise<void>;
   /** The device was replugged: every control shows again, every polled source is fetched again and every feed connected again. */
   replug(): Promise<void>;
@@ -201,7 +227,15 @@ export interface TestDeck {
    * Rejects with a TypeError for a polled source.
    */
   disconnect(feed: Feed<unknown>): Promise<void>;
-  /** The oldest open run of this action fails; its expected change drops. Rejects when none is open. */
+  /**
+   * The oldest open run of this action fails; its expected change drops.
+   *
+   * @param action - The action, as `defineActions` made it: any action of
+   * the deck, whatever its payload.
+   * @param message - Why the run failed, as the deck logs it.
+   * @returns A promise that resolves once the failure reached the deck.
+   * Rejects with an `Error` when no run of the action is open.
+   */
   failRun(action: Pick<Action<unknown>, "actionName">, message: string): Promise<void>;
 }
 
@@ -210,7 +244,7 @@ export interface TestDeck {
  *
  * @public
  */
-export interface StartOptions {
+export interface StartDeckOptions {
   /** Where the deck clock starts: a local time, ISO without a zone, such as `2026-11-02T10:40`. */
   readonly at: string;
   /**
@@ -418,6 +452,13 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  * Mount the deck headless at a local time, with the data each polled
  * source serves.
  *
+ * @example
+ * ```ts
+ * const deck = await startDeck(myDeck, { at: "2026-11-02T10:40", data: [serving(tasks, { overdue: 2 })] });
+ * await deck.key(0, 0).tap();
+ * expect(deck.key(0, 0).texts).toEqual(["2"]);
+ * ```
+ *
  * @param deck - The deck, from `defineDeck`.
  * @param options - When it starts, and what each polled source serves.
  * @returns The running test deck, once what was served reached it.
@@ -428,7 +469,7 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  *
  * @public
  */
-export async function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck> {
+export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<TestDeck> {
   const world = new RecordingWorld();
   for (const { source, data } of options.data ?? []) world.serve(source, data);
   const running = mountDeck(deck, { at: localTime(options.at), world, log: () => undefined });
@@ -474,6 +515,8 @@ function testDeck(running: MountedDeck, world: RecordingWorld): TestDeck {
     await settle(running, world);
   };
 
+  const stripFace = shown(running, (each) => each.stripLayer);
+
   const holdFor = () => {
     running.advanceTo(new Date(running.clock.getTime() + HOLD_MS));
   };
@@ -513,18 +556,12 @@ function testDeck(running: MountedDeck, world: RecordingWorld): TestDeck {
             holdFor();
             running.dialUp(number);
           }),
-        touch: () => act(() => { running.touch(number); }),
+        tap: () => act(() => { running.touch(number); }),
       });
     },
-    strip: {
-      get layer() {
-        return running.stripLayer.shows;
-      },
-      get texts() {
-        return running.stripLayer.texts;
-      },
+    strip: Object.assign(Object.create(stripFace) as ShownControl, {
       tap: () => act(() => { running.touch(1); }),
-    },
+    }),
     advance: (ms) => act(() => { running.advanceTo(new Date(running.clock.getTime() + ms)); }),
     flipTo: (page) => act(() => { running.pageShown(page); }),
     replug: () => act(() => { running.replugged(); }),
