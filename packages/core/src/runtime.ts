@@ -407,7 +407,10 @@ export function heldRuns(deck: MountedDeck): number {
  * @returns The running deck.
  * @throws Error with the deck's refusals: a deck with no page, placements
  * off the grid or overlapping (but a container over keys), a dial or strip
- * layer placed on a page, two pages with one name, a page that `start` or a
+ * layer placed on a page, two pages with one name, two sources or feeds
+ * with one name (refused when the second is first read: at mount for every
+ * one a control reads while the first frame draws, later for one read only
+ * after other data arrived), a page that `start` or a
  * press value names but no page has, a key placed twice whose presses
  * change UI state or are functions, and UI state made while the first frame
  * draws.
@@ -434,6 +437,8 @@ class Running {
   /** Where each placed key sits, as `page row,column`, in page order. */
   private readonly places = new Map<Key, string[]>();
   private readonly sourceStates = new Map<Source<unknown>, SourceState>();
+  /** The source or feed each name has been read as, so two with one name are refused. */
+  private readonly sourceNames = new Map<string, Source<unknown>>();
   private readonly overlays = new Map<Source<unknown>, Overlay[]>();
   private readonly values = new Map<StateDefinition, StateEntry>();
   private readonly stateVersions = new Map<StateDefinition, number>();
@@ -719,6 +724,11 @@ class Running {
     let state = this.sourceStates.get(source);
     if (state === undefined) {
       const internals = sourceInternals(source);
+      const named = this.sourceNames.get(source.name);
+      if (named !== undefined && named !== source) {
+        throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
+      }
+      this.sourceNames.set(source.name, source);
       const created: SourceState = {
         source,
         value: undefined,

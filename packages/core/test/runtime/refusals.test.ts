@@ -14,12 +14,39 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, across, at, container, defineDeck, defineRoles, defineStyle, dial, key, mountDeck, page, showPage, state, type Do } from "../../src/index.js";
+import { STREAM_DECK_PLUS_XL, across, at, container, defineDeck, defineRoles, defineStyle, defineFeed, defineSource, dial, key, mountDeck, page, showPage, state, type Do, type View } from "../../src/index.js";
 import { MONDAY, label, onePage, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
 
 const fixWhereToMake = "Make it in the key's factory, a container's content, or at module scope.";
+
+describe("two sources or feeds with one name", () => {
+  // Bug: a source's name was documented as unique within a deck but nothing checked it.
+  const fetch = () => Promise.resolve({ n: 0 });
+  const connect = () => Promise.resolve();
+  const reads = (...sources: readonly Parameters<View["data"]>[0][]) =>
+    onePage(...sources.map((source, column) => at(0, column, key({ read: (view) => view.data(source), show: () => label("x") }))));
+  const refusal = 'Two sources or feeds are named "tasks". Give each source and feed its own name.';
+
+  it("are refused when the deck mounts and both are read while the first frame draws", () => {
+    const first = defineSource({ name: "tasks", shape: { n: "integer" }, fetch });
+    const second = defineSource({ name: "tasks", shape: { n: "integer" }, fetch });
+    expect(() => mount(reads(first, second))).toThrow(refusal);
+  });
+
+  it("are refused for a source and a feed that share a name", () => {
+    const polled = defineSource({ name: "tasks", shape: { n: "integer" }, fetch });
+    const pushed = defineFeed({ name: "tasks", keep: 1, shape: { n: "integer" }, connect });
+    expect(() => mount(reads(polled, pushed))).toThrow(refusal);
+  });
+
+  it("do not refuse one source read by two keys, or sources with different names", () => {
+    const tasks = defineSource({ name: "tasks", shape: { n: "integer" }, fetch });
+    const other = defineSource({ name: "other", shape: { n: "integer" }, fetch });
+    expect(() => mount(reads(tasks, tasks, other))).not.toThrow();
+  });
+});
 
 describe("a Do that no action, message or showPage made", () => {
   // Do is opaque: a hand-built one carries no target, so performing it is refused.
