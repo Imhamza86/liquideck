@@ -3,7 +3,7 @@
  * and the focus and Night keys on row 0, and the cascade over row 1 while a
  * ring has it open; Tasks has the grid, one armed state per column.
  */
-import { across, at, defineDeck, page } from "@liquideck/core/next";
+import { across, at, defineDeck, page } from "@liquideck/core";
 import { cascadeRow } from "./keys/cascade.js";
 import { focusDial, focusKey } from "./keys/focus.js";
 import { perColumn } from "./keys/grid.js";

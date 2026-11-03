@@ -4,8 +4,8 @@
  * answers; the last counts marked stale when it stops answering; Forecast
  * on a hold. Every expected tree is written from the design.
  */
-import { Ring } from "@liquideck/core/next";
-import { serving, startDeck } from "@liquideck/testing/next";
+import { Ring } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { omnifocus } from "../src/sources/omnifocus.js";

@@ -3,8 +3,8 @@
  *
  * @see ../src/keys/toggle.tsx
  */
-import { Words } from "@liquideck/core/next";
-import { startDeck } from "@liquideck/testing/next";
+import { Words } from "@liquideck/core";
+import { startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import deck from "../src/deck.js";

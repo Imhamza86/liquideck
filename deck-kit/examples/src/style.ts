@@ -4,7 +4,7 @@
  * keys at half, the focus timer and the Night key as drawn, every other key
  * blank, and the strip in dim red. The look is worked out once a frame.
  */
-import { defineStyle, dim, recolor, type Node } from "@liquideck/core/next";
+import { defineStyle, dim, recolor, type Node } from "@liquideck/core";
 import { roles } from "./roles.js";
 import { night } from "./state/night.js";
 

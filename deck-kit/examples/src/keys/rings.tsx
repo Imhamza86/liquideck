@@ -6,7 +6,7 @@
  * are not a list: no data yet, zero, stale, an expected change not yet
  * reported.
  */
-import { Ring, key, type Color } from "@liquideck/core/next";
+import { Ring, key, type Color } from "@liquideck/core";
 import { omnifocus, openForecast, type List } from "../sources/omnifocus.js";
 import { roles } from "../roles.js";
 import { cascade, openList } from "../state/cascade.js";

@@ -9,7 +9,7 @@
  * control, change where it is placed here; this is the only module that
  * places controls.
  */
-import { across, at, defineDeck, page } from "@liquideck/core/next";
+import { across, at, defineDeck, page } from "@liquideck/core";
 
 import { attention } from "./keys/attention.js";
 import { avDial } from "./keys/av-dial.js";

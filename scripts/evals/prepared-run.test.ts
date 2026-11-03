@@ -42,7 +42,7 @@ import type { Located, Observation } from "./truth.ts";
 const ROOT = new URL("../../", import.meta.url).pathname;
 
 /** The OmniFocus source and its one action, as the curator would write them. */
-const SOURCES = `import { action, defineActions, defineSource } from "@liquideck/core/next";
+const SOURCES = `import { action, defineActions, defineSource } from "@liquideck/core";
 
 export const omnifocus = defineSource({
   name: "omnifocus",
@@ -59,8 +59,8 @@ export const { openPerspective } = defineActions({
 `;
 
 /** The three count keys: a ring in the key's colour, its count inside, its label beneath. */
-const KEYS = `import { Ring, key } from "@liquideck/core/next";
-import type { Color, Key } from "@liquideck/core/next";
+const KEYS = `import { Ring, key } from "@liquideck/core";
+import type { Color, Key } from "@liquideck/core";
 
 import { omnifocus, openPerspective } from "../sources/omnifocus.js";
 
@@ -87,7 +87,7 @@ export const dueSoon = countKey("dueSoon", "due soon", "#ffcc00", "Due Soon");
 `;
 
 /** The deck: the counter where the starter put it, and the three count keys beside it. */
-const DECK = `import { across, at, defineDeck, page } from "@liquideck/core/next";
+const DECK = `import { across, at, defineDeck, page } from "@liquideck/core";
 
 import { counter } from "./keys/counter.js";
 import { dueSoon, dueToday, pastDue } from "./keys/omnifocus.js";

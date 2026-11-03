@@ -13,7 +13,17 @@ Say which design language the keys will follow. The rule: match the app the keys
 
 ## 2. The ask is underspecified
 
-The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show, and which keys move together (whether a mode or a choice is one key's own, shared by a group, or the whole deck's). Say which one is recommended and why. When words will not decide it, build a throwaway prototype on the test deck and tell the user what each option's key shows and does, from what the test deck reports. Then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
+The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show, and which keys move together (whether a mode or a choice is one key's own, shared by a group, or the whole deck's). Say which one is recommended and why. When words will not decide it, build a throwaway prototype on the test deck and show the user a picture of each option: serialize the test key's finished `shows` tree with `keySvg` from `@liquideck/core`, save the SVG, and display it with the host's image viewer or a browser screenshot. Supply a fixed moment to preview motion, and show more than one moment when motion is the choice. Describe what a press does alongside the picture. Then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
+
+The complete throwaway prototype is [`examples/test/preview.tsx`](../../examples/test/preview.tsx); run it with the project's JSX tooling. It runs no actions and fetches nothing. Its output is `proposal.svg`. The preview uses the same serializer as the device.
+
+From [`test/preview.tsx`](../../examples/test/preview.tsx):
+
+```tsx
+const live = await startDeck(prototype, { at: "2026-11-02T10:40" });
+const image = keySvg(live.key(0, 0).shows, new Date("2026-11-02T10:40:00.300"));
+await writeFile("proposal.svg", image);
+```
 
 ## 3. Data access and the permission prompt
 

@@ -20,7 +20,7 @@
  * not for one unit.
  */
 
-import type { DeckDescription } from "@liquideck/core/next";
+import type { DeckDescription } from "@liquideck/core";
 import { zipSync } from "fflate";
 
 import { PAGE_SETTING } from "./elgato.js";

@@ -13,7 +13,7 @@ the deck.
 
 Deck-kit teaches LiquiDeck's model: a deck reads data, UI state and the
 clock, and draws SVG, written as JSX. The authoring API is
-`@liquideck/core/next`, and the test deck is `@liquideck/testing/next`.
+`@liquideck/core`, and the test deck is `@liquideck/testing`.
 
 ## What is here
 

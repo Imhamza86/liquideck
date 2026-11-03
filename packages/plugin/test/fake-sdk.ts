@@ -21,7 +21,7 @@
  * projects test against `@liquideck/testing`, never against this.
  */
 
-import { KEY_IMAGE_MS, MAX_BACKLOG_MS, STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
+import { BEAT_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
 import type { DeviceFacts, DeviceType } from "@liquideck/core";
 
 import type { DeckListeners, DeckSdk, SlotController, SlotCoordinates } from "../src/sdk.js";
@@ -70,8 +70,8 @@ export interface FakeSdkOptions {
   /**
    * The longest an image may wait in the modelled FIFO before the fake
    * fails, in ms. The app's own FIFO never fails, it only lags; this is the
-   * lag the plugin promises never to cause. Defaults to core's
-   * `MAX_BACKLOG_MS`.
+   * lag the plugin promises never to cause. Defaults to one beat
+   * (`BEAT_MS`): what the deck sends in a beat drains within it.
    */
   readonly maxBacklogMs?: number;
 }
@@ -168,6 +168,9 @@ export interface FakeSdk extends DeckSdk {
   setFeedbackLayout(context: string, layout: StripLayout): void;
 }
 
+/** The time the app's queue spends on one image, in ms: the deck's image budget, `IMAGES_PER_SECOND`, as a service time. */
+const IMAGE_MS = 1000 / IMAGES_PER_SECOND;
+
 /** The one image encoding the app is known to draw. */
 const BASE64_IMAGE = /^data:image\/(svg\+xml|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 
@@ -180,7 +183,7 @@ const BASE64_IMAGE = /^data:image\/(svg\+xml|png|jpeg);base64,[A-Za-z0-9+/]+=*$/
 export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
   const device = deviceFacts(options.device ?? STREAM_DECK_PLUS_XL);
   const now = options.now ?? (() => 0);
-  const maxBacklogMs = options.maxBacklogMs ?? MAX_BACKLOG_MS;
+  const maxBacklogMs = options.maxBacklogMs ?? BEAT_MS;
 
   const calls: RecordedCall[] = [];
   const visible = new Map<string, { controller: SlotController; coordinates: KeySlot | undefined }>();
@@ -220,7 +223,7 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
       );
     }
     const current = now();
-    fifoFreeAt = Math.max(current, fifoFreeAt) + KEY_IMAGE_MS;
+    fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {
       throw new Error(

@@ -1,6 +1,6 @@
 ---
 name: draw-a-key
-description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core/next`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, and the deck's look by time of day or mode. It gives the drawing tree, the parts, declared animation, lookup tables for looks, and the deck style by role.
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, and the deck's look by time of day or mode. It gives the drawing tree, the parts, declared animation, lookup tables for looks, and the deck style by role.
 ---
 
 # Draw a key
@@ -17,7 +17,7 @@ may cross a slice boundary on the device.
 
 ## The frame form
 
-Pictures are written as JSX. The project's `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource": "@liquideck/core/next"`, and a file that draws ends in `.tsx`. There is no React and no runtime dependency. `<rect width={10} height={10} />` is the node `{ type: "rect", width: 10, height: 10 }`, and `<Ring … />` is exactly `Ring({ … })`. Children are flattened, and the nothing a condition yields (`false`, `null`, `undefined`) is dropped, so `{count > 0 && <path … />}` draws the path only when there is a count. There are no hooks: a component is a function from props to a node.
+Pictures are written as JSX. The project's `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource": "@liquideck/core"`, and a file that draws ends in `.tsx`. There is no React and no runtime dependency. `<rect width={10} height={10} />` is the node `{ type: "rect", width: 10, height: 10 }`, and `<Ring … />` is exactly `Ring({ … })`. Children are flattened, and the nothing a condition yields (`false`, `null`, `undefined`) is dropped, so `{count > 0 && <path … />}` draws the path only when there is a count. There are no hooks: a component is a function from props to a node.
 
 The elements are `g`, `rect`, `circle`, `ellipse`, `line`, `path`, `polygon`,
 `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop` and
@@ -190,7 +190,7 @@ From [`src/style.ts`](../../examples/src/style.ts):
  * keys at half, the focus timer and the Night key as drawn, every other key
  * blank, and the strip in dim red. The look is worked out once a frame.
  */
-import { defineStyle, dim, recolor, type Node } from "@liquideck/core/next";
+import { defineStyle, dim, recolor, type Node } from "@liquideck/core";
 import { roles } from "./roles.js";
 import { night } from "./state/night.js";
 
@@ -226,7 +226,7 @@ From [`src/roles.ts`](../../examples/src/roles.ts):
  * What the deck's style calls each kind of control. A key names its role
  * as `roles.omnifocus`, so a misspelt role does not compile.
  */
-import { defineRoles } from "@liquideck/core/next";
+import { defineRoles } from "@liquideck/core";
 
 export const roles = defineRoles("omnifocus", "focus", "night", "page");
 ```
@@ -243,8 +243,8 @@ From [`test/night.test.tsx`](../../examples/test/night.test.tsx):
  * is blank. The expected trees are the keys' own, restyled as the style
  * table says.
  */
-import { Icon, Ring, dim } from "@liquideck/core/next";
-import { serving, startDeck } from "@liquideck/testing/next";
+import { Icon, Ring, dim } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { omnifocus } from "../src/sources/omnifocus.js";

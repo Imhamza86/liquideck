@@ -8,7 +8,7 @@
  * Which key is armed is UI state the key is handed, not state it makes, so
  * the caller decides what is coupled (./grid.ts).
  */
-import { Words, key, state, type Color, type Do, type Message } from "@liquideck/core/next";
+import { Words, key, state, type Color, type Do, type Message } from "@liquideck/core";
 import { completeTask, omnifocus, openForecast, openTask, type List } from "../sources/omnifocus.js";
 import { roles } from "../roles.js";
 

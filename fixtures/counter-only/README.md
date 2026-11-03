@@ -1,13 +1,13 @@
 # counter-only
 
 A LiquiDeck user project: the folder a user's agent owns. It holds one key,
-the counter, written against `@liquideck/core/next` with its pictures in
-JSX, and proven on the test deck from `@liquideck/testing/next`. It is the
+the counter, written against `@liquideck/core` with its pictures in
+JSX, and proven on the test deck from `@liquideck/testing`. It is the
 project every eval run starts from, and the fixture the recorded scenarios
 change.
 
 `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource":
-"@liquideck/core/next"`, so a file that draws ends in `.tsx`.
+"@liquideck/core"`, so a file that draws ends in `.tsx`.
 
 `src/` has one place for each part of a deck:
 

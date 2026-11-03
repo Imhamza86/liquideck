@@ -6,8 +6,8 @@
  *
  * @see ../src/keys/attention.tsx
  */
-import { Breathe, Icon } from "@liquideck/core/next";
-import { startDeck } from "@liquideck/testing/next";
+import { Breathe, Icon } from "@liquideck/core";
+import { startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import deck from "../src/deck.js";

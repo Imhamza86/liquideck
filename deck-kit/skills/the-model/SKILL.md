@@ -1,6 +1,6 @@
 ---
 name: the-model
-description: This skill should be used before writing or reading the code of a LiquiDeck deck built on `@liquideck/core/next`. Typical triggers are a key that must remember something, a press that changes the world, a timer or a mode, two keys that should or should not move together, and a question about what a key will show after an interaction. It gives the model's three things (data, UI state and the clock) and the rules that follow from them.
+description: This skill should be used before writing or reading the code of a LiquiDeck deck built on `@liquideck/core`. Typical triggers are a key that must remember something, a press that changes the world, a timer or a mode, two keys that should or should not move together, and a question about what a key will show after an interaction. It gives the model's three things (data, UI state and the clock) and the rules that follow from them.
 ---
 
 # Data, UI state and the clock
@@ -16,7 +16,7 @@ that appears over part of a page. A picture is SVG, written as JSX,
 and motion is declared in it and timed by the deck's one clock. The deck's
 style restyles every finished picture by the key's role.
 
-Everything below is in the declaration files `@liquideck/core/next` ships,
+Everything below is in the declaration files `@liquideck/core` ships,
 with a doc comment on every symbol. Read them; this skill says which rule
 each part serves.
 
@@ -91,7 +91,7 @@ From [`src/state/night.ts`](../../examples/src/state/night.ts):
  * tap. It is the deck's, made at module scope, because the style and the
  * Night key both read it.
  */
-import { state } from "@liquideck/core/next";
+import { state } from "@liquideck/core";
 
 /** 08:00 on the morning after `now`, or on the same morning before 08:00. */
 function nextMorning(now: Date): Date {
@@ -179,7 +179,7 @@ From [`src/keys/grid.ts`](../../examples/src/keys/grid.ts):
  * list, one key per operation. The key is written once (./ops), and what is
  * coupled is decided only by where `armedState()` is called.
  */
-import { columns, type Key } from "@liquideck/core/next";
+import { columns, type Key } from "@liquideck/core";
 import type { List } from "../sources/omnifocus.js";
 import { LISTS, OPS_IN_ORDER, armedState, opKey, type Op } from "./ops.js";
 

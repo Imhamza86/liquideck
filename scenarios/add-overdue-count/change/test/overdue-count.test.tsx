@@ -6,8 +6,8 @@
  *
  * @see ../src/keys/overdue-count.tsx
  */
-import { Words } from "@liquideck/core/next";
-import { serving, startDeck } from "@liquideck/testing/next";
+import { Words } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import deck from "../src/deck.js";

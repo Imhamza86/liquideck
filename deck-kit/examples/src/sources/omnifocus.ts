@@ -14,7 +14,7 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { action, defineActions, defineSource } from "@liquideck/core/next";
+import { action, defineActions, defineSource } from "@liquideck/core";
 import { completeTask as complete, queryTasks, type CliOutput, type TaskQueryOptions } from "@ofocus/sdk";
 
 const run = promisify(execFile);

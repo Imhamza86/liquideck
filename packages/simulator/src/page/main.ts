@@ -12,7 +12,7 @@
  */
 
 import deck from "liquideck:deck";
-import { liveWorld } from "@liquideck/core/next";
+import { liveWorld } from "@liquideck/core";
 
 import { mountDeckViewer } from "../deck-viewer.js";
 import { devServerSecrets } from "../dev-secrets.js";

@@ -3,7 +3,7 @@
  * step bundles this deck, and the test proves the stored secret's value
  * reaches no file the pack writes. The fetch never runs in the test.
  */
-import { at, defineDeck, defineSource, key, page } from "@liquideck/core/next";
+import { at, defineDeck, defineSource, key, page } from "@liquideck/core";
 
 /** A source that needs the macts key and serves a fixed count. */
 const tasks = defineSource({

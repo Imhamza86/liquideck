@@ -90,10 +90,10 @@ project was not this scenario's fixture.
 
 The results in `results/` and their grades in `results/grades/` were
 recorded on arms that came before this model, each named in its file's
-`arm`: `scale-01` and `scale-02` on `today` (buttons, flows and a layout;
-both were prepared as `omnifocus-counts`, before this scenario existed,
-and relabelled), `wd-jsx-01` and `wd-jsx-03` on `v2-jsx` (an earlier
-draft of this model, in JSX), and `wd-obj-01` and `wd-obj-02` on
-`v2-objects` (that draft with trees written as object calls). They are
+`arm`: `scale-01` and `scale-02` used buttons, flows and a layout; both
+were prepared as `omnifocus-counts` before this scenario existed and relabelled.
+`wd-jsx-01` and `wd-jsx-03` used the earlier JSX draft of the model, and
+`wd-obj-01` and `wd-obj-02` used the object-form study arm. Each
+record retains its original arm label. They are
 kept as they were graded: `pnpm run check:evals` checks their shape, and
 `score.ts` refuses to score them again.

@@ -9,8 +9,8 @@
  * Which level a turn goes to is UI state the dial owns: `avDial()` makes
  * it, starting on volume.
  */
-import { Lines, dial, state, step } from "@liquideck/core/next";
-import type { Dial } from "@liquideck/core/next";
+import { Lines, dial, state, step } from "@liquideck/core";
+import type { Dial } from "@liquideck/core";
 
 import { audio, setVolume } from "../sources/audio.js";
 import { display, setBrightness } from "../sources/display.js";

@@ -3,7 +3,7 @@
  * list, one key per operation. The key is written once (./ops), and what is
  * coupled is decided only by where `armedState()` is called.
  */
-import { columns, type Key } from "@liquideck/core/next";
+import { columns, type Key } from "@liquideck/core";
 import type { List } from "../sources/omnifocus.js";
 import { LISTS, OPS_IN_ORDER, armedState, opKey, type Op } from "./ops.js";
 

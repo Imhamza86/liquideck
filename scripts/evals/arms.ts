@@ -16,9 +16,8 @@ export const ARM = "jsx" as const;
 
 /**
  * The arms results were recorded on before {@link ARM}, as their files name
- * them: `today` (buttons, flows and a layout, with frames as render
- * descriptions), `v2-jsx` (an earlier draft of this model, in JSX) and
- * `v2-objects` (the same draft with trees written as object calls).
+ * them. These labels are archival data, not alternate authoring modes.
+ * Their matching records retain the vocabulary used when they were made.
  */
 export const HISTORY_ARMS = ["today", "v2-jsx", "v2-objects"] as const;
 

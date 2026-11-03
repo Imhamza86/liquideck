@@ -4,7 +4,7 @@
  * the record it writes; the key and the dial read the same record, so they
  * agree.
  */
-import { serving, startDeck } from "@liquideck/testing/next";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { focus } from "../src/sources/focus.js";

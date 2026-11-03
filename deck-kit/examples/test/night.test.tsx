@@ -4,8 +4,8 @@
  * is blank. The expected trees are the keys' own, restyled as the style
  * table says.
  */
-import { Icon, Ring, dim } from "@liquideck/core/next";
-import { serving, startDeck } from "@liquideck/testing/next";
+import { Icon, Ring, dim } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { omnifocus } from "../src/sources/omnifocus.js";

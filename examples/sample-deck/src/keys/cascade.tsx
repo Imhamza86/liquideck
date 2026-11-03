@@ -13,8 +13,8 @@
  * Which task is chosen is the container's own UI state, made in `content`,
  * so it is dropped when the row closes and the row opens on the list again.
  */
-import { Words, container, key, state } from "@liquideck/core/next";
-import type { Message, View } from "@liquideck/core/next";
+import { Words, container, key, state } from "@liquideck/core";
+import type { Message, View } from "@liquideck/core";
 
 import { completeTask, tasks } from "../sources/tasks.js";
 import { cascade } from "../state/cascade.js";

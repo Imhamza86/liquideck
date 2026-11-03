@@ -6,8 +6,8 @@
  * off. The key draws it as words fitted to the key, so it reads `off`, then
  * `on` after the first tap, then `off` again after the second.
  */
-import { Words, key, state } from "@liquideck/core/next";
-import type { Key } from "@liquideck/core/next";
+import { Words, key, state } from "@liquideck/core";
+import type { Key } from "@liquideck/core";
 
 /**
  * A key that flips between on and off on each tap, with its own switch.

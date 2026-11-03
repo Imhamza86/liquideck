@@ -12,7 +12,7 @@
  */
 
 import streamDeck from "@elgato/streamdeck";
-import { liveWorld } from "@liquideck/core/next";
+import { liveWorld } from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
 
 import { loadDeckModule } from "./deck-module.js";

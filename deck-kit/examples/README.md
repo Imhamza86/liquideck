@@ -1,10 +1,10 @@
 # A small deck, as an example
 
-The `src/` and `test/` of a user project on `@liquideck/core/next`, which the
+The `src/` and `test/` of a user project on `@liquideck/core`, which the
 skills quote. Every file type-checks against the API. It is an example to
 read, not a project to copy: a user's deck is built from the user's design.
 
-Its pictures are JSX. A project like it sets `"jsx": "react-jsx"` and `"jsxImportSource": "@liquideck/core/next"` in `tsconfig.json`, and a file that draws ends in `.tsx`.
+Its pictures are JSX. A project like it sets `"jsx": "react-jsx"` and `"jsxImportSource": "@liquideck/core"` in `tsconfig.json`, and a file that draws ends in `.tsx`.
 
 What it shows, and which skill explains it:
 

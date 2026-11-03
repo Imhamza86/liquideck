@@ -18,7 +18,7 @@ macOS only for now.
 
 The build phase built the foundation and three examples (a counter, a toggle and an attention key). The legibility phase that followed asked whether a fresh agent can reliably make changes from a single prompt, and answered it by replacing the programming model: `docs/legibility-phase.md` is that phase's design, and `docs/research/paradigm-assessment.md` records why the model changed and how the new one was validated.
 
-What is in flight now is putting the model on every surface: the test deck has it, and the plugin and the real deck come next. Treat the examples as rewritable whenever an eval says so.
+The test deck, browser simulator and plugin share the same mounted-deck surface contract. Device validation remains necessary for page following, strip feedback and the frame budget. Treat the examples as rewritable whenever an eval says so.
 
 ## Architecture
 
@@ -44,13 +44,14 @@ Deck-kit's `the-model` skill teaches the model to the agents that write decks, a
 ### Surfaces
 
 * Core owns all state and logic and talks to a surface through two narrow channels: pictures out, input events in.
-* The test deck (headless, for tests) and the real deck (an Elgato SDK adapter) sit behind that interface.
+* The test deck (headless, for tests), browser simulator and real deck (an Elgato SDK adapter) sit behind that interface.
 * Every press on the deck is delegated to the plugin. The Stream Deck app only knows what to draw.
 
 ### Packages
 
 * core: the model, the authoring API, device facts, the drawing and its projection, and strip slicing. It never imports the Elgato SDK.
 * testing: the user-facing test library, including the test deck. User projects use it as a dev dependency.
+* simulator: the browser surface and development server for a JSX deck. It never depends on the test library.
 * plugin: the Stream Deck plugin. It is the only package that imports the Elgato SDK.
 * secrets: the user's secret store, outside every project, which the deck reads a source's secrets from, and the `liquideck-secrets` command that stores one.
 

@@ -20,7 +20,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { DeckDescription } from "@liquideck/core/next";
+import type { DeckDescription } from "@liquideck/core";
 import { build, type Plugin } from "esbuild";
 
 import { KEY_ACTION_NAME, KEY_ACTION_UUID, PLUGIN_NAME, PLUGIN_UUID } from "../manifest.js";
@@ -98,7 +98,7 @@ function describing(deckModule: string): Plugin {
     setup(pluginBuild) {
       pluginBuild.onResolve({ filter: /^liquideck:describe$/ }, () => ({ path: DESCRIBE_MODULE, namespace: "describe" }));
       pluginBuild.onLoad({ filter: /.*/, namespace: "describe" }, () => ({
-        contents: `import deck from ${JSON.stringify(deckModule)};\nimport { describeDeck } from "@liquideck/core/next";\nexport default describeDeck(deck);\n`,
+        contents: `import deck from ${JSON.stringify(deckModule)};\nimport { describeDeck } from "@liquideck/core";\nexport default describeDeck(deck);\n`,
         resolveDir: dirname(deckModule),
         loader: "js",
       }));
@@ -131,7 +131,7 @@ export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult
     format: "esm",
     target: "node24",
     jsx: "automatic",
-    jsxImportSource: "@liquideck/core/next",
+    jsxImportSource: "@liquideck/core",
     banner: { js: REQUIRE_SHIM },
     legalComments: "none",
     logLevel: "silent",

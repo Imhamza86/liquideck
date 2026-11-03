@@ -6,8 +6,8 @@
  * zero. The key reads the count and draws it as words fitted to the key,
  * so it reads `0`, then `1` after the first tap, and so on.
  */
-import { Words, key, state } from "@liquideck/core/next";
-import type { Key } from "@liquideck/core/next";
+import { Words, key, state } from "@liquideck/core";
+import type { Key } from "@liquideck/core";
 
 /**
  * A key that counts taps, with its own count.

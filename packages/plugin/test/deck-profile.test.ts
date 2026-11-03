@@ -9,7 +9,7 @@
  * @see ../../../findings/05-generated-profile.md
  */
 import { STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
-import { at, defineDeck, describeDeck, dial, key, page, stripLayer } from "@liquideck/core/next";
+import { at, defineDeck, describeDeck, dial, key, page, stripLayer } from "@liquideck/core";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 

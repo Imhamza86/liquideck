@@ -1,19 +1,19 @@
 ---
 name: build-a-key
-description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core/next`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check`.
+description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check`.
 ---
 
 # Build a key
 
-A user project on `@liquideck/core/next` has its code in a few places under
+A user project on `@liquideck/core` has its code in a few places under
 `src/`, each written by the role that owns it (`the-model` has the table).
 The walk goes through them in this order, because each step is typed by the
 one before. Nothing is written outside these places.
 
 ## 0. Learn the API from what ships
 
-The authoring API is the declaration files `@liquideck/core/next` ships, with
-a doc comment on every symbol. `@liquideck/testing/next` documents the test
+The authoring API is the declaration files `@liquideck/core` ships, with
+a doc comment on every symbol. `@liquideck/testing` documents the test
 deck the same way. Read the symbols a step needs before writing it, and read
 the project's existing files in the same place for the house style. The
 project's `README.md` says what is already there. `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`
@@ -140,7 +140,7 @@ From [`src/deck.ts`](../../examples/src/deck.ts):
  * and the focus and Night keys on row 0, and the cascade over row 1 while a
  * ring has it open; Tasks has the grid, one armed state per column.
  */
-import { across, at, defineDeck, page } from "@liquideck/core/next";
+import { across, at, defineDeck, page } from "@liquideck/core";
 import { cascadeRow } from "./keys/cascade.js";
 import { focusDial, focusKey } from "./keys/focus.js";
 import { perColumn } from "./keys/grid.js";
@@ -204,8 +204,8 @@ From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
  * answers; the last counts marked stale when it stops answering; Forecast
  * on a hold. Every expected tree is written from the design.
  */
-import { Ring } from "@liquideck/core/next";
-import { serving, startDeck } from "@liquideck/testing/next";
+import { Ring } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { omnifocus } from "../src/sources/omnifocus.js";
@@ -244,7 +244,7 @@ From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
  * once, because `completeTask` expects it gone, and a refusal brings it
  * back. Twenty seconds with no tap closes the row.
  */
-import { serving, startDeck } from "@liquideck/testing/next";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { completeTask, omnifocus } from "../src/sources/omnifocus.js";

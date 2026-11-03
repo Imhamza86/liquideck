@@ -4,7 +4,7 @@
  * It closes 20 s after the last tap in it: the close is derived from when
  * it was touched, so nothing has to wake for it.
  */
-import { state, type Message } from "@liquideck/core/next";
+import { state, type Message } from "@liquideck/core";
 import type { List } from "../sources/omnifocus.js";
 
 interface Cascade {

@@ -7,8 +7,8 @@
  *
  * @see ../src/keys/rings.tsx
  */
-import { Ring } from "@liquideck/core/next";
-import { serving, startDeck } from "@liquideck/testing/next";
+import { Ring } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 
 import deck from "../src/deck.js";

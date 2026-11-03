@@ -1,0 +1,283 @@
+/**
+ * The surface contract: what a surface tells a running deck and what the
+ * deck hands back in a frame.
+ *
+ * Inbound, a key or dial goes down and comes up as two inputs, and the deck
+ * measures the press on its own clock: up before `HOLD_MS` is a tap, at or
+ * after it a hold. A dial turns, the strip is touched, the device flips to
+ * a page, a control appears or disappears, the device is replugged.
+ * Outbound, `frame()` holds every control in view whose image is not the
+ * one last given, so a still control is drawn once; a moving one on the
+ * frame tick, or on the beat when more trees move than the app's image
+ * queue takes at the frame rate. `describeDeck` is what a surface lays
+ * itself out from before the deck runs.
+ *
+ * @see https://docs.elgato.com/streamdeck/sdk/references/events-received — the device events a surface turns into these inputs
+ */
+import { describe, expect, it } from "vitest";
+
+import {
+  BEAT_MS,
+  FRAME_MS,
+  HOLD_MS,
+  across,
+  action,
+  at,
+  defineActions,
+  defineDeck,
+  defineEventSource,
+  defineSource,
+  describeDeck,
+  dial,
+  key,
+  mountDeck,
+  page,
+  showPage,
+  state,
+  stripLayer,
+  type Control,
+  type Message,
+  type Node,
+  type Placement,
+} from "../../src/index.js";
+import { MONDAY, hold, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
+
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
+
+/** A tree that is always moving: a label turning once a second. */
+const turning = (text: string): Node => ({ type: "animate", period: 1_000, rotate: [0, 360], children: [label(text)] });
+
+/** The controls of a frame, as `key r,c` and `slice n`. */
+const names = (changed: readonly { control: Control }[]) =>
+  changed.map(({ control }) => (control.kind === "key" ? `key ${String(control.row)},${String(control.column)}` : `slice ${String(control.dial)}`));
+
+/** A placement at every cell of the grid, made by `make` from its row and column. */
+const everywhere = (make: (row: number, column: number) => Parameters<typeof at>[2]): Placement[] =>
+  Array.from({ length: 4 }, (_, row) => Array.from({ length: 9 }, (__, column) => at(row, column, make(row, column)))).flat();
+
+/** A state holding a string, and a key showing it and setting it on a tap. */
+const noting = () => {
+  const note = state({ initial: "initial", on: { set: (_: string, { payload }: Message<string>) => payload } });
+  return { note, shows: (value: string) => key({ read: (view) => view.state(note), show: (n) => label(n), tap: note.set(value) }) };
+};
+
+describe("a frame", () => {
+  it("first holds every key of the page showing, and the strip's six slices only when the deck draws on the strip", () => {
+    const keysOnly = mount(oneKey(key({ show: () => label("x") })));
+    const first = keysOnly.frame();
+    expect(first.page).toBe("p");
+    expect(first.changed).toHaveLength(36);
+    expect(first.changed.every(({ control }) => control.kind === "key")).toBe(true);
+    expect(first.changed[0]?.image.startsWith("data:image/svg+xml;base64,")).toBe(true);
+
+    const withDial = mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", [])], dials: { 3: dial({ slice: () => label("d") }) } }));
+    expect(names(withDial.frame().changed).filter((name) => name.startsWith("slice"))).toEqual(["slice 1", "slice 2", "slice 3", "slice 4", "slice 5", "slice 6"]);
+  });
+
+  it("then holds only the controls whose image changed, and nothing while nothing did", () => {
+    const { shows } = noting();
+    const running = mount(onePage(at(0, 0, shows("set")), at(2, 5, key({ show: () => label("still") }))));
+    running.frame();
+    expect(running.frame().changed).toEqual([]);
+    tap(running, 0, 0);
+    expect(names(running.frame().changed)).toEqual(["key 0,0"]);
+    tap(running, 0, 0);
+    expect(running.frame().changed).toEqual([]);
+  });
+
+  it("is not moving while every tree is still, and moving while one is, which is then drawn on the frame tick", () => {
+    const running = mount(oneKey(key({ show: () => turning("x") })));
+    const first = running.frame();
+    expect(first.moving).toBe(true);
+    running.advanceTo(later(FRAME_MS));
+    expect(names(running.frame().changed)).toEqual(["key 0,0"]);
+    expect(mount(oneKey(key({ show: () => label("x") }))).frame().moving).toBe(false);
+  });
+
+  it("draws moving trees on the beat instead, when more move than the app's image queue takes at the frame rate", () => {
+    const allMoving = mount(onePage(...everywhere((row, column) => key({ show: () => turning(`${String(row)},${String(column)}`) }))));
+    allMoving.frame();
+    allMoving.advanceTo(later(FRAME_MS));
+    expect(allMoving.frame().changed).toEqual([]);
+    allMoving.advanceTo(later(BEAT_MS));
+    expect(allMoving.frame().changed).toHaveLength(36);
+
+    const someMoving = mount(onePage(...everywhere((row, column) => key({ show: () => (row * 9 + column < 33 ? turning("m") : label("still")) }))));
+    someMoving.frame();
+    someMoving.advanceTo(later(FRAME_MS));
+    expect(someMoving.frame().changed).toHaveLength(33);
+  });
+
+  it("leaves out a control that disappeared until it appears again, and then holds it whether or not it changed", () => {
+    const { shows } = noting();
+    const running = mount(onePage(at(0, 0, shows("set")), at(0, 1, key({ show: () => label("still") }))));
+    running.frame();
+    running.disappeared({ kind: "key", row: 0, column: 0 });
+    running.disappeared({ kind: "key", row: 0, column: 1 });
+    tap(running, 0, 0);
+    expect(running.frame().changed).toEqual([]);
+    running.appeared({ kind: "key", row: 0, column: 1 });
+    expect(names(running.frame().changed)).toEqual(["key 0,1"]);
+    running.appeared({ kind: "key", row: 0, column: 0 });
+    expect(names(running.frame().changed)).toEqual(["key 0,0"]);
+  });
+
+  it("holds every control again after a replug, which also fetches every polled source and connects every event source again", () => {
+    const recording = recordingWorld();
+    const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const pushed = defineEventSource({ name: "pushed", keep: 5, shape: { text: "string" }, connect: () => Promise.resolve() });
+    const running = mountDeck(onePage(at(0, 0, key({ read: (view) => [view.data(polled), view.data(pushed)], show: () => null }))), { at: MONDAY, world: recording.world });
+    running.frame();
+    expect([recording.fetched.length, recording.connected.length]).toEqual([1, 1]);
+    running.replugged();
+    expect([recording.fetched.length, recording.connected.length]).toEqual([2, 2]);
+    expect(running.frame().changed).toHaveLength(36);
+  });
+
+  it("names the page the device flipped to, with the keys that differ between the pages", () => {
+    const running = mount(
+      defineDeck({
+        device: "stream-deck-plus-xl",
+        pages: [page("home", [at(0, 0, key({ show: () => label("home") })), at(1, 1, key({ show: () => label("same") }))]), page("away", [at(0, 0, key({ show: () => label("away") })), at(1, 1, key({ show: () => label("same") }))])],
+      }),
+    );
+    running.frame();
+    running.pageShown("away");
+    const frame = running.frame();
+    expect(frame.page).toBe("away");
+    expect(names(frame.changed)).toEqual(["key 0,0"]);
+    expect(running.key(0, 0).texts).toEqual(["away"]);
+  });
+
+  it("names the page a press showed, so a surface that can flip the device follows the deck", () => {
+    const running = mount(defineDeck({ device: "stream-deck-plus-xl", pages: [page("home", [at(0, 0, key({ show: () => null, tap: showPage("away") }))]), page("away", [])] }));
+    tap(running, 0, 0);
+    expect(running.frame().page).toBe("away");
+  });
+});
+
+describe("a key's presses", () => {
+  const pressing = () => {
+    const recording = recordingWorld();
+    const { fire } = defineActions({ fire: action<string>(() => undefined) });
+    const pressed = key({ show: () => null, down: fire("down"), up: fire("up"), tap: fire("tap"), hold: fire("hold") });
+    const running = mountDeck(oneKey(pressed), { at: MONDAY, world: recording.world });
+    return { running, fired: () => recording.runs.map((run) => run.request.payload) };
+  };
+
+  it("fire down on the way down and up on release, with a tap when it came up before HOLD_MS on the deck clock", () => {
+    const { running, fired } = pressing();
+    running.keyDown(0, 0);
+    expect(fired()).toEqual(["down"]);
+    running.advanceTo(later(HOLD_MS - 1));
+    running.keyUp(0, 0);
+    expect(fired()).toEqual(["down", "tap", "up"]);
+  });
+
+  it("fire a hold when it came up at or after HOLD_MS", () => {
+    const { running, fired } = pressing();
+    hold(running, 0, 0);
+    expect(fired()).toEqual(["down", "hold", "up"]);
+  });
+
+  it("do what a tap does on a hold when the key has no hold", () => {
+    const recording = recordingWorld();
+    const { fire } = defineActions({ fire: action<string>(() => undefined) });
+    const running = mountDeck(oneKey(key({ show: () => null, tap: fire("tap") })), { at: MONDAY, world: recording.world });
+    hold(running, 0, 0);
+    expect(recording.runs.map((run) => run.request.payload)).toEqual(["tap"]);
+  });
+
+  it("are measured by key, so two keys down at once each get their own press", () => {
+    const recording = recordingWorld();
+    const { fire } = defineActions({ fire: action<string>(() => undefined) });
+    const pressed = (name: string) => key({ show: () => null, tap: fire(`tap ${name}`), hold: fire(`hold ${name}`) });
+    const running = mountDeck(onePage(across(0, 0, [pressed("a"), pressed("b")])), { at: MONDAY, world: recording.world });
+    running.keyDown(0, 0);
+    running.advanceTo(later(HOLD_MS - 10));
+    running.keyDown(0, 1);
+    running.advanceTo(later(HOLD_MS));
+    running.keyUp(0, 0);
+    running.keyUp(0, 1);
+    expect(recording.runs.map((run) => run.request.payload)).toEqual(["hold a", "tap b"]);
+  });
+
+  it("do nothing on an empty cell", () => {
+    const running = mount(onePage());
+    expect(() => { tap(running, 3, 8); }).not.toThrow();
+  });
+});
+
+describe("a dial and the strip", () => {
+  const dials = () => {
+    const recording = recordingWorld();
+    const { fire } = defineActions({ fire: action<string>(() => undefined) });
+    const layerShowing = state({ initial: false, on: { toggle: (on: boolean) => !on } });
+    const deck = defineDeck({
+      device: "stream-deck-plus-xl",
+      pages: [page("p", [at(0, 0, key({ show: () => null, tap: layerShowing.toggle() }))])],
+      dials: {
+        2: dial({ slice: () => label("two"), press: fire("press"), hold: fire("hold"), turn: (ticks) => fire(`turn ${String(ticks)}`), touch: fire("touch 2") }),
+        5: dial({ slice: () => label("five"), press: fire("press 5") }),
+      },
+      strip: stripLayer({ read: (view) => view.state(layerShowing), draw: (on) => (on ? label("layer") : null), tap: fire("layer tap") }),
+    });
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world });
+    return { running, fired: () => recording.runs.map((run) => run.request.payload) };
+  };
+
+  it("presses on release before HOLD_MS, holds at or after it, and does what a press does on a hold when the dial has no hold", () => {
+    const { running, fired } = dials();
+    running.dialDown(2);
+    running.dialUp(2);
+    running.dialDown(2);
+    running.advanceTo(later(HOLD_MS));
+    running.dialUp(2);
+    running.dialDown(5);
+    running.advanceTo(later(2 * HOLD_MS));
+    running.dialUp(5);
+    expect(fired()).toEqual(["press", "hold", "press 5"]);
+  });
+
+  it("turns with its ticks, clockwise positive", () => {
+    const { running, fired } = dials();
+    running.dialTurn(2, 3);
+    running.dialTurn(2, -1);
+    expect(fired()).toEqual(["turn 3", "turn -1"]);
+  });
+
+  it("is touched on its slice while the layer draws nothing; the layer takes every touch while it draws", () => {
+    const { running, fired } = dials();
+    running.touch(2);
+    running.touch(1);
+    tap(running, 0, 0);
+    running.touch(2);
+    expect(fired()).toEqual(["touch 2", "layer tap"]);
+    expect(running.layer.texts).toEqual(["layer"]);
+    expect(running.dial(2).texts).toEqual(["two"]);
+  });
+
+  it("shows the slices with the layer over them in the frame, which changes every slice when the layer appears", () => {
+    const { running } = dials();
+    running.frame();
+    tap(running, 0, 0);
+    expect(names(running.frame().changed)).toEqual(["key 0,0", "slice 1", "slice 2", "slice 3", "slice 4", "slice 5", "slice 6"].filter((name) => name !== "key 0,0"));
+  });
+});
+
+describe("describeDeck", () => {
+  it("names the device, the pages in order, the dials placed and whether the strip layer is", () => {
+    const deck = defineDeck({
+      device: "stream-deck-plus-xl",
+      pages: [page("work", []), page("home", [])],
+      dials: { 4: dial({ slice: () => null }), 1: dial({ slice: () => null }) },
+      strip: stripLayer({ draw: () => null }),
+    });
+    const described = describeDeck(deck);
+    expect(described.pages).toEqual(["work", "home"]);
+    expect(described.dials).toEqual([1, 4]);
+    expect(described.strip).toBe(true);
+    expect(described.device.type).toBe(13);
+    expect(describeDeck(onePage()).strip).toBe(false);
+  });
+});

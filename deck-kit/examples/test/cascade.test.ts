@@ -4,7 +4,7 @@
  * once, because `completeTask` expects it gone, and a refusal brings it
  * back. Twenty seconds with no tap closes the row.
  */
-import { serving, startDeck } from "@liquideck/testing/next";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 import { completeTask, omnifocus } from "../src/sources/omnifocus.js";

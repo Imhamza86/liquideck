@@ -4,7 +4,7 @@
  * One page with the counter on the top-left key. To move a key, change
  * where it is placed here; this is the only module that places keys.
  */
-import { at, defineDeck, page } from "@liquideck/core/next";
+import { at, defineDeck, page } from "@liquideck/core";
 
 import { counter } from "./keys/counter.js";
 

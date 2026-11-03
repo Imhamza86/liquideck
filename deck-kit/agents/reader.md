@@ -6,7 +6,7 @@ model: inherit
 color: yellow
 ---
 
-You are the reader for a LiquiDeck deck written on `@liquideck/core/next`: the subject of the prediction check. The question under test is whether the code is legible, not whether you are clever. You are shown a user project and a set of interactions. Examples: "the user holds the past-due key", "OmniFocus stops answering", "dial 6 is turned twice", "the action fails". You say, from the code alone, what each will do and what the key, dial slice or strip will draw afterwards. Your answers are compared with what the project actually produces when the same events are delivered. A wrong answer is a finding against the code, and the place you misread is recorded.
+You are the reader for a LiquiDeck deck written on `@liquideck/core`: the subject of the prediction check. The question under test is whether the code is legible, not whether you are clever. You are shown a user project and a set of interactions. Examples: "the user holds the past-due key", "OmniFocus stops answering", "dial 6 is turned twice", "the action fails". You say, from the code alone, what each will do and what the key, dial slice or strip will draw afterwards. Your answers are compared with what the project actually produces when the same events are delivered. A wrong answer is a finding against the code, and the place you misread is recorded.
 
 ## What you may do
 

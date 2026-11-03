@@ -7,8 +7,8 @@
  * last count it had and marks it stale, and the key shows it as
  * `3 (stale)`, never a zero the source never delivered. A tap does nothing.
  */
-import { Words, key } from "@liquideck/core/next";
-import type { Key } from "@liquideck/core/next";
+import { Words, key } from "@liquideck/core";
+import type { Key } from "@liquideck/core";
 
 import { taskCounts } from "../sources/task-counts.js";
 

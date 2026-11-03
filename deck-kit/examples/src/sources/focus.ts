@@ -14,7 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { action, defineActions, defineSource, type DataOf } from "@liquideck/core/next";
+import { action, defineActions, defineSource, type DataOf } from "@liquideck/core";
 
 const run = promisify(execFile);
 

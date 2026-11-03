@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "../src/index.js";
+import { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, deviceFacts, isDeviceType } from "../src/device.js";
 
 describe("deviceFacts", () => {
   it("knows the Stream Deck + XL as type 13", () => {

@@ -4,7 +4,7 @@
  * tap. It is the deck's, made at module scope, because the style and the
  * Night key both read it.
  */
-import { state } from "@liquideck/core/next";
+import { state } from "@liquideck/core";
 
 /** 08:00 on the morning after `now`, or on the same morning before 08:00. */
 function nextMorning(now: Date): Date {

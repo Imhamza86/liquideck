@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { Breathe, FRAME_MS, HOLD_MS, Lines, Words, at, defineDeck, dial, key, page, state, type Message, type World } from "@liquideck/core/next";
+import { Breathe, FRAME_MS, HOLD_MS, Lines, Words, at, defineDeck, dial, key, page, state, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 

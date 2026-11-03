@@ -3,7 +3,7 @@
  * minutes in steps of 5. The only part of the timer that is UI state; the
  * running timer is data (../sources/focus.ts).
  */
-import { state, type Message } from "@liquideck/core/next";
+import { state, type Message } from "@liquideck/core";
 
 export const focusLength = state({
   initial: 25,

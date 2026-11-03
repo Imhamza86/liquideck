@@ -20,7 +20,7 @@ import { manifestVersion } from "../src/manifest.js";
 import { packDeck } from "../src/pack/pack-deck.js";
 import type { PackDeckResult } from "../src/pack/pack-deck.js";
 
-const WHOLE_DECK = new URL("../../../fixtures/model-a-deck-jsx/src/deck.ts", import.meta.url).pathname;
+const WHOLE_DECK = new URL("../../../fixtures/acceptance-deck/src/deck.ts", import.meta.url).pathname;
 
 describe("packDeck", () => {
   let outDir: string;

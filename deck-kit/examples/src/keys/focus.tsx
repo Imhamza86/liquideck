@@ -3,7 +3,7 @@
  * data (../sources/focus.ts), so the two cannot disagree. The look is a
  * table by status, one ring, and a ternary for the text.
  */
-import { Ring, dial, key, type Color, type Press, type View } from "@liquideck/core/next";
+import { Ring, dial, key, type Color, type Press, type View } from "@liquideck/core";
 import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus, type FocusStatus } from "../sources/focus.js";
 import { roles } from "../roles.js";
 import { focusLength } from "../state/focus-length.js";

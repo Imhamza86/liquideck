@@ -28,8 +28,8 @@ describe("findStrayDeclarations", () => {
   });
 
   it("accepts each entry point's rollup, and still reports what no entry names", () => {
-    const files = ["dist/index.d.ts", "dist/next/index.d.ts", "dist/next/jsx-runtime.d.ts", "dist/next/clock.d.ts"];
-    expect(findStrayDeclarations(files, ["dist/index.d.ts", "dist/next/index.d.ts", "dist/next/jsx-runtime.d.ts"])).toEqual(["dist/next/clock.d.ts"]);
+    const files = ["dist/index.d.ts", "dist/jsx-runtime.d.ts", "dist/jsx-dev-runtime.d.ts", "dist/clock.d.ts"];
+    expect(findStrayDeclarations(files, ["dist/index.d.ts", "dist/jsx-runtime.d.ts", "dist/jsx-dev-runtime.d.ts"])).toEqual(["dist/clock.d.ts"]);
   });
 });
 
@@ -38,9 +38,9 @@ describe("rollupPathsOf", () => {
     expect(
       rollupPathsOf({
         ".": { types: "./dist/index.d.ts" },
-        "./next": { types: "./dist/next/index.d.ts" },
+        "./jsx-runtime": { types: "./dist/jsx-runtime.d.ts" },
         "./package.json": "./package.json",
       }),
-    ).toEqual(["dist/index.d.ts", "dist/next/index.d.ts"]);
+    ).toEqual(["dist/index.d.ts", "dist/jsx-runtime.d.ts"]);
   });
 });

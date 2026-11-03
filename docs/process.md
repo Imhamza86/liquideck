@@ -35,17 +35,29 @@ each is a named step. The pieces:
 
 ## Running a deck
 
-A user project's `pnpm test` starts its deck on the test deck from
-`@liquideck/testing`, headless and on a fixed clock. That is how every deck
-in this repository runs today, `examples/sample-deck` included:
+After `pnpm run build`, run the sample deck's tests, preview it in the browser,
+or pack its plugin and profile:
 
 ```bash
 pnpm --filter sample-deck test
+pnpm run dev
+pnpm run build:deck
 ```
 
-after a build. Putting a deck on the real Stream Deck is the plugin's job.
-Its pack command and install steps are written up here when the plugin
-runs decks written in this model.
+`dev` serves `examples/sample-deck/src/deck.ts` in the simulator with live
+sources. `build:deck` packs that same module into `examples/sample-deck/dist/`,
+producing a `.streamDeckPlugin` and a `.streamDeckProfile`. Packing does not
+install either artifact or contact the device.
+
+A user project runs `liquideck-simulator src/deck.ts` for its browser preview
+and `liquideck-plugin pack src/deck.ts` to pack it. Install the generated plugin
+and profile in the Stream Deck app only when the user asks to put it on hardware.
+The pack command prints the paths and the install commands.
+
+Tests use `startDeck` from `@liquideck/testing`: a fixed clock, source reports
+supplied by the test, and recorded actions that never run. For a still image,
+pass a test key's finished `shows` tree to `keySvg` from `@liquideck/core` and
+save the returned SVG. An optional fixed `Date` evaluates its animations.
 
 ## Changing a public API
 

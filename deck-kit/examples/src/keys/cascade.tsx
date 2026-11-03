@@ -9,7 +9,7 @@
  * once because `completeTask` expects it gone, and comes back if OmniFocus
  * refuses; nothing here remembers it.
  */
-import { Words, container, key, state, type Color, type Do, type Message, type View } from "@liquideck/core/next";
+import { Words, container, key, state, type Color, type Do, type Message, type View } from "@liquideck/core";
 import { completeTask, omnifocus, openTask, type List } from "../sources/omnifocus.js";
 import { cascade, openList } from "../state/cascade.js";
 

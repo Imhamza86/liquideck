@@ -4,7 +4,7 @@
  * A runner never reads a project's code to judge it: it bundles the
  * project's `src/deck.ts` with every module under `src/`, imports the bundle,
  * and starts the deck headless with the project's own `startDeck` (from
- * `@liquideck/testing/next`), so the framework that runs is the one the
+ * `@liquideck/testing`), so the framework that runs is the one the
  * project installed. The test deck serves data only when told to, records
  * every action and runs none, so nothing real is touched.
  *
@@ -64,7 +64,7 @@ export interface RuntimeKey {
   hold(): Promise<void>;
 }
 
-/** The test deck, as far as a runner drives it (`startDeck` from `@liquideck/testing/next`). */
+/** The test deck, as far as a runner drives it (`startDeck` from `@liquideck/testing`). */
 export interface RuntimeTestDeck {
   readonly page: string;
   key(row: number, column: number): RuntimeKey;
@@ -128,8 +128,8 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
   const specifier = (file: string): string => JSON.stringify(`./${relative(project, file)}`);
   const contents = [
     `export { default as deck } from ${specifier(deckFile)};`,
-    `export { startDeck } from "@liquideck/testing/next";`,
-    `export { projectTree } from "@liquideck/core/next";`,
+    `export { startDeck } from "@liquideck/testing";`,
+    `export { projectTree } from "@liquideck/core";`,
     ...files.map((file, index) => `import * as m${String(index)} from ${specifier(file)};`),
     `export const modules = [${files.map((_, index) => `m${String(index)}`).join(", ")}];`,
   ].join("\n");
@@ -151,7 +151,7 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     throw new Error(`${relative(project, deckFile)} has no default export, so there is no deck to mount.`);
   }
   if (typeof startDeck !== "function" || typeof projectTree !== "function" || !Array.isArray(modules)) {
-    throw new Error("the project's @liquideck/testing/next and @liquideck/core/next do not export startDeck and projectTree.");
+    throw new Error("the project's @liquideck/testing and @liquideck/core do not export startDeck and projectTree.");
   }
   const exported: unknown[] = (modules as unknown[]).flatMap((module) => (typeof module === "object" && module !== null ? (Object.values(module) as unknown[]) : []));
   const sources = [...new Set(exported.filter(isRuntimeSource))];

@@ -7,7 +7,7 @@
  * default export must be a `Deck`, from `defineDeck`.
  */
 declare module "liquideck:deck" {
-  import type { Deck } from "@liquideck/core/next";
+  import type { Deck } from "@liquideck/core";
 
   const deck: Deck;
   export default deck;

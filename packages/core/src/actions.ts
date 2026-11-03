@@ -1,0 +1,237 @@
+/**
+ * Actions: what changes the world. An action is named by its key in a
+ * group, and calling it with its payload makes a `Do`, which runs nothing:
+ * a press returns it and the runtime performs it.
+ *
+ * A group declares once what its actions share: the secrets their runs are
+ * given, and whether a run of one aborts the group's run before it
+ * (`exclusive`), as a timer that is paused, reset or started again must.
+ *
+ * The runtime reaches an action's run, expected change and group through
+ * {@link doTarget}, which is not part of the authoring API.
+ */
+import type { Do, Effects, Patch } from "./types.js";
+
+/**
+ * What an action's `run` is given.
+ *
+ * @typeParam Secret - The names of the secrets the group declares.
+ *
+ * @public
+ */
+export interface RunContext<Secret extends string> {
+  /** The value of every secret the group declares, by name. */
+  readonly secrets: Readonly<Record<Secret, string>>;
+  /** The deck clock when the run started, on the beat. */
+  readonly now: Date;
+  /** Aborted when the run is superseded in an exclusive group, or the deck stops. */
+  readonly signal: AbortSignal;
+  /**
+   * Wait on the deck clock, snapped to the beat unless `exact`; rejects
+   * when `signal` aborts. A test's `advance` moves it. A property, not a
+   * method, so a run can take it apart from the context: `(_, { after })`.
+   */
+  readonly after: (ms: number, options?: { readonly exact?: boolean }) => Promise<void>;
+}
+
+/**
+ * An action's run: change the world. What it resolves to is performed
+ * next, in order: the way to chain an action of another group.
+ *
+ * @public
+ */
+// `void` is the contract's word for a run that resolves to nothing to perform next.
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+export type Run<Payload, Secret extends string> = (payload: Payload, context: RunContext<Secret>) => Promise<Effects | void> | Effects | void;
+
+/**
+ * One action of a group, made by {@link action}. Its name is its key in the
+ * group.
+ *
+ * @public
+ */
+export interface ActionSpec<Payload, Secret extends string> {
+  /** Carries the payload's type; never set. */
+  readonly __payload?: (payload: Payload) => void;
+  /** Carries the secrets' names; never set. */
+  readonly __secret?: Secret;
+}
+
+/** What `action` records for its group. */
+interface SpecInternals {
+  readonly run: Run<unknown, string>;
+  readonly expect: ((payload: unknown) => Patch | readonly Patch[]) | undefined;
+}
+
+const specs = new WeakMap<object, SpecInternals>();
+
+/**
+ * One action: its run, and what the data becomes when it works (see
+ * `Source.patch`). The payload is the run's first parameter; `expect` and
+ * the secrets the group declares are typed from it and from the group.
+ *
+ * @param run - What the action does to the world.
+ * @param options - `expect`: the change to the data the run makes when it
+ * works, laid over the data from the press until the world reports it.
+ * @returns The action, to be named in `defineActions`.
+ *
+ * @public
+ */
+export function action<Payload, Secret extends string = never>(
+  run: Run<Payload, Secret>,
+  options?: { expect?(payload: Payload): Patch | readonly Patch[] },
+): ActionSpec<Payload, Secret> {
+  const spec: ActionSpec<Payload, Secret> = Object.freeze({});
+  specs.set(spec, {
+    run: run as Run<unknown, string>,
+    expect: options?.expect === undefined ? undefined : (payload) => options.expect?.(payload as Payload) ?? [],
+  });
+  return spec;
+}
+
+/**
+ * Calling an action with its payload makes a `Do`; an action whose run
+ * takes no payload (or `void`) takes nothing.
+ *
+ * @public
+ */
+export type Action<Payload> = (unknown extends Payload
+  ? () => Do
+  : [Payload] extends [never]
+    ? () => Do
+    : // An action whose run's payload is `void` takes nothing.
+      // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+      [Payload] extends [void]
+      ? () => Do
+      : (payload: Payload) => Do) & { readonly actionName: string };
+
+/**
+ * The actions of a group, by name.
+ *
+ * @public
+ */
+export type Actions<Specs> = { readonly [Name in keyof Specs]: Specs[Name] extends ActionSpec<infer Payload, string> ? Action<Payload> : never };
+
+/**
+ * The options a group of actions shares.
+ *
+ * @public
+ */
+export interface ActionGroup<Secret extends string> {
+  /** The secrets every action in the group is given, declared once. */
+  readonly secrets?: readonly Secret[];
+  /** A run of any action in the group aborts the group's run before it: a timer that is paused, reset or started again. */
+  readonly exclusive?: boolean;
+}
+
+/** A group as the runtime holds it: one object per `defineActions` call, so exclusivity is per group. */
+export interface GroupInternals {
+  readonly secrets: readonly string[];
+  readonly exclusive: boolean;
+}
+
+/** What a `Do` made by an action carries for the runtime. */
+export interface ActionTarget {
+  readonly kind: "action";
+  readonly name: string;
+  readonly run: Run<unknown, string>;
+  readonly expect: ((payload: unknown) => Patch | readonly Patch[]) | undefined;
+  readonly group: GroupInternals;
+}
+
+/** What a `Do` made by a UI state's message carries for the runtime. */
+export interface MessageTarget {
+  readonly kind: "message";
+  /** The state definition the message is for (state.ts's `StateDefinition`). */
+  readonly state: object;
+  readonly handler: string;
+}
+
+/** What a `Do` made by `showPage` carries for the runtime. */
+export interface PageTarget {
+  readonly kind: "page";
+  readonly page: string;
+}
+
+/** What the runtime performs for a `Do`. */
+export type DoTarget = ActionTarget | MessageTarget | PageTarget;
+
+const targets = new WeakMap<object, DoTarget>();
+
+/**
+ * Make a `Do` and record what the runtime performs for it.
+ *
+ * @param target - What it performs.
+ * @param name - Its `do`.
+ * @param payload - Its payload; only `has` decides whether it has one.
+ * @param has - Whether a payload was given.
+ * @returns The `Do`, frozen.
+ */
+export function makeDo(target: DoTarget, name: string, payload: unknown, has: boolean): Do {
+  const made: Do = Object.freeze(has ? { do: name, payload } : { do: name });
+  targets.set(made, target);
+  return made;
+}
+
+/**
+ * What the runtime performs for a `Do`.
+ *
+ * @param effect - A `Do` a press returned.
+ * @returns Its target.
+ * @throws TypeError for a `Do` that no action, message or `showPage` made.
+ */
+export function doTarget(effect: Do): DoTarget {
+  const found = targets.get(effect);
+  if (found === undefined) {
+    throw new TypeError(`${JSON.stringify(effect.do)} was not made by an action, a UI state's message or showPage, so the deck cannot perform it.`);
+  }
+  return found;
+}
+
+/** A secret's portable name: shared by source declarations and action groups. */
+const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+
+/**
+ * Actions, named by their keys:
+ * `defineActions({ openApp: action((bundleId: string) => ...) })`.
+ *
+ * @param actions - Each action by its name.
+ * @returns Each action as a function that makes its `Do`.
+ *
+ * @public
+ */
+export function defineActions<const Specs extends Readonly<Record<string, ActionSpec<never, never>>>>(actions: Specs): Actions<Specs>;
+/**
+ * Actions sharing a group's secrets or exclusivity, named by their keys.
+ *
+ * @param group - What the group's actions share.
+ * @param actions - Each action by its name.
+ * @returns Each action as a function that makes its `Do`.
+ * @throws RangeError when a secret's name is malformed or declared twice.
+ *
+ * @public
+ */
+export function defineActions<const Secret extends string, const Specs extends Readonly<Record<string, ActionSpec<never, Secret>>>>(
+  group: ActionGroup<Secret>,
+  actions: Specs,
+): Actions<Specs>;
+export function defineActions(first: object, second?: object): Readonly<Record<string, unknown>> {
+  const [options, named] = (second === undefined ? [{}, first] : [first, second]) as [ActionGroup<string>, Readonly<Record<string, object>>];
+  const secrets = options.secrets ?? [];
+  for (const [index, name] of secrets.entries()) {
+    if (!SECRET_NAME.test(name)) {
+      throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "goveeApiKey".`);
+    }
+    if (secrets.indexOf(name) !== index) throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)} twice.`);
+  }
+  const group: GroupInternals = Object.freeze({ secrets: [...secrets], exclusive: options.exclusive === true });
+  const out: Record<string, unknown> = {};
+  for (const [name, spec] of Object.entries(named)) {
+    const internals = specs.get(spec);
+    if (internals === undefined) throw new TypeError(`The action ${JSON.stringify(name)} was not made by action(...).`);
+    const target: ActionTarget = Object.freeze({ kind: "action", name, run: internals.run, expect: internals.expect, group });
+    const make = (...payload: readonly unknown[]) => makeDo(target, name, payload[0], payload.length > 0);
+    out[name] = Object.assign(make, { actionName: name });
+  }
+  return Object.freeze(out);
+}

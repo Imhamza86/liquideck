@@ -18,35 +18,35 @@ import {
   renderMaterial,
 } from "./api-review.ts";
 
-/** The report diff of pull request 28, which added layouts and device facts to core. */
+/** A synthetic report diff adding deck definitions and device facts to core. */
 const CORE_DIFF = `diff --git a/packages/core/etc/core.api.md b/packages/core/etc/core.api.md
 index 22c536c..36a83e9 100644
 --- a/packages/core/etc/core.api.md
 +++ b/packages/core/etc/core.api.md
-@@ -20,15 +20,62 @@ export interface ButtonDefinition<State> {
+@@ -20,15 +20,62 @@ export interface KeySpec<Value> {
  // @public
- export function createButton<State>(definition: ButtonDefinition<State>): Button;
+ export function key<Value>(definition: KeySpec<Value>): Key;
  
 +// @public
-+export interface DeckLayout {
++export interface DeckSpec {
 +    readonly device: DeviceType;
-+    readonly keys: readonly KeyPlacement[];
++    readonly pages: readonly Page[];
 +}
 +
  // @public
- export function defineButton<State>(definition: ButtonDefinition<State>): ButtonDefinition<State>;
+ export function defineRoles<const Names extends readonly string[]>(names: Names): Roles<Names[number]>;
  
 +// @public
-+export function defineLayout(layout: DeckLayout): DeckLayout;
++export function defineDeck(spec: DeckSpec): Deck;
 +
  // @public
- export type InputEvent = TapEvent;
+ export type Frame = KeyControl;
  
 +// @public
 +export const STREAM_DECK_PLUS_XL = 13;
 +
  // @public
- export interface TapEvent {
+ export interface KeyControl {
      readonly type: "tap";
 `;
 
@@ -61,14 +61,14 @@ index 0000000..ecc0891
 +
 +\`\`\`ts
 +
-+import type { DeckLayout } from '@liquideck/core';
++import type { DeckSpec } from '@liquideck/core';
 +
 +// @public
-+export function createSimulator(options: SimulatorOptions): Simulator;
++export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer;
 +
 +// @public
-+export interface SimulatorOptions {
-+    readonly layout: DeckLayout;
++export interface DeckViewerOptions {
++    readonly layout: DeckSpec;
 `;
 
 /** A member edited inside an existing interface, and a symbol removed. */
@@ -77,14 +77,14 @@ const EDIT_DIFF = `diff --git a/packages/core/etc/core.api.md b/packages/core/et
 +++ b/packages/core/etc/core.api.md
 @@ -40,10 +40,7 @@ export function deviceFacts(type: DeviceType): DeviceFacts;
  // @public
- export interface KeySlot {
+ export interface KeyControl {
      readonly column: number;
 -    readonly row: number;
 +    readonly row: number | undefined;
  }
  
 -// @public
--export type RenderDescription = TextDescription;
+-export type Control = KeyControl;
 -
  // @public
  export const STREAM_DECK_PLUS_XL = 13;
@@ -111,14 +111,14 @@ describe("changedReports", () => {
 
 describe("parseReportDiff", () => {
   it("attributes added declarations to their symbols with head line numbers", () => {
-    // Hunk starts at new line 20; "// @public" of DeckLayout is new line 23, so the declaration is 24.
+    // Hunk starts at new line 20; "// @public" of DeckSpec is new line 23, so the declaration is 24.
     expect(parseReportDiff(CORE_DIFF)).toEqual([
       {
         report: "packages/core/etc/core.api.md",
         packageName: "core",
         symbols: [
-          { name: "DeckLayout", change: "added", line: 24 },
-          { name: "defineLayout", change: "added", line: 33 },
+          { name: "DeckSpec", change: "added", line: 24 },
+          { name: "defineDeck", change: "added", line: 33 },
           { name: "STREAM_DECK_PLUS_XL", change: "added", line: 39 },
         ],
       },
@@ -129,25 +129,25 @@ describe("parseReportDiff", () => {
     const [change] = parseReportDiff(NEW_REPORT_DIFF);
     expect(change?.packageName).toBe("simulator");
     expect(change?.symbols).toEqual([
-      { name: "createSimulator", change: "added", line: 8 },
-      { name: "SimulatorOptions", change: "added", line: 11 },
+      { name: "mountDeckViewer", change: "added", line: 8 },
+      { name: "DeckViewerOptions", change: "added", line: 11 },
     ]);
   });
 
   it("marks a member edit as a change to the enclosing symbol and a deleted declaration as removed", () => {
     const [change] = parseReportDiff(EDIT_DIFF);
     expect(change?.symbols).toEqual([
-      { name: "KeySlot", change: "changed", line: 41 },
-      { name: "RenderDescription", change: "removed" },
+      { name: "KeyControl", change: "changed", line: 41 },
+      { name: "Control", change: "removed" },
     ]);
   });
 
   it("ignores files in the diff that are not API reports", () => {
-    const diff = `diff --git a/packages/core/src/slot.ts b/packages/core/src/slot.ts
---- a/packages/core/src/slot.ts
-+++ b/packages/core/src/slot.ts
+    const diff = `diff --git a/packages/core/src/surface.ts b/packages/core/src/surface.ts
+--- a/packages/core/src/surface.ts
++++ b/packages/core/src/surface.ts
 @@ -1,2 +1,3 @@
- export interface KeySlot {
+ export interface KeyControl {
 +  readonly row: number;
  }
 `;
@@ -159,9 +159,9 @@ describe("parseReportDiff", () => {
 --- a/packages/testing/etc/testing.api.md
 +++ b/packages/testing/etc/testing.api.md
 @@ -5,3 +5,4 @@
- import type { ButtonDefinition } from '@liquideck/core';
-+import type { DeckLayout } from '@liquideck/core';
- import type { InputEvent } from '@liquideck/core';
+ import type { Key } from '@liquideck/core';
++import type { DeckSpec } from '@liquideck/core';
+ import type { Frame } from '@liquideck/core';
 `;
     expect(parseReportDiff(diff)).toEqual([
       { report: "packages/testing/etc/testing.api.md", packageName: "testing", symbols: [] },
@@ -170,7 +170,7 @@ describe("parseReportDiff", () => {
 });
 
 const SOURCE = `/**
- * Slots: where a surface can host a button.
+ * Surface controls: where a deck sends an image.
  */
 
 /**
@@ -178,7 +178,7 @@ const SOURCE = `/**
  *
  * @public
  */
-export interface KeySlot {
+export interface KeyControl {
   readonly row: number;
 }
 
@@ -191,8 +191,8 @@ export const SPACED = 1;
 
 describe("findSymbolSource", () => {
   it("returns the TSDoc block directly above the declaration", () => {
-    expect(findSymbolSource(SOURCE, "KeySlot")).toEqual({
-      declaration: "export interface KeySlot {",
+    expect(findSymbolSource(SOURCE, "KeyControl")).toEqual({
+      declaration: "export interface KeyControl {",
       tsdoc: "/**\n * The position of one key on the deck's key grid.\n *\n * @public\n */",
     });
   });
@@ -213,11 +213,11 @@ describe("findSymbolSource", () => {
 
   it("searches files in order and reports the file that declares each symbol", () => {
     const sources = new Map([
-      ["packages/core/src/index.ts", "export { KeySlot } from './slot.js';"],
-      ["packages/core/src/slot.ts", SOURCE],
+      ["packages/core/src/index.ts", "export { KeyControl } from './surface.js';"],
+      ["packages/core/src/surface.ts", SOURCE],
     ]);
-    const found = findSymbolSources(sources, ["KeySlot", "Nowhere"]);
-    expect(found.get("KeySlot")?.file).toBe("packages/core/src/slot.ts");
+    const found = findSymbolSources(sources, ["KeyControl", "Nowhere"]);
+    expect(found.get("KeyControl")?.file).toBe("packages/core/src/surface.ts");
     expect(found.get("Nowhere")).toBeUndefined();
   });
 });
@@ -240,14 +240,14 @@ describe("renderMaterial", () => {
       reportDiff: CORE_DIFF,
       changes: parseReportDiff(CORE_DIFF),
       sources: new Map([
-        ["DeckLayout", { file: "packages/core/src/layout.ts", declaration: "export interface DeckLayout {", tsdoc: "/** x */" }],
-        ["defineLayout", { file: "packages/core/src/layout.ts", declaration: "export function defineLayout(" }],
+        ["DeckSpec", { file: "packages/core/src/layout.ts", declaration: "export interface DeckSpec {", tsdoc: "/** x */" }],
+        ["defineDeck", { file: "packages/core/src/layout.ts", declaration: "export function defineDeck(" }],
         ["STREAM_DECK_PLUS_XL", undefined],
       ]),
       reportsAtHead: new Map([["packages/core/etc/core.api.md", "## API Report File"]]),
     });
-    expect(markdown).toContain("- `DeckLayout`: added at line 24");
-    expect(markdown).toContain("// (no TSDoc)\nexport function defineLayout(");
+    expect(markdown).toContain("- `DeckSpec`: added at line 24");
+    expect(markdown).toContain("// (no TSDoc)\nexport function defineDeck(");
     expect(markdown).toContain("### `STREAM_DECK_PLUS_XL`\n\nNot declared in this package's source");
     expect(markdown).not.toContain("## Ticket");
   });

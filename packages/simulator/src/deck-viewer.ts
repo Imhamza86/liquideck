@@ -20,8 +20,8 @@
  * is logged and the viewer goes on, as the plugin does.
  */
 
-import { FRAME_MS, controlId, describeDeck, mountDeck } from "@liquideck/core/next";
-import type { Deck, DialNumber, MountedDeck, World } from "@liquideck/core/next";
+import { FRAME_MS, controlId, describeDeck, mountDeck } from "@liquideck/core";
+import type { Deck, DialNumber, MountedDeck, World } from "@liquideck/core";
 
 /** The gap between keys and between dials, in CSS px. */
 const GAP = 16;

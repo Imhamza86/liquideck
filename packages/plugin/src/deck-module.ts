@@ -8,7 +8,7 @@
  * before it is trusted as a `Deck`.
  */
 
-import type { Deck } from "@liquideck/core/next";
+import type { Deck } from "@liquideck/core";
 
 /**
  * Whether a value is a deck made by `defineDeck`: the frozen marker it

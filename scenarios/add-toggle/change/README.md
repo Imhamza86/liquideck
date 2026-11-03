@@ -1,12 +1,12 @@
 # counter-only
 
 A LiquiDeck user project: the folder a user's agent owns. It holds two keys,
-the counter and the toggle, written against `@liquideck/core/next` with
+the counter and the toggle, written against `@liquideck/core` with
 their pictures in JSX, and proven on the test deck from
-`@liquideck/testing/next`.
+`@liquideck/testing`.
 
 `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource":
-"@liquideck/core/next"`, so a file that draws ends in `.tsx`.
+"@liquideck/core"`, so a file that draws ends in `.tsx`.
 
 `src/` has one place for each part of a deck:
 

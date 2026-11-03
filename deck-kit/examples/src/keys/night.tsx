@@ -2,7 +2,7 @@
  * The Night key: a moon, lit while Night mode is on. A tap turns it on
  * until 08:00, or off.
  */
-import { Icon, key } from "@liquideck/core/next";
+import { Icon, key } from "@liquideck/core";
 import { roles } from "../roles.js";
 import { night } from "../state/night.js";
 

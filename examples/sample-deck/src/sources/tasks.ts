@@ -9,7 +9,7 @@
  * replaces them; completing a task removes it from the list, so the next
  * fetch agrees with what the deck expected.
  */
-import { action, defineActions, defineSource } from "@liquideck/core/next";
+import { action, defineActions, defineSource } from "@liquideck/core";
 
 /** The open tasks, oldest first. */
 const open = [

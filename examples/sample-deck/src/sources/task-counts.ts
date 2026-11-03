@@ -8,7 +8,7 @@
  * is a stand-in that answers with fixed counts, until a client for a real
  * task app replaces it.
  */
-import { defineSource } from "@liquideck/core/next";
+import { defineSource } from "@liquideck/core";
 
 /**
  * How many tasks are overdue and how many are due today, fetched every 30 s.

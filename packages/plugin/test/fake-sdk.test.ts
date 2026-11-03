@@ -4,6 +4,7 @@
  * out-of-bounds slots and layout items, inline SVG, and images over the
  * frame budget. It also records what a well-behaved surface sends.
  */
+import { IMAGES_PER_SECOND } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import type { DeckListeners } from "../src/sdk.js";
@@ -64,7 +65,9 @@ describe("createFakeSdk", () => {
     const sdk = createFakeSdk({ now: () => clock.now, maxBacklogMs: 50 });
     sdk.listen(silent);
     const context = sdk.appear({ row: 0, column: 0 });
-    for (let index = 0; index < 37; index += 1) {
+    // The queue takes IMAGES_PER_SECOND images a second, so this many sent at once drain inside 49 of the 50 ms, and the next waits past the limit.
+    const fits = Math.floor((49 * IMAGES_PER_SECOND) / 1000);
+    for (let index = 0; index < fits; index += 1) {
       await sdk.setImage(context, GOOD_IMAGE);
     }
     expect(() => sdk.setImage(context, GOOD_IMAGE)).toThrow(/frame budget/);

@@ -1,0 +1,138 @@
+/**
+ * Small things the runtime's unit tests share: a one-text tree, a deck of
+ * one page, a secret store written for the test, and the worlds a test
+ * mounts a deck with.
+ *
+ * The tests here draw trees as plain nodes rather than JSX, since the
+ * runtime's own tests check the runtime, not the drawing half; a deck's
+ * tests draw with JSX.
+ */
+import type { Deck, Effects, EventSource, Key, MountedDeck, Node, Placement, RunRequest, SecretStore, Source, World } from "../../src/index.js";
+import { HOLD_MS, action, at, defineActions, defineDeck, page } from "../../src/index.js";
+
+/** A tree that shows one string, so a test can read what a control shows from `texts`. */
+export const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
+
+/** A deck of one page, `p`, with the given placements. */
+export const onePage = (...placements: readonly Placement[]): Deck => defineDeck({ device: "stream-deck-plus-xl", pages: [page("p", placements)] });
+
+/** A deck of one page with one key at 0,0. */
+export const oneKey = (control: Key): Deck => onePage(at(0, 0, control));
+
+/** Monday 2 November 2026, 10:40 local time: on the beat. */
+export const MONDAY = new Date("2026-11-02T10:40");
+
+/** A moment some milliseconds after Monday 10:40. */
+export const later = (ms: number): Date => new Date(MONDAY.getTime() + ms);
+
+/** A store holding the given values, written for the test. */
+export function storeWith(values: Readonly<Record<string, string>>): SecretStore {
+  return { read: (name) => Promise.resolve(values[name]), howToStore: (name) => `Store ${name} first.` };
+}
+
+/** An action that only records: opening an app by bundle id, as a deck's launcher would. */
+export const { openApp } = defineActions({ openApp: action<string>(() => undefined) });
+
+/** Let every settled promise's continuation run: what the world answered reaches the deck. */
+export const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+/** Press and release a key of the page showing before the hold threshold: a tap. */
+export function tap(deck: MountedDeck, row: number, column: number): void {
+  deck.keyDown(row, column);
+  deck.keyUp(row, column);
+}
+
+/** Press a key, keep it down for the hold threshold on the deck clock, and release it: a hold. */
+export function hold(deck: MountedDeck, row: number, column: number): void {
+  deck.keyDown(row, column);
+  deck.advanceTo(new Date(deck.clock.getTime() + HOLD_MS));
+  deck.keyUp(row, column);
+}
+
+/** One run a recording world holds, for the test to settle. */
+export interface RecordedRun {
+  readonly request: RunRequest;
+  /** The run worked, resolving to what it performs next. */
+  work(next?: Effects): void;
+  /** The run failed. */
+  fail(message: string): void;
+}
+
+/** A world that records runs, fetches and connections and answers none until the test does. */
+export interface RecordingWorld {
+  readonly world: World;
+  /** Every run performed, in order. */
+  readonly runs: RecordedRun[];
+  /** Every fetch asked for, in order; none ever answers. */
+  readonly fetched: Source<unknown>[];
+  /** Every connection asked for, in order; none ever settles. */
+  readonly connected: EventSource<unknown>[];
+}
+
+/**
+ * A world that records what the deck asks of it and answers only when the
+ * test says: the runtime's own tests see the deck's side of each exchange.
+ */
+export function recordingWorld(): RecordingWorld {
+  const runs: RecordedRun[] = [];
+  const fetched: Source<unknown>[] = [];
+  const connected: EventSource<unknown>[] = [];
+  return {
+    runs,
+    fetched,
+    connected,
+    world: {
+      perform: (request) =>
+        new Promise<Effects | undefined>((resolve, reject) => {
+          runs.push({ request, work: (next) => { resolve(next); }, fail: (message) => { reject(new Error(message)); } });
+        }),
+      fetch: (source) => {
+        fetched.push(source);
+        return new Promise(() => undefined);
+      },
+      connect: (source) => {
+        connected.push(source);
+        return new Promise(() => undefined);
+      },
+    },
+  };
+}
+
+/** How a run through a watched world went: `superseded` when the deck aborted it before it settled. */
+export type Outcome = "open" | "worked" | "failed" | "superseded";
+
+/** A world wrapped to watch how each run goes. */
+export interface WatchedWorld {
+  readonly world: World;
+  /** Each run's action and outcome, in the order performed. */
+  readonly runs: { readonly action: string; outcome: Outcome; failure?: string }[];
+}
+
+/** Wrap a world so a test can read how each run it performed went. */
+export function watching(inner: World): WatchedWorld {
+  const runs: WatchedWorld["runs"] = [];
+  return {
+    runs,
+    world: {
+      ...inner,
+      perform: (request) => {
+        const entry: WatchedWorld["runs"][number] = { action: request.action, outcome: "open" };
+        runs.push(entry);
+        return inner.perform(request).then(
+          (next) => {
+            entry.outcome = "worked";
+            return next;
+          },
+          (error: unknown) => {
+            entry.outcome = request.context.signal.aborted ? "superseded" : "failed";
+            entry.failure = error instanceof Error ? error.message : String(error);
+            throw error;
+          },
+        );
+      },
+    },
+  };
+}
+
+/** Each watched run as `action:outcome`. */
+export const outcomes = (watched: WatchedWorld): string[] => watched.runs.map((run) => `${run.action}:${run.outcome}`);

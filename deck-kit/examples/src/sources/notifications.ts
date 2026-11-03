@@ -11,7 +11,7 @@
 import { readFile, watch } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defineEventSource, oneOf, type DataOf } from "@liquideck/core/next";
+import { defineEventSource, oneOf, type DataOf } from "@liquideck/core";
 
 const FOLDER = join(homedir(), ".liquideck", "notifications");
 

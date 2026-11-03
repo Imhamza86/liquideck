@@ -47,7 +47,9 @@
     "test": "vitest run",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm run build && changeset publish"
+    "release": "pnpm run build && changeset publish",
+    "dev": "pnpm --filter sample-deck dev",
+    "build:deck": "pnpm --filter sample-deck build:deck"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",

@@ -4,7 +4,7 @@
  * component: props in, a tree out, so the focus dial and any other slice
  * can draw one.
  */
-import type { Color } from "@liquideck/core/next";
+import type { Color } from "@liquideck/core";
 
 /** The point on the meter's arc a share of the way round, from the left. */
 const point = (share: number) => {

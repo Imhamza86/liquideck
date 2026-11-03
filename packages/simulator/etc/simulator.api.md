@@ -4,22 +4,9 @@
 
 ```ts
 
-import type { ActionShape } from '@liquideck/core';
-import type { ActionSinks } from '@liquideck/core';
-import type { ActionStandIn } from '@liquideck/core';
-import type { ButtonDefinition } from '@liquideck/core';
-import type { Deck } from '@liquideck/core/next';
-import type { DeckLayout } from '@liquideck/core';
-import type { DeviceFacts } from '@liquideck/core';
-import type { FrameDescription } from '@liquideck/core';
-import type { KeySlot } from '@liquideck/core';
-import type { MountedDeck } from '@liquideck/core/next';
-import type { SinkLog } from '@liquideck/core';
-import type { Source } from '@liquideck/core';
-import type { World } from '@liquideck/core/next';
-
-// @public
-export function createSimulator(options: SimulatorOptions): Simulator;
+import type { Deck } from '@liquideck/core';
+import type { MountedDeck } from '@liquideck/core';
+import type { World } from '@liquideck/core';
 
 // @public
 export interface DeckViewer {
@@ -37,34 +24,5 @@ export interface DeckViewerOptions {
 
 // @public
 export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer;
-
-// @public
-export interface Simulator {
-    readonly backlog: number;
-    click(slot: KeySlot): void;
-    readonly device: DeviceFacts;
-    dialDown(dial: number): void;
-    dialUp(dial: number): void;
-    displayed(slot: KeySlot): FrameDescription | undefined;
-    displayedSlice(dial: number): FrameDescription | undefined;
-    down(slot: KeySlot): void;
-    isAnimating(slot: KeySlot): boolean;
-    place<State, Actions extends ActionShape = never>(slot: KeySlot, definition: ButtonDefinition<State, never, Actions>, actions?: ActionSinks): void;
-    pressDial(dial: number): void;
-    rotate(dial: number, ticks: number): void;
-    settled(): Promise<void>;
-    subscribe(listener: () => void): () => void;
-    tick(): number | undefined;
-    up(slot: KeySlot): void;
-}
-
-// @public
-export interface SimulatorOptions {
-    readonly actions?: readonly ActionStandIn[];
-    readonly layout: DeckLayout;
-    readonly now?: () => number;
-    readonly sinkLog?: SinkLog;
-    readonly sources?: readonly Source<unknown>[];
-}
 
 ```

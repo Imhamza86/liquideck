@@ -10,7 +10,7 @@
       "node"
     ],
     "jsx": "react-jsx",
-    "jsxImportSource": "@liquideck/core/next"
+    "jsxImportSource": "@liquideck/core"
   },
   "include": [
     "src/**/*.ts",

@@ -4,142 +4,79 @@
 
 ```ts
 
-import type { ActionShape } from '@liquideck/core';
-import type { ActionSink } from '@liquideck/core';
-import type { ActionStandIn } from '@liquideck/core';
-import type { ButtonDefinition } from '@liquideck/core';
-import type { Children } from '@liquideck/core';
-import type { DeckLayout } from '@liquideck/core';
-import type { FlowDefinition } from '@liquideck/core';
-import type { FlowInput } from '@liquideck/core';
-import type { FlowSurface } from '@liquideck/core';
-import type { FrameDescription } from '@liquideck/core';
-import type { KeyInput } from '@liquideck/core';
-import type { KeySlot } from '@liquideck/core';
-import type { RenderDescription } from '@liquideck/core';
-import type { SecretStore } from '@liquideck/core';
-import type { SinkLog } from '@liquideck/core';
-import type { Source } from '@liquideck/core';
-import type { SourceDefinition } from '@liquideck/core';
-import type { SourceLog } from '@liquideck/core';
+import { Action } from '@liquideck/core';
+import { Deck } from '@liquideck/core';
+import { DialNumber } from '@liquideck/core';
+import { EventSource as EventSource_2 } from '@liquideck/core';
+import { Node } from '@liquideck/core';
+import { Source } from '@liquideck/core';
 
 // @public
-export function createHeadlessDeck(layout: DeckLayout, options?: HeadlessDeckOptions): HeadlessDeck;
-
-// @public
-export function createHeadlessFlow<State, Data, Actions extends ActionShape, C extends Children>(definition: FlowDefinition<State, Data, Actions, C>): HeadlessFlow;
-
-// @public
-export function createHeadlessSurface<State, Data, Actions extends ActionShape>(definition: ButtonDefinition<State, Data, Actions>): HeadlessSurface;
-
-// @public
-export function createStandIns(layout: DeckLayout, options?: StandInsOptions): StandIns;
-
-// @public
-export interface FailedAction {
-    readonly action: string;
-    readonly message: string;
-}
-
-// @public
-export interface FiredAction {
+export interface Fired {
     readonly action: string;
     readonly payload?: unknown;
 }
 
 // @public
-export interface HeadlessDeck {
-    advance(ms: number): Promise<void>;
-    dial(dial: number | FlowDefinition<unknown, unknown, ActionShape, Children>): HeadlessFlow;
-    down(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
-    home(home: KeySlot | FlowDefinition<unknown, unknown, ActionShape, Children>): HeadlessFlow;
-    key(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): HeadlessSurface;
-    shown(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): readonly FrameDescription[];
-    source<Data>(definition: SourceDefinition<Data>): MockSource<Data>;
-    tap(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
-    up(key: KeySlot | ButtonDefinition<unknown, unknown, ActionShape>): void;
-}
-
-// @public
-export type HeadlessDeckOptions = StandInsOptions;
-
-// @public
-export interface HeadlessFlow {
-    advance(ms: number): Promise<void>;
-    deliver(event: FlowInput): FlowSurface;
-    down(): void;
-    readonly failed: readonly FailedAction[];
-    readonly fired: readonly FiredAction[];
-    readonly frames: readonly FrameDescription[];
-    press(): FlowSurface;
-    rotate(ticks: number): FlowSurface;
-    readonly surfaces: readonly FlowSurface[];
-    tap(key: string): FlowSurface;
-    up(): FlowSurface;
-}
-
-// @public
-export interface HeadlessSurface {
-    advance(ms: number): Promise<void>;
-    deliver(event: KeyInput): RenderDescription;
-    down(): void;
-    readonly failed: readonly FailedAction[];
-    readonly fired: readonly FiredAction[];
-    readonly frames: readonly FrameDescription[];
-    rendered<Kind extends RenderDescription["type"]>(kind: Kind): Extract<RenderDescription, {
-        readonly type: Kind;
-    }>;
-    readonly renders: readonly RenderDescription[];
-    up(): RenderDescription;
-}
-
-// @public
-export interface MockSource<Data> extends Source<Data> {
-    fail(message?: string): void;
-    serve(data: Data): void;
-}
-
-// @public
-export function mockSource<Data>(definition: SourceDefinition<Data>, options?: MockSourceOptions<Data>): MockSource<Data>;
-
-// @public
-export interface MockSourceOptions<Data = unknown> {
-    readonly data?: Data;
-    readonly log?: SourceLog;
-    readonly seed?: number;
-}
-
-// @public
 export interface Serving<Data> {
     readonly data: Data;
-    readonly source: SourceDefinition<Data>;
+    readonly source: Source<Data>;
 }
 
 // @public
-export function serving<Data>(source: SourceDefinition<Data>, data: NoInfer<Data>): Serving<Data>;
+export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Serving<Data>;
 
 // @public
-export interface StandIns {
-    readonly actions: readonly ActionStandIn[];
-    failed(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FailedAction[];
-    fired(at: KeySlot | number | ButtonDefinition<unknown, unknown, ActionShape> | FlowDefinition<unknown, unknown, ActionShape, Children>): readonly FiredAction[];
-    settled(): Promise<void>;
-    readonly sinkLog: SinkLog;
-    readonly sources: readonly Source<unknown>[];
+export interface Shown {
+    readonly shows: Node | null;
+    readonly texts: readonly string[];
 }
 
 // @public
-export interface StandInsOptions {
-    readonly actions?: readonly ActionStandIn[];
+export function startDeck(deck: Deck, options: StartOptions): Promise<TestDeck>;
+
+// @public
+export interface StartOptions {
+    readonly at: string;
     readonly data?: readonly Serving<unknown>[];
-    readonly failing?: readonly (SourceDefinition<unknown> | ActionSink)[];
-    readonly real?: readonly (SourceDefinition<unknown> | ActionSink)[];
-    readonly secrets?: Readonly<Record<string, string>>;
-    readonly secretStore?: SecretStore;
-    readonly sources?: readonly Source<unknown>[];
 }
 
 // @public
-export function startHeadlessDeck(layout: DeckLayout, options?: HeadlessDeckOptions): Promise<HeadlessDeck>;
+export interface TestDeck {
+    advance(ms: number): Promise<void>;
+    dial(number: DialNumber): TestDial;
+    disconnect(source: EventSource_2<unknown>): Promise<void>;
+    emit<Event>(source: EventSource_2<Event>, event: NoInfer<Event>): Promise<void>;
+    fail(source: Source<unknown>, message: string): Promise<void>;
+    failRun(action: Pick<Action<unknown>, "actionName">, message: string): Promise<void>;
+    readonly fired: readonly Fired[];
+    flipTo(page: string): Promise<void>;
+    key(row: number, column: number): TestKey;
+    readonly page: string;
+    replug(): Promise<void>;
+    serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
+    readonly strip: TestStrip;
+}
+
+// @public
+export interface TestDial extends Shown {
+    hold(): Promise<void>;
+    press(): Promise<void>;
+    touch(): Promise<void>;
+    turn(ticks: number): Promise<void>;
+}
+
+// @public
+export interface TestKey extends Shown {
+    hold(): Promise<void>;
+    tap(): Promise<void>;
+}
+
+// @public
+export interface TestStrip {
+    readonly layer: Node | null;
+    tap(): Promise<void>;
+    readonly texts: readonly string[];
+}
 
 ```

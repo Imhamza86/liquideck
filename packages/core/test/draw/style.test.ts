@@ -1,0 +1,102 @@
+/**
+ * The deck's style over finished trees: `recolor` paints every colour but
+ * black, `recolorWhite` paints only white, `dim` multiplies the root's
+ * opacity, and `defineStyle` hands each finished tree, its role and the
+ * frame's look to the deck's table, leaving the strip as drawn when it gives
+ * no `strip`.
+ */
+import { describe, expect, it } from "vitest";
+
+import { defineRoles } from "../../src/roles.js";
+import { Animate, defineStyle, dim, recolor, recolorWhite, type Node } from "../../src/draw/index.js";
+import type { View } from "../../src/types.js";
+
+const tree: Node = {
+  type: "g",
+  children: [
+    { type: "defs", children: [{ type: "radialGradient", id: "halo", children: [{ type: "stop", offset: 0, stopColor: "#5e5ce6" }] }] },
+    { type: "circle", cx: 72, cy: 72, r: 100, fill: "url(#halo)", opacity: 0.8 },
+    { type: "rect", width: 144, height: 144, fill: "#000000" },
+    { type: "circle", cx: 72, cy: 60, r: 43, stroke: "#5e5ce6", fill: "none" },
+    { type: "text", x: 72, y: 72, fill: "#FFFFFF", children: ["20:00"] },
+  ],
+};
+
+describe("recolor", () => {
+  it("paints every colour fill, stroke and stop, and leaves black, none and gradient references", () => {
+    expect(recolor(tree, "#a00000")).toStrictEqual({
+      type: "g",
+      children: [
+        { type: "defs", children: [{ type: "radialGradient", id: "halo", children: [{ type: "stop", offset: 0, stopColor: "#a00000" }] }] },
+        { type: "circle", cx: 72, cy: 72, r: 100, fill: "url(#halo)", opacity: 0.8 },
+        { type: "rect", width: 144, height: 144, fill: "#000000" },
+        { type: "circle", cx: 72, cy: 60, r: 43, stroke: "#a00000", fill: "none" },
+        { type: "text", x: 72, y: 72, fill: "#a00000", children: ["20:00"] },
+      ],
+    });
+  });
+
+  it("leaves the tree it was given unchanged", () => {
+    const before = structuredClone(tree);
+    recolor(tree, "#a00000");
+    expect(tree).toStrictEqual(before);
+  });
+});
+
+describe("recolorWhite", () => {
+  it("paints only white, however it is written", () => {
+    const warm = recolorWhite(tree, "#ffd9a0");
+    expect(warm.children?.[4]).toStrictEqual({ type: "text", x: 72, y: 72, fill: "#ffd9a0", children: ["20:00"] });
+    expect(warm.children?.[3]).toStrictEqual(tree.children?.[3]);
+    expect(warm.children?.[0]).toStrictEqual(tree.children?.[0]);
+  });
+});
+
+describe("dim", () => {
+  it("multiplies the root's opacity, taking a root without one as 1", () => {
+    expect(dim(tree, 0.5)).toStrictEqual({ ...tree, opacity: 0.5 });
+    expect(dim({ type: "g", opacity: 0.6, children: [] }, 0.5)).toStrictEqual({ type: "g", opacity: 0.3, children: [] });
+  });
+
+  it("wraps an animate root, which has no static opacity, in a g", () => {
+    const moving = Animate({ period: 1000, opacity: [0.35, 1], children: [] });
+    expect(dim(moving, 0.5)).toStrictEqual({ type: "g", opacity: 0.5, children: [moving] });
+  });
+});
+
+describe("defineStyle", () => {
+  const roles = defineRoles("clock", "light");
+  const view = { now: new Date("2026-11-02T23:00"), page: "home" } as unknown as View;
+
+  it("computes the look from the view and hands it, with the role's name, to key", () => {
+    const style = defineStyle(roles, {
+      look: (seen) => (seen.now.getHours() >= 22 ? "night" : "day"),
+      key: (drawn, role, look) => (look === "night" && role !== "clock" ? null : drawn),
+    });
+    const look = style.look(view);
+    expect(look).toBe("night");
+    expect(style.key(tree, "clock", look)).toBe(tree);
+    expect(style.key(tree, "light", look)).toBeNull();
+    expect(style.key(tree, undefined, look)).toBeNull();
+  });
+
+  it("hands a role the style does not know to key as undefined", () => {
+    const seen: (string | undefined)[] = [];
+    const style = defineStyle(roles, {
+      look: () => undefined,
+      key: (drawn, role) => {
+        seen.push(role);
+        return drawn;
+      },
+    });
+    style.key(tree, "misspelt", undefined);
+    expect(seen).toEqual([undefined]);
+  });
+
+  it("leaves the strip as drawn without a strip rule, and applies one when given", () => {
+    const plain = defineStyle(roles, { look: () => "night", key: (drawn) => drawn });
+    expect(plain.strip(tree, undefined, "night")).toBe(tree);
+    const red = defineStyle(roles, { look: () => "night", key: (drawn) => drawn, strip: (drawn) => recolor(drawn, "#a00000") });
+    expect(red.strip(tree, undefined, "night")).toStrictEqual(recolor(tree, "#a00000"));
+  });
+});

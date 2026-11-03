@@ -19,7 +19,7 @@
  * plugin goes on; a surface on the device has no author to throw to.
  */
 
-import { FRAME_MS, mountDeck, controlId, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core/next";
+import { FRAME_MS, mountDeck, controlId, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
 
 import type { DeckListeners, DeckSdk, SlotAppearance } from "./sdk.js";
 

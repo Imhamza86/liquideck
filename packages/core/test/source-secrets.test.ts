@@ -10,8 +10,8 @@
 import { inspect } from "node:util";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { createSource, defineSource } from "../src/index.js";
-import type { SecretStore, SourceLogEntry } from "../src/index.js";
+import { createSource, defineClient } from "../src/source-client.js";
+import type { SecretStore, SourceLogEntry } from "../src/source-client.js";
 
 /** The value the test stores; no real secret looks like it. */
 const SENTINEL = "sentinel-7f3c-not-a-real-key";
@@ -43,7 +43,7 @@ function everythingSaid(entries: readonly SourceLogEntry[]): string {
 describe("a source that declares a secret", () => {
   it("hands its fetch the stored value, and the fetch's data is delivered", async () => {
     const handed: string[] = [];
-    const tasks = defineSource({
+    const tasks = defineClient({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],
@@ -65,7 +65,7 @@ describe("a source that declares a secret", () => {
   it("reads the store on every refresh, so a secret stored while the deck runs is used from the next one", async () => {
     const values: Record<string, string> = {};
     const store = storeWith(values);
-    const tasks = defineSource({
+    const tasks = defineClient({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],
@@ -79,7 +79,7 @@ describe("a source that declares a secret", () => {
   });
 
   it("types the fetch's secrets by the names declared, and a client that declares none is handed none", () => {
-    defineSource({
+    defineClient({
       name: "typed",
       shape: {},
       secrets: ["mactsApiKey"],
@@ -89,7 +89,7 @@ describe("a source that declares a secret", () => {
         return Promise.resolve({});
       },
     });
-    defineSource({
+    defineClient({
       name: "plain",
       shape: {},
       fetch: ({ secrets }) => {
@@ -97,18 +97,18 @@ describe("a source that declares a secret", () => {
         return Promise.resolve({});
       },
     });
-    expect(defineSource({ name: "plain", shape: {}, fetch: () => Promise.resolve({}) }).secrets).toEqual([]);
+    expect(defineClient({ name: "plain", shape: {}, fetch: () => Promise.resolve({}) }).secrets).toEqual([]);
   });
 
   it("refuses a secret's name that is not letters and digits, and a name declared twice", () => {
     for (const name of ["macts-api-key", "../key", "", "1key", ".key"]) {
-      expect(() => defineSource({ name: "odd", shape: {}, secrets: [name], fetch: () => Promise.resolve({}) })).toThrow(
+      expect(() => defineClient({ name: "odd", shape: {}, secrets: [name], fetch: () => Promise.resolve({}) })).toThrow(
         new RangeError(
           `Source "odd" declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "mactsApiKey".`,
         ),
       );
     }
-    expect(() => defineSource({ name: "odd", shape: {}, secrets: ["key", "key"], fetch: () => Promise.resolve({}) })).toThrow(
+    expect(() => defineClient({ name: "odd", shape: {}, secrets: ["key", "key"], fetch: () => Promise.resolve({}) })).toThrow(
       new RangeError('Source "odd" declares the secret "key" twice.'),
     );
   });
@@ -117,7 +117,7 @@ describe("a source that declares a secret", () => {
 describe("a source whose secret is missing", () => {
   /** A client needing `mactsApiKey` whose fetch records that it ran. */
   function needingKey(ran: string[]) {
-    return defineSource({
+    return defineClient({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],
@@ -173,7 +173,7 @@ describe("a secret's value", () => {
   /** A source handed the sentinel whose fetch does what `fetch` does with it. */
   function handedSentinel(fetch: (key: string) => Promise<{ readonly pastDue: number }>) {
     const { entries, log } = recordingLog();
-    const definition = defineSource({
+    const definition = defineClient({
       name: "tasks",
       shape: { pastDue: "integer" },
       secrets: ["mactsApiKey"],

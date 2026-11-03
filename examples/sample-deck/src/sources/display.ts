@@ -7,7 +7,7 @@
  * stand-ins over a level kept here, until a client for the real display
  * replaces them; setting the level logs it.
  */
-import { action, defineActions, defineSource } from "@liquideck/core/next";
+import { action, defineActions, defineSource } from "@liquideck/core";
 
 let level = 80;
 

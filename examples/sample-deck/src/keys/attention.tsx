@@ -6,8 +6,8 @@
  * it, so each call is a key with a bell of its own. The breathing is
  * declared in the picture and timed by the deck's clock.
  */
-import { Breathe, Icon, key, state } from "@liquideck/core/next";
-import type { Key } from "@liquideck/core/next";
+import { Breathe, Icon, key, state } from "@liquideck/core";
+import type { Key } from "@liquideck/core";
 
 /** One breath of the bell, in ms. */
 const BREATH_MS = 1_000;

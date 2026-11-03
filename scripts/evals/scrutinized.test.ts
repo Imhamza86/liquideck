@@ -25,7 +25,7 @@ describe("the set-aside rules", () => {
     ["", "blank"],
     ["   // a comment", "comment"],
     [" * a doc comment line", "comment"],
-    ['import { Ring } from "@liquideck/core/next";', "import"],
+    ['import { Ring } from "@liquideck/core";', "import"],
     ['export { focusKey } from "./focus.js";', "re-export"],
     ["export const focusKey = key({", "declaration"],
     ["export function opKey(list: List, op: Op, armed: Armed): Key {", "declaration"],
@@ -82,13 +82,13 @@ describe("scrutinizedLines", () => {
     for (const dir of [baseline, project]) {
       await mkdir(join(dir, "src", "keys"), { recursive: true });
     }
-    const deckBefore = ['import { defineDeck, page, at } from "@liquideck/core/next";', "", "export default defineDeck({", '  pages: [page("Work", [at(0, 0, counter())])],', "});", ""];
+    const deckBefore = ['import { defineDeck, page, at } from "@liquideck/core";', "", "export default defineDeck({", '  pages: [page("Work", [at(0, 0, counter())])],', "});", ""];
     await writeFile(join(baseline, "src", "deck.ts"), deckBefore.join("\n"));
     await writeFile(join(project, "src", "deck.ts"), [...deckBefore.slice(0, 3), '  pages: [page("Work", [at(0, 0, counter()), at(0, 1, pastDue)])],', ...deckBefore.slice(4)].join("\n"));
     await writeFile(
       join(project, "src", "keys", "past-due.tsx"),
       [
-        'import { key, Ring } from "@liquideck/core/next";',
+        'import { key, Ring } from "@liquideck/core";',
         "export const pastDue = key({",
         "  read: (view) => view.data(omnifocus).value?.pastDue,",
         "  show: (count) => (",

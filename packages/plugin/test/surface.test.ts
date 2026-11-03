@@ -13,8 +13,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { KEY_IMAGE_MS } from "@liquideck/core";
-import { FRAME_MS, HOLD_MS, action, at, defineActions, defineDeck, defineSource, dial, key, page, showPage, state, stripLayer, type Node, type World } from "@liquideck/core/next";
+import { FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, action, at, defineActions, defineDeck, defineSource, dial, key, page, showPage, state, stripLayer, type Node, type World } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { hostDeck } from "../src/surface.js";
@@ -324,7 +323,7 @@ describe("frames", () => {
     // Over the budget at the frame rate, so drawn on the beat: 8 a second for 36 keys, plus the first frame.
     expect(sdk.calls.length).toBeLessThanOrEqual(36 * 9);
     expect(sdk.calls.length).toBeGreaterThanOrEqual(36 * 8);
-    expect(36 * 8 * KEY_IMAGE_MS).toBeLessThan(1_000);
+    expect(36 * 8).toBeLessThan(IMAGES_PER_SECOND);
   });
 
   it("stop: no timer stays, and nothing more is sent", () => {

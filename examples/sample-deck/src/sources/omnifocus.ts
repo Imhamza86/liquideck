@@ -8,7 +8,7 @@
  * real OmniFocus replaces them: the fetch answers with fixed counts, and
  * the open logs the state it was asked for.
  */
-import { action, defineActions, defineSource } from "@liquideck/core/next";
+import { action, defineActions, defineSource } from "@liquideck/core";
 
 /** The states the deck counts, as the rings name them. */
 export type Due = "pastDue" | "dueToday" | "dueSoon";

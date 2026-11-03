@@ -10,8 +10,8 @@
  * the label reads `past due (stale)`. A hold opens OmniFocus on the ring's
  * state; a tap does nothing.
  */
-import { Ring, key } from "@liquideck/core/next";
-import type { Color, Key } from "@liquideck/core/next";
+import { Ring, key } from "@liquideck/core";
+import type { Color, Key } from "@liquideck/core";
 
 import { omnifocus, openOmniFocus } from "../sources/omnifocus.js";
 import type { Due } from "../sources/omnifocus.js";

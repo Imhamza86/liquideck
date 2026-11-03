@@ -9,7 +9,7 @@
  * dismissed is deck UI state: losing it on an unplug is harmless, since the
  * notifications are gone too.
  */
-import { Animate, state, stripLayer, type Color, type Message } from "@liquideck/core/next";
+import { Animate, state, stripLayer, type Color, type Message } from "@liquideck/core";
 import { notifications } from "../sources/notifications.js";
 
 const SHOW_MS = 3_000;

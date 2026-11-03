@@ -2,11 +2,11 @@
 
 A sample LiquiDeck user project: the folder a user's agent would own. It
 holds a page of keys, a dial and a container, written against
-`@liquideck/core/next` with their pictures in JSX, and proven on the test
-deck from `@liquideck/testing/next`.
+`@liquideck/core` with their pictures in JSX, and proven on the test
+deck from `@liquideck/testing`.
 
 `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource":
-"@liquideck/core/next"`, so a file that draws ends in `.tsx`.
+"@liquideck/core"`, so a file that draws ends in `.tsx`.
 
 ## The shape of the project
 

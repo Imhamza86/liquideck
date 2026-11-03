@@ -19,7 +19,7 @@ inspection; nothing in `fixtures/` or `scenarios/` is modified by a run.
 project has (`src/sources/`, `src/state/`, `src/keys/`, `src/roles.ts`,
 `src/style.ts` and `src/deck.ts`; see deck-kit's `the-model` skill). Its
 `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource":
-"@liquideck/core/next"`, so a file that draws ends in `.tsx`. Two things
+"@liquideck/core"`, so a file that draws ends in `.tsx`. Two things
 make it a fixture rather than an example:
 
 - It is a private workspace package (`fixtures/*` in `pnpm-workspace.yaml`)
@@ -251,8 +251,7 @@ and CI, holds every results file to the shape, empty or filled.
 
 Every run is on one arm, `jsx`: decks written in JSX on this model, taught
 by `deck-kit/` (`scripts/evals/arms.ts`). Results recorded before it name
-the arm they ran on (`today`, `v2-jsx` or `v2-objects`) and are kept as
-history: `check:evals` checks their shape, but not their checkpoints, which
+the arm they ran on and are kept as history: `check:evals` checks their shape, but not their checkpoints, which
 were that arm's, and `score.ts` refuses to score them again.
 
 A run has three commands, and a fourth for the intent share. None runs in
