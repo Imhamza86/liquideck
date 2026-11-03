@@ -22,11 +22,9 @@
  * @packageDocumentation
  */
 
-export type { AppListeners, SlotAppearance, SlotController, SlotCoordinates, StreamDeckApp } from "./app.js";
+export type { AppListeners, SlotAppearance, SlotCoordinates, SlotKind, StreamDeckApp } from "./app.js";
 export {
   INSTALLED_MS,
-  INSTALL_CONNECT_MS,
-  INSTALL_SWITCH_MS,
   OBSERVED_DECLARATION,
   SWITCH_DELAY_MS,
   emulateStreamDeckApp,

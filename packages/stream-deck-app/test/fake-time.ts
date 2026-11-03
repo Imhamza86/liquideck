@@ -112,7 +112,7 @@ export function between(random: () => number, min: number, max: number): number 
  * within `SWITCH_DELAY_MS`, the same sequence on every run.
  *
  * @param random - The source, from {@link seededRandom}.
- * @returns A `switchDelayMs` for `emulateStreamDeckApp`.
+ * @returns A `switchDelayMs` for the emulation's test settings.
  */
 export function seededSwitchDelays(random: () => number): (request: PageRequest) => number {
   return () => between(random, SWITCH_DELAY_MS.shortest, SWITCH_DELAY_MS.longest);

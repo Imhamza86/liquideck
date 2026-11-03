@@ -27,15 +27,13 @@ import { describe, expect, it } from "vitest";
 import {
   INSTALLED_MS,
   SWITCH_DELAY_MS,
-  emulateStreamDeckApp,
-  hostDeck,
   profileLayout,
-  type EmulatedAppOptions,
   type EmulatedStreamDeckApp,
-  type HostedDeck,
   type StreamDeckApp,
   type SwipeDirection,
 } from "../src/index.js";
+import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
+import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
 import { between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
@@ -68,7 +66,7 @@ interface HostSetup {
   /** The FIFO limit; defaults to 1 s, so a test sending a page at once is not bound by the beat. */
   readonly maxBacklogMs?: number;
   /** The page request delays; defaults to the app model's. */
-  readonly switchDelayMs?: EmulatedAppOptions["switchDelayMs"];
+  readonly switchDelayMs?: EmulatedAppSettings["switchDelayMs"];
   /** What the surface is hosted on, made from the emulated app: the emulated app itself by default. */
   readonly app?: (emulated: EmulatedStreamDeckApp) => StreamDeckApp;
 }
@@ -80,7 +78,7 @@ interface HostSetup {
  */
 function host(deck: Deck, setup: HostSetup = {}) {
   const time: FakeTime = fakeTime();
-  const app = emulateStreamDeckApp({
+  const app = emulateWithInternals({
     profile: profileLayout(describeDeck(setup.profileDeck ?? deck)),
     now: time.now,
     setTimer: time.setTimer,
@@ -89,7 +87,7 @@ function host(deck: Deck, setup: HostSetup = {}) {
   });
   const logged: string[] = [];
   const { world, fired } = recording();
-  const hosted: HostedDeck = hostDeck(setup.app?.(app) ?? app, deck, {
+  const hosted: InspectableHostedDeck = hostInspectableDeck(setup.app?.(app) ?? app, deck, {
     world: setup.world ?? world,
     log: (line, cause) => { logged.push(cause === undefined ? line : `${line}: ${cause instanceof Error ? cause.message : JSON.stringify(cause)}`); },
     now: time.now,
@@ -109,8 +107,8 @@ const KEY_0_0 = { kind: "key", row: 0, column: 0 } as const;
 describe("slots", () => {
   it("send every visible key's image when the page appears, once, and nothing more while nothing changes", () => {
     const { time, app } = host(oneKey(key({ show: () => label("hi") })));
-    expect(app.imageCommands.filter((call) => call.method === "setImage")).toHaveLength(36);
-    expect(app.imageCommands.filter((call) => call.method === "setFeedback")).toHaveLength(0);
+    expect(app.imageCommands.filter((call) => call.kind === "key")).toHaveLength(36);
+    expect(app.imageCommands.filter((call) => call.kind === "slice")).toHaveLength(0);
     expect(app.imageAt(app.slotAt(KEY_0_0))).toMatch(/^data:image\/svg\+xml;base64,/);
     time.advance(60_000);
     expect(app.imageCommands).toHaveLength(36);
@@ -119,7 +117,7 @@ describe("slots", () => {
   it("send the slices too when the deck draws on the strip", () => {
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 2: dial({ show: () => label("two") }) } });
     const { app } = host(deck);
-    expect(app.imageCommands.filter((call) => call.method === "setFeedback")).toHaveLength(6);
+    expect(app.imageCommands.filter((call) => call.kind === "slice")).toHaveLength(6);
   });
 
   it("flip the deck to the page a swipe shows, and draw it", () => {
@@ -164,7 +162,7 @@ describe("slots", () => {
 
   it("ignore a slot placed by hand off the deck's grid", () => {
     const { time, app } = host(oneKey(key({ show: () => label("home") })));
-    app.placeOnAnotherDevice({ row: 9, column: 9 }, 99);
+    app.placeOnAnotherDevice({ row: 9, column: 9 });
     time.flush();
     expect(app.imageCommands).toHaveLength(36);
   });
@@ -198,7 +196,8 @@ describe("presses", () => {
       strip: stripLayer({ read: (view) => view.state(showing), show: (on) => (on ? label("layer") : null), tap: fire("layer") }),
     });
     const { time, app, fired } = host(deck);
-    app.pressDial(3);
+    app.dialDown(3);
+    app.dialUp(3);
     app.dialDown(3);
     time.advance(HOLD_MS);
     app.dialUp(3);
@@ -305,6 +304,26 @@ describe("frames", () => {
     expect(app.imageCommands).toHaveLength(before);
     expect(time.pending()).toBe(0);
   });
+
+  // Regression: the app's events used to reach the stopped deck, so a swipe
+  // after stop still moved it and a tap still ran its actions.
+  it("stop: the app's later events are ignored, so the stopped deck neither moves nor runs anything", async () => {
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("home", [at(0, 0, key({ show: () => label("home"), down: fire("down"), up: fire("up"), tap: fire("tap") }))]), page("away", [])],
+    });
+    const { time, app, hosted, fired, logged } = host(deck);
+    hosted.stop();
+    app.tap({ row: 0, column: 0 });
+    app.swipe("next");
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    time.advance(1_000);
+    expect(app.shownPage()).toBe("away");
+    expect(hosted.deck.page).toBe("home");
+    expect(fired).toEqual([]);
+    expect(logged).toEqual([]);
+    expect(app.pageRequests).toEqual([]);
+  });
 });
 
 describe("the device's page", () => {
@@ -332,7 +351,7 @@ describe("the device's page", () => {
     time.advance(100);
     const keyUp = time.now();
     expect(hosted.deck.page).toBe("home");
-    expect(app.pageRequests).toEqual([{ device: app.deviceId, pageIndex: 1, at: keyUp }]);
+    expect(app.pageRequests).toEqual([{ deviceId: app.deviceId, pageIndex: 1, at: keyUp }]);
     expect(app.shownPage()).toBe("work");
     time.advance(50);
     expect(app.shownPage()).toBe("home");

@@ -9,8 +9,6 @@
  * - install, page requests, the flip order, swipes and taps:
  *   `findings/08-device-checks.md`, "After #170: install path and page
  *   switching", "App behaviours to emulate";
- * - an undeclared profile and an imported one: `findings/08-device-checks.md`,
- *   "Check 1 and check 4";
  * - a one-page profile swallowing swipes: `findings/03-dials-and-touch-strip.md`;
  * - inline SVG and the image FIFO: `findings/01-animation-stress.md`.
  *
@@ -20,17 +18,8 @@
 import { IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, at, defineDeck, describeDeck, dial, key, page, type Deck } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
-import {
-  INSTALL_CONNECT_MS,
-  INSTALL_SWITCH_MS,
-  INSTALLED_MS,
-  SWITCH_DELAY_MS,
-  emulateStreamDeckApp,
-  profileLayout,
-  type AppListeners,
-  type EmulatedAppOptions,
-  type EmulatedStreamDeckApp,
-} from "../src/index.js";
+import { INSTALLED_MS, SWITCH_DELAY_MS, emulateStreamDeckApp, profileLayout, type AppListeners } from "../src/index.js";
+import { INSTALL_CONNECT_MS, INSTALL_SWITCH_MS, emulateWithInternals, type EmulatedAppInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 const blank = () => key({ show: () => null });
@@ -50,30 +39,30 @@ const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("b
 const GOOD_IMAGE = `data:image/svg+xml;base64,${SVG}`;
 
 /** How a test sets the emulation up, past the deck and the clock. */
-type Setup = Omit<EmulatedAppOptions, "profile" | "now" | "setTimer">;
+type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "setTimer">;
 
 /**
  * An emulated app with a deck's profile on it, whose events are written
  * down as they come: `appear key r,c page`, `disappear key r,c`, `connect`,
  * `down key r,c`, `up key r,c`.
  */
-function recorded(deck: Deck = threePages(), setup: Setup = {}): { app: EmulatedStreamDeckApp; time: FakeTime; events: string[] } {
+function recorded(deck: Deck = threePages(), setup: Setup = {}): { app: EmulatedAppInternals; time: FakeTime; events: string[] } {
   const time = fakeTime();
-  const app = emulateStreamDeckApp({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, ...setup });
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, ...setup });
   const events: string[] = [];
   const names = new Map<string, string>();
   const nameOf = (slot: string) => names.get(slot) ?? slot;
   const listeners: AppListeners = {
     slotAppeared(appearance) {
       const { coordinates } = appearance;
-      const where = coordinates === undefined ? "nowhere" : appearance.controller === "Keypad" ? `key ${String(coordinates.row)},${String(coordinates.column)}` : `dial ${String(coordinates.column + 1)}`;
+      const where = coordinates === undefined ? "nowhere" : appearance.kind === "key" ? `key ${String(coordinates.row)},${String(coordinates.column)}` : `dial ${String(coordinates.column + 1)}`;
       names.set(appearance.slot, where);
       events.push(`appear ${where} ${appearance.page ?? "(no page)"}`);
     },
     slotDisappeared: (slot) => { events.push(`disappear ${nameOf(slot)}`); },
     keyDown: (slot) => { events.push(`down ${nameOf(slot)}`); },
     keyUp: (slot) => { events.push(`up ${nameOf(slot)}`); },
-    dialRotated: (slot, ticks) => { events.push(`turn ${nameOf(slot)} ${String(ticks)}`); },
+    dialTurned: (slot, ticks) => { events.push(`turn ${nameOf(slot)} ${String(ticks)}`); },
     dialDown: (slot) => { events.push(`down ${nameOf(slot)}`); },
     dialUp: (slot) => { events.push(`up ${nameOf(slot)}`); },
     touched: (slot) => { events.push(`touch ${nameOf(slot)}`); },
@@ -136,17 +125,6 @@ describe("install", () => {
     expect(events.filter((event) => event.startsWith("appear dial"))).toEqual([]);
   });
 
-  it("reports a declaration no hardware run has installed, and moves nothing when the report does not throw", () => {
-    const throwing = recorded(threePages(), { declaration: { declared: true, installsWithPlugin: true, movesDeviceOnInstall: false } });
-    expect(() => { throwing.app.install(); }).toThrow(/No hardware run has installed/);
-    const reported: string[] = [];
-    const { app, time, events } = recorded(threePages(), { declaration: { declared: true, installsWithPlugin: true, movesDeviceOnInstall: false }, violation: (message) => { reported.push(message); } });
-    app.install();
-    time.advance(INSTALLED_MS);
-    expect(reported).toHaveLength(1);
-    expect(events).toEqual(["connect"]);
-  });
-
   it("refuses to install twice and to run before anything listens", () => {
     const { app } = recorded();
     app.install();
@@ -156,11 +134,19 @@ describe("install", () => {
   });
 });
 
+describe("the package's emulated app", () => {
+  it("hands out none of the driving only this package's tests use", () => {
+    const app = emulateStreamDeckApp({ profile: profileLayout(describeDeck(threePages())) });
+    expect("pendingSwitches" in app).toBe(false);
+    expect("placeOnAnotherDevice" in app).toBe(false);
+  });
+});
+
 describe("page requests", () => {
   it("resolve at once and flip the device after the delay, never before, in the recorded order", async () => {
     const { app, time, events } = installed(threePages(), { switchDelayMs: 50 });
     await app.showDevicePage(app.deviceId, 1);
-    expect(app.pageRequests).toEqual([{ device: app.deviceId, pageIndex: 1, at: time.now() }]);
+    expect(app.pageRequests).toEqual([{ deviceId: app.deviceId, pageIndex: 1, at: time.now() }]);
     time.advance(49);
     expect(events).toEqual([]);
     expect(app.pendingSwitches()).toBe(1);
@@ -191,7 +177,7 @@ describe("page requests", () => {
   it("draw seeded delays inside the range, the same for the same seed", () => {
     const draw = (seed: number) => {
       const delays = seededSwitchDelays(seededRandom(seed));
-      return Array.from({ length: 200 }, () => delays({ device: "d", pageIndex: 0, at: 0 }));
+      return Array.from({ length: 200 }, () => delays({ deviceId: "d", pageIndex: 0, at: 0 }));
     };
     const first = draw(7);
     expect(draw(7)).toEqual(first);
@@ -225,20 +211,6 @@ describe("page requests", () => {
     expect(app.pageRequests).toEqual([]);
   });
 
-  it("report a request for a profile the plugin does not declare, which the app ignores; such a profile is only imported by hand", () => {
-    const { app, time, events } = recorded(threePages(), { declaration: { declared: false } });
-    app.install();
-    time.advance(INSTALLED_MS);
-    expect(events).toEqual(["connect"]);
-    app.importProfile();
-    expect(app.shownPage()).toBe("work");
-    expect(() => app.showDevicePage(app.deviceId, 1)).toThrow(/does not declare/);
-  });
-
-  it("refuse an import of a profile the plugin declares", () => {
-    const { app } = installed();
-    expect(() => { app.importProfile(); }).toThrow(/no profile to import/);
-  });
 });
 
 describe("swipes", () => {
@@ -315,7 +287,8 @@ describe("keys and dials", () => {
   it("deliver turns, presses and touches to the dial's slot on the page shown", () => {
     const { app, events } = installed();
     app.turn(2, -3);
-    app.pressDial(2);
+    app.dialDown(2);
+    app.dialUp(2);
     app.touch(5);
     expect(events).toEqual(["turn dial 2 -3", "down dial 2", "up dial 2", "touch dial 5"]);
   });
@@ -333,7 +306,7 @@ describe("keys and dials", () => {
 
   it("report an action placed by hand on another device as a slot with no page", () => {
     const { app, events } = installed();
-    app.placeOnAnotherDevice({ row: 9, column: 9 }, 99);
+    app.placeOnAnotherDevice({ row: 9, column: 9 });
     expect(events).toEqual(["appear key 9,9 (no page)"]);
   });
 });
@@ -342,20 +315,20 @@ describe("images", () => {
   it("take each image sent to a visible slot", async () => {
     const { app } = installed();
     const slot = app.slotAt({ kind: "key", row: 1, column: 2 });
-    await app.setImage(slot, GOOD_IMAGE);
-    expect(app.imageCommands).toEqual([{ method: "setImage", slot, image: GOOD_IMAGE }]);
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(app.imageCommands).toEqual([{ kind: "key", slot, image: GOOD_IMAGE }]);
     expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
   });
 
   it("report inline SVG, which the app does not render, for a key or a slice, and draw nothing when the report does not throw", async () => {
     const { app } = installed();
     const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
-    expect(() => app.setImage(slot, '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
-    expect(() => app.setImage(slot, "data:image/svg+xml;utf8,<svg/>")).toThrow(/inline SVG/);
-    expect(() => app.setFeedback(app.slotAt({ kind: "slice", dial: 1 }), '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
+    expect(() => app.setKeyImage(slot, '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
+    expect(() => app.setKeyImage(slot, "data:image/svg+xml;utf8,<svg/>")).toThrow(/inline SVG/);
+    expect(() => app.setSliceImage(app.slotAt({ kind: "slice", dial: 1 }), '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
     const reported: string[] = [];
     const lenient = installed(threePages(), { violation: (message) => { reported.push(message); } });
-    await lenient.app.setImage(lenient.app.slotAt({ kind: "key", row: 0, column: 0 }), "<svg/>");
+    await lenient.app.setKeyImage(lenient.app.slotAt({ kind: "key", row: 0, column: 0 }), "<svg/>");
     expect(reported).toHaveLength(1);
     expect(lenient.app.imageCommands).toEqual([]);
   });
@@ -364,17 +337,17 @@ describe("images", () => {
     const { app } = installed();
     const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
     app.swipe("next");
-    expect(() => app.setImage(slot, GOOD_IMAGE)).toThrow(/not a visible slot/);
+    expect(() => app.setKeyImage(slot, GOOD_IMAGE)).toThrow(/not a visible slot/);
   });
 
   it("take a slice image sent to a dial, and report a key image on a dial and a slice image on a key", async () => {
     const { app } = installed();
     const slice = app.slotAt({ kind: "slice", dial: 3 });
     const keySlot = app.slotAt({ kind: "key", row: 0, column: 0 });
-    await app.setFeedback(slice, GOOD_IMAGE);
-    expect(app.imageCommands).toEqual([{ method: "setFeedback", slot: slice, image: GOOD_IMAGE }]);
-    expect(() => app.setFeedback(keySlot, GOOD_IMAGE)).toThrow(/only dials/);
-    expect(() => app.setImage(slice, GOOD_IMAGE)).toThrow(/is a dial/);
+    await app.setSliceImage(slice, GOOD_IMAGE);
+    expect(app.imageCommands).toEqual([{ kind: "slice", slot: slice, image: GOOD_IMAGE }]);
+    expect(() => app.setSliceImage(keySlot, GOOD_IMAGE)).toThrow(/only dials/);
+    expect(() => app.setKeyImage(slice, GOOD_IMAGE)).toThrow(/is a dial/);
   });
 
   it("report images arriving faster than the app's FIFO drains, and still take them when the report does not throw", async () => {
@@ -382,12 +355,12 @@ describe("images", () => {
     const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
     // The queue takes IMAGES_PER_SECOND images a second, so this many sent at once drain within the 51 ms limit, and the next waits more than a millisecond past it.
     const fits = Math.floor((51 * IMAGES_PER_SECOND) / 1000);
-    for (let index = 0; index < fits; index += 1) await app.setImage(slot, GOOD_IMAGE);
-    expect(() => app.setImage(slot, GOOD_IMAGE)).toThrow(/frame budget/);
+    for (let index = 0; index < fits; index += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(() => app.setKeyImage(slot, GOOD_IMAGE)).toThrow(/frame budget/);
     const reported: string[] = [];
     const lenient = installed(threePages(), { maxBacklogMs: 51, violation: (message) => { reported.push(message); } });
     const lenientSlot = lenient.app.slotAt({ kind: "key", row: 0, column: 0 });
-    for (let index = 0; index <= fits; index += 1) await lenient.app.setImage(lenientSlot, GOOD_IMAGE);
+    for (let index = 0; index <= fits; index += 1) await lenient.app.setKeyImage(lenientSlot, GOOD_IMAGE);
     expect(reported).toHaveLength(1);
     expect(lenient.app.imageCommands).toHaveLength(fits + 1);
   });
@@ -397,7 +370,7 @@ describe("images", () => {
     const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
     for (let index = 0; index < 100; index += 1) {
       time.advance(2);
-      await app.setImage(slot, GOOD_IMAGE);
+      await app.setKeyImage(slot, GOOD_IMAGE);
     }
     expect(app.imageCommands).toHaveLength(100);
   });

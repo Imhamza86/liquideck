@@ -77,7 +77,7 @@ describe("the declared profile", () => {
 
   it("is declared as the emulated app models by default, so tests and the simulator install it as the device does", () => {
     const [declared] = buildManifest("0.0.0.0", { path: "profiles/Deck", deviceType: STREAM_DECK_PLUS_XL }).Profiles ?? [];
-    expect(OBSERVED_DECLARATION).toEqual({ declared: true, installsWithPlugin: declared?.AutoInstall, movesDeviceOnInstall: declared?.DontAutoSwitchWhenInstalled === false });
+    expect(OBSERVED_DECLARATION).toEqual({ installsWithPlugin: declared?.AutoInstall, movesDeviceOnInstall: declared?.DontAutoSwitchWhenInstalled === false });
   });
 
   it("is read back from the manifest by the path switchToProfile takes", () => {

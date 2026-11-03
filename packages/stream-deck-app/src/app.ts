@@ -14,13 +14,11 @@
  */
 
 /**
- * The kind of control a slot is: a key, or a dial with its touch-strip slice.
- *
- * The names are the Stream Deck app's own.
+ * Whether a slot is a key, or a dial with its strip slice.
  *
  * @public
  */
-export type SlotController = "Keypad" | "Encoder";
+export type SlotKind = "key" | "dial";
 
 /**
  * Where a slot is on the device: a key's `row` and `column` from 0 at the
@@ -49,19 +47,12 @@ export interface SlotAppearance {
    */
   readonly slot: string;
   /** Whether the slot is a key or a dial. */
-  readonly controller: SlotController;
+  readonly kind: SlotKind;
   /**
    * The app's id for the device the slot is on: what
    * {@link StreamDeckApp.showDevicePage} addresses.
    */
-  readonly device: string;
-  /**
-   * The type number of the device the slot is on, as the app reports it.
-   *
-   * It may name a device core has no facts for; the surface still hosts the
-   * slot by its coordinates.
-   */
-  readonly deviceType: number;
+  readonly deviceId: string;
   /**
    * Where the slot is on the device, or `undefined` for a slot inside a
    * multi-action, which has no position of its own.
@@ -87,6 +78,9 @@ export interface AppListeners {
    *
    * Fires at startup for every slot on the page shown, and again whenever
    * the device flips to a page or profile that shows the slot.
+   *
+   * @param appearance - The slot: its id, whether it is a key or a dial, its
+   * device, where it is, and the deck page its settings name.
    */
   slotAppeared(appearance: SlotAppearance): void;
 
@@ -121,7 +115,7 @@ export interface AppListeners {
    * @param slot - The id of the dial's slot.
    * @param ticks - How far: clockwise positive, counter-clockwise negative.
    */
-  dialRotated(slot: string, ticks: number): void;
+  dialTurned(slot: string, ticks: number): void;
 
   /**
    * A dial was pressed down.
@@ -159,9 +153,13 @@ export interface AppListeners {
  */
 export interface StreamDeckApp {
   /**
-   * Start delivering events to the given listeners.
+   * Hand the app the listeners its events go to, before any event is
+   * expected.
    *
-   * Called once, before any event is expected.
+   * The emulated app throws `Error` on a second call.
+   *
+   * @param listeners - Where every later event goes. An app takes one set
+   * for its life, so it hosts one deck.
    */
   listen(listeners: AppListeners): void;
 
@@ -172,9 +170,11 @@ export interface StreamDeckApp {
    * @param image - The image as a `data:` URL; a base64 SVG from core's key
    * renderer is the form the app is known to draw.
    * @returns Resolves once the command has been sent. The app gives no
-   * signal of when, or whether, the key actually changed.
+   * signal of when, or whether, the key actually changed. Rejects when the
+   * slot is not a visible key's; the emulated app reports a violation
+   * instead.
    */
-  setImage(slot: string, image: string): Promise<void>;
+  setKeyImage(slot: string, image: string): Promise<void>;
 
   /**
    * Show an image on the touch-strip slice above a dial.
@@ -185,9 +185,10 @@ export interface StreamDeckApp {
    * @param slot - The id of the dial's slot.
    * @param image - The image as a `data:` URL; a base64 SVG from core's
    * slice renderer is the form the app is known to draw.
-   * @returns Resolves once the command has been sent.
+   * @returns Resolves once the command has been sent. Rejects when the slot
+   * is not a visible dial's; the emulated app reports a violation instead.
    */
-  setFeedback(slot: string, image: string): Promise<void>;
+  setSliceImage(slot: string, image: string): Promise<void>;
 
   /**
    * Show one of the deck's pages on a device: move the device to that page
@@ -199,11 +200,11 @@ export interface StreamDeckApp {
    * did; the app may hold the request, for example while it asks the user
    * to install the profile.
    *
-   * @param device - The id of the device, as a slot on it appeared with.
+   * @param deviceId - The id of the device, as a slot on it appeared with.
    * @param pageIndex - The page, by its place in the deck's pages from 0:
    * the profile has one page per page of the deck, in the deck's order.
    * @returns Resolves once the request has been sent. The app gives no
    * signal of whether it was honoured but the slots that then appear.
    */
-  showDevicePage(device: string, pageIndex: number): Promise<void>;
+  showDevicePage(deviceId: string, pageIndex: number): Promise<void>;
 }

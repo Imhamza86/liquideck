@@ -9,14 +9,13 @@ import { Deck } from '@liquideck/core';
 import type { DeckDescription } from '@liquideck/core';
 import { DeviceFacts } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
-import { MountedDeck } from '@liquideck/core';
 import { World } from '@liquideck/core';
 
 // @public
 export interface AppListeners {
     deviceConnected(): void;
     dialDown(slot: string): void;
-    dialRotated(slot: string, ticks: number): void;
+    dialTurned(slot: string, ticks: number): void;
     dialUp(slot: string): void;
     keyDown(slot: string): void;
     keyUp(slot: string): void;
@@ -28,12 +27,10 @@ export interface AppListeners {
 // @public
 export interface EmulatedAppOptions {
     readonly collapseInstallWait?: boolean;
-    readonly declaration?: ProfileDeclaration;
-    readonly maxBacklogMs?: number;
     readonly now?: () => number;
     readonly profile: ProfileLayout;
     readonly setTimer?: SetTimer;
-    readonly switchDelayMs?: number | ((request: PageRequest) => number);
+    readonly switchDelayMs?: number;
     readonly violation?: (message: string) => void;
 }
 
@@ -45,15 +42,11 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
     dialUp(dial: DialNumber): void;
     imageAt(slot: string): string | undefined;
     readonly imageCommands: readonly ImageCommand[];
-    importProfile(): void;
     install(): void;
     keyDown(key: SlotCoordinates): void;
     keyUp(key: SlotCoordinates): void;
     readonly pageRequests: readonly PageRequest[];
     readonly pages: readonly string[];
-    pendingSwitches(): number;
-    placeOnAnotherDevice(key: SlotCoordinates, deviceType: number): void;
-    pressDial(dial: DialNumber): void;
     replug(): void;
     shownPage(): string | undefined;
     slotAt(control: Control): string;
@@ -71,7 +64,6 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
-    readonly deck: MountedDeck;
     stop(): void;
 }
 
@@ -86,15 +78,9 @@ export interface HostOptions {
 // @public
 export interface ImageCommand {
     readonly image: string;
-    readonly method: "setImage" | "setFeedback";
+    readonly kind: "key" | "slice";
     readonly slot: string;
 }
-
-// @public
-export const INSTALL_CONNECT_MS = 207;
-
-// @public
-export const INSTALL_SWITCH_MS = 4850;
 
 // @public
 export const INSTALLED_MS: number;
@@ -105,18 +91,15 @@ export const OBSERVED_DECLARATION: ProfileDeclaration;
 // @public
 export interface PageRequest {
     readonly at: number;
-    readonly device: string;
+    readonly deviceId: string;
     readonly pageIndex: number;
 }
 
 // @public
-export type ProfileDeclaration = {
-    readonly declared: true;
+export interface ProfileDeclaration {
     readonly installsWithPlugin: boolean;
     readonly movesDeviceOnInstall: boolean;
-} | {
-    readonly declared: false;
-};
+}
 
 // @public
 export interface ProfileLayout {
@@ -139,16 +122,12 @@ export type SetTimer = (fire: () => void, ms: number) => () => void;
 
 // @public
 export interface SlotAppearance {
-    readonly controller: SlotController;
     readonly coordinates: SlotCoordinates | undefined;
-    readonly device: string;
-    readonly deviceType: number;
+    readonly deviceId: string;
+    readonly kind: SlotKind;
     readonly page: string | undefined;
     readonly slot: string;
 }
-
-// @public
-export type SlotController = "Keypad" | "Encoder";
 
 // @public
 export interface SlotCoordinates {
@@ -157,11 +136,14 @@ export interface SlotCoordinates {
 }
 
 // @public
+export type SlotKind = "key" | "dial";
+
+// @public
 export interface StreamDeckApp {
     listen(listeners: AppListeners): void;
-    setFeedback(slot: string, image: string): Promise<void>;
-    setImage(slot: string, image: string): Promise<void>;
-    showDevicePage(device: string, pageIndex: number): Promise<void>;
+    setKeyImage(slot: string, image: string): Promise<void>;
+    setSliceImage(slot: string, image: string): Promise<void>;
+    showDevicePage(deviceId: string, pageIndex: number): Promise<void>;
 }
 
 // @public
