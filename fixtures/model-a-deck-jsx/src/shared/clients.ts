@@ -12,12 +12,13 @@
  * A client whose every method rejects, naming the client and the method.
  *
  * @param client - The client's name, for the message.
- * @returns A stand-in of any client's type.
+ * @returns A stand-in, typed as whichever client it is assigned to.
  */
-function unwired<Client extends object>(client: string): Client {
-  return new Proxy({} as Client, {
-    get: (_target, method) => () => Promise.reject(new Error(`${client}.${String(method)} is not wired in this fixture: its tests serve data and record actions.`)),
-  });
+function unwired(client: string): never {
+  return new Proxy(
+    {},
+    { get: (_target, method) => () => Promise.reject(new Error(`${client}.${String(method)} is not wired in this fixture: its tests serve data and record actions.`)) },
+  ) as never;
 }
 
 export interface OmniFocusTask {

@@ -73,7 +73,7 @@ function sourceFace<Data>(name: string, shape: DataShape): Source<Data> {
     shape,
     patch(change) {
       const patch: Patch = Object.freeze({ source: name });
-      patches.set(patch, { source: source as Source<unknown>, change: change as (data: unknown) => unknown });
+      patches.set(patch, { source: source, change: change as (data: unknown) => unknown });
       return patch;
     },
   };
@@ -107,7 +107,7 @@ export function defineSource<const Shape extends DataShape, const Secret extends
     ...(client.cadenceMs === undefined ? {} : { cadenceMs: client.cadenceMs }),
     ...(client.secrets === undefined ? {} : { secrets: client.secrets }),
     fetch: async (context) => {
-      const data = await client.fetch(context as { readonly secrets: Readonly<Record<Secret, string>> });
+      const data = await client.fetch(context);
       const outside = oneOfViolations(client.shape, data);
       if (outside.length > 0) throw new Error(`${client.name} delivered data outside its shape: ${outside.join("; ")}`);
       return data as never;
@@ -143,7 +143,7 @@ export function defineEventSource<const Shape extends DataShape, const Secret ex
   readonly keep: number;
   readonly secrets?: readonly Secret[];
   connect(context: {
-    emit(event: DataOf<Shape>): void;
+    readonly emit: (event: DataOf<Shape>) => void;
     readonly signal: AbortSignal;
     readonly secrets: Readonly<Record<Secret, string>>;
   }): Promise<void>;
@@ -156,7 +156,7 @@ export function defineEventSource<const Shape extends DataShape, const Secret ex
     kind: "event",
     keep: client.keep,
     secrets: client.secrets ?? [],
-    connect: (context) => client.connect(context as Parameters<typeof client.connect>[0]),
+    connect: (context) => client.connect(context),
   });
   return source;
 }

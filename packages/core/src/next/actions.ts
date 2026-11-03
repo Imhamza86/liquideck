@@ -28,12 +28,10 @@ export interface RunContext<Secret extends string> {
   readonly signal: AbortSignal;
   /**
    * Wait on the deck clock, snapped to the beat unless `exact`; rejects
-   * when `signal` aborts. A test's `advance` moves it.
-   *
-   * @param ms - How long to wait.
-   * @param options - `exact: true` to wait exactly, off the beat.
+   * when `signal` aborts. A test's `advance` moves it. A property, not a
+   * method, so a run can take it apart from the context: `(_, { after })`.
    */
-  after(ms: number, options?: { readonly exact?: boolean }): Promise<void>;
+  readonly after: (ms: number, options?: { readonly exact?: boolean }) => Promise<void>;
 }
 
 /**
@@ -42,6 +40,8 @@ export interface RunContext<Secret extends string> {
  *
  * @public
  */
+// `void` is the contract's word for a run that resolves to nothing to perform next.
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type
 export type Run<Payload, Secret extends string> = (payload: Payload, context: RunContext<Secret>) => Promise<Effects | void> | Effects | void;
 
 /**
@@ -82,10 +82,9 @@ export function action<Payload, Secret extends string = never>(
   options?: { expect?(payload: Payload): Patch | readonly Patch[] },
 ): ActionSpec<Payload, Secret> {
   const spec: ActionSpec<Payload, Secret> = Object.freeze({});
-  const expect = options?.expect;
   specs.set(spec, {
     run: run as Run<unknown, string>,
-    expect: expect === undefined ? undefined : (payload) => expect.call(options, payload as Payload),
+    expect: options?.expect === undefined ? undefined : (payload) => options.expect?.(payload as Payload) ?? [],
   });
   return spec;
 }
@@ -100,7 +99,9 @@ export type Action<Payload> = (unknown extends Payload
   ? () => Do
   : [Payload] extends [never]
     ? () => Do
-    : [Payload] extends [void]
+    : // An action whose run's payload is `void` takes nothing.
+      // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+      [Payload] extends [void]
       ? () => Do
       : (payload: Payload) => Do) & { readonly actionName: string };
 

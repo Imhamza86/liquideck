@@ -13,6 +13,8 @@ describe("refusals", () => {
     const drawsState = key({
       show: () => {
         const count = state({ initial: 0, on: {} });
+        // The key is refused before it draws: what it would show does not matter.
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string
         return <Words text={String(count)} />;
       },
     });

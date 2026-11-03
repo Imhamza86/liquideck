@@ -35,7 +35,7 @@ const everything = (live: TestDeck) => ({
 
 /** The same presses on both decks, then the same comparison. */
 const script: readonly ((live: TestDeck) => Promise<void>)[] = [
-  async () => {},
+  () => Promise.resolve(),
   (live) => live.key(0, 5).tap(),
   (live) => live.key(1, 0).tap(),
   (live) => live.emit(notifications, BUILD_DONE),

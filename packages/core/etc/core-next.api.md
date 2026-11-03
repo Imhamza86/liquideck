@@ -8,7 +8,9 @@
 export function across(row: number, column: number, keys: readonly Key[]): Placement;
 
 // @public
-export type Action<Payload> = (unknown extends Payload ? () => Do : [Payload] extends [never] ? () => Do : [Payload] extends [void] ? () => Do : (payload: Payload) => Do) & {
+export type Action<Payload> = (unknown extends Payload ? () => Do : [Payload] extends [never] ? () => Do : [
+Payload
+] extends [void] ? () => Do : (payload: Payload) => Do) & {
     readonly actionName: string;
 };
 
@@ -152,7 +154,7 @@ export function defineEventSource<const Shape extends DataShape, const Secret ex
     readonly keep: number;
     readonly secrets?: readonly Secret[];
     connect(context: {
-        emit(event: DataOf<Shape>): void;
+        readonly emit: (event: DataOf<Shape>) => void;
         readonly signal: AbortSignal;
         readonly secrets: Readonly<Record<Secret, string>>;
     }): Promise<void>;
@@ -268,7 +270,7 @@ export const FRAME_MS = 66.67;
 export const GLYPH_WIDTH_RATIO = 0.6;
 
 // @public
-export type Handler<S> = (state: S, message: Message<never>) => S;
+export type Handler<S> = (state: S, message: Message) => S;
 
 // @public
 export function Icon(props: {
@@ -559,9 +561,9 @@ export type Run<Payload, Secret extends string> = (payload: Payload, context: Ru
 
 // @public
 export interface RunContext<Secret extends string> {
-    after(ms: number, options?: {
+    readonly after: (ms: number, options?: {
         readonly exact?: boolean;
-    }): Promise<void>;
+    }) => Promise<void>;
     readonly now: Date;
     readonly secrets: Readonly<Record<Secret, string>>;
     readonly signal: AbortSignal;

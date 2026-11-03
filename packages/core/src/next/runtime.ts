@@ -179,7 +179,7 @@ interface Run {
   readonly target: ActionTarget;
   readonly record: { -readonly [Field in keyof RunRecord]: RunRecord[Field] };
   readonly overlays: Overlay[];
-  /** When it finished, for a run that worked. */
+  /** Where its finishing falls in the deck's order of events, for a run that worked. */
   finishedAt: number | undefined;
   readonly controller: AbortController;
 }
@@ -241,7 +241,18 @@ const NO_SECRETS: SecretStore = {
   howToStore: () => "This deck was mounted with no secret store, so nothing can hand it one.",
 };
 
-const effectsOf = (effects: Effects | false | null | "" | 0): readonly Do[] => (effects === undefined || effects === false || effects === null || effects === "" || effects === 0 ? [] : Array.isArray(effects) ? effects : [effects as Do]);
+/** Whether effects are a list rather than one `Do`. */
+const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
+
+/**
+ * A press's effects as a list. Besides `undefined`, the nothing a condition
+ * yields (`session && focusSession(id)`) is no effect too.
+ */
+const effectsOf = (effects: Effects | false | null | "" | 0): readonly Do[] =>
+  effects === undefined || effects === false || effects === null || effects === "" || effects === 0 ? [] : isList(effects) ? effects : [effects];
+
+/** An abort's reason as the error `after` rejects with. */
+const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
 
 const isMessage = (effect: Do) => doTarget(effect).kind === "message";
 
@@ -288,6 +299,12 @@ class Running {
   private readonly drawings = new Map<string, Drawing>();
   private look: { readonly deps: Deps; readonly beat: number; readonly page: string; readonly value: unknown } | undefined;
   private lookVersion = 0;
+  /**
+   * The deck's order of events: a run finishing and a fetch starting each
+   * take the next number, so "fetched after the run finished" is decided by
+   * order, not by the clock, which two events at one moment share.
+   */
+  private order = 0;
   private stopped = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
@@ -447,6 +464,8 @@ class Running {
   private async advance(ms: number): Promise<void> {
     if (!(ms >= 0)) throw new RangeError(`advance takes a number of ms that is not negative; got ${String(ms)}.`);
     const target = this.clock + ms;
+    // What happened since the last step (a fetch answering, a connection ending) is seen at the moment it happened, before the clock moves.
+    await this.settle();
     for (;;) {
       const next = this.nextDue();
       if (next === undefined || next > target) break;
@@ -486,8 +505,8 @@ class Running {
         return self.page;
       },
       data<Data>(source: Source<Data>): Reading<Data> {
-        const state = self.sourceState(source as Source<unknown>);
-        deps?.sources.set(source as Source<unknown>, state.version);
+        const state = self.sourceState(source);
+        deps?.sources.set(source, state.version);
         return self.reading(state) as Reading<Data>;
       },
       get<S>(ref: StateRef<S>): S {
@@ -536,6 +555,11 @@ class Running {
     return state;
   }
 
+  private nextInOrder(): number {
+    this.order += 1;
+    return this.order;
+  }
+
   private bumpSource(state: SourceState): void {
     state.version += 1;
   }
@@ -572,7 +596,12 @@ class Running {
 
   // ------------------------------------------------------------ data from the world
 
-  /** A report of data: drop the expected changes of runs that finished before this report's fetch started, then take the data. */
+  /**
+   * A report of data: drop the expected changes of runs that finished before
+   * this report's fetch started, then take the data.
+   *
+   * @param fetchedFrom - Where the fetch's start falls in the deck's order of events.
+   */
   private takeReport(state: SourceState, value: unknown, fetchedFrom: number): void {
     for (const run of this.runs) {
       if (run.finishedAt !== undefined && run.finishedAt <= fetchedFrom) this.dropOverlays(run, state.source);
@@ -605,7 +634,7 @@ class Running {
     this.checkData(source, data);
     const state = this.sourceState(source);
     if (!this.live) this.settleRecordedRuns(source);
-    this.takeReport(state, data, this.clock);
+    this.takeReport(state, data, this.nextInOrder());
     this.resolveContainers();
     await this.settle();
   }
@@ -636,7 +665,7 @@ class Running {
     const stamped = { ...(event as object), at: new Date(this.beat()), seq: state.seq };
     state.seq += 1;
     const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
-    this.takeReport(state, kept, this.clock);
+    this.takeReport(state, kept, this.nextInOrder());
   }
 
   private markConnected(state: SourceState): void {
@@ -675,7 +704,7 @@ class Running {
     state.nextPollAt = this.clock + client.cadenceMs;
     if (state.polling) return;
     state.polling = true;
-    const startedAt = this.clock;
+    const startedAt = this.nextInOrder();
     void client.refresh().then((event) => {
       state.polling = false;
       if (this.stopped) return;
@@ -770,7 +799,7 @@ class Running {
 
   private finishRun(run: Run): void {
     run.record.status = "worked";
-    run.finishedAt = this.clock;
+    run.finishedAt = this.nextInOrder();
   }
 
   private failRunWith(run: Run, message: string): void {
@@ -793,7 +822,7 @@ class Running {
     const after = (ms: number, options?: { readonly exact?: boolean }) =>
       new Promise<void>((resolve, reject) => {
         if (signal.aborted) {
-          reject(signal.reason);
+          reject(abortError(signal));
           return;
         }
         const at = options?.exact === true ? this.clock + ms : beatAtOrAfter(this.clock + ms);
@@ -801,7 +830,7 @@ class Running {
         this.timers.add(timer);
         signal.addEventListener("abort", () => {
           this.timers.delete(timer);
-          reject(signal.reason);
+          reject(abortError(signal));
         }, { once: true });
       });
     const now = new Date(this.beat());
@@ -811,7 +840,7 @@ class Running {
         (next) => {
           if (run.record.status !== "open") return;
           this.finishRun(run);
-          for (const effect of effectsOf(next ?? undefined)) this.performEffect(effect, undefined);
+          for (const effect of effectsOf(next ?? undefined)) this.performEffect(effect);
           this.resolveContainers();
         },
         (error: unknown) => {
@@ -827,13 +856,11 @@ class Running {
   // ------------------------------------------------------------ performing
 
   /** Perform one `Do`: start a run, send a message, or show a page. */
-  private performEffect(effect: Do, presser: Key | undefined): void {
+  private performEffect(effect: Do): void {
     const target: DoTarget = doTarget(effect);
     if (target.kind === "action") this.startRun(target, effect);
-    else if (target.kind === "message") {
-      void presser;
-      this.sendMessage(target.state as StateDefinition, target.handler, effect);
-    } else {
+    else if (target.kind === "message") this.sendMessage(target.state as StateDefinition, target.handler, effect);
+    else {
       this.refuseUnknownPage(target.page, "A press");
       if (this.page !== target.page) {
         this.page = target.page;
@@ -847,7 +874,7 @@ class Running {
       const [first, second] = this.places.get(presser) ?? [];
       if (first !== undefined && second !== undefined && effects.some(isMessage)) throw new Error(PRESS_REFUSAL(first, second));
     }
-    for (const effect of effects) this.performEffect(effect, presser);
+    for (const effect of effects) this.performEffect(effect);
     this.resolveContainers();
   }
 
@@ -948,9 +975,10 @@ class Running {
 
   private styled(drawing: Drawing, apply: ((style: Style, tree: Node, role: string | undefined, look: unknown) => Node | null) | undefined): Node | null {
     const style = this.spec.style;
-    if (drawing.tree === null || style === undefined || apply === undefined) return drawing.tree;
+    const tree = drawing.tree;
+    if (tree === null || style === undefined || apply === undefined) return tree;
     const look = this.currentLook();
-    return inPhase({ kind: "drawing", what: "the style" }, () => apply(style, drawing.tree as Node, drawing.role, look));
+    return inPhase({ kind: "drawing", what: "the style" }, () => apply(style, tree, drawing.role, look));
   }
 
   private shown(tree: Node | null): ShownControl {
@@ -1089,7 +1117,7 @@ class Running {
       get runs() {
         return self.runs.map((run) => ({ ...run.record }));
       },
-      report: (source, data) => self.report(source as Source<unknown>, data),
+      report: (source, data) => self.report(source, data),
       fail: (source, message) => self.fail(source, message),
       emit: (source, event) => self.emit(source, event),
       disconnect: (source) => self.disconnect(source),

@@ -2,20 +2,21 @@
  * Command-line entry point for the declaration-rollup rule.
  *
  * Packs every workspace package with `pnpm pack` and fails if a tarball
- * carries any declaration file other than the rollup named by the package's
- * `exports["."].types`.
+ * carries any declaration file other than the rollups named by the
+ * `types` of the package's `exports` entries (`"."` and any subpath), or
+ * lacks one of them.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { findStrayDeclarations } from "./declaration-rollup.ts";
+import { findStrayDeclarations, rollupPathsOf, type ExportEntry } from "./declaration-rollup.ts";
 
 /** The subset of a package manifest this check reads. */
 interface Manifest {
   readonly name: string;
-  readonly exports: { readonly "."?: { readonly types?: string } };
+  readonly exports: Readonly<Record<string, ExportEntry>>;
 }
 
 /** The subset of `pnpm pack --json` output this check reads. */
@@ -31,13 +32,13 @@ try {
   for (const packageName of (await readdir(packagesDir)).sort()) {
     const packageDir = join(packagesDir, packageName);
     const manifest = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")) as Manifest;
-    const types = manifest.exports["."]?.types;
-    if (types === undefined) {
+    const main = manifest.exports["."];
+    if (typeof main !== "object" || main.types === undefined) {
       console.error(`declaration-rollup: ${manifest.name} has no exports["."].types entry.`);
       failed = true;
       continue;
     }
-    const rollupPath = types.replace(/^\.\//, "");
+    const rollupPaths = rollupPathsOf(manifest.exports);
 
     const packed = JSON.parse(
       execFileSync("pnpm", ["pack", "--json", "--pack-destination", stagingDir], {
@@ -47,17 +48,17 @@ try {
     ) as PackResult;
     const files = packed.files.map((file) => file.path);
 
-    if (!files.includes(rollupPath)) {
+    for (const rollupPath of rollupPaths.filter((path) => !files.includes(path))) {
       console.error(`declaration-rollup: ${manifest.name} tarball does not contain its rollup ${rollupPath}.`);
       failed = true;
     }
-    const strays = findStrayDeclarations(files, rollupPath);
+    const strays = findStrayDeclarations(files, rollupPaths);
     for (const stray of strays) {
       console.error(`declaration-rollup: ${manifest.name} ships a stray declaration file ${stray}.`);
       failed = true;
     }
     if (strays.length === 0) {
-      console.log(`declaration-rollup: ${manifest.name} ships only ${rollupPath}.`);
+      console.log(`declaration-rollup: ${manifest.name} ships only ${rollupPaths.join(", ")}.`);
     }
   }
 } finally {

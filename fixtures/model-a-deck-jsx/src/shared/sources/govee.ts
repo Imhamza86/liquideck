@@ -60,6 +60,8 @@ export const { setPower, setBrightness, setKelvin, setHue, flashDeskGreen } = de
       expect: ({ id, value }) => expectLight(id, { hex: hueHex(value) }),
     }),
     /** Flash the desk bar green three times, 300 ms on and off, then put it back as it was. */
+    // `_: void` is the contract's placeholder for an action with no payload that needs its context (pass §3, question 13).
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
     flashDeskGreen: action(async (_: void, { secrets, after }) => {
       const desk = (await goveeApi.devices(secrets.goveeApiKey)).find((each) => each.id === "desk");
       for (let flash = 0; flash < 3; flash += 1) {
