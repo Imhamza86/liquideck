@@ -48,12 +48,14 @@ export interface ProfileLayout {
 }
 
 /**
- * Lay out a deck's profile.
+ * Lay out a deck's profile: one page per deck page, in the deck's order,
+ * each placing the plugin's action on every key of the device's grid, and on
+ * every dial when the deck places a dial or a strip layer.
  *
  * The layout is frozen throughout, and no two pages share a value, so
  * nothing a reader does to one page reaches another.
  *
- * @param deck - The deck, as `describeDeck` describes it.
+ * @param deck - The deck, as {@link @liquideck/core#describeDeck} describes it.
  * @returns The profile's pages and the slots each places the plugin's action on.
  *
  * @public
