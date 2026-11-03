@@ -1,13 +1,16 @@
 /**
- * The pack step: a user project's deck turned into the two files that put
+ * The pack step: a user project's deck turned into the one file that puts
  * it on a Stream Deck.
  *
  * `packDeck` stages the `.sdPlugin` folder, bundles the plugin's runtime
- * and the user's deck module into it, zips it as the `.streamDeckPlugin`,
- * and writes the `.streamDeckProfile` with one page per page of the deck.
- * The deck is bundled into the plugin because the app runs the plugin from
- * its own copy of the folder with no access to the user project's sources
- * or `node_modules`.
+ * and the user's deck module into it, writes the deck's profile into it
+ * with one page per page of the deck, writes the manifest that declares that
+ * profile, and zips the folder as the `.streamDeckPlugin`. Installing the
+ * plugin installs the profile with it. The profile ships inside the plugin
+ * because the plugin can switch the device's pages only in a profile its
+ * manifest declares (`findings/08-device-checks.md`). The deck is bundled
+ * into the plugin because the app runs the plugin from its own copy of the
+ * folder with no access to the user project's sources or `node_modules`.
  *
  * The runtime and the deck are bundled in one esbuild build with code
  * splitting, so they share one copy of `@liquideck/core`: a deck is a
@@ -23,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { DeckDescription } from "@liquideck/core";
 import { build, type Plugin } from "esbuild";
 
-import { KEY_ACTION_NAME, KEY_ACTION_UUID, PLUGIN_NAME, PLUGIN_UUID } from "../manifest.js";
+import { KEY_ACTION_NAME, KEY_ACTION_UUID, PLUGIN_NAME, PLUGIN_UUID, buildManifest, profilePath } from "../manifest.js";
 import { generateDeckProfile } from "../deck-profile.js";
 import { REQUIRE_SHIM, safeFileName, stagePlugin, zipStage } from "./stage.js";
 
@@ -35,7 +38,7 @@ export interface PackDeckOptions {
   readonly deckModule: string;
   /** The directory the files are written to; created if missing. */
   readonly outDir: string;
-  /** The profile's name, as the app lists it. */
+  /** The profile's name, as the app lists it; its file inside the plugin is named after it. */
   readonly profileName: string;
   /**
    * The manifest's build number, the fourth part of its version.
@@ -54,10 +57,13 @@ export interface PackDeckOptions {
 export interface PackDeckResult {
   /** The assembled `.sdPlugin` folder, left in place for inspection. */
   readonly stageDir: string;
-  /** The `.streamDeckPlugin` to `open`. */
+  /** The `.streamDeckPlugin` to `open`, which installs the plugin and its profile. */
   readonly pluginFile: string;
-  /** The `.streamDeckProfile` to `open`. */
-  readonly profileFile: string;
+  /**
+   * The profile's path inside the `.sdPlugin` folder, without its
+   * `.streamDeckProfile` extension, as the manifest declares it.
+   */
+  readonly profilePath: string;
   /** The deck as the profile was generated from it. */
   readonly deck: DeckDescription;
 }
@@ -107,7 +113,7 @@ function describing(deckModule: string): Plugin {
 }
 
 /**
- * Pack a deck into an installable plugin and its profile.
+ * Pack a deck into an installable plugin that carries its profile.
  *
  * @param options - The deck module, output directory and profile name.
  * @returns The paths written and the deck's description.
@@ -147,18 +153,19 @@ export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult
   // The bundled deck is imported by position: `plugin.js` loads `./deck.js` beside itself.
   await readFile(join(bin, DECK_FILE));
 
-  const pluginFile = await zipStage(stage, options.outDir);
-  const profileFile = join(options.outDir, `${safeFileName(options.profileName)}.streamDeckProfile`);
+  const profile = profilePath(safeFileName(options.profileName));
   await writeFile(
-    profileFile,
+    join(stage.dir, `${profile}.streamDeckProfile`),
     generateDeckProfile({
       deck,
       name: options.profileName,
       plugin: { uuid: PLUGIN_UUID, name: PLUGIN_NAME, version: stage.version, actionUuid: KEY_ACTION_UUID, actionName: KEY_ACTION_NAME },
     }),
   );
+  await writeFile(join(stage.dir, "manifest.json"), JSON.stringify(buildManifest(stage.version, { path: profile, deviceType: deck.device.type }), null, 2));
+  const pluginFile = await zipStage(stage, options.outDir);
 
-  return { stageDir: stage.dir, pluginFile, profileFile, deck };
+  return { stageDir: stage.dir, pluginFile, profilePath: profile, deck };
 }
 
 /** Whether the describing entry's export is a deck's description: `describeDeck` throws for anything but a deck, so the shape is the proof. */

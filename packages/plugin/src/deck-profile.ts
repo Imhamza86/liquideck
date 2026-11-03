@@ -8,9 +8,10 @@
  * strip layer: the deck draws every cell, blank ones included, and a touch
  * anywhere on the strip is the deck's. Each action carries the page's name
  * in its settings, which is how the running plugin learns which page the
- * device flipped to. Mike imports the file with one click and the app
- * switches the deck to it at once, after which every press reaches the
- * plugin.
+ * device flipped to. The pack ships the profile inside the plugin and the
+ * manifest declares it, so it installs with the plugin, the app moves the
+ * deck onto it, and the plugin can switch the deck between its pages; every
+ * press then reaches the plugin.
  *
  * The file format is the one a Stream Deck app 7.6 export has: a zip
  * holding a `package.json` and one `Profiles/<PROFILE>.sdProfile/` tree

@@ -1,15 +1,18 @@
 /**
  * The pack step, run for real against the whole-deck fixture, which is
- * written in JSX: it writes an installable `.streamDeckPlugin` whose folder
+ * written in JSX: it writes one installable `.streamDeckPlugin` whose folder
  * holds the manifest, the images it names, the plugin's runtime and the
- * deck bundled beside it sharing one copy of core, plus the matching
- * `.streamDeckProfile` with one page per page of the deck. Needs the
- * workspace built first, like every test that resolves a workspace package
- * through `dist`.
+ * deck bundled beside it sharing one copy of core, and the deck's
+ * `.streamDeckProfile` with one page per page of the deck, which the
+ * manifest declares so that it installs with the plugin and the plugin can
+ * switch its pages (`findings/08-device-checks.md`). Needs the workspace
+ * built first, like every test that resolves a workspace package through
+ * `dist`.
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/manifest
+ * @see https://docs.elgato.com/streamdeck/sdk/guides/profiles
  */
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,11 +41,10 @@ describe("packDeck", () => {
     await rm(outDir, { recursive: true, force: true });
   });
 
-  it("writes the plugin and the profile into the output directory", async () => {
+  it("writes the plugin into the output directory, and no profile beside it to open on its own", async () => {
     expect(result.pluginFile).toBe(join(outDir, "com.liquideck.plugin.streamDeckPlugin"));
-    expect(result.profileFile).toBe(join(outDir, "Whole deck.streamDeckProfile"));
     expect((await stat(result.pluginFile)).size).toBeGreaterThan(0);
-    expect((await stat(result.profileFile)).size).toBeGreaterThan(0);
+    expect((await readdir(outDir)).filter((name) => name.endsWith(".streamDeckProfile"))).toEqual([]);
   });
 
   it("zips the .sdPlugin folder as the root entry, with every file the manifest names, the runtime, the deck and the chunks they share", async () => {
@@ -57,6 +59,7 @@ describe("packDeck", () => {
       "com.liquideck.plugin.sdPlugin/imgs/category.svg",
       "com.liquideck.plugin.sdPlugin/imgs/key.svg",
       "com.liquideck.plugin.sdPlugin/layouts/slice.json",
+      "com.liquideck.plugin.sdPlugin/profiles/Whole deck.streamDeckProfile",
     ];
     for (const file of fixed) expect(files).toContain(file);
     const chunks = files.filter((file) => !fixed.includes(file));
@@ -76,6 +79,13 @@ describe("packDeck", () => {
     expect(text("plugin.js")).toContain("./deck.js");
   });
 
+  it("has the runtime read the declared profile from the manifest beside bin/, which the app switches by", async () => {
+    const zipped = unzipSync(new Uint8Array(await readFile(result.pluginFile)));
+    const runtime = strFromU8(zipped["com.liquideck.plugin.sdPlugin/bin/plugin.js"] ?? new Uint8Array(), true);
+    expect(runtime).toContain('new URL("../manifest.json", import.meta.url)');
+    expect(Object.keys(zipped)).toContain("com.liquideck.plugin.sdPlugin/manifest.json");
+  });
+
   it("writes a manifest with the package's version and the pack time as its build number, Node 24 and one action for keys and dials", async () => {
     const manifest = JSON.parse(await readFile(join(result.stageDir, "manifest.json"), "utf8")) as Record<string, unknown>;
     const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -88,6 +98,14 @@ describe("packDeck", () => {
     expect(manifest["Nodejs"]).toEqual({ Version: "24" });
   });
 
+  it("declares the profile it carries, for the + XL, to install with the plugin and move the device onto it", async () => {
+    const manifest = JSON.parse(await readFile(join(result.stageDir, "manifest.json"), "utf8")) as Record<string, unknown>;
+    // Name is the profile's path inside the folder without its extension (manifest reference, Profiles).
+    expect(result.profilePath).toBe("profiles/Whole deck");
+    expect(manifest["Profiles"]).toEqual([{ Name: "profiles/Whole deck", DeviceType: 13, AutoInstall: true, DontAutoSwitchWhenInstalled: false }]);
+    expect((await stat(join(result.stageDir, "profiles", "Whole deck.streamDeckProfile"))).size).toBeGreaterThan(0);
+  });
+
   it("describes the deck for the profile: its pages in order, its dials and its strip", () => {
     expect(result.deck.pages).toEqual(["work", "home", "tasks"]);
     expect(result.deck.dials.length).toBeGreaterThan(0);
@@ -95,7 +113,7 @@ describe("packDeck", () => {
   });
 
   it("writes a profile with one page per page of the deck, every key placed on each", async () => {
-    const entries = unzipSync(new Uint8Array(await readFile(result.profileFile)));
+    const entries = unzipSync(new Uint8Array(await readFile(join(result.stageDir, `${result.profilePath}.streamDeckProfile`))));
     const manifestPath = Object.keys(entries).find((path) => /^Profiles\/[^/]+\.sdProfile\/manifest\.json$/.test(path)) ?? "";
     const manifest = JSON.parse(strFromU8(entries[manifestPath] ?? new Uint8Array())) as { Name: string; Pages: { Pages: string[] } };
     expect(manifest.Name).toBe("Whole deck");

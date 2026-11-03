@@ -3,10 +3,11 @@
  * code goes in.
  *
  * A pack assembles the folder the Stream Deck app installs (manifest,
- * images, the touch-strip slice layout, and `bin/` for the bundled code),
- * zips it as the `.streamDeckPlugin` the app installs with one `open`, and
- * writes the profile beside it. The parts that are the same for every deck
- * live here; a pack adds the bundled code and the profile.
+ * images, the touch-strip slice layout, the deck's profile, and `bin/` for
+ * the bundled code) and zips it as the `.streamDeckPlugin` the app installs
+ * with one `open`. The parts that are the same for every deck live here; a
+ * pack adds the bundled code, and the manifest and profile once it has
+ * described the deck.
  */
 
 import { readFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { join, relative } from "node:path";
 import { STREAM_DECK_PLUS_XL, deviceFacts } from "@liquideck/core";
 import { zipSync } from "fflate";
 
-import { IMAGES, PLUGIN_UUID, SLICE_LAYOUT_PATH, buildManifest, buildSliceLayout, manifestVersion } from "../manifest.js";
+import { IMAGES, PLUGIN_UUID, PROFILES_DIR, SLICE_LAYOUT_PATH, buildSliceLayout, manifestVersion } from "../manifest.js";
 import { KEY_ICON_SVG, pluginIconPng } from "./images.js";
 
 /** This package's own manifest, read at pack time so the version is never stale. */
@@ -41,7 +42,7 @@ export async function filesUnder(dir: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => relative(dir, join(entry.parentPath, entry.name)));
 }
 
-/** A file name the profile can be saved under. */
+/** A file name the profile can be saved under inside the plugin. */
 export function safeFileName(name: string): string {
   const safe = name.replaceAll(/[^A-Za-z0-9._() -]+/g, "-").trim();
   return safe === "" ? "liquideck" : safe;
@@ -51,13 +52,15 @@ export function safeFileName(name: string): string {
 export interface Stage {
   /** The folder, `<outDir>/<PLUGIN_UUID>.sdPlugin`. */
   readonly dir: string;
-  /** The manifest version written, for the profile. */
+  /** The manifest version, for the manifest and the profile the pack writes. */
   readonly version: string;
 }
 
 /**
- * Write a fresh `.sdPlugin` folder with everything but the bundled code:
- * the manifest, the slice layout, the images and `bin/package.json`.
+ * Write a fresh `.sdPlugin` folder with everything that is the same for
+ * every deck: the slice layout, the images, `bin/package.json` and an empty
+ * profiles folder. The bundled code, the manifest and the profile are the
+ * pack's to add.
  *
  * @param outDir - Where the folder goes; a previous one there is removed.
  * @param build - The manifest's build number.
@@ -71,8 +74,8 @@ export async function stagePlugin(outDir: string, build: number): Promise<Stage>
   await mkdir(join(dir, "bin"), { recursive: true });
   await mkdir(join(dir, "imgs"), { recursive: true });
   await mkdir(join(dir, "layouts"), { recursive: true });
+  await mkdir(join(dir, PROFILES_DIR), { recursive: true });
 
-  await writeFile(join(dir, "manifest.json"), JSON.stringify(buildManifest(version), null, 2));
   // The slice is the same size on every deck with a strip, so the layout is
   // written once from the + XL's facts.
   const { sliceWidth, sliceHeight } = deviceFacts(STREAM_DECK_PLUS_XL).strip;

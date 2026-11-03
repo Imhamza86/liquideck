@@ -36,7 +36,7 @@ each is a named step. The pieces:
 ## Running a deck
 
 After `pnpm run build`, run the sample deck's tests, preview it in the browser,
-or pack its plugin and profile:
+or pack its plugin:
 
 ```bash
 pnpm --filter sample-deck test
@@ -46,18 +46,42 @@ pnpm run build:deck
 
 `dev` serves `examples/sample-deck/src/deck.ts` in the simulator with live
 sources. `build:deck` packs that same module into `examples/sample-deck/dist/`,
-producing a `.streamDeckPlugin` and a `.streamDeckProfile`. Packing does not
-install either artifact or contact the device.
+producing one `.streamDeckPlugin`. The plugin carries the deck's profile, with
+one page per page of the deck, and its manifest declares it. Packing does not
+install the plugin or contact the device.
+
+`liquideck-simulator --no-secrets src/deck.ts` runs with an empty secret store:
+the deck's sources read no secret, so it shows what it shows when one is
+missing, and your own store (`~/.config/liquideck/secrets`) is never opened.
+Use it to preview a deck without your own secrets, or to see its missing-secret
+state.
 
 A user project runs `liquideck-simulator src/deck.ts` for its browser preview
 and `liquideck-plugin pack src/deck.ts` to pack it. Install the generated plugin
-and profile in the Stream Deck app only when the user asks to put it on hardware.
-The pack command prints the paths and the install commands.
+in the Stream Deck app only when the user asks to put it on hardware. The pack
+command prints the plugin's path and the one `open` command that installs it.
+The profile installs with the plugin; there is no separate profile to open.
+The plugin can switch the device's pages only in the profile its manifest
+declares, so a profile imported by hand would sit beside it as a second
+profile the plugin cannot move.
 
 Tests use `startDeck` from `@liquideck/testing`: a fixed clock, source reports
 supplied by the test, and recorded actions that never run. For a still image,
 pass a test key's finished `shows` tree to `keySvg` from `@liquideck/core` and
 save the returned SVG. An optional fixed `Date` evaluates its animations.
+
+### On hardware
+
+- **After a profile changes, unlink and link again.** The Stream Deck app reads
+  a plugin's declared profiles only when the plugin is linked or installed.
+  After a change to the deck's pages or the profile's name, a dev build needs
+  `streamdeck unlink` and then `streamdeck link`, or a reinstall.
+  `streamdeck restart` reloads the code but not the profiles, and a switch to a
+  profile the app has not read again does nothing.
+- **Uninstalling leaves the profiles behind.** Removing the plugin, with
+  `streamdeck unlink` or in the app, keeps every profile it installed. Their
+  keys show "?" until the plugin is installed again; delete them in the app by
+  hand.
 
 ## Changing a public API
 

@@ -6,9 +6,11 @@
  * needs: it forwards appear, disappear, key-down, key-up, dial-rotate,
  * dial-down, dial-up and touch-tap events for the plugin's own action, with
  * the app's context id, coordinates and the page name in the action's
- * settings, and device connections; and it sets a key's image or a dial's
- * strip-slice image by context. Everything else the SDK offers (property
- * inspectors, profile switching) is out of reach of the surface on purpose,
+ * settings, the device's id, and device connections; it sets a key's image
+ * or a dial's strip-slice image by context; and it moves a device to a page
+ * of the deck's profile with the SDK's `switchToProfile`, which reaches only
+ * a profile the plugin's manifest declares. Everything else the SDK offers,
+ * property inspectors among it, is out of reach of the surface on purpose,
  * so the surface stays provable against the fake.
  */
 
@@ -72,7 +74,7 @@ function pageOf(event: WillAppearEvent): string | undefined {
 }
 
 /**
- * Wrap the Elgato SDK as a {@link DeckSdk} for one action.
+ * Wrap the Elgato SDK as a {@link DeckSdk} for one action and one profile.
  *
  * Events for other actions, should the plugin ever have any, are ignored.
  * Listening attaches to the SDK's action and device services, so it may
@@ -82,9 +84,12 @@ function pageOf(event: WillAppearEvent): string | undefined {
  * @param sdk - The `@elgato/streamdeck` entry object.
  * @param actionUuid - The manifest UUID of the action whose slots this deck
  * reports.
+ * @param profile - The deck's profile, as the manifest declares it: its path
+ * inside the `.sdPlugin` folder without the extension. Pages are shown in
+ * this profile.
  * @returns A deck the surface can host a deck on.
  */
-export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
+export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: string): DeckSdk {
   /** The SDK's handle for each visible key, by context, for image commands. */
   const keys = new Map<string, ImageTarget>();
   /** The SDK's handle for each visible dial, by context, for feedback commands. */
@@ -108,6 +113,7 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
         listeners.slotAppeared({
           context: event.action.id,
           controller,
+          device: event.action.device.id,
           deviceType: event.action.device.type,
           coordinates: coordinatesOf(event),
           page: pageOf(event),
@@ -168,6 +174,9 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string): DeckSdk {
         throw new Error(`No visible dial has the context ${context}.`);
       }
       await dial.setFeedback({ [SLICE_IMAGE_KEY]: image });
+    },
+    async showDevicePage(device, pageIndex) {
+      await sdk.profiles.switchToProfile(device, profile, pageIndex);
     },
   };
 }

@@ -5,7 +5,8 @@
  * interface, which is all it needs from a deck: to be told when slots
  * appear and disappear and which page they belong to, when keys and dials
  * go down and up, when dials turn, when the strip is touched, when a device
- * connects; and to set a key's image or a dial's strip-slice image. The
+ * connects; to set a key's image or a dial's strip-slice image; and to
+ * show one of the deck's pages on a device. The
  * real deck implements it over `@elgato/streamdeck` (`elgato.ts`); the test
  * suite implements it with a fake that records every call and checks the
  * things the real app gets wrong silently. Keeping the seam this small is
@@ -36,6 +37,11 @@ export interface SlotAppearance {
   readonly context: string;
   /** Whether the slot is a key or a dial. */
   readonly controller: SlotController;
+  /**
+   * The app's id for the device the slot is on: what {@link DeckSdk.showDevicePage}
+   * addresses.
+   */
+  readonly device: string;
   /**
    * The type number of the device the slot is on, as the app reports it.
    *
@@ -148,4 +154,22 @@ export interface DeckSdk {
    * @returns Resolves once the command has been sent.
    */
   setFeedback(context: string, image: string): Promise<void>;
+
+  /**
+   * Show one of the deck's pages on a device: move the device to that page
+   * of the deck's profile.
+   *
+   * The device answers as it does to a swipe: the slots of the page it
+   * showed disappear, and the slots of the asked-for page appear carrying
+   * that page's name. Until they do, the device still shows the page it
+   * did; the app may hold the request, for example while it asks the user
+   * to install the profile.
+   *
+   * @param device - The id of the device, as a slot on it appeared with.
+   * @param pageIndex - The page, by its place in the deck's pages from 0:
+   * the profile has one page per page of the deck, in the deck's order.
+   * @returns Resolves once the request has been sent. The app gives no
+   * signal of whether it was honoured but the slots that then appear.
+   */
+  showDevicePage(device: string, pageIndex: number): Promise<void>;
 }
