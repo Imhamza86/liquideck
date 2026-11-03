@@ -41,8 +41,6 @@
     "check:declaration-rollup": "node scripts/declaration-rollup/check.ts",
     "check:no-major-changeset": "node scripts/no-major-changeset/check.ts",
     "clean": "node scripts/clean/clean.ts",
-    "dev": "pnpm --filter sample-deck dev",
-    "build:deck": "pnpm run build && pnpm --filter sample-deck run build:deck",
     "fix:lint": "eslint . --fix",
     "fix:api-report": "pnpm -r fix:api-report",
     "fix:syncpack": "syncpack fix",
