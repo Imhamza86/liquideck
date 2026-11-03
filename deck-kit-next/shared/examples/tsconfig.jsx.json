@@ -1,0 +1,18 @@
+{
+  "//": "Type-checks the jsx arm's examples against the v2 contract. The paths map @liquideck/core/next to the contract's declaration files until the spike builds the subpath.",
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["es2024", "dom"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@liquideck/core/next",
+    "rootDirs": ["common", "jsx"],
+    "paths": {
+      "@liquideck/core/next": ["/Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/alternatives/stores-v2/api/liquideck.d.ts"],
+      "@liquideck/core/next/jsx-runtime": ["/Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/alternatives/stores-v2/api/jsx-runtime.d.ts"],
+      "@liquideck/testing/next": ["/Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/alternatives/stores-v2/api/testing.d.ts"]
+    }
+  },
+  "include": ["typecheck/*.d.ts", "common/**/*.ts", "jsx/**/*.ts", "jsx/**/*.tsx"]
+}
