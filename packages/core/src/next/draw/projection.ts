@@ -1,0 +1,107 @@
+/**
+ * The projection of a tree the eval compares: what a reader can predict
+ * from a deck's code without predicting every coordinate.
+ *
+ * A tree is too detailed to predict field by field, so the eval's truth and
+ * prediction both reduce a control's finished tree to four things:
+ *
+ * - **texts**: the words shown, in order (./texts.ts);
+ * - **color**: the main colour, the first colour paint in document order
+ *   that is not black (the background), looking at each node's
+ *   `stopColor`, then `fill`, then `stroke`;
+ * - **glow**: the halo's opacity, times the opacity of each element above
+ *   it, so a dimmed key glows less; 0 when nothing is filled with a radial
+ *   gradient. This is how the parts draw `glow`, so `glow={0.8}` reads 0.8;
+ * - **moves**: the first `animate` node in document order, outermost
+ *   first, by its timing as declared, or `undefined` when nothing animates.
+ */
+import { isBlack } from "./restyle.js";
+import { textsOf } from "./texts.js";
+import type { Color, Node } from "./tree.js";
+
+/**
+ * How a tree's first animation is timed, as declared.
+ *
+ * @public
+ */
+export interface TreeMotion {
+  /** A periodic animation's period, in milliseconds. */
+  readonly period?: number;
+  /** When it starts, on the beat. */
+  readonly start?: Date;
+  /** A one-shot animation's length, in milliseconds. */
+  readonly duration?: number;
+}
+
+/**
+ * What the eval compares of a control's tree.
+ *
+ * @public
+ */
+export interface TreeProjection {
+  readonly texts: readonly string[];
+  /** The first colour paint that is not black, or `undefined` for a tree with none. */
+  readonly color: Color | undefined;
+  /** The halo's opacity under its ancestors' opacities, rounded to hundredths; 0 without a halo. */
+  readonly glow: number;
+  readonly moves: TreeMotion | undefined;
+}
+
+/** The paint attributes looked at for the main colour, in order. */
+const PAINTS = ["stopColor", "fill", "stroke"] as const;
+
+/**
+ * Every node of a tree in document order, each with the product of its
+ * ancestors' and its own static opacity.
+ *
+ * @param tree - The tree.
+ * @returns The nodes, depth first.
+ */
+function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: number }[] {
+  const out: { node: Node; opacity: number }[] = [];
+  const walk = (node: Node, above: number): void => {
+    const own = node.type !== "animate" && "opacity" in node && typeof node.opacity === "number" ? node.opacity : 1;
+    out.push({ node, opacity: above * own });
+    for (const child of node.children ?? []) if (typeof child !== "string") walk(child, above * own);
+  };
+  walk(tree, 1);
+  return out;
+}
+
+/**
+ * Reduce a control's finished tree to what the eval compares.
+ *
+ * @example
+ * ```ts
+ * projectTree(Ring({ color: "#5e5ce6", text: "20:00", label: "focus", glow: 1 }));
+ * // { texts: ["20:00", "focus"], color: "#5e5ce6", glow: 1, moves: undefined }
+ * ```
+ *
+ * @param tree - The finished tree, or `null` for a blank control.
+ * @returns Its texts, main colour, glow and motion.
+ *
+ * @public
+ */
+export function projectTree(tree: Node | null): TreeProjection {
+  if (tree === null) return { texts: [], color: undefined, glow: 0, moves: undefined };
+  const nodes = nodesOf(tree);
+  let color: Color | undefined;
+  for (const { node } of nodes) {
+    for (const attribute of PAINTS) {
+      const paint = (node as Readonly<Record<string, unknown>>)[attribute];
+      if (color === undefined && typeof paint === "string" && paint.startsWith("#") && !isBlack(paint as Color)) color = paint as Color;
+    }
+  }
+  const radial = new Set(nodes.flatMap(({ node }) => (node.type === "radialGradient" ? [`url(#${node.id})`] : [])));
+  const lit = nodes.find(({ node }) => node.type !== "animate" && "fill" in node && typeof node.fill === "string" && radial.has(node.fill));
+  const animation = nodes.find(({ node }) => node.type === "animate")?.node;
+  let moves: TreeMotion | undefined;
+  if (animation?.type === "animate") {
+    moves = {
+      ...(animation.period === undefined ? {} : { period: animation.period }),
+      ...(animation.start === undefined ? {} : { start: animation.start }),
+      ...(animation.duration === undefined ? {} : { duration: animation.duration }),
+    };
+  }
+  return { texts: textsOf(tree), color, glow: lit === undefined ? 0 : Math.round(lit.opacity * 100) / 100, moves };
+}

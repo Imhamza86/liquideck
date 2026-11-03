@@ -10,6 +10,18 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./next": {
+      "types": "./dist/next/index.d.ts",
+      "default": "./dist/next/index.js"
+    },
+    "./next/jsx-runtime": {
+      "types": "./dist/next/jsx-runtime.d.ts",
+      "default": "./dist/next/jsx-runtime.js"
+    },
+    "./next/jsx-dev-runtime": {
+      "types": "./dist/next/jsx-dev-runtime.d.ts",
+      "default": "./dist/next/jsx-dev-runtime.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -22,11 +34,11 @@
     "node": "^24.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && api-extractor run",
+    "build": "tsc -p tsconfig.build.json && api-extractor run && api-extractor run -c api-extractor.next.json && api-extractor run -c api-extractor.next-jsx-runtime.json && api-extractor run -c api-extractor.next-jsx-dev-runtime.json",
     "check": "concurrently --success all --names types,api-report --prefix \"[{name}]\" \"pnpm run check:types\" \"pnpm run check:api-report\"",
     "check:types": "tsc -p tsconfig.json",
-    "check:api-report": "api-extractor run",
-    "fix:api-report": "api-extractor run --local",
+    "check:api-report": "api-extractor run && api-extractor run -c api-extractor.next.json && api-extractor run -c api-extractor.next-jsx-runtime.json && api-extractor run -c api-extractor.next-jsx-dev-runtime.json",
+    "fix:api-report": "api-extractor run --local && api-extractor run --local -c api-extractor.next.json && api-extractor run --local -c api-extractor.next-jsx-runtime.json && api-extractor run --local -c api-extractor.next-jsx-dev-runtime.json",
     "test": "vitest run"
   }
 }

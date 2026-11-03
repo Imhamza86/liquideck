@@ -1,0 +1,57 @@
+/**
+ * `@liquideck/core/next`: the v2 programming model, data, UI state and the
+ * clock, and its headless runtime.
+ *
+ * A deck is pages of keys, six dials and a strip. A control is a view: what
+ * it shows is a pure function of what it reads, and a press is a list of
+ * things to do. It reads three things:
+ *
+ * - **Data**, with `view.data(source)`: what the world says. It comes from
+ *   sources, may be stale, and is fetched again after a replug. A write the
+ *   deck makes to the world declares what it expects the data to become,
+ *   and the deck shows that until the world reports again.
+ * - **UI state**, with `view.get(state)`: anything else the deck must
+ *   remember, made with `state(...)`. Losing all of it on an unplug is
+ *   acceptable, so nothing the world needs undone may live there.
+ * - **The clock**, `view.now`: one clock for the whole deck, on a beat.
+ *
+ * UI state belongs to an owner, decided by where `state(...)` is called:
+ * the deck (module scope), a key or dial factory (each call makes its own),
+ * or a container (made fresh each time it shows, dropped when it closes).
+ * Passing one state into two factories couples them; that is the only way
+ * two controls share state.
+ *
+ * Pictures are trees of a curated SVG subset (re-exported from the drawing
+ * half); the JSX factory is `@liquideck/core/next/jsx-runtime`, and the test
+ * deck is `@liquideck/testing/next`. Today's model, `@liquideck/core`, is
+ * unchanged beside it.
+ *
+ * @packageDocumentation
+ */
+export { BEAT_MS, FRAME_MS, exact, type ExactMoment } from "./clock.js";
+export { oneOf, type DataOf, type DataShape, type FieldKind, type FieldValue, type ListShape, type OneOf, type ScalarKind } from "./shape.js";
+export type { Do, Effects, EventSource, Patch, Reading, Source, Stamped, StateRef, View } from "./types.js";
+export { defineRoles, type Role, type Roles } from "./roles.js";
+export { defineEventSource, defineSource } from "./source.js";
+export { action, defineActions, type Action, type ActionGroup, type ActionSpec, type Actions, type Run, type RunContext } from "./actions.js";
+export { state, type Handler, type Message, type Messages, type State } from "./state.js";
+export {
+  container,
+  dial,
+  key,
+  stripLayer,
+  type Area,
+  type Container,
+  type ContainerSpec,
+  type Dial,
+  type DialSpec,
+  type Key,
+  type KeySpec,
+  type Press,
+  type StripLayer,
+  type StripLayerSpec,
+} from "./controls.js";
+export { across, at, columns, defineDeck, page, showPage, step, type Deck, type DeckSpec, type DialNumber, type Page, type Placement } from "./layout.js";
+export { mountDeck, type MountOptions, type MountedDeck, type RunRecord, type ShownControl } from "./runtime.js";
+export type { SecretStore } from "../source.js";
+export * from "./draw/index.js";

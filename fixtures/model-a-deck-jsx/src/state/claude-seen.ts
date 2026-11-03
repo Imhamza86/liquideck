@@ -1,0 +1,14 @@
+/**
+ * "Seen it": the sessions Mike held, with the state he saw each in. A key
+ * stops breathing while its session is still in that state. Deck-owned,
+ * because a session moves between the four keys as the order changes.
+ */
+import { state, type Message } from "@liquideck/core/next";
+import type { ClaudeState } from "../shared/domain.js";
+
+export const claudeSeen = state({
+  initial: {} as Readonly<Record<string, ClaudeState>>,
+  on: {
+    see: (seen, { payload: { id, state: saw } }: Message<{ readonly id: string; readonly state: ClaudeState }>) => ({ ...seen, [id]: saw }),
+  },
+});

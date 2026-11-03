@@ -1,0 +1,43 @@
+/**
+ * The deck, object form: as ../../deck/src/deck.ts, from the object-form
+ * keys, with the same UI state, roles and style.
+ */
+import { across, at, defineDeck, page } from "@liquideck/core/next";
+import { isWeekend } from "../../model-a-deck-jsx/src/shared/domain.js";
+import { LIGHTS } from "../../model-a-deck-jsx/src/shared/sources/govee.js";
+import { perColumn } from "./grid/per-column.js";
+import { allClaude, sessionKey } from "./keys/claude.js";
+import { focusDial, focusKey } from "./keys/focus.js";
+import { gaugeDial } from "./keys/gauge.js";
+import { launchers } from "./keys/launchers.js";
+import { goveeKnob, lightKey } from "./keys/lights.js";
+import { cascadeRow, quickEntryKey, ring } from "./keys/omnifocus.js";
+import { toHome, toTasks, toWork } from "./keys/pages.js";
+import { clockKey, nightKey } from "./keys/time.js";
+import { toast } from "./keys/toast.js";
+import { style } from "../../model-a-deck-jsx/src/style.js";
+
+const work = page("work", [
+  across(0, 0, [sessionKey(0), sessionKey(1), sessionKey(2), sessionKey(3), allClaude, ring("pastDue"), ring("dueToday"), ring("dueSoon"), quickEntryKey]),
+  across(1, 0, launchers),
+  at(1, 0, cascadeRow),
+  across(3, 4, [toTasks, focusKey, clockKey, lightKey("desk"), toHome]),
+]);
+
+const home = page("home", [
+  across(0, 0, LIGHTS.map(({ id }) => lightKey(id))),
+  across(3, 1, [nightKey, clockKey]),
+  across(3, 4, [allClaude, ring("dueToday")]),
+  at(3, 8, toWork),
+]);
+
+const tasks = page("tasks", [perColumn, at(3, 8, toWork)]);
+
+export default defineDeck({
+  device: "stream-deck-plus-xl",
+  pages: [work, home, tasks],
+  start: (now) => (isWeekend(now) ? "home" : "work"),
+  dials: { 1: gaugeDial(), 3: goveeKnob, 6: focusDial },
+  strip: toast,
+  style,
+});
