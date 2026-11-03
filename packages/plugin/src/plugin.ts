@@ -17,11 +17,11 @@ import { readFile } from "node:fs/promises";
 import streamDeck, { type Manifest } from "@elgato/streamdeck";
 import { liveWorld } from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
+import { hostDeck } from "@liquideck/stream-deck-app";
 
 import { loadDeckModule } from "./deck-module.js";
 import { connectElgatoSdk } from "./elgato.js";
 import { KEY_ACTION_UUID, declaredProfilePath } from "./manifest.js";
-import { hostDeck } from "./surface.js";
 
 const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
 const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8")) as Manifest;

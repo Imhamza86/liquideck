@@ -340,6 +340,9 @@ importers:
       '@liquideck/secrets':
         specifier: workspace:^
         version: link:../secrets
+      '@liquideck/stream-deck-app':
+        specifier: workspace:^
+        version: link:../stream-deck-app
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -364,6 +367,12 @@ importers:
       vite:
         specifier: 8.3.5
         version: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+
+  packages/stream-deck-app:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../core
 
   packages/testing:
     dependencies:

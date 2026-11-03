@@ -1,14 +1,12 @@
 /**
  * The profile generator: a deck turned into a `.streamDeckProfile`.
  *
- * A profile is how LiquiDeck takes over a deck. The Stream Deck app only
- * places actions where a profile says, so the profile has one page per
- * page of the deck, in the deck's order, and on each the plugin's action at
- * every key of the grid, and on every dial when the deck places a dial or a
- * strip layer: the deck draws every cell, blank ones included, and a touch
- * anywhere on the strip is the deck's. Each action carries the page's name
- * in its settings, which is how the running plugin learns which page the
- * device flipped to. The pack ships the profile inside the plugin and the
+ * A profile is how LiquiDeck takes over a deck. Which slots of which page
+ * carry the plugin's action is the profile layout's to decide
+ * (`profileLayout` in `@liquideck/stream-deck-app`, which the emulated app
+ * shows too); this module writes that layout in the app's file format. Each
+ * action carries its page's name in its settings, which is how the running
+ * plugin learns which page the device flipped to. The pack ships the profile inside the plugin and the
  * manifest declares it, so it installs with the plugin, the app moves the
  * deck onto it, and the plugin can switch the deck between its pages; every
  * press then reaches the plugin.
@@ -22,6 +20,7 @@
  */
 
 import type { DeckDescription } from "@liquideck/core";
+import { profileLayout } from "@liquideck/stream-deck-app";
 import { zipSync } from "fflate";
 
 import { PAGE_SETTING } from "./elgato.js";
@@ -115,9 +114,9 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
   const model = device.profileModel === undefined ? {} : { Model: device.profileModel };
   const deviceModel = device.profileModel === undefined ? {} : { DeviceModel: device.profileModel };
   const profileId = uuid();
-  const pageIds = options.deck.pages.map(() => uuid());
+  const layout = profileLayout(options.deck);
+  const pageIds = layout.pages.map(() => uuid());
   const defaultPageId = uuid();
-  const onStrip = options.deck.stripLayer || options.deck.dials.length > 0;
 
   /** One placement of the plugin's action, as the page manifest lists it, carrying the page it is on. */
   const action = (page: string): Record<string, unknown> => ({
@@ -161,13 +160,11 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
       }),
     ],
   ]);
-  options.deck.pages.forEach((name, index) => {
+  layout.pages.forEach((profilePage, index) => {
     const keys: Record<string, unknown> = {};
-    for (let row = 0; row < device.keys.rows; row += 1) {
-      for (let column = 0; column < device.keys.columns; column += 1) keys[`${String(column)},${String(row)}`] = action(name);
-    }
+    for (const { row, column } of profilePage.keys) keys[`${String(column)},${String(row)}`] = action(profilePage.name);
     const encoders: Record<string, unknown> = {};
-    if (onStrip) for (let dial = 0; dial < device.dials; dial += 1) encoders[`${String(dial)},0`] = action(name);
+    for (const dial of profilePage.dials) encoders[`${String(dial - 1)},0`] = action(profilePage.name);
     files.set(
       `${profileDir}/Profiles/${(pageIds[index] ?? "").toUpperCase()}/manifest.json`,
       page([

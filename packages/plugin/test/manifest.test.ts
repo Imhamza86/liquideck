@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Manifest } from "@elgato/streamdeck";
 import { STREAM_DECK_PLUS_XL } from "@liquideck/core";
+import { OBSERVED_DECLARATION } from "@liquideck/stream-deck-app";
 
 import { IMAGES, KEY_ACTION_UUID, PLUGIN_UUID, buildManifest, declaredProfilePath, manifestVersion, profilePath, SLICE_IMAGE_KEY, SLICE_LAYOUT_PATH, buildSliceLayout } from "../src/manifest.js";
 
@@ -72,6 +73,11 @@ describe("the declared profile", () => {
   it("installs with the plugin, for the deck's device, and the app moves the device onto it (finding 08)", () => {
     const manifest = buildManifest("0.0.0.0", { path: "profiles/Deck", deviceType: STREAM_DECK_PLUS_XL });
     expect(manifest.Profiles).toEqual([{ Name: "profiles/Deck", DeviceType: 13, AutoInstall: true, DontAutoSwitchWhenInstalled: false }]);
+  });
+
+  it("is declared as the emulated app models by default, so tests and the simulator install it as the device does", () => {
+    const [declared] = buildManifest("0.0.0.0", { path: "profiles/Deck", deviceType: STREAM_DECK_PLUS_XL }).Profiles ?? [];
+    expect(OBSERVED_DECLARATION).toEqual({ declared: true, installsWithPlugin: declared?.AutoInstall, movesDeviceOnInstall: declared?.DontAutoSwitchWhenInstalled === false });
   });
 
   it("is read back from the manifest by the path switchToProfile takes", () => {
