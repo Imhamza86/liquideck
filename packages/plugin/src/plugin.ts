@@ -4,29 +4,33 @@
  * The app starts this script on its own Node 24 with the installed
  * `.sdPlugin` folder as the working directory, the bare system `PATH`, and
  * the connection details on the command line, which the SDK reads itself.
- * This script loads the user project's deck from `deck.js` beside it, hosts
- * it on the real deck through the Elgato SDK with the live world reading
- * the user's own secret store, and connects. Everything the deck has to say
+ * This script loads the user project's deck from `deck.js` beside it and
+ * the deck's profile from the folder's `manifest.json`, hosts the deck on
+ * the real deck through the Elgato SDK with the live world reading the
+ * user's own secret store, and connects. Everything the deck has to say
  * goes to the SDK's logger, which writes the plugin's log files. It shells
  * out to nothing.
  */
 
-import streamDeck from "@elgato/streamdeck";
+import { readFile } from "node:fs/promises";
+
+import streamDeck, { type Manifest } from "@elgato/streamdeck";
 import { liveWorld } from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
 
 import { loadDeckModule } from "./deck-module.js";
 import { connectElgatoSdk } from "./elgato.js";
-import { KEY_ACTION_UUID } from "./manifest.js";
+import { KEY_ACTION_UUID, declaredProfilePath } from "./manifest.js";
 import { hostDeck } from "./surface.js";
 
 const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
+const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8")) as Manifest;
 
 const log = (line: string, cause?: unknown) => {
   if (cause === undefined) streamDeck.logger.warn(line);
   else streamDeck.logger.error(line, cause);
 };
 
-hostDeck(connectElgatoSdk(streamDeck, KEY_ACTION_UUID), deck, { world: liveWorld({ secrets: userSecrets, log }), log });
+hostDeck(connectElgatoSdk(streamDeck, KEY_ACTION_UUID, declaredProfilePath(manifest)), deck, { world: liveWorld({ secrets: userSecrets, log }), log });
 
 await streamDeck.connect();

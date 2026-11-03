@@ -10,6 +10,10 @@
  * - A moving tree is redrawn on the frame tick; a still deck sends nothing
  *   and sets no timer beyond what next falls due.
  * - A refusal at a press is logged, and the plugin goes on.
+ * - The deck's page and the device's stay in step: a page the deck moves to
+ *   for any reason but a device flip is asked of the device by its index,
+ *   the device's answer does not echo back, and late slots from the page it
+ *   left do not move the deck back (`findings/08-device-checks.md`).
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
@@ -18,7 +22,7 @@ import { describe, expect, it } from "vitest";
 
 import { hostDeck } from "../src/surface.js";
 import type { HostedDeck } from "../src/surface.js";
-import { createFakeSdk } from "./fake-sdk.js";
+import { FAKE_DEVICE_ID, createFakeSdk } from "./fake-sdk.js";
 import type { FakeSdk } from "./fake-sdk.js";
 
 /** A tree that shows one string. */
@@ -135,6 +139,7 @@ describe("slots", () => {
     time.flush();
     expect(logged[0]).toContain('The device shows the page "nowhere", but no page has that name.');
     expect(sdk.calls).toHaveLength(1);
+    expect(sdk.pageRequests).toEqual([]);
   });
 
   it("send a hidden control nothing, and its image again when it appears, whether or not it changed", () => {
@@ -335,5 +340,151 @@ describe("frames", () => {
     time.advance(1_000);
     expect(sdk.calls).toHaveLength(before);
     expect(time.timers).toEqual([]);
+  });
+});
+
+describe("the device's page", () => {
+  /**
+   * The acceptance deck's pages in its order, each with a key at 3,8 that
+   * shows the page after it ("Home ›" on work, "‹ Work" on home), and on
+   * tasks a key that shows nothing.
+   */
+  const threePages = () =>
+    defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [
+        page("work", [at(3, 8, key({ show: () => label("Home ›"), tap: showPage("home") }))]),
+        page("home", [at(3, 8, key({ show: () => label("‹ Work"), tap: showPage("work") }))]),
+        page("tasks", [at(3, 8, key({ show: () => label("tasks") }))]),
+      ],
+    });
+
+  /** The device flipping from one page to another, as on a swipe or a switch: the old slots go, the new ones come. */
+  function flip(sdk: FakeSdk, from: ReadonlyMap<string, string>, to: string): ReadonlyMap<string, string> {
+    for (const context of from.values()) sdk.disappear(context);
+    return sdk.showPage(to);
+  }
+
+  /** The key at 3,8 on a page's slots. */
+  const pageKey = (contexts: ReadonlyMap<string, string>) => contexts.get("key 3,8") ?? "";
+
+  it("ask the device for a page the deck shows on a press, by its index in the deck's pages", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    sdk.tap(pageKey(work));
+    time.flush();
+    expect(hosted.deck.page).toBe("home");
+    expect(sdk.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 1 }]);
+  });
+
+  it("follow a device flip without asking the device for the page it already shows", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    flip(sdk, work, "tasks");
+    time.flush();
+    expect(hosted.deck.page).toBe("tasks");
+    expect(sdk.pageRequests).toEqual([]);
+  });
+
+  it("take the device's answer to a request for that page, not a flip to echo", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    sdk.tap(pageKey(work));
+    flip(sdk, work, "home");
+    time.flush();
+    expect(hosted.deck.page).toBe("home");
+    expect(sdk.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 1 }]);
+  });
+
+  it("keep the deck's page when a late slot of the page the device is leaving appears before the answer, and follow flips again once it comes", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    sdk.tap(pageKey(work));
+    // A swipe racing the switch: a slot of work appears after the deck asked for home.
+    sdk.appear({ row: 0, column: 0 }, "Keypad", "work");
+    time.flush();
+    expect(hosted.deck.page).toBe("home");
+    const home = flip(sdk, work, "home");
+    time.flush();
+    expect(hosted.deck.page).toBe("home");
+    expect(sdk.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 1 }]);
+    flip(sdk, home, "tasks");
+    time.flush();
+    expect(hosted.deck.page).toBe("tasks");
+    expect(sdk.pageRequests).toHaveLength(1);
+  });
+
+  it("follow the device to a third page while a request is unanswered, as when the app dropped it", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    const home = flip(sdk, work, "home");
+    time.flush();
+    sdk.tap(pageKey(home));
+    expect(hosted.deck.page).toBe("work");
+    flip(sdk, home, "tasks");
+    time.flush();
+    expect(hosted.deck.page).toBe("tasks");
+    expect(sdk.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 0 }]);
+  });
+
+  it("move the device with a tap on home's ‹ Work, so the next swipe goes from work (regression: finding 08, 11:00:08, the device stayed on home)", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    const home = flip(sdk, work, "home");
+    time.flush();
+    sdk.tap(pageKey(home));
+    time.flush();
+    // Before the fix the device was asked nothing and stayed on home.
+    expect(sdk.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 0 }]);
+    const answered = flip(sdk, home, "work");
+    time.flush();
+    expect(hosted.deck.page).toBe("work");
+    // A right-to-left swipe from work now leads to home, as the user expects from what they see.
+    flip(sdk, answered, "home");
+    time.flush();
+    expect(hosted.deck.page).toBe("home");
+    expect(sdk.pageRequests).toHaveLength(1);
+  });
+
+  it("ask nothing of a device showing a page the deck does not have", () => {
+    const { time, sdk, hosted } = host(threePages());
+    const work = sdk.showPage("work");
+    time.flush();
+    // Another profile's slots, as when an older profile stays on the device (finding 08: "p0").
+    const foreign = flip(sdk, work, "p0");
+    time.flush();
+    expect(hosted.deck.page).toBe("work");
+    sdk.tap(pageKey(foreign));
+    time.flush();
+    expect(hosted.deck.page).toBe("home");
+    expect(sdk.pageRequests).toEqual([]);
+  });
+
+  it("log a request the app refuses and go on", async () => {
+    const time = fakeTime();
+    const fake = createFakeSdk({ now: () => time.now, maxBacklogMs: 1_000 });
+    const logged: string[] = [];
+    const hosted = hostDeck({ ...fake, showDevicePage: () => Promise.reject(new Error("not declared")) }, threePages(), {
+      world: recording().world,
+      log: (line, cause) => { logged.push(`${line}: ${cause instanceof Error ? cause.message : String(cause)}`); },
+      now: () => time.now,
+      setTimer: (fn, ms) => {
+        const timer = { at: time.now + ms, fire: fn };
+        time.timers.push(timer);
+        return () => { time.timers.splice(time.timers.indexOf(timer), 1); };
+      },
+    });
+    const work = fake.showPage("work");
+    time.flush();
+    fake.tap(pageKey(work));
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(logged).toEqual([`Failed to ask the device ${FAKE_DEVICE_ID} to show the page "home": not declared`]);
+    expect(hosted.deck.page).toBe("home");
   });
 });

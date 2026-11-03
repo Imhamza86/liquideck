@@ -5,7 +5,10 @@
  * every command the surface sends, and lets a test play the part of the app
  * and the user's hands: slots appear and disappear, on the page the profile
  * put them on, keys go down and up, dials turn and go down and up, the strip
- * is touched, the device is plugged in again.
+ * is touched, the device is plugged in again. A request to show a page on
+ * the device is recorded and nothing more: the test plays the app's answer,
+ * the page's slots appearing, when and in what order it wants, as the real
+ * app's answer may come late or race a swipe.
  *
  * Where the fake differs from the real app is on purpose. Phase 1 found
  * three things the app accepts silently and then gets wrong, so the fake
@@ -15,7 +18,9 @@
  *   past its slice edge, which the app drops without a word;
  * - an inline SVG image, which the app never renders;
  * - images sent faster than the app's image FIFO drains, which build a
- *   backlog every later command waits behind.
+ *   backlog every later command waits behind;
+ * - a page request for a device the app never reported, or for a page index
+ *   that is not a whole number from 0, which the app ignores.
  *
  * This is internal test infrastructure for `@liquideck/plugin`. User
  * projects test against `@liquideck/testing`, never against this.
@@ -25,6 +30,12 @@ import { BEAT_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, deviceFacts } from "@l
 import type { DeviceFacts, DeviceType } from "@liquideck/core";
 
 import type { DeckListeners, DeckSdk, SlotController, SlotCoordinates } from "../src/sdk.js";
+
+/** The id the fake app gives the device being faked. */
+export const FAKE_DEVICE_ID = "fake-device";
+
+/** The id the fake app gives a device of another type, from `appearOnDevice`. */
+export const OTHER_DEVICE_ID = "other-device";
 
 /** Where a slot is: a key's row and column, or a dial's number from 0 in `column`. */
 type KeySlot = SlotCoordinates;
@@ -39,6 +50,16 @@ export interface RecordedCall {
   readonly context: string;
   /** The image it carried, as the surface sent it. */
   readonly image: string;
+}
+
+/**
+ * One request the surface sent to show a page on a device.
+ */
+export interface PageRequest {
+  /** The device it addressed. */
+  readonly device: string;
+  /** The page asked for, by its place in the profile from 0. */
+  readonly pageIndex: number;
 }
 
 /**
@@ -82,8 +103,10 @@ export interface FakeSdkOptions {
 export interface FakeSdk extends DeckSdk {
   /** The device being faked. */
   readonly device: DeviceFacts;
-  /** Every command the surface has sent, oldest first. */
+  /** Every image command the surface has sent, oldest first. */
   readonly calls: readonly RecordedCall[];
+  /** Every request the surface has sent to show a page on a device, oldest first. */
+  readonly pageRequests: readonly PageRequest[];
 
   /**
    * Make a slot appear, as the app does when its page shows the plugin's action.
@@ -186,6 +209,9 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
   const maxBacklogMs = options.maxBacklogMs ?? BEAT_MS;
 
   const calls: RecordedCall[] = [];
+  const pageRequests: PageRequest[] = [];
+  /** The ids of the devices a slot has appeared on, which are the devices the app has reported. */
+  const reported = new Set<string>();
   const visible = new Map<string, { controller: SlotController; coordinates: KeySlot | undefined }>();
   let listeners: DeckListeners | undefined;
   let nextContext = 0;
@@ -236,14 +262,17 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
 
   function show(controller: SlotController, coordinates: KeySlot | undefined, deviceType: number = device.type, page?: string): string {
     const context = newContext();
+    const id = deviceType === device.type ? FAKE_DEVICE_ID : OTHER_DEVICE_ID;
     visible.set(context, { controller, coordinates });
-    requireListeners().slotAppeared({ context, controller, deviceType, coordinates, page });
+    reported.add(id);
+    requireListeners().slotAppeared({ context, controller, device: id, deviceType, coordinates, page });
     return context;
   }
 
   return {
     device,
     calls,
+    pageRequests,
 
     listen(next) {
       if (listeners !== undefined) {
@@ -264,6 +293,17 @@ export function createFakeSdk(options: FakeSdkOptions = {}): FakeSdk {
         throw new Error(`${context} is a key; only dials have a touch-strip slice to draw on.`);
       }
       return record("setFeedback", context, image);
+    },
+
+    showDevicePage(id, pageIndex) {
+      if (!reported.has(id)) {
+        throw new Error(`No slot has appeared on a device with the id ${id}; the app ignores a page request for a device it never reported.`);
+      }
+      if (!Number.isInteger(pageIndex) || pageIndex < 0) {
+        throw new RangeError(`Page index ${String(pageIndex)} is not a whole number from 0; the app ignores it.`);
+      }
+      pageRequests.push({ device: id, pageIndex });
+      return Promise.resolve();
     },
 
     appear(slot, controller = "Keypad", page) {

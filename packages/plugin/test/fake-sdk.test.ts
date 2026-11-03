@@ -1,14 +1,15 @@
 /**
  * The fake SDK fails loudly on what the real Stream Deck app gets wrong
  * silently (`findings/01-animation-stress.md`, `findings/03-dials-and-touch-strip.md`):
- * out-of-bounds slots and layout items, inline SVG, and images over the
- * frame budget. It also records what a well-behaved surface sends.
+ * out-of-bounds slots and layout items, inline SVG, images over the frame
+ * budget, and page requests the app ignores (`findings/08-device-checks.md`).
+ * It also records what a well-behaved surface sends.
  */
 import { IMAGES_PER_SECOND } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import type { DeckListeners } from "../src/sdk.js";
-import { createFakeSdk } from "./fake-sdk.js";
+import { FAKE_DEVICE_ID, createFakeSdk } from "./fake-sdk.js";
 
 /** Listeners that do nothing, so a test can drive the fake directly. */
 const silent: DeckListeners = {
@@ -158,5 +159,30 @@ describe("createFakeSdk dials", () => {
     const sdk = createFakeSdk();
     sdk.listen(silent);
     expect(() => sdk.appear({ row: 0, column: 6 }, "Encoder")).toThrow(RangeError);
+  });
+
+  it("records a page request for a device a slot appeared on, and does not answer it", async () => {
+    const sdk = createFakeSdk();
+    const seen: string[] = [];
+    sdk.listen({ ...silent, slotAppeared: (slot) => { seen.push(`${slot.device} ${slot.page ?? ""}`); } });
+    sdk.appear({ row: 0, column: 0 }, "Keypad", "home");
+    await sdk.showDevicePage(FAKE_DEVICE_ID, 2);
+    expect(sdk.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 2 }]);
+    expect(seen).toEqual([`${FAKE_DEVICE_ID} home`]);
+  });
+
+  it("fails on a page request for a device the app never reported", () => {
+    const sdk = createFakeSdk();
+    sdk.listen(silent);
+    expect(() => sdk.showDevicePage(FAKE_DEVICE_ID, 0)).toThrow(/never reported/);
+  });
+
+  it("fails on a page index that is not a whole number from 0", () => {
+    const sdk = createFakeSdk();
+    sdk.listen(silent);
+    sdk.appear({ row: 0, column: 0 });
+    expect(() => sdk.showDevicePage(FAKE_DEVICE_ID, -1)).toThrow(RangeError);
+    expect(() => sdk.showDevicePage(FAKE_DEVICE_ID, 1.5)).toThrow(RangeError);
+    expect(sdk.pageRequests).toEqual([]);
   });
 });
