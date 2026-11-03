@@ -50,6 +50,12 @@ producing one `.streamDeckPlugin`. The plugin carries the deck's profile, with
 one page per page of the deck, and its manifest declares it. Packing does not
 install the plugin or contact the device.
 
+`liquideck-simulator --no-secrets src/deck.ts` runs with an empty secret store:
+the deck's sources read no secret, so it shows what it shows when one is
+missing, and your own store (`~/.config/liquideck/secrets`) is never opened.
+Use it to preview a deck without your own secrets, or to see its missing-secret
+state.
+
 A user project runs `liquideck-simulator src/deck.ts` for its browser preview
 and `liquideck-plugin pack src/deck.ts` to pack it. Install the generated plugin
 in the Stream Deck app only when the user asks to put it on hardware. The pack
