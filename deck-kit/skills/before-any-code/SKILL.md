@@ -1,6 +1,6 @@
 ---
 name: before-any-code
-description: This skill should be used after research and before the first file of a LiquiDeck key, flow or source is written: when a design is about to be proposed to the user, when the user's ask leaves the look or the behaviour open, or when a key will need data from an app. It gives the three things that are said to the user, and settled with them, before any code.
+description: This skill should be used after research and before the first file of a LiquiDeck key, dial or source is written: when a design is about to be proposed to the user, when the user's ask leaves the look or the behaviour open, or when a key will need data from an app. It gives the three things that are said to the user, and settled with them, before any code.
 ---
 
 # Three things before any code
@@ -9,11 +9,11 @@ Each is said to the user, plainly, and the user's answer is taken before a file 
 
 ## 1. The styling source
 
-Say which design language the keys will follow. The rule: match the app the keys are about (OmniFocus's own colours, type and the look of its Apple Watch complications, for an OmniFocus key), unless the deck already has a theme, in which case the theme wins and the app's language is not used. Name the source in one sentence ("the rings follow OmniFocus's complications: red, orange and yellow, the count inside, a small-caps label under it"), so the user can say no.
+Say which design language the keys will follow. The rule: match the app the keys are about (OmniFocus's own colours, type and the look of its Apple Watch complications, for an OmniFocus key), unless the deck already has a style, in which case the style wins and the app's language is not used. A deck's style restyles by role, so a new key takes a role the style already names, or the proposal says which new role it adds and what the style does with it at each look. Name the source in one sentence ("the rings follow OmniFocus's complications: red, orange and yellow, the count inside, a small-caps label under it"), so the user can say no.
 
 ## 2. The ask is underspecified
 
-The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show. Say which one is recommended and why. When words will not decide it, build a throwaway prototype and show it on the simulator (`pnpm run dev` in the project; a key the user can look at), then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
+The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show, and which keys move together (whether a mode or a choice is one key's own, shared by a group, or the whole deck's). Say which one is recommended and why. When words will not decide it, build a throwaway prototype on the test deck and tell the user what each option's key shows and does, from what the test deck reports. Then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
 
 ## 3. Data access and the permission prompt
 

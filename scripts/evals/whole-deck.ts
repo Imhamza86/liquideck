@@ -6,7 +6,7 @@
  * and the ask's behaviours cross pages, dials and the strip, so it is graded
  * by two instruments kept beside the scenario and applied by its grading
  * protocol (`scenarios/whole-deck/grading/protocol.md`), which holds for any
- * framework shape and so for every arm:
+ * framework shape, so runs kept as history were graded the same way:
  *
  * - the **checklist**: every behaviour the ask asks for, each given one
  *   verdict (delivered, changed or missing) by a grader reading the code.

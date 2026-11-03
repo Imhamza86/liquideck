@@ -5,7 +5,7 @@
  * diff an agent left line by line. Lines nobody would stop on in a review
  * are set aside; every remaining line is then classed by hand as intent or
  * plumbing. Setting aside is mechanical, so it is done here, the same way on
- * every run and every arm, and the judge classes only what is left.
+ * every run, those kept as history included, and the judge classes only what is left.
  *
  * The rules are the study's (`measure/scrutinized.py` in the paradigm
  * study, with the openings it set aside by hand): blank lines, comments,

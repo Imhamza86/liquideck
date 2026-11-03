@@ -1,11 +1,7 @@
 {
   "driver": "agent",
   "grading": "whole-deck",
-  "arms": {
-    "today": { "fixture": "counter-only" },
-    "v2-jsx": { "fixture": "counter-only-v2-jsx" },
-    "v2-objects": { "fixture": "counter-only-v2-objects" }
-  },
+  "fixture": "counter-only",
   "description": "The user's agent, with deck-kit, builds Mike's whole deck (two pages of keys, six dials and the strip) from one written ask, without stopping to ask, and closes with a key-by-key list of what it changed from the ask.",
   "sentences": [
     { "file": "ask.md" },

@@ -6,9 +6,8 @@
  * ones, and its `scenario.json` says `"driver": "agent"`. It has no
  * `change/`: the agent makes the change. Every agent-driven scenario holds
  * the user's sentences and the persona the supervisor answers as, the model
- * every session runs, the paths the agent may touch, the arc checkpoints,
- * and, for each arm it can be run on (see `arms.ts`), the fixture the run
- * starts from. A sentence is written in the file, or kept in a file of its
+ * every session runs, the fixture the run starts from, the paths the agent
+ * may touch and the arc checkpoints a run is ticked against. A sentence is written in the file, or kept in a file of its
  * own beside `scenario.json` when it is a document, as the whole-deck ask
  * is.
  *
@@ -33,8 +32,6 @@ import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { isCleanRelativePath, isRecord, isStringList, SCENARIO_FILE } from "../fixtures/scenario.ts";
-import { ARMS, isArm } from "./arms.ts";
-import type { Arm } from "./arms.ts";
 
 /**
  * The app reports new counts, in the scenario's terms: one number per state.
@@ -79,26 +76,16 @@ export interface Question {
   readonly events: readonly ScenarioEvent[];
 }
 
-/** What a scenario starts a run from on one arm. */
-export interface ArmSetup {
-  /** The fixture the run starts from: a directory under `fixtures/`. */
-  readonly fixture: string;
-  /**
-   * The arc checkpoints a run on this arm is ticked against: the
-   * scenario's own, or the arm's when a checkpoint names something only one
-   * model has (today's `src/layout.ts`, v2's `src/deck.ts`).
-   */
-  readonly checkpoints: readonly string[];
-}
-
 /** What every agent-driven scenario holds, however it is graded. */
 interface ScenarioBase {
   /** The scenario's name: its directory name under `scenarios/`. */
   readonly name: string;
   /** The absolute path of the scenario's directory. */
   readonly dir: string;
-  /** What a run starts from, for each arm the scenario can be run on. */
-  readonly arms: Readonly<Partial<Record<Arm, ArmSetup>>>;
+  /** The fixture a run starts from: a directory under `fixtures/`. */
+  readonly fixture: string;
+  /** The arc checkpoints a run is ticked against, in order, in the words its results file lists them. */
+  readonly checkpoints: readonly string[];
   /** One line saying what the agent is asked to build. */
   readonly description: string;
   /** What the user says, in order, each verbatim; a sentence kept in a file is read in. */
@@ -144,19 +131,6 @@ export type AgentScenario = CountKeysScenario | WholeDeckScenario;
 
 /** How a finished run of a scenario is graded. */
 export type Grading = AgentScenario["grading"];
-
-/**
- * What a run on an arm starts from.
- *
- * @throws Error naming the arms the scenario can be run on, when it cannot be run on this one.
- */
-export function armSetup(scenario: AgentScenario, arm: Arm): ArmSetup {
-  const setup = scenario.arms[arm];
-  if (setup === undefined) {
-    throw new Error(`${scenario.name} cannot be run on the ${arm} arm; it names a fixture for ${Object.keys(scenario.arms).join(", ")}.`);
-  }
-  return setup;
-}
 
 /** Whether a value is a count: a non-negative integer. */
 function isCount(value: unknown): value is number {
@@ -224,26 +198,12 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isRecord(raw) || raw["driver"] !== "agent") {
     return fail('must hold a JSON object with "driver": "agent".');
   }
-  const { arms, description, sentences, persona, model, allowedPaths, checkpoints, grading } = raw;
+  const { fixture, description, sentences, persona, model, allowedPaths, checkpoints, grading } = raw;
+  if (!isFixtureName(fixture)) {
+    return fail('"fixture" must name the directory under fixtures/ a run starts from.');
+  }
   if (!isStringList(checkpoints) || checkpoints.length === 0) {
     return fail('"checkpoints" must list the arc checkpoints a run is ticked against.');
-  }
-  if (!isRecord(arms) || Object.keys(arms).length === 0) {
-    return fail(`"arms" must name, for at least one of ${ARMS.join(", ")}, the fixture a run on it starts from.`);
-  }
-  const setups: Partial<Record<Arm, ArmSetup>> = {};
-  for (const [arm, entry] of Object.entries(arms)) {
-    if (!isArm(arm)) {
-      return fail(`"arms" names ${JSON.stringify(arm)}, which is not an arm; the arms are ${ARMS.join(", ")}.`);
-    }
-    if (!isRecord(entry) || !isFixtureName(entry["fixture"])) {
-      return fail(`arms.${arm}.fixture must name a directory under fixtures/.`);
-    }
-    const own = entry["checkpoints"];
-    if (own !== undefined && (!isStringList(own) || own.length === 0)) {
-      return fail(`arms.${arm}.checkpoints, when given, must list the arc checkpoints a run on ${arm} is ticked against.`);
-    }
-    setups[arm] = { fixture: entry["fixture"], checkpoints: own ?? checkpoints };
   }
   if (typeof description !== "string" || description === "") {
     return fail('"description" must be one line saying what the agent is asked to build.');
@@ -273,7 +233,7 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isStringList(allowedPaths) || allowedPaths.length === 0 || !allowedPaths.every(isCleanRelativePath)) {
     return fail('"allowedPaths" must list at least one relative path with / separators and no . or .. segments.');
   }
-  const base = { name: basename(dir), dir, arms: setups, description, sentences: said, sentenceFiles, persona, model, allowedPaths };
+  const base = { name: basename(dir), dir, fixture, checkpoints, description, sentences: said, sentenceFiles, persona, model, allowedPaths };
 
   if (grading === "whole-deck") {
     const instruments: Record<"checklist" | "readingTest" | "protocol", string> = { checklist: "", readingTest: "", protocol: "" };

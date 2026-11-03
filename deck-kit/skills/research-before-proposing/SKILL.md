@@ -1,6 +1,6 @@
 ---
 name: research-before-proposing
-description: This skill should be used before proposing a design for a key, a flow or an integration on a LiquiDeck deck: when a user has asked for a key that shows or acts on an app and nothing has been proposed yet, or when a role is about to search for a package, a plugin or an automation route. It gives the order of the research and the rule for each source.
+description: This skill should be used before proposing a design for a key, a dial or an integration on a LiquiDeck deck: when a user has asked for a key that shows or acts on an app and nothing has been proposed yet, or when a role is about to search for a package, a plugin or an automation route. It gives the order of the research and the rule for each source.
 ---
 
 # Research before proposing

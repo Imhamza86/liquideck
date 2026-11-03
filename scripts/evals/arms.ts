@@ -1,60 +1,36 @@
 /**
- * The arms of an eval: which programming model the user's agent builds with.
+ * The arm of an eval: the programming model the user's agent builds with,
+ * recorded on every run and every results file so that only runs on one
+ * model are compared.
  *
- * The validation run compares today's model with the second draft of
- * "stores and views" (v2), and v2 in its two frame forms. One scenario is
- * run on each arm with the same sentences, persona and model; what differs
- * is what the agent starts from and is taught:
- *
- * - `today`: today's buttons, flows and layout, taught by `deck-kit/`, with
- *   frames as render descriptions.
- * - `v2-jsx`: v2 (`@liquideck/core/next`), taught by `deck-kit-next/jsx/`,
- *   with trees written as JSX.
- * - `v2-objects`: the same v2 API without the JSX runtime, taught by
- *   `deck-kit-next/objects/`, with trees written as object calls.
- *
- * An arm decides three things the harness needs: the deck-kit copied into a
- * run, how the finished deck is observed (render descriptions on today's
- * headless surface, or trees on v2's test deck), and so the form the
- * reader's prediction takes. The fixture a scenario starts from on each arm
- * is the scenario's to name (see `scenario.ts`).
+ * There is one arm to run, {@link ARM}: decks written in JSX on LiquiDeck's
+ * model of data, UI state and the clock, taught by `deck-kit/`. Results
+ * recorded before it name the arm they ran on, one of
+ * {@link HISTORY_ARMS}; they are kept as history, read and checked for
+ * shape, and never run or scored again, since the fixture, the kit and the
+ * framework they ran on are gone.
  */
 
-/** Every arm, in the order reports list them. */
-export const ARMS = ["today", "v2-jsx", "v2-objects"] as const;
-
-/** One arm of the validation run. */
-export type Arm = (typeof ARMS)[number];
+/** The arm every run is prepared and scored on. */
+export const ARM = "jsx" as const;
 
 /**
- * How an arm's finished deck is observed: `frames` for today's render
- * descriptions on the headless surface and the simulator, `trees` for v2's
- * drawing trees on the test deck, compared through their projection.
+ * The arms results were recorded on before {@link ARM}, as their files name
+ * them: `today` (buttons, flows and a layout, with frames as render
+ * descriptions), `v2-jsx` (an earlier draft of this model, in JSX) and
+ * `v2-objects` (the same draft with trees written as object calls).
  */
-export type Surface = "frames" | "trees";
+export const HISTORY_ARMS = ["today", "v2-jsx", "v2-objects"] as const;
 
-/** Whether a value names an arm. */
+/** An arm a results file may name: the one that runs, or one of history. */
+export type Arm = typeof ARM | (typeof HISTORY_ARMS)[number];
+
+/** Whether a value names an arm results were recorded on before {@link ARM}. */
+export function isHistoryArm(value: unknown): value is (typeof HISTORY_ARMS)[number] {
+  return typeof value === "string" && (HISTORY_ARMS as readonly string[]).includes(value);
+}
+
+/** Whether a value names an arm a results file may carry. */
 export function isArm(value: unknown): value is Arm {
-  return typeof value === "string" && (ARMS as readonly string[]).includes(value);
-}
-
-/** How an arm's finished deck is observed. */
-export function surfaceOf(arm: Arm): Surface {
-  return arm === "today" ? "frames" : "trees";
-}
-
-/**
- * The deck-kit an arm's runs load, relative to the repository's root: a
- * complete plugin named `deck-kit`, so the reader is `deck-kit:reader` and
- * the isolation check holds on every arm.
- */
-export function deckKitDir(arm: Arm): string {
-  switch (arm) {
-    case "today":
-      return "deck-kit";
-    case "v2-jsx":
-      return "deck-kit-next/jsx";
-    case "v2-objects":
-      return "deck-kit-next/objects";
-  }
+  return value === ARM || isHistoryArm(value);
 }

@@ -13,13 +13,20 @@
  * 2. Every agent has the frontmatter a subagent needs (`name` matching its
  *    file, a `description`), and every skill directory has a `SKILL.md` with
  *    `name` matching the directory and a `description`.
- * 3. Each role names its layers under two fixed headings, and the
- *    assignment is the design's: the designer owns presentation, UI state
- *    and the layout; the curator owns the sources. The reader, the
- *    prediction subject, has the read tools and nothing else.
+ * 3. Each role names its places under two fixed headings, and the
+ *    assignment is the model's: the designer owns the keys, the deck's UI
+ *    state, the roles, the style and the deck; the curator owns the
+ *    sources and their actions. The reader, the prediction subject, has the
+ *    read tools and nothing else.
  * 4. Every relative link and every `${CLAUDE_PLUGIN_ROOT}` path in the
  *    plugin's markdown resolves, so the integrations guide and the skills
  *    are reachable from where they are named.
+ * 5. Every code block in the markdown, other than a shell command, quotes
+ *    an example file verbatim: it follows a line that names the file and
+ *    links to it under `examples/`, and its lines appear in
+ *    that file as written. The examples are type-checked
+ *    (`scripts/deck-kit/check.ts`), so a skill can never show code that
+ *    does not compile or that the examples do not hold.
  *
  * The official validator, `claude plugin validate --strict`, is run when
  * the `claude` command is present and reported as a skip when it is not,
@@ -37,10 +44,10 @@ export const PLUGIN_DIR = "deck-kit";
 /** The plugin's name, as the manifest and the marketplace entry must both state it. */
 export const PLUGIN_NAME = "deck-kit";
 
-/** The four places of a user project's layers, as the layer convention names them. */
-export const LAYER_PLACES = ["src/sources/", "src/flows/", "src/buttons/", "src/layout.ts"] as const;
+/** The places of a user project, as the model lays them out (`deck-kit/skills/the-model/SKILL.md`, "Where each thing lives"). */
+export const LAYER_PLACES = ["src/sources/", "src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"] as const;
 
-/** One of the four layer places. */
+/** One of the places of a user project. */
 export type LayerPlace = (typeof LAYER_PLACES)[number];
 
 /** A role that writes code: which layers it owns and which it never touches. Together the two lists cover every place. */
@@ -52,15 +59,18 @@ export interface Role {
 }
 
 /**
- * The layer ownership the design fixes (`docs/legibility-phase.md`, "The
- * instrument"): the designer owns presentation, UI state and the layout; the
- * curator owns the sources. A role definition that says otherwise fails the
+ * The ownership the model fixes: the designer owns the keys, the deck's UI
+ * state, the roles, the style and the deck; the curator owns the sources and
+ * the actions beside them. A role definition that says otherwise fails the
  * check, so the assignment cannot drift by an edit to prose.
  */
 export const ROLES: readonly Role[] = [
-  { name: "designer", owns: ["src/buttons/", "src/flows/", "src/layout.ts"], never: ["src/sources/"] },
-  { name: "curator", owns: ["src/sources/"], never: ["src/buttons/", "src/flows/", "src/layout.ts"] },
+  { name: "designer", owns: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"], never: ["src/sources/"] },
+  { name: "curator", owns: ["src/sources/"], never: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"] },
 ];
+
+/** The plugin's example project, relative to the plugin root: the files the skills quote. */
+export const EXAMPLES_DIR = "examples";
 
 /** The heading under which a role lists the layers it owns. */
 export const OWNS_HEADING = "## Layers you own";
@@ -307,7 +317,7 @@ function section(body: string, heading: string): string | undefined {
  * Check that a role names its layers as the design assigns them: every
  * place it owns appears under the owns heading and not under the never
  * heading, and every place it never touches the other way round. The two
- * lists must cover all four places, so a fresh agent is never left to guess
+ * lists must cover every place, so a fresh agent is never left to guess
  * about one.
  *
  * @param role - The role's expected assignment.
@@ -355,8 +365,8 @@ export function checkRole(role: Role, file: string, body: string): Finding[] {
 /**
  * Check the reader's tools: a `tools` allowlist that is a non-empty subset
  * of the read tools. With an allowlist, every tool not named is denied, so
- * this is what bars the reader from running the project, the headless deck
- * and the simulator and from any browser tool. An omitted `tools` would
+ * this is what bars the reader from running the project or the test deck,
+ * and from any browser tool. An omitted `tools` would
  * inherit everything, and a denylist would miss a tool added later.
  *
  * @param file - The reader's path for findings.
@@ -453,6 +463,73 @@ export function checkReferences(markdown: ReadonlyMap<string, string>, exists: (
   return findings;
 }
 
+/** The line that names the example a code block quotes: "From", the file's path in backticks as a link's text, the link, and a colon. */
+const QUOTE_LINE = /^From \[`([^`]+)`\]\(([^)\s]+)\):$/;
+
+/** The languages of a fenced block that is a command to run rather than code of the deck, and so quotes nothing. */
+const COMMAND_FENCES: readonly string[] = ["", "bash"];
+
+/**
+ * Check that every code block in the plugin's markdown quotes an example
+ * verbatim. A block fenced as a shell command, or with no language, is a
+ * command or an output and quotes nothing. Any other block must follow,
+ * past blank lines, a `From` line whose label is the file's path inside
+ * the example project and whose link reaches that file; and the block's
+ * lines, without the blank lines at either end, must appear in the file
+ * one after another, exactly as written. A quote of a region of a file is
+ * as good as the whole file.
+ *
+ * @param markdown - The plugin's markdown files, keyed by path relative to the workspace root.
+ * @param examples - The example project's files, keyed by path relative to the workspace root.
+ */
+export function checkQuotes(markdown: ReadonlyMap<string, string>, examples: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of markdown) {
+    const lines = text.split("\n");
+    for (let index = 0; index < lines.length; index += 1) {
+      const fence = /^```(\S*)$/.exec(lines[index] ?? "");
+      if (fence === null) {
+        continue;
+      }
+      const end = lines.findIndex((line, at) => at > index && line === "```");
+      if (end === -1) {
+        findings.push({ file, problem: `the code block at line ${String(index + 1)} is never closed` });
+        break;
+      }
+      const language = fence[1] ?? "";
+      const body = lines.slice(index + 1, end);
+      const opening = index;
+      index = end;
+      if (COMMAND_FENCES.includes(language)) {
+        continue;
+      }
+      let before = opening - 1;
+      while (before >= 0 && (lines[before] ?? "").trim() === "") {
+        before -= 1;
+      }
+      const named = QUOTE_LINE.exec(lines[before] ?? "");
+      const where = `the \`\`\`${language} block at line ${String(opening + 1)}`;
+      if (named === null) {
+        findings.push({ file, problem: `${where} is hand-written; quote an example file after a \`From [\`path\`](link):\` line instead` });
+        continue;
+      }
+      const [, label = "", link = ""] = named;
+      const target = asPath(join(dirname(file), link));
+      const source = examples.get(target);
+      if (source === undefined || target !== `${PLUGIN_DIR}/${EXAMPLES_DIR}/${label}`) {
+        findings.push({ file, problem: `${where} names ${label}, but its link resolves to ${target}, which is not that example file` });
+        continue;
+      }
+      while (body.length > 0 && (body[0] ?? "").trim() === "") body.shift();
+      while (body.length > 0 && (body.at(-1) ?? "").trim() === "") body.pop();
+      if (!`\n${source}\n`.includes(`\n${body.join("\n")}\n`)) {
+        findings.push({ file, problem: `${where} is not a verbatim excerpt of ${label}; copy the lines from the example as they are` });
+      }
+    }
+  }
+  return findings;
+}
+
 /** The plugin as read from disk. */
 export interface PluginFiles {
   readonly manifest: string | undefined;
@@ -465,6 +542,8 @@ export interface PluginFiles {
   readonly markdown: ReadonlyMap<string, string>;
   /** Every path under the plugin (files and directories), relative to the workspace root. */
   readonly paths: ReadonlySet<string>;
+  /** Every file of the example project, keyed by path relative to the workspace root. */
+  readonly examples: ReadonlyMap<string, string>;
 }
 
 async function readIfPresent(path: string): Promise<string | undefined> {
@@ -485,6 +564,7 @@ export async function readPlugin(root: string): Promise<PluginFiles> {
   const agents = new Map<string, string>();
   const skills = new Map<string, string | undefined>();
   const markdown = new Map<string, string>();
+  const examples = new Map<string, string>();
   const paths = new Set<string>([PLUGIN_DIR]);
 
   async function walk(dir: string): Promise<void> {
@@ -494,6 +574,8 @@ export async function readPlugin(root: string): Promise<PluginFiles> {
       paths.add(rel);
       if (entry.isDirectory()) {
         await walk(path);
+      } else if (entry.isFile() && rel.startsWith(`${PLUGIN_DIR}/${EXAMPLES_DIR}/`) && !entry.name.endsWith(".md")) {
+        examples.set(rel, await readFile(path, "utf8"));
       } else if (entry.isFile() && entry.name.endsWith(".md")) {
         markdown.set(rel, await readFile(path, "utf8"));
       }
@@ -525,6 +607,7 @@ export async function readPlugin(root: string): Promise<PluginFiles> {
     skills,
     markdown,
     paths,
+    examples,
   };
 }
 
@@ -573,6 +656,7 @@ export function checkPlugin(files: PluginFiles): Finding[] {
   }
 
   findings.push(...checkReferences(files.markdown, (path) => files.paths.has(path)));
+  findings.push(...checkQuotes(files.markdown, files.examples));
   return findings;
 }
 

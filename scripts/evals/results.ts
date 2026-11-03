@@ -4,8 +4,11 @@
  * scripted user and a judge can fill the same file later without the
  * scenario changing.
  *
- * It names the arm the run was on, since only runs on one arm compare with
- * each other. It records the four things the design records per run
+ * It names the arm the run was on (see `arms.ts`), since only runs on one
+ * arm compare with each other. A file of a run on an arm of history is
+ * kept as it was recorded: it is checked for shape, and its checkpoints,
+ * ticked against the words of that arm, are not compared with the
+ * scenario's. It records the four things the design records per run
  * (intent share, a behaviour score, arc checkpoints, distance findings)
  * with the run's facts and the runner's checks. The behaviour score depends
  * on the scenario's grading:
@@ -25,9 +28,8 @@
  */
 
 import { isRecord } from "../fixtures/scenario.ts";
-import { ARMS, isArm } from "./arms.ts";
+import { ARM, HISTORY_ARMS, isArm } from "./arms.ts";
 import type { Arm } from "./arms.ts";
-import { armSetup } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
 
 /** The run's facts. */
@@ -98,11 +100,14 @@ export interface PredictionEntry {
   readonly delivered: readonly unknown[];
   /** The reader's answer: `renders`, `fired`, `where`; `null` when it gave none. */
   readonly answer: unknown;
-  /** What the deck did: `renders` and `fired` on the headless deck, `shown` on the simulator; `null` when it could not be observed. */
+  /** What the deck did: what the key showed and what it fired, as the arm observed it; `null` when it could not be observed. */
   readonly observed: unknown;
   /** Whether the answer equals the observation; `null` when either is missing. */
   readonly right: boolean | null;
-  /** How the simulator's frame compares with the answer. */
+  /**
+   * How a simulator's frame compared with the answer, on the arm of
+   * history that had one; `not compared` on every other.
+   */
   readonly simulator: "matches" | "differs" | "effect" | "not compared";
   /** What a reader of the results must know about this question. */
   readonly note: string | null;
@@ -221,7 +226,7 @@ interface ResultsBase {
   readonly checks: readonly CheckVerdict[];
   /** The intent share. */
   readonly intentShare: IntentShare;
-  /** Every arc checkpoint of the scenario on the run's arm, in its order. */
+  /** Every arc checkpoint the run was ticked against, in the scenario's order. */
   readonly checkpoints: readonly Checkpoint[];
   /** The distance findings. */
   readonly distance: readonly DistanceFinding[];
@@ -248,19 +253,18 @@ export type Results = CountKeysResults | WholeDeckResults;
 const UNKNOWN_RUN: RunFacts = { date: null, claudeCodeVersion: null, model: null, userTurns: null, modelTurns: null, wallClockMinutes: null, costUsd: null, commit: null };
 
 /**
- * The results file of a run not yet driven: every value `null`, every list
- * empty, the checkpoints of the scenario on the arm listed unticked.
- *
- * @throws Error when the scenario cannot be run on the arm.
+ * The results file of a run not yet driven, on the one arm that runs:
+ * every value `null`, every list empty, the scenario's checkpoints listed
+ * unticked.
  */
-export function emptyResults(scenario: AgentScenario, arm: Arm): Results {
+export function emptyResults(scenario: AgentScenario): Results {
   const base = {
     scenario: scenario.name,
-    arm,
+    arm: ARM,
     run: UNKNOWN_RUN,
     checks: [],
     intentShare: { share: null, intentLines: null, plumbingLines: null, plumbing: [] },
-    checkpoints: armSetup(scenario, arm).checkpoints.map((checkpoint) => ({ checkpoint, result: null, transcript: null })),
+    checkpoints: scenario.checkpoints.map((checkpoint) => ({ checkpoint, result: null, transcript: null })),
     distance: [],
   };
   if (scenario.grading === "whole-deck") {
@@ -343,9 +347,8 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
   if (raw["scenario"] !== scenario.name) {
     problems.push(`results.scenario must be ${JSON.stringify(scenario.name)}.`);
   }
-  const setup = isArm(arm) ? scenario.arms[arm] : undefined;
-  if (setup === undefined) {
-    problems.push(`results.arm must be the arm the run was on, one the scenario names a fixture for: ${ARMS.filter((name) => scenario.arms[name] !== undefined).join(", ")}.`);
+  if (!isArm(arm)) {
+    problems.push(`results.arm must be the arm the run was on: ${ARM}, or for a run kept as history ${HISTORY_ARMS.join(", ")}.`);
   }
   problems.push(
     ...fieldProblems(run, "results.run", { date: "string", claudeCodeVersion: "string", model: "string", userTurns: "number", modelTurns: "number", wallClockMinutes: "number", costUsd: "number", commit: "string" }),
@@ -407,10 +410,10 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
       problems.push(`results.delivered must give every item one verdict: ${String(delivered["delivered"])} + ${String(changed)} + ${String(missing)} is not ${String(items)}.`);
     }
   }
-  if (Array.isArray(checkpoints) && setup !== undefined) {
+  if (Array.isArray(checkpoints)) {
     const listed = checkpoints.map((entry) => (isRecord(entry) ? entry["checkpoint"] : undefined));
-    if (listed.length !== setup.checkpoints.length || listed.some((checkpoint, index) => checkpoint !== setup.checkpoints[index])) {
-      problems.push(`results.checkpoints must list the scenario's checkpoints for the ${String(arm)} arm, in its order and its words.`);
+    if (arm === ARM && (listed.length !== scenario.checkpoints.length || listed.some((checkpoint, index) => checkpoint !== scenario.checkpoints[index]))) {
+      problems.push("results.checkpoints must list the scenario's checkpoints, in its order and its words.");
     }
     for (const [index, entry] of checkpoints.entries()) {
       const result = isRecord(entry) ? entry["result"] : null;

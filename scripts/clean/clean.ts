@@ -12,7 +12,7 @@ import { globSync, rmSync } from "node:fs";
 const BUILD_OUTPUT = [
   "packages/*/dist", // compiled JS, declaration rollups
   "packages/*/temp", // api-extractor's working copies of the API report
-  "examples/*/dist", // the packed plugin and profile from build:deck
+  "examples/*/dist", // an example's build output
   "temp", // api-extractor's doc model for build:docs
   "docs/api", // the generated API docs
   "coverage", // vitest coverage output
