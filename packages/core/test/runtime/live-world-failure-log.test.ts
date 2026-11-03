@@ -36,7 +36,7 @@ describe("a live-world polled source failing repeatedly for one reason (841 syst
     const logged: string[] = [];
     const running = mountDeck(oneKey(key({ read: (view: View) => view.data(systemStats), show: () => label("x") })), {
       at: MONDAY,
-      world: liveWorld({ log: (line) => logged.push(line) }),
+      world: liveWorld(),
       log: (line) => logged.push(line),
     });
 

@@ -36,7 +36,7 @@ const firing = (effect: Do) => key({ show: () => label("go"), tap: effect });
 
 /** One key firing `effect`, mounted on the live world with the given secrets, watched. */
 const live = (effect: Do, secrets: Readonly<Record<string, string>> = {}) => {
-  const watched = watching(liveWorld({ secrets: storeWith(secrets), log: () => undefined }));
+  const watched = watching(liveWorld({ secrets: storeWith(secrets) }));
   const running = mountDeck(oneKey(firing(effect)), { at: MONDAY, world: watched.world, log: () => undefined });
   return { running, watched };
 };

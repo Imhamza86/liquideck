@@ -110,13 +110,6 @@ export interface World {
 export interface LiveWorldOptions {
   /** Where the secrets of sources and action groups are read. Left out, a store that holds nothing, so anything that declares a secret fails. */
   readonly secrets?: SecretStore;
-  /**
-   * Receives no line from fetches: a failed fetch reaches the deck as a
-   * rejection, and the deck's own `log` (`mountDeck`'s option) reports it once
-   * per reason, then once on recovery. Logging it here too would write one
-   * line per fetch.
-   */
-  readonly log?: (line: string) => void;
 }
 
 /** The store a world made without one reads: nothing is ever stored in it. */
@@ -169,8 +162,9 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       if (live === undefined) {
         live = createSource(internals.definition, {
           secretStore: store,
-          // A failure is the deck's to log (once per reason); the source's own
-          // default would write each one to the console.
+          // A failed fetch reaches the deck as a rejection, and the deck logs it
+          // once per reason, then once on recovery. The source's own default log
+          // would write every one to the console.
           log: () => undefined,
         });
         lives.set(source, live);

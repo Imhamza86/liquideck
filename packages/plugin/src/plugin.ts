@@ -31,6 +31,6 @@ const log = (line: string, cause?: unknown) => {
   else streamDeck.logger.error(line, cause);
 };
 
-hostDeck(connectElgatoSdk(streamDeck, KEY_ACTION_UUID, declaredProfilePath(manifest)), deck, { world: liveWorld({ secrets: userSecrets, log }), log });
+hostDeck(connectElgatoSdk(streamDeck, KEY_ACTION_UUID, declaredProfilePath(manifest)), deck, { world: liveWorld({ secrets: userSecrets }), log });
 
 await streamDeck.connect();

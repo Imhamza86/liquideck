@@ -440,7 +440,6 @@ export function liveWorld(options?: LiveWorldOptions): World;
 
 // @public
 export interface LiveWorldOptions {
-    readonly log?: (line: string) => void;
     readonly secrets?: SecretStore;
 }
 
