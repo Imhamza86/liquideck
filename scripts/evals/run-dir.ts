@@ -23,9 +23,8 @@
  *   agent works.
  * - `baseline/`: the project as the agent first saw it, without
  *   `node_modules`, so the agent's change is the difference between the two.
- * - `deck-kit/`: a copy of the arm's plugin (`deck-kit/` for today's
- *   model, `deck-kit-next/<form>/` for v2; see `arms.ts`), frozen for the
- *   run, loaded with `--plugin-dir`, so the run measures the plugin as it
+ * - `deck-kit/`: a copy of the repository's `deck-kit/` plugin, frozen for
+ *   the run, loaded with `--plugin-dir`, so the run measures the plugin as it
  *   was when it started and no session path leads back into this
  *   repository.
  * - `claude-config/`: the agent's `CLAUDE_CONFIG_DIR`, empty at the start,
@@ -45,9 +44,8 @@ import { promisify } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
-import { deckKitDir } from "./arms.ts";
+import { ARM } from "./arms.ts";
 import type { Arm } from "./arms.ts";
-import { armSetup } from "./scenario.ts";
 import type { AgentScenario } from "./scenario.ts";
 
 const run = promisify(execFile);
@@ -158,7 +156,10 @@ export interface TurnRecord {
 export interface RunRecord {
   /** The scenario the run is of. */
   readonly scenario: string;
-  /** The arm the run is on. */
+  /**
+   * The arm the run is on: {@link ARM} for every run prepared now; a run
+   * prepared before names the arm of history it was on, and is not scored.
+   */
   readonly arm: Arm;
   /** The fixture the project was prepared from. */
   readonly fixture: string;
@@ -174,48 +175,49 @@ export interface RunRecord {
   readonly model?: string;
   /** Every turn, in order. */
   readonly turns: readonly TurnRecord[];
-  /** Present when the run was relabelled to the scenario and arm above after it ran (see {@link relabelRecord}). */
+  /** Present when the run was relabelled to the scenario above after it ran (see {@link relabelRecord}). */
   readonly relabelled?: Relabelling;
 }
 
 /** What a relabelled run was labelled before, why it was relabelled, and when. */
 export interface Relabelling {
-  readonly from: { readonly scenario: string; readonly arm: Arm };
+  readonly from: { readonly scenario: string };
   readonly reason: string;
   /** When, as an ISO date. */
   readonly at: string;
 }
 
 /**
- * A run's record labelled with another scenario and arm, for a run that was
- * driven as that scenario on that arm but prepared under another label (a
- * run prepared before its scenario existed).
+ * A run's record labelled with another scenario, for a run that was driven
+ * as that scenario but prepared under another label (a run prepared before
+ * its scenario existed).
  *
  * A run is that scenario's run only if it was driven and started as one, so
  * the label moves only when every turn sent was the scenario's sentence of
- * the same number, and the project was prepared from the arm's fixture. A
+ * the same number, and the project was prepared from the scenario's fixture. A
  * sentence's trailing whitespace is not part of it: a sentence read from a
  * file keeps the file's closing newline, and one typed for `turn.ts` does
  * not. The record keeps what it was labelled before, and why.
  *
  * @param record - The run's record.
  * @param scenario - The scenario the run was driven as.
- * @param arm - The arm it was on.
  * @param reason - Why the run carries the wrong label.
  * @param at - When it is relabelled, as an ISO date.
- * @throws Error when the run was not driven as the scenario on the arm, or
- * already carries that label, or no reason is given.
+ * @throws Error when the run was not driven as the scenario, already carries
+ * that label, was on an arm of history, or no reason is given.
  */
-export function relabelRecord(record: RunRecord, scenario: AgentScenario, arm: Arm, reason: string, at: string): RunRecord {
+export function relabelRecord(record: RunRecord, scenario: AgentScenario, reason: string, at: string): RunRecord {
   if (reason.trim() === "") {
     throw new Error("relabelling a run needs a reason, which its record keeps.");
   }
-  if (record.scenario === scenario.name && record.arm === arm) {
-    throw new Error(`the run is already a ${scenario.name} run on the ${arm} arm.`);
+  if (record.arm !== ARM) {
+    throw new Error(`the run was on the ${record.arm} arm, which is kept as history; only a run on the ${ARM} arm is relabelled.`);
   }
-  const { fixture } = armSetup(scenario, arm);
-  if (record.fixture !== fixture) {
-    throw new Error(`the run's project was prepared from ${record.fixture}, and ${scenario.name}'s ${arm} arm starts from ${fixture}.`);
+  if (record.scenario === scenario.name) {
+    throw new Error(`the run is already a ${scenario.name} run.`);
+  }
+  if (record.fixture !== scenario.fixture) {
+    throw new Error(`the run's project was prepared from ${record.fixture}, and ${scenario.name} starts from ${scenario.fixture}.`);
   }
   if (record.turns.length > scenario.sentences.length) {
     throw new Error(`the run has ${String(record.turns.length)} turns, and ${scenario.name} has ${String(scenario.sentences.length)} sentences.`);
@@ -225,12 +227,12 @@ export function relabelRecord(record: RunRecord, scenario: AgentScenario, arm: A
       throw new Error(`turn ${String(index + 1)} was not ${scenario.name}'s sentence ${String(index + 1)}.`);
     }
   }
-  return { ...record, scenario: scenario.name, arm, relabelled: { from: { scenario: record.scenario, arm: record.arm }, reason, at } };
+  return { ...record, scenario: scenario.name, relabelled: { from: { scenario: record.scenario }, reason, at } };
 }
 
 /**
- * Read a run's record. A record written before runs had arms names none,
- * and every such run was on today's model, so it is read as `today`.
+ * Read a run's record. A record written before runs had arms names none;
+ * every such run was on the `today` arm of history, so it is read as that.
  */
 export async function readRunRecord(paths: RunPaths): Promise<RunRecord> {
   const record = JSON.parse(await readFile(paths.record, "utf8")) as Omit<RunRecord, "arm"> & { arm?: Arm };
@@ -367,22 +369,21 @@ async function copyProject(from: string, to: string): Promise<void> {
 }
 
 /**
- * Prepare a run directory for a scenario on an arm: pack the framework,
- * make the arm's fixture a standalone installed project, keep its baseline,
- * copy the arm's deck-kit, and make the empty configuration directories.
+ * Prepare a run directory for a scenario: pack the framework, make the
+ * scenario's fixture a standalone installed project, keep its baseline,
+ * copy deck-kit, and make the empty configuration directories.
  *
  * @param root - This repository's root, with the packages built.
  * @param scenario - The scenario the run is of.
  * @param dir - The run directory; must not exist, and must lie outside the
  * repository.
- * @param arm - The arm the run is on.
  * @returns The run's paths.
- * @throws Error when the scenario cannot be run on the arm, the directory
+ * @throws Error when the directory
  * exists or lies inside the repository, a package is not built, the fixture
  * already carries the eval statement's file, or the install fails.
  */
-export async function prepareRun(root: string, scenario: AgentScenario, dir: string, arm: Arm): Promise<RunPaths> {
-  const { fixture } = armSetup(scenario, arm);
+export async function prepareRun(root: string, scenario: AgentScenario, dir: string): Promise<RunPaths> {
+  const { fixture } = scenario;
   const paths = runPaths(resolve(dir));
   const fromRoot = relative(root, paths.dir);
   if (!fromRoot.startsWith("..") && !isAbsolute(fromRoot)) {
@@ -412,10 +413,10 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   }
   await copyProject(paths.project, paths.baseline);
 
-  await cp(join(root, deckKitDir(arm)), paths.deckKit, { recursive: true });
+  await cp(join(root, "deck-kit"), paths.deckKit, { recursive: true });
   await mkdir(paths.agentConfig, { recursive: true });
   await mkdir(paths.readerConfig, { recursive: true });
   const { stdout: commit } = await run("git", ["rev-parse", "HEAD"], { cwd: root });
-  await writeRunRecord(paths, { scenario: scenario.name, arm, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
+  await writeRunRecord(paths, { scenario: scenario.name, arm: ARM, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
   return paths;
 }

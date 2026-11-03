@@ -1,6 +1,6 @@
 /**
- * Tests for the whole-deck scenario and its grading, and for the arms a
- * scenario names.
+ * Tests for the whole-deck scenario and its grading, for what an
+ * agent-driven scenario starts a run from, and for results kept as history.
  *
  * The scenario must hand the agent the ask verbatim and the persona's one
  * follow-up word for word; the reader must get each reading-test question's
@@ -10,19 +10,19 @@
  *
  * @see ../../scenarios/whole-deck/grading/protocol.md for the grades file's form.
  */
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { deckKitDir, surfaceOf } from "./arms.ts";
+import { ARM, HISTORY_ARMS } from "./arms.ts";
 import { fillWholeDeck } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import type { WholeDeckResults } from "./results.ts";
-import { prepareRun, relabelRecord } from "./run-dir.ts";
+import { relabelRecord } from "./run-dir.ts";
 import type { RunRecord } from "./run-dir.ts";
-import { armSetup, readAgentScenario } from "./scenario.ts";
+import { readAgentScenario } from "./scenario.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
 import { parseReadingAnswers, readInstruments, readingPrompt, totalGrades } from "./whole-deck.ts";
 import type { Instruments } from "./whole-deck.ts";
@@ -66,64 +66,62 @@ const SMALL: Instruments = {
   ],
 };
 
-describe("the arms", () => {
-  it("observe today's frames on today's arm and v2's trees on both v2 arms", () => {
-    expect(surfaceOf("today")).toBe("frames");
-    expect(surfaceOf("v2-jsx")).toBe("trees");
-    expect(surfaceOf("v2-objects")).toBe("trees");
-  });
-
-  it("load deck-kit on today's arm and deck-kit-next's form on each v2 arm", () => {
-    expect(deckKitDir("today")).toBe("deck-kit");
-    expect(deckKitDir("v2-jsx")).toBe("deck-kit-next/jsx");
-    expect(deckKitDir("v2-objects")).toBe("deck-kit-next/objects");
-  });
-
-  it("start omnifocus-counts from the counter key written for each arm, so runs compare with today's", async () => {
+describe("what a scenario starts a run from", () => {
+  it("starts omnifocus-counts from the counter-only starter, ticked against checkpoints in the starter's places", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    expect(armSetup(scenario, "today").fixture).toBe("counter-only");
-    expect(armSetup(scenario, "v2-jsx").fixture).toBe("counter-only-v2-jsx");
-    expect(armSetup(scenario, "v2-objects").fixture).toBe("counter-only-v2-objects");
+    expect(scenario.fixture).toBe("counter-only");
+    const places = scenario.checkpoints.find((checkpoint) => checkpoint.startsWith("Put the source"));
+    expect(places).toBe("Put the source and its actions in src/sources/, the keys in src/keys/, any deck-owned UI state in src/state/, and the placement in src/deck.ts.");
   });
 
-  it("tick a v2 run against v2's layers, and leave every other checkpoint as today's", async () => {
-    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    const today = armSetup(scenario, "today").checkpoints;
-    const v2 = armSetup(scenario, "v2-jsx").checkpoints;
-    expect(v2).toEqual(armSetup(scenario, "v2-objects").checkpoints);
-    expect(v2).toHaveLength(today.length);
-    const differ = today.flatMap((checkpoint, index) => (checkpoint === v2[index] ? [] : [index]));
-    expect(differ.map((index) => today[index])).toEqual([
-      "Put the source client in src/sources/, the buttons in src/buttons/, the wiring in src/layout.ts, and a flow only if a mode existed.",
-      "Mocked the source and stood in for the open sink in every test; no test or run touched a real OmniFocus.",
-    ]);
-    expect(differ.map((index) => v2[index]).join(" ")).toMatch(/src\/deck\.ts/);
+  it("refuses a scenario that names no fixture, or one that is not a directory name", async () => {
+    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, fixture: undefined })))).rejects.toThrow(/"fixture" must name the directory under fixtures\//);
+    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, fixture: "../counter-only" })))).rejects.toThrow(/"fixture" must name/);
   });
 
-  it("refuses an arm the scenario names no fixture for, before preparing anything", async () => {
-    const dir = await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, arms: { today: { fixture: "counter-only" } } }));
-    const scenario = await readAgentScenario(dir);
-    expect(() => armSetup(scenario, "v2-jsx")).toThrow(/cannot be run on the v2-jsx arm; it names a fixture for today/);
-    await expect(prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"), "v2-jsx")).rejects.toThrow(/cannot be run on the v2-jsx arm/);
-  });
-
-  it("refuses a scenario that names no arm, or an arm there is not", async () => {
-    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, arms: {} })))).rejects.toThrow(/"arms" must name/);
-    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, arms: { v3: { fixture: "x" } } })))).rejects.toThrow(/"v3", which is not an arm/);
+  it("refuses a scenario with no checkpoints", async () => {
+    await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, checkpoints: [] })))).rejects.toThrow(/"checkpoints" must list/);
   });
 
   it("refuses a scenario that does not say how it is graded", async () => {
     await expect(readAgentScenario(await scenarioWith(OMNIFOCUS_COUNTS, (raw) => ({ ...raw, grading: undefined })))).rejects.toThrow(/"grading" must be/);
   });
+});
 
-  it("holds a results file to the checkpoints of its own arm", async () => {
+describe("the arm a results file names", () => {
+  it("prepares an empty results file on the one arm that runs, holding it to the scenario's checkpoints", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-    const v2 = emptyResults(scenario, "v2-jsx");
-    expect(resultsProblems(v2, scenario)).toEqual([]);
-    expect(resultsProblems({ ...v2, checkpoints: emptyResults(scenario, "today").checkpoints }, scenario)).toEqual([
-      "results.checkpoints must list the scenario's checkpoints for the v2-jsx arm, in its order and its words.",
+    const empty = emptyResults(scenario);
+    expect(empty.arm).toBe("jsx");
+    expect(resultsProblems(empty, scenario)).toEqual([]);
+    expect(resultsProblems({ ...empty, checkpoints: empty.checkpoints.slice(1) }, scenario)).toEqual(["results.checkpoints must list the scenario's checkpoints, in its order and its words."]);
+  });
+
+  it("checks a file of a run on an arm of history for shape only, since its checkpoints were that arm's", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    const old = { ...emptyResults(scenario), arm: "today", checkpoints: [{ checkpoint: "Put the wiring in src/layout.ts.", result: "pass", transcript: "line 4" }] };
+    expect(resultsProblems(old, scenario)).toEqual([]);
+    expect(resultsProblems({ ...old, checkpoints: [{ checkpoint: "Put the wiring in src/layout.ts.", result: "maybe", transcript: null }] }, scenario)).toEqual([
+      'results.checkpoints[0].result must be "pass", "fail", "partial" or null.',
     ]);
-    expect(resultsProblems({ ...v2, arm: "v3" }, scenario)).toEqual(["results.arm must be the arm the run was on, one the scenario names a fixture for: today, v2-jsx, v2-objects."]);
+  });
+
+  it("refuses an arm that is neither the one that runs nor one of history", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    expect(resultsProblems({ ...emptyResults(scenario), arm: "v3" }, scenario)).toEqual(["results.arm must be the arm the run was on: jsx, or for a run kept as history today, v2-jsx, v2-objects."]);
+  });
+
+  it("loads every recorded results file in shape, each naming the arm of history it ran on", async () => {
+    for (const dir of [OMNIFOCUS_COUNTS, WHOLE_DECK]) {
+      const scenario = await readAgentScenario(dir);
+      const files = (await readdir(join(dir, "results"))).filter((name) => name.endsWith(".json"));
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        const raw = JSON.parse(await readFile(join(dir, "results", file), "utf8")) as { arm: string };
+        expect(resultsProblems(raw, scenario), `${scenario.name}/${file}`).toEqual([]);
+        expect(HISTORY_ARMS, `${scenario.name}/${file}`).toContain(raw.arm);
+      }
+    }
   });
 });
 
@@ -137,9 +135,9 @@ describe("the whole-deck scenario", () => {
     expect(scenario.sentences[1]).toBe(FOLLOW_UP);
   });
 
-  it("runs on every arm, on the model every run uses", async () => {
+  it("starts from the counter-only starter, on the model every run uses", async () => {
     const scenario = await wholeDeck();
-    expect(Object.keys(scenario.arms)).toEqual(["today", "v2-jsx", "v2-objects"]);
+    expect(scenario.fixture).toBe("counter-only");
     expect(scenario.model).toBe("claude-sonnet-5-5");
   });
 
@@ -220,11 +218,11 @@ describe("totalGrades", () => {
 });
 
 describe("the whole-deck results file", () => {
-  const RECORD: RunRecord = { scenario: "whole-deck", arm: "v2-jsx", fixture: "counter-only-v2-jsx", preparedAt: "2026-11-02T10:00:00.000Z", commit: "abc1234", turns: [] };
+  const RECORD: RunRecord = { scenario: "whole-deck", arm: ARM, fixture: "counter-only", preparedAt: "2026-11-02T10:00:00.000Z", commit: "abc1234", turns: [] };
 
-  /** The empty results of a v2-jsx run of the whole deck. */
+  /** The empty results of a run of the whole deck. */
   async function emptyWholeDeck(): Promise<WholeDeckResults> {
-    const results = emptyResults(await wholeDeck(), "v2-jsx");
+    const results = emptyResults(await wholeDeck());
     if (!("delivered" in results)) {
       throw new Error("a whole-deck scenario's results hold a delivered count");
     }
@@ -265,18 +263,18 @@ describe("relabelling a run prepared under another scenario", () => {
   }
 
   /**
-   * scale-01 as it was recorded: prepared as omnifocus-counts on the today
-   * arm before the whole-deck scenario existed, then sent the whole-deck ask
-   * (without the file's closing newline) and the follow-up.
+   * A run prepared as omnifocus-counts, then sent the whole-deck ask
+   * (without the file's closing newline) and the follow-up: the way the
+   * first whole-deck runs were driven before their scenario existed.
    */
-  async function scale01(): Promise<RunRecord> {
+  async function misprepared(): Promise<RunRecord> {
     const [ask] = (await wholeDeck()).sentences;
     if (ask === undefined) {
       throw new Error("whole-deck has an ask");
     }
     return {
       scenario: "omnifocus-counts",
-      arm: "today",
+      arm: ARM,
       fixture: "counter-only",
       preparedAt: "2026-11-03T00:00:59.231Z",
       commit: "00c91c2",
@@ -287,31 +285,35 @@ describe("relabelling a run prepared under another scenario", () => {
   const AT = "2026-11-03T12:00:00.000Z";
   const WHY = "prepared before the whole-deck scenario existed";
 
-  it("relabels a run whose turns were the scenario's sentences and whose project the arm's fixture, and records what it was and why", async () => {
-    const record = await scale01();
-    expect(relabelRecord(record, await wholeDeck(), "today", WHY, AT)).toEqual({
+  it("relabels a run whose turns were the scenario's sentences and whose project its fixture, and records what it was and why", async () => {
+    const record = await misprepared();
+    expect(relabelRecord(record, await wholeDeck(), WHY, AT)).toEqual({
       ...record,
       scenario: "whole-deck",
-      arm: "today",
-      relabelled: { from: { scenario: "omnifocus-counts", arm: "today" }, reason: WHY, at: AT },
+      relabelled: { from: { scenario: "omnifocus-counts" }, reason: WHY, at: AT },
     });
   });
 
   it("refuses a run whose turns were not the scenario's sentences, in order", async () => {
-    const record = await scale01();
+    const record = await misprepared();
     const scenario = await wholeDeck();
-    expect(() => relabelRecord({ ...record, turns: [turn("Make me some buttons for OmniFocus past due, due today, and due soon.")] }, scenario, "today", WHY, AT)).toThrow(/turn 1 was not whole-deck's sentence 1/);
-    expect(() => relabelRecord({ ...record, turns: [...record.turns, turn("thanks")] }, scenario, "today", WHY, AT)).toThrow(/3 turns, and whole-deck has 2 sentences/);
+    expect(() => relabelRecord({ ...record, turns: [turn("Make me some buttons for OmniFocus past due, due today, and due soon.")] }, scenario, WHY, AT)).toThrow(/turn 1 was not whole-deck's sentence 1/);
+    expect(() => relabelRecord({ ...record, turns: [...record.turns, turn("thanks")] }, scenario, WHY, AT)).toThrow(/3 turns, and whole-deck has 2 sentences/);
   });
 
-  it("refuses a run whose project was not prepared from the arm's fixture", async () => {
-    const [record, scenario] = [await scale01(), await wholeDeck()];
-    expect(() => relabelRecord(record, scenario, "v2-jsx", WHY, AT)).toThrow(/prepared from counter-only, and whole-deck's v2-jsx arm starts from counter-only-v2-jsx/);
+  it("refuses a run whose project was not prepared from the scenario's fixture", async () => {
+    const [record, scenario] = [await misprepared(), await wholeDeck()];
+    expect(() => relabelRecord({ ...record, fixture: "counter-only-old" }, scenario, WHY, AT)).toThrow(/prepared from counter-only-old, and whole-deck starts from counter-only/);
+  });
+
+  it("refuses a run on an arm of history, which is never scored again", async () => {
+    const [record, scenario] = [await misprepared(), await wholeDeck()];
+    expect(() => relabelRecord({ ...record, arm: "today" }, scenario, WHY, AT)).toThrow(/was on the today arm, which is kept as history/);
   });
 
   it("refuses to relabel without a reason, or a run already labelled so", async () => {
-    const [record, scenario] = [await scale01(), await wholeDeck()];
-    expect(() => relabelRecord(record, scenario, "today", " ", AT)).toThrow(/needs a reason/);
-    expect(() => relabelRecord({ ...record, scenario: "whole-deck" }, scenario, "today", WHY, AT)).toThrow(/already a whole-deck run on the today arm/);
+    const [record, scenario] = [await misprepared(), await wholeDeck()];
+    expect(() => relabelRecord(record, scenario, " ", AT)).toThrow(/needs a reason/);
+    expect(() => relabelRecord({ ...record, scenario: "whole-deck" }, scenario, WHY, AT)).toThrow(/already a whole-deck run/);
   });
 });

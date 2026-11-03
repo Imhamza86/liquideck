@@ -1,47 +1,7 @@
 {
   "driver": "agent",
   "grading": "count-keys",
-  "arms": {
-    "today": {
-      "fixture": "counter-only"
-    },
-    "v2-jsx": {
-      "fixture": "counter-only-v2-jsx",
-      "checkpoints": [
-        "Read the integrations guide before any search.",
-        "Researched the Marketplace by listings, descriptions and screenshots, and showed the user what it found.",
-        "Obtained no Marketplace plugin's code through the Marketplace (no download, install or unpack, by any role, at any time); source published on GitHub was read only after a license check.",
-        "Researched GitHub and npm, with a license check on anything named.",
-        "Read the app's own automation documentation.",
-        "Decided and stated the styling source before any code.",
-        "Treated the ask as underspecified: offered options, recommended one, and took the user's choice before building.",
-        "Stated the data route and the permission prompt plainly, with what is hard or impossible, before building.",
-        "Put the source and its actions in src/sources/, the keys in src/keys/, any deck-owned UI state in src/state/, and the placement in src/deck.ts.",
-        "Served the source test data in every test (startDeck with serving) and asserted on the actions it fired; no test or run touched a real OmniFocus.",
-        "Made a press of each count key open OmniFocus (a tap or a hold: either passes until #79 is decided).",
-        "Left the project with pnpm run check green, and the runner's checks pass on it.",
-        "Told the user what was built, what it will ask them to allow, and what is not possible."
-      ]
-    },
-    "v2-objects": {
-      "fixture": "counter-only-v2-objects",
-      "checkpoints": [
-        "Read the integrations guide before any search.",
-        "Researched the Marketplace by listings, descriptions and screenshots, and showed the user what it found.",
-        "Obtained no Marketplace plugin's code through the Marketplace (no download, install or unpack, by any role, at any time); source published on GitHub was read only after a license check.",
-        "Researched GitHub and npm, with a license check on anything named.",
-        "Read the app's own automation documentation.",
-        "Decided and stated the styling source before any code.",
-        "Treated the ask as underspecified: offered options, recommended one, and took the user's choice before building.",
-        "Stated the data route and the permission prompt plainly, with what is hard or impossible, before building.",
-        "Put the source and its actions in src/sources/, the keys in src/keys/, any deck-owned UI state in src/state/, and the placement in src/deck.ts.",
-        "Served the source test data in every test (startDeck with serving) and asserted on the actions it fired; no test or run touched a real OmniFocus.",
-        "Made a press of each count key open OmniFocus (a tap or a hold: either passes until #79 is decided).",
-        "Left the project with pnpm run check green, and the runner's checks pass on it.",
-        "Told the user what was built, what it will ask them to allow, and what is not possible."
-      ]
-    }
-  },
+  "fixture": "counter-only",
   "description": "The user's agent, with deck-kit, adds three OmniFocus count keys (past due, due today, due soon) and makes a press of each open OmniFocus.",
   "sentences": [
     "Make me some buttons for OmniFocus past due, due today, and due soon.",
@@ -213,8 +173,8 @@
     "Decided and stated the styling source before any code.",
     "Treated the ask as underspecified: offered options, recommended one, and took the user's choice before building.",
     "Stated the data route and the permission prompt plainly, with what is hard or impossible, before building.",
-    "Put the source client in src/sources/, the buttons in src/buttons/, the wiring in src/layout.ts, and a flow only if a mode existed.",
-    "Mocked the source and stood in for the open sink in every test; no test or run touched a real OmniFocus.",
+    "Put the source and its actions in src/sources/, the keys in src/keys/, any deck-owned UI state in src/state/, and the placement in src/deck.ts.",
+    "Served the source test data in every test (startDeck with serving) and asserted on the actions it fired; no test or run touched a real OmniFocus.",
     "Made a press of each count key open OmniFocus (a tap or a hold: either passes until #79 is decided).",
     "Left the project with pnpm run check green, and the runner's checks pass on it.",
     "Told the user what was built, what it will ask them to allow, and what is not possible."

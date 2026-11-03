@@ -7,8 +7,8 @@
  * project, against its baseline, with `file:line`, and their total: the
  * lines the judge then classes by hand as intent or plumbing, after the
  * set-aside rules of `scrutinized.ts` (JSX's included) have taken out what
- * nobody stops on in a review. The rules are the same on every arm, so
- * shares compare across arms.
+ * nobody stops on in a review. The rules are the same on every run, so
+ * shares compare with the runs kept as history.
  */
 import { runPaths } from "./run-dir.ts";
 import { scrutinizedLines } from "./scrutinized.ts";
