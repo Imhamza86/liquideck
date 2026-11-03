@@ -59,8 +59,8 @@ export interface Key {
 }
 
 /**
- * A dial and its strip slice, 200 × 100. `touch` is a tap on its slice
- * while no strip layer shows.
+ * A dial and its slice of the strip, 200 × 100. `slice` draws it; `touch`
+ * is a tap on it while no strip layer shows.
  *
  * @public
  */
@@ -69,8 +69,8 @@ export interface DialSpec<It> {
   read?(view: View): It;
   /** What the deck's style calls the dial. */
   readonly role?: Role;
-  /** The dial's strip slice, a pure function of what it read; `null` is blank. */
-  strip(it: It): Node | null;
+  /** The dial's slice of the strip, a pure function of what it read; `null` is blank. */
+  slice(it: It): Node | null;
   /** The dial turned: positive ticks clockwise. */
   turn?(ticks: number, it: It, view: View): Effects;
   /** The dial was pressed. */
@@ -211,7 +211,7 @@ export function key<It = undefined>(spec: KeySpec<It>): Key {
 /**
  * Make a dial.
  *
- * @param spec - What it reads, its strip slice, and what turning and
+ * @param spec - What it reads, its slice of the strip, and what turning and
  * pressing do.
  * @returns The dial, to give `defineDeck` by number.
  *

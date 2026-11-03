@@ -1005,7 +1005,7 @@ class Running {
     this.resolveContainers();
     const spec = this.dialSpec(number);
     if (spec === undefined) return this.shown(null);
-    const drawing = this.draw(`dial ${String(number)}`, `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.strip(it), () => spec.role?.name);
+    const drawing = this.draw(`dial ${String(number)}`, `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.slice(it), () => spec.role?.name);
     return this.shown(this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look)));
   }
 

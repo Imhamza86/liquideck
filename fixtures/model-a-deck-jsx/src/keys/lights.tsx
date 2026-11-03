@@ -17,12 +17,12 @@ type Status = "waiting" | "offline" | "off" | "on";
 
 const statusOf = (light: Light | undefined): Status => (light === undefined ? "waiting" : !light.online ? "offline" : light.on ? "on" : "off");
 
-/** How a light looks by its status, on its key and on the dial's strip. */
-const LOOKS: Readonly<Record<Status, { readonly icon: IconName; readonly lit: boolean; readonly says: string | undefined; readonly strip: string | undefined }>> = {
-  waiting: { icon: "bulb", lit: false, says: "…", strip: "…" },
-  offline: { icon: "bulb-slash", lit: false, says: "offline", strip: "offline" },
-  off: { icon: "bulb", lit: false, says: undefined, strip: "off" },
-  on: { icon: "bulb", lit: true, says: undefined, strip: undefined },
+/** How a light looks by its status, on its key and on the dial's slice. */
+const LOOKS: Readonly<Record<Status, { readonly icon: IconName; readonly lit: boolean; readonly says: string | undefined; readonly slice: string | undefined }>> = {
+  waiting: { icon: "bulb", lit: false, says: "…", slice: "…" },
+  offline: { icon: "bulb-slash", lit: false, says: "offline", slice: "offline" },
+  off: { icon: "bulb", lit: false, says: undefined, slice: "off" },
+  on: { icon: "bulb", lit: true, says: undefined, slice: undefined },
 };
 
 const labelOf = (id: LightId) => LIGHTS.find((light) => light.id === id)?.label ?? id;
@@ -69,9 +69,9 @@ const readDial = (view: View) => {
 export const goveeKnob = dial({
   read: readDial,
   role: roles.light,
-  strip: ({ id, light, mode }) => {
+  slice: ({ id, light, mode }) => {
     const status = statusOf(light);
-    if (light === undefined || status !== "on") return <Lines lines={[labelOf(id), LOOKS[status].strip ?? ""]} />;
+    if (light === undefined || status !== "on") return <Lines lines={[labelOf(id), LOOKS[status].slice ?? ""]} />;
     const { word, unit, reported } = MODES[mode];
     return <Lines lines={[labelOf(id), `${word} ${String(reported(light))}${unit}`]} tint={lightColor(light)} />;
   },

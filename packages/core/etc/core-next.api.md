@@ -198,7 +198,7 @@ export interface DialSpec<It> {
     readonly press?: Press<It>;
     read?(view: View): It;
     readonly role?: Role;
-    strip(it: It): Node | null;
+    slice(it: It): Node | null;
     readonly touch?: Press<It>;
     turn?(ticks: number, it: It, view: View): Effects;
 }

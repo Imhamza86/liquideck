@@ -33,8 +33,8 @@ describe("UI state made while the deck draws or presses", () => {
     expect(() => mount(onePage(at(1, 2, readsState)))).toThrow(`state(...) was made while drawing the key at p 1,2, so it would be new every frame. ${fixWhereToMake}`);
   });
 
-  it("is refused in a dial's strip, naming the dial", () => {
-    const drawsState = dial({ strip: () => {
+  it("is refused in a dial's slice, naming the dial", () => {
+    const drawsState = dial({ slice: () => {
         state({ initial: 0, on: {} });
         return label("x");
       } });

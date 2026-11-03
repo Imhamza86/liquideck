@@ -143,7 +143,7 @@ function callerLocation(): string {
  * `initial`, snapped to the beat unless `exact(...)`.
  * @returns The state: a reference to read and a function per message.
  * @throws Error while the deck draws or presses (inside `read`, `show`,
- * `strip`, `draw`, a press, a container's `shows` or the style's `look`),
+ * `slice`, `draw`, a press, a container's `shows` or the style's `look`),
  * naming where to make it instead.
  *
  * @public
