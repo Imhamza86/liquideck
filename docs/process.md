@@ -45,7 +45,13 @@ pnpm run build:deck
 ```
 
 `dev` serves `examples/sample-deck/src/deck.ts` in the simulator with live
-sources. `build:deck` packs that same module into `examples/sample-deck/dist/`,
+sources. The simulator hosts the deck on an emulation of the Stream Deck app,
+so pages change only as they do on the device: drag across the strip past one
+slice's width (right to left for the next page, left to right for the
+previous), use the `‹` `›` buttons or the ← → keys, or press a key that shows
+a page. Every swipe wraps. The page marked between the arrows is the one the
+device shows. A banner above the device shows anything the real app would get
+wrong silently, such as images sent faster than it draws them. `build:deck` packs that same module into `examples/sample-deck/dist/`,
 producing one `.streamDeckPlugin`. The plugin carries the deck's profile, with
 one page per page of the deck, and its manifest declares it. Packing does not
 install the plugin or contact the device.
