@@ -216,46 +216,72 @@ it (`pnpm run check:fixtures` never drives an agent), and `scripts/evals/`
 reads it. `scenarios/omnifocus-counts/` is the first; its README is the
 protocol a supervisor follows.
 
-`scenario.json` holds, besides `fixture`, `description` and `allowedPaths`
-as above:
+`scenario.json` holds, besides `description` and `allowedPaths` as above:
 
-- `sentences`: what the user says, in order, word for word.
+- `arms`: for each arm the scenario can be run on (`today`, `v2-jsx`,
+  `v2-objects`; `scripts/evals/arms.ts`), the `fixture` a run on it starts
+  from, and its own `checkpoints` when one names something only that
+  arm's model has. `today` is today's buttons and layout, taught by
+  `deck-kit/`; the two v2 arms are "stores and views" in its JSX and
+  object forms, taught by `deck-kit-next/jsx/` and
+  `deck-kit-next/objects/`. Only runs on one arm compare with each other.
+- `sentences`: what the user says, in order, word for word. A sentence too
+  long to write in JSON, such as a whole written ask, is kept in a file
+  beside `scenario.json` and named as `{ "file": "ask.md" }`.
 - `persona`: who the supervisor answers as.
 - `model`: the model id every session of a run uses, the agent's and the
   reader's, so runs compare on one model rather than on whatever a
   configuration defaults to. Required.
+- `checkpoints`: the arc checkpoints, ticked from the transcript.
+- `grading`: how a finished run is graded, `count-keys` or `whole-deck`.
+
+A `count-keys` scenario (`omnifocus-counts`) also holds:
+
 - `counts` and `keys`: the mocked counts, and the keys the finished deck must
   have. A key is found by what it shows, never by its slot, since the agent
   chooses where it goes: `shows` is a case-insensitive pattern that must
-  match the key's frame, and the key must show the number delivered in one
-  of its source's integer fields, which becomes the field the key counts.
+  match the key's frame (on a v2 arm, its texts), and the key must show the
+  number delivered in one of its source's integer fields, which becomes the
+  field the key counts.
 - `questions`: the prediction questions, each a key, the question in words,
   and events (`counts`, `tap`, `hold`, `failure`). No answer is written by
-  hand; the runner takes the truth from the headless deck and the simulator.
-- `checkpoints`: the arc checkpoints, ticked from the transcript.
+  hand; the runner takes the truth from the headless deck and the simulator
+  on today's arm, and from v2's test deck on a v2 arm, where the key's tree
+  is compared through its projection (texts, main colour, glow, motion).
+
+A `whole-deck` scenario (`whole-deck`) instead names its two instruments
+and the protocol that applies them, as files beside it: `checklist` (every
+asked behaviour, given a verdict of delivered, changed or missing),
+`readingTest` (questions a fresh reader answers from the code) and
+`protocol`. The grader follows the protocol; the runner dispatches the
+reader and totals the grades.
 
 Each run's results go in `results/<run>.json`, in a shape fixed by
-`scripts/evals/results.ts`: the run's facts, the runner's checks, the intent
-share with every plumbing line by location, the prediction with each
-question's answer and observed truth, the checkpoints with the transcript
-line that shows each, and the distance findings put to Mike's test. A run
+`scripts/evals/results.ts`: the arm the run was on, the run's facts, the
+runner's checks, the intent share with every plumbing line by location, the
+prediction with each question's answer and observed truth (for a
+whole-deck scenario, the delivered count and the reading test in its
+place), the checkpoints of the run's arm with the transcript line that
+shows each, and the distance findings put to Mike's test. A run
 not yet driven is committed empty, every value `null`. `pnpm run
 check:evals`, part of `pnpm run check` and CI, holds every results file to
 the shape, empty or filled.
 
-A run has three commands. None runs in CI:
+A run has three commands, and a fourth for the intent share. None runs in
+CI:
 
 ```bash
-node scripts/evals/prepare.ts omnifocus-counts run-01
-node scripts/evals/turn.ts <run-dir> "Make me some buttons for OmniFocus past due, due today, and due soon."
+node scripts/evals/prepare.ts omnifocus-counts run-01 --arm today
+node scripts/evals/turn.ts <run-dir> --sentence 1
 node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.json
+node scripts/evals/scrutinize.ts <run-dir>
 ```
 
-`prepare.ts` makes a run directory outside the repository (by default under
-the system's temporary directory): the framework packed as tarballs, the
-fixture as a standalone project installed against them with a lockfile of
+`prepare.ts` makes a run directory for one arm, which it never assumes,
+outside the repository (by default under the system's temporary directory):
+the framework packed as tarballs, the arm's fixture as a standalone project installed against them with a lockfile of
 its own and a `CLAUDE.md` saying it is an eval run, a baseline copy, a
-frozen copy of deck-kit, and empty Claude Code configuration directories
+frozen copy of the arm's deck-kit, and empty Claude Code configuration directories
 for the agent and the reader. The project's
 framework dependencies name versions as a user's would, its own
 `pnpm-workspace.yaml` points them at the tarballs, and its `tsconfig.json`
@@ -272,10 +298,28 @@ stopped before the agent works. That directory is not signed in, so
 the shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 `ANTHROPIC_API_KEY`.
 
-`score.ts` runs the checks on the project the agent left (`diff-in-scope`
-against the baseline, `layers`, `keys`, `profile`, `tests`), observes every
-question, dispatches `deck-kit:reader` once under its own configuration on
-the scenario's model, and
-writes the facts, the checks and the scored prediction into the results
-file, keeping the hand-scored parts. `--answers <file>` scores answers
-supplied in the reader's form instead of dispatching.
+`turn.ts` takes the user's line in quotes, or `--sentence <n>` to send the
+scenario's `n`th sentence word for word.
+
+`score.ts` runs the checks on the project the agent left. On today's arm
+they are `diff-in-scope` against the baseline, `layers`, `keys`, `profile`
+and `tests`; on a v2 arm `diff-in-scope`, `keys` and `tests`, since
+today's layer rules forbid what v2 allows and v2 has no plugin to pack. A
+whole-deck scenario has no `keys` check. For a count-keys scenario it then
+observes every question, dispatches `deck-kit:reader` once under its own
+configuration on the scenario's model, and writes the facts, the checks and
+the scored prediction into the results file, keeping the hand-scored parts.
+For a whole-deck scenario it dispatches the reader on the reading test, with
+each question's setup and question and nothing the grader keeps, and
+records the answers; once the grader has written the grades file the
+protocol describes, `--grades <file>` totals it into the delivered count and
+the reading test's score. `--answers <file>` uses answers supplied in the
+reader's form instead of dispatching.
+
+`scrutinize.ts` prints every line of the agent's change the intent share
+scrutinizes, with `file:line`: the lines left after the set-aside rules
+(`scripts/evals/scrutinized.ts`), which take out imports, comments,
+declaration and opening lines, lines that only close, and JSX's lone
+opening tags, attribute-less tags, closing tags, `/>`, `return (` and
+`) : (`, so JSX is not penalised for its closing tags. The judge classes
+what is left as intent or plumbing.

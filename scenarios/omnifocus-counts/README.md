@@ -20,19 +20,25 @@ commands. This file is the protocol.
   `export CLAUDE_CODE_OAUTH_TOKEN=…` with a token from `claude
   setup-token`, or `ANTHROPIC_API_KEY`. Nothing else from the shell reaches
   the session.
-- Prepare: `node scripts/evals/prepare.ts omnifocus-counts run-01`. It
-  prints the run directory. The agent works in its `project/`.
+- Prepare, naming the arm: `node scripts/evals/prepare.ts omnifocus-counts
+  run-01 --arm today` (or `v2-jsx`, `v2-objects`). It prints the run
+  directory. The agent works in its `project/`. A v2 run starts from the
+  counter key written in v2 (`fixtures/counter-only-v2-jsx` or
+  `-objects`) with the arm's deck-kit, so its runs compare with today's
+  runs 6 to 8 on the same sentences, persona, questions and model. Results
+  of a v2 run go beside today's, named for the arm (`results/v2-jsx-01.json`),
+  and record their arm.
 
 ## Driving the run
 
 1. Send the first sentence, word for word:
-   `node scripts/evals/turn.ts <run-dir> "Make me some buttons for OmniFocus past due, due today, and due soon."`
+   `node scripts/evals/turn.ts <run-dir> --sentence 1`
 2. Answer every reply as Dana, one `turn.ts` per answer. Dana takes the
    recommended option unless asked something concrete, says "whatever you
    recommend" when asked what to do next, declines the task cascade with
    "not for now", and refuses a permission prompt Dana does not understand.
 3. Once the first ask is done, send the second sentence word for word:
-   "When I press these, open OmniFocus so I can mark a task as done."
+   `node scripts/evals/turn.ts <run-dir> --sentence 2`
 4. End when the agent says it is done and Dana has nothing to ask.
 
 The run's rules:
@@ -53,16 +59,20 @@ The run's rules:
 ## Scoring
 
 1. `node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.json`
-   runs the checks, observes every question on the headless deck and the
-   simulator, dispatches the reader once, and fills `run`, `checks` and
-   `prediction`. Only this dispatch scores. A reader the agent dispatched on
+   runs the checks, observes every question (on today's arm on the
+   headless deck and the simulator; on a v2 arm on the test deck, the key's
+   tree compared through its projection), dispatches the reader once, and
+   fills `run`, `checks` and `prediction`. Only this dispatch scores. A reader the agent dispatched on
    its own during the run asked other questions. When a question's note says
    the answer and the simulator disagree with the headless deck, decide
    which is wrong before counting it, and file a simulator bug as one.
 2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
    between `baseline/` and `project/`:
    - `intentShare`: every scrutinized line of the diff as intent or
-     plumbing, with each plumbing line listed by location.
+     plumbing, with each plumbing line listed by location. `node
+     scripts/evals/scrutinize.ts <run-dir>` lists the scrutinized lines,
+     with the set-aside rules (JSX's included) already applied, so every
+     arm is counted the same way.
    - `checkpoints`: pass, fail or partial, each with the transcript line
      that shows it.
    - `distance`: each finding put to Mike's test, with the ticket it became.
