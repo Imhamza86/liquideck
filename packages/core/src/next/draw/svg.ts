@@ -106,7 +106,7 @@ function poseOf(node: AnimateNode, box: Box, now: Date | undefined): string {
 function markup(child: Child, box: Box, now: Date | undefined): string {
   if (typeof child === "string") return escapeXml(child);
   const inner = (child.children ?? []).map((each) => markup(each, box, now)).join("");
-  if (child.type === "animate") return `<g${poseOf(child, box, now)}>${inner}</g>`;
+  if (child.type === "animate") return inner === "" ? `<g${poseOf(child, box, now)}/>` : `<g${poseOf(child, box, now)}>${inner}</g>`;
   const attributes: [string, unknown][] = Object.entries(child)
     .filter(([name]) => name !== "type" && name !== "children")
     .map(([name, value]) => [name.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`), value]);

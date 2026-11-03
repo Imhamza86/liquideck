@@ -68,14 +68,14 @@ const KEY_TEXT_WIDTH = KEY_SIZE * 0.84;
 /** How far the halo reaches from its centre, as a share of the key's side: past the edge, so a full glow fills the corners. */
 const HALO_RADIUS = 0.7;
 
-/** The ring's radius to the middle of its stroke, as a share of the key's side. */
-const RING_RADIUS = 0.3;
+/** The ring's radius to the middle of its stroke, as a share of the key's side: larger beside a one-line label, smaller beside two. */
+const RING_RADIUS = { oneLine: 0.3, twoLines: 0.26 } as const;
 
 /** The ring's stroke width, as a share of the key's side. */
 const RING_STROKE = 0.065;
 
-/** How far above the key's centre the ring's centre sits, as a share of the side, so the label fits beneath. */
-const RING_LIFT = 0.09;
+/** How far above the key's centre the ring's centre sits, as a share of the side, so a label of one or two lines fits beneath. */
+const RING_LIFT = { oneLine: 0.09, twoLines: 0.13 } as const;
 
 /**
  * How bright a ring is drawn at a glow of 0, as the opacity of the ring and
@@ -172,6 +172,24 @@ function textBlock(fitted: FittedText, x: number, cy: number, fill: Color): read
 }
 
 /**
+ * Lines that are each their own text, as a strip slice draws them: one
+ * `text` element per line, one line apart, the block centred on a point.
+ * Each reads back as its own string, since each was written as its own.
+ *
+ * @param fitted - The lines and their font size.
+ * @param x - The block's centre, from the left.
+ * @param cy - The block's centre, from the top.
+ * @param fill - The text's colour.
+ * @returns One `text` node per line.
+ */
+function separateLines(fitted: FittedText, x: number, cy: number, fill: Color): readonly Node[] {
+  const { fontSize, lines } = fitted;
+  const gap = fontSize * LINE_HEIGHT;
+  const top = cy - ((lines.length - 1) * gap) / 2;
+  return lines.flatMap((line, index) => textBlock({ lines: [line], fontSize }, x, top + index * gap, fill));
+}
+
+/**
  * A label beneath a part: up to two lines, fitted to the key's width, centred on a height.
  *
  * @param label - The label, if any.
@@ -209,11 +227,12 @@ export function Ring(props: {
 }): Node {
   const glow = clampGlow(props.glow);
   const cx = KEY_SIZE / 2;
-  const cy = KEY_SIZE / 2 - KEY_SIZE * RING_LIFT;
-  const radius = KEY_SIZE * RING_RADIUS;
+  const labelLines = Math.min(2, props.label?.split("\n").length ?? 1);
+  const fit = labelLines === 2 ? "twoLines" : "oneLine";
+  const cy = KEY_SIZE / 2 - KEY_SIZE * RING_LIFT[fit];
+  const radius = KEY_SIZE * RING_RADIUS[fit];
   const stroke = KEY_SIZE * RING_STROKE;
   const innerWidth = (2 * radius - stroke) * 0.8;
-  const labelLines = props.label?.split("\n").length ?? 1;
   const ringBottom = cy + radius + stroke / 2;
   const labelCentre = Math.min(ringBottom + KEY_SIZE * 0.1, ringBottom + (KEY_SIZE - ringBottom) / 2);
   const ring: Node = {
@@ -222,7 +241,7 @@ export function Ring(props: {
     children: [
       { type: "circle", cx: round(cx), cy: round(cy), r: round(radius), stroke: props.color, strokeWidth: round(stroke), fill: "none" },
       ...textBlock(fitText(props.text, { width: innerWidth, height: innerWidth, maxLines: 1, maxSize: KEY_SIZE * 0.32, minSize: 10 }), cx, cy, WHITE),
-      ...labelBlock(props.label, labelCentre, Math.min(2, labelLines)),
+      ...labelBlock(props.label, labelCentre, labelLines),
     ],
   };
   const drawn: Node = { type: "g", children: [...halo(props.color, glow, cx, cy), ring] };
@@ -347,7 +366,7 @@ export function Lines(props: {
           { type: "rect", x: 16, y: 84, width: 168, height: 6, rx: 3, fill: TRACK },
           { type: "rect", x: 16, y: 84, width: round(168 * Math.min(1, Math.max(0, props.bar))), height: 6, rx: 3, fill: props.color ?? props.tint ?? WHITE },
         ];
-  return { type: "g", children: [...tint, ...textBlock(fitted, width / 2, barred ? height * 0.4 : height / 2, color), ...bar] };
+  return { type: "g", children: [...tint, ...separateLines(fitted, width / 2, barred ? height * 0.4 : height / 2, color), ...bar] };
 }
 
 /**
