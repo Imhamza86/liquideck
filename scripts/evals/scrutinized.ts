@@ -10,7 +10,8 @@
  * The rules are the study's (`measure/scrutinized.py` in the paradigm
  * study, with the openings it set aside by hand): blank lines, comments,
  * imports and re-exports, declaration and opening lines, arrow and handler
- * openings with nothing after the brace (`show: (it) => (`), test-block
+ * openings with nothing after the brace (`show: (it) => (`, or the object
+ * form's `show: (it) => Ring({`), test-block
  * openings, and lines that only close (`] as const` included). Written
  * as JSX, a tree costs lines that open and close elements, which the
  * object form writes inside one call, so the JSX rules of the simplification
@@ -54,7 +55,7 @@ export const SET_ASIDE: readonly Rule[] = [
   { what: "opening", pattern: /^\s*return\s+\w+\(\{\s*$/ },
   { what: "opening", pattern: /^\s*return\s*\(\s*$/ },
   { what: "test block", pattern: /^\s*(describe|it|test)\(.*\{\s*$/ },
-  { what: "arrow opening", pattern: /^\s*(\w+\s*:\s*)?(async\s+)?(\([^)]*\)|\w+)\s*=>\s*[({]\s*$/ },
+  { what: "arrow opening", pattern: /^\s*(\w+\s*:\s*)?(async\s+)?(\([^)]*\)|\w+)\s*=>\s*(\w+\(\{|[({])\s*$/ },
   { what: "jsx opening", pattern: /^\s*<[A-Za-z][\w.]*\s*$/ },
   { what: "jsx opening", pattern: /^\s*<([A-Za-z][\w.]*)?>\s*$/ },
   { what: "jsx closing", pattern: /^\s*<\/([A-Za-z][\w.]*)?>[\s,;)]*$/ },

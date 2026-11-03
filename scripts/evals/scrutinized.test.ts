@@ -37,6 +37,7 @@ describe("the set-aside rules", () => {
     ["    ],", "closing"],
     ["  show: ({ status, left }) => {", "arrow opening"],
     ["  show: (count) => (", "arrow opening"],
+    ["  show: ({ value, stale }) => Ring({", "arrow opening"],
     ["] as const;", "closing"],
   ])("sets aside %j as %s, as the study's rules do", (line, what) => {
     expect(setAside(line)).toBe(what);
