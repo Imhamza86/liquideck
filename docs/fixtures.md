@@ -91,10 +91,14 @@ or a source's report, recorded in place of the source:
 `{ "type": "serve", "source": "<name>", "data": { ... } }` with the data in
 the source's own shape, or `{ "type": "fail", "source": "<name>",
 "message": "..." }`. A source is named by the `name` it was defined with.
-The runner delivers a report the way the test deck does: a serve becomes
-the source's data, and a fail keeps the last data and marks it stale. So a
-recorded failure proves the stale look the way a source going dark on the
-deck does; the scenario installs no integration and no fetch ever runs.
+The runner delivers a report through the test deck: a serve becomes what
+the source's fetches answer, and a fail makes them fail, so the deck keeps
+the last data and marks it stale. The runner then replugs the test deck,
+which fetches every source at once, so the deck shows the report without
+the clock moving. So a recorded failure proves the stale look the way a
+source going dark on the deck does; the scenario installs no integration,
+and every fetch is answered by the test deck, never by the source's own
+fetch.
 Served data is JSON, so a source whose shape holds a date cannot be served
 one by a recorded scenario; test that in the project's own tests. A serve
 without its `data` or `source`, or a fail without its `message`, is refused

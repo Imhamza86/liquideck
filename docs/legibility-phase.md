@@ -298,7 +298,7 @@ A user project has one place for each part, named after what goes in it:
 
 | Place | What goes there | Who writes it |
 | --- | --- | --- |
-| `src/sources/` | Sources, event sources and their actions | curator |
+| `src/sources/` | Sources, feeds and their actions | curator |
 | `src/state/` | The deck's UI state | designer |
 | `src/keys/` | Keys, dials, the strip layer and containers, one design per file | designer |
 | `src/roles.ts` | The roles controls name | designer |
@@ -505,7 +505,9 @@ each key.
 
 Each question is delivered to a freshly started test deck, on a fixed
 clock, with every source served only the question's events and every
-action recorded rather than run, so nothing is fetched and nothing opens.
+action recorded rather than run, so nothing real is fetched and nothing
+opens. After each served event the test deck is replugged, so the deck
+fetches what was served without the clock moving.
 What the key shows afterwards is compared through the drawing's projection
 (its texts, colour, glow and whether it moves), with the actions it fired.
 The reader's answers come back as data in a JSON Schema given to Claude

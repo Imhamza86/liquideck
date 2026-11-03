@@ -10,7 +10,7 @@ their pictures in JSX, and proven on the test deck from
 
 `src/` has one place for each part of a deck:
 
-- `src/sources/`: sources, event sources and the actions that change what
+- `src/sources/`: sources, feeds and the actions that change what
   they read (none yet: neither key reads anything from the world).
 - `src/state/`: UI state the whole deck owns, read by more than one control
   (none yet: each key owns its own).

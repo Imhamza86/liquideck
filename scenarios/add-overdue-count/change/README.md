@@ -9,7 +9,7 @@ JSX, and proven on the test deck from `@liquideck/testing`.
 
 `src/` has one place for each part of a deck:
 
-- `src/sources/`: sources, event sources and the actions that change what
+- `src/sources/`: sources, feeds and the actions that change what
   they read. `src/sources/task-counts.ts` is the task counts: its name, the
   shape of its data (`overdue` and `dueToday` counts), its cadence and a
   fetch, which for now answers with fixed counts.

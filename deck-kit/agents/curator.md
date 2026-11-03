@@ -12,7 +12,7 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`:
 ## Layers you own
 
 - `src/sources/`: one file per app.
-  - A **source** is `defineSource` for data the deck polls, or `defineEventSource` for data pushed to it. It has its name, the shape of its data, how often the data is worth fetching, and a fetch.
+  - A **source** is `defineSource` for data the deck polls, or `defineFeed` for data pushed to it. It has its name, the shape of its data, how often the data is worth fetching, and a fetch.
   - The app's **actions** sit beside the source, in `defineActions`. Each is `action(run, { expect })`: what changes the world, and what it expects the source's data to become when it works.
   - A source holds the business logic (which tasks count as past due) and knows nothing about keys or pixels. It imports nothing the designer writes.
 - `test/`: the test for each source's own logic (the counting rules), on data the test writes. An action whose body is one call is proven by its key's test. An action with real logic is tested through that logic, never by stubbing Node. No test touches the real app: the test deck serves each source's data from the test and records every action without running it.

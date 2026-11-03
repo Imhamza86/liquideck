@@ -17,7 +17,7 @@ A user's sentence becomes keys on the deck in this order. Each step has its skil
 Deck-kit has two roles that write code and one that only reads:
 
 - `deck-kit:designer` owns `src/keys/`, `src/state/`, `src/style.ts`, `src/roles.ts`, `src/deck.ts` and their tests, researches the Marketplace, GitHub and npm, and never obtains a Marketplace plugin's code.
-- `deck-kit:curator` owns `src/sources/` (sources, event sources and their actions), their tests and the integrations guide, reads the guide before searching, and answers for the data route and the permission prompt.
+- `deck-kit:curator` owns `src/sources/` (sources, feeds and their actions), their tests and the integrations guide, reads the guide before searching, and answers for the data route and the permission prompt.
 - `deck-kit:reader` is the prediction subject, dispatched only for the prediction check after a build. It reads code and runs nothing.
 
 The orchestrating agent talks to the user and dispatches the roles. It writes nothing under `src/`: the layers are enforced by who may touch what, and an orchestrator that writes anywhere makes the roles decorative. When a role reports that it needs the other (the designer needs a source or an action; the curator needs to know which fields the key shows and what a press should change), relay the need rather than filling it in.

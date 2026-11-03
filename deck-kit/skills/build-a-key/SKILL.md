@@ -27,7 +27,7 @@ this form, every file of which type-checks.
 
 - **The source.** `defineSource` with a name, the shape of its data (the
   fields the keys will show, with their kinds), a cadence, and a fetch.
-  `defineEventSource` is for data pushed rather than polled.
+  `defineFeed` is for data pushed rather than polled.
 - **The shape.**
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
   - A field that may be missing ends in `?`, and the fetch says `undefined`
@@ -101,10 +101,10 @@ hold, down, up })`:
   `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
 - `role` names the key's role for the deck's style.
 
-A dial is `dial({ read, role, slice, turn, press, hold, touch })`. `turn` is
+A dial is `dial({ read, role, show, turn, press, hold, tap })`. `turn` is
 handed the ticks, and `step(value, ticks, range)` keeps a number within a
-range. `slice` draws the dial's own 200 × 100 slice of the strip, and `touch` is a tap on it. A strip layer is
-`stripLayer({ read, draw, tap })`. While `draw` returns a tree, it covers
+range. `show` draws the dial's own 200 × 100 slice of the strip, and `tap` is a tap on it. A strip layer is
+`stripLayer({ read, show, tap })`. While `show` returns a tree, it covers
 the strip and takes every tap on it.
 
 A key that needs its own state is a factory that makes it, so each call is
@@ -178,16 +178,22 @@ compile error.
   style. Animations are declared there, not evaluated. `texts` is the text
   in it, in order.
 - **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
-  `press()` and `touch()`. `live.serve(source, data)` reports new data,
-  `live.fail(source, message)` fails a refresh, and `live.emit(source,
-  event)` and `live.disconnect(source)` push to an event source.
-- **The clock.** `live.advance(ms)` moves it. Expiries, `after`s and polls
-  happen on the way, on the beat.
+  `press()` and `touch()`. `live.serve(source, data)` sets what a polled
+  source's fetches answer, and `live.fail(source, message)` makes them fail
+  until the next `serve`. The deck sees either at its next fetch, as it
+  would from the real source: one still open is answered at once (before
+  the source first answers), and otherwise the deck fetches again one
+  cadence later, so `live.advance(cadenceMs)` (30 000 unless the source names
+  one), or now on `live.replug()`. `live.emit(feed, event)` delivers an
+  event to a feed, and `live.disconnect(feed)` drops its connection: the feed
+  is stale until the deck connects again a second later (`live.advance(1_000)`).
+- **The clock.** `live.advance(ms)` moves it. Expiries, `after`s, fetches
+  and reconnections happen on the way, on the beat.
 - **Actions.** Every action is recorded in `live.fired` and none runs, so
   nothing real is touched. A recorded run stays open, with its expected
   change laid over the data. `live.failRun(action, message)` fails the
   oldest open run, and its change drops. The next `serve` of the source
-  settles it as worked.
+  settles it as worked, and the change comes off at the deck's next fetch.
 
 Assert what the design says, written by hand: the picture before the first
 data, with data, when the source fails and goes stale, what a press fires,
@@ -224,6 +230,8 @@ describe("the rings", () => {
 
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
+    // The deck sees the failure at its next fetch, one 30 s cadence later.
+    await live.advance(30_000);
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 

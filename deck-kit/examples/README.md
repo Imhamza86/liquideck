@@ -12,7 +12,7 @@ What it shows, and which skill explains it:
 | --- | --- | --- |
 | `src/sources/omnifocus.ts` | a polled source, its logic, and actions that say what they expect | `the-model`, `build-a-key` |
 | `src/sources/focus.ts` | a timer kept as data: an exclusive group, `after`, a chained action | `the-model` |
-| `src/sources/notifications.ts` | an event source | `the-model` |
+| `src/sources/notifications.ts` | a feed | `the-model` |
 | `src/state/night.ts` | deck UI state that expires | `the-model` |
 | `src/state/cascade.ts` | deck UI state with a derived revert after idle | `the-model` |
 | `src/state/focus-length.ts` | the one part of the timer that is UI state | `the-model` |

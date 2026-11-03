@@ -7,7 +7,7 @@ description: This skill should be used when writing what a LiquiDeck key, dial s
 
 What a control draws is a tree of nodes. It is a curated subset of SVG, plus
 one framework node, `animate`, that the deck evaluates against its clock.
-`show`, `slice` and `draw` are pure functions of what `read` returned, so a
+Every control's `show` is a pure function of what `read` returned, so a
 picture depends only on the data, the UI state and the clock the control
 read. `null` is a blank key, or a strip layer that is not showing.
 
@@ -141,7 +141,7 @@ From [`src/keys/toast.tsx`](../../examples/src/keys/toast.tsx):
 ```tsx
 export const toast = stripLayer({
   read: (view) => ({ latest: view.data(notifications).value?.at(-1), dismissedUpTo: view.state(dismissed), now: view.now }),
-  draw: ({ latest, dismissedUpTo, now }) => {
+  show: ({ latest, dismissedUpTo, now }) => {
     if (latest === undefined || latest.seq <= dismissedUpTo) return null;
     const { background, stays } = LEVELS[latest.level];
     const leaves = stays ? undefined : new Date(latest.at.getTime() + SHOW_MS);

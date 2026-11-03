@@ -205,9 +205,8 @@ own, shared by a group, or the deck's. Then put the `state(...)` call there.
 **The two refusals.** The deck refuses two mistakes when it starts, each
 with an error that names the fix:
 
-- *State made while drawing.* `state(...)` called inside `read`, `show`,
-  `slice`, `draw`, a press or a container's `shows` would make a new value
-  every frame. The error reads: "state(...) was made while drawing the key
+- *State made while drawing.* `state(...)` called inside `read`, `show`, a press or a container's
+  `shows` would make a new value every frame. The error reads: "state(...) was made while drawing the key
   at p 0,0, so it would be new every frame. Make it in the key's factory, a
   container's content, or at module scope."
 - *One stateful key placed twice.* One key object at two places, whose
@@ -412,8 +411,8 @@ export const cascade = state({
 ## Sources
 
 The curator's. A source is `defineSource({ name, shape, cadenceMs, secrets,
-fetch })` for data the deck polls, or `defineEventSource({ name, shape,
-keep, secrets, connect })` for data pushed to it. An event source's data is
+fetch })` for data the deck polls, or `defineFeed({ name, shape,
+keep, secrets, connect })` for data pushed to it. A feed's data is
 the last `keep` events, oldest first, each stamped with `at` and `seq`. It
 is `undefined` before the first connection and `[]` when connected with
 nothing yet. It is stale while not connected, and it is empty again after a
@@ -425,7 +424,7 @@ typed as its values and a table keyed by it needs no cast.
 
 | Place | What | Whose |
 | --- | --- | --- |
-| `src/sources/` | sources, event sources and the actions that change what they read | the curator's |
+| `src/sources/` | sources, feeds and the actions that change what they read | the curator's |
 | `src/state/` | the deck's own UI state, read by more than one control | the designer's |
 | `src/keys/` | keys, dials, the strip layer, containers, and the components they draw with | the designer's |
 | `src/roles.ts`, `src/style.ts` | the roles and the deck's style | the designer's |

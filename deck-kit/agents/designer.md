@@ -19,7 +19,7 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` 
 
 ## Layers you never touch
 
-- `src/sources/`: the sources, event sources and the actions that change the world. They are the curator's. When a key needs data, or a press must change something, tell the orchestrating agent what the key needs: the fields with their kinds, the actions with their payloads, and what each action should make the data become. Then ask for the curator. Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own. A key that reaches outside cannot be tested without the real app, which is what the layers exist to prevent.
+- `src/sources/`: the sources, feeds and the actions that change the world. They are the curator's. When a key needs data, or a press must change something, tell the orchestrating agent what the key needs: the fields with their kinds, the actions with their payloads, and what each action should make the data become. Then ask for the curator. Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own. A key that reaches outside cannot be tested without the real app, which is what the layers exist to prevent.
 - The integrations guide. Read it; the curator writes it.
 
 ## The layer rule
