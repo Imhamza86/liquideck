@@ -48,6 +48,9 @@ class FakeElement {
   textContent = "";
   type = "";
   captured: number | undefined;
+  /** The element's laid-out size, which only a browser knows; a test sets it. */
+  offsetWidth = 0;
+  offsetHeight = 0;
   readonly tagName: string;
   readonly ownerDocument: FakeDocument;
 
@@ -87,6 +90,26 @@ class FakeElement {
 /** The stand-in document: makes elements, holds a head, finds nothing by selector. */
 class FakeDocument {
   readonly head = new FakeElement("head", this);
+  /** The window's width, as `documentElement.clientWidth` reports it; a test sets it. */
+  readonly documentElement = { clientWidth: 1600 };
+  private readonly resizers = new Set<() => void>();
+  readonly defaultView = {
+    addEventListener: (type: string, listener: () => void): void => {
+      if (type === "resize") this.resizers.add(listener);
+    },
+    removeEventListener: (type: string, listener: () => void): void => {
+      if (type === "resize") this.resizers.delete(listener);
+    },
+  };
+  /** Resize the window to a width and tell its listeners, as the browser does. */
+  resizeTo(width: number): void {
+    this.documentElement.clientWidth = width;
+    for (const listener of this.resizers) listener();
+  }
+  /** How many listeners the window has for `resize`. */
+  resizeListeners(): number {
+    return this.resizers.size;
+  }
   createElement(tagName: string): FakeElement {
     return new FakeElement(tagName, this);
   }
@@ -260,5 +283,64 @@ describe("the deck viewer", () => {
     expect(timers.delays()).toEqual([]);
     press(keyAt(0, 0));
     expect(timers.delays()).toEqual([]);
+  });
+});
+
+describe("the deck viewer in a window narrower than the device", () => {
+  /**
+   * Mount in a window `width` px wide, then lay the frame out `natural` px by
+   * `height` px, as a browser does once the frame is in the page, and tell
+   * the viewer the window resized so it measures.
+   */
+  function inWindow(width: number, natural = 1500, height = 700) {
+    const doc = new FakeDocument();
+    doc.documentElement.clientWidth = width;
+    const root = doc.createElement("main");
+    const timers = fakeTimers();
+    const viewer = mountDeckViewer(root as unknown as HTMLElement, twoPages(), { world: nowhere, setTimer: timers.setTimer });
+    const all = root.all();
+    const frame = all.find((e) => e.className === "liquideck-deck");
+    const fit = all.find((e) => e.className === "liquideck-fit");
+    if (frame === undefined || fit === undefined) throw new Error("the frame or its fit box was not drawn");
+    frame.offsetWidth = natural;
+    frame.offsetHeight = height;
+    doc.resizeTo(width);
+    return { doc, viewer, frame, fit };
+  }
+
+  it("shrinks the whole frame to the window's width, keeping its proportions, and sizes the page to what is drawn", () => {
+    const { frame, fit } = inWindow(1000);
+    // Window 1000 px, frame 1500 x 700: one scale of 1000/1500 on both axes.
+    expect(frame.style["transform"]).toBe(`scale(${String(1000 / 1500)})`);
+    expect(Number.parseFloat(fit.style["width"] ?? "")).toBeCloseTo(1000, 6);
+    expect(Number.parseFloat(fit.style["height"] ?? "")).toBeCloseTo(700 * (1000 / 1500), 6);
+  });
+
+  it("leaves the frame at its natural size when the window is wide enough, and never enlarges it", () => {
+    const { doc, frame, fit } = inWindow(1600);
+    doc.resizeTo(2400);
+    expect(frame.style["transform"]).toBe("");
+    expect(fit.style["width"]).toBe("1500px");
+    expect(fit.style["height"]).toBe("700px");
+  });
+
+  it("follows the window: narrower, then wide again", () => {
+    const { doc, frame } = inWindow(1600);
+    doc.resizeTo(750);
+    expect(frame.style["transform"]).toBe("scale(0.5)");
+    doc.resizeTo(1800);
+    expect(frame.style["transform"]).toBe("");
+  });
+
+  it("draws at natural size where nothing can be measured, as a page not yet laid out", () => {
+    const { frame } = inWindow(1000, 0, 0);
+    expect(frame.style["transform"]).toBeUndefined();
+  });
+
+  it("stops listening for the window's resize once stopped", () => {
+    const { doc, viewer } = inWindow(1000);
+    expect(doc.resizeListeners()).toBe(1);
+    viewer.stop();
+    expect(doc.resizeListeners()).toBe(0);
   });
 });
