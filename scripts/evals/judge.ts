@@ -29,7 +29,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { DeckLayout, KeyInput } from "@liquideck/core";
+import { placedSlots } from "@liquideck/core";
+import type { DeckLayout, KeyInput, KeySlot } from "@liquideck/core";
 import { createHeadlessSurface } from "@liquideck/testing";
 
 import { checkDiffInScope, checkLayers, checkProfile, checkTests, loadLayout, serializeDescription } from "../fixtures/checks.ts";
@@ -137,7 +138,7 @@ export async function judgeProject(paths: RunPaths, scenario: AgentScenario, arm
     } catch (error: unknown) {
       checks.push({ check: "keys", ok: false, message: `keys: the layout could not be loaded: ${why(error)}` });
     }
-    checks.push(await checkProfile(paths.project, layout?.keys.map((placement) => placement.slot) ?? []));
+    checks.push(await checkProfile(paths.project, layout === undefined ? [] : profileSlots(layout)));
   } else {
     try {
       const loaded = await loadTreeDeck(paths.project, join(paths.dir, "deck.mjs"));
@@ -263,6 +264,16 @@ export async function dispatchReader(paths: RunPaths, model: string, prompt: str
   const models = Object.keys(isRecord(usage) ? usage : {}).join(", ");
   const cost = typeof result["total_cost_usd"] === "number" ? result["total_cost_usd"].toFixed(2) : "?";
   return { reply, dispatch: `deck-kit:reader, session ${String(result["session_id"])}, model ${models}, US$${cost}` };
+}
+
+/**
+ * The keys a today's-arm profile must place the plugin's action on: every
+ * key the layout uses, which is its buttons' slots and the home key and
+ * region of each flow it places on keys (`placedSlots`, the set the
+ * plugin's pack generates the profile from). A flow on a dial uses no key.
+ */
+export function profileSlots(layout: DeckLayout): readonly KeySlot[] {
+  return placedSlots(layout);
 }
 
 /** The dispatch a count-keys results file records when no question could be observed. */

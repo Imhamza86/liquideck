@@ -41,7 +41,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadLayout } from "../fixtures/checks.ts";
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
-import { NOT_DISPATCHED, askReader, checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
+import { NOT_DISPATCHED, askReader, checkKeys, fillResults, observeQuestions, profileSlots, scoreQuestions } from "./judge.ts";
 import { accuracy, parseAnswers } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
@@ -172,6 +172,12 @@ describe("the prediction check on examples/sample-deck", () => {
     located = await locateKeys(layout, scenario);
     observations = await observeQuestions(layout, scenario, located);
   }, 60_000);
+
+  it("expects the profile on every key the layout uses: its buttons, and a keyed flow's home key and region (scale-01 failed for a flow's home key)", () => {
+    // src/layout.ts: nine buttons; the task cascade's home at 1,3 and its region 1,4 to 1,8, over two of the buttons; the AV dial has no key.
+    const slot = (row: number, column: number) => ({ row, column });
+    expect(profileSlots(layout)).toEqual([slot(0, 0), slot(0, 1), slot(0, 2), slot(0, 3), slot(1, 3), slot(1, 4), slot(1, 5), slot(1, 6), slot(1, 7), slot(1, 8), slot(2, 0), slot(2, 1), slot(2, 2)]);
+  });
 
   it("finds each key by what it shows, wherever the layout put it", () => {
     expect(located.problems).toEqual([]);
