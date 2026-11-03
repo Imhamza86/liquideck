@@ -174,6 +174,58 @@ export interface RunRecord {
   readonly model?: string;
   /** Every turn, in order. */
   readonly turns: readonly TurnRecord[];
+  /** Present when the run was relabelled to the scenario and arm above after it ran (see {@link relabelRecord}). */
+  readonly relabelled?: Relabelling;
+}
+
+/** What a relabelled run was labelled before, why it was relabelled, and when. */
+export interface Relabelling {
+  readonly from: { readonly scenario: string; readonly arm: Arm };
+  readonly reason: string;
+  /** When, as an ISO date. */
+  readonly at: string;
+}
+
+/**
+ * A run's record labelled with another scenario and arm, for a run that was
+ * driven as that scenario on that arm but prepared under another label (a
+ * run prepared before its scenario existed).
+ *
+ * A run is that scenario's run only if it was driven and started as one, so
+ * the label moves only when every turn sent was the scenario's sentence of
+ * the same number, and the project was prepared from the arm's fixture. A
+ * sentence's trailing whitespace is not part of it: a sentence read from a
+ * file keeps the file's closing newline, and one typed for `turn.ts` does
+ * not. The record keeps what it was labelled before, and why.
+ *
+ * @param record - The run's record.
+ * @param scenario - The scenario the run was driven as.
+ * @param arm - The arm it was on.
+ * @param reason - Why the run carries the wrong label.
+ * @param at - When it is relabelled, as an ISO date.
+ * @throws Error when the run was not driven as the scenario on the arm, or
+ * already carries that label, or no reason is given.
+ */
+export function relabelRecord(record: RunRecord, scenario: AgentScenario, arm: Arm, reason: string, at: string): RunRecord {
+  if (reason.trim() === "") {
+    throw new Error("relabelling a run needs a reason, which its record keeps.");
+  }
+  if (record.scenario === scenario.name && record.arm === arm) {
+    throw new Error(`the run is already a ${scenario.name} run on the ${arm} arm.`);
+  }
+  const { fixture } = armSetup(scenario, arm);
+  if (record.fixture !== fixture) {
+    throw new Error(`the run's project was prepared from ${record.fixture}, and ${scenario.name}'s ${arm} arm starts from ${fixture}.`);
+  }
+  if (record.turns.length > scenario.sentences.length) {
+    throw new Error(`the run has ${String(record.turns.length)} turns, and ${scenario.name} has ${String(scenario.sentences.length)} sentences.`);
+  }
+  for (const [index, turn] of record.turns.entries()) {
+    if (turn.line.trimEnd() !== scenario.sentences[index]?.trimEnd()) {
+      throw new Error(`turn ${String(index + 1)} was not ${scenario.name}'s sentence ${String(index + 1)}.`);
+    }
+  }
+  return { ...record, scenario: scenario.name, arm, relabelled: { from: { scenario: record.scenario, arm: record.arm }, reason, at } };
 }
 
 /**

@@ -61,6 +61,13 @@ on the scenario's model, the run is void.
 
 ## Scoring
 
+A run of this ask prepared under another label (`scale-01` and `scale-02`
+were prepared as `omnifocus-counts`, before this scenario existed) is
+relabelled first, so it is scored as this scenario on its arm:
+`node scripts/evals/relabel.ts <run-dir> whole-deck --arm today --reason "<why>"`.
+It refuses a run whose turns were not this scenario's two sentences or
+whose project was not the arm's fixture.
+
 1. Dispatch the reader on the reading test and record the checks:
    `node scripts/evals/score.ts <run-dir> scenarios/whole-deck/results/<arm>-01.json`.
    The reader is given each question's setup and question and nothing a

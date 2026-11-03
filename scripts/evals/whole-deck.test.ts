@@ -20,7 +20,7 @@ import { deckKitDir, surfaceOf } from "./arms.ts";
 import { fillWholeDeck } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import type { WholeDeckResults } from "./results.ts";
-import { prepareRun } from "./run-dir.ts";
+import { prepareRun, relabelRecord } from "./run-dir.ts";
 import type { RunRecord } from "./run-dir.ts";
 import { armSetup, readAgentScenario } from "./scenario.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
@@ -255,5 +255,63 @@ describe("the whole-deck results file", () => {
     const empty = await emptyWholeDeck();
     const delivered = { ...empty.delivered, items: 255, delivered: 200, changed: 40, missing: 10, share: 200 / 255 };
     expect(resultsProblems({ ...empty, delivered }, scenario)).toEqual(["results.delivered must give every item one verdict: 200 + 40 + 10 is not 255."]);
+  });
+});
+
+describe("relabelling a run prepared under another scenario", () => {
+  /** A turn as turn.ts records it. */
+  function turn(line: string): RunRecord["turns"][number] {
+    return { line, startedAt: "2026-11-03T00:01:00.000Z", durationMs: 60_000, costUsd: 1, modelTurns: 10, isError: false };
+  }
+
+  /**
+   * scale-01 as it was recorded: prepared as omnifocus-counts on the today
+   * arm before the whole-deck scenario existed, then sent the whole-deck ask
+   * (without the file's closing newline) and the follow-up.
+   */
+  async function scale01(): Promise<RunRecord> {
+    const [ask] = (await wholeDeck()).sentences;
+    if (ask === undefined) {
+      throw new Error("whole-deck has an ask");
+    }
+    return {
+      scenario: "omnifocus-counts",
+      arm: "today",
+      fixture: "counter-only",
+      preparedAt: "2026-11-03T00:00:59.231Z",
+      commit: "00c91c2",
+      turns: [turn(ask.trimEnd()), turn(FOLLOW_UP)],
+    };
+  }
+
+  const AT = "2026-11-03T12:00:00.000Z";
+  const WHY = "prepared before the whole-deck scenario existed";
+
+  it("relabels a run whose turns were the scenario's sentences and whose project the arm's fixture, and records what it was and why", async () => {
+    const record = await scale01();
+    expect(relabelRecord(record, await wholeDeck(), "today", WHY, AT)).toEqual({
+      ...record,
+      scenario: "whole-deck",
+      arm: "today",
+      relabelled: { from: { scenario: "omnifocus-counts", arm: "today" }, reason: WHY, at: AT },
+    });
+  });
+
+  it("refuses a run whose turns were not the scenario's sentences, in order", async () => {
+    const record = await scale01();
+    const scenario = await wholeDeck();
+    expect(() => relabelRecord({ ...record, turns: [turn("Make me some buttons for OmniFocus past due, due today, and due soon.")] }, scenario, "today", WHY, AT)).toThrow(/turn 1 was not whole-deck's sentence 1/);
+    expect(() => relabelRecord({ ...record, turns: [...record.turns, turn("thanks")] }, scenario, "today", WHY, AT)).toThrow(/3 turns, and whole-deck has 2 sentences/);
+  });
+
+  it("refuses a run whose project was not prepared from the arm's fixture", async () => {
+    const [record, scenario] = [await scale01(), await wholeDeck()];
+    expect(() => relabelRecord(record, scenario, "v2-jsx", WHY, AT)).toThrow(/prepared from counter-only, and whole-deck's v2-jsx arm starts from counter-only-v2-jsx/);
+  });
+
+  it("refuses to relabel without a reason, or a run already labelled so", async () => {
+    const [record, scenario] = [await scale01(), await wholeDeck()];
+    expect(() => relabelRecord(record, scenario, "today", " ", AT)).toThrow(/needs a reason/);
+    expect(() => relabelRecord({ ...record, scenario: "whole-deck" }, scenario, "today", WHY, AT)).toThrow(/already a whole-deck run on the today arm/);
   });
 });

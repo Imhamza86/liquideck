@@ -323,3 +323,22 @@ declaration and opening lines, lines that only close, and JSX's lone
 opening tags, attribute-less tags, closing tags, `/>`, `return (` and
 `) : (`, so JSX is not penalised for its closing tags. The judge classes
 what is left as intent or plumbing.
+
+A run is scored as the scenario and arm its `run.json` names. A run driven
+as one scenario but prepared under another, such as one prepared before
+its scenario existed, is relabelled before it is scored:
+
+```bash
+node scripts/evals/relabel.ts <run-dir> whole-deck --arm today --reason "prepared before the whole-deck scenario existed"
+```
+
+It moves the label only when every turn sent was the scenario's sentence of
+the same number (trailing whitespace aside) and the project was prepared
+from the arm's fixture, and the record keeps its old label and the reason
+under `relabelled`. Only `run.json` changes.
+
+When no wanted key is found, no question can be observed, so `score.ts`
+does not dispatch the reader and leaves every question unscored with the
+reason. On a v2 arm a key's count may be an integer field of its source or
+the length of a list field: a probe or a count written into a list is that
+many valid elements.
