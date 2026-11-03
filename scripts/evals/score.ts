@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
+  askReader,
   deliveredEvents,
   deliveredTreeEvents,
   dispatchReader,
@@ -94,12 +95,14 @@ if (dir === undefined || resultsFile === undefined) {
       deck.surface === "frames"
         ? await (async (layout, located) => {
             const observations = await observeQuestions(layout, scenario, located);
-            const { reply: answers, dispatch } = await reply(() => readerPrompt(scenario, located, deliveredEvents(observations)), ANSWERS_SCHEMA, scenario.model, paths);
+            const delivered = deliveredEvents(observations);
+            const { reply: answers, dispatch } = await askReader(delivered.size, () => reply(() => readerPrompt(scenario, located, delivered), ANSWERS_SCHEMA, scenario.model, paths));
             return fillResults(results as CountKeysResults, record, checks, scoreQuestions(scenario, located, observations, parseAnswers(answers)), dispatch);
           })(deck.layout, deck.located)
         : await (async (loaded, located) => {
             const observations = await observeTreeQuestions(loaded, scenario, located);
-            const { reply: answers, dispatch } = await reply(() => treeReaderPrompt(scenario, located, deliveredTreeEvents(observations)), TREE_ANSWERS_SCHEMA, scenario.model, paths);
+            const delivered = deliveredTreeEvents(observations);
+            const { reply: answers, dispatch } = await askReader(delivered.size, () => reply(() => treeReaderPrompt(scenario, located, delivered), TREE_ANSWERS_SCHEMA, scenario.model, paths));
             return fillResults(results as CountKeysResults, record, checks, scoreTreeQuestions(scenario, located, observations, parseTreeAnswers(answers)), dispatch);
           })(deck.loaded, deck.located);
     await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);

@@ -265,6 +265,23 @@ export async function dispatchReader(paths: RunPaths, model: string, prompt: str
   return { reply, dispatch: `deck-kit:reader, session ${String(result["session_id"])}, model ${models}, US$${cost}` };
 }
 
+/** The dispatch a count-keys results file records when no question could be observed. */
+export const NOT_DISPATCHED = "not dispatched: no question could be observed, so there was nothing to ask the reader";
+
+/**
+ * The reader's reply on a count-keys run. The reader is asked only about
+ * questions that were observed, since an unobserved one cannot be scored;
+ * when none was, it is not dispatched at all (a prompt with no questions
+ * asks it nothing), and every question is left unscored with the reason it
+ * was not observed.
+ *
+ * @param observed - How many questions were observed, and so are asked.
+ * @param ask - Dispatches the reader, or reads its supplied answers.
+ */
+export async function askReader(observed: number, ask: () => Promise<{ reply: unknown; dispatch: string }>): Promise<{ reply: unknown; dispatch: string }> {
+  return observed === 0 ? { reply: { answers: [] }, dispatch: NOT_DISPATCHED } : ask();
+}
+
 /** Read a reply a person or a test supplied in the reader's answer form, as parsed JSON. */
 export async function suppliedReply(file: string): Promise<unknown> {
   return JSON.parse(await readFile(file, "utf8"));

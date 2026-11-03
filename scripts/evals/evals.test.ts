@@ -41,7 +41,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadLayout } from "../fixtures/checks.ts";
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
-import { checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
+import { NOT_DISPATCHED, askReader, checkKeys, fillResults, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy, parseAnswers } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
@@ -367,6 +367,20 @@ describe("fillResults", () => {
 
   it("leaves the cost unknown for a run with no turn", async () => {
     expect(fillResults(await emptyCountKeysResults(), { ...RECORD, turns: [] }, [], [], "answers supplied").run.costUsd).toBeNull();
+  });
+});
+
+describe("askReader", () => {
+  it("does not dispatch the reader when no question could be observed, so nothing is asked of it (of-jsx-02 crashed on the reader's reply to an empty list)", async () => {
+    const dispatched: string[] = [];
+    const ask = (): Promise<{ reply: unknown; dispatch: string }> => {
+      dispatched.push("asked");
+      return Promise.resolve({ reply: { answers: [] }, dispatch: "deck-kit:reader" });
+    };
+    expect(await askReader(0, ask)).toEqual({ reply: { answers: [] }, dispatch: NOT_DISPATCHED });
+    expect(dispatched).toEqual([]);
+    expect(await askReader(2, ask)).toEqual({ reply: { answers: [] }, dispatch: "deck-kit:reader" });
+    expect(dispatched).toEqual(["asked"]);
   });
 });
 
