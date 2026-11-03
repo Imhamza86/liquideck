@@ -4,25 +4,4 @@
 
 ```ts
 
-import type { Deck } from '@liquideck/core';
-import type { MountedDeck } from '@liquideck/core';
-import type { World } from '@liquideck/core';
-
-// @public
-export interface DeckViewer {
-    readonly deck: MountedDeck;
-    stop(): void;
-}
-
-// @public
-export interface DeckViewerOptions {
-    readonly log?: (line: string, cause?: unknown) => void;
-    readonly now?: () => number;
-    readonly setTimer?: (fire: () => void, ms: number) => () => void;
-    readonly world: World;
-}
-
-// @public
-export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer;
-
 ```

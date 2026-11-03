@@ -2,6 +2,7 @@
 "@liquideck/simulator": minor
 ---
 
-Replace createSimulator with mountDeckViewer and its viewer types. The browser
-and CLI now drive JSX decks through the same surface contract as the plugin,
-including pages, holds, dials and the deck clock. Remove the old simulator FIFO.
+Replace createSimulator with the `liquideck-simulator` command, whose page
+drives JSX decks through the same surface contract as the plugin, including
+pages, holds, dials and the deck clock. The package exports nothing: the
+command is its whole interface. Remove the old simulator FIFO.

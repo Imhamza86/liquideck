@@ -148,8 +148,6 @@ const STYLE = `
 
 /**
  * How a deck is shown.
- *
- * @public
  */
 export interface DeckViewerOptions {
   /** Where the deck's runs, fetches and connections go. */
@@ -173,8 +171,6 @@ export interface DeckViewerOptions {
 
 /**
  * A deck shown in a page.
- *
- * @public
  */
 export interface DeckViewer {
   /** The running deck, for inspection. */
@@ -191,8 +187,6 @@ export interface DeckViewer {
  * @param options - The world, and the log, clock and timer when not the real ones.
  * @returns The viewer, with the running deck.
  * @throws What `mountDeck` refuses: the deck's own faults, found before anything is drawn.
- *
- * @public
  */
 export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer {
   const now = options.now ?? (() => Date.now());
