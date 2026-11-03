@@ -27,8 +27,17 @@ import { DEVICE, deckSpec, type Deck, type DialNumber } from "./layout.js";
  * what the queue drained in the stress finding (740 to 850 a second idle).
  * The deck keeps to it: when more controls move than this allows at the
  * frame rate, moving trees are drawn on the beat instead, and what the
- * deck sends in a beat drains within that beat. The 540 is set from that
- * stress finding with headroom; it has not been measured again since.
+ * deck sends in a beat drains within that beat.
+ *
+ * The device check (`findings/08-device-checks.md`, check 2) measured the
+ * app's queue again on a Stream Deck + XL. It is a first-in, first-out
+ * queue that drops nothing, so past its throughput a backlog grows with
+ * how long the load lasts. The throughput depends on the size of the
+ * images: about 600 to 636 images a second for realistic SVGs of about
+ * 1.4 KB, and over 1,300 for tiny ones (about 370 bytes). 540 is about 15%
+ * under the realistic ceiling, and it held with every core of the machine
+ * busy (517 images a second drained in 205 to 305 ms). The figure is for
+ * images of that size; much larger ones cost more each.
  *
  * @public
  */
