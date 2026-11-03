@@ -4,7 +4,9 @@
  * It is not a library. User projects reach it through the
  * `liquideck-simulator` command only: the command serves the package's own
  * page for a project's deck module, in the live world, with the deck's
- * sources reading the user's secrets through the dev server. The page draws
+ * sources reading the user's secrets through the dev server, or, given
+ * `--no-secrets`, an empty store that leaves the user's own unopened, so
+ * the deck shows what it shows when a secret is missing. The page draws
  * the deck and runs it there: keys, strip slices, knobs and page buttons
  * wired to the running deck through the same surface contract the plugin
  * drives on the device, and each control showing the very image the plugin
