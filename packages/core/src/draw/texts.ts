@@ -1,6 +1,6 @@
 /**
  * The words a tree shows, as a reader would list them: what a test reads as
- * a control's `texts`, and what the eval's projection matches labels against.
+ * a control's `texts`, and what `projectTree` reports as the words shown.
  *
  * One string per `text` element, in document order. Within an element, its
  * own strings and its `tspan`s' strings are joined by one space: the lines
@@ -27,8 +27,6 @@ function collectStrings(children: readonly Child[] | undefined, out: string[]): 
  *
  * @param tree - A finished tree, or `null` for a blank control.
  * @returns The strings; empty for `null` or a tree without text.
- *
- * @public
  */
 export function textsOf(tree: Node | null): readonly string[] {
   const out: string[] = [];

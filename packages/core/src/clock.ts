@@ -74,8 +74,6 @@ export function exact(moment: Date): ExactMoment {
  *
  * @param moment - Any moment.
  * @returns True only for the very object `exact` returned.
- *
- * @public
  */
 export function isExact(moment: Date): moment is ExactMoment {
   return exactMoments.has(moment);
@@ -89,8 +87,6 @@ export function isExact(moment: Date): moment is ExactMoment {
  * @param moment - The moment asked for.
  * @returns The moment it happens: the same object when exact, otherwise a
  * new `Date` on the beat.
- *
- * @public
  */
 export function snapToBeat(moment: Date): Date {
   if (isExact(moment)) return moment;
@@ -103,8 +99,6 @@ export function snapToBeat(moment: Date): Date {
  *
  * @param ms - A time in milliseconds since the epoch.
  * @returns The first multiple of {@link BEAT_MS} that is not before it.
- *
- * @public
  */
 export function beatAtOrAfter(ms: number): number {
   return Math.ceil(ms / BEAT_MS) * BEAT_MS;
@@ -116,8 +110,6 @@ export function beatAtOrAfter(ms: number): number {
  *
  * @param ms - A time in milliseconds since the epoch.
  * @returns The last multiple of {@link BEAT_MS} that is not after it.
- *
- * @public
  */
 export function beatAtOrBefore(ms: number): number {
   return Math.floor(ms / BEAT_MS) * BEAT_MS;

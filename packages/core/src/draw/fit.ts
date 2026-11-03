@@ -17,15 +17,11 @@
 
 /**
  * The average width of a glyph relative to the font size.
- *
- * @public
  */
 export const GLYPH_WIDTH_RATIO = 0.6;
 
 /**
  * The distance between two lines' baselines, as a multiple of the font size.
- *
- * @public
  */
 export const LINE_HEIGHT = 1.2;
 
@@ -34,8 +30,6 @@ const ELLIPSIS = "…";
 
 /**
  * Where text must fit, and the sizes it may take.
- *
- * @public
  */
 export interface TextBox {
   /** The widest a line may be, in pixels. */
@@ -52,8 +46,6 @@ export interface TextBox {
 
 /**
  * Text fitted to a box: its lines, in order, and the font size they share.
- *
- * @public
  */
 export interface FittedText {
   readonly lines: readonly string[];
@@ -152,8 +144,6 @@ function wrap(text: string, perLine: number): { readonly lines: readonly string[
  * @param text - The text, with `\n` for a line break the author wants.
  * @param box - Where it must fit.
  * @returns The lines and their font size.
- *
- * @public
  */
 export function fitText(text: string, box: TextBox): FittedText {
   for (let fontSize = Math.floor(box.maxSize); fontSize > box.minSize; fontSize -= 1) {
@@ -192,8 +182,6 @@ function endWithEllipsis(line: string, perLine: number): string {
  * @param width - The widest it may be, in pixels.
  * @param fontSize - The font size it is drawn at, in pixels.
  * @returns The line, or its prefix and `…`.
- *
- * @public
  */
 export function fitLine(text: string, width: number, fontSize: number): string {
   return truncate(text, glyphsPerLine(width, fontSize));
@@ -207,8 +195,6 @@ export function fitLine(text: string, width: number, fontSize: number): string {
  * @param maxSize - The largest font size, in pixels.
  * @param minSize - The smallest font size, in pixels.
  * @returns The font size; `minSize` when even that is too large.
- *
- * @public
  */
 export function lineSize(text: string, width: number, maxSize: number, minSize: number): number {
   const glyphs = Math.max(1, graphemes(text).length);

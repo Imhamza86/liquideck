@@ -89,7 +89,7 @@ function sourceFace<Data>(name: string, shape: DataShape): Source<Data> {
  * @public
  */
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
   readonly name: string;
   /** The shape of the data each fetch resolves to; data outside it is a failed fetch. */
   readonly shape: Shape;
@@ -143,7 +143,7 @@ export interface ConnectContext<Shape extends DataShape, Secret extends string =
  * @public
  */
 export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
   readonly name: string;
   /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
   readonly shape: Shape;

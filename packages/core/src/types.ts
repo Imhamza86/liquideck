@@ -42,14 +42,18 @@ export interface ExpectedChange {
 }
 
 /**
- * A source definition. The phantom field carries its data's type.
+ * Where a deck's data comes from, made by `defineSource` (polled on a
+ * cadence) or `defineFeed` (pushed to the deck). A source is a definition
+ * and holds no data: a running deck holds what each source last reported,
+ * and a control reads it with `view.data(source)`. An action names the
+ * change it expects to a source's data with `source.patch`.
  *
  * @typeParam Data - The data the source delivers.
  *
  * @public
  */
 export interface Source<Data> {
-  /** The source's name, as it appears in logs. Unique within a deck. */
+  /** The source's name, as it appears in logs. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
   readonly name: string;
   /** The shape of its data, exactly as the source was defined with it, for tools that make data. */
   readonly shape: DataShape;
@@ -69,8 +73,10 @@ export interface Source<Data> {
 }
 
 /**
- * One event as a view reads it: as emitted, stamped on arrival by the deck
- * clock (snapped to the beat) and numbered from 1, per source.
+ * One event as a view reads it: as emitted, plus the deck's stamp: `at`,
+ * when it arrived on the deck clock (snapped to the beat), and `seq`, its
+ * number from 1 per source. The stamp replaces an event field of the same
+ * name, so a feed's shape should not use `at` or `seq`.
  *
  * @public
  */

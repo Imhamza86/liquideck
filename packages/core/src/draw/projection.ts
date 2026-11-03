@@ -1,9 +1,10 @@
 /**
- * The projection of a tree the eval compares: what a reader can predict
- * from a deck's code without predicting every coordinate.
+ * The projection of a tree: what a reader can predict from a deck's code
+ * without predicting every coordinate, so a test can compare what controls
+ * show without comparing coordinates.
  *
- * A tree is too detailed to predict field by field, so the eval's truth and
- * prediction both reduce a control's finished tree to four things:
+ * A tree is too detailed to predict field by field, so a control's finished
+ * tree is reduced to four things:
  *
  * - **texts**: the words shown, in order (./texts.ts);
  * - **color**: the main colour, the first colour paint in document order
@@ -73,7 +74,8 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
 }
 
 /**
- * Reduce a control's finished tree to what the eval compares.
+ * Reduce a control's finished tree to its words, main colour, glow and
+ * motion, so two trees can be compared without comparing coordinates.
  *
  * @example
  * ```ts

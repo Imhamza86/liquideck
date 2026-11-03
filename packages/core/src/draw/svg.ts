@@ -160,8 +160,6 @@ export function keySvg(tree: Node | null, now?: Date): string {
  * @param slice - What the slice shows: the dial's tree, the layer's tree,
  * which slice (0 to 5, left to right), and when to evaluate animations.
  * @returns The SVG document.
- *
- * @public
  */
 export function stripSliceSvg(slice: { readonly dial: Node | null; readonly layer: Node | null; readonly slice: number; readonly now?: Date | undefined }): string {
   const { dial, layer, now } = slice;

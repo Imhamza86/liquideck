@@ -7,7 +7,7 @@
  * motion. JSX elements such as `<Ring ... />` call these pure components
  * with drawing props; each returns the tree the runtime styles and draws.
  *
- * The parts follow conventions the deck's style and the eval's projection
+ * The parts follow conventions the deck's style and `projectTree`
  * rely on:
  * - **Paint.** The part's colour is its stroke, fill or gradient stop;
  *   text is white unless a colour is given; the background is the image's,

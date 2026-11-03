@@ -21,8 +21,6 @@ import type { AnimateNode, Easing, Node } from "./tree.js";
 
 /**
  * Where an animation is at a moment.
- *
- * @public
  */
 export interface Progress {
   /** How far from its first end to its second, eased: 0 at the first, 1 at the second. */
@@ -46,8 +44,6 @@ const EASINGS: Readonly<Record<Easing, (t: number) => number>> = {
  * @param node - The `animate` node.
  * @param now - The deck clock.
  * @returns Its eased progress between its ends, and whether it is moving.
- *
- * @public
  */
 export function progressAt(node: AnimateNode, now: Date): Progress {
   const ease = EASINGS[node.easing ?? "linear"];
@@ -74,8 +70,6 @@ export function progressAt(node: AnimateNode, now: Date): Progress {
  * @param tree - A finished tree, or `null`.
  * @param now - The deck clock.
  * @returns True when some animation in it is moving.
- *
- * @public
  */
 export function isMoving(tree: Node | null, now: Date): boolean {
   if (tree === null) return false;

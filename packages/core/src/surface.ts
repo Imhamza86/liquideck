@@ -27,9 +27,8 @@ import { DEVICE, deckSpec, type Deck, type DialNumber } from "./layout.js";
  * what the queue drained in the stress finding (740 to 850 a second idle).
  * The deck keeps to it: when more controls move than this allows at the
  * frame rate, moving trees are drawn on the beat instead, and what the
- * deck sends in a beat drains within that beat. A surface that models the
- * app's queue, as the plugin's test double does, takes the queue's pace
- * from here.
+ * deck sends in a beat drains within that beat. The 540 is set from that
+ * stress finding with headroom; it has not been measured again since.
  *
  * @public
  */
@@ -126,6 +125,7 @@ export interface DeckDescription {
  *
  * @param deck - The deck, from `defineDeck`.
  * @returns What a surface lays itself out from.
+ * @throws TypeError for a deck that `defineDeck` did not make.
  *
  * @public
  */
