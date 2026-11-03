@@ -35,6 +35,7 @@
   "dependencies": {
     "@liquideck/core": "workspace:^",
     "@liquideck/secrets": "workspace:^",
+    "@liquideck/stream-deck-app": "workspace:^",
     "vite": "8.3.5"
   }
 }
