@@ -179,5 +179,107 @@ Everything is in `experiments/08-device-checks/`.
 
 ## Session notes
 - **Left installed.** OBS was launched for this session and left running. The four `exp0N` lab plugins stayed linked, as asked.
-- **Clean-up.** The dev plugin is unlinked. Mike and a helper deleted the test profiles and put the + XL back on `sample-deck`.
+- **Clean-up.** The dev plugin is unlinked. Mike and a helper deleted the test profiles and put the + XL back on `sample-deck`. After the #170 run, the + XL is on `sample-deck` from the shipped build of main, with live keys.
 - **Ground rules.** Nothing under `~/Library/Application Support` was read or written by the agent. No secret store was read: both builds used a sentinel store. Only the + XL was touched.
+
+## After #170: install path and page switching
+Run on 2026-11-03, 12:28–13:13, against main at 81ea79b (PR #170). Mike approved it, did the taps and swipes, and clicked the app's dialogs. Same app, SDK, CLI, camera and ground rules as above.
+
+**Verdict:** confirmed. The plugin installs its profile itself, and the + XL moves onto it at install. The first switch after install honours its page index, and swipes and deck-side page changes keep the device and the runtime on the same page.
+
+### How the build differed from the shipped one
+**Steps 2–8 ran with an instrumented entry, not the shipped one.** The sample deck has one page, so it can't exercise page switching. The 3-page acceptance deck declares a secret, so the shipped entry would read the user's secret store, and the shipped plugin logs only inside the app's own folder, which the ground rules keep off limits.
+- **The build.** `experiments/08-device-checks/build-170.ts` ran the real packer from the build worktree (`liquideck-plugin pack`, `--name "Acceptance deck: PR 170"`) on `fixtures/acceptance-deck`.
+- **What changed.** It replaced only `bin/*.js`, with `plugin-entry-170.ts`: the shipped `plugin.ts` with a sentinel secret store and an event log in this worktree. It then zipped the folder with the packer's own `zipStage`.
+- **Byte-identical check.** Every file outside `bin/`, read back out of the packer's zip and the instrumented zip, has the same SHA-256 (`evidence/pr170-checksums.txt`):
+
+  | file | SHA-256 (both zips) |
+  |---|---|
+  | `manifest.json` | `6422bf79101c57a6320628997730523f8fd0685340399b1cd02277e0c82c49bb` |
+  | `profiles/Acceptance deck- PR 170.streamDeckProfile` | `3a20e0cdd3457f8c630b991bc71f13ab7a056ac91129266307b7eac9a759a822` |
+  | `layouts/slice.json` | `629276248159f3c63db3faef8bfd5d4c49baec2cff19e13ed1388c4ddbfd1a7c` |
+  | `imgs/key.svg`, `imgs/category.svg` | `58a9bff098d752766a571da344714e494c99ea8f1ef4a0e2616574660e54cf84` |
+  | `imgs/plugin.png` | `0cb6996946842cda2d469fec37e7499a20adea4124dc5d96cdff9767172acc54` |
+  | `imgs/plugin@2x.png` | `3735fa76485a98a140d90209151be1cbdfd1c7c29ad9a843a51a1282d7a07c09` |
+  | `bin/package.json` | `6dc1b06d6b093e9cccb20bee06a93836eee0420ae26803ca2ce4065d82f070d1` |
+
+  Only `bin/plugin.js`, `bin/deck.js` and the shared chunks differ.
+- **The manifest** declares `{ Name: "profiles/Acceptance deck- PR 170", DeviceType: 13, AutoInstall: true, DontAutoSwitchWhenInstalled: false }`.
+- **The final reinstall** (step 8) used the shipped build from main, unchanged: the sample deck packed with the same packer into this worktree's `out/`.
+
+### Steps
+| # | Step | Result | Evidence |
+|---|---|---|---|
+| 1 | Remove LiquiDeck profiles; unlink; pack | **done** | Mike deleted `sample-deck` between 12:38:17 and 12:38:41 (window snapshots). `streamdeck unlink -d com.liquideck.plugin` at 12:28:37: "No plugin found", as expected, since the plugin was removed in the earlier run. `82-`, `83-pr170-prefs-*.jpg`, `84-pr170-deck-after-delete.jpg`. |
+| 2 | Open the plugin, click Install; profile listed with no separate import | **pass** | `open` at 12:39:00. By 12:39:06 the app showed one dialog: "Are you sure you want to install "LiquiDeck" plugin?" (Cancel / Install), `86-pr170-install-dialog.jpg`. Mike clicked Install between 12:39:06 and 12:39:34 (no exact time). **No other prompt**: no profile prompt and no device choice. "Acceptance deck: PR 170" was in the + XL's list afterwards, `89-pr170-prefs-after-install.jpg`. |
+| 3 | Does the + XL move onto the profile at install, and to which page? | **pass**: it moves, to page 1 of 3 | Plugin start 12:39:34.185, `deviceConnect` 12:39:34.392, then 42 appears with `Settings.page "work"` (page index 0) at 12:39:39.242, with nobody touching the deck. `87-pr170-deck-after-install.jpg`, `88-pr170-app-after-install.jpg` (app on "Acceptance deck: PR 170", page 1). |
+| 4 | Select it if needed; keys draw; exactly one profile | **pass** | No selection was needed. All keys and slices drew. The list held exactly one such profile, with no "copy" (`89-`). |
+| 5 | First switch since install, from a tap | **pass** | Tap on "Home ›" (r3c8): key down 12:51:29.985, key up 12:51:30.085. Page request index 1 at key-up; flip to `home` 30 ms later (12:51:30.115). No "Failed to ask the device" in the whole run. `91-pr170-step5-after.jpg`. |
+| 6 | Tap back, then swipe; both follow, no flicker back | **pass** | Tap "‹ Work": request index 0 at key-up 12:56:19.210, flip 123 ms later. Swipe 1 at 12:57:19.987 was **left to right**, the opposite of what was asked, across the whole strip: `work` → `tasks`. Swipe 2 at 13:03:13.295 was right to left, across the whole strip: `tasks` → `work`. Both times the runtime followed on the first appear, no page request was echoed back, and the page held (`93`–`97-pr170-*`, contact sheets `95-` and `97-`). |
+| 7 | Quick swipe straight after a tap; deck ends on the device's page | **pass** (no race in fact) | Tap "Home ›": request index 1 at 13:05:18.173, flip to `home` 50 ms later. A right-to-left swipe across the whole strip then flipped `home` → `tasks` at 13:05:19.040, 816 ms after the tap's flip. The deck and device ended on `tasks` (`99a-`, sheet `99b-`). The swipe came well after the switch had landed, so a switch still in flight wasn't tested. |
+| 8 | Uninstall; profile stays with "?"; delete it; put the + XL back | **pass** | `streamdeck unlink -d com.liquideck.plugin` at 13:07:28: "Uninstalled successfully". The profile stayed, with "?" on all 36 keys and 6 slices (`a0-`, `a2-`). Mike deleted it between 13:12:16 and 13:12:21. The shipped sample-deck plugin was opened at 13:12:23 and Install clicked by 13:12:31. By 13:12:39 the + XL was on `sample-deck` with live keys, the only LiquiDeck profile (`a3-`, `a4-`, `a6-`). |
+
+**The profile's displayed name is the deck's name, not the file name.** The app lists and shows "Acceptance deck: PR 170", the `Name` inside the profile, while the file is `Acceptance deck- PR 170.streamDeckProfile`. No user sees the file name, so it only needs to be stable and distinct within the plugin. Deriving it from the deck's name with `safeFileName` is fine as it is.
+
+### App behaviours to emulate in the fake app and the simulator
+All timings come from the plugin's own log (ms clock in the plugin process). Image paint times come from the 30 fps camera. One device, one session, n as stated.
+
+- **Install** (`AutoInstall: true`, `DontAutoSwitchWhenInstalled: false`):
+  1. One dialog: "Are you sure you want to install "LiquiDeck" plugin?" (Cancel / Install). Nothing asks about the profile.
+  2. After Install, the plugin starts and reports the device connected about 0.2 s later.
+  3. About 4.9 s after that, the app moves the device onto the profile's **page index 0**: 36 key appears, then 6 dial appears, with no disappears, because the profile it left had no plugin slots. n = 1.
+  4. The profile appears once in the list, under its `Name`.
+- **The first `switchToProfile` after install honours its page index.** No prompt, no copy, n = 1. The earlier run's "first switch lands on page 0" came from `AutoInstall: false`, where the first switch is the install.
+- **Page request to flip latency:** `switchToProfile` resolves at once, in the same ms as the request. The flip's first event follows **30, 123 and 50 ms** later (n = 3).
+- **Taps:** the deck's `tap` fires on key-up (key down to key up was 100, 50 and 150 ms), and the surface sends the page request in the same ms as the key-up.
+- **Every flip has the same order and shape.** Whether caused by `switchToProfile`, a swipe or the install, every flip with a page to leave (n = 6) ran:
+  1. `willDisappear` × 36 keys (old page's `Settings.page`);
+  2. `willAppear` × 36 keys (new page);
+  3. `willDisappear` × 6 dials;
+  4. `willAppear` × 6 dials.
+
+  The whole burst takes 1–2 ms. This is the "disappears after appears" from this morning: they are the dials, which come after the keys.
+- **No echo.** A flip the plugin asked for brings no second flip. A device-side flip (a swipe) brings no page request from the plugin, because its appears already carry the runtime's new page.
+- **Placeholder frame.** On a flip, each new slot briefly shows the action's default image (`imgs/key.svg`: a light 58 × 58 square on a dark key) until the plugin's image arrives. It lasts a single sampled frame, so under about 100 ms: the contact sheets take every second or third camera frame. It was seen at 3 of the 4 flips in them.
+- **Swipes** (all three across the whole strip, no short swipe tried): right to left is **next** and left to right is **previous**, and both **wrap**:
+  - next from the last page goes to the first (`tasks` → `work`);
+  - previous from the first page goes to the last (`work` → `tasks`).
+
+  The page changed while the finger was still moving. The app reports no touch event for a swipe, so swipe-to-flip latency can't be measured from the log.
+- **Race window.** A switch is in flight for 30–123 ms, from request to flip. No human swipe landed inside it here; the closest was 816 ms after a flip. What a swipe does during a pending switch is still unknown, so the fake should choose a defined behaviour and the simulator should test it, rather than copying hardware.
+- **Replug while idle** (unplanned, 12:40:42 → 12:41:00): `deviceDidDisconnect` then `deviceDidConnect` 18.4 s later, with no slot events. The images were still there afterwards.
+- **Uninstall** with the CLI leaves the profile, with the default "?" image on every slot of the page shown.
+
+### Evidence for this run
+- **Code:** `build-170.ts`, `plugin-entry-170.ts`, `burst-detail.ts` (the flip analysis), and `snap-obs.sh` (stills from the OBS window, usable while a recording holds the screen device).
+- **Data:**
+  - `evidence/pr170-events.jsonl`: every logged event. The first of each repeated "not wired", missing-secret and sentinel-read line is kept per plugin start; 1,630 repeats were dropped.
+  - `evidence/pr170-flips.txt`: the output of `burst-detail.ts`.
+  - `evidence/pr170-checksums.txt`.
+- **Stills:** `evidence/80`–`a6-pr170-*.jpg`.
+- **Recording:** steps 5–7 (2 GB) are kept locally under `evidence/video/`, not committed.
+
+### What changes in the prioritised list
+- **Done in main, verified here:**
+  - Item 1: declare and ship the profile, ask the device for pages, no echo (#170).
+  - Item 2: `AutoInstall: true` with one prompt and the profile switched to at install; the separate profile output removed (#170).
+  - Items 3 and 4: the relink and uninstall docs, in `docs/process.md` "On hardware" (#170).
+- **Done in main, not exercised on hardware here:**
+  - Item 5: budget docs cite finding 08 (`fe5d6f2`).
+  - Item 6: the viewer scales to narrow windows (`79a720e`) and the simulator has `--no-secrets` (`0289611`).
+- **Item 7 only partly done.**
+  - The runtime now logs a source's failure once per reason (`cc0afce`), but this run's log still repeated "not wired" every fetch: 841 `systemStats` lines in 28 min, with a 2 s cadence.
+  - The cause is a second log in `liveWorld` (`packages/core/src/world.ts`, in `fetch`). `createSource` is given a `log` that writes every `failure` event, on top of the runtime's once-only line.
+  - **New item:** drop that per-fetch log, or apply the same rule to it. Test it with a live-world polled source failing repeatedly for one reason: one line, then one "recovered".
+- **New item: emulate the app behaviours above** in `packages/plugin/test/fake-sdk.ts` and the simulator:
+  - the flip burst order and its 1–2 ms span;
+  - a 30–125 ms flip latency after `showDevicePage`;
+  - wrap-around next and previous swipes;
+  - the install-time move to page index 0;
+  - the default-image frame;
+  - a defined outcome for a swipe during a pending switch, with a test.
+- **No change needed** to the profile file's name.
+
+### Open questions
+- **Race outcome.** What does the app do with a swipe during a pending `switchToProfile`? A human can't hit the 30–123 ms window, so this needs a scripted second switch instead. Two `switchToProfile` calls 10 ms apart would show whether the app keeps the last request or the first.
+- **Install without a prompt.** Does `DontAutoSwitchWhenInstalled: false` still move the device when the user has another profile pinned or set as an app-specific profile? Only the default case was tried.
