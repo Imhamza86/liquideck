@@ -1,5 +1,8 @@
 /**
- * The profile generator: a layout turned into a `.streamDeckProfile`.
+ * The profile generator for a layout of the model being retired: a
+ * `DeckLayout` turned into a `.streamDeckProfile`. It stays only while
+ * `examples/` and the `counter-only` fixture are written against that model;
+ * a deck made by `defineDeck` gets its profile from `deck-profile.ts`.
  *
  * A profile is how LiquiDeck takes over a deck. The Stream Deck app only
  * places actions where a profile says, so for every key the layout uses

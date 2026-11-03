@@ -54,7 +54,7 @@ export {
 export { across, at, columns, defineDeck, page, showPage, step, type Deck, type DeckSpec, type DialNumber, type Page, type Placement } from "./layout.js";
 export { mountDeck, type MountOptions, type MountedDeck, type ShownControl } from "./runtime.js";
 export { liveWorld, type Connection, type LiveWorldOptions, type RunRequest, type World } from "./world.js";
-export { HOLD_MS, describeDeck, type Control, type ControlImage, type DeckDescription, type Frame, type KeyControl, type SliceControl } from "./surface.js";
+export { HOLD_MS, controlId, describeDeck, type Control, type ControlImage, type DeckDescription, type Frame, type KeyControl, type SliceControl } from "./surface.js";
 export { STREAM_DECK_MOBILE, STREAM_DECK_PLUS_XL, type DeviceFacts, type DeviceType } from "../device.js";
 export type { SecretStore } from "../source.js";
 export * from "./draw/index.js";

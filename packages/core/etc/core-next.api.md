@@ -129,6 +129,9 @@ export interface ContainerSpec<Item extends string | number> {
 export type Control = KeyControl | SliceControl;
 
 // @public
+export function controlId(control: Control): string;
+
+// @public
 export interface ControlImage {
     readonly control: Control;
     readonly image: string;

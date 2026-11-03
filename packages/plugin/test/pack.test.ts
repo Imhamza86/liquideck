@@ -113,10 +113,10 @@ describe("pack", () => {
     });
   });
 
-  it("bundles the runtime with the Elgato SDK inlined and the layout left as a sibling import", async () => {
+  it("bundles the runtime with the Elgato SDK inlined, and the layout beside it", async () => {
     const runtime = await readFile(join(result.stageDir, "bin", "plugin.js"), "utf8");
     expect(runtime).not.toMatch(/from\s+["']@elgato\/streamdeck["']/);
-    expect(runtime).toContain("./layout.js");
+    expect((await stat(join(result.stageDir, "bin", "layout.js"))).size).toBeGreaterThan(0);
   });
 
   it("writes a profile that places the plugin's key action on the counter's key", async () => {

@@ -2,7 +2,7 @@
  * The fake SDK fails loudly on what the real Stream Deck app gets wrong
  * silently (`findings/01-animation-stress.md`, `findings/03-dials-and-touch-strip.md`):
  * out-of-bounds slots and layout items, inline SVG, and images over the
- * frame budget. It also records what a well-behaved adapter sends.
+ * frame budget. It also records what a well-behaved surface sends.
  */
 import { describe, expect, it } from "vitest";
 
@@ -18,6 +18,8 @@ const silent: DeckListeners = {
   dialRotated: () => undefined,
   dialDown: () => undefined,
   dialUp: () => undefined,
+  touched: () => undefined,
+  deviceConnected: () => undefined,
 };
 
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
@@ -97,7 +99,7 @@ describe("createFakeSdk", () => {
 
   it("refuses events before anything listens", () => {
     const sdk = createFakeSdk();
-    expect(() => sdk.appear({ row: 0, column: 0 })).toThrow(/mount a layout first/);
+    expect(() => sdk.appear({ row: 0, column: 0 })).toThrow(/host a deck first/);
   });
 });
 

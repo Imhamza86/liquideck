@@ -125,6 +125,8 @@ export function describeDeck(deck: Deck): DeckDescription {
  *
  * @param control - A key or slice.
  * @returns `key r,c` or `slice n`.
+ *
+ * @public
  */
 export function controlId(control: Control): string {
   return control.kind === "key" ? `key ${String(control.row)},${String(control.column)}` : `slice ${String(control.dial)}`;

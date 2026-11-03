@@ -1,5 +1,7 @@
 /**
- * Loading the user project's layout at runtime.
+ * Loading a layout of the model being retired, for the pack that still
+ * serves `examples/` and the `counter-only` fixture; a deck made by
+ * `defineDeck` is loaded by `deck-module.ts`.
  *
  * The pack step bundles the user project's layout module into `layout.js`
  * beside the plugin's own script, so the running plugin finds its layout by
