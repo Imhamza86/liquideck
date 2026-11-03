@@ -1,7 +1,7 @@
 /**
- * Time a test drives by hand, shared by the surface and the fake app.
+ * Time a test drives by hand, shared by the surface and the emulated app.
  *
- * The surface draws frames on timers, and the fake app answers page
+ * The surface draws frames on timers, and the emulated app answers page
  * requests and lets keys come up on timers, so both must run on one clock
  * for their orderings to mean anything. A test moves that clock; every
  * timer fires at its own moment, in order, including timers set by timers
@@ -10,11 +10,10 @@
  * It also holds the seeded random numbers the model-based tests draw from,
  * so that a test that varies timings is the same test on every run.
  *
- * This is internal test infrastructure for `@liquideck/plugin`.
+ * This is internal test infrastructure for `@liquideck/stream-deck-app`.
  */
 
-/** Call `fire` after `ms`, and return how to cancel; the shape `HostOptions.setTimer` takes. */
-export type SetTimer = (fire: () => void, ms: number) => () => void;
+import { SWITCH_DELAY_MS, type PageRequest, type SetTimer } from "../src/index.js";
 
 /**
  * A wall clock and its timers, moved only by the test.
@@ -106,4 +105,15 @@ export function seededRandom(seed: number): () => number {
  */
 export function between(random: () => number, min: number, max: number): number {
   return min + Math.floor(random() * (max - min + 1));
+}
+
+/**
+ * Switch delays drawn from a seed: each request gets a whole number of ms
+ * within `SWITCH_DELAY_MS`, the same sequence on every run.
+ *
+ * @param random - The source, from {@link seededRandom}.
+ * @returns A `switchDelayMs` for the emulation's test settings.
+ */
+export function seededSwitchDelays(random: () => number): (request: PageRequest) => number {
+  return () => between(random, SWITCH_DELAY_MS.shortest, SWITCH_DELAY_MS.longest);
 }

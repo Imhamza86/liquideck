@@ -1,9 +1,10 @@
 /**
- * The plugin's surface: a running deck hosted on a Stream Deck.
+ * The surface: a running deck hosted on the slots the Stream Deck app
+ * reports.
  *
  * The deck does the thinking; this module carries the device's events to it
- * and its frames back, through the {@link DeckSdk} seam, and keeps the two
- * clocks together. Each slot the app shows is matched to a control of the
+ * and its frames back, through the {@link StreamDeckApp} seam, and keeps the
+ * two clocks together. Each slot the app shows is matched to a control of the
  * deck by its coordinates: a key's row and column, a dial's number. A key
  * or dial going down and coming up is passed on as it happens; the deck
  * measures the press on its own clock and decides tap or hold, so a press
@@ -25,19 +26,32 @@
  * each is sent once, so a still deck sends nothing and the app's image
  * queue never backs up. What the deck refuses at a press is logged and the
  * plugin goes on; a surface on the device has no author to throw to.
+ *
+ * An app takes one set of listeners for its life, so it hosts one deck.
+ * Once that deck stops, the surface ignores the app's events.
  */
 
 import { FRAME_MS, controlId, describeDeck, mountDeck, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
 
-import type { DeckListeners, DeckSdk, SlotAppearance } from "./sdk.js";
+import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
+import { hostTimer, type SetTimer } from "./timer.js";
 
 /**
  * How a deck is hosted.
+ *
+ * @public
  */
 export interface HostOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
-  /** Where a refusal at a press, a failed run, or a failed image command or page request is logged. */
+  /**
+   * Where a refusal at a press, a failed run, or a failed image command or
+   * page request is logged.
+   *
+   * `line` is one sentence saying what failed. `cause` is the value that was
+   * thrown or rejected, typed `unknown` because anything can be thrown, and
+   * is absent for the deck's own log lines.
+   */
   readonly log: (line: string, cause?: unknown) => void;
   /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
@@ -45,17 +59,32 @@ export interface HostOptions {
    * How a frame is scheduled: call `fire` after `ms`, and return how to
    * cancel. Defaults to `setTimeout`. A test hands in its own to drive time.
    */
-  readonly setTimer?: (fire: () => void, ms: number) => () => void;
+  readonly setTimer?: SetTimer;
 }
 
 /**
  * A deck hosted on a Stream Deck.
+ *
+ * @public
  */
 export interface HostedDeck {
-  /** The running deck, for inspection. */
-  readonly deck: MountedDeck;
-  /** Stop the deck and the frame timer. */
+  /**
+   * Stop the deck and the frame timer.
+   *
+   * The app's later events are ignored. The app stays taken: host the next
+   * deck on a new app.
+   */
   stop(): void;
+}
+
+/**
+ * A hosted deck with the running deck behind it, for this package's tests
+ * to inspect. Not exported from the package: driving the mounted deck
+ * directly would bypass the surface's page sync.
+ */
+export interface InspectableHostedDeck extends HostedDeck {
+  /** The running deck. */
+  readonly deck: MountedDeck;
 }
 
 /**
@@ -81,7 +110,7 @@ interface DevicePage {
 function controlOf(slot: SlotAppearance): Control | undefined {
   if (slot.coordinates === undefined) return undefined;
   const { row, column } = slot.coordinates;
-  if (slot.controller === "Keypad") return { kind: "key", row, column };
+  if (slot.kind === "key") return { kind: "key", row, column };
   const dial = column + 1;
   return dial === 1 || dial === 2 || dial === 3 || dial === 4 || dial === 5 || dial === 6 ? { kind: "slice", dial } : undefined;
 }
@@ -89,22 +118,39 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 /**
  * Host a deck on a Stream Deck: mount it and start listening.
  *
- * @param sdk - The deck, real or fake.
+ * It calls `app.listen` once, so an app hosts one deck for its life.
+ *
+ * @param app - The Stream Deck app, real or emulated.
  * @param deck - The user project's deck.
  * @param options - The world, the log, and the clock and timer when not the real ones.
- * @returns The hosted deck.
- * @throws What `mountDeck` refuses: the deck's own faults, found before anything is drawn.
+ * @returns The running deck, and how to stop it.
+ * @throws Error with the deck's refusals, as {@link @liquideck/core#mountDeck}
+ * lists them, before the app is listened to or anything is drawn.
+ *
+ * @public
  */
-export function hostDeck(sdk: DeckSdk, deck: Deck, options: HostOptions): HostedDeck {
+export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
+  const hosted = hostInspectableDeck(app, deck, options);
+  return { stop: () => { hosted.stop(); } };
+}
+
+/**
+ * {@link hostDeck}, keeping the mounted deck in reach for this package's
+ * tests.
+ *
+ * @param app - The Stream Deck app, real or emulated.
+ * @param deck - The user project's deck.
+ * @param options - The world, the log, and the clock and timer when not the real ones.
+ * @returns The running deck, how to stop it, and the mounted deck.
+ * @throws Error with the deck's refusals, as `mountDeck` lists them.
+ */
+export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): InspectableHostedDeck {
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? ((fire, ms) => {
-    const handle = setTimeout(fire, ms);
-    return () => { clearTimeout(handle); };
-  });
-  /** The control each visible slot stands for, by context. */
+  const setTimer = options.setTimer ?? hostTimer;
+  /** The control each visible slot stands for, by slot id. */
   const controls = new Map<string, Control>();
   /** The visible slot showing each control, by control id. */
-  const contexts = new Map<string, string>();
+  const slots = new Map<string, string>();
   /** The page each device that has shown a deck page shows, by the app's device id. */
   const devices = new Map<string, DevicePage>();
   let cancel: (() => void) | undefined;
@@ -139,9 +185,9 @@ export function hostDeck(sdk: DeckSdk, deck: Deck, options: HostOptions): Hosted
     showOnDevices();
     const frame = running.frame();
     for (const { control, image } of frame.changed) {
-      const context = contexts.get(controlId(control));
-      if (context === undefined) continue;
-      const sent = control.kind === "key" ? sdk.setImage(context, image) : sdk.setFeedback(context, image);
+      const slot = slots.get(controlId(control));
+      if (slot === undefined) continue;
+      const sent = control.kind === "key" ? app.setKeyImage(slot, image) : app.setSliceImage(slot, image);
       sent.catch((error: unknown) => { options.log(`Failed to set the image of ${controlId(control)}`, error); });
     }
     const next = frame.moving ? now() + FRAME_MS : running.nextDue()?.getTime();
@@ -153,37 +199,38 @@ export function hostDeck(sdk: DeckSdk, deck: Deck, options: HostOptions): Hosted
    * to it, unless it is the device's answer to a page the surface asked for,
    * or late news from a page the device was moving away from.
    */
-  function deviceShows(device: string, page: string): void {
-    const known = devices.get(device);
+  function deviceShows(deviceId: string, page: string): void {
+    const known = devices.get(deviceId);
     if (known?.asked !== undefined) {
       if (page === known.asked.page) {
-        devices.set(device, { shows: page, asked: undefined });
+        devices.set(deviceId, { shows: page, asked: undefined });
         return;
       }
       if (known.asked.movingFrom.has(page)) return;
     }
-    devices.set(device, { shows: pages.includes(page) ? page : undefined, asked: undefined });
+    devices.set(deviceId, { shows: pages.includes(page) ? page : undefined, asked: undefined });
     if (page !== running.page) running.pageShown(page);
   }
 
   /** Ask every device that shows another page of the deck to show the deck's page. */
   function showOnDevices(): void {
     const page = running.page;
-    for (const [device, known] of devices) {
+    for (const [deviceId, known] of devices) {
       const showing = known.asked?.page ?? known.shows;
       if (showing === undefined || showing === page) continue;
       const movingFrom = new Set(known.asked?.movingFrom);
       movingFrom.add(showing);
       movingFrom.delete(page);
-      devices.set(device, { shows: known.shows, asked: { page, movingFrom } });
-      sdk.showDevicePage(device, pages.indexOf(page)).catch((error: unknown) => {
-        options.log(`Failed to ask the device ${device} to show the page ${JSON.stringify(page)}`, error);
+      devices.set(deviceId, { shows: known.shows, asked: { page, movingFrom } });
+      app.showDevicePage(deviceId, pages.indexOf(page)).catch((error: unknown) => {
+        options.log(`Failed to ask the device ${deviceId} to show the page ${JSON.stringify(page)}`, error);
       });
     }
   }
 
   /** Give the deck an input, logging what it refuses, keep the devices on its page, then draw. */
   function input(what: string, deliver: () => void): void {
+    if (stopped) return;
     sync();
     try {
       deliver();
@@ -194,46 +241,48 @@ export function hostDeck(sdk: DeckSdk, deck: Deck, options: HostOptions): Hosted
     schedule(0);
   }
 
-  const listeners: DeckListeners = {
-    slotAppeared(slot) {
-      const control = controlOf(slot);
+  const listeners: AppListeners = {
+    slotAppeared(appearance) {
+      if (stopped) return;
+      const control = controlOf(appearance);
       if (control === undefined) return;
-      controls.set(slot.context, control);
-      contexts.set(controlId(control), slot.context);
+      controls.set(appearance.slot, control);
+      slots.set(controlId(control), appearance.slot);
       running.appeared(control);
-      input(`Showing the page ${JSON.stringify(slot.page ?? "")}`, () => {
-        if (slot.page !== undefined) deviceShows(slot.device, slot.page);
+      input(`Showing the page ${JSON.stringify(appearance.page ?? "")}`, () => {
+        if (appearance.page !== undefined) deviceShows(appearance.deviceId, appearance.page);
       });
     },
-    slotDisappeared(context) {
-      const control = controls.get(context);
-      controls.delete(context);
+    slotDisappeared(slot) {
+      if (stopped) return;
+      const control = controls.get(slot);
+      controls.delete(slot);
       if (control === undefined) return;
-      if (contexts.get(controlId(control)) === context) contexts.delete(controlId(control));
+      if (slots.get(controlId(control)) === slot) slots.delete(controlId(control));
       running.disappeared(control);
     },
-    keyDown(context) {
-      const control = controls.get(context);
+    keyDown(slot) {
+      const control = controls.get(slot);
       if (control?.kind === "key") input("A key going down", () => { running.keyDown(control.row, control.column); });
     },
-    keyUp(context) {
-      const control = controls.get(context);
+    keyUp(slot) {
+      const control = controls.get(slot);
       if (control?.kind === "key") input("A key coming up", () => { running.keyUp(control.row, control.column); });
     },
-    dialRotated(context, ticks) {
-      const control = controls.get(context);
+    dialTurned(slot, ticks) {
+      const control = controls.get(slot);
       if (control?.kind === "slice") input("A dial turning", () => { running.dialTurn(control.dial, ticks); });
     },
-    dialDown(context) {
-      const control = controls.get(context);
+    dialDown(slot) {
+      const control = controls.get(slot);
       if (control?.kind === "slice") input("A dial going down", () => { running.dialDown(control.dial); });
     },
-    dialUp(context) {
-      const control = controls.get(context);
+    dialUp(slot) {
+      const control = controls.get(slot);
       if (control?.kind === "slice") input("A dial coming up", () => { running.dialUp(control.dial); });
     },
-    touched(context) {
-      const control = controls.get(context);
+    touched(slot) {
+      const control = controls.get(slot);
       if (control?.kind === "slice") input("A touch on the strip", () => { running.touch(control.dial); });
     },
     deviceConnected() {
@@ -241,7 +290,7 @@ export function hostDeck(sdk: DeckSdk, deck: Deck, options: HostOptions): Hosted
     },
   };
 
-  sdk.listen(listeners);
+  app.listen(listeners);
   schedule(0);
 
   return {

@@ -1,29 +1,26 @@
 /**
- * The fake app plays the Stream Deck app's part as the app was seen to play
- * it, and fails loudly on what the real app gets wrong silently or was
+ * The emulated app plays the Stream Deck app's part as the app was seen to
+ * play it, and reports loudly what the real app gets wrong silently or was
  * never seen to do.
  *
- * Every expected value here comes from a finding, not from running the fake:
+ * Every expected value here comes from a finding, not from running the
+ * emulation:
  *
  * - install, page requests, the flip order, swipes and taps:
  *   `findings/08-device-checks.md`, "After #170: install path and page
  *   switching", "App behaviours to emulate";
- * - an undeclared profile and an imported one: `findings/08-device-checks.md`,
- *   "Check 1 and check 4";
- * - a one-page profile swallowing swipes, strip layouts and slots off the
- *   grid: `findings/03-dials-and-touch-strip.md`;
+ * - a one-page profile swallowing swipes: `findings/03-dials-and-touch-strip.md`;
  * - inline SVG and the image FIFO: `findings/01-animation-stress.md`.
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/manifest
  * @see https://docs.elgato.com/streamdeck/sdk/guides/profiles
  */
-import { IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, at, defineDeck, dial, key, page, type Deck } from "@liquideck/core";
+import { IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, at, defineDeck, describeDeck, dial, key, page, type Deck } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
-import { buildManifest, profilePath } from "../src/manifest.js";
-import type { DeckListeners } from "../src/sdk.js";
-import { FAKE_DEVICE_ID, INSTALL_CONNECT_MS, INSTALL_SWITCH_MS, INSTALLED_MS, OTHER_DEVICE_ID, SWITCH_DELAY_MS, createFakeApp, seededSwitchDelays, type FakeApp, type FakeAppOptions } from "./fake-app.js";
-import { fakeTime, seededRandom, type FakeTime } from "./fake-time.js";
+import { INSTALLED_MS, SWITCH_DELAY_MS, emulateStreamDeckApp, profileLayout, type AppListeners } from "../src/index.js";
+import { INSTALL_CONNECT_MS, INSTALL_SWITCH_MS, emulateWithInternals, type EmulatedAppInternals, type EmulatedAppSettings } from "../src/emulator.js";
+import { fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 const blank = () => key({ show: () => null });
 
@@ -41,38 +38,43 @@ const onePage = (): Deck => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [pa
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
 const GOOD_IMAGE = `data:image/svg+xml;base64,${SVG}`;
 
+/** How a test sets the emulation up, past the deck and the clock. */
+type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "setTimer">;
+
 /**
- * A fake app whose events are written down as they come: `appear key r,c page`,
- * `disappear key r,c`, `connect`, `down key r,c`, `up key r,c`.
+ * An emulated app with a deck's profile on it, whose events are written
+ * down as they come: `appear key r,c page`, `disappear key r,c`, `connect`,
+ * `down key r,c`, `up key r,c`.
  */
-function recorded(deck: Deck = threePages(), options: Partial<FakeAppOptions> = {}): { app: FakeApp; time: FakeTime; events: string[] } {
-  const time = options.time ?? fakeTime();
-  const app = createFakeApp({ deck, time, ...options });
+function recorded(deck: Deck = threePages(), setup: Setup = {}): { app: EmulatedAppInternals; time: FakeTime; events: string[] } {
+  const time = fakeTime();
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, ...setup });
   const events: string[] = [];
   const names = new Map<string, string>();
-  const nameOf = (context: string) => names.get(context) ?? context;
-  const listeners: DeckListeners = {
-    slotAppeared(slot) {
-      const where = slot.coordinates === undefined ? "nowhere" : slot.controller === "Keypad" ? `key ${String(slot.coordinates.row)},${String(slot.coordinates.column)}` : `dial ${String(slot.coordinates.column + 1)}`;
-      names.set(slot.context, where);
-      events.push(`appear ${where} ${slot.page ?? "(no page)"}`);
+  const nameOf = (slot: string) => names.get(slot) ?? slot;
+  const listeners: AppListeners = {
+    slotAppeared(appearance) {
+      const { coordinates } = appearance;
+      const where = coordinates === undefined ? "nowhere" : appearance.kind === "key" ? `key ${String(coordinates.row)},${String(coordinates.column)}` : `dial ${String(coordinates.column + 1)}`;
+      names.set(appearance.slot, where);
+      events.push(`appear ${where} ${appearance.page ?? "(no page)"}`);
     },
-    slotDisappeared: (context) => { events.push(`disappear ${nameOf(context)}`); },
-    keyDown: (context) => { events.push(`down ${nameOf(context)}`); },
-    keyUp: (context) => { events.push(`up ${nameOf(context)}`); },
-    dialRotated: (context, ticks) => { events.push(`turn ${nameOf(context)} ${String(ticks)}`); },
-    dialDown: (context) => { events.push(`down ${nameOf(context)}`); },
-    dialUp: (context) => { events.push(`up ${nameOf(context)}`); },
-    touched: (context) => { events.push(`touch ${nameOf(context)}`); },
+    slotDisappeared: (slot) => { events.push(`disappear ${nameOf(slot)}`); },
+    keyDown: (slot) => { events.push(`down ${nameOf(slot)}`); },
+    keyUp: (slot) => { events.push(`up ${nameOf(slot)}`); },
+    dialTurned: (slot, ticks) => { events.push(`turn ${nameOf(slot)} ${String(ticks)}`); },
+    dialDown: (slot) => { events.push(`down ${nameOf(slot)}`); },
+    dialUp: (slot) => { events.push(`up ${nameOf(slot)}`); },
+    touched: (slot) => { events.push(`touch ${nameOf(slot)}`); },
     deviceConnected: () => { events.push("connect"); },
   };
   app.listen(listeners);
   return { app, time, events };
 }
 
-/** A fake app with the plugin installed and the device on the profile's first page, its events cleared. */
-function installed(deck: Deck = threePages(), options: Partial<FakeAppOptions> = {}) {
-  const made = recorded(deck, options);
+/** An emulated app with the plugin installed and the device on the profile's first page, its events cleared. */
+function installed(deck: Deck = threePages(), setup: Setup = {}) {
+  const made = recorded(deck, setup);
   made.app.install();
   made.time.advance(INSTALLED_MS);
   made.events.length = 0;
@@ -107,7 +109,15 @@ describe("install", () => {
     expect(app.shownPage()).toBe("work");
   });
 
-  it("shows only keys on a deck with no dials and no strip layer, as the profile generator places none there", () => {
+  it("plays the same order with no wait when the install wait is collapsed", () => {
+    const { app, time, events } = recorded(threePages(), { collapseInstallWait: true });
+    app.install();
+    expect(events).toEqual([]);
+    time.flush();
+    expect(events).toEqual(["connect", ...flipEvents("work")]);
+  });
+
+  it("shows only keys on a deck with no dials and no strip layer, as the profile places none there", () => {
     const { app, time, events } = recorded(onePage());
     app.install();
     time.advance(INSTALLED_MS);
@@ -115,29 +125,28 @@ describe("install", () => {
     expect(events.filter((event) => event.startsWith("appear dial"))).toEqual([]);
   });
 
-  it("refuses install settings no hardware run has tried", () => {
-    const time = fakeTime();
-    const path = profilePath("Fake deck");
-    const manifest = buildManifest("0.0.0.1", { path, deviceType: STREAM_DECK_PLUS_XL });
-    const staying = { ...manifest, Profiles: [{ Name: path, DeviceType: manifest.Profiles?.[0]?.DeviceType ?? 0, AutoInstall: true, DontAutoSwitchWhenInstalled: true }] };
-    const { app } = recorded(threePages(), { time, manifest: staying });
-    expect(() => { app.install(); }).toThrow(/No hardware run has installed/);
-  });
-
   it("refuses to install twice and to run before anything listens", () => {
     const { app } = recorded();
     app.install();
     expect(() => { app.install(); }).toThrow(/already installed/);
-    const lonely = createFakeApp({ deck: threePages(), time: fakeTime() });
+    const lonely = emulateStreamDeckApp({ profile: profileLayout(describeDeck(threePages())) });
     expect(() => { lonely.install(); }).toThrow(/host a deck first/);
+  });
+});
+
+describe("the package's emulated app", () => {
+  it("hands out none of the driving only this package's tests use", () => {
+    const app = emulateStreamDeckApp({ profile: profileLayout(describeDeck(threePages())) });
+    expect("pendingSwitches" in app).toBe(false);
+    expect("placeOnAnotherDevice" in app).toBe(false);
   });
 });
 
 describe("page requests", () => {
   it("resolve at once and flip the device after the delay, never before, in the recorded order", async () => {
     const { app, time, events } = installed(threePages(), { switchDelayMs: 50 });
-    await app.showDevicePage(FAKE_DEVICE_ID, 1);
-    expect(app.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 1, at: time.now() }]);
+    await app.showDevicePage(app.deviceId, 1);
+    expect(app.pageRequests).toEqual([{ deviceId: app.deviceId, pageIndex: 1, at: time.now() }]);
     time.advance(49);
     expect(events).toEqual([]);
     expect(app.pendingSwitches()).toBe(1);
@@ -147,11 +156,11 @@ describe("page requests", () => {
     expect(app.pendingSwitches()).toBe(0);
   });
 
-  it("take each request's delay from the test", async () => {
+  it("take each request's delay from the driver", async () => {
     const delays = [123, 30];
     const { app, time } = installed(threePages(), { switchDelayMs: () => delays.shift() ?? 30 });
-    await app.showDevicePage(FAKE_DEVICE_ID, 1);
-    await app.showDevicePage(FAKE_DEVICE_ID, 2);
+    await app.showDevicePage(app.deviceId, 1);
+    await app.showDevicePage(app.deviceId, 2);
     time.advance(30);
     expect(app.shownPage()).toBe("tasks");
     time.advance(93);
@@ -161,14 +170,14 @@ describe("page requests", () => {
   it("refuse a delay outside the 30–123 ms seen", () => {
     for (const delay of [SWITCH_DELAY_MS.shortest - 1, SWITCH_DELAY_MS.longest + 1]) {
       const { app } = installed(threePages(), { switchDelayMs: delay });
-      expect(() => app.showDevicePage(FAKE_DEVICE_ID, 1)).toThrow(RangeError);
+      expect(() => app.showDevicePage(app.deviceId, 1)).toThrow(RangeError);
     }
   });
 
   it("draw seeded delays inside the range, the same for the same seed", () => {
     const draw = (seed: number) => {
       const delays = seededSwitchDelays(seededRandom(seed));
-      return Array.from({ length: 200 }, () => delays({ device: FAKE_DEVICE_ID, pageIndex: 0, at: 0 }));
+      return Array.from({ length: 200 }, () => delays({ deviceId: "d", pageIndex: 0, at: 0 }));
     };
     const first = draw(7);
     expect(draw(7)).toEqual(first);
@@ -179,36 +188,29 @@ describe("page requests", () => {
 
   it("flip the device afresh when the request is for the page it already shows", async () => {
     const { app, time, events } = installed();
-    await app.showDevicePage(FAKE_DEVICE_ID, 0);
+    await app.showDevicePage(app.deviceId, 0);
     time.advance(SWITCH_DELAY_MS.longest);
     expect(events).toEqual(flipEvents("work", "work"));
   });
 
-  it("fail on a request for a device the app never reported", () => {
+  it("report a request for a device the app never reported", () => {
     const { app } = recorded();
-    expect(() => app.showDevicePage(FAKE_DEVICE_ID, 0)).toThrow(/never reported/);
+    expect(() => app.showDevicePage(app.deviceId, 0)).toThrow(/never reported/);
   });
 
-  it("fail on a page index that is not one of the profile's pages from 0", () => {
+  it("report a page index that is not one of the profile's pages from 0, and ignore it when the report does not throw", async () => {
     const { app } = installed();
-    for (const index of [-1, 1.5, 3]) expect(() => app.showDevicePage(FAKE_DEVICE_ID, index)).toThrow(RangeError);
+    for (const index of [-1, 1.5, 3]) expect(() => app.showDevicePage(app.deviceId, index)).toThrow(/not one of the profile's 3 pages/);
+    const reported: string[] = [];
+    const lenient = installed(threePages(), { violation: (message) => { reported.push(message); } });
+    await lenient.app.showDevicePage(lenient.app.deviceId, 3);
+    lenient.time.advance(1_000);
+    expect(reported).toHaveLength(1);
+    expect(lenient.app.pageRequests).toEqual([]);
+    expect(lenient.app.shownPage()).toBe("work");
     expect(app.pageRequests).toEqual([]);
   });
 
-  it("fail on a request for a profile the manifest does not declare, which the app ignores; such a profile is only imported by hand", () => {
-    const { app, time, events } = recorded(threePages(), { manifest: { ...buildManifest("0.0.0.1", { path: profilePath("Fake deck"), deviceType: STREAM_DECK_PLUS_XL }), Profiles: [] } });
-    app.install();
-    time.advance(INSTALLED_MS);
-    expect(events).toEqual(["connect"]);
-    app.importProfile();
-    expect(app.shownPage()).toBe("work");
-    expect(() => app.showDevicePage(FAKE_DEVICE_ID, 1)).toThrow(/does not declare/);
-  });
-
-  it("refuse an import of a profile the manifest declares", () => {
-    const { app } = installed();
-    expect(() => { app.importProfile(); }).toThrow(/pack ships no profile to import/);
-  });
 });
 
 describe("swipes", () => {
@@ -244,7 +246,7 @@ describe("swipes", () => {
 
   it("while a switch is pending, both flips happen: the swipe at once from the page shown, the switch at its moment", async () => {
     const { app, time } = installed(threePages(), { switchDelayMs: 100 });
-    await app.showDevicePage(FAKE_DEVICE_ID, 1);
+    await app.showDevicePage(app.deviceId, 1);
     time.advance(10);
     app.swipe("previous");
     expect(app.shownPage()).toBe("tasks");
@@ -266,18 +268,27 @@ describe("keys and dials", () => {
     expect(events.slice(2)).toEqual(["down key 0,0", "up key 0,0"]);
   });
 
-  it("fail on a key released after its page flipped away, which no run produced", () => {
+  it("report a key released after its page flipped away, which no run produced, and report no key-up when the report does not throw", () => {
     const { app } = installed();
     app.keyDown({ row: 0, column: 0 });
     app.swipe("next");
     expect(() => { app.keyUp({ row: 0, column: 0 }); }).toThrow(/released after its page flipped away/);
     expect(() => { app.keyUp({ row: 1, column: 1 }); }).toThrow(/not down/);
+    const reported: string[] = [];
+    const lenient = installed(threePages(), { violation: (message) => { reported.push(message); } });
+    lenient.app.keyDown({ row: 0, column: 0 });
+    lenient.app.swipe("next");
+    lenient.events.length = 0;
+    lenient.app.keyUp({ row: 0, column: 0 });
+    expect(reported).toHaveLength(1);
+    expect(lenient.events).toEqual([]);
   });
 
   it("deliver turns, presses and touches to the dial's slot on the page shown", () => {
     const { app, events } = installed();
     app.turn(2, -3);
-    app.pressDial(2);
+    app.dialDown(2);
+    app.dialUp(2);
     app.touch(5);
     expect(events).toEqual(["turn dial 2 -3", "down dial 2", "up dial 2", "touch dial 5"]);
   });
@@ -295,77 +306,78 @@ describe("keys and dials", () => {
 
   it("report an action placed by hand on another device as a slot with no page", () => {
     const { app, events } = installed();
-    app.placeOnAnotherDevice({ row: 9, column: 9 }, 99);
+    app.placeOnAnotherDevice({ row: 9, column: 9 });
     expect(events).toEqual(["appear key 9,9 (no page)"]);
-    expect(() => app.showDevicePage(OTHER_DEVICE_ID, 0)).not.toThrow();
   });
 });
 
 describe("images", () => {
-  it("records each image sent to a visible slot", async () => {
+  it("take each image sent to a visible slot", async () => {
     const { app } = installed();
-    const context = app.contextAt({ kind: "key", row: 1, column: 2 });
-    await app.setImage(context, GOOD_IMAGE);
-    expect(app.calls).toEqual([{ method: "setImage", context, image: GOOD_IMAGE }]);
-    expect(app.imageAt(context)).toBe(GOOD_IMAGE);
+    const slot = app.slotAt({ kind: "key", row: 1, column: 2 });
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(app.imageCommands).toEqual([{ kind: "key", slot, image: GOOD_IMAGE }]);
+    expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
   });
 
-  it("fails on inline SVG, which the app does not render, for a key or a slice", () => {
+  it("report inline SVG, which the app does not render, for a key or a slice, and draw nothing when the report does not throw", async () => {
     const { app } = installed();
-    const context = app.contextAt({ kind: "key", row: 0, column: 0 });
-    expect(() => app.setImage(context, '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
-    expect(() => app.setImage(context, "data:image/svg+xml;utf8,<svg/>")).toThrow(/inline SVG/);
-    expect(() => app.setFeedback(app.contextAt({ kind: "slice", dial: 1 }), '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    expect(() => app.setKeyImage(slot, '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
+    expect(() => app.setKeyImage(slot, "data:image/svg+xml;utf8,<svg/>")).toThrow(/inline SVG/);
+    expect(() => app.setSliceImage(app.slotAt({ kind: "slice", dial: 1 }), '<svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(/inline SVG/);
+    const reported: string[] = [];
+    const lenient = installed(threePages(), { violation: (message) => { reported.push(message); } });
+    await lenient.app.setKeyImage(lenient.app.slotAt({ kind: "key", row: 0, column: 0 }), "<svg/>");
+    expect(reported).toHaveLength(1);
+    expect(lenient.app.imageCommands).toEqual([]);
   });
 
-  it("fails on an image for a slot no longer visible", () => {
+  it("report an image for a slot no longer visible", () => {
     const { app } = installed();
-    const context = app.contextAt({ kind: "key", row: 0, column: 0 });
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
     app.swipe("next");
-    expect(() => app.setImage(context, GOOD_IMAGE)).toThrow(/No visible slot/);
+    expect(() => app.setKeyImage(slot, GOOD_IMAGE)).toThrow(/not a visible slot/);
   });
 
-  it("records a slice image sent to a dial, and refuses a key image on a dial and a slice image on a key", async () => {
+  it("take a slice image sent to a dial, and report a key image on a dial and a slice image on a key", async () => {
     const { app } = installed();
-    const slice = app.contextAt({ kind: "slice", dial: 3 });
-    const keyContext = app.contextAt({ kind: "key", row: 0, column: 0 });
-    await app.setFeedback(slice, GOOD_IMAGE);
-    expect(app.calls).toEqual([{ method: "setFeedback", context: slice, image: GOOD_IMAGE }]);
-    expect(() => app.setFeedback(keyContext, GOOD_IMAGE)).toThrow(/only dials/);
-    expect(() => app.setImage(slice, GOOD_IMAGE)).toThrow(/is a dial/);
+    const slice = app.slotAt({ kind: "slice", dial: 3 });
+    const keySlot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    await app.setSliceImage(slice, GOOD_IMAGE);
+    expect(app.imageCommands).toEqual([{ kind: "slice", slot: slice, image: GOOD_IMAGE }]);
+    expect(() => app.setSliceImage(keySlot, GOOD_IMAGE)).toThrow(/only dials/);
+    expect(() => app.setKeyImage(slice, GOOD_IMAGE)).toThrow(/is a dial/);
   });
 
-  it("fails when images arrive faster than the app's FIFO drains", async () => {
+  it("report images arriving faster than the app's FIFO drains, and still take them when the report does not throw", async () => {
     const { app } = installed(threePages(), { maxBacklogMs: 51 });
-    const context = app.contextAt({ kind: "key", row: 0, column: 0 });
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
     // The queue takes IMAGES_PER_SECOND images a second, so this many sent at once drain within the 51 ms limit, and the next waits more than a millisecond past it.
     const fits = Math.floor((51 * IMAGES_PER_SECOND) / 1000);
-    for (let index = 0; index < fits; index += 1) await app.setImage(context, GOOD_IMAGE);
-    expect(() => app.setImage(context, GOOD_IMAGE)).toThrow(/frame budget/);
+    for (let index = 0; index < fits; index += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(() => app.setKeyImage(slot, GOOD_IMAGE)).toThrow(/frame budget/);
+    const reported: string[] = [];
+    const lenient = installed(threePages(), { maxBacklogMs: 51, violation: (message) => { reported.push(message); } });
+    const lenientSlot = lenient.app.slotAt({ kind: "key", row: 0, column: 0 });
+    for (let index = 0; index <= fits; index += 1) await lenient.app.setKeyImage(lenientSlot, GOOD_IMAGE);
+    expect(reported).toHaveLength(1);
+    expect(lenient.app.imageCommands).toHaveLength(fits + 1);
   });
 
-  it("accepts the same number of images when time passes between them", async () => {
+  it("accept the same number of images when time passes between them", async () => {
     const { app, time } = installed(threePages(), { maxBacklogMs: 50 });
-    const context = app.contextAt({ kind: "key", row: 0, column: 0 });
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
     for (let index = 0; index < 100; index += 1) {
       time.advance(2);
-      await app.setImage(context, GOOD_IMAGE);
+      await app.setKeyImage(slot, GOOD_IMAGE);
     }
-    expect(app.calls).toHaveLength(100);
-  });
-
-  it("fails on a touch-strip layout item past the slice edge", () => {
-    const { app } = installed();
-    const slice = app.contextAt({ kind: "slice", dial: 3 });
-    expect(() => { app.setFeedbackLayout(slice, { items: [{ key: "title", rect: [0, 0, 200, 100] }] }); }).not.toThrow();
-    expect(() => { app.setFeedbackLayout(slice, { items: [{ key: "bar", rect: [150, 0, 60, 20] }] }); }).toThrow(RangeError);
-    expect(() => { app.setFeedbackLayout(slice, { items: [{ key: "bar", rect: [0, 90, 20, 20] }] }); }).toThrow(RangeError);
-    expect(() => { app.setFeedbackLayout(app.contextAt({ kind: "key", row: 0, column: 0 }), { items: [] }); }).toThrow(/only dials/);
+    expect(app.imageCommands).toHaveLength(100);
   });
 });
 
-describe("what it installs", () => {
-  it("is the plugin the pack builds: its profile's pages, in the deck's order", () => {
+describe("what it shows", () => {
+  it("is the profile layout: its pages, in the deck's order", () => {
     const { app } = recorded();
     expect(app.pages).toEqual(["work", "home", "tasks"]);
   });

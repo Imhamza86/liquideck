@@ -1,5 +1,5 @@
 /**
- * The plugin's surface against the fake app: the device's events reach the
+ * The surface against the emulated app: the device's events reach the
  * running deck as the contract's inputs, its frames reach the device as
  * images, and nothing is sent that did not change.
  *
@@ -10,7 +10,7 @@
  * - A moving tree is redrawn on the frame tick; a still deck sends nothing
  *   and sets no timer beyond what next falls due.
  * - A refusal at a press is logged, and the plugin goes on.
- * - The deck's page and the device's stay in step. The fake app answers
+ * - The deck's page and the device's stay in step. The emulated app answers
  *   page requests, swipes and the install as the real app was seen to
  *   (`findings/08-device-checks.md`, "After #170: install path and page
  *   switching"): a page the deck moves to on a press is asked of the device
@@ -21,13 +21,20 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, dial, key, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
+import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
-import type { DeckSdk } from "../src/sdk.js";
-import { hostDeck, type HostedDeck } from "../src/surface.js";
-import { FAKE_DEVICE_ID, INSTALLED_MS, SWITCH_DELAY_MS, createFakeApp, seededSwitchDelays, type FakeApp, type FakeAppOptions, type SwipeDirection } from "./fake-app.js";
-import { between, fakeTime, seededRandom, type FakeTime } from "./fake-time.js";
+import {
+  INSTALLED_MS,
+  SWITCH_DELAY_MS,
+  profileLayout,
+  type EmulatedStreamDeckApp,
+  type StreamDeckApp,
+  type SwipeDirection,
+} from "../src/index.js";
+import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
+import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
+import { between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
@@ -59,22 +66,28 @@ interface HostSetup {
   /** The FIFO limit; defaults to 1 s, so a test sending a page at once is not bound by the beat. */
   readonly maxBacklogMs?: number;
   /** The page request delays; defaults to the app model's. */
-  readonly switchDelayMs?: FakeAppOptions["switchDelayMs"];
-  /** What the surface is hosted on, made from the app: the app itself by default. */
-  readonly sdk?: (app: FakeApp) => DeckSdk;
+  readonly switchDelayMs?: EmulatedAppSettings["switchDelayMs"];
+  /** What the surface is hosted on, made from the emulated app: the emulated app itself by default. */
+  readonly app?: (emulated: EmulatedStreamDeckApp) => StreamDeckApp;
 }
 
 /**
- * Host a deck on a fake app with a hand-driven clock, install the plugin,
+ * Host a deck on an emulated app with a hand-driven clock, install the plugin,
  * and wait until the device shows the profile's first page and its first
  * frame has gone out.
  */
 function host(deck: Deck, setup: HostSetup = {}) {
   const time: FakeTime = fakeTime();
-  const app = createFakeApp({ deck: setup.profileDeck ?? deck, time, maxBacklogMs: setup.maxBacklogMs ?? 1_000, ...(setup.switchDelayMs === undefined ? {} : { switchDelayMs: setup.switchDelayMs }) });
+  const app = emulateWithInternals({
+    profile: profileLayout(describeDeck(setup.profileDeck ?? deck)),
+    now: time.now,
+    setTimer: time.setTimer,
+    maxBacklogMs: setup.maxBacklogMs ?? 1_000,
+    ...(setup.switchDelayMs === undefined ? {} : { switchDelayMs: setup.switchDelayMs }),
+  });
   const logged: string[] = [];
   const { world, fired } = recording();
-  const hosted: HostedDeck = hostDeck(setup.sdk?.(app) ?? app, deck, {
+  const hosted: InspectableHostedDeck = hostInspectableDeck(setup.app?.(app) ?? app, deck, {
     world: setup.world ?? world,
     log: (line, cause) => { logged.push(cause === undefined ? line : `${line}: ${cause instanceof Error ? cause.message : JSON.stringify(cause)}`); },
     now: time.now,
@@ -94,27 +107,27 @@ const KEY_0_0 = { kind: "key", row: 0, column: 0 } as const;
 describe("slots", () => {
   it("send every visible key's image when the page appears, once, and nothing more while nothing changes", () => {
     const { time, app } = host(oneKey(key({ show: () => label("hi") })));
-    expect(app.calls.filter((call) => call.method === "setImage")).toHaveLength(36);
-    expect(app.calls.filter((call) => call.method === "setFeedback")).toHaveLength(0);
-    expect(app.imageAt(app.contextAt(KEY_0_0))).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(app.imageCommands.filter((call) => call.kind === "key")).toHaveLength(36);
+    expect(app.imageCommands.filter((call) => call.kind === "slice")).toHaveLength(0);
+    expect(app.imageAt(app.slotAt(KEY_0_0))).toMatch(/^data:image\/svg\+xml;base64,/);
     time.advance(60_000);
-    expect(app.calls).toHaveLength(36);
+    expect(app.imageCommands).toHaveLength(36);
   });
 
   it("send the slices too when the deck draws on the strip", () => {
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 2: dial({ show: () => label("two") }) } });
     const { app } = host(deck);
-    expect(app.calls.filter((call) => call.method === "setFeedback")).toHaveLength(6);
+    expect(app.imageCommands.filter((call) => call.kind === "slice")).toHaveLength(6);
   });
 
   it("flip the deck to the page a swipe shows, and draw it", () => {
     const { time, app, hosted } = host(oneKey(key({ show: () => label("home") })));
-    const home = app.imageAt(app.contextAt(KEY_0_0));
+    const home = app.imageAt(app.slotAt(KEY_0_0));
     app.swipe("next");
     time.flush();
     expect(hosted.deck.page).toBe("away");
     expect(hosted.deck.key(0, 0).texts).toEqual(["away"]);
-    expect(app.imageAt(app.contextAt(KEY_0_0))).not.toBe(home);
+    expect(app.imageAt(app.slotAt(KEY_0_0))).not.toBe(home);
   });
 
   it("log a page the deck lacks, from a profile left by an older pack, and still draw the deck's page on its slots (regression: the refused page kept the slots from counting as appeared, so nothing was drawn on them)", () => {
@@ -122,21 +135,21 @@ describe("slots", () => {
     const { app, hosted, logged } = host(oneKey(key({ show: () => label("home") })), { profileDeck: older });
     expect(logged[0]).toContain('The device shows the page "nowhere", but no page has that name.');
     expect(hosted.deck.page).toBe("home");
-    expect(app.calls).toHaveLength(36);
+    expect(app.imageCommands).toHaveLength(36);
     expect(app.pageRequests).toEqual([]);
   });
 
   it("send a hidden control nothing, and its image again when it appears, whether or not it changed", () => {
     const { time, app } = host(oneKey(key({ show: () => label("home") })));
-    const first = app.contextAt(KEY_0_0);
+    const first = app.slotAt(KEY_0_0);
     app.swipe("next");
     time.flush();
-    const away = app.contextAt(KEY_0_0);
+    const away = app.slotAt(KEY_0_0);
     app.swipe("previous");
     time.flush();
-    const again = app.contextAt(KEY_0_0);
-    // The fake fails on an image for a slot that is not visible, so no image went to a hidden one.
-    expect(app.calls.filter((call) => [first, away, again].includes(call.context)).map((call) => call.context)).toEqual([first, away, again]);
+    const again = app.slotAt(KEY_0_0);
+    // The emulation reports an image for a slot that is not visible, so no image went to a hidden one.
+    expect(app.imageCommands.filter((call) => [first, away, again].includes(call.slot)).map((call) => call.slot)).toEqual([first, away, again]);
     expect(app.imageAt(again)).toBe(app.imageAt(first));
   });
 
@@ -144,14 +157,14 @@ describe("slots", () => {
     const { time, app } = host(oneKey(key({ show: () => label("home") })));
     app.replug();
     time.flush();
-    expect(app.calls).toHaveLength(72);
+    expect(app.imageCommands).toHaveLength(72);
   });
 
   it("ignore a slot placed by hand off the deck's grid", () => {
     const { time, app } = host(oneKey(key({ show: () => label("home") })));
-    app.placeOnAnotherDevice({ row: 9, column: 9 }, 99);
+    app.placeOnAnotherDevice({ row: 9, column: 9 });
     time.flush();
-    expect(app.calls).toHaveLength(36);
+    expect(app.imageCommands).toHaveLength(36);
   });
 });
 
@@ -183,7 +196,8 @@ describe("presses", () => {
       strip: stripLayer({ read: (view) => view.state(showing), show: (on) => (on ? label("layer") : null), tap: fire("layer") }),
     });
     const { time, app, fired } = host(deck);
-    app.pressDial(3);
+    app.dialDown(3);
+    app.dialUp(3);
     app.dialDown(3);
     time.advance(HOLD_MS);
     app.dialUp(3);
@@ -201,10 +215,10 @@ describe("presses", () => {
       pages: [page("p", [at(0, 0, key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: count.up() })), at(0, 1, key({ show: () => label("still") }))])],
     });
     const { time, app } = host(deck);
-    const before = app.calls.length;
+    const before = app.imageCommands.length;
     app.tap({ row: 0, column: 0 });
     time.flush();
-    expect(app.calls.slice(before).map((call) => call.context)).toEqual([app.contextAt(KEY_0_0)]);
+    expect(app.imageCommands.slice(before).map((call) => call.slot)).toEqual([app.slotAt(KEY_0_0)]);
   });
 
   it("follow a press that shows a page: the deck's page changes and its keys are drawn on the slots in view", () => {
@@ -225,7 +239,7 @@ describe("presses", () => {
     app.tap({ row: 0, column: 0 });
     time.flush();
     expect(logged.some((line) => line.includes("A key coming up was refused: state(...) was made while pressing the key at home 0,0"))).toBe(true);
-    expect(app.calls).toHaveLength(36);
+    expect(app.imageCommands).toHaveLength(36);
   });
 });
 
@@ -234,11 +248,11 @@ describe("frames", () => {
 
   it("redraw a moving tree on the frame tick, and a still deck not at all", () => {
     const { time, app } = host(oneKey(key({ show: () => turning("x") })));
-    const before = app.calls.length;
+    const before = app.imageCommands.length;
     time.advance(FRAME_MS * 4);
-    const moving = app.calls.slice(before);
+    const moving = app.imageCommands.slice(before);
     expect(moving).toHaveLength(4);
-    expect(moving.every((call) => call.context === app.contextAt(KEY_0_0))).toBe(true);
+    expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
     expect(new Set(moving.map((call) => call.image)).size).toBe(4);
   });
 
@@ -252,11 +266,11 @@ describe("frames", () => {
     expiresAt = time.now() + 5_000;
     app.tap({ row: 0, column: 0 });
     time.flush();
-    const before = app.calls.length;
+    const before = app.imageCommands.length;
     time.advance(4_999);
-    expect(app.calls).toHaveLength(before);
+    expect(app.imageCommands).toHaveLength(before);
     time.advance(1);
-    expect(app.calls.slice(before).map((call) => call.context)).toEqual([app.contextAt(KEY_0_0)]);
+    expect(app.imageCommands.slice(before).map((call) => call.slot)).toEqual([app.slotAt(KEY_0_0)]);
     expect(time.pending()).toBe(0);
   });
 
@@ -265,30 +279,50 @@ describe("frames", () => {
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
     const world: World = { perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined) };
     const { time, app } = host(oneKey(key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)) })), { world });
-    const before = app.calls.length;
+    const before = app.imageCommands.length;
     answer({ n: 7 });
     await new Promise((resolve) => { setTimeout(resolve, 0); });
     time.flush();
-    expect(app.calls.slice(before).map((call) => call.context)).toEqual([app.contextAt(KEY_0_0)]);
+    expect(app.imageCommands.slice(before).map((call) => call.slot)).toEqual([app.slotAt(KEY_0_0)]);
   });
 
-  it("keep every key moving within the app's image queue: 36 moving keys over a second never wait longer than the fake allows", () => {
+  it("keep every key moving within the app's image queue: 36 moving keys over a second never wait longer than the emulation allows", () => {
     const everywhere = Array.from({ length: 4 }, (_, row) => Array.from({ length: 9 }, (__, column) => at(row, column, key({ show: () => turning(`${String(row)},${String(column)}`) })))).flat();
     const { time, app } = host(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", everywhere)] }), { maxBacklogMs: BEAT_MS });
     time.advance(1_000);
     // Over the budget at the frame rate, so drawn on the beat: 8 a second for 36 keys, plus the first frame.
-    expect(app.calls.length).toBeLessThanOrEqual(36 * 9);
-    expect(app.calls.length).toBeGreaterThanOrEqual(36 * 8);
+    expect(app.imageCommands.length).toBeLessThanOrEqual(36 * 9);
+    expect(app.imageCommands.length).toBeGreaterThanOrEqual(36 * 8);
     expect(36 * 8).toBeLessThan(IMAGES_PER_SECOND);
   });
 
   it("stop: no timer stays, and nothing more is sent", () => {
     const { time, app, hosted } = host(oneKey(key({ show: () => turning("x") })));
     hosted.stop();
-    const before = app.calls.length;
+    const before = app.imageCommands.length;
     time.advance(1_000);
-    expect(app.calls).toHaveLength(before);
+    expect(app.imageCommands).toHaveLength(before);
     expect(time.pending()).toBe(0);
+  });
+
+  // Regression: the app's events used to reach the stopped deck, so a swipe
+  // after stop still moved it and a tap still ran its actions.
+  it("stop: the app's later events are ignored, so the stopped deck neither moves nor runs anything", async () => {
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("home", [at(0, 0, key({ show: () => label("home"), down: fire("down"), up: fire("up"), tap: fire("tap") }))]), page("away", [])],
+    });
+    const { time, app, hosted, fired, logged } = host(deck);
+    hosted.stop();
+    app.tap({ row: 0, column: 0 });
+    app.swipe("next");
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    time.advance(1_000);
+    expect(app.shownPage()).toBe("away");
+    expect(hosted.deck.page).toBe("home");
+    expect(fired).toEqual([]);
+    expect(logged).toEqual([]);
+    expect(app.pageRequests).toEqual([]);
   });
 });
 
@@ -317,7 +351,7 @@ describe("the device's page", () => {
     time.advance(100);
     const keyUp = time.now();
     expect(hosted.deck.page).toBe("home");
-    expect(app.pageRequests).toEqual([{ device: FAKE_DEVICE_ID, pageIndex: 1, at: keyUp }]);
+    expect(app.pageRequests).toEqual([{ deviceId: app.deviceId, pageIndex: 1, at: keyUp }]);
     expect(app.shownPage()).toBe("work");
     time.advance(50);
     expect(app.shownPage()).toBe("home");
@@ -457,10 +491,10 @@ describe("the device's page", () => {
   });
 
   it("log a request the SDK fails to send and go on", async () => {
-    const { app, hosted, logged } = host(threePages(), { sdk: (fake) => ({ ...fake, showDevicePage: () => Promise.reject(new Error("not declared")) }) });
+    const { app, hosted, logged } = host(threePages(), { app: (emulated) => ({ ...emulated, showDevicePage: () => Promise.reject(new Error("not declared")) }) });
     app.tap(PAGE_KEY);
     await new Promise((resolve) => { setTimeout(resolve, 0); });
-    expect(logged).toEqual([`Failed to ask the device ${FAKE_DEVICE_ID} to show the page "home": not declared`]);
+    expect(logged).toEqual([`Failed to ask the device ${app.deviceId} to show the page "home": not declared`]);
     expect(hosted.deck.page).toBe("home");
   });
 });

@@ -13,6 +13,8 @@ import { at, defineDeck, describeDeck, dial, key, page, stripLayer } from "@liqu
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
+import { profileLayout } from "@liquideck/stream-deck-app";
+
 import { deckProfileFiles, generateDeckProfile } from "../src/deck-profile.js";
 import type { DeckProfileOptions } from "../src/deck-profile.js";
 
@@ -137,5 +139,47 @@ describe("generateDeckProfile", () => {
   it("places a deck with one empty page: a blank deck still takes the whole device", () => {
     const files = deckProfileFiles(options(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, blank())])] })));
     expect(files.size).toBe(4);
+  });
+});
+
+/**
+ * The slots each page of the files places the plugin's action on, with the
+ * page name each carries, read as the Stream Deck app reads them: the page
+ * list in the profile's manifest, then each page's manifest.
+ */
+function placedSlots(files: ReadonlyMap<string, string>): { name: string; keys: { row: number; column: number }[]; dials: number[]; settings: unknown[] }[] {
+  const profile = json(files, `${PROFILE_DIR}/manifest.json`) as { Pages: { Pages: string[] } };
+  return profile.Pages.Pages.map((id) => {
+    const manifest = json(files, `${PROFILE_DIR}/Profiles/${id.toUpperCase()}/manifest.json`) as PageManifest;
+    const keys: { row: number; column: number }[] = [];
+    const dials: number[] = [];
+    const settings: unknown[] = [];
+    for (const controller of manifest.Controllers) {
+      for (const [where, placed] of Object.entries(controller.Actions ?? {})) {
+        if (placed.UUID !== plugin.actionUuid) continue;
+        const [column = -1, row = -1] = where.split(",").map(Number);
+        if (controller.Type === "Keypad") keys.push({ row, column });
+        else dials.push(column + 1);
+        settings.push(placed.Settings);
+      }
+    }
+    const names = new Set(settings.map((value) => (value as { page?: unknown }).page));
+    return { name: names.size === 1 ? String([...names][0]) : `(${String(names.size)} names)`, keys, dials, settings };
+  });
+}
+
+describe("the files and the profile layout", () => {
+  it("place exactly the slots profileLayout lays out, each carrying its page's name, so the emulated app shows what the device would", () => {
+    for (const deck of [twoPages, withDial, withLayer]) {
+      const description = describeDeck(deck);
+      const placed = placedSlots(deckProfileFiles(options(deck)));
+      const laidOut = profileLayout(description).pages;
+      expect(placed.map((page) => page.name)).toEqual(laidOut.map((page) => page.name));
+      placed.forEach((page, index) => {
+        expect(page.keys).toEqual(laidOut[index]?.keys);
+        expect(page.dials).toEqual(laidOut[index]?.dials);
+        expect(page.settings.every((value) => JSON.stringify(value) === JSON.stringify({ page: page.name }))).toBe(true);
+      });
+    }
   });
 });
