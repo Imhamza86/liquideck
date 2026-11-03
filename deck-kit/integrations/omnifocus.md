@@ -121,10 +121,10 @@ was started, and was not verified here). The deck's own process is never
 asked, because it only speaks HTTP to localhost.
 
 **When the server is down** the client's request fails and the source's
-refresh rejects. The framework then keeps the last counts and hands the key
-a `stale` flag (`docs/legibility-phase.md`, "Live sources on the deck"); it
-draws nothing. The key's `render` writes what stale looks like, with the
-last counts still shown, never a zero the source did not deliver. The
+refresh rejects. The deck then keeps the last counts, and a key reads them
+with `stale` set (`view.data(source).stale`); it draws nothing of its own.
+The key's `show` says what stale looks like, with the last counts still
+shown, never a zero the source did not deliver. The
 user is the one who starts the server; `macts service install` makes it
 start at login, `macts service status` says whether it is running.
 
@@ -218,14 +218,13 @@ published typings say:
   two contradict each other, and neither describes a task with no due
   date. Check one task with a due date and one without at design time,
   through route 1's scoped key and after the user agrees; in an eval run
-  the mock stands in for that read and the typings are all there is.
+  the test data stands in for that read and the typings are all there is.
   Write what was seen beside the line that converts it.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
   `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
   string that is not a date becomes an invalid `Date`, which the framework
-  refuses and logs by the field's name, so the key renders stale rather
-  than a wrong date.
+  refuses, so the key shows stale rather than a wrong date.
 
 ## Not possible on any route
 
