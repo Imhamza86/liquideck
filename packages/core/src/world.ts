@@ -103,7 +103,8 @@ export interface World {
 }
 
 /**
- * What a live world is given.
+ * What a live world needs from outside the deck: the secret store its
+ * sources, feeds and action groups read their declared secrets from.
  *
  * @public
  */
@@ -138,6 +139,10 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  * The world as it is: runs are performed, polled sources are fetched and
  * feeds connected, each with the secrets it declares read from the
  * store.
+ *
+ * When a polled source's fetch fails, the world's `fetch` rejects and the
+ * world logs nothing itself; the deck reports the failure once per reason,
+ * and once more when the source recovers.
  *
  * @param options - The secret store.
  * @returns A world for `mountDeck`.
