@@ -29,6 +29,9 @@ function source(name: string, shape: Record<string, unknown>): RuntimeSource {
 const OMNIFOCUS = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer", fetchedAt: "date" });
 const CLAUDE = source("claude", { waiting: "integer" });
 
+/** An event source: its shape is one event's, so it is never served a probe. */
+const TOASTS = { ...source("toasts", { level: "integer", text: "string" }), keep: 3 };
+
 /** The stand-in deck's keys: a label, the field it counts, and what a tap fires. */
 const KEYS = [
   { row: 0, column: 1, label: "past due", field: "pastDue", tap: { action: "openPerspective", payload: "Past Due" } },
@@ -50,7 +53,7 @@ interface StandInTree {
  */
 const LOADED: LoadedTreeDeck = {
   deck: "the stand-in deck",
-  sources: [OMNIFOCUS, CLAUDE],
+  sources: [OMNIFOCUS, CLAUDE, TOASTS],
   startDeck: () => {
     const data = new Map<string, Record<string, unknown>>();
     const stale = new Set<string>();
@@ -80,6 +83,9 @@ const LOADED: LoadedTreeDeck = {
       }),
       fired,
       serve: (served: RuntimeSource, value: unknown) => {
+        if (served.keep !== undefined) {
+          throw new Error(`an event source's data is its events; ${served.name} cannot be served one record`);
+        }
         data.set(served.name, value as Record<string, unknown>);
         stale.delete(served.name);
         return Promise.resolve();

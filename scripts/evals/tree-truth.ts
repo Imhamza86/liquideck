@@ -18,7 +18,7 @@
  * and written as plain JSON (see {@link ProjectionJson}).
  *
  * The agent chose the slots and its source's shape, so the keys are found
- * as on today's arm: every source the project defines is served probe data,
+ * as on today's arm: every polled source the project defines is served probe data,
  * a distinct number in every integer field, built from the source's
  * `shape`; the key on the starting page that carries a wanted key's pattern
  * is that key, and the probe number it shows names the source and field it
@@ -61,11 +61,21 @@ const PROBE_DATE = new Date("2026-11-02T09:00:00.000Z");
 /** A shape of a source's data, as v2's `shape.d.ts` writes it. */
 export type Shape = Readonly<Record<string, unknown>>;
 
-/** A v2 source as the runtime makes it: its name, and the shape it was defined with. */
+/**
+ * A v2 source as the runtime makes it: its name, and the shape it was
+ * defined with. An event source also has `keep`, and its shape is one
+ * event's, not its data's (its data is the last `keep` events).
+ */
 export interface RuntimeSource {
   readonly name: string;
   readonly shape: Shape;
+  readonly keep?: number;
   patch(change: (data: never) => unknown): unknown;
+}
+
+/** Whether a source is polled, so its data is one record of its shape, which a probe can be written into. */
+function isPolled(source: RuntimeSource): boolean {
+  return source.keep === undefined;
 }
 
 /** An action the test deck recorded. */
@@ -336,10 +346,11 @@ export function showsNumber(strings: readonly string[], value: number): boolean 
  * found more than once.
  */
 export async function locateTreeKeys(loaded: LoadedTreeDeck, scenario: CountKeysScenario): Promise<LocatedTrees> {
-  const probes: Probe[] = loaded.sources.flatMap((source) => integerFields(source.shape).map((field) => ({ source, field, value: 0 })));
+  const polled = loaded.sources.filter(isPolled);
+  const probes: Probe[] = polled.flatMap((source) => integerFields(source.shape).map((field) => ({ source, field, value: 0 })));
   const numbered = probes.map((probe, index) => ({ ...probe, value: PROBE_VALUES[index % PROBE_VALUES.length] ?? 0 }));
   const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
-  for (const source of loaded.sources) {
+  for (const source of polled) {
     let data: unknown = baseData(source.shape);
     for (const probe of numbered.filter((entry) => entry.source === source)) {
       data = withField(data, probe.field, probe.value);
