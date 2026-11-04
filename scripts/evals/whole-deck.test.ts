@@ -111,7 +111,7 @@ describe("the arm a results file names", () => {
     expect(resultsProblems({ ...emptyResults(scenario), arm: "v3" }, scenario)).toEqual(["results.arm must be the arm the run was on: jsx, or for a run kept as history today, v2-jsx, v2-objects."]);
   });
 
-  it("loads every recorded results file in shape, each naming the arm of history it ran on", async () => {
+  it("loads every recorded results file in shape, each naming the arm it ran on: the arm that runs, or one of history", async () => {
     for (const dir of [OMNIFOCUS_COUNTS, WHOLE_DECK]) {
       const scenario = await readAgentScenario(dir);
       const files = (await readdir(join(dir, "results"))).filter((name) => name.endsWith(".json"));
@@ -119,7 +119,7 @@ describe("the arm a results file names", () => {
       for (const file of files) {
         const raw = JSON.parse(await readFile(join(dir, "results", file), "utf8")) as { arm: string };
         expect(resultsProblems(raw, scenario), `${scenario.name}/${file}`).toEqual([]);
-        expect(HISTORY_ARMS, `${scenario.name}/${file}`).toContain(raw.arm);
+        expect([ARM, ...HISTORY_ARMS], `${scenario.name}/${file}`).toContain(raw.arm);
       }
     }
   });
