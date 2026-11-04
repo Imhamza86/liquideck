@@ -103,8 +103,8 @@ export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
 /**
  * A secret that a source, feed or action group declares and the secret
  * store does not hold, or holds empty: its name and how a person stores it,
- * as a reading or a `MissingSecretError` reports it. Never its value,
- * which the deck does not have.
+ * as a reading or a {@link MissingSecretError} reports it. Never its
+ * value, which the deck does not have.
  *
  * @public
  */
@@ -112,9 +112,11 @@ export interface MissingSecret {
   /** The secret's name, as a source, feed or action group declares it: `goveeApiKey`. */
   readonly name: string;
   /**
-   * How a person stores it, as the secret store says: one sentence, such
-   * as the command to pipe it into. It never contains a value, because
-   * `SecretStore.howToStore`, which it comes from, promises none.
+   * How a person stores it: one sentence, such as the command to pipe it
+   * into. The live world takes it from the secret store's
+   * {@link SecretStore.howToStore}, which promises it never contains a
+   * value; a world that stands in for the live one, such as the test deck,
+   * gives its own sentence, which must contain none either.
    */
   readonly howToStore: string;
 }

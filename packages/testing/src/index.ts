@@ -187,9 +187,17 @@ export interface TestDeck {
   /** Every action presses fired so far, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /**
-   * Every line the deck itself logged so far, in order: a source's failed
-   * fetch or a feed's failed connection (once per reason), its recovery, an
-   * event outside a feed's shape, and a failed run. On the device the
+   * Every line the deck itself logged so far, in order, each one whole line:
+   *
+   * - a source's failed fetch or a feed's failed connection, once per
+   *   reason: `<source>: <why>`, such as
+   *   `counts: fetched data outside its shape: …`;
+   * - its recovery: `<source>: recovered`;
+   * - an event outside a feed's shape:
+   *   `<feed>: an event outside its shape was dropped: …`;
+   * - a failed run: `<action> failed: <why>`.
+   *
+   * On the device the
    * plugin's log holds more, which never appears here: an action's console
    * output, since the test deck runs no action, and the surface's own lines
    * (a refused press, a failed image command or page request), since the

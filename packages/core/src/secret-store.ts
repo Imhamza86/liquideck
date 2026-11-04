@@ -61,9 +61,11 @@ export class MissingSecretError extends Error {
 
   /**
    * Makes the refusal a world rejects with. Its message names `declaredBy`
-   * and the secret, then appends `missing.howToStore`, which must be what
-   * {@link SecretStore.howToStore} returned for the name, so it never
-   * contains a value.
+   * and the secret, then appends `missing.howToStore`. The caller owes a
+   * sentence that never contains a value: it goes on the source's or
+   * feed's reading, which a key may draw, and into the deck's log. The live
+   * world passes what {@link SecretStore.howToStore} returned for the name;
+   * a stand-in world, such as the test deck, passes its own.
    *
    * @param declaredBy - The name of the source, feed or action that
    * declares the secret, as the message names it.
