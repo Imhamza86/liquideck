@@ -106,13 +106,18 @@ The `keys` check reads a count wherever a valid deck puts it: a number
 field (`integer` or `number`), a list's length, tasks with due dates the
 key counts against the clock, or tasks the source marks with their state, a
 `oneOf` bucket or a flag such as `overdue`, which the key counts by. A
+key that keeps only the tasks marked one way, such as active or open
+tasks, and counts those by due date is found by serving dated tasks with
+each mark. A mark named for another state (a past-due key counting the
+`dueToday` bucket) is wrong. A
 task's due date is a `date`, or a string field named for a due date, which
 the runner serves ISO dates; among several dates, as `@macts/omnifocus`'s
 `Task` carries, the due date is found by its name and every other date is
 left out, or set long past when it must be given. When the only field
 named for a due date is a string and the task carries one date besides
 (`dueReason` and `deadline`), the runner tries the named field first and
-the date second, and reads the key by the first it counts by. Every other
+the date second, and reads the key by the first it counts by; a date named
+for something else, such as a defer date, is never tried. Every other
 date the source carries, such as the time it fetched the tasks, is the
 deck's clock. Every deck is loaded and run at 10:40 on 2 November 2026 in
 `Pacific/Kiritimati`, whatever zone the machine scoring it is in, so a deck
@@ -186,7 +191,8 @@ Four changes, together, before the second baseline. The first baseline
   dates such as `@macts/omnifocus`'s), is now found and served. Each dated
   key's window is judged against its state, a count is read only where it
   follows what is served, and a due-soon key that includes today is right.
-  Tasks the source marks with a bucket or flag are counted by the mark,
+  Tasks the source marks with a bucket or flag are counted by the mark, or
+  kept by it and counted by date,
   a display capped as low as "5+" reads, and a date the source carries
   outside its tasks (the time it fetched them) is the deck's clock.
   A key whose count follows a string or a feed is not judged, rather than

@@ -374,7 +374,9 @@ reason. A key's count may be a number field of its source (`integer` or
 list is that many valid elements), or the items of a list whose items say
 when each is due (a `date`, or a string field named for a due date, served
 an ISO date), counted by the key against the clock, or the items of a list
-marked with their state (a `oneOf` or a flag), counted by the mark. Every
+marked with their state (a `oneOf` or a flag), counted by the mark. A key
+that keeps only items marked one way (active tasks) and counts those by
+date is found by sweeping the dated items with each mark set. Every
 number the runner serves is at most 9, small numbers first, and a count is
 read only where the key shows a number that follows what is served, so a
 digit in a label is never taken for a count, and a display capped at a
