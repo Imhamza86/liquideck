@@ -40,15 +40,21 @@ deck style relies on:
 - `Animate` and `Breathe`: motion (below).
 
 A picture the parts do not draw is a component of your own, written once
-and drawn by every control that needs it:
+and drawn by every control that needs it. Draw it on the key's black, with
+no background rectangle of its own, and paint first what is in the
+picture's colour: the deck style's `recolor` repaints every paint but
+black, and a test reads the picture's main colour as its first paint that
+is not black, so a tinted or grey background would be both. Draw it dimmed
+with an `opacity` on a group around it, so a test reads it as dimmed. A
+test asserts its look through its projection (`build-a-key`, step 6):
 
 From [`src/keys/meter.tsx`](../../examples/src/keys/meter.tsx):
 
 ```tsx
-export function Meter({ share, color, text }: { readonly share: number; readonly color: Color; readonly text: string }) {
+export function Meter({ share, color, text, lit }: { readonly share: number; readonly color: Color; readonly text: string; readonly lit: boolean }) {
   return (
-    <g>
-      <path d={arc(1)} stroke="#3a3a3c" strokeWidth={10} strokeLinecap="round" fill="none" />
+    <g opacity={lit ? 1 : DIM}>
+      <path d={arc(1)} stroke={color} opacity={TRACK} strokeWidth={10} strokeLinecap="round" fill="none" />
       {share > 0 && <path d={arc(Math.min(share, 1))} stroke={color} strokeWidth={10} strokeLinecap="round" fill="none" />}
       <text x={100} y={96} textAnchor="middle" fontSize={18} fill="#ffffff">
         {text}

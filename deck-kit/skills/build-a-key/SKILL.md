@@ -261,6 +261,24 @@ compile error.
   `live.strip` read what a control shows now. `shows` is its tree after the
   style. Animations are declared there, not evaluated. `texts` is the text
   in it, in order.
+- **What a control looks like.** A picture drawn from the parts is compared
+  whole: `expect(live.key(0, 0).shows).toEqual(<Ring … />)`, the part's own
+  tree written from the design. A picture of the deck's own is compared
+  through its projection, `projectTree(shows)` from `@liquideck/core`,
+  which reduces the tree to what it means without its coordinates:
+  - `texts`: the words, in drawing order;
+  - `color`: the main colour, its first paint that is not black;
+  - `glow`: the halo's opacity, 0 without one;
+  - `opacity`: how dimmed it is, read from its first words, 1 when it has
+    none;
+  - `moves`: how its first animation is timed, `undefined` when still.
+
+  Use `toEqual` when the design says every field, and `toMatchObject` with
+  the fields it names. Never search a tree for a look: not
+  `JSON.stringify(shows)`, and not `keySvg(shows)` searched for an
+  attribute. A string search couples the test to how the picture is drawn,
+  passes on a paint the picture no longer shows, and cannot say which part
+  is dimmed.
 - **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
   `press()` and `touch()`. `live.serve(source, data)` sets what a polled
   source's fetches answer, and `live.fail(source, message)` makes them fail
@@ -328,6 +346,21 @@ describe("the rings", () => {
     expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
 });
+```
+
+From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
+
+```ts
+  it("draws dial 6's meter in the timer's colour, dim until the timer runs", async () => {
+    const live = await started();
+    expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, opacity: 0.45, moves: undefined });
+
+    await live.key(0, 3).tap();
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["focus 25:00"], color: "#5e5ce6", opacity: 1 });
+
+    await live.dial(6).press();
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", opacity: 0.45 });
+  });
 ```
 
 From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
