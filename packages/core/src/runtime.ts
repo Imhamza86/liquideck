@@ -1470,5 +1470,5 @@ function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P
 
 /** The secret a world's rejection says was missing, or `undefined` for any other failure. */
 function missingSecretOf(error: unknown): MissingSecret | undefined {
-  return error instanceof MissingSecretError ? error.missing : undefined;
+  return error instanceof MissingSecretError ? error.missingSecret : undefined;
 }

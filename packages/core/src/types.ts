@@ -60,8 +60,10 @@ export interface Source<Data> {
   /**
    * The names of the secrets the source declares, in the order declared;
    * empty when it needs none. Names only: a source never holds a secret's
-   * value. For a world that stands in for the live one, such as the test
-   * deck, to fail what declares a secret that is not stored.
+   * value. A world that stands in for the live one, such as the test deck,
+   * reads it to refuse with a {@link MissingSecretError} when one is not
+   * stored. The live world never reads it: it asks its secret store for
+   * the same names.
    */
   readonly secrets: readonly string[];
   /**
@@ -138,9 +140,11 @@ export interface Reading<Data> {
   /**
    * The secret the source could not be fetched or connected without, while
    * that is why it is stale: a secret it declares is not stored, or is
-   * stored empty. `undefined` while the source is fresh, or stale for any
-   * other reason. A key shows it so a person can tell a missing secret from
-   * an app that stopped answering.
+   * stored empty. When several are missing it names the first, in the
+   * order the source declares them, so a person who stores it sees the
+   * next one at the following refresh. `undefined` while the source is
+   * fresh, or stale for any other reason. A key shows it so a person can
+   * tell a missing secret from an app that stopped answering.
    */
   readonly missingSecret: MissingSecret | undefined;
 }

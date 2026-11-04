@@ -80,6 +80,31 @@ describe("a missing secret on a source's reading (#122)", () => {
     running.stop();
   });
 
+  it("names the first missing secret in the order the source declares them, then the next once that one is stored", async () => {
+    const { store, values } = writableStore();
+    const tasks = defineSource({ name: "tasks", cadenceMs: 1_000, secrets: ["accountId", "mactsApiKey"], shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 3 }) });
+    const { running, reading } = mountReading(tasks, store);
+    running.frame();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reading().missingSecret?.name).toBe("accountId");
+
+    values["accountId"] = SENTINEL;
+    running.advanceTo(new Date(MONDAY.getTime() + 1_000));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reading().missingSecret?.name).toBe("mactsApiKey");
+    running.stop();
+  });
+
+  it("names the first missing secret a feed declares", async () => {
+    const { store } = writableStore();
+    const pushes = defineFeed({ name: "pushes", keep: 5, secrets: ["pushAccount", "pushApiKey"], shape: { title: "string" }, connect: () => new Promise(() => undefined) });
+    const { running, reading } = mountReading(pushes, store);
+    running.frame();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reading().missingSecret?.name).toBe("pushAccount");
+    running.stop();
+  });
+
   it("treats a secret stored empty as missing", async () => {
     const { store, values } = writableStore();
     values["mactsApiKey"] = "";

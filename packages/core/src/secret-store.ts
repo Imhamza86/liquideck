@@ -56,24 +56,25 @@ export interface SecretStore {
  * @public
  */
 export class MissingSecretError extends Error {
-  /** The secret that is missing, and how a person stores it. */
-  readonly missing: MissingSecret;
+  /** The secret that is missing, and how a person stores it: the value a source's or feed's reading carries as its `missingSecret`. */
+  readonly missingSecret: MissingSecret;
 
   /**
    * Makes the refusal a world rejects with. Its message names `declaredBy`
-   * and the secret, then appends `missing.howToStore`. The caller owes a
+   * and the secret, then appends `missingSecret.howToStore`. The caller owes a
    * sentence that never contains a value: it goes on the source's or
    * feed's reading, which a key may draw, and into the deck's log. The live
    * world passes what {@link SecretStore.howToStore} returned for the name;
    * a stand-in world, such as the test deck, passes its own.
    *
-   * @param declaredBy - The name of the source, feed or action that
-   * declares the secret, as the message names it.
-   * @param missing - The secret's name, and how a person stores it.
+   * @param declaredBy - The name of the source or feed that declares the
+   * secret, or of the action whose group declares it, as the message names
+   * it.
+   * @param missingSecret - The secret's name, and how a person stores it.
    */
-  constructor(declaredBy: string, missing: MissingSecret) {
-    super(`${declaredBy} needs the secret ${JSON.stringify(missing.name)}, which is not stored. ${missing.howToStore}`);
+  constructor(declaredBy: string, missingSecret: MissingSecret) {
+    super(`${declaredBy} needs the secret ${JSON.stringify(missingSecret.name)}, which is not stored. ${missingSecret.howToStore}`);
     this.name = "MissingSecretError";
-    this.missing = { name: missing.name, howToStore: missing.howToStore };
+    this.missingSecret = { name: missingSecret.name, howToStore: missingSecret.howToStore };
   }
 }

@@ -462,8 +462,8 @@ export interface MissingSecret {
 
 // @public
 export class MissingSecretError extends Error {
-    constructor(declaredBy: string, missing: MissingSecret);
-    readonly missing: MissingSecret;
+    constructor(declaredBy: string, missingSecret: MissingSecret);
+    readonly missingSecret: MissingSecret;
 }
 
 // @public
