@@ -84,7 +84,8 @@ Use it to preview a deck without your own secrets, or to see its missing-secret
 state.
 
 A user project runs `liquideck-simulator src/deck.ts` for its browser preview
-and `liquideck-plugin pack src/deck.ts` to pack it. Install the generated plugin
+and `liquideck-plugin pack src/deck.ts` to pack it, as its `dev` and
+`build:deck` scripts; deck-kit's starter has both. Install the generated plugin
 in the Stream Deck app only when the user asks to put it on hardware. The pack
 command prints the plugin's path and the one `open` command that installs it.
 The profile installs with the plugin; there is no separate profile to open.

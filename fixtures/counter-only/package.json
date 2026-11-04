@@ -9,12 +9,16 @@
     "check": "pnpm run check:types && pnpm run check:places && pnpm run test",
     "check:types": "tsc -p tsconfig.json",
     "check:places": "liquideck-testing places",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev": "liquideck-simulator src/deck.ts",
+    "build:deck": "liquideck-plugin pack src/deck.ts"
   },
   "dependencies": {
     "@liquideck/core": "workspace:^"
   },
   "devDependencies": {
+    "@liquideck/plugin": "workspace:^",
+    "@liquideck/simulator": "workspace:^",
     "@liquideck/testing": "workspace:^",
     "@types/node": "^24.19.2",
     "typescript": "6.0.3",

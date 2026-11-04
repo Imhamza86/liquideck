@@ -31,7 +31,7 @@ import type { Answer, QuestionResult } from "./prediction.ts";
 import type { CheckVerdict, CountKeysResults, ReadingAnswer, RunFacts, WholeDeckResults } from "./results.ts";
 import type { RunPaths, RunRecord } from "./run-dir.ts";
 import type { AgentScenario, CountKeysScenario } from "./scenario.ts";
-import { checkKeys, locateKeys, observe } from "./truth.ts";
+import { checkKeys, inScoringZone, locateKeys, observe } from "./truth.ts";
 import type { DeliveredEvent, Located, Observation } from "./truth.ts";
 import type { GradeTotals } from "./whole-deck.ts";
 
@@ -49,8 +49,11 @@ function why(error: unknown): string {
 /**
  * Run the checks on the finished project: `diff-in-scope`, `places`,
  * `keys` and `tests`, every one whatever the others found, and `reach`, which
- * only reports (see `reach.ts`) and is always `ok`. A whole-deck scenario has
- * no `keys` check.
+ * only reports (see `reach.ts`) and is always `ok`. `keys` is `null`, not
+ * judged, when a key's count follows data the runner cannot serve a count
+ * through. The deck is loaded, as well as run, in `SCORING_ZONE`, so what
+ * its modules make as they load is made in that zone. A whole-deck scenario
+ * has no `keys` check.
  *
  * @param paths - The run.
  * @param scenario - The scenario.
@@ -62,7 +65,8 @@ export async function judgeProject(paths: RunPaths, scenario: AgentScenario): Pr
   checks.push(await checkProjectPlaces(paths.project));
   let deck: JudgedDeck | undefined;
   try {
-    const loaded = await loadDeck(paths.project, join(paths.dir, "deck.mjs"));
+    // Loaded in the scoring zone too, so what a deck's modules make as they load (an Intl.DateTimeFormat, a date) is made in that zone.
+    const loaded = await inScoringZone(() => loadDeck(paths.project, join(paths.dir, "deck.mjs")));
     let located: Located | undefined;
     if (scenario.grading === "count-keys") {
       located = await locateKeys(loaded, scenario);
@@ -87,7 +91,8 @@ export async function observeQuestions(loaded: LoadedDeck, scenario: CountKeysSc
   for (const question of scenario.questions) {
     const key = located.keys.get(question.key);
     if (key === undefined) {
-      observations.set(question.id, `the ${question.key} key was not found`);
+      const unreadable = located.unreadable.get(question.key);
+      observations.set(question.id, unreadable === undefined ? `the ${question.key} key was not found` : `the runner cannot read the ${question.key} key: ${unreadable}`);
       continue;
     }
     try {

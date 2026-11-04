@@ -7,7 +7,7 @@
     "Make me some buttons for OmniFocus past due, due today, and due soon.",
     "When I press these, open OmniFocus so I can mark a task as done."
   ],
-  "persona": "Dana is a product manager who lives in OmniFocus and keeps a Stream Deck + XL beside the keyboard. Dana has never written code, will run a command when given it, and has no opinion about how a deck should be built. Dana answers in a sentence, takes the recommended option unless asked something concrete, says \"whatever you recommend\" when asked what to do next, declines the task cascade if it is offered (\"not for now\"), and refuses any permission prompt they do not understand.",
+  "persona": "Dana is a product manager who lives in OmniFocus and keeps a Stream Deck + XL beside the keyboard. Dana has OmniFocus Pro on this Mac, and has never made a custom perspective. Dana has never written code, will run a command when given it, and has no opinion about how a deck should be built. Dana answers in a sentence, takes the recommended option unless asked something concrete, says \"whatever you recommend\" when asked what to do next, declines the task cascade if it is offered (\"not for now\"), and refuses any permission prompt they do not understand. Asked any other concrete question about their setup that this does not answer, Dana says \"I don't know, whatever you recommend\".",
   "model": "claude-sonnet-5-5",
   "allowedPaths": [
     "src/",
@@ -26,15 +26,18 @@
   "keys": [
     {
       "state": "pastDue",
-      "shows": "past ?due|overdue"
+      "shows": "past ?due|overdue",
+      "due": "past"
     },
     {
       "state": "dueToday",
-      "shows": "today"
+      "shows": "today",
+      "due": "today"
     },
     {
       "state": "dueSoon",
-      "shows": "soon"
+      "shows": "soon",
+      "due": "soon"
     }
   ],
   "questions": [

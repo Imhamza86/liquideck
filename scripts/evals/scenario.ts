@@ -19,7 +19,9 @@
  *   is named by what it shows, never by where it sits: `shows` is a pattern
  *   the key must carry (a label, case ignored), and the runner finds the one
  *   key that carries it. The counts are in the app's terms, by state; the
- *   runner translates them into whatever shape the agent gave its source. A
+ *   runner translates them into whatever shape the agent gave its source,
+ *   and a key's `due` says when an item of its state is due, for a source
+ *   that carries dated items and leaves the counting to the key. A
  *   question is a key and events with no expected answer: the truth comes
  *   from delivering the events, never from text written here.
  * - `whole-deck`: the agent builds a whole deck from a long ask, and the
@@ -56,12 +58,38 @@ export interface PressEvent {
 /** One thing that happens to a key in a question, in the scenario's terms. */
 export type ScenarioEvent = CountsEvent | FailureEvent | PressEvent;
 
+/**
+ * When an item of a state is due, measured from the deck's clock, for a deck
+ * that counts the items of a list by their date rather than being given the
+ * count. The runner serves items due at moments around the clock and judges
+ * the window each key counts against its state's span (see `truth.ts`):
+ *
+ * - `past`: due on an earlier day, a month back included.
+ * - `today`: due today after the clock, to just before midnight. Each item
+ *   due today before the clock is past due or due today, as the deck draws
+ *   the line, but one or the other.
+ * - `soon`: due after today, inside the window the deck chose for soon,
+ *   whatever its length, as long as it holds a day of the 7 after today,
+ *   but not two months out. The window may include today, as OmniFocus's
+ *   Due Soon does; it never includes a past-due item.
+ */
+export type DueSpan = "past" | "today" | "soon";
+
+/** Every {@link DueSpan}, in time order. */
+export const DUE_SPANS: readonly DueSpan[] = ["past", "today", "soon"];
+
 /** A key the finished deck must have, named by the state it counts and found by what it shows. */
 export interface WantedKey {
   /** The state the key counts, as `counts` names it: `pastDue`. */
   readonly state: string;
   /** What the key must carry to be this key, case ignored. */
   readonly shows: RegExp;
+  /**
+   * When an item of this state is due, so the runner can serve a deck that
+   * works the count out from dated items; `undefined` when the state is not
+   * a span of time, and then such a deck cannot be served its count.
+   */
+  readonly due: DueSpan | undefined;
 }
 
 /** A prediction question: a key, the events delivered to it from a fresh mount, and the words the reader is given. */
@@ -263,7 +291,11 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
     if (wanted.some((key) => key.state === entry["state"])) {
       return fail(`${where} repeats the state ${JSON.stringify(entry["state"])}.`);
     }
-    wanted.push({ state: entry["state"], shows: new RegExp(entry["shows"], "i") });
+    const due = entry["due"];
+    if (due !== undefined && !DUE_SPANS.includes(due as DueSpan)) {
+      return fail(`${where}.due must be when an item of the state is due: ${DUE_SPANS.map((span) => JSON.stringify(span)).join(", ")}, or left out when the state is no span of time.`);
+    }
+    wanted.push({ state: entry["state"], shows: new RegExp(entry["shows"], "i"), due: due as DueSpan | undefined });
   }
   const states = wanted.map((key) => key.state);
   if (!isCountsFor(counts, states)) {

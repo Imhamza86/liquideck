@@ -499,12 +499,22 @@ persona says.
 ### How the truth is taken
 
 The agent picks the slots, so the keys are found by what they show: the
-runner serves every polled source distinct probe numbers in every field a
-count can be shown from, and the key on the starting page that matches a
-wanted key's pattern and shows one probe is that key, the probe naming the
-source and field it counts. Each wanted key must match exactly one placed
-key. The `keys` check then serves the scenario's counts and taps and holds
-each key.
+runner serves every polled source distinct pairs of probe numbers in every
+field a count can be shown from (a number field, or a list's length), and
+the key on the starting page that matches a wanted key's pattern and whose
+number follows one pair is that key, the pair naming the source and field
+it counts. A key that works its count out from dated items, such as tasks
+bucketed by when they are due, is found by serving items due at moments
+around the deck's clock and seeing which it counts, and its window is
+judged against the state the scenario says it counts; one that counts
+items its source marks with their state, or keeps only the items marked
+one way and counts those by date, is found by serving items with each
+mark. Each wanted key
+must match exactly one placed key. The `keys` check then serves three sets
+of counts, the scenario's among them, and taps and holds each key. A key
+whose count follows data the runner cannot serve a count through is not
+judged; one that shows a constant or nothing is wrong
+(`docs/fixtures.md`).
 
 Each question is delivered to a freshly started test deck, on a fixed
 clock, with every source served only the question's events and every

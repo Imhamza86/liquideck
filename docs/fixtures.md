@@ -36,8 +36,11 @@ make it a fixture rather than an example:
 
 The fixture, `counter-only`, holds one key, the counter, on the top-left key
 of its one page, with its test on the test deck. It is also the starter a
-user's project begins as: `pnpm run fix:starter` writes it, made standalone,
-into deck-kit's `skills/start-a-project/starter/`, and `pnpm run
+user's project begins as: `pnpm run fix:starter` writes it, made standalone
+(its framework dependencies named by version, the base `tsconfig.json`
+options folded in, and the workspace's `allowBuilds` in a
+`pnpm-workspace.yaml` of its own, since pnpm reads it nowhere else), into
+deck-kit's `skills/start-a-project/starter/`, and `pnpm run
 check:starter` fails when that copy differs, so a migration of the fixture
 is a migration of the starter in the same commit. Every eval run starts from
 it, and two recorded scenarios change it: `add-toggle` adds a toggle beside
@@ -244,8 +247,11 @@ A `count-keys` scenario (`omnifocus-counts`) also holds:
   the finished deck must have. A key is found by what it shows, never by
   its slot, since the agent chooses where it goes: `shows` is a
   case-insensitive pattern one of the key's texts must match, and the key
-  must show the number served in one of its source's count fields (an
-  integer, or a list's length), which becomes the field the key counts.
+  must show a count served in its source's own shape: a number field
+  (`integer` or `number`), a list's length, or the items of a list whose
+  items carry a date, which the key counts by when they are due. A key's
+  `due` (`past`, `today` or `soon`) says when an item of its state is due,
+  so the runner can serve such a list (see below).
 - `questions`: the prediction questions, each a key, the question in words,
   and events (`counts`, `tap`, `hold`, `failure`). No answer is written by
   hand; the runner takes the truth from the test deck, comparing the key's
@@ -292,7 +298,8 @@ a lockfile of its own and a `CLAUDE.md` saying it is an eval run, a
 baseline copy, a frozen copy of deck-kit, and empty Claude Code
 configuration directories for the agent and the reader. The project's
 framework dependencies name versions as a user's would, its own
-`pnpm-workspace.yaml` points them at the tarballs, and its `tsconfig.json`
+`pnpm-workspace.yaml` points them at the tarballs above the starter's own
+settings, and its `tsconfig.json`
 holds the base options its `extends` reached inside the workspace. So the
 agent can install packages, and `pnpm run check` runs with no word about
 installs.
@@ -362,6 +369,32 @@ reason under `relabelled`. Only `run.json` changes.
 
 When no wanted key is found, no question can be observed, so `score.ts`
 does not dispatch the reader and leaves every question unscored with the
-reason. A key's count may be an integer field of its source or the length
-of a list field: a probe or a count written into a list is that many valid
-elements.
+reason. A key's count may be a number field of its source (`integer` or
+`number`), the length of a list field (a probe or a count written into a
+list is that many valid elements), or the items of a list whose items say
+when each is due (a `date`, or a string field named for a due date, served
+an ISO date), counted by the key against the clock, or the items of a list
+marked with their state (a `oneOf` or a flag), counted by the mark. A key
+that keeps only items marked one way (active tasks) and counts those by
+date is found by sweeping the dated items with each mark set. Every
+number the runner serves is at most 9, small numbers first, and a count is
+read only where the key shows a number that follows what is served, so a
+digit in a label is never taken for a count, and a display capped at a
+number ("5+") is read as any count from it up. The runner learns which
+moments a dated key counts by serving items due at each of a set of
+moments around the deck's clock, from a month ago to two months out, with
+several on each side of the clock today, and items with no due date, and
+judges the key's window against its state's `due` (see `DueSpan` in
+`scripts/evals/scenario.ts`). It never takes a key's label for which items
+it counts, so a key that counts today's tasks under a past-due label
+fails. Every other date a source carries is the deck's clock. Every deck
+is loaded, and runs at its clock, in one zone, `SCORING_ZONE`, whatever
+zone the machine is in.
+
+The `keys` verdict is `null`, not judged, when a key's count follows data
+the runner cannot serve a count through, which it finds by trying: a string
+field (a count written as text), a feed's events, or a list whose items
+carry several dates and none named for a due date. A key that shows a
+constant, or nothing, is wrong. The message gives the reason and the
+source's shape, and the key's questions are left unscored with the same
+reason. It is neither a pass nor a failure.

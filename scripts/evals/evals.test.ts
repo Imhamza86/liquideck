@@ -89,6 +89,26 @@ describe("the omnifocus-counts scenario", () => {
     await writeFile(join(dir, "scenario.json"), JSON.stringify(raw));
     await expect(readAgentScenario(dir)).rejects.toThrow(/scenario\.json/);
   });
+
+  it("says when each state's items are due, past, today and soon, so a deck that counts dated tasks can be served", async () => {
+    expect((await omnifocusCounts()).keys.map((key) => [key.state, key.due])).toEqual([
+      ["pastDue", "past"],
+      ["dueToday", "today"],
+      ["dueSoon", "soon"],
+    ]);
+  });
+
+  it("refuses a key whose due is no span the runner knows, and reads one left out as no span of time", async () => {
+    const raw = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "scenario.json"), "utf8")) as { keys: Record<string, unknown>[] };
+    const write = async (due: unknown): Promise<string> => {
+      const dir = await mkdtemp(join(tmpdir(), "liquideck-scenario-"));
+      await writeFile(join(dir, "scenario.json"), JSON.stringify({ ...raw, keys: raw.keys.map((key, index) => (index === 0 ? { ...key, due } : key)) }));
+      return dir;
+    };
+    await expect(readAgentScenario(await write("yesterday"))).rejects.toThrow(/keys\[0\]\.due must be when an item of the state is due: "past", "today", "soon"/);
+    const scenario = await readAgentScenario(await write(undefined));
+    expect(scenario.grading === "count-keys" ? scenario.keys[0]?.due : "not count-keys").toBeUndefined();
+  });
 });
 
 describe("the results file", () => {
