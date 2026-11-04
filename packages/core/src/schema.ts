@@ -204,10 +204,11 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
     }
     const record: Record<string, unknown> = { ...value };
     for (const [field, property] of Object.entries(schema.properties)) {
-      if (record[field] === undefined && !schema.required.includes(field)) {
+      const present = Object.hasOwn(record, field);
+      if (!schema.required.includes(field) && (!present || record[field] === undefined)) {
         continue;
       }
-      if (!Object.hasOwn(record, field)) {
+      if (!present) {
         violations.push(`${path}.${field}: missing`);
         continue;
       }

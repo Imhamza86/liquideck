@@ -238,4 +238,12 @@ describe("fields named like an inherited property (#159: defineSource read inher
     const schema = schemaFor({ other: "string" });
     expect(schemaViolations(schema, { other: "x", [name]: 1 })).toEqual([`$.${name}: not in the schema`]);
   });
+
+  it.each(INHERITED_NAMES)("accepts an absent optional field named %s, and one present as undefined", (name) => {
+    const schema = schemaFor(shapeOf(`${name}?`));
+    expect(schemaViolations(schema, {})).toEqual([]);
+    expect(schemaViolations(schema, { [name]: undefined })).toEqual([]);
+    expect(schemaViolations(schema, { [name]: "here" })).toEqual([]);
+    expect(schemaViolations(schema, { [name]: 1 })).toEqual([`$.${name}: expected a string, got 1`]);
+  });
 });
