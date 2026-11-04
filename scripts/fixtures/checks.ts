@@ -116,7 +116,8 @@ export function checkDiffInScope(changes: ChangedPaths, allowedPaths: readonly s
  *
  * Runs the framework's own check (`checkPlaces` from `@liquideck/testing`,
  * the same check the project's `check:places` script runs) on the work
- * copy's `src/`. A failure lists each violation as the command prints it:
+ * copy's `src/`. A failure's message is one `places: N violation(s):` line
+ * followed by one line per violation, formatted by `formatPlaceViolation`:
  * the file and line, what was found, the rule and where the thing belongs.
  *
  * @param workdir - The work copy, after the change.

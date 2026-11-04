@@ -667,8 +667,11 @@ export function checkPlugin(files: PluginFiles): Finding[] {
 
 /**
  * Check that the example project keeps to its places, by the check a user
- * project runs. Each violation is a finding on its file, so a skill can
- * never quote an example that breaks the rules it teaches.
+ * project runs. Each violation is a finding on the example project
+ * (`deck-kit/examples`), whose problem is the violation as the command
+ * prints it, starting with the module's path inside the project and its
+ * line. So a skill can never quote an example that breaks the rules it
+ * teaches.
  *
  * @param root - The workspace root.
  */
