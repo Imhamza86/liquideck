@@ -124,3 +124,39 @@ the buttons, flows and layout that came before this model, against that
 arm's checkpoints. They are kept as they were scored: `pnpm run
 check:evals` checks their shape, and `score.ts` refuses to score them
 again.
+
+## Instrument changes
+
+A later results file or report points at a change by its heading here.
+Runs on either side of a change are not directly comparable on what that
+change affects.
+
+### 2026-11-04: counts read wherever a deck puts them, Dana's setup settled, a starter that reaches the deck
+
+Three changes, together, before the second baseline. The first baseline
+(`jsx-01` to `jsx-03`) ran before all three.
+
+- **The runner reads more decks** (`scripts/evals/truth.ts`). A count in a
+  `number` field, or worked out in the key from tasks with due dates, is
+  now found and served, and a deck the runner cannot read is reported as
+  not judged rather than as failing. This affects the `keys` check and how
+  many prediction questions are observed and scored: the first baseline's
+  `jsx-01` and `jsx-03` failed `keys` and lost 8 and 4 questions only
+  because of this. A deck that keeps one list of tasks per state is now
+  served tasks carrying their state's due date, so the data the reader is
+  shown differs. What the agent sees and may do is unchanged.
+- **Dana's setup is settled** (`persona` in `scenario.json`, and
+  "Answering about Dana's setup" above). Dana has OmniFocus Pro and no
+  custom perspectives, and every other setup question gets "I don't know,
+  whatever you recommend". This affects the design the agent builds (the
+  first baseline's runs chose per-state perspectives or Forecast on the
+  answer they got), so it affects the intent share, the presentation code
+  and the checkpoints that turn on the options offered.
+- **The starter has `dev` and `build:deck`** (`fixtures/counter-only`,
+  deck-kit's starter). The project the agent starts in carries the two
+  scripts, the simulator and plugin packages they need, a
+  `pnpm-workspace.yaml` that lets their install pass, and a README that
+  says what each does and no longer speaks of this repository. This
+  affects what the agent reads and can run from the start, what it can
+  tell Dana about seeing the deck, and the baseline the diff is taken
+  against.
