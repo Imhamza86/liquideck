@@ -154,7 +154,11 @@ describe("a source whose secret is missing", () => {
     const event = await createSource(needingKey(ran), { secretStore: storeWith({}), log }).refresh();
 
     expect(ran).toEqual([]);
-    expect(event).toEqual({ type: "failure", message: 'tasks needs the secret "mactsApiKey", which is not stored. Run: store-it mactsApiKey' });
+    expect(event).toEqual({
+      type: "failure",
+      message: 'tasks needs the secret "mactsApiKey", which is not stored. Run: store-it mactsApiKey',
+      missingSecret: { name: "mactsApiKey", howToStore: "Run: store-it mactsApiKey" },
+    });
     expect(entries).toEqual([{ source: "tasks", event }]);
   });
 
@@ -184,6 +188,7 @@ describe("a source whose secret is missing", () => {
     expect(event).toEqual({
       type: "failure",
       message: 'tasks needs the secret "mactsApiKey", which is not stored. This source was mounted with no secret store, so nothing can hand it one.',
+      missingSecret: { name: "mactsApiKey", howToStore: "This source was mounted with no secret store, so nothing can hand it one." },
     });
   });
 });

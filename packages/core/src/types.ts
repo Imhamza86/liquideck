@@ -58,6 +58,12 @@ export interface Source<Data> {
   /** The shape of its data, exactly as the source was defined with it, for tools that make data. */
   readonly shape: DataShape;
   /**
+   * The names of the secrets the source declares, in the order declared;
+   * empty when it needs none. Names only: a source never holds a secret's
+   * value.
+   */
+  readonly secrets: readonly string[];
+  /**
    * What an action expects this source's data to become. While the action
    * runs and until the first report fetched after it finished, every view
    * reads the data with the change laid over it; if the action fails, the
@@ -94,9 +100,26 @@ export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
 }
 
 /**
+ * A secret a source declares that the secret store does not hold, as a
+ * reading reports it: its name and how a person stores it. Never its value,
+ * which the deck does not have.
+ *
+ * @public
+ */
+export interface MissingSecret {
+  /** The secret's name, as the source declares it: `mactsApiKey`. */
+  readonly name: string;
+  /**
+   * How a person stores it, as the secret store says: one sentence, such
+   * as the command to pipe it into. It never contains a value.
+   */
+  readonly howToStore: string;
+}
+
+/**
  * What a view last heard from a source: the data (undefined before the
- * first), whether it is stale, and whether an expected change is laid over
- * it.
+ * first), whether it is stale, whether an expected change is laid over it,
+ * and which secret is missing when that is why it is stale.
  *
  * @public
  */
@@ -107,6 +130,14 @@ export interface Reading<Data> {
   readonly stale: boolean;
   /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
   readonly expected: boolean;
+  /**
+   * The secret the source could not be fetched or connected without, while
+   * that is why it is stale: a secret it declares is not stored, or is
+   * stored empty. `undefined` while the source is fresh, or stale for any
+   * other reason. A key shows it so a person can tell a missing secret from
+   * an app that stopped answering.
+   */
+  readonly missingSecret: MissingSecret | undefined;
 }
 
 /**

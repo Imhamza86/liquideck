@@ -24,8 +24,9 @@
  * - **The clock.** One `now` for the whole deck, read on the beat (the beat
  *   the clock is in). Expiries, `after`s, polls and reconnections happen
  *   on the way when the clock is advanced; `nextDue` says when the next is.
- * - **Data.** What each source last reported, whether it is stale, and the
- *   expected changes laid over it. An expected change lasts from the press
+ * - **Data.** What each source last reported, whether it is stale (and
+ *   which secret is missing, when that is why), and the expected changes
+ *   laid over it. An expected change lasts from the press
  *   until the first report *fetched after* its run finished, and is dropped
  *   at once if the run fails or is superseded in an exclusive group.
  * - **UI state.** One value per state definition (each definition belongs
@@ -54,10 +55,11 @@ import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { schemaFor, schemaViolations } from "./schema.js";
+import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type FeedInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
-import type { Do, Effects, Feed, Reading, Source, StateRef, View } from "./types.js";
+import type { Do, Effects, Feed, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
 
 /**
@@ -264,6 +266,12 @@ interface SourceState {
    * differs from this, so an outage reads as one line, not one per attempt.
    */
   failure: string | undefined;
+  /**
+   * The secret the world said it could not fetch or connect without, at
+   * the last failure; `undefined` after any other failure and once data
+   * arrives. A reading reports it only while the source is stale.
+   */
+  missingSecret: MissingSecret | undefined;
   version: number;
   /** For a feed: the next event's number. */
   seq: number;
@@ -724,7 +732,7 @@ class Running {
     const overlays = this.overlays.get(state.source) ?? [];
     let value = state.value;
     if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
-    return { value, stale: state.stale, expected: overlays.length > 0 };
+    return { value, stale: state.stale, expected: overlays.length > 0, missingSecret: state.stale ? state.missingSecret : undefined };
   }
 
   /**
@@ -748,6 +756,7 @@ class Running {
         value: undefined,
         stale: false,
         failure: undefined,
+        missingSecret: undefined,
         version: 0,
         seq: 1,
         everConnected: false,
@@ -824,6 +833,7 @@ class Running {
     }
     state.value = value;
     state.stale = false;
+    state.missingSecret = undefined;
     this.bumpSource(state);
   }
 
@@ -876,7 +886,8 @@ class Running {
    * outside the source's shape is a failed fetch: the source keeps its last
    * data, marked stale, and the log says what was outside. A failure is
    * logged once, again only when its reason changes, and a recovery is logged
-   * once.
+   * once. A fetch the world refused for a missing secret puts that secret on
+   * the source's reading.
    */
   private poll(state: SourceState): void {
     const internals = sourceInternals(state.source);
@@ -884,8 +895,9 @@ class Running {
     state.nextPollAt = undefined;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string) => {
+    const failed = (why: string, missingSecret?: MissingSecret) => {
       state.stale = true;
+      state.missingSecret = missingSecret;
       this.bumpSource(state);
       this.logFailure(state, why);
     };
@@ -904,7 +916,7 @@ class Running {
       (error: unknown) => {
         if (this.stopped) return;
         state.nextPollAt = this.clock + cadence;
-        failed(error instanceof Error ? error.message : String(error));
+        failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         this.changed();
       },
     );
@@ -928,16 +940,21 @@ class Running {
     this.log(`${state.source.name}: recovered`);
   }
 
-  /** Connect a feed through the world, and connect again when the connection ends or fails. */
+  /**
+   * Connect a feed through the world, and connect again when the connection
+   * ends or fails. A connection the world refused for a missing secret puts
+   * that secret on the feed's reading.
+   */
   private connect(state: SourceState): void {
     state.nextConnectAt = undefined;
     const controller = new AbortController();
     state.connection = controller;
     this.markConnected(state);
-    const again = (failed: boolean, why?: string) => {
+    const again = (failed: boolean, why?: string, missingSecret?: MissingSecret) => {
       if (this.stopped || state.connection !== controller) return;
       state.connection = undefined;
       state.stale = true;
+      state.missingSecret = missingSecret;
       this.bumpSource(state);
       if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
@@ -958,7 +975,7 @@ class Running {
       })
       .then(
         () => { again(false); },
-        (error: unknown) => { again(true, error instanceof Error ? error.message : String(error)); },
+        (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
       );
   }
 
@@ -1449,4 +1466,9 @@ class Running {
 /** An action's expected changes, as a list. */
 function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P[] {
   return patches === undefined ? [] : Array.isArray(patches) ? (patches as readonly P[]) : [patches as P];
+}
+
+/** The secret a world's rejection says was missing, or `undefined` for any other failure. */
+function missingSecretOf(error: unknown): MissingSecret | undefined {
+  return error instanceof MissingSecretError ? error.missing : undefined;
 }

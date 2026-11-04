@@ -3,6 +3,7 @@
  * sources and action groups declare. A leaf, so the live world and the
  * polled-source machinery it drives share one contract.
  */
+import type { MissingSecret } from "./types.js";
 
 /**
  * Where the live world reads the secrets a source or action group declares.
@@ -39,4 +40,31 @@ export interface SecretStore {
    * appends it to the failure for a missing secret.
    */
   howToStore(name: string): string;
+}
+
+/**
+ * Why a world could not fetch a source, connect a feed or perform a run: a
+ * secret it declares is not stored, or is stored empty.
+ *
+ * A world rejects with this, rather than a plain error, so the deck can
+ * tell a missing secret from any other failure and report which one on the
+ * source's reading. Its message names the secret and says how to store it;
+ * like {@link MissingSecret}, it never holds a value.
+ *
+ * @public
+ */
+export class MissingSecretError extends Error {
+  /** The secret that is missing, and how a person stores it. */
+  readonly missing: MissingSecret;
+
+  /**
+   * @param who - What declares the secret, as the message names it: a
+   * source's name, or an action's.
+   * @param missing - The secret's name, and how a person stores it.
+   */
+  constructor(who: string, missing: MissingSecret) {
+    super(`${who} needs the secret ${JSON.stringify(missing.name)}, which is not stored. ${missing.howToStore}`);
+    this.name = "MissingSecretError";
+    this.missing = { name: missing.name, howToStore: missing.howToStore };
+  }
 }
