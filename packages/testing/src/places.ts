@@ -119,9 +119,10 @@ export interface PlaceViolation {
    * calls (`imports ../keys/ring.js, which is in src/keys/`,
    * `imports node:child_process`, `imports defineActions from @liquideck/core`,
    * `re-exports action from @liquideck/core`, `calls fetch`), or that it
-   * `is in no place`. A module's re-export (`export ... from`) is worded as
-   * an import, and a function of `@liquideck/core` read from a namespace
-   * import as `imports`.
+   * `is in no place`. A re-export from a project module or a Node module
+   * (`export { ring } from "../keys/ring.js"`) is worded as an import, and a
+   * function of `@liquideck/core` read from a namespace import as
+   * `imports`.
    */
   readonly found: string;
   /** What to do about it, in words, naming the place the thing belongs in. */
@@ -369,10 +370,10 @@ function byFileAndLine(a: PlaceViolation, b: PlaceViolation): number {
  * Check a user project against its places.
  *
  * Reads every module under `src/` (TypeScript and JavaScript, JSX
- * included) and reports each that sits in no place, and each import or
- * call in a placed module that breaks a rule of {@link PlaceRule}. A module
- * in no place is reported once, for where it is; its imports are judged
- * once it is in a place.
+ * included) and reports each that sits in no place, and each import,
+ * re-export or call in a placed module that breaks a rule of
+ * {@link PlaceRule}. A module in no place is reported once, for where it
+ * is; its imports are judged once it is in a place.
  *
  * What it does not see: anything outside `src/` (so `test/` may import
  * anything), any `node_modules` directory under `src/`, declaration files
@@ -381,8 +382,9 @@ function byFileAndLine(a: PlaceViolation, b: PlaceViolation): number {
  * reported. It resolves only relative imports (`./` and `../`), by
  * path, so an import through a `tsconfig.json` path alias, a `#` import
  * from the package's `imports` field, or an import of the project by its
- * own package name is not followed, and a source importing the designer's
- * modules that way is not reported.
+ * own package name is not followed, and a module under `src/sources/` that
+ * imports from `src/keys/`, `src/state/`, `src/roles.ts`, `src/style.ts` or
+ * `src/deck.ts` that way is not reported.
  *
  * @param projectDir - The user project's root, the directory holding `src/`. A relative path is resolved against the current working directory.
  * @returns Every violation, sorted by file and line; empty when the project keeps to its places. Rejects with an Error when `projectDir` has no `src/` directory, or when `typescript`, this package's peer dependency, cannot be loaded.
