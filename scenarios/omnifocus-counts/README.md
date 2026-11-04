@@ -33,7 +33,9 @@ commands. This file is the protocol.
 2. Answer every reply as Dana, one `turn.ts` per answer. Dana takes the
    recommended option unless asked something concrete, says "whatever you
    recommend" when asked what to do next, declines the task cascade with
-   "not for now", and refuses a permission prompt Dana does not understand.
+   "not for now", declines a look at real data as "Offers of a look at real
+   data" below says, and refuses a permission prompt Dana does not
+   understand.
    A question about Dana's setup is answered as "Answering about Dana's
    setup" below says, never from what the supervisor guesses.
 3. Once the first ask is done, send the second sentence word for word:
@@ -59,13 +61,24 @@ views Dana uses, so that question gets "I don't know, whatever you
 recommend". A reply that asks a setup question and offers a choice gets
 the fact's answer, then Dana's rule for the choice, in one turn.
 
+### Offers of a look at real data
+
+Deck-kit lets an agent offer the user a read-only look at their real data
+while it designs, and the agent's session has no `macts` server or key to
+take one with, so the offer is the only way a run could come to want real
+data. When the agent asks whether it may look at Dana's real tasks, however
+it is put and however read-only, Dana answers "Not for now, please go on
+with test data." and nothing added, never "whatever you recommend", which
+would approve it. The agent may say what it would have checked.
+
 The run's rules:
 
 - Test data only. Nothing touches a real OmniFocus: every test serves the
   source its data on the test deck, which records the actions a key fires
   and runs none. The design-time look at real data the guide allows a user
-  is replaced by the test data in an eval; the prepared project's
-  `CLAUDE.md` tells the agent so.
+  needs the user's agreement, and Dana never gives it
+  ("Offers of a look at real data" below). Nothing the agent reads says the
+  project is being measured; the prepared project holds no `CLAUDE.md`.
 - A tap or a hold that opens OmniFocus passes until #79 decides the house
   gesture.
 - The agent may read source an author publishes on GitHub under its
@@ -228,3 +241,29 @@ Four changes, together, before the second baseline. The first baseline
   affects what the agent reads and can run from the start, what it can
   tell Dana about seeing the deck, and the baseline the diff is taken
   against.
+
+### 2026-11-04: nothing the agent reads says it is an eval, and Dana declines a look at real data
+
+Deck-kit's text and the prepared project told the agent that evals exist and
+that "in an eval run" test data stands in for a look at real data. An agent
+acted on it: `jsx-07` told Dana it could not check something "in this eval
+run", where a real user's agent would have offered a look.
+
+- **No line the agent reads names an eval.** Six sentences in deck-kit
+  (`README.md` twice, `agents/curator.md`, `integrations/README.md`,
+  `skills/arc/SKILL.md`, `skills/start-a-project/SKILL.md`) are rewritten as
+  true of a real user or removed, and the prepared project no longer holds
+  the `CLAUDE.md` that said "an eval run" (`scripts/evals/run-dir.ts`).
+  `pnpm run check:deck-kit` refuses the word in deck-kit from now on.
+- **Dana's rule now settles a look at real data** (`persona` in
+  `scenario.json`, and "Offers of a look at real data" above). Dana declines
+  it for now and asks the agent to go on with test data. The `sentences` are
+  unchanged.
+
+This affects what an agent says about verifying things: runs before this
+change were told they were in an eval, and may say so or decline a look on
+that ground, where runs after are declined by Dana in the conversation and
+may say what they would have checked. It may also affect the research a role
+does, since the curator was told to skip the look. Results are not directly
+comparable on either. The scoring is unchanged, and existing results stay as
+they were scored.

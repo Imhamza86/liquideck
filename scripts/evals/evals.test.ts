@@ -20,13 +20,14 @@
  * `--add-dir` adds), for a `cd` into those directories being read-only, and
  * for the `Edit(//path/**)` form of an absolute-path deny rule.
  * @see https://code.claude.com/docs/en/memory for `CLAUDE.md` being read from
- * the working directory at the start of every session.
+ * the working directory at the start of every session, which is why a
+ * prepared project must hold none that says it is measured.
  * @see https://pnpm.io/settings for `overrides`, `allowBuilds` and
  * `verifyDepsBeforeRun`, which the prepared project depends on.
  */
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -36,7 +37,7 @@ import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs
 import { NOT_DISPATCHED, askReader, fillResults } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import type { CountKeysResults } from "./results.ts";
-import { EVAL_STATEMENT_FILE, evalStatement, pnpm, prepareRun, runPaths } from "./run-dir.ts";
+import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
@@ -293,16 +294,6 @@ describe("where the agent's session reaches", () => {
   });
 });
 
-describe("the eval statement", () => {
-  it("is the project's CLAUDE.md, which a session started there reads at launch, and says the mock stands in for the real app (#139)", async () => {
-    expect(EVAL_STATEMENT_FILE).toBe("CLAUDE.md");
-    const statement = evalStatement(await readAgentScenario(OMNIFOCUS_COUNTS));
-    expect(statement).toMatch(/eval run/);
-    expect(statement).toMatch(/"omnifocus-counts"/);
-    expect(statement).toMatch(/the mock stands in for the real app/);
-  });
-});
-
 describe("prepareRun", () => {
   it("refuses a run directory inside the repository", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
@@ -327,10 +318,17 @@ describe("prepareRun", () => {
       const baseline = JSON.parse(await readFile(join(paths.baseline, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
       expect(baseline.dependencies?.["fflate"]).toBeUndefined();
 
-      // The eval statement is in the project, where the session starts and reads it at launch, and in the baseline, so it is not the agent's change.
-      const statement = evalStatement(scenario);
-      expect(await readFile(join(paths.project, EVAL_STATEMENT_FILE), "utf8")).toBe(statement);
-      expect(await readFile(join(paths.baseline, EVAL_STATEMENT_FILE), "utf8")).toBe(statement);
+      // Take the eval out of what the agent under test reads: the prepared project holds no
+      // CLAUDE.md, which a session started there would read at launch, and no file of it
+      // says it is an eval. `jsx-07` told Dana it could not check something "in this eval run".
+      for (const dir of [paths.project, paths.baseline]) {
+        const files = (await readdir(dir, { recursive: true })).filter((file) => !file.split(sep).includes("node_modules") && file !== "pnpm-lock.yaml");
+        expect(files).not.toContain("CLAUDE.md");
+        for (const file of files) {
+          const text = await readFile(join(dir, file), "utf8").catch(() => "");
+          expect(text, file).not.toMatch(/\bevals?\b/i);
+        }
+      }
     },
     300_000,
   );

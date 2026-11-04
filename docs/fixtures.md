@@ -294,7 +294,7 @@ node scripts/evals/scrutinize.ts <run-dir>
 under the system's temporary directory): the framework packed as tarballs,
 the scenario's fixture as a standalone project, made by the function that
 makes deck-kit's starter (`scripts/starter/starter.ts`), installed against them with
-a lockfile of its own and a `CLAUDE.md` saying it is an eval run, a
+a lockfile of its own (and no instruction file of the run's own, since nothing the agent reads may say it is measured), a
 baseline copy, a frozen copy of deck-kit, and empty Claude Code
 configuration directories for the agent and the reader. The project's
 framework dependencies name versions as a user's would, its own

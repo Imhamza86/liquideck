@@ -19,10 +19,12 @@
  *   framework dependencies name versions, as a user's would, and its
  *   `tsconfig.json` holds the workspace's base options itself, since the
  *   `extends` path that reached them from `fixtures/` reaches nothing from
- *   here. Beside it the run adds only what an eval needs: the lines of its
- *   `pnpm-workspace.yaml` that point the framework at the tarballs, and a
- *   `CLAUDE.md` saying it is an eval run (see {@link evalStatement}). It is
+ *   here. Beside it the run adds only the lines of its
+ *   `pnpm-workspace.yaml` that point the framework at the tarballs. It is
  *   installed, with a lockfile of its own. This is where the agent works.
+ *   Nothing in it, or in the frozen deck-kit, says the project is being
+ *   measured: what keeps a run off the user's real apps is the session's
+ *   permissions and the supervisor's persona, never a line the agent reads.
  * - `baseline/`: the project as the agent first saw it, without
  *   `node_modules`, so the agent's change is the difference between the two.
  * - `deck-kit/`: a copy of the repository's `deck-kit/` plugin, frozen for
@@ -54,37 +56,6 @@ const run = promisify(execFile);
 
 /** Identity tag for the YAML the prepare step writes, for editors and linters. */
 const yaml = String.raw;
-
-/** Identity tag for the markdown the prepare step writes, for editors and linters. */
-const md = String.raw;
-
-/**
- * The file in the project that tells the agent it is in an eval run. It is
- * `CLAUDE.md` because Claude Code reads that file from its working directory
- * at the start of every session, so the agent finds it without being told
- * where to look.
- */
-export const EVAL_STATEMENT_FILE = "CLAUDE.md";
-
-/**
- * What the project tells the agent about the run: that it is an eval of the
- * scenario, and that the mock stands in for the real app, so the design-time
- * look at real data that deck-kit allows a user is neither offered nor
- * taken. Written before the baseline is copied, so it is not the agent's
- * change.
- *
- * @param scenario - The scenario the run is of.
- * @returns The file's text.
- */
-export function evalStatement(scenario: AgentScenario): string {
-  return md`# An eval run
-
-This project is being built in an eval run of LiquiDeck's "${scenario.name}"
-scenario. In an eval run the mock stands in for the real app: no role reads
-the real app at design time or offers the user a look at its data, and no
-test, check or command touches it. Deck-kit says the same of an eval run.
-`;
-}
 
 /** Where runs go when the supervisor names no directory. */
 export const DEFAULT_RUNS_DIR = join(tmpdir(), "liquideck-runs");
@@ -336,8 +307,8 @@ async function copyProject(from: string, to: string): Promise<void> {
  * repository.
  * @returns The run's paths.
  * @throws Error when the directory
- * exists or lies inside the repository, a package is not built, the fixture
- * already carries the eval statement's file, or the install fails.
+ * exists or lies inside the repository, a package is not built, or the
+ * install fails.
  */
 export async function prepareRun(root: string, scenario: AgentScenario, dir: string): Promise<RunPaths> {
   const { fixture } = scenario;
@@ -357,11 +328,6 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   const project = await standaloneProject(fixtureDir, versions);
   await writeProjectFiles(paths.project, project);
   await writeFile(join(paths.project, "pnpm-workspace.yaml"), workspaceYaml(packed, project.get("pnpm-workspace.yaml")?.toString("utf8")));
-  const statement = join(paths.project, EVAL_STATEMENT_FILE);
-  if (await stat(statement).then(() => true, () => false)) {
-    throw new Error(`${fixtureDir} already has a ${EVAL_STATEMENT_FILE}; the eval statement needs that file for itself.`);
-  }
-  await writeFile(statement, evalStatement(scenario));
   const installed = await pnpm(paths.project, ["install"]);
   if (!installed.ok) {
     throw new Error(`pnpm install failed in ${paths.project}:\n${installed.output}`);
