@@ -54,15 +54,23 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  * - `sources-know-nothing-of-the-deck`: a module under `src/sources/`
  *   imports nothing from `src/keys/`, `src/state/`, `src/roles.ts`,
  *   `src/style.ts` or `src/deck.ts`, not even a type.
- * - `made-in-its-place`: these functions of `@liquideck/core`, imported
- *   by name or used through a namespace import, are imported only where
- *   what they make lives: `defineSource`, `defineFeed`, `defineActions`
- *   and `action` in `src/sources/`; `key`, `dial`, `stripLayer` and
- *   `container` in `src/keys/`; `state` in `src/state/` or `src/keys/`;
- *   `defineRoles` in `src/roles.ts`; `defineStyle` in `src/style.ts`;
- *   `defineDeck` and `page` in `src/deck.ts`. Every other export of the
- *   package may be imported anywhere, and a type-only import is never
- *   judged.
+ * - `made-in-its-place`: these functions of `@liquideck/core` are taken
+ *   only where what they make lives: `defineSource`, `defineFeed`,
+ *   `defineActions` and `action` in `src/sources/`; `key`, `dial`,
+ *   `stripLayer` and `container` in `src/keys/`; `state` in `src/state/`
+ *   or `src/keys/`; `defineRoles` in `src/roles.ts`; `defineStyle` in
+ *   `src/style.ts`; `defineDeck` and `page` in `src/deck.ts`. Every other
+ *   export of the package may be taken anywhere. The check sees a function
+ *   taken by a named import (`import { action } from "@liquideck/core"`,
+ *   under its own name or another), by a named re-export
+ *   (`export { action } from "@liquideck/core"`), and by a property of a
+ *   namespace import (`import * as core from "@liquideck/core"`, then
+ *   `core.action`). It does not see a type-only import or re-export, which
+ *   takes no value; `export * from "@liquideck/core"` or
+ *   `export * as core from "@liquideck/core"`; a function destructured from
+ *   a namespace import (`const { action } = core`); a dynamic
+ *   `import("@liquideck/core")` or `require`; or the package reached
+ *   through another module that re-exports it.
  * - `only-sources-and-actions-reach-the-world`: outside `src/sources/`,
  *   which holds the sources and their actions, no module imports
  *   `child_process`, `http`, `https` or `http2` (with or without the
@@ -190,10 +198,12 @@ interface ModuleImport {
   readonly typeOnly: boolean;
 }
 
-/** One value imported from `@liquideck/core`: a named import, or a property of a namespace import. */
+/** One value taken from `@liquideck/core`: a named import, a property of a namespace import, or a named re-export. */
 interface CoreImport {
   readonly name: string;
   readonly line: number;
+  /** How the module takes it, as a violation says it. */
+  readonly how: "imports" | "re-exports";
 }
 
 /** What the check needs of one module. */
@@ -242,8 +252,14 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
         coreNamespaces.add(bindings.name.text);
       } else {
         for (const element of bindings.elements) {
-          if (!element.isTypeOnly) coreImports.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element) });
+          if (!element.isTypeOnly) coreImports.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element), how: "imports" });
         }
+      }
+    } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === CORE) {
+      const clause = statement.exportClause;
+      if (statement.isTypeOnly || clause === undefined || !ts.isNamedExports(clause)) continue;
+      for (const element of clause.elements) {
+        if (!element.isTypeOnly) coreImports.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element), how: "re-exports" });
       }
     }
   }
@@ -270,7 +286,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
         fetches.push(lineOf(node));
       }
     } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && coreNamespaces.has(node.expression.text)) {
-      coreImports.push({ name: node.name.text, line: lineOf(node) });
+      coreImports.push({ name: node.name.text, line: lineOf(node), how: "imports" });
     }
     ts.forEachChild(node, visit);
   };
@@ -297,10 +313,10 @@ function violationsOf(file: string, place: PlacePath, facts: ModuleFacts): Place
       violations.push({ rule: "only-sources-and-actions-reach-the-world", file, line, found: "calls fetch", remedy: WORLD_REMEDY });
     }
   }
-  for (const { name, line } of facts.coreImports) {
+  for (const { name, line, how } of facts.coreImports) {
     const placed = PLACED_FUNCTIONS.find((each) => each.names.includes(name));
     if (placed !== undefined && !placed.places.includes(place)) {
-      violations.push({ rule: "made-in-its-place", file, line, found: `imports ${name} from ${CORE}`, remedy: placed.remedy });
+      violations.push({ rule: "made-in-its-place", file, line, found: `${how} ${name} from ${CORE}`, remedy: placed.remedy });
     }
   }
   return violations;
@@ -335,8 +351,10 @@ function byFileAndLine(a: PlaceViolation, b: PlaceViolation): number {
  * once it is in a place.
  *
  * What it does not see: anything outside `src/` (so `test/` may import
- * anything), any `node_modules` directory under `src/`, and declaration
- * files (`.d.ts`). It resolves only relative imports (`./` and `../`), by
+ * anything), any `node_modules` directory under `src/`, declaration files
+ * (`.d.ts`), and symbolic links: a symlinked module or directory under
+ * `src/` is skipped, so a module in no place reached that way is not
+ * reported. It resolves only relative imports (`./` and `../`), by
  * path, so an import through a `tsconfig.json` path alias, a `#` import
  * from the package's `imports` field, or an import of the project by its
  * own package name is not followed, and a source importing the designer's

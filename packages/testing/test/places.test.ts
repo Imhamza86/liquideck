@@ -9,7 +9,8 @@
  * @see ../../../deck-kit/agents/designer.md "Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own."
  * @see ../../../deck-kit/agents/curator.md "a source or an action imports nothing the designer writes"
  */
-import { relative } from "node:path";
+import { symlink } from "node:fs/promises";
+import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -62,6 +63,17 @@ describe("checkPlaces", () => {
         "src/deck.ts (pages, placements, dials, the strip and the deck)",
       ]) {
         expect(violations[0]?.remedy).toContain(place);
+      }
+    });
+
+    it("skips a symbolic link under src/, so a module in no place reached through one is not reported", async () => {
+      const project = await writeProject({ ...IN_PLACE, "outside/helpers.ts": "export {};\n", "outside/lib/more.ts": "export {};\n" });
+      try {
+        await symlink(join(project.dir, "outside", "helpers.ts"), join(project.dir, "src", "helpers.ts"));
+        await symlink(join(project.dir, "outside", "lib"), join(project.dir, "src", "lib"), "dir");
+        expect(await checkPlaces(project.dir)).toEqual([]);
+      } finally {
+        await project.remove();
       }
     });
 
@@ -157,6 +169,28 @@ describe("checkPlaces", () => {
     it("sees a placed function reached through a namespace import, at the line it is used", async () => {
       const violations = await violationsWith({ "src/keys/ns.ts": 'import * as core from "@liquideck/core";\n\nexport const tasks = core.defineSource;\nexport const words = core.Words;\n' });
       expect(brief(violations)).toEqual(["src/keys/ns.ts:3 made-in-its-place imports defineSource from @liquideck/core"]);
+    });
+
+    it("reports a placed function re-exported outside its place, under its own name or another", async () => {
+      // A re-export makes the function available from the wrong place, so a key could hand out an action (review of the places check).
+      const violations = await violationsWith({
+        "src/keys/again.ts": 'export { action, defineActions as actions } from "@liquideck/core";\nexport { Words, type defineSource } from "@liquideck/core";\nexport type { key } from "@liquideck/core";\n',
+      });
+      expect(brief(violations)).toEqual([
+        "src/keys/again.ts:1 made-in-its-place re-exports action from @liquideck/core",
+        "src/keys/again.ts:1 made-in-its-place re-exports defineActions from @liquideck/core",
+      ]);
+      expect(violations[0]?.remedy).toBe("Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.");
+    });
+
+    it("lets a placed function be re-exported in its own place, and leaves export * and a destructured namespace unjudged", async () => {
+      expect(
+        await violationsWith({
+          "src/sources/again.ts": 'export { action, defineSource } from "@liquideck/core";\n',
+          "src/keys/all.ts": 'export * from "@liquideck/core";\nexport * as core from "@liquideck/core";\n',
+          "src/keys/destructured.ts": 'import * as core from "@liquideck/core";\nexport const { Words } = core;\nconst { defineActions } = core;\nvoid defineActions;\n',
+        }),
+      ).toEqual([]);
     });
 
     it("ignores a type-only import, and the functions the model gives no place: drawing, placements, showPage, step", async () => {
