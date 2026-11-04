@@ -369,3 +369,14 @@ describe("a missing secret (#122)", () => {
     expect(live.key(0, 1).texts).toEqual(["fresh"]);
   });
 });
+
+describe("logged, read as a copy", () => {
+  it("gives each read its own list, so a test holding one does not see it change", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    const before = live.logged;
+    await live.fail(counts, "not running");
+    await live.advance(30_000);
+    expect(before).toEqual([]);
+    expect(live.logged).toEqual(["counts: not running"]);
+  });
+});

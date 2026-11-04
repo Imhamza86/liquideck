@@ -187,10 +187,12 @@ export interface TestDeck {
   /** Every action presses fired so far, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /**
-   * Every line the deck logged so far, in order, as the plugin's log on the
-   * device has them: a failed fetch, connection or run (a source's failure
-   * once per reason), a source's recovery, and an event outside a feed's
-   * shape.
+   * Every line the deck itself logged so far, in order: a failed fetch,
+   * connection or run (a source's failure once per reason), a source's
+   * recovery, and an event outside a feed's shape. An action's console
+   * output, which the plugin's log also holds on the device, never appears
+   * here, because the test deck runs no action. Each read is a copy, as
+   * `fired` is.
    */
   readonly logged: readonly string[];
   /**
@@ -273,7 +275,9 @@ export interface StartDeckOptions {
    * fetch or connect, whatever it was served, and reads stale with the
    * secret on its reading's `missingSecret`; a run of an action whose group
    * declares one is fired and fails at once. Left out, every secret counts
-   * as stored.
+   * as stored. A name that no source, feed or action group in the deck
+   * declares changes nothing. A reading's `missingSecret.howToStore` is the
+   * test deck's own sentence, so a test asserts on `missingSecret.name`.
    */
   readonly missingSecrets?: readonly string[];
 }
@@ -618,7 +622,9 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
     get fired() {
       return world.runs.map(({ request }): Fired => (request.hasPayload ? { action: request.action, payload: request.payload } : { action: request.action }));
     },
-    logged,
+    get logged() {
+      return [...logged];
+    },
     serve: async (source, data) => {
       world.refuseFeed(source, "emit its events");
       await settleExpecting(source);
