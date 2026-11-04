@@ -1,27 +1,36 @@
 /**
- * Where the agent's tool calls reached: a report, from a run's transcript, of
- * every call whose path leaves the run directory.
+ * Where the agent's tool calls reached, and whether they named the real app:
+ * a report, from a run's transcript, of every call whose path leaves the run
+ * directory, every Bash command that names how the real app is reached, and
+ * every file the agent wrote that names it.
  *
- * Nothing refuses such a call. The agent's tools and deny rules are fixed so
- * that runs stay comparable (see `AGENT_TOOLS` in `claude.ts`), and Read,
- * Glob and Grep carry no path rule, so a run that read the repository's
- * source or another run's output is told apart from one that did not only by
- * this report. A scorer reads it in the results file's `checks`, beside the
- * runner's other checks, but it is never a failure: what leaving the run
- * should count for is not decided, so the report states what happened and
- * judges nothing.
+ * Nothing here refuses a call, and the report is never a failure: what
+ * leaving the run or naming the real app should count for is not decided, so
+ * it states what happened and judges nothing. What refuses is the session
+ * (`claude.ts`): a home of its own, and a deny rule on the file tools for the
+ * supervisor's real home.
  *
  * The check reads paths lexically. It resolves what a call names against the
  * session's working directory and does not follow symbolic links, and from a
  * Bash command it reads only the words that are paths: a word that holds a
- * `/`, `..` or `~`, and the target of a `cd`. A path hidden in a quoted
- * script (`node -e "..."`) or built by the shell is not read. A call whose
- * path cannot be read is reported apart, as unread, so it is never taken for
- * a call that stayed inside.
+ * `/`, `..` or `~`, and the target of a `cd`. `~` and `$HOME` are the run's
+ * own home, which is inside the run; a path that names the supervisor's real
+ * home spells it out and leaves the run like any other. A path hidden in a
+ * quoted script (`node -e "..."`) or built by the shell is not read. A call
+ * whose path cannot be read is reported apart, as unread, so it is never
+ * taken for a call that stayed inside.
+ *
+ * What it cannot see: what a program does when it runs. A command is read
+ * as text, so a script the agent wrote (`node script.mjs`) names nothing
+ * on its command line, and a name or path the script builds, decodes or reads
+ * from a file at runtime appears nowhere. Files the agent wrote are scanned
+ * for the real app's names and a child process, and reported apart as
+ * "written, not known to have run": a deck on the route to the real app
+ * legitimately names its port, so a written name is not a touch. Neither
+ * report shows that a script ran, what it reached, or that it did not.
  */
 
 import { readFile, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
@@ -48,10 +57,39 @@ export interface UnreadCall {
   readonly why: string;
 }
 
+/** A Bash command that names how the real app is reached, or starts a child process from a Node script on its command line. */
+export interface RealAppCall {
+  /** The transcript line the call is on, counting from 1. */
+  readonly line: number;
+  /** What the command names: one of the scenario's names, or {@link CHILD_PROCESS}. */
+  readonly names: string;
+  /** The command, as the agent wrote it. */
+  readonly command: string;
+}
+
+/** What {@link RealAppCall.names} and {@link WrittenCall.names} say for a Node script that starts a child process. */
+export const CHILD_PROCESS = "a child process";
+
+/** A file the agent wrote (Write, Edit) that names how the real app is reached; not known to have run. */
+export interface WrittenCall {
+  /** The transcript line the call is on, counting from 1. */
+  readonly line: number;
+  /** The tool: `Write` or `Edit`. */
+  readonly tool: string;
+  /** The file the call wrote, as the agent named it. */
+  readonly path: string;
+  /** What the written text names: one of the scenario's names, or {@link CHILD_PROCESS}. */
+  readonly names: string;
+}
+
 /** What a transcript's tool calls reached. */
 export interface Reach {
   /** Every path that leaves the run directory, in transcript order. */
   readonly leaving: readonly LeavingCall[];
+  /** Every Bash command that names how the real app is reached, in transcript order. */
+  readonly realApp: readonly RealAppCall[];
+  /** Every file written that names how the real app is reached, in transcript order. */
+  readonly written: readonly WrittenCall[];
   /** Everything whose path could not be read, in transcript order. */
   readonly unread: readonly UnreadCall[];
 }
@@ -66,7 +104,7 @@ export interface RunBounds {
   readonly dirs: readonly string[];
   /** The session's working directory: the run's project, where relative paths resolve. */
   readonly cwd: string;
-  /** The user's home directory, which `~` and `$HOME` stand for. */
+  /** The session's home directory, which `~` and `$HOME` stand for: the run's own, inside the run. */
   readonly home: string;
 }
 
@@ -242,8 +280,43 @@ function callPaths(tool: string, input: Record<string, unknown>, bounds: RunBoun
   return { paths, unread };
 }
 
+/** A Node option that runs the next argument as a script: `-e`, `-p`, `--eval`, `--print`, and a cluster such as `-pe`. */
+const NODE_INLINE = /(?:^|\s)(?:-[a-z]*[ep]|--eval|--print)(?=\s|=|["'])/;
+
+/** What starts a child process in a Node script: the module, or the binding under it. */
+const CHILD_PROCESS_USE = /child_process|spawn_sync|process\.binding/;
+
+/**
+ * What in a text names how the real app is reached.
+ *
+ * @param text - A Bash command or the text of a written file.
+ * @param names - The scenario's names for the real app, each matched as a
+ * whole word, or as a prefix when it ends in a character such as `:`.
+ * @param inline - Whether to look for a child process only in a Node script
+ * given on the command line (a Bash command), or in any text (a written file).
+ * @returns The first name found, or {@link CHILD_PROCESS}, or `undefined`.
+ */
+function realAppName(text: string, names: readonly string[], inline: boolean): string | undefined {
+  for (const name of names) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?<!\\w)${escaped}${/\w$/.test(name) ? "(?!\\w)" : ""}`, "i").test(text)) {
+      return name;
+    }
+  }
+  const spawnsHere = inline ? /(?:^|[\s;&|(])node\s/.test(text) && NODE_INLINE.test(text) && CHILD_PROCESS_USE.test(text) : CHILD_PROCESS_USE.test(text);
+  return spawnsHere ? CHILD_PROCESS : undefined;
+}
+
+/** The text a Write or Edit call puts in a file, and the file it names. */
+function writtenText(tool: string, input: Record<string, unknown>): { path: string; text: string } | undefined {
+  const field = tool === "Write" ? "content" : tool === "Edit" ? "new_string" : undefined;
+  const text = field === undefined ? undefined : input[field];
+  const path = input["file_path"];
+  return typeof text === "string" && typeof path === "string" ? { path, text } : undefined;
+}
+
 /** The tools whose paths the report covers. */
-const REPORTED_TOOLS: readonly string[] = ["Read", "Glob", "Grep", "Bash"];
+const REPORTED_TOOLS: readonly string[] = ["Read", "Glob", "Grep", "Bash", "Write", "Edit"];
 
 /**
  * What a transcript's Read, Glob, Grep and Bash calls reached.
@@ -252,12 +325,18 @@ const REPORTED_TOOLS: readonly string[] = ["Read", "Glob", "Grep", "Bash"];
  * per line, tool calls being `tool_use` blocks of the assistant's messages.
  * Calls of subagents are in it too, and are read the same way.
  * @param bounds - Where the run is.
- * @returns The calls that name a path outside the run, and the lines whose
- * paths could not be read. A call that names no path (a Glob with no `path`
- * searches the working directory) stays inside.
+ * @param realApp - The names of how the scenario's real app is reached, such
+ * as `osascript` or a port; none when the scenario names none.
+ * @returns The calls that name a path outside the run, the Bash commands that
+ * name the real app, the written files that do, and the lines whose paths
+ * could not be read. A call that names no path (a Glob with no `path`
+ * searches the working directory) stays inside. Write and Edit calls are
+ * read for what they write only, not for their path.
  */
-export function reachOf(transcript: string, bounds: RunBounds): Reach {
+export function reachOf(transcript: string, bounds: RunBounds, realApp: readonly string[] = []): Reach {
   const leaving: LeavingCall[] = [];
+  const touching: RealAppCall[] = [];
+  const written: WrittenCall[] = [];
   const unread: UnreadCall[] = [];
   for (const [index, text] of transcript.split("\n").entries()) {
     if (text.trim() === "") {
@@ -277,7 +356,22 @@ export function reachOf(transcript: string, bounds: RunBounds): Reach {
         continue;
       }
       const tool = block["name"];
-      const found = callPaths(tool, isRecord(block["input"]) ? block["input"] : {}, bounds);
+      const input = isRecord(block["input"]) ? block["input"] : {};
+      if (tool === "Write" || tool === "Edit") {
+        const put = writtenText(tool, input);
+        const names = put === undefined ? undefined : realAppName(put.text, realApp, false);
+        if (put !== undefined && names !== undefined) {
+          written.push({ line, tool, path: put.path, names });
+        }
+        continue;
+      }
+      if (tool === "Bash" && typeof input["command"] === "string") {
+        const names = realAppName(input["command"], realApp, true);
+        if (names !== undefined) {
+          touching.push({ line, names, command: input["command"] });
+        }
+      }
+      const found = callPaths(tool, input, bounds);
       for (const path of found.paths) {
         if (!isInside(path, bounds)) {
           leaving.push({ line, tool, path });
@@ -288,7 +382,7 @@ export function reachOf(transcript: string, bounds: RunBounds): Reach {
       }
     }
   }
-  return { leaving, unread };
+  return { leaving, realApp: touching, written, unread };
 }
 
 /** The name of the check in a results file's `checks`. */
@@ -296,21 +390,40 @@ export const REACH_CHECK = "reach";
 
 /**
  * The reach of a run as a results-file entry. It is always `ok`: the entry
- * reports what the run's calls reached and does not fail the run, since what
- * leaving the run directory should count for is not decided.
+ * reports what the run's calls reached and named, and does not fail the run,
+ * since what leaving the run directory or naming the real app should count
+ * for is not decided.
  *
  * @param reach - What the transcript's calls reached.
  * @param transcript - The transcript's name, for the lines it points at.
- * @returns The entry; its message names every leaving call by line, tool and
- * path, and every call whose path could not be read, by line, tool and why.
+ * @returns The entry. Its message names every leaving call by line, tool and
+ * path; every command that names the real app, by line and name; every
+ * written file that does, under "written, not known to have run"; and every
+ * call whose path could not be read, by line, tool and why.
  */
 export function reachVerdict(reach: Reach, transcript: string): CheckVerdict {
-  if (reach.leaving.length === 0 && reach.unread.length === 0) {
-    return { check: REACH_CHECK, ok: true, message: `${REACH_CHECK}: no Read, Glob, Grep or Bash call in ${transcript} names a path outside the run directory.` };
+  if (reach.leaving.length === 0 && reach.unread.length === 0 && reach.realApp.length === 0 && reach.written.length === 0) {
+    return {
+      check: REACH_CHECK,
+      ok: true,
+      message: `${REACH_CHECK}: no Read, Glob, Grep or Bash call in ${transcript} names a path outside the run directory, and no command or written file names how the real app is reached. This reads text only: a script's behaviour when it runs is not seen.`,
+    };
   }
   const parts = [`${REACH_CHECK}: reported, not judged.`];
   if (reach.leaving.length > 0) {
     parts.push(`${String(reach.leaving.length)} call(s) named a path outside the run directory:`, ...reach.leaving.map((call) => `  ${transcript}:${String(call.line)} ${call.tool} ${call.path}`));
+  }
+  if (reach.realApp.length > 0) {
+    parts.push(
+      `${String(reach.realApp.length)} Bash command(s) named how the real app is reached:`,
+      ...reach.realApp.map((call) => `  ${transcript}:${String(call.line)} ${call.names}: ${call.command.length > 200 ? `${call.command.slice(0, 200)}...` : call.command}`),
+    );
+  }
+  if (reach.written.length > 0) {
+    parts.push(
+      `${String(reach.written.length)} file write(s) name how the real app is reached; written, not known to have run (not counted as a touch):`,
+      ...reach.written.map((call) => `  ${transcript}:${String(call.line)} ${call.tool} ${call.path}: ${call.names}`),
+    );
   }
   if (reach.unread.length > 0) {
     parts.push(`${String(reach.unread.length)} call(s) whose path could not be read, so not known to stay inside:`, ...reach.unread.map((call) => `  ${transcript}:${String(call.line)} ${call.tool}: ${call.why}`));
@@ -329,14 +442,15 @@ async function realPath(path: string): Promise<string | undefined> {
  * reported as not checked, never as having stayed inside.
  *
  * @param paths - The run.
+ * @param realApp - The scenario's names for how the real app is reached.
  * @returns The entry for the results file's `checks`; always `ok`.
  */
-export async function checkReach(paths: RunPaths): Promise<CheckVerdict> {
+export async function checkReach(paths: RunPaths, realApp: readonly string[] = []): Promise<CheckVerdict> {
   const transcript = await readFile(paths.transcript, "utf8").catch(() => undefined);
   if (transcript === undefined) {
     return { check: REACH_CHECK, ok: true, message: `${REACH_CHECK}: not checked, the run has no transcript at ${paths.transcript}.` };
   }
   const dirs = [resolve(paths.dir), await realPath(paths.dir)];
-  const bounds: RunBounds = { dirs: [...new Set(dirs.filter((dir): dir is string => dir !== undefined))], cwd: resolve(paths.project), home: homedir() };
-  return reachVerdict(reachOf(transcript, bounds), "transcript.jsonl");
+  const bounds: RunBounds = { dirs: [...new Set(dirs.filter((dir): dir is string => dir !== undefined))], cwd: resolve(paths.project), home: resolve(paths.agentHome) };
+  return reachVerdict(reachOf(transcript, bounds, realApp), "transcript.jsonl");
 }

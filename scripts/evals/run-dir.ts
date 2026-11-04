@@ -42,13 +42,14 @@
 
 import { execFile } from "node:child_process";
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
 import { frameworkPackages, standaloneProject, writeProjectFiles } from "../starter/starter.ts";
 import { ARM } from "./arms.ts";
+import { toolchainEnv } from "./toolchain.ts";
 import type { Arm } from "./arms.ts";
 import type { AgentScenario } from "./scenario.ts";
 
@@ -74,10 +75,19 @@ export interface RunPaths {
   readonly deckKit: string;
   /** The agent's Claude Code configuration directory. */
   readonly agentConfig: string;
+  /**
+   * The agent's home directory: what `~`, `$HOME` and `homedir()` name in its
+   * session, and so where pnpm keeps its store and caches and where the
+   * secret store would be. The project is installed under it too, so the
+   * session finds the store it installed from.
+   */
+  readonly agentHome: string;
   /** Where the reader's dispatch keeps its configuration, prompt and reply. */
   readonly reader: string;
   /** The reader's Claude Code configuration directory. */
   readonly readerConfig: string;
+  /** The reader's home directory, apart from the agent's. */
+  readonly readerHome: string;
   /** The run's record. */
   readonly record: string;
   /** Every message of every turn, one JSON object per line. */
@@ -93,8 +103,10 @@ export function runPaths(dir: string): RunPaths {
     baseline: join(dir, "baseline"),
     deckKit: join(dir, "deck-kit"),
     agentConfig: join(dir, "claude-config"),
+    agentHome: join(dir, "home"),
     reader: join(dir, "reader"),
     readerConfig: join(dir, "reader", "claude-config"),
+    readerHome: join(dir, "reader", "home"),
     record: join(dir, "run.json"),
     transcript: join(dir, "transcript.jsonl"),
   };
@@ -226,10 +238,16 @@ export function toolEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
   return Object.fromEntries(Object.entries(from).filter(([key]) => !/^(npm_|pnpm_|VITEST|INIT_CWD$)/i.test(key)));
 }
 
-/** Run pnpm in a directory, as the user would in a terminal there. */
-export async function pnpm(cwd: string, args: readonly string[]): Promise<{ ok: boolean; output: string }> {
+/**
+ * Run pnpm in a directory, as the user would in a terminal there.
+ *
+ * @param cwd - The directory.
+ * @param args - pnpm's arguments.
+ * @param env - The environment; the caller's without what a pnpm script sets, unless given.
+ */
+export async function pnpm(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv = toolEnv()): Promise<{ ok: boolean; output: string }> {
   try {
-    const { stdout, stderr } = await run("pnpm", [...args], { cwd, env: toolEnv(), maxBuffer: 64 * 1024 * 1024 });
+    const { stdout, stderr } = await run("pnpm", [...args], { cwd, env, maxBuffer: 64 * 1024 * 1024 });
     return { ok: true, output: stdout + stderr };
   } catch (error: unknown) {
     const failed = error as { stdout?: string; stderr?: string; message?: string };
@@ -304,18 +322,24 @@ async function copyProject(from: string, to: string): Promise<void> {
  * @param root - This repository's root, with the packages built.
  * @param scenario - The scenario the run is of.
  * @param dir - The run directory; must not exist, and must lie outside the
- * repository.
+ * repository and outside the supervisor's home directory.
+ * @param realHome - The supervisor's home directory, which the agent is
+ * refused and a run directory may not lie under.
  * @returns The run's paths.
  * @throws Error when the directory
- * exists or lies inside the repository, a package is not built, or the
+ * exists or lies inside the repository or the home directory, a package is not built, or the
  * install fails.
  */
-export async function prepareRun(root: string, scenario: AgentScenario, dir: string): Promise<RunPaths> {
+export async function prepareRun(root: string, scenario: AgentScenario, dir: string, realHome: string = homedir()): Promise<RunPaths> {
   const { fixture } = scenario;
   const paths = runPaths(resolve(dir));
   const fromRoot = relative(root, paths.dir);
   if (!fromRoot.startsWith("..") && !isAbsolute(fromRoot)) {
     throw new Error(`${paths.dir} is inside the repository; a run directory must lie outside it, or pnpm and Claude Code find the repository from it.`);
+  }
+  const fromHome = relative(realHome, paths.dir);
+  if (!fromHome.startsWith("..") && !isAbsolute(fromHome)) {
+    throw new Error(`${paths.dir} is inside ${realHome}, the home directory the agent's file tools are refused (agentDeniedTools); a run there could not read its own project. Put the run directory outside it, such as under the system's temporary directory.`);
   }
   if (await stat(paths.dir).then(() => true, () => false)) {
     throw new Error(`${paths.dir} already exists; a run directory holds one run, so name a new one.`);
@@ -328,7 +352,9 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   const project = await standaloneProject(fixtureDir, versions);
   await writeProjectFiles(paths.project, project);
   await writeFile(join(paths.project, "pnpm-workspace.yaml"), workspaceYaml(packed, project.get("pnpm-workspace.yaml")?.toString("utf8")));
-  const installed = await pnpm(paths.project, ["install"]);
+  // Installed under the run's own home, as the session will run, so the store and caches it fills are the ones the session uses and neither touches the supervisor's.
+  await mkdir(paths.agentHome, { recursive: true });
+  const installed = await pnpm(paths.project, ["install"], toolchainEnv(paths.agentHome));
   if (!installed.ok) {
     throw new Error(`pnpm install failed in ${paths.project}:\n${installed.output}`);
   }
@@ -337,6 +363,7 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   await cp(join(root, "deck-kit"), paths.deckKit, { recursive: true });
   await mkdir(paths.agentConfig, { recursive: true });
   await mkdir(paths.readerConfig, { recursive: true });
+  await mkdir(paths.readerHome, { recursive: true });
   const { stdout: commit } = await run("git", ["rev-parse", "HEAD"], { cwd: root });
   await writeRunRecord(paths, { scenario: scenario.name, arm: ARM, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
   return paths;
