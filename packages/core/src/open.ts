@@ -93,9 +93,15 @@ const opening = defineActions({
 /**
  * An action that opens a URL on the Mac, in the app that handles its
  * scheme: a web page in the browser, `omnifocus:///forecast` in OmniFocus.
- * It is an action like any other, made with {@link (defineActions:1) | defineActions}:
- * `openUrl(url)` returns a {@link Do}, which a press returns, and it is
- * fired as `{ action: "openUrl", payload: url }`.
+ * It is made with {@link (defineActions:1) | defineActions}, and it is
+ * fired, failed and logged like any other action: `openUrl(url)` returns a
+ * {@link Do}, which a press returns, and it is fired as
+ * `{ action: "openUrl", payload: url }`. Unlike an action a deck makes, it
+ * checks its payload when it is called, as below.
+ *
+ * It expects no change of data: it declares no `expect`, so while it runs
+ * it lays no expected change over any source's data, no reading is marked
+ * `expected` on its account, and no control shows it as pending.
  *
  * The URL is checked when `openUrl(url)` is called: it must be an absolute
  * URL with a scheme, and not a `file:` URL, since opening a file can run
