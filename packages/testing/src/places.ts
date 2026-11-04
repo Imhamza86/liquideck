@@ -63,23 +63,29 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   export of the package may be taken anywhere. The check sees a function
  *   taken by a named import (`import { action } from "@liquideck/core"`,
  *   under its own name or another), by a named re-export
- *   (`export { action } from "@liquideck/core"`), and by a property of a
+ *   (`export { action } from "@liquideck/core"`), and read by name from a
  *   namespace import (`import * as core from "@liquideck/core"`, then
- *   `core.action`). It does not see a type-only import or re-export, which
- *   takes no value; `export * from "@liquideck/core"` or
+ *   `core.action`). A type-only import or re-export takes no value and is
+ *   not judged. The check sees no other form, so, for example, these pass:
+ *   `export * from "@liquideck/core"` or
  *   `export * as core from "@liquideck/core"`; a function destructured from
- *   a namespace import (`const { action } = core`); a dynamic
- *   `import("@liquideck/core")` or `require`; or the package reached
- *   through another module that re-exports it.
+ *   a namespace import (`const { action } = core`), read by computed name
+ *   (`core["action"]`) or through another name for the namespace
+ *   (`const c = core; c.action`); a dynamic `import("@liquideck/core")` or
+ *   `require`; and the package reached through another module that
+ *   re-exports it.
  * - `only-sources-and-actions-reach-the-world`: outside `src/sources/`,
  *   which holds the sources and their actions, no module imports
  *   `child_process`, `http`, `https` or `http2` (with or without the
  *   `node:` prefix) as a value, by an `import` or `export ... from`
- *   declaration, `import(...)` or `require(...)`, and no module calls a
- *   function by the bare name `fetch`. Nothing else is seen: a type-only
- *   import of those modules is allowed, and a process spawned or a request
- *   made through another package, such as execa or undici, or through
- *   `globalThis.fetch`, passes.
+ *   declaration, `import ... = require(...)`, `import(...)` or
+ *   `require(...)`, and no module calls a function by the bare name
+ *   `fetch`. A type-only import or re-export of those modules is allowed:
+ *   `import type` or `export type`, one whose every named binding is
+ *   marked `type` (`import { type Agent }`, `export { type Agent }`), or
+ *   `import("node:http")` in a type. The check sees nothing else, so, for
+ *   example, a process spawned or a request made through another package
+ *   such as execa or undici, or through `globalThis.fetch`, passes.
  *
  * @public
  */
@@ -98,9 +104,25 @@ export interface PlaceViolation {
   readonly rule: PlaceRule;
   /** The module, relative to the project root with `/` separators (`src/keys/ring.tsx`). */
   readonly file: string;
-  /** The line of the import or call, from 1; `undefined` when the module as a whole is in no place. */
+  /**
+   * The line, from 1, where the violation is found: for an imported or
+   * re-exported module, the line its `import`, `export ... from`,
+   * `import(...)` or `require(...)` starts on; for a function of
+   * `@liquideck/core`, the line of its name in the import or re-export, or
+   * the line where it is read from a namespace import; for a call of
+   * `fetch`, the line the call starts on. `undefined` when the module as a
+   * whole is in no place.
+   */
   readonly line: number | undefined;
-  /** What was found in the module, in words: what it imports or calls (`imports defineActions from @liquideck/core`, `calls fetch`), or that it `is in no place`. */
+  /**
+   * What was found in the module, in words: what it imports, re-exports or
+   * calls (`imports ../keys/ring.js, which is in src/keys/`,
+   * `imports node:child_process`, `imports defineActions from @liquideck/core`,
+   * `re-exports action from @liquideck/core`, `calls fetch`), or that it
+   * `is in no place`. A module's re-export (`export ... from`) is worded as
+   * an import, and a function of `@liquideck/core` read from a namespace
+   * import as `imports`.
+   */
   readonly found: string;
   /** What to do about it, in words, naming the place the thing belongs in. */
   readonly remedy: string;
@@ -198,7 +220,7 @@ interface ModuleImport {
   readonly typeOnly: boolean;
 }
 
-/** One value taken from `@liquideck/core`: a named import, a property of a namespace import, or a named re-export. */
+/** One value taken from `@liquideck/core`: a named import, a read by name from a namespace import, or a named re-export. */
 interface CoreImport {
   readonly name: string;
   readonly line: number;
@@ -270,7 +292,9 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       const typeOnly = clause !== undefined && (clause.phaseModifier === ts.SyntaxKind.TypeKeyword || (clause.name === undefined && clause.namedBindings !== undefined && ts.isNamedImports(clause.namedBindings) && clause.namedBindings.elements.length > 0 && clause.namedBindings.elements.every((element) => element.isTypeOnly)));
       imports.push({ specifier: node.moduleSpecifier.text, line: lineOf(node), typeOnly });
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-      imports.push({ specifier: node.moduleSpecifier.text, line: lineOf(node), typeOnly: node.isTypeOnly });
+      const clause = node.exportClause;
+      const typeOnly = node.isTypeOnly || (clause !== undefined && ts.isNamedExports(clause) && clause.elements.length > 0 && clause.elements.every((element) => element.isTypeOnly));
+      imports.push({ specifier: node.moduleSpecifier.text, line: lineOf(node), typeOnly });
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteral(node.moduleReference.expression)) {
       imports.push({ specifier: node.moduleReference.expression.text, line: lineOf(node), typeOnly: node.isTypeOnly });
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {

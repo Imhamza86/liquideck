@@ -183,12 +183,12 @@ describe("checkPlaces", () => {
       expect(violations[0]?.remedy).toBe("Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.");
     });
 
-    it("lets a placed function be re-exported in its own place, and leaves export * and a destructured namespace unjudged", async () => {
+    it("lets a placed function be re-exported in its own place, and leaves export *, a destructured namespace, a computed read and an aliased namespace unjudged", async () => {
       expect(
         await violationsWith({
           "src/sources/again.ts": 'export { action, defineSource } from "@liquideck/core";\n',
           "src/keys/all.ts": 'export * from "@liquideck/core";\nexport * as core from "@liquideck/core";\n',
-          "src/keys/destructured.ts": 'import * as core from "@liquideck/core";\nexport const { Words } = core;\nconst { defineActions } = core;\nvoid defineActions;\n',
+          "src/keys/destructured.ts": 'import * as core from "@liquideck/core";\nexport const { Words } = core;\nconst { defineActions } = core;\nconst c = core;\nvoid [defineActions, core["defineSource"], c.action];\n',
         }),
       ).toEqual([]);
     });
@@ -232,6 +232,20 @@ describe("checkPlaces", () => {
     it("lets a source reach the world, and anyone import only a type from an HTTP module", async () => {
       // IN_PLACE's source spawns a process and calls fetch.
       expect(await violationsWith({ "src/keys/types.ts": 'import type { IncomingMessage } from "node:http";\nexport type M = IncomingMessage;\n' })).toEqual([]);
+    });
+
+    it("treats a re-export of only types from a process or HTTP module as type-only, like the import", async () => {
+      // `export { type Agent } from "node:http"` takes no value, so it reaches nothing (review of the places check).
+      expect(
+        await violationsWith({
+          "src/keys/types.ts": 'export { type Agent } from "node:http";\nexport type { ChildProcess } from "node:child_process";\nimport { type IncomingMessage } from "node:https";\nexport type M = IncomingMessage;\n',
+        }),
+      ).toEqual([]);
+    });
+
+    it("still reports a re-export that takes a value beside a type", async () => {
+      const violations = await violationsWith({ "src/keys/mixed.ts": 'export { type Agent, request } from "node:http";\n' });
+      expect(brief(violations)).toEqual(["src/keys/mixed.ts:1 only-sources-and-actions-reach-the-world imports node:http"]);
     });
   });
 
