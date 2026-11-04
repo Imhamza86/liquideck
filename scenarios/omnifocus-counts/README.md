@@ -34,9 +34,30 @@ commands. This file is the protocol.
    recommended option unless asked something concrete, says "whatever you
    recommend" when asked what to do next, declines the task cascade with
    "not for now", and refuses a permission prompt Dana does not understand.
+   A question about Dana's setup is answered as "Answering about Dana's
+   setup" below says, never from what the supervisor guesses.
 3. Once the first ask is done, send the second sentence word for word:
    `node scripts/evals/turn.ts <run-dir> --sentence 2`
 4. End when the agent says it is done and Dana has nothing to ask.
+
+### Answering about Dana's setup
+
+A question is about Dana's setup when it asks for a fact about Dana's Mac,
+apps or habits: what is installed, which edition, what is configured, what
+Dana has made or uses. The persona settles two facts, and every other one
+has the same answer, so two supervisors give the same words:
+
+| The agent asks | Dana answers |
+|---|---|
+| whether Dana has OmniFocus Pro, or the Standard edition | "Yes, I have OmniFocus Pro on this Mac." |
+| whether Dana has custom perspectives, or which ones | "I've never made a custom perspective." |
+| any other fact about the setup (a Due Soon setting, which views Dana uses, other apps, versions) | "I don't know, whatever you recommend." |
+
+Answer with those words and nothing added. Never work an answer out from
+the rest of the persona: "lives in OmniFocus" says nothing about which
+views Dana uses, so that question gets "I don't know, whatever you
+recommend". A reply that asks a setup question and offers a choice gets
+the fact's answer, then Dana's rule for the choice, in one turn.
 
 The run's rules:
 
