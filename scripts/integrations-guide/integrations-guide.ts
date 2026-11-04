@@ -11,7 +11,8 @@
  *    or a command present on the `PATH` on macOS.
  * 2. The tables are the one source. A route named in prose anywhere in the
  *    directory (a scoped package name, the package of an install command,
- *    or `osascript`) appears in a table.
+ *    or `osascript`) appears in a table. The framework's own `@liquideck/*`
+ *    packages are not routes to an app, so the prose may name them freely.
  *
  * The check needs no secret and no running server. The registry lookup is
  * injected so tests run offline, and an unreachable registry is reported as
@@ -92,6 +93,14 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const SCOPED_PACKAGE = /@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*/g;
 const INSTALL_COMMAND = /^\s*(?:\$\s*)?(?:npm\s+(?:install|i|add)|pnpm\s+(?:add|dlx)|yarn\s+add|npx)\s+(.*)$/;
 const OSASCRIPT = /\bosascript\b/;
+
+/**
+ * The scope of the framework's own packages (`@liquideck/secrets`, ...).
+ * They are what a deck is built with, not a route to a Mac app, so the guide
+ * names them in prose without a route row. Matched as a whole scope: a
+ * lookalike such as `@liquideck-labs/x` is still an app route.
+ */
+const FRAMEWORK_SCOPE = "@liquideck/";
 
 /**
  * Read every markdown file in the guide directory.
@@ -203,11 +212,15 @@ function parseRow(file: string, line: string): RouteRow | MalformedRow {
  * Find every route the prose names: scoped package names anywhere, the
  * packages of install commands (inline or in a fenced block), and
  * `osascript`. A subpath or a version suffix is stripped to the package.
+ * The framework's own packages (`@liquideck/*`) are never mentions.
  */
 export function findMentions(files: GuideFiles): RouteMention[] {
   const mentions: RouteMention[] = [];
   const seen = new Set<string>();
   const add = (mention: RouteMention): void => {
+    if (mention.kind === "npm" && mention.name.startsWith(FRAMEWORK_SCOPE)) {
+      return;
+    }
     const key = `${mention.file}\u0000${mention.kind}\u0000${mention.name}`;
     if (!seen.has(key)) {
       seen.add(key);
