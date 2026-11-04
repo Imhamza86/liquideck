@@ -1,6 +1,6 @@
 ---
 name: draw-a-key
-description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, and the deck's look by time of day or mode. It gives the drawing tree, the parts, declared animation, lookup tables for looks, and the deck style by role.
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
 ---
 
 # Draw a key
@@ -112,6 +112,53 @@ export const focusKey = key({
 
 Keys that differ only by which list, light or app they show are one factory
 with one table, not one file each. A change to the look is then one edit.
+
+## A date on a key
+
+A date on a key is written the same way on the device, in the simulator and
+in a test, so a reader of the code can say what the key shows:
+
+- **Against the deck's clock.** Read `view.now` and compare with `days` and
+  `within` from `@liquideck/core`: `within(due, days(now))` is today,
+  `days(now, 1)` tomorrow, `days(now, 2, 6)` the rest of the week. They read
+  no clock of their own, so a test that starts the deck at a time fixes the
+  label. Never `new Date()` in a key, and no hand-written day arithmetic.
+- **In the local zone.** `days`, `Intl.DateTimeFormat` with no `timeZone`,
+  and a test deck's `at` are all the zone of the process running the deck:
+  the user's Mac on the device. Never write a moment with `toISOString()`
+  or in UTC on a key.
+- **In a named locale.** Never call `toLocaleDateString()`,
+  `toLocaleTimeString()` or `Intl.DateTimeFormat` without a locale. Node
+  takes its default from `LANG`, which the plugin's environment lacks, so on
+  the device the default is `en-US` whatever the Mac's region, while a test
+  run in a terminal writes the developer's. Name the locale of the deck's
+  words once (`"en-US"` for a deck labelled in English) and use it for
+  every date.
+- **Short enough to fit.** A label is one line (a `Ring`'s takes a second
+  only after a `\n`): it holds 11 characters at its full size, shrinks to
+  fit up to 20, and is then cut with `…`. `Words` text at its normal size
+  holds 6 characters a line before it shrinks. Prefer the
+  word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
+  the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only
+  when the design asks for it, the year only when it is not this year, and
+  never seconds.
+
+From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
+
+```tsx
+/** The deck's words are English, so its dates are too: the locale is named, never the default. */
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/** When a task is due, in a label's 11 characters, against the deck's clock: today, tomorrow, a weekday this week, else the date. */
+const dueLabel = (due: Date | undefined, now: Date): string => {
+  if (due === undefined) return "no date";
+  if (within(due, days(now))) return "today";
+  if (within(due, days(now, 1))) return "tomorrow";
+  if (within(due, days(now, 2, 6))) return WEEKDAY.format(due);
+  return MONTH_DAY.format(due);
+};
+```
 
 ## Motion is declared
 

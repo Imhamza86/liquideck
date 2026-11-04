@@ -70,12 +70,14 @@ last command in their own terminal, copies the key, and stores it in the
 secret store with `pbpaste | pnpm exec liquideck-secrets set mactsApiKey`
 in the deck's project (see the README). The source declares
 `secrets: ["mactsApiKey"]` and constructs the client with
-`apiKey: secrets.mactsApiKey`. The client's default base URL is
-`http://localhost:8372`; the `--port` flag of `macts --serve` and
-`macts service install` changes it, and the CLI's documentation shows a
-different port in its examples, so confirm the port the server listens on
-(the server has a `GET /health` endpoint) and pass `baseUrl` when it
-differs.
+`apiKey: secrets.mactsApiKey`. The port is 8372 unless the user chose
+another: the client's default base URL is `http://localhost:8372`, and the
+published 0.2.0 `macts --serve` and `macts service install` listen on 8372
+when given no `--port` (read in the published code on 2026-11-03). The
+CLI's README says `--port` defaults to 3000 and uses 3000 and 8080 in its
+examples; that is wrong for 0.2.0, so do not pass `baseUrl` for it. Pass
+`baseUrl` only when the user started the server with `--port`; the server's
+`GET /health` endpoint confirms the port.
 
 **The client** is `OmniFocusClient` from `@macts/omnifocus`, constructed
 with `{ apiKey, baseUrl? }`; `@macts/sdk` re-exports the same class beside
@@ -93,8 +95,10 @@ counts in the project:
 
 - past due: `effectiveDueDate` before now, not effectively completed or
   dropped;
-- due today: `effectiveDueDate` within the current calendar day;
-- due soon: `effectiveDueDate` within a window the deck chooses. OmniFocus
+- due today: `effectiveDueDate` within the current calendar day,
+  `within(due, days(now))` with `days` and `within` from LiquiDeck's core;
+- due soon: `effectiveDueDate` within a window the deck chooses, such as
+  the three days after today, `within(due, days(now, 1, 3))`. OmniFocus
   has its own Due Soon setting (Settings › Dates & Times); this route does
   not expose it, so the window is written in the source client and said
   to the user.
@@ -210,16 +214,29 @@ error shape.
 
 A source hands a key a due date as a `Date`, or `undefined` for a task with
 none (`"due?": "date"` in the shape). What each client returns, as its
-published typings say:
+published package says:
 
-- **`@macts/omnifocus` 0.2.0.** The typings do not settle it. Its `Task`
-  interface types `dueDate` and `effectiveDueDate` as `Date`, with no
-  `null`. Its exported `TaskSchema` types the same fields as strings. The
-  two contradict each other, and neither describes a task with no due
-  date. Check one task with a due date and one without at design time,
-  through route 1's scoped key and after the user agrees; in an eval run
-  the test data stands in for that read and the typings are all there is.
-  Write what was seen beside the line that converts it.
+- **`@macts/omnifocus` 0.2.0.** Its typings disagree: the `Task`
+  interface types `dueDate` and `effectiveDueDate` as `Date`, the exported
+  `TaskSchema` types them as strings, and neither has a task with none. The
+  client's code settles it (read in the published package on 2026-11-03):
+  it returns the server's `response.json()` and converts nothing, so a
+  `Date` never arrives. What arrives is JSON: an ISO 8601 string for a task
+  with a due date, and `null` or no field at all for one without (the
+  server's script reads a task's properties, where OmniFocus's
+  `missing value` is `null`, and leaves out a property it could not read;
+  which of the two a real OmniFocus sends was not verified, and the line
+  below takes either).
+  Read the field as `unknown`, so the `Date` the interface promises cannot
+  hide the string, and convert only a string:
+  `const raw: unknown = task.effectiveDueDate;` then
+  `typeof raw === "string" ? new Date(raw) : undefined`. A string that is
+  not a date, the empty string among them, becomes an invalid `Date`. In a
+  `"date"` field of the shape the deck refuses it, so the key shows stale;
+  but a count made in the fetch would silently leave that task out, since
+  it is in no `days` span and not before now, so the fetch throws on it
+  (`Number.isNaN(due.getTime())`) and the key shows stale instead of a
+  wrong count. No design-time look at real tasks is needed for this.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
   `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A

@@ -30,7 +30,7 @@
     "check:types": "tsc -p tsconfig.json",
     "check:api-report": "api-extractor run",
     "fix:api-report": "api-extractor run --local",
-    "test": "vitest run"
+    "test": "vitest run --root ../.. --project @liquideck/simulator"
   },
   "dependencies": {
     "@liquideck/core": "workspace:^",

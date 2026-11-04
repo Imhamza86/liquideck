@@ -29,7 +29,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 
 import { checkPlaces, formatPlaceViolation } from "@liquideck/testing";
 
-import { DECK_AT, PAGE, asJson, projectionJson } from "./deck.ts";
+import { DECK_AT, PAGE, firedJson, projectionJson } from "./deck.ts";
 import type { LoadedDeck, RuntimeTestDeck } from "./deck.ts";
 import { isAllowedPath, slotName } from "./scenario.ts";
 import type { ExpectedKey, ExpectedShow, ScenarioEvent } from "./scenario.ts";
@@ -227,8 +227,8 @@ export async function checkKeys(loaded: LoadedDeck, keys: readonly ExpectedKey[]
         return fail(`slot ${slotName(key.slot)} ${when} should show ${JSON.stringify(want)} but shows ${JSON.stringify(look)}.`);
       }
     }
-    const fired = live.fired.map(asJson);
-    if (!isDeepStrictEqual(fired, asJson(key.fired))) {
+    const fired = live.fired.map(firedJson);
+    if (!isDeepStrictEqual(fired, key.fired.map(firedJson))) {
       return fail(`slot ${slotName(key.slot)} should fire ${JSON.stringify(key.fired)} over its events but fired ${JSON.stringify(fired)}.`);
     }
   }

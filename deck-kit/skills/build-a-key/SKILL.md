@@ -30,6 +30,9 @@ this form, every file of which type-checks.
   `defineFeed` is for data pushed rather than polled.
 - **The shape.**
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
+  - Which day a date falls on is `within(due, days(now))` (today) or
+    `within(due, days(now, 1, 3))` (the three days after today), from
+    `@liquideck/core`, never hand-written day arithmetic.
   - A field that may be missing ends in `?`, and the fetch says `undefined`
     for it, never `null`.
   - A closed set of strings is `oneOf(...)`.
@@ -64,10 +67,12 @@ export const omnifocus = defineSource({
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: async () => {
     const now = new Date();
+    const today = days(now);
+    const soon = days(now, 1, 3);
     const [pastDue, dueToday, dueSoon] = await Promise.all([
       tasksDue({ dueBefore: now.toISOString() }),
-      tasksDue({ dueAfter: now.toISOString(), dueBefore: dayStart(now, 1) }),
-      tasksDue({ dueAfter: dayStart(now, 1), dueBefore: dayStart(now, 4) }),
+      tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
+      tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
     ]);
     return { pastDue, dueToday, dueSoon };
   },

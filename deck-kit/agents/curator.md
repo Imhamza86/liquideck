@@ -43,6 +43,9 @@ Never guess a claim you could not check: say it is unverified. A user who hears 
 
 - **The shape** is the fields the design needs and no more.
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
+  - Which day a date falls on is `within(due, days(now))` (today) or
+    `within(due, days(now, 1, 3))` (the three days after today), from
+    `@liquideck/core`, never hand-written day arithmetic.
   - A field that may be missing ends its name in `?`: `{ title: "string", "due?": "date" }` is a task whose due date may be missing. The fetch then says `due: undefined` for a task with none, never `null`.
   - A closed set of strings from the world is `oneOf(...)`.
   - Turn the client's own form into the shape inside the fetch, and only as far as the client's published type makes you. The deck refuses data outside the shape, so the fetch does not check it again.

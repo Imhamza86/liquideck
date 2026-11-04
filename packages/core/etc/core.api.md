@@ -143,6 +143,9 @@ export interface DataShape {
 }
 
 // @public
+export function days(moment: Date, first?: number, last?: number): Span;
+
+// @public
 export interface Deck {
     readonly kind: "deck";
 }
@@ -649,6 +652,12 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
 }
 
 // @public
+export interface Span {
+    readonly end: Date;
+    readonly start: Date;
+}
+
+// @public
 export type Stamped<Event> = Event & {
     readonly at: Date;
     readonly seq: number;
@@ -736,6 +745,9 @@ export interface View {
     readonly page: string;
     state<S>(state: StateRef<S>): S;
 }
+
+// @public
+export function within(moment: Date | undefined, span: Span): boolean;
 
 // @public
 export function Words(props: {

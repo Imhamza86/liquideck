@@ -75,7 +75,9 @@ the source's reports recorded in the scenario.
   nothing else: its slot, the events that happen after the deck starts,
   what the key shows (the first when the deck starts, then one after each
   event), and, optionally, `fired`, every action fired over the events, in
-  order (nothing, when it is left out).
+  order (nothing, when it is left out). A date in a payload is written
+  `{ "$date": "2026-11-03T17:00:00.000Z" }`, its ISO string in UTC, so it is
+  not read as a string of the same moment.
 
 What a key shows is written as its projection, as much as the design says:
 `texts` (the text of every `text` element, in order), `color` (the main

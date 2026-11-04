@@ -217,7 +217,7 @@ For each question below, the whole deck is started fresh from \`src/deck.ts\` on
   - \`color\`: the first paint in document order (a gradient stop's colour, then a fill, then a stroke) that is not black, \`"none"\` or a gradient, as hex; \`null\` when there is none;
   - \`glow\`: the opacity of the key's halo (the shape filled with a radial gradient, which \`Ring\`, \`Icon\` and \`Words\` draw for \`glow\`) times its ancestors' opacities, to two decimal places; 0 when there is no halo;
   - \`moves\`: \`null\` when the tree has no animation; else the outermost animation's \`period\` and \`duration\` in ms and \`start\` as an ISO date, each \`null\` when not declared.
-- \`fired\`: every action fired during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`, or \`{ "action": "<name>" }\` with no \`payload\` field for an action that takes none; an empty list when none fires.
+- \`fired\`: every action fired during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`, or \`{ "action": "<name>" }\` with no \`payload\` field for an action that takes none; an empty list when none fires. Write a date in a payload as \`{ "$date": "<its ISO string in UTC>" }\`; here ${DECK_AT} local time is ${new Date(DECK_AT).toISOString()}.
 - \`where\`: the file and line you read it from.
 
 Questions:

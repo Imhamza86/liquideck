@@ -116,6 +116,7 @@ export function gatherMaterial(tools: Tools, prNumber: number): ReviewMaterial |
     for (const [name, source] of findSymbolSources(
       files,
       change.symbols.map((symbol) => symbol.name),
+      `packages/${change.packageName}/src/index.ts`,
     )) {
       sources.set(name, source);
     }

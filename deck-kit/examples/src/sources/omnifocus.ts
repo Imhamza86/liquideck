@@ -12,7 +12,7 @@
  * Completing a task says what the lists become, so every key that reads
  * them hides the task at once, and shows it again if OmniFocus refuses.
  */
-import { action, defineActions, defineSource, openUrl } from "@liquideck/core";
+import { action, days, defineActions, defineSource, openUrl } from "@liquideck/core";
 import { completeTask as complete, queryTasks, type CliOutput, type TaskQueryOptions } from "@ofocus/sdk";
 
 /** The lists, by the name a ring, a column and the cascade use. */
@@ -36,14 +36,6 @@ async function tasksDue(range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">)
     .toSorted((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
 }
 
-/** The start of the local day `days` after the one `now` falls in. */
-function dayStart(now: Date, days: number): string {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  day.setDate(day.getDate() + days);
-  return day.toISOString();
-}
-
 /** The three lists, fetched every 30 s. */
 export const omnifocus = defineSource({
   name: "omnifocus",
@@ -51,10 +43,12 @@ export const omnifocus = defineSource({
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: async () => {
     const now = new Date();
+    const today = days(now);
+    const soon = days(now, 1, 3);
     const [pastDue, dueToday, dueSoon] = await Promise.all([
       tasksDue({ dueBefore: now.toISOString() }),
-      tasksDue({ dueAfter: now.toISOString(), dueBefore: dayStart(now, 1) }),
-      tasksDue({ dueAfter: dayStart(now, 1), dueBefore: dayStart(now, 4) }),
+      tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
+      tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
     ]);
     return { pastDue, dueToday, dueSoon };
   },
