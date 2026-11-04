@@ -35,7 +35,11 @@ make it a fixture rather than an example:
   commit that says so. Only its framework dependencies float.
 
 The fixture, `counter-only`, holds one key, the counter, on the top-left key
-of its one page, with its test on the test deck. Every eval run starts from
+of its one page, with its test on the test deck. It is also the starter a
+user's project begins as: `pnpm run fix:starter` writes it, made standalone,
+into deck-kit's `skills/start-a-project/starter/`, and `pnpm run
+check:starter` fails when that copy differs, so a migration of the fixture
+is a migration of the starter in the same commit. Every eval run starts from
 it, and two recorded scenarios change it: `add-toggle` adds a toggle beside
 the counter, and `add-overdue-count` adds a key that reads a source, with
 the source's reports recorded in the scenario.
@@ -282,7 +286,8 @@ node scripts/evals/scrutinize.ts <run-dir>
 
 `prepare.ts` makes a run directory outside the repository (by default
 under the system's temporary directory): the framework packed as tarballs,
-the scenario's fixture as a standalone project installed against them with
+the scenario's fixture as a standalone project, made by the function that
+makes deck-kit's starter (`scripts/starter/starter.ts`), installed against them with
 a lockfile of its own and a `CLAUDE.md` saying it is an eval run, a
 baseline copy, a frozen copy of deck-kit, and empty Claude Code
 configuration directories for the agent and the reader. The project's

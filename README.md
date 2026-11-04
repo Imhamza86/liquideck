@@ -17,7 +17,10 @@ read by agents only.
   Mac app, which route to take to its data and actions, in what order, and
   what the user will be asked to allow. This repository is its marketplace:
   `claude plugin marketplace add <path to this checkout>`, then
-  `claude plugin install deck-kit@liquideck`.
+  `claude plugin install deck-kit@liquideck`. A new deck starts from the
+  starter project deck-kit carries (`deck-kit/skills/start-a-project/`):
+  the user asks their agent for a key in an empty folder, and the agent
+  copies the starter in before it builds anything.
 - `findings/`: what the hardware and SDK experiments established.
 
 macOS only.

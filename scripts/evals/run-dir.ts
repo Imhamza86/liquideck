@@ -13,14 +13,16 @@
  * - `framework/`: this checkout's framework packages packed as tarballs, as
  *   npm would serve them, so the project installs the framework under test
  *   and never a registry copy of it.
- * - `project/`: the fixture as a standalone project. Its framework
- *   dependencies name versions, as a user's would, and its own
- *   `pnpm-workspace.yaml` points them at the tarballs; its `tsconfig.json`
- *   holds the workspace's base options itself, since the `extends` path
- *   that reached them from `fixtures/` reaches nothing from here; it is
- *   installed, with a lockfile of its own; and it carries a `CLAUDE.md`
- *   saying it is an eval run (see {@link evalStatement}). This is where the
- *   agent works.
+ * - `project/`: the fixture as a standalone project, made by the same
+ *   function that makes deck-kit's starter (`scripts/starter/starter.ts`),
+ *   so a run of the starter's fixture starts where a user does. Its
+ *   framework dependencies name versions, as a user's would, and its
+ *   `tsconfig.json` holds the workspace's base options itself, since the
+ *   `extends` path that reached them from `fixtures/` reaches nothing from
+ *   here. Beside it the run adds only what an eval needs: a
+ *   `pnpm-workspace.yaml` that points the framework at the tarballs, and a
+ *   `CLAUDE.md` saying it is an eval run (see {@link evalStatement}). It is
+ *   installed, with a lockfile of its own. This is where the agent works.
  * - `baseline/`: the project as the agent first saw it, without
  *   `node_modules`, so the agent's change is the difference between the two.
  * - `deck-kit/`: a copy of the repository's `deck-kit/` plugin, frozen for
@@ -37,13 +39,13 @@
  */
 
 import { execFile } from "node:child_process";
-import { cp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
-import { isRecord } from "../fixtures/scenario.ts";
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
+import { frameworkPackages, standaloneProject, writeProjectFiles } from "../starter/starter.ts";
 import { ARM } from "./arms.ts";
 import type { Arm } from "./arms.ts";
 import type { AgentScenario } from "./scenario.ts";
@@ -287,63 +289,18 @@ export interface PackedPackage {
 export async function packFramework(root: string, framework: string): Promise<Map<string, PackedPackage>> {
   await mkdir(framework, { recursive: true });
   const packed = new Map<string, PackedPackage>();
-  const packagesDir = join(root, "packages");
-  for (const entry of (await readdir(packagesDir, { withFileTypes: true })).filter((e) => e.isDirectory())) {
-    const dir = join(packagesDir, entry.name);
-    const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as { name: string; version: string; private?: boolean };
-    if (manifest.private === true) {
-      continue;
-    }
+  for (const { name, version, dir } of await frameworkPackages(root)) {
     if (!(await stat(join(dir, "dist")).then(() => true, () => false))) {
-      throw new Error(`${manifest.name} has not been built; run pnpm run build first.`);
+      throw new Error(`${name} has not been built; run pnpm run build first.`);
     }
     const packing = await pnpm(dir, ["pack", "--pack-destination", framework]);
     const tarball = packing.output.trim().split("\n").at(-1) ?? "";
     if (!packing.ok || !tarball.endsWith(".tgz")) {
-      throw new Error(`pnpm pack failed for ${manifest.name}:\n${packing.output}`);
+      throw new Error(`pnpm pack failed for ${name}:\n${packing.output}`);
     }
-    packed.set(manifest.name, { name: manifest.name, version: manifest.version, tarball: relative(framework, tarball) });
+    packed.set(name, { name, version, tarball: relative(framework, tarball) });
   }
   return packed;
-}
-
-/**
- * The fixture's `package.json` as a user's: every `workspace:` dependency
- * named by the version that was packed.
- */
-function standaloneManifest(manifest: Record<string, unknown>, packed: ReadonlyMap<string, PackedPackage>): Record<string, unknown> {
-  const result = { ...manifest };
-  for (const field of ["dependencies", "devDependencies"]) {
-    const ranges = manifest[field];
-    if (isRecord(ranges)) {
-      result[field] = Object.fromEntries(
-        Object.entries(ranges).map(([name, range]) => {
-          const version = packed.get(name)?.version;
-          return [name, typeof range === "string" && range.startsWith("workspace:") && version !== undefined ? `^${version}` : range];
-        }),
-      );
-    }
-  }
-  return result;
-}
-
-/**
- * The fixture's `tsconfig.json` with the file it extends folded in, when that
- * file lies outside the fixture: the base's options first, the fixture's
- * over them, as `extends` would have merged them.
- */
-async function standaloneTsconfig(fixtureDir: string, tsconfig: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { extends: extended, ...own } = tsconfig;
-  if (typeof extended !== "string") {
-    return tsconfig;
-  }
-  const basePath = resolve(fixtureDir, extended);
-  if (!relative(fixtureDir, basePath).startsWith("..")) {
-    return tsconfig;
-  }
-  const base = JSON.parse(await readFile(basePath, "utf8")) as Record<string, unknown>;
-  const options = { ...(isRecord(base["compilerOptions"]) ? base["compilerOptions"] : {}), ...(isRecord(own["compilerOptions"]) ? own["compilerOptions"] : {}) };
-  return { ...(typeof base["$schema"] === "string" ? { $schema: base["$schema"] } : {}), ...own, compilerOptions: options };
 }
 
 /**
@@ -396,11 +353,8 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   const packed = await packFramework(root, paths.framework);
 
   const fixtureDir = join(root, "fixtures", fixture);
-  await copyProject(fixtureDir, paths.project);
-  const manifest = JSON.parse(await readFile(join(fixtureDir, "package.json"), "utf8")) as Record<string, unknown>;
-  await writeFile(join(paths.project, "package.json"), `${JSON.stringify(standaloneManifest(manifest, packed), null, 2)}\n`);
-  const tsconfig = JSON.parse(await readFile(join(fixtureDir, "tsconfig.json"), "utf8")) as Record<string, unknown>;
-  await writeFile(join(paths.project, "tsconfig.json"), `${JSON.stringify(await standaloneTsconfig(fixtureDir, tsconfig), null, 2)}\n`);
+  const versions = new Map([...packed.values()].map((pkg) => [pkg.name, pkg.version]));
+  await writeProjectFiles(paths.project, await standaloneProject(fixtureDir, versions));
   await writeFile(join(paths.project, "pnpm-workspace.yaml"), workspaceYaml(packed));
   const statement = join(paths.project, EVAL_STATEMENT_FILE);
   if (await stat(statement).then(() => true, () => false)) {

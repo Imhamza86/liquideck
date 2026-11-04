@@ -31,7 +31,8 @@ clock, and draws SVG, written as JSX. The authoring API is
   build, a fresh agent with this definition is shown the code and asked what
   an interaction will do and draw; it has the three read tools and runs
   nothing, so a right answer can only come from the code being legible.
-- `skills/`: `arc` (the order of the work and who does what),
+- `skills/`: `start-a-project` (the starter a new project is copied from),
+  `arc` (the order of the work and who does what),
   `research-before-proposing`, `before-any-code`, `the-model` (data, UI
   state and the clock, and the rules that follow from them), `build-a-key`,
   `draw-a-key` and `tell-the-user`, one purpose each.
@@ -39,6 +40,18 @@ clock, and draws SVG, written as JSX. The authoring API is
   one file per app holds that app's routes, permissions and limits.
 - `examples/`: a small deck written in the model, every file of which
   type-checks against the API. The skills quote it.
+
+## Starting a project
+
+A deck lives in a user project. When the user's folder holds none, the
+orchestrating agent copies in the starter that `skills/start-a-project/`
+carries, runs `pnpm install`, and proves it with `pnpm run check` and
+`pnpm test` before the arc begins. The starter is one key, the counter, with
+its tests, and every line of plumbing a project needs: the scripts, the
+framework's dependencies and the `tsconfig.json`. So the user's agent writes
+none of it by hand. It is the project LiquiDeck's evals start from, written
+from the same fixture (`fixtures/counter-only`), so a user's deck starts
+where the roles were measured.
 
 ## The arc
 
@@ -83,3 +96,8 @@ From LiquiDeck's repository, `pnpm run check:deck-kit`
 - every code block in the prose is quoted, verbatim, from the example file
   it links to, so no skill shows code the examples do not hold;
 - the examples type-check against the API.
+
+`pnpm run check:starter` checks that the starter is what
+`fixtures/counter-only` makes, with the framework's versions as this checkout
+declares them; `pnpm run fix:starter` writes it, and the release runs that
+after it bumps the versions, so the starter names the versions released.

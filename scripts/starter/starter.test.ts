@@ -1,0 +1,259 @@
+/**
+ * Tests for the starter: the project deck-kit's `start-a-project` skill
+ * carries for a user's agent to copy, made from `fixtures/counter-only`.
+ *
+ * What it must be, from the skill and `docs/fixtures.md`:
+ *
+ * - a project that stands alone: no `workspace:` link and no `extends`
+ *   outside it, every framework dependency named `^<version>` by the version
+ *   its package declares in this checkout, never by a literal;
+ * - the fixture's files otherwise, unchanged, so it is the start every eval
+ *   run makes, and a check that fails when it differs;
+ * - copied as it is into an empty folder outside this repository, a project
+ *   whose `pnpm install`, `pnpm run check` and `pnpm test` pass.
+ *
+ * The last is tested the way a prepared eval run is (`prepared-run.test.ts`):
+ * the framework packed as tarballs, which a `pnpm-workspace.yaml` beside the
+ * project puts in place of the registry, since the packages may not be
+ * published. That file is the only one the test adds to the starter. Like
+ * that test, these need the workspace built and the network for the install.
+ *
+ * @see ../../deck-kit/skills/start-a-project/SKILL.md
+ * @see ../../docs/fixtures.md, "The fixture format" and "Agent-driven scenarios"
+ * @see https://pnpm.io/settings#overrides for the tarballs standing in for the registry.
+ * @see https://www.typescriptlang.org/tsconfig/#extends for how a base's options merge.
+ */
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { packFramework, pnpm, prepareRun } from "../evals/run-dir.ts";
+import { readAgentScenario } from "../evals/scenario.ts";
+import {
+  STARTER_DIR,
+  projectDifferences,
+  readProjectFiles,
+  standaloneManifest,
+  standaloneTsconfig,
+  starterDifferences,
+  writeStarter,
+} from "./starter.ts";
+
+const ROOT = new URL("../../", import.meta.url).pathname;
+
+/** A temporary directory outside the repository. */
+function scratch(): Promise<string> {
+  return mkdtemp(join(tmpdir(), "liquideck-starter-"));
+}
+
+/**
+ * Run pnpm in the project, its output without terminal escape codes. CI
+ * forces colour, which puts codes inside the lines the tests read (vitest's
+ * `Tests  3 passed`), so a match on the output must not depend on whether the
+ * run was coloured.
+ */
+async function pnpmPlain(cwd: string, args: readonly string[]): Promise<{ ok: boolean; output: string }> {
+  const result = await pnpm(cwd, args);
+  return { ok: result.ok, output: stripVTControlCharacters(result.output) };
+}
+
+/** A JSON file of the starter, parsed. */
+async function starterJson(name: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(join(ROOT, STARTER_DIR, name), "utf8")) as Record<string, unknown>;
+}
+
+describe("standaloneManifest", () => {
+  it("names a workspace link by the version declared for it, and keeps every other range as written", () => {
+    const manifest = {
+      name: "a-deck",
+      dependencies: { "@liquideck/core": "workspace:^" },
+      devDependencies: { "@liquideck/testing": "workspace:^", vitest: "5.0.5" },
+    };
+    const versions = new Map([
+      ["@liquideck/core", "1.2.3"],
+      ["@liquideck/testing", "4.5.6"],
+    ]);
+    expect(standaloneManifest(manifest, versions)).toEqual({
+      name: "a-deck",
+      dependencies: { "@liquideck/core": "^1.2.3" },
+      devDependencies: { "@liquideck/testing": "^4.5.6", vitest: "5.0.5" },
+    });
+  });
+
+  it("keeps a workspace link whose package declares no version, rather than inventing one", () => {
+    expect(standaloneManifest({ dependencies: { "@liquideck/unknown": "workspace:^" } }, new Map())).toEqual({ dependencies: { "@liquideck/unknown": "workspace:^" } });
+  });
+});
+
+describe("standaloneTsconfig", () => {
+  it("folds a base outside the project in, the project's options over the base's", async () => {
+    const dir = await scratch();
+    await mkdir(join(dir, "project"));
+    await writeFile(join(dir, "base.json"), JSON.stringify({ $schema: "s", compilerOptions: { strict: true, lib: ["es2024"] } }));
+    const folded = await standaloneTsconfig(join(dir, "project"), { extends: "../base.json", compilerOptions: { lib: ["es2024", "dom"] }, include: ["src"] });
+    expect(folded).toEqual({ $schema: "s", compilerOptions: { strict: true, lib: ["es2024", "dom"] }, include: ["src"] });
+  });
+
+  it("keeps an extends that stays inside the project", async () => {
+    const tsconfig = { extends: "./tsconfig.base.json", compilerOptions: {} };
+    expect(await standaloneTsconfig(await scratch(), tsconfig)).toBe(tsconfig);
+  });
+});
+
+describe("projectDifferences", () => {
+  it("names each file missing, extra or different, in path order, and nothing for the same files", () => {
+    const expected = new Map([
+      ["a.ts", Buffer.from("a")],
+      ["b.ts", Buffer.from("b")],
+      ["c.ts", Buffer.from("c")],
+    ]);
+    const actual = new Map([
+      ["b.ts", Buffer.from("B")],
+      ["c.ts", Buffer.from("c")],
+      ["d.ts", Buffer.from("d")],
+    ]);
+    expect(projectDifferences(expected, actual)).toEqual(["a.ts: missing", "b.ts: differs from what the fixture makes", "d.ts: not made from the fixture"]);
+    expect(projectDifferences(expected, new Map(expected))).toEqual([]);
+  });
+});
+
+describe("the starter deck-kit carries", () => {
+  it("names every framework dependency by the version its package declares, and links nothing in the workspace", async () => {
+    const manifest = await starterJson("package.json");
+    const ranges = { ...(manifest["dependencies"] as Record<string, string>), ...(manifest["devDependencies"] as Record<string, string>) };
+    const framework = Object.keys(ranges).filter((name) => name.startsWith("@liquideck/"));
+    expect(framework.sort()).toEqual(["@liquideck/core", "@liquideck/testing"]);
+    for (const name of framework) {
+      const declared = JSON.parse(await readFile(join(ROOT, "packages", name.replace("@liquideck/", ""), "package.json"), "utf8")) as { version: string };
+      expect(ranges[name], name).toBe(`^${declared.version}`);
+    }
+    expect(Object.values(ranges).filter((range) => range.startsWith("workspace:"))).toEqual([]);
+  });
+
+  it("holds the workspace's base options itself and draws in JSX", async () => {
+    const tsconfig = await starterJson("tsconfig.json");
+    expect(tsconfig["extends"]).toBeUndefined();
+    const base = JSON.parse(await readFile(join(ROOT, "tsconfig.base.json"), "utf8")) as { compilerOptions: Record<string, unknown> };
+    const options = tsconfig["compilerOptions"] as Record<string, unknown>;
+    // Every strictness option of the base reaches the user's project.
+    for (const option of ["strict", "exactOptionalPropertyTypes", "noUncheckedIndexedAccess", "verbatimModuleSyntax"]) {
+      expect(options[option], option).toBe(base.compilerOptions[option]);
+    }
+    // docs/fixtures.md, "The fixture format": a file that draws ends in .tsx.
+    expect(options["jsx"]).toBe("react-jsx");
+    expect(options["jsxImportSource"]).toBe("@liquideck/core");
+  });
+
+  it("is what the fixture makes, so the check is green", async () => {
+    expect(await starterDifferences(ROOT)).toEqual([]);
+  });
+});
+
+describe("the starter check and its fix", () => {
+  /** A workspace root holding just what the starter is made from: the packages' manifests, the base tsconfig and the fixture. */
+  async function miniature(): Promise<string> {
+    const root = await scratch();
+    for (const pkg of ["core", "testing"]) {
+      await mkdir(join(root, "packages", pkg), { recursive: true });
+      await writeFile(join(root, "packages", pkg, "package.json"), JSON.stringify({ name: `@liquideck/${pkg}`, version: "7.0.0" }));
+    }
+    await mkdir(join(root, "packages", "private-tool"), { recursive: true });
+    await writeFile(join(root, "packages", "private-tool", "package.json"), JSON.stringify({ name: "@liquideck/private-tool", version: "9.0.0", private: true }));
+    await cp(join(ROOT, "tsconfig.base.json"), join(root, "tsconfig.base.json"));
+    await cp(join(ROOT, "fixtures", "counter-only"), join(root, "fixtures", "counter-only"), { recursive: true, filter: (source) => !source.includes("node_modules") });
+    return root;
+  }
+
+  it("fails when there is no starter, and the fix writes one the check accepts", async () => {
+    const root = await miniature();
+    expect(await starterDifferences(root)).toContain("package.json: missing");
+    await writeStarter(root);
+    expect(await starterDifferences(root)).toEqual([]);
+    const manifest = JSON.parse(await readFile(join(root, STARTER_DIR, "package.json"), "utf8")) as { dependencies: Record<string, string> };
+    expect(manifest.dependencies["@liquideck/core"]).toBe("^7.0.0");
+  });
+
+  // Regression: every error reading the starter was taken for "no starter", so a starter that could not be read was reported as missing files.
+  it("reports a starter it cannot read as the error it is, not as missing files", async () => {
+    const root = await miniature();
+    await mkdir(join(root, STARTER_DIR, ".."), { recursive: true });
+    await writeFile(join(root, STARTER_DIR), "not a directory\n");
+    await expect(starterDifferences(root)).rejects.toThrow(/ENOTDIR/);
+  });
+
+  it("fails when the fixture changes and the starter does not", async () => {
+    const root = await miniature();
+    await writeStarter(root);
+    await writeFile(join(root, "fixtures", "counter-only", "src", "keys", "counter.tsx"), "export {};\n");
+    expect(await starterDifferences(root)).toEqual(["src/keys/counter.tsx: differs from what the fixture makes"]);
+  });
+
+  it("fails when a released version moves and the starter still names the old one", async () => {
+    const root = await miniature();
+    await writeStarter(root);
+    await writeFile(join(root, "packages", "core", "package.json"), JSON.stringify({ name: "@liquideck/core", version: "7.1.0" }));
+    expect(await starterDifferences(root)).toEqual(["package.json: differs from what the fixture makes"]);
+  });
+
+  it("fails on a file written into the starter by hand, and the fix removes it", async () => {
+    const root = await miniature();
+    await writeStarter(root);
+    await writeFile(join(root, STARTER_DIR, "src", "keys", "extra.tsx"), "export {};\n");
+    expect(await starterDifferences(root)).toEqual(["src/keys/extra.tsx: not made from the fixture"]);
+    await writeStarter(root);
+    expect(await starterDifferences(root)).toEqual([]);
+  });
+});
+
+describe("a project started from the starter, outside this repository", () => {
+  let project: string;
+  let installed: { ok: boolean; output: string };
+  let checked: { ok: boolean; output: string };
+  let tested: { ok: boolean; output: string };
+  let evalProject: string;
+
+  beforeAll(async () => {
+    const dir = await scratch();
+    const packed = await packFramework(ROOT, join(dir, "framework"));
+    // What the skill says: copy the starter in, as it is, then install.
+    project = join(dir, "project");
+    await cp(join(ROOT, STARTER_DIR), project, { recursive: true });
+    const overrides = [...packed.values()].map((pkg) => `  '${pkg.name}': file:../framework/${pkg.tarball}`).join("\n");
+    await writeFile(join(project, "pnpm-workspace.yaml"), `overrides:\n${overrides}\n`);
+    installed = await pnpmPlain(project, ["install"]);
+    checked = await pnpmPlain(project, ["run", "check"]);
+    tested = await pnpmPlain(project, ["test"]);
+
+    const scenario = await readAgentScenario(join(ROOT, "scenarios", "omnifocus-counts"));
+    evalProject = (await prepareRun(ROOT, scenario, join(dir, "run"))).project;
+  }, 300_000);
+
+  it("installs", () => {
+    expect(installed.output).not.toMatch(/ERR_PNPM/);
+    expect(installed.ok).toBe(true);
+  });
+
+  it("passes pnpm run check: its types, its places and its tests", () => {
+    expect(checked.output).not.toMatch(/error TS|ERR_PNPM/);
+    expect(checked.output).toMatch(/places: every module under src\/ is in its place/);
+    expect(checked.ok).toBe(true);
+  });
+
+  it("passes pnpm test", () => {
+    expect(tested.output).toMatch(/Tests\s+3 passed/);
+    expect(tested.ok).toBe(true);
+  });
+
+  it("is where an eval run of the starter's fixture starts: the prepared project is the starter and what the eval adds", async () => {
+    const starter = await readProjectFiles(join(ROOT, STARTER_DIR));
+    const prepared = new Map(await readProjectFiles(evalProject));
+    // The eval adds its statement, its tarballs in place of the registry, and the lockfile of its install.
+    for (const added of ["CLAUDE.md", "pnpm-workspace.yaml", "pnpm-lock.yaml"]) {
+      expect(prepared.delete(added), added).toBe(true);
+    }
+    expect(projectDifferences(starter, prepared)).toEqual([]);
+  });
+});
