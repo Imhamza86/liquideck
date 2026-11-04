@@ -273,6 +273,12 @@ describe("data from a source's shape", () => {
     });
   });
 
+  it("gives each date field its own date, so changing one served date leaves the next data's as it was (PR 204 review)", () => {
+    const first = baseData(SHAPE);
+    (first["when"] as Date).setFullYear(2000);
+    expect(baseData(SHAPE)["when"]).toEqual(new Date("2026-11-02T09:00:00.000Z"));
+  });
+
   it("refuses a field of a kind the shape format does not have", () => {
     expect(() => baseData({ counts: { today: "bigint" } })).toThrow(/counts\.today is of no kind/);
   });

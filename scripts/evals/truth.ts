@@ -191,7 +191,12 @@ function longAgo(): Date {
 
 // ---------------------------------------------------------------- the shape's count fields
 
-/** The value every date field outside a dated list is given: a fixed moment, never the wall clock. */
+/**
+ * The moment every date field outside a dated list is given: a fixed
+ * moment, never the wall clock. Each field is given its own copy (see
+ * {@link baseValue}), as every served date is: a deck that changes a date it
+ * was served changes nothing else.
+ */
 const PROBE_DATE = new Date("2026-11-02T09:00:00.000Z");
 
 /** A field's name in a list's items that says it holds when the item is due: `due`, `dueDate`, `effectiveDueDate`. */
@@ -349,7 +354,7 @@ function baseValue(kind: unknown, where: string): unknown {
     return false;
   }
   if (kind === "date") {
-    return PROBE_DATE;
+    return new Date(PROBE_DATE);
   }
   if (Array.isArray(kind)) {
     return [];
@@ -407,7 +412,7 @@ function itemShape(shape: Shape, path: readonly string[]): unknown {
 
 /**
  * One valid item of a dated list, due at a moment, or with no due date: each
- * of the list's due fields given the moment (an ISO string in a string
+ * of the list's due fields given a copy of the moment (an ISO string in a string
  * field), or left out; every other date left out when it may be, or else
  * given a moment long past.
  */
@@ -420,14 +425,14 @@ function datedItem(item: unknown, due: readonly DueField[], at: Date | undefined
     }
   }
   for (const field of due) {
-    value = at === undefined ? withoutField(value, field.path) : withField(value, field.path, field.kind === "date" ? at : at.toISOString());
+    value = at === undefined ? withoutField(value, field.path) : withField(value, field.path, field.kind === "date" ? new Date(at) : at.toISOString());
   }
   return value;
 }
 
 /** One valid item of a list whose due date the runner cannot tell, every date given the moment. */
 function everyDateItem(item: unknown, dates: readonly (readonly string[])[], at: Date, where: string): unknown {
-  return dates.reduce((value, path) => withField(value, path, at), baseValue(item, where));
+  return dates.reduce((value, path) => withField(value, path, new Date(at)), baseValue(item, where));
 }
 
 /**

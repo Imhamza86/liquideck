@@ -257,3 +257,29 @@ describe("a due-soon key that includes today, as OmniFocus's Due Soon does, is r
     expect(checked.message).toContain("the dueSoon key at 0,3 counts a task due today at 00:05, which the dueToday key leaves to the past-due key");
   });
 });
+
+describe("a deck that changes a date it was served changes nothing of the runner's (PR 204 review)", () => {
+  // Every item due at one moment was given one Date, shared with the runner's own moments and with every source's base date.
+  it("keeps the moments it serves each state's tasks at, though the deck sets each served date to its midnight", async () => {
+    // A right deck that buckets by day, setting each due date to its midnight in place.
+    const startOfDay = (task: Readonly<Record<string, unknown>>): Date | undefined => {
+      const due = task["due"];
+      if (!(due instanceof Date)) {
+        return undefined;
+      }
+      due.setHours(0, 0, 0, 0);
+      return due;
+    };
+    const byDay: Rules = {
+      pastDue: (due, now) => due !== undefined && due < midnight(now, 0),
+      dueToday: (due, now) => due !== undefined && due >= midnight(now, 0) && due < midnight(now, 1),
+      dueSoon: (due, now) => due !== undefined && due >= midnight(now, 1) && due < midnight(now, 3),
+    };
+    const deck = standIn([TASKS], TASKS, counting(byDay, startOfDay), OPENING);
+    const located = await locateKeys(deck, SCENARIO);
+    expect((await checkKeys(deck, SCENARIO, located)).ok).toBe(true);
+    const route = located.keys.get("dueToday")?.count;
+    // 17:20 and 23:55 on the deck's day in Pacific/Kiritimati, as dueMoments sets them.
+    expect(route?.by === "dated" ? route.moments : undefined).toEqual([new Date("2026-11-02T17:20:00+14:00"), new Date("2026-11-02T23:55:00+14:00")]);
+  });
+});
