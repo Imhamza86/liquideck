@@ -537,7 +537,8 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  * Rejects with a `RangeError` when `at` is not a local ISO time without a
  * zone, with a `TypeError` when a feed is given data to serve, and with
  * the deck's refusals: overlaps, unknown pages, UI state made while
- * drawing, and a stateful key placed twice.
+ * drawing, a stateful key placed twice, and two different actions with
+ * one name.
  *
  * @public
  */

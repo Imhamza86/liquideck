@@ -56,25 +56,25 @@ describe("opening, on the test deck", () => {
     expect(() => openUrl("forecast")).toThrow(TypeError);
   });
 
-  it("cannot tell a deck's own openUrl from the built-in: the deck starts, fired names both openUrl, and failRun fails the oldest open run of either", async () => {
+  // Bug (#195): the two were fired, failed and logged under one name, so failRun could fail the wrong one.
+  it("refuses a deck that has both its own openUrl and the built-in, when it starts", async () => {
+    const own = defineActions({ openUrl: action<string>(() => undefined) });
+    const both = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [across(0, 0, [key({ show: () => label("own"), tap: own.openUrl("deck-own:1") }), key({ show: () => label("built-in"), tap: openUrl("omnifocus:///forecast") })])])],
+    });
+    await expect(startDeck(both, { at: "2026-11-02T10:40" })).rejects.toThrow('fires an action named "openUrl", and the key at p 0,1 fires a different action with that name');
+  });
+
+  it("starts a deck with its own openUrl and no built-in, and fires and fails it by name", async () => {
     const own = defineActions({ openUrl: action<string>(() => undefined) });
     const live = await startDeck(
-      defineDeck({
-        device: STREAM_DECK_PLUS_XL,
-        pages: [page("p", [across(0, 0, [key({ show: () => label("own"), tap: own.openUrl("deck-own:1") }), key({ show: () => label("built-in"), tap: openUrl("omnifocus:///forecast") })])])],
-      }),
+      defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [across(0, 0, [key({ show: () => label("own"), tap: own.openUrl("deck-own:1") })])])] }),
       { at: "2026-11-02T10:40" },
     );
     await live.key(0, 0).tap();
-    await live.key(0, 1).tap();
-    expect(live.fired).toEqual([
-      { action: "openUrl", payload: "deck-own:1" },
-      { action: "openUrl", payload: "omnifocus:///forecast" },
-    ]);
-    // The built-in's handle fails the deck's own run, the oldest open one named openUrl; the next fails the built-in's.
-    await live.failRun(openUrl, "first");
-    await live.failRun(own.openUrl, "second");
-    expect(live.logged).toEqual(["openUrl failed: first", "openUrl failed: second"]);
-    await expect(live.failRun(openUrl, "third")).rejects.toThrow(/openUrl/);
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "deck-own:1" }]);
+    await live.failRun(own.openUrl, "nope");
+    expect(live.logged).toEqual(["openUrl failed: nope"]);
   });
 });

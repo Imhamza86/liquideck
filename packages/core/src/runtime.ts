@@ -374,6 +374,16 @@ interface Rendered {
 const PRESS_REFUSAL = (first: string, second: string, why: string) =>
   `The key at ${first} is also at ${second}, and ${why}, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
 
+/**
+ * The refusal of two different actions with one name. The deck tells actions
+ * apart by name (`fired`, `failRun` and its log all do), so two with one name
+ * could not be told apart; `first` and `second` say where each is fired.
+ */
+const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
+  `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
+    name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
+  }`;
+
 /** Whether effects are a list rather than one `Do`. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
 
@@ -448,8 +458,10 @@ export function heldRuns(deck: MountedDeck): number {
  * one a control reads while the first frame draws, later for one read only
  * after other data arrived), a page that `start` or a
  * press value names but no page has, a key placed twice whose presses
- * change UI state or are functions, and UI state made while the first frame
- * draws.
+ * change UI state or are functions, two different actions with one name
+ * (refused at mount among the presses that are values, and at the first
+ * press that fires the second among those that are functions), and UI
+ * state made while the first frame draws.
  *
  * @public
  */
@@ -592,6 +604,22 @@ class Running {
     return names;
   }
 
+  /** The action each name stands for, and where it was first seen fired. */
+  private readonly actionsByName = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+
+  /**
+   * Record that `effect` fires its action, if it is one, under that action's
+   * name. A name stands for one action: a different action with the same name
+   * is refused, whereas the same action again is fine.
+   */
+  private claimActionName(effect: Do, where: string): void {
+    const target = doTarget(effect);
+    if (target.kind !== "action") return;
+    const known = this.actionsByName.get(target.name);
+    if (known === undefined) this.actionsByName.set(target.name, { target, where });
+    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
+  }
+
   private refuseUnknownPage(name: string, who: string): void {
     if (!this.pageNames.has(name)) {
       throw new Error(`${who} shows the page ${JSON.stringify(name)}, but no page has that name. The pages are ${[...this.pageNames].map((each) => JSON.stringify(each)).join(", ")}.`);
@@ -611,6 +639,7 @@ class Running {
       for (const press of presses) {
         if (press === undefined) continue;
         for (const effect of valueEffects(press)) {
+          this.claimActionName(effect, `${who.charAt(0).toLowerCase()}${who.slice(1)}`);
           const target = doTarget(effect);
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
@@ -1085,7 +1114,15 @@ class Running {
         (next) => {
           if (run.status !== "open" || this.stopped) return;
           this.finishRun(run);
-          for (const effect of effectsOf(next)) this.performEffect(effect);
+          const chained = effectsOf(next);
+          try {
+            for (const effect of chained) this.claimActionName(effect, `the run of ${run.action}`);
+          } catch (error) {
+            this.log(error instanceof Error ? error.message : String(error));
+            this.changed();
+            return;
+          }
+          for (const effect of chained) this.performEffect(effect);
           this.changed();
         },
         (error: unknown) => {
@@ -1124,6 +1161,8 @@ class Running {
       const it = read === undefined ? (undefined as It) : read(view);
       return effectsOf(typeof press === "function" ? press(it, view) : press);
     });
+    // All are checked before any is performed, so a refused press does nothing.
+    for (const effect of effects) this.claimActionName(effect, what);
     for (const effect of effects) this.performEffect(effect);
   }
 
