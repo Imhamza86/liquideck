@@ -384,7 +384,8 @@ that counts today's tasks under a past-due label shows the wrong count and
 fails.
 
 The `keys` verdict is `null`, not judged, when a key's count is in data
-the runner cannot serve: a feed, a list whose items carry two dates, or a
-list whose items carry no date and which the key filters. Its message gives
+the runner cannot serve: a feed, a string field (a count written as
+text), a list whose items carry two dates, or a list whose items carry no
+date and which the key filters. Its message gives
 the reason and the source's shape, and its questions are left unscored
 with the same reason. It is neither a pass nor a failure.

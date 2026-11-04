@@ -111,8 +111,8 @@ after today that the deck's own due-soon window counts. Its verdict has
 three values. `true`: every key is found, shows its count and fires.
 `false`: the deck is wrong, such as a key that counts today's tasks under a
 past-due label. `null`: not judged, because a key's count is in data the
-runner cannot serve, such as a feed, tasks carrying two dates, or a list
-without dates the key filters. The message gives the reason and the
+runner cannot serve, such as a feed, a count written as a string, tasks
+carrying two dates, or a list without dates the key filters. The message gives the reason and the
 source's shape. A `null` run is neither a pass nor a failure of the
 framework, and its questions on that key are left unscored with the same
 reason.

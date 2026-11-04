@@ -596,6 +596,15 @@ describe("a deck the runner cannot read", () => {
     expect(checked.message).toContain('source "omnifocus-events", shaped {"kind":"string"}, is a feed, keeping its last 50 events, and the runner serves only polled sources');
   });
 
+  it("is not judged, rather than wrong, when its counts are strings the runner does not write", async () => {
+    const texts = source("omnifocus", { pastDue: "string", dueToday: "string", dueSoon: "string" });
+    const deck = standIn([texts], texts, (served, field) => (typeof served[field] === "string" && served[field] !== "" ? Number(served[field]) : undefined), OPENING);
+    const located = await locateKeys(deck, SCENARIO);
+    expect(located.problems).toEqual([]);
+    expect(located.unreadable.get("pastDue")).toContain('"pastDue" of source "omnifocus", shaped {"pastDue":"string","dueToday":"string","dueSoon":"string"}: a string, which may hold a count written as text');
+    expect((await checkKeys(deck, SCENARIO, located)).ok).toBeNull();
+  });
+
   it("is not judged when a key counts dated tasks and the scenario does not say when its state is due", async () => {
     const scenario: CountKeysScenario = { ...SCENARIO, keys: SCENARIO.keys.map((key) => (key.state === "pastDue" ? { ...key, due: undefined } : key)) };
     const located = await locateKeys(BUCKETED, scenario);

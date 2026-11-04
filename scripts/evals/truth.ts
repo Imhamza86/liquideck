@@ -344,18 +344,31 @@ function named(source: RuntimeSource): string {
   return `source ${JSON.stringify(source.name)}, shaped ${JSON.stringify(source.shape)}`;
 }
 
+/** The path of every `string` field of a shape outside its lists, nested records included. */
+function stringFields(shape: Shape, prefix: readonly string[] = []): string[][] {
+  return Object.entries(shape).flatMap(([field, kind]) => {
+    const path = [...prefix, fieldName(field)];
+    if (kind === "string") {
+      return [path];
+    }
+    return isRecordKind(kind) ? stringFields(kind, path) : [];
+  });
+}
+
 /**
  * Every place in the project's data a count could be that the runner cannot
  * serve: a feed (its data is its last events, never a record a count is
- * written into), a list whose items carry no date (the runner can serve how
- * many, not when each is due), and a list whose items carry more than one.
+ * written into), a string field outside a list (a count written as text),
+ * a list whose items carry no date (the runner can serve how many, not when
+ * each is due), and a list whose items carry more than one.
  */
 function unservable(sources: readonly RuntimeSource[]): string[] {
   return sources.flatMap((source) => {
     if (!isPolled(source)) {
       return [`${named(source)}, is a feed, keeping its last ${String(source.keep)} events, and the runner serves only polled sources`];
     }
-    return countFields(source.shape).flatMap((field) => {
+    const texts = stringFields(source.shape).map((path) => `${JSON.stringify(path.join("."))} of ${named(source)}: a string, which may hold a count written as text, and the runner writes counts only as numbers or items`);
+    return [...texts, ...countFields(source.shape).flatMap((field) => {
       const where = `${JSON.stringify(field.path.join("."))} of ${named(source)}`;
       if (field.by === "unreadable") {
         return [`${where}: ${field.why}`];
@@ -364,7 +377,7 @@ function unservable(sources: readonly RuntimeSource[]): string[] {
         return [`${where}: its items carry no date, so the runner serves how many there are but not when each is due`];
       }
       return [];
-    });
+    })];
   });
 }
 
