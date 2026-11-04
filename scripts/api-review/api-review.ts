@@ -22,8 +22,12 @@ const REPORT_PATH = /^packages\/([^/]+)\/etc\/[^/]+\.api\.md$/;
 const EXPORT_DECLARATION =
   /^export\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:interface|type|function|const|let|var|class|enum|namespace)\s+([A-Za-z_$][\w$]*)/;
 
-/** Matches a unified diff hunk header, capturing the new-side start line. */
-const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+/**
+ * Matches a unified diff hunk header, capturing the new-side start line and
+ * the function context git appends: the last unindented line before the
+ * hunk, which in a report is the enclosing declaration's first line.
+ */
+const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@(?: (.*))?$/;
 
 /** Matches a unified diff file header, capturing the new-side path. */
 const FILE_HEADER = /^\+\+\+ (?:b\/)?(.+)$/;
@@ -65,7 +69,9 @@ export interface ChangedSymbol {
   readonly change: SymbolChange;
   /**
    * The line of the symbol's declaration in the report at the head commit,
-   * 1-based. Absent for a removed symbol, which has no line at head.
+   * 1-based. Absent for a removed symbol, which has no line at head, and for
+   * a symbol whose declaration line lies outside the diff's hunks (a member
+   * added to an existing interface, say), where the diff does not say.
    */
   readonly line?: number;
 }
@@ -84,7 +90,9 @@ export interface ReportChange {
  * Which declaration a diff line falls inside, tracked per diff side.
  *
  * A report separates declarations with blank lines, so the enclosing
- * declaration is the last `export` line seen since the last blank line.
+ * declaration is the last `export` line seen since the last blank line. A
+ * hunk that starts inside a declaration does not contain its `export` line;
+ * the hunk header's function context names it instead.
  */
 interface SideCursor {
   name: string | undefined;
@@ -106,7 +114,14 @@ interface SideCursor {
  */
 export function parseReportDiff(diff: string): ReportChange[] {
   const changes: ReportChange[] = [];
-  let current: { report: string; touched: Map<string, { old: boolean; new: boolean; line: number | undefined }> } | undefined;
+  let current:
+    | {
+        report: string;
+        touched: Map<string, { old: boolean; new: boolean; line: number | undefined }>;
+        /** Declarations the diff shows unchanged on both sides (context lines or a hunk header). */
+        existing: Set<string>;
+      }
+    | undefined;
   let inReport = false;
   let oldCursor: SideCursor = { name: undefined, line: undefined };
   let newCursor: SideCursor = { name: undefined, line: undefined };
@@ -119,7 +134,7 @@ export function parseReportDiff(diff: string): ReportChange[] {
     }
     const symbols: ChangedSymbol[] = [];
     for (const [name, seen] of current.touched) {
-      const change: SymbolChange = seen.old && seen.new ? "changed" : seen.new ? "added" : "removed";
+      const change: SymbolChange = (seen.old && seen.new) || current.existing.has(name) ? "changed" : seen.new ? "added" : "removed";
       symbols.push(seen.line === undefined ? { name, change } : { name, change, line: seen.line });
     }
     changes.push({ report: current.report, packageName: packageOfReport(current.report), symbols });
@@ -134,7 +149,7 @@ export function parseReportDiff(diff: string): ReportChange[] {
       const path = fileHeader[1];
       inReport = REPORT_PATH.test(path);
       if (inReport) {
-        current = { report: path, touched: new Map() };
+        current = { report: path, touched: new Map(), existing: new Set() };
       }
       continue;
     }
@@ -144,8 +159,12 @@ export function parseReportDiff(diff: string): ReportChange[] {
     const hunk = HUNK_HEADER.exec(rawLine);
     if (hunk?.[1] !== undefined) {
       newLine = Number(hunk[1]) - 1;
-      oldCursor = { name: undefined, line: undefined };
-      newCursor = { name: undefined, line: undefined };
+      // The header's context is the enclosing declaration when the hunk opens
+      // inside one; its line number is not in the diff.
+      const enclosing = EXPORT_DECLARATION.exec(hunk[2] ?? "")?.[1];
+      oldCursor = { name: enclosing, line: undefined };
+      newCursor = { name: enclosing, line: undefined };
+      if (enclosing !== undefined) current.existing.add(enclosing);
       continue;
     }
     if (rawLine.startsWith("diff --git") || rawLine.startsWith("--- ") || rawLine.startsWith("index ")) {
@@ -163,10 +182,18 @@ export function parseReportDiff(diff: string): ReportChange[] {
       if (onNew) newCursor = { name: undefined, line: undefined };
       continue;
     }
+    if (text.startsWith("//")) {
+      // An unindented comment (`// @public`) opens the next declaration, so
+      // whatever the cursor held from the hunk header has ended.
+      if (onOld) oldCursor = { name: undefined, line: undefined };
+      if (onNew) newCursor = { name: undefined, line: undefined };
+      continue;
+    }
     const declaration = EXPORT_DECLARATION.exec(text);
     if (declaration?.[1] !== undefined) {
       if (onOld) oldCursor = { name: declaration[1], line: undefined };
       if (onNew) newCursor = { name: declaration[1], line: newLine };
+      if (marker === " ") current.existing.add(declaration[1]);
     }
     if (marker === "-" && oldCursor.name !== undefined) {
       const seen = current.touched.get(oldCursor.name) ?? { old: false, new: false, line: undefined };

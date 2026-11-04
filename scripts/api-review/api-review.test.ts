@@ -90,6 +90,35 @@ const EDIT_DIFF = `diff --git a/packages/core/etc/core.api.md b/packages/core/et
  export const STREAM_DECK_PLUS_XL = 13;
 `;
 
+/**
+ * A diff that adds one member to an interface whose declaration line is more
+ * than three lines above the hunk, so it is not in the hunk's context. git
+ * names the enclosing declaration only in the hunk header (its function
+ * context: the last unindented line before the hunk).
+ */
+const MEMBER_ADDED_DIFF = `diff --git a/packages/headless/etc/headless.api.md b/packages/headless/etc/headless.api.md
+index 1111111..2222222 100644
+--- a/packages/headless/etc/headless.api.md
++++ b/packages/headless/etc/headless.api.md
+@@ -30,6 +30,7 @@ export interface HeadlessDeck {
+     readonly b: number;
+     readonly c: number;
+     readonly d: number;
++    readonly source: string;
+     readonly e: number;
+     readonly f: number;
+     readonly g: number;
+@@ -60,6 +61,8 @@ export interface HeadlessSurface {
+     readonly h: number;
+     readonly i: number;
+     readonly j: number;
++    readonly rendered: string;
++
+ // @public
+ export interface Unrelated {
+     readonly k: number;
+`;
+
 describe("changedReports", () => {
   it("keeps committed API report paths and drops everything else", () => {
     expect(
@@ -140,6 +169,34 @@ describe("parseReportDiff", () => {
       { name: "KeyControl", change: "changed", line: 41 },
       { name: "Control", change: "removed" },
     ]);
+  });
+
+  // Regression for #160: a member added to an existing interface was missing
+  // from the changed-symbol list when the declaration was outside the hunk.
+  it("lists the interface that gains a member even when its declaration is outside the hunk (#160)", () => {
+    const [change] = parseReportDiff(MEMBER_ADDED_DIFF);
+    expect(change?.symbols.map((symbol) => [symbol.name, symbol.change])).toEqual([
+      ["HeadlessDeck", "changed"],
+      ["HeadlessSurface", "changed"],
+    ]);
+  });
+
+  it("lists the interface as changed when its declaration line is hunk context and a member is added (#160)", () => {
+    const diff = `--- a/packages/core/etc/core.api.md
++++ b/packages/core/etc/core.api.md
+@@ -10,3 +10,4 @@
+ export interface Thing {
+     a: string;
++    b: string;
+ }
+`;
+    const [change] = parseReportDiff(diff);
+    expect(change?.symbols).toEqual([{ name: "Thing", change: "changed", line: 10 }]);
+  });
+
+  it("does not blame the hunk-header symbol for lines of the next declaration (#160)", () => {
+    const [change] = parseReportDiff(MEMBER_ADDED_DIFF);
+    expect(change?.symbols.map((symbol) => symbol.name)).not.toContain("Unrelated");
   });
 
   it("ignores files in the diff that are not API reports", () => {
