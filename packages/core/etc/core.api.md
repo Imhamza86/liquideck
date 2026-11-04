@@ -735,7 +735,7 @@ export interface TreeProjection {
     readonly color: Color | undefined;
     readonly glow: number;
     readonly moves: TreeMotion | undefined;
-    readonly opacity: number;
+    readonly textOpacity: number;
     readonly texts: readonly string[];
 }
 

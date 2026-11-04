@@ -2,7 +2,7 @@
  * The projection a test asserts a control's look through, and the eval
  * compares (pass section 8, "How scripts/evals would score it"): the texts
  * in order, the main colour (the first paint that is not black), the glow
- * (the halo's opacity under its ancestors'), the words' opacity (the first
+ * (the halo's opacity under its ancestors'), the text opacity (the first
  * words' opacity under their ancestors'), and whether it moves (the first
  * animate node, by its period or start). Expected values are from the
  * parts' props as an author writes them, and the ring's rest opacity
@@ -20,13 +20,13 @@ describe("projectTree", () => {
       texts: ["20:00", "focus"],
       color: "#5e5ce6",
       glow: 1,
-      opacity: 1,
+      textOpacity: 1,
       moves: undefined,
     });
   });
 
   it("projects a dim ring's glow as 0, and its words at the ring's rest opacity", () => {
-    expect(projectTree(Ring({ color: "#8e8e93", text: "25:00", label: "focus", glow: 0 }))).toMatchObject({ color: "#8e8e93", glow: 0, opacity: 0.45 });
+    expect(projectTree(Ring({ color: "#8e8e93", text: "25:00", label: "focus", glow: 0 }))).toMatchObject({ color: "#8e8e93", glow: 0, textOpacity: 0.45 });
   });
 
   it("reports a breathing ring's period", () => {
@@ -41,7 +41,7 @@ describe("projectTree", () => {
   it("sees the style's dimming in the glow and its recolouring in the colour", () => {
     const desk = Icon({ name: "bulb", color: "#ffe4ce", glow: 0.8, label: "desk", mark: "◉" });
     expect(projectTree(desk)).toMatchObject({ texts: ["◉", "desk"], color: "#ffe4ce", glow: 0.8 });
-    expect(projectTree(dim(desk, 0.5))).toMatchObject({ glow: 0.4, opacity: 0.5 });
+    expect(projectTree(dim(desk, 0.5))).toMatchObject({ glow: 0.4, textOpacity: 0.5 });
     expect(projectTree(recolor(Words({ text: "19:15", label: "Mon 2 Nov", size: "large" }), "#a00000"))).toMatchObject({ color: "#a00000", glow: 0 });
   });
 
@@ -78,10 +78,10 @@ describe("projectTree", () => {
         },
       ],
     });
-    expect(projectTree(face(2))).toEqual({ texts: ["2", "past due"], color: "#3a1412", glow: 0, opacity: 1, moves: undefined });
-    expect(projectTree(face(0)).opacity).toBe(0.35);
+    expect(projectTree(face(2))).toEqual({ texts: ["2", "past due"], color: "#3a1412", glow: 0, textOpacity: 1, moves: undefined });
+    expect(projectTree(face(0)).textOpacity).toBe(0.35);
     // Inside a group at 0.5, 0.35 × 0.5 = 0.175, to hundredths.
-    expect(projectTree({ type: "g", opacity: 0.5, children: [face(0)] }).opacity).toBe(0.18);
+    expect(projectTree({ type: "g", opacity: 0.5, children: [face(0)] }).textOpacity).toBe(0.18);
   });
 
   it("reads the first words' opacity, not a shape's or a later line's", () => {
@@ -93,7 +93,7 @@ describe("projectTree", () => {
         { type: "text", x: 72, y: 72, fill: "#8e8e93", opacity: 0.6, children: ["stale"] },
       ],
     };
-    expect(projectTree(tree).opacity).toBe(1);
+    expect(projectTree(tree).textOpacity).toBe(1);
   });
 
   it("skips a text element with no words, and ignores a breathing part's animated opacity", () => {
@@ -104,16 +104,21 @@ describe("projectTree", () => {
         { type: "text", x: 72, y: 72, children: ["3"] },
       ],
     };
-    expect(projectTree(tree).opacity).toBe(1);
-    expect(projectTree(Ring({ color: "#30d158", text: "done", glow: 1, breathe: 600 })).opacity).toBe(1);
+    expect(projectTree(tree).textOpacity).toBe(1);
+    expect(projectTree(Ring({ color: "#30d158", text: "done", glow: 1, breathe: 600 })).textOpacity).toBe(1);
+  });
+
+  it("reads the text element's opacity, not a tspan's inside it", () => {
+    const tree: Node = { type: "text", x: 72, y: 72, children: [{ type: "tspan", opacity: 0.35, children: ["3"] }] };
+    expect(projectTree(tree).textOpacity).toBe(1);
   });
 
   it("projects a picture without words at full opacity", () => {
-    expect(projectTree({ type: "g", opacity: 0.3, children: [{ type: "circle", cx: 72, cy: 72, r: 10, fill: "#ff3b30" }] }).opacity).toBe(1);
+    expect(projectTree({ type: "g", opacity: 0.3, children: [{ type: "circle", cx: 72, cy: 72, r: 10, fill: "#ff3b30" }] }).textOpacity).toBe(1);
   });
 
   it("projects a blank control to nothing", () => {
-    expect(projectTree(null)).toEqual({ texts: [], color: undefined, glow: 0, opacity: 1, moves: undefined });
+    expect(projectTree(null)).toEqual({ texts: [], color: undefined, glow: 0, textOpacity: 1, moves: undefined });
   });
 });
 

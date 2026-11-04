@@ -12,7 +12,7 @@
  * runner compares it through the drawing side's projection (`projectTree`),
  * the one a project's own tests assert through: its texts, its main colour,
  * its glow and whether it moves, written as plain JSON
- * ({@link ProjectionJson}). The projection's `opacity` is left out, because
+ * ({@link ProjectionJson}). The projection's `textOpacity` is left out, because
  * neither a reader's prediction nor a scenario's expected look states it.
  *
  * The recorded scenarios (`./checks.ts`) and the evals (`../evals/`) both
@@ -169,7 +169,7 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
 /**
  * A key's look as the reader predicts it and the runner compares it: four
  * fields of the drawing side's projection (`projectTree`) written as plain
- * JSON. Its `opacity` is not among them.
+ * JSON. Its `textOpacity` is not among them.
  *
  * - `texts`: the text of every `text` element, in document order.
  * - `color`: the first paint that is not black, `none` or a gradient, or

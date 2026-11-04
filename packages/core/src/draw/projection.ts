@@ -14,10 +14,10 @@
  * - **glow**: the halo's opacity, times the opacity of each element above
  *   it, so a dimmed key glows less; 0 when nothing is filled with a radial
  *   gradient. This is how the parts draw `glow`, so `glow={0.8}` reads 0.8;
- * - **opacity**: how dimmed the picture is, read from its words: the first
- *   `text` element with words, at its own opacity times each element's above
- *   it, so `dim(tree, 0.5)` and a group at 0.5 around the words both read
- *   0.5; 1 when there are no words;
+ * - **textOpacity**: how dimmed the picture is, read from its words: the
+ *   first `text` element with words, at its own opacity times each
+ *   element's above it, so `dim(tree, 0.5)` and a group at 0.5 around the
+ *   words both read 0.5; 1 when there are no words;
  * - **moves**: the first `animate` node in document order, outermost
  *   first, by its timing as declared, or `undefined` when nothing animates.
  */
@@ -54,14 +54,16 @@ export interface TreeProjection {
   /** The halo's opacity under its ancestors' opacities, rounded to hundredths; 0 without a halo. */
   readonly glow: number;
   /**
-   * How dimmed the picture is, 0–1: the first words' opacity under their
-   * ancestors' opacities, rounded to hundredths, so `dim(tree, 0.35)` and a
-   * group at 0.35 around the words both read 0.35. The first words are the
-   * first `text` element in drawing order with any words in it. 1 for a
-   * picture with no words, however it is drawn, and for a blank control.
-   * An animated opacity, such as a breathing part's, is motion, not dimming.
+   * The opacity the picture's first words are drawn at, from 0 (invisible)
+   * to 1 (full strength), rounded to hundredths: the first `text` element in
+   * drawing order with words, at its own opacity times that of every
+   * element above it; a `tspan`'s opacity inside it is not counted. So
+   * `dim(tree, 0.35)` and a group at 0.35 around the words both read 0.35.
+   * 1 for a picture with no words, however dimly it is drawn, and for a
+   * blank control. An animated opacity, such as a breathing part's, is
+   * motion (see `moves`), not dimming.
    */
-  readonly opacity: number;
+  readonly textOpacity: number;
   /** How the first animation in drawing order is timed, outermost first, or `undefined` when nothing animates. */
   readonly moves: TreeMotion | undefined;
 }
@@ -96,9 +98,11 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
  * @example
  * ```ts
  * projectTree(Ring({ color: "#5e5ce6", text: "20:00", label: "focus", glow: 1 }));
- * // { texts: ["20:00", "focus"], color: "#5e5ce6", glow: 1, opacity: 1, moves: undefined }
+ * // { texts: ["20:00", "focus"], color: "#5e5ce6", glow: 1, textOpacity: 1, moves: undefined }
  *
- * expect(projectTree(live.key(0, 1).shows)).toMatchObject({ texts: ["0", "today"], opacity: 0.35 });
+ * // In a deck's test, `live` is the test deck `startDeck` from `@liquideck/testing` started:
+ * const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+ * expect(projectTree(live.key(0, 1).shows)).toMatchObject({ texts: ["0", "today"], textOpacity: 0.35 });
  * ```
  *
  * @param tree - The finished tree, or `null` for a blank control.
@@ -107,7 +111,7 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
  * @public
  */
 export function projectTree(tree: Node | null): TreeProjection {
-  if (tree === null) return { texts: [], color: undefined, glow: 0, opacity: 1, moves: undefined };
+  if (tree === null) return { texts: [], color: undefined, glow: 0, textOpacity: 1, moves: undefined };
   const nodes = nodesOf(tree);
   let color: Color | undefined;
   for (const { node } of nodes) {
@@ -132,7 +136,7 @@ export function projectTree(tree: Node | null): TreeProjection {
     texts: textsOf(tree),
     color,
     glow: lit === undefined ? 0 : Math.round(lit.opacity * 100) / 100,
-    opacity: words === undefined ? 1 : Math.round(words.opacity * 100) / 100,
+    textOpacity: words === undefined ? 1 : Math.round(words.opacity * 100) / 100,
     moves,
   };
 }

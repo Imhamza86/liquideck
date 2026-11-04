@@ -31,12 +31,12 @@ describe("the focus timer", () => {
 
   it("draws dial 6's meter in the timer's colour, dim until the timer runs", async () => {
     const live = await started();
-    expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, opacity: 0.45, moves: undefined });
+    expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, textOpacity: 0.45, moves: undefined });
 
     await live.key(0, 3).tap();
-    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["focus 25:00"], color: "#5e5ce6", opacity: 1 });
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["focus 25:00"], color: "#5e5ce6", textOpacity: 1 });
 
     await live.dial(6).press();
-    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", opacity: 0.45 });
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", textOpacity: 0.45 });
   });
 });
