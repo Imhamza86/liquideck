@@ -21,11 +21,12 @@ clock, and draws SVG, written as JSX. The authoring API is
   deck's UI state (`src/state/`), the style and its roles (`src/style.ts`,
   `src/roles.ts`, only when the deck has a reason for a style) and the deck
   (`src/deck.ts`), researches the Elgato
-  Marketplace, GitHub and npm, shows options before building, and never
+  Marketplace for interaction ideas, shows options before building, and never
   obtains a Marketplace plugin's code.
 - `agents/curator.md`: the **curator** owns the sources and actions
   (`src/sources/`) and the [integrations guide](integrations/README.md),
-  reads the guide before searching, and answers for the data route and the
+  reads the guide before searching, researches what the software offers,
+  and answers for the data route and the
   permission prompt the user will see.
 - `agents/reader.md`: the **reader** is the prediction subject. After a
   build, a fresh agent with this definition is shown the code and asked what
@@ -59,11 +60,14 @@ A user's sentence ("make me some buttons for OmniFocus past due, due today
 and due soon") becomes keys in four steps, each with its skill:
 
 1. **Research before proposing.** The integrations guide first, so the route
-   is the right one before anything is searched. Then the Marketplace, by
-   listings and screenshots only, for what users of the app's plugins
+   is the right one before anything is searched. Then what the software
+   offers, which the curator explores in five required areas (user guides,
+   automation frameworks, SDKs and CLIs, plugins and extensions, GitHub
+   projects) whether or not the guide has an entry. Then the Marketplace,
+   by listings and screenshots only, for what users of the app's plugins
    already expect; the plugin code is never downloaded, unpacked or read.
-   Then GitHub and npm, with a license check on anything used. Then the
-   app's own automation documentation, for what is actually possible.
+   Then packages from GitHub and npm where the guide has no answer, with a
+   license check on anything used.
 2. **Three things before any code.** The styling source: the app's design
    language unless the deck has a style. A deck with no style gets none for a key. The ask is underspecified, so the
    designer offers options, with a throwaway prototype when a picture

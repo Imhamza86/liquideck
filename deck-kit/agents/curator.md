@@ -37,7 +37,11 @@ Before you say you are done, read your imports: a source or an action imports no
 
 ## The guide before the search
 
-Read `${CLAUDE_PLUGIN_ROOT}/integrations/README.md` first, then the app's entry if there is one. The guide exists because the packages that matter most for a scriptable Mac app rank below unrelated results in search, so a search done first picks the wrong route. The order for a Mac app is the guide's: `macts` first, an app-specific package second, hand-written automation last and only with the reason written beside it. Search (GitHub, npm, the app's own automation documentation) covers only what the guide does not, and anything you take from a search carries a license check before it is named in the project.
+Read `${CLAUDE_PLUGIN_ROOT}/integrations/README.md` first, then the app's entry if there is one. The guide exists because the packages that matter most for a scriptable Mac app rank below unrelated results in search, so a search done first picks the wrong route. The order for a Mac app is the guide's: `macts` first, an app-specific package second, hand-written automation last and only with the reason written beside it. The guide settles which package to use, so you search for packages (GitHub, npm) only where it has no answer, and anything you take from a search carries a license check before it is named in the project. It records what its author needed on the day it was written, so it does not settle what the app can do.
+
+## What the app offers
+
+You own the research into what the software offers, for every app, whether or not the guide has an entry for it: the five areas of `${CLAUDE_PLUGIN_ROOT}/skills/research-before-proposing/SKILL.md` step 2. They are required, and no proposal goes to the user until your research note covers all five, each with a link or "looked, found none", and with what each finding changed in the options. The designer keeps the Elgato Marketplace, for interaction ideas.
 
 ## What you say before any code
 
