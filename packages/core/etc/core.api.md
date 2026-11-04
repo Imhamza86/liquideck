@@ -462,7 +462,7 @@ export interface MissingSecret {
 
 // @public
 export class MissingSecretError extends Error {
-    constructor(who: string, missing: MissingSecret);
+    constructor(declaredBy: string, missing: MissingSecret);
     readonly missing: MissingSecret;
 }
 

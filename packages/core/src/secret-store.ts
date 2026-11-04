@@ -58,12 +58,17 @@ export class MissingSecretError extends Error {
   readonly missing: MissingSecret;
 
   /**
-   * @param who - What declares the secret, as the message names it: a
-   * source's name, or an action's.
+   * Makes the refusal a world rejects with. Its message names `declaredBy`
+   * and the secret, then appends `missing.howToStore`, which must be what
+   * {@link SecretStore.howToStore} returned for the name, so it never
+   * contains a value.
+   *
+   * @param declaredBy - The name of the source, feed or action that
+   * declares the secret, as the message names it.
    * @param missing - The secret's name, and how a person stores it.
    */
-  constructor(who: string, missing: MissingSecret) {
-    super(`${who} needs the secret ${JSON.stringify(missing.name)}, which is not stored. ${missing.howToStore}`);
+  constructor(declaredBy: string, missing: MissingSecret) {
+    super(`${declaredBy} needs the secret ${JSON.stringify(missing.name)}, which is not stored. ${missing.howToStore}`);
     this.name = "MissingSecretError";
     this.missing = { name: missing.name, howToStore: missing.howToStore };
   }

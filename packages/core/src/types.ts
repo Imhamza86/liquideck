@@ -60,7 +60,8 @@ export interface Source<Data> {
   /**
    * The names of the secrets the source declares, in the order declared;
    * empty when it needs none. Names only: a source never holds a secret's
-   * value.
+   * value. For a world that stands in for the live one, such as the test
+   * deck, to fail what declares a secret that is not stored.
    */
   readonly secrets: readonly string[];
   /**
@@ -100,8 +101,9 @@ export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
 }
 
 /**
- * A secret a source declares that the secret store does not hold, as a
- * reading reports it: its name and how a person stores it. Never its value,
+ * A secret that a source, feed or action group declares and the secret
+ * store does not hold, or holds empty: its name and how a person stores it,
+ * as a reading or a `MissingSecretError` reports it. Never its value,
  * which the deck does not have.
  *
  * @public
