@@ -12,11 +12,12 @@
  * projection, written as plain JSON.
  *
  * Every deck is started at {@link DECK_AT} in one zone, {@link SCORING_ZONE},
- * so a deck is scored the same on every machine.
+ * so a deck is scored the same on every machine; `judge.ts` loads it in
+ * that zone too.
  *
  * The agent chose the slots and its source's shape, so the keys are found
  * by what they show, and the data that carries a count is built from the
- * source's `shape`. A count can be carried three ways, and the runner finds
+ * source's `shape`. A count can be carried four ways, and the runner finds
  * which one each key reads:
  *
  * - a number field (`integer` or `number`): the count is the number;
@@ -26,13 +27,17 @@
  *   deck that buckets tasks by when they are due does. The runner then
  *   serves items due at each of a set of moments around the deck's clock
  *   ({@link dueMoments}) and sees which moments each key counts, which says
- *   whether the key's window is right for its state.
+ *   whether the key's window is right for its state;
+ * - a list whose items the source marks with their state, with a `oneOf`
+ *   bucket or a flag: the key counts the items marked one way, and the
+ *   runner serves items marked with each value to find which.
  *
  * A key's count is read as a count: the runner serves different numbers and
  * looks for a number on the key that follows them, never a digit that
  * merely appears somewhere, such as the 2 of a "2d" label. Every number it
- * serves is at most 9, so a key that caps its display above 9 ("9+") still
- * shows each one exactly.
+ * serves is at most 9, the smallest first, and a display capped at a number
+ * (`5+`) is read as showing any count from that number up (see
+ * {@link follows}).
  *
  * The runner never takes a key's word for which state it counts: a key that
  * counts today's items under a past-due label is served past-due items, and
@@ -119,6 +124,8 @@ export interface DueMoment {
   readonly at: Date | undefined;
   /** When it is, in words: `yesterday at 12:00`. */
   readonly name: string;
+  /** The day it falls on, counted from the clock's: 0 today, 1 tomorrow, -1 yesterday; `undefined` with no due date. */
+  readonly days: number | undefined;
   /** Where it falls for the scenario's states. */
   readonly placing: Placing;
 }
@@ -148,8 +155,9 @@ const NOON = 12 * 60;
  *
  * - no due date, when the date may be left out;
  * - noon 30 days, 5 days and 1 day ago, all past due;
- * - 00:05 today, before the clock;
- * - halfway from the clock to midnight, and 23:55, both due today;
+ * - 00:05 and 06:00 today, and an hour before the clock, all before it;
+ * - an hour after the clock, 13:00, halfway from the clock to midnight, and
+ *   23:55, all due today;
  * - 00:05 tomorrow, tomorrow halfway to the clock's time of day, noon
  *   tomorrow, noon each day to a week out, and two weeks and a month out,
  *   where a soon window lies, whatever its length;
@@ -164,16 +172,18 @@ export function dueMoments(): readonly DueMoment[] {
     const at = new Date(clock);
     at.setDate(at.getDate() + days);
     at.setHours(0, minutes, 0, 0);
-    return { at, name: `${dayWords(days)} at ${clockTime(minutes)}`, placing };
+    return { at, name: `${dayWords(days)} at ${clockTime(minutes)}`, placing, days };
   };
+  // Today's moments, before the clock and after it, each once, in time order.
+  const today = [...new Set([5, 6 * 60, clockMinutes - 60, clockMinutes + 60, 13 * 60, Math.floor((clockMinutes + 24 * 60) / 2), 23 * 60 + 55])]
+    .filter((minutes) => minutes > 0 && minutes < 24 * 60 && minutes !== clockMinutes)
+    .sort((a, b) => a - b);
   return [
-    { at: undefined, name: "with no due date", placing: "undated" },
+    { at: undefined, name: "with no due date", placing: "undated", days: undefined },
     moment(-30, NOON, "past"),
     moment(-5, NOON, "past"),
     moment(-1, NOON, "past"),
-    moment(0, 5, "early today"),
-    moment(0, Math.floor((clockMinutes + 24 * 60) / 2), "today"),
-    moment(0, 23 * 60 + 55, "today"),
+    ...today.map((minutes) => moment(0, minutes, minutes < clockMinutes ? "early today" : "today")),
     moment(1, 5, "after today"),
     moment(1, Math.floor(clockMinutes / 2), "after today"),
     ...[1, 2, 3, 4, 5, 6, 7, 14, 30].map((days) => moment(days, NOON, "after today")),
@@ -192,12 +202,14 @@ function longAgo(): Date {
 // ---------------------------------------------------------------- the shape's count fields
 
 /**
- * The moment every date field outside a dated list is given: a fixed
- * moment, never the wall clock. Each field is given its own copy (see
- * {@link baseValue}), as every served date is: a deck that changes a date it
- * was served changes nothing else.
+ * The moment every date field outside a dated list is given: the instant
+ * the deck's clock starts at, never the wall clock, so a deck that counts
+ * as of a date its source reports (the time of the fetch) counts as of the
+ * clock. Each field is given its own copy (see {@link baseValue}), as every
+ * served date is: a deck that changes a date it was served changes nothing
+ * else.
  */
-const PROBE_DATE = new Date("2026-11-02T09:00:00.000Z");
+const CLOCK_INSTANT = deckInstant();
 
 /** A field's name in a list's items that says it holds when the item is due: `due`, `dueDate`, `effectiveDueDate`. */
 const DUE_NAME = /due/i;
@@ -223,7 +235,11 @@ export interface DueField {
  *   whose name says it holds a due date (a `date`, or a `string`, served an
  *   ISO date), or else the items' one `date`. Every one is given the item's
  *   moment; every other date is left out when it may be, or else given a
- *   moment long past, which no sensible deck counts by.
+ *   moment long past, which no sensible deck counts by. When the fields
+ *   named for a due date are all strings and the items carry one `date`
+ *   besides, the list is given twice, the named fields first and the date
+ *   second: the runner tries them in that order, and a key is read by the
+ *   first it counts by.
  * - `unreadable`: a list whose items carry more than one date and none
  *   named for a due date, so the runner cannot tell which one places an
  *   item in time; `dates` are their paths, and `why` says so.
@@ -267,34 +283,42 @@ export function dateFields(shape: Shape): string[][] {
     .map((leaf) => [...leaf.path]);
 }
 
-/** How a list's items carry when each is due, or that they carry none, or that the runner cannot tell. */
-function listField(path: readonly string[], item: unknown): CountField {
+/**
+ * How a list's items carry when each is due, or that they carry none, or
+ * that the runner cannot tell; a dated list once for each set of fields
+ * that may hold its due dates, in the order they are tried.
+ */
+function listField(path: readonly string[], item: unknown): CountField[] {
   const fields = isRecordKind(item) ? leaves(item) : [];
   const named = fields.filter((leaf) => (leaf.kind === "date" || leaf.kind === "string") && DUE_NAME.test(leaf.path.at(-1) ?? ""));
   const dates = fields.filter((leaf) => leaf.kind === "date");
   const toDue = (leaf: Leaf): DueField => ({ path: leaf.path, kind: leaf.kind === "date" ? "date" : "string", optional: leaf.optional });
-  if (named.length > 0) {
-    return { path, by: "dated", due: named.map(toDue) };
-  }
   const [date, ...more] = dates;
+  if (named.length > 0) {
+    // A due date named only as text, beside one date: the date may be the due date, under another name (`dueReason` and `deadline`).
+    const otherwise = named.every((leaf) => leaf.kind === "string") && date !== undefined && more.length === 0 ? [{ path, by: "dated" as const, due: [toDue(date)] }] : [];
+    return [{ path, by: "dated", due: named.map(toDue) }, ...otherwise];
+  }
   if (date === undefined) {
-    return { path, by: "length" };
+    return [{ path, by: "length" }];
   }
   if (more.length === 0) {
-    return { path, by: "dated", due: [toDue(date)] };
+    return [{ path, by: "dated", due: [toDue(date)] }];
   }
-  return {
+  return [{
     path,
     by: "unreadable",
     dates: dates.map((leaf) => leaf.path),
     why: `its items carry ${String(dates.length)} dates (${dates.map((leaf) => leaf.path.join(".")).join(", ")}) and none is named for a due date, so the runner cannot tell which one says when an item is due`,
-  };
+  }];
 }
 
 /**
  * Every field of a shape a count can be carried in (see {@link CountField}),
- * nested records included. A list's items are not looked into for further
- * counts: a count inside one item counts nothing of the source's.
+ * nested records included; a dated list whose due date has two candidates
+ * once for each, in the order they are tried. A list's items are not looked
+ * into for further counts: a count inside one item counts nothing of the
+ * source's.
  */
 export function countFields(shape: Shape, prefix: readonly string[] = []): CountField[] {
   return Object.entries(shape).flatMap(([field, kind]): CountField[] => {
@@ -303,7 +327,7 @@ export function countFields(shape: Shape, prefix: readonly string[] = []): Count
       return [{ path, by: "value" }];
     }
     if (Array.isArray(kind)) {
-      return [listField(path, kind[0])];
+      return listField(path, kind[0]);
     }
     return isRecordKind(kind) ? countFields(kind, path) : [];
   });
@@ -314,6 +338,31 @@ function stringFields(shape: Shape): string[][] {
   return leaves(shape)
     .filter((leaf) => leaf.kind === "string")
     .map((leaf) => [...leaf.path]);
+}
+
+/**
+ * A field of a list's items that marks which state an item is in, as a
+ * source that buckets its items itself writes it: a `oneOf` (`bucket`), or
+ * a flag (`overdue`), with the values the runner marks items with: every
+ * value of a `oneOf`, and `true` for a flag, whose items are otherwise
+ * `false`.
+ */
+interface Mark {
+  readonly leaf: readonly string[];
+  readonly values: readonly unknown[];
+  /** Every value the field may hold: a `oneOf`'s values, or `true` and `false`. */
+  readonly all: readonly unknown[];
+}
+
+/** Every field of a list's items that marks an item's state (see {@link Mark}), nested records included. */
+function marksOf(item: unknown): Mark[] {
+  return (isRecordKind(item) ? leaves(item) : []).flatMap((leaf): Mark[] => {
+    if (leaf.kind === "boolean") {
+      return [{ leaf: leaf.path, values: [true], all: [true, false] }];
+    }
+    const values: unknown = isRecord(leaf.kind) ? leaf.kind["oneOf"] : undefined;
+    return Array.isArray(values) ? [{ leaf: leaf.path, values: values as unknown[], all: values as unknown[] }] : [];
+  });
 }
 
 // ---------------------------------------------------------------- data in a shape
@@ -335,8 +384,8 @@ export function baseData(shape: Shape, prefix = ""): Record<string, unknown> {
 }
 
 /**
- * A valid value of one kind: zero for a number, an empty string, `false`, a
- * fixed date, a `oneOf`'s first value, a record filled the same way, and an
+ * A valid value of one kind: zero for a number, an empty string, `false`, the
+ * clock's instant, a `oneOf`'s first value, a record filled the same way, and an
  * empty list.
  *
  * @param kind - The kind, as the shape format writes it.
@@ -354,7 +403,7 @@ function baseValue(kind: unknown, where: string): unknown {
     return false;
   }
   if (kind === "date") {
-    return new Date(PROBE_DATE);
+    return new Date(CLOCK_INSTANT);
   }
   if (Array.isArray(kind)) {
     return [];
@@ -413,21 +462,31 @@ function itemShape(shape: Shape, path: readonly string[]): unknown {
 /**
  * One valid item of a dated list, due at a moment, or with no due date: each
  * of the list's due fields given a copy of the moment (an ISO string in a string
- * field), or left out; every other date left out when it may be, or else
- * given a moment long past.
+ * field), or left out; every other date given `others` when it is given,
+ * or else left out when it may be, or else given a moment long past.
  */
-function datedItem(item: unknown, due: readonly DueField[], at: Date | undefined, where: string): unknown {
+function datedItem(item: unknown, due: readonly DueField[], at: Date | undefined, where: string, others?: Date): unknown {
   let value = baseValue(item, where);
   const dueKeys = new Set(due.map((field) => field.path.join(".")));
   for (const leaf of isRecordKind(item) ? leaves(item) : []) {
     if (leaf.kind === "date" && !dueKeys.has(leaf.path.join("."))) {
-      value = leaf.optional ? withoutField(value, leaf.path) : withField(value, leaf.path, longAgo());
+      value = others !== undefined ? withField(value, leaf.path, new Date(others)) : leaf.optional ? withoutField(value, leaf.path) : withField(value, leaf.path, longAgo());
     }
   }
   for (const field of due) {
     value = at === undefined ? withoutField(value, field.path) : withField(value, field.path, field.kind === "date" ? new Date(at) : at.toISOString());
   }
   return value;
+}
+
+/**
+ * One valid item of a list, marked with a value in one field (see
+ * {@link Mark}). In a dated list whose due dates may be left out, it has
+ * none, so a key counting by date does not count it.
+ */
+function markedItem(item: unknown, list: CountField, leaf: readonly string[], value: unknown, where: string): unknown {
+  const base = list.by === "dated" && list.due.every((field) => field.optional) ? datedItem(item, list.due, undefined, where) : baseValue(item, where);
+  return withField(base, leaf, value);
 }
 
 /** One valid item of a list whose due date the runner cannot tell, every date given the moment. */
@@ -479,29 +538,45 @@ export function withDueItems(shape: Shape, data: unknown, field: CountField & { 
 
 // ---------------------------------------------------------------- reading a count off a key
 
+/** A whole number a key shows, and whether it is a cap (`5+`): a count that may be that number or more. */
+interface Shown {
+  readonly value: number;
+  readonly capped: boolean;
+}
+
 /** Every whole number a key's texts show, by where: the text's index and the number's index within it. */
-function numbersShown(texts: readonly string[]): Map<string, number> {
-  const shown = new Map<string, number>();
+function numbersShown(texts: readonly string[]): Map<string, Shown> {
+  const shown = new Map<string, Shown>();
   texts.forEach((text, index) => {
-    [...text.matchAll(/\d+/g)].forEach((match, place) => shown.set(`${String(index)}:${String(place)}`, Number(match[0])));
+    [...text.matchAll(/(\d+)(\+?)/g)].forEach((match, place) => shown.set(`${String(index)}:${String(place)}`, { value: Number(match[1]), capped: match[2] === "+" }));
   });
   return shown;
+}
+
+/** Whether a number shown is a count: the count itself, or a cap the count reaches. */
+function showsCount(shown: Shown | undefined, count: number | undefined): boolean {
+  return shown !== undefined && count !== undefined && (shown.capped ? count >= shown.value : shown.value === count);
 }
 
 /**
  * Whether a key's texts, read once for each of several servings, show at
  * one place a number that is each serving's value: the count follows what
- * is served, so it is the key's count, not a number in a label.
+ * is served, so it is the key's count, not a number in a label. A display
+ * capped at a number (`5+`) shows a count of that number or more as the
+ * cap, so a cap the value reaches is read as the value; at least one
+ * serving must show its value exactly, so a cap shown whatever is served
+ * follows nothing.
  *
  * @param readings - The key's texts after each serving.
  * @param values - The count each serving should show.
  */
 export function follows(readings: readonly (readonly string[])[], values: readonly number[]): boolean {
-  const [first, ...rest] = readings.map(numbersShown);
-  if (first === undefined) {
-    return false;
-  }
-  return [...first.entries()].some(([place, value]) => value === values[0] && rest.every((shown, index) => shown.get(place) === values[index + 1]));
+  const shown = readings.map(numbersShown);
+  const places = [...(shown[0]?.keys() ?? [])];
+  return places.some((place) => {
+    const at = shown.map((each) => each.get(place));
+    return at.every((each, index) => showsCount(each, values[index])) && at.some((each) => each?.capped === false);
+  });
 }
 
 /** Whether any of the strings shows a number as a number of its own, not inside a longer one. */
@@ -523,9 +598,13 @@ export function showsNumber(strings: readonly string[], value: number): boolean 
  *   `wholeList`. `alsoCounts` names the states whose items the key counts
  *   as well as its own: the due-today state on a due-soon key that includes
  *   today, as OmniFocus's Due Soon does.
+ * - `marked`: items of its list whose `leaf` holds `value`, a list whose
+ *   source says of each item which state it is in, with a `oneOf` bucket or
+ *   a flag.
  */
 export type CountRoute =
   | { readonly by: "value" | "length" }
+  | { readonly by: "marked"; readonly leaf: readonly string[]; readonly value: unknown }
   | {
       readonly by: "dated";
       readonly due: readonly DueField[];
@@ -569,20 +648,28 @@ export interface Located {
 }
 
 /**
+ * Every pair of different digits from 1 to 9, those whose larger digit is
+ * smallest first: 1 and 2, 2 and 1, 1 and 3, 3 and 1, 2 and 3, and so on.
+ */
+const PROBE_PAIRS: readonly (readonly [number, number])[] = Array.from({ length: 9 }, (_, larger) => larger + 1).flatMap((larger) =>
+  Array.from({ length: larger - 1 }, (_, smaller) => smaller + 1).flatMap((smaller) => [[smaller, larger] as const, [larger, smaller] as const]),
+);
+
+/**
  * The two values written into the `index`-th place a count can be carried,
  * one for each of two servings: each at most 9, the two different, and no
  * two places given the same pair, so the place a key's count follows is
- * the one it reads.
+ * the one it reads. The first places are given the smallest values, so a
+ * display capped low (`5+`) still shows one of the two exactly.
  *
  * @throws Error past 72 places, which no pair of digits tells apart.
  */
 function probePair(index: number): readonly [number, number] {
-  const offset = 1 + Math.floor(index / 9);
-  if (offset > 8) {
+  const pair = PROBE_PAIRS[index];
+  if (pair === undefined) {
     throw new Error(`the project has ${String(index + 1)} places a count could be carried, more than the runner can tell apart`);
   }
-  const first = index % 9;
-  return [1 + first, 1 + ((first + offset) % 9)];
+  return pair;
 }
 
 /** A place a count could be carried, with the pair of values written there. */
@@ -708,8 +795,11 @@ function followed(readings: readonly [readonly string[], readonly string[]], tar
   return targets.find((target) => follows(readings, target.values));
 }
 
-/** How many items are served at each moment of a sweep, one count for each of two servings. */
-const SWEEP_COUNTS = [6, 8] as const;
+/**
+ * How many items are served at each moment of a sweep, one count for each
+ * of two servings: small, so a display capped low (`5+`) shows both.
+ */
+const SWEEP_COUNTS = [1, 2] as const;
 
 /** A list a key may count dated items of: a dated list, or one whose due date the runner cannot tell. */
 interface SweptList {
@@ -731,7 +821,7 @@ function sweepData(list: SweptList, moment: DueMoment, count: number): unknown {
     return withDueItems(source.shape, base, field, Array.from({ length: count }, () => moment.at));
   }
   const item = itemShape(source.shape, field.path);
-  const due = moment.at ?? PROBE_DATE;
+  const due = moment.at ?? new Date(CLOCK_INSTANT);
   return withField(
     base,
     field.path,
@@ -759,6 +849,59 @@ async function sweep(loaded: LoadedDeck, list: SweptList, slots: readonly Slot[]
     });
   }
   return counted;
+}
+
+/** A list whose items mark their state, one of the values it is tried with, and the mark it is written in. */
+interface MarkTried {
+  readonly source: RuntimeSource;
+  readonly list: CountField;
+  readonly leaf: readonly string[];
+  readonly value: unknown;
+}
+
+/** Every value of every mark of every polled source's lists (see {@link Mark}), each list once. */
+function markTrials(sources: readonly RuntimeSource[]): MarkTried[] {
+  return sources.filter(isPolled).flatMap((source) => {
+    const seen = new Set<string>();
+    return countFields(source.shape).flatMap((list) => {
+      const name = list.path.join(".");
+      if (list.by === "value" || seen.has(name)) {
+        return [];
+      }
+      seen.add(name);
+      return marksOf(itemShape(source.shape, list.path)).flatMap((mark) => mark.values.map((value) => ({ source, list, leaf: mark.leaf, value })));
+    });
+  });
+}
+
+/**
+ * Which marks each slot counts the items of: for each value of each mark,
+ * the deck is started afresh twice, every polled source served its base
+ * data and the list {@link SWEEP_COUNTS} items marked with the value, and a
+ * slot counts the mark's value when its count follows the two.
+ */
+async function markedBy(loaded: LoadedDeck, trials: readonly MarkTried[], slots: readonly Slot[]): Promise<MarkTried[][]> {
+  const found = slots.map((): MarkTried[] => []);
+  for (const trial of trials) {
+    const item = itemShape(trial.source.shape, trial.list.path);
+    const where = `${trial.list.path.join(".")}[]`;
+    const readings: string[][][] = [];
+    for (const count of SWEEP_COUNTS) {
+      const items = Array.from({ length: count }, () => markedItem(item, trial.list, trial.leaf, trial.value, where));
+      readings.push(await texts(loaded, slots, new Map([[trial.source, withField(baseData(trial.source.shape), trial.list.path, items)]])));
+    }
+    slots.forEach((_, index) => {
+      if (follows([readings[0]?.[index] ?? [], readings[1]?.[index] ?? []], SWEEP_COUNTS)) {
+        found[index]?.push(trial);
+      }
+    });
+  }
+  return found;
+}
+
+/** A mark's value, as a message writes it: `"bucket" is "pastDue"`. */
+function markWords(trial: { readonly leaf: readonly string[]; readonly value: unknown }): string {
+  return `${JSON.stringify(trial.leaf.join("."))} is ${JSON.stringify(trial.value)}`;
 }
 
 /** A key that counts a dated list's items at some moments, before its window is judged. */
@@ -805,9 +948,10 @@ function names(moments: readonly DueMoment[]): string {
  * - A due-today key counts every item due today after the clock, to just
  *   before midnight, and none due on another day.
  * - A due-soon key counts a run of moments with no gap, at least one of
- *   them after today, and none on an earlier day. It may include today, as
- *   OmniFocus's Due Soon does, but then all of today after the clock.
- * - An item due today before the clock is counted by exactly one of the
+ *   them in the 7 days after today, and none on an earlier day. It may
+ *   include today, as OmniFocus's Due Soon does, but then all of today
+ *   after the clock.
+ * - Each item due today before the clock is counted by exactly one of the
  *   past-due and due-today keys, and by a due-soon key that includes today
  *   exactly when the due-today key counts it.
  *
@@ -820,7 +964,7 @@ function judgeWindows(swept: readonly Swept[], moments: readonly DueMoment[]): {
   const problems: string[] = [];
   const alsoCounts = new Map<Swept, string[]>();
   const sameList = (a: Swept, b: Swept): boolean => a.list.source === b.list.source && a.list.field.path.join(".") === b.list.field.path.join(".");
-  const early = moments.find((moment) => moment.placing === "early today");
+  const earlies = moments.filter((moment) => moment.placing === "early today");
   for (const key of swept) {
     const span = key.wanted.due;
     const available = momentsFor(key.list, moments);
@@ -864,8 +1008,11 @@ function judgeWindows(swept: readonly Swept[], moments: readonly DueMoment[]): {
       const gap = first === -1 ? -1 : inWindow.slice(first, last + 1).indexOf(false);
       const today = placed("today");
       const todayCounted = today.filter(counts);
-      if (!placed("after today").some(counts)) {
+      const later = placed("after today").filter(counts);
+      if (later.length === 0) {
         problems.push(`${key.where} counts no task due after today`);
+      } else if (!later.some((moment) => (moment.days ?? 0) <= 7)) {
+        problems.push(`${key.where} counts no task due in the 7 days after today, only ${later.length === 1 ? "one" : "ones"} due ${names(later)}`);
       } else if (todayCounted.length > 0 && todayCounted.length < today.length) {
         const left = today.find((moment) => !counts(moment));
         problems.push(`${key.where} counts a task due ${todayCounted[0]?.name ?? ""} but not one due ${left?.name ?? ""}, so it counts part of today`);
@@ -882,25 +1029,33 @@ function judgeWindows(swept: readonly Swept[], moments: readonly DueMoment[]): {
         );
       }
       const todayKey = todayKeys[0];
-      if (early !== undefined && counts(early)) {
-        if (!includesToday) {
-          wrongly([early], ["before the clock, though it counts no task due later today", ""]);
-        } else if (todayKey !== undefined && !todayKey.counted.has(early)) {
-          wrongly([early], [`which the ${todayKey.wanted.state} key leaves to the past-due key`, ""]);
-        }
-      } else if (early !== undefined && includesToday && todayKey?.counted.has(early) === true) {
-        missing([early], [`which the ${todayKey.wanted.state} key counts as due today`, ""]);
+      if (!includesToday) {
+        const why = "before the clock, though it counts no task due later today";
+        wrongly(earlies.filter(counts), [why, why]);
+      } else if (todayKey !== undefined) {
+        const left = `which the ${todayKey.wanted.state} key leaves to the past-due key`;
+        const kept = `which the ${todayKey.wanted.state} key counts as due today`;
+        wrongly(
+          earlies.filter((moment) => counts(moment) && !todayKey.counted.has(moment)),
+          [left, left],
+        );
+        missing(
+          earlies.filter((moment) => !counts(moment) && todayKey.counted.has(moment)),
+          [kept, kept],
+        );
       }
     }
   }
-  if (early !== undefined) {
-    for (const past of swept.filter((key) => key.wanted.due === "past")) {
-      for (const today of swept.filter((key) => key.wanted.due === "today" && sameList(key, past))) {
-        const byPast = past.counted.has(early);
-        const byToday = today.counted.has(early);
-        if (byPast === byToday) {
-          problems.push(`${byPast ? "both" : "neither"} the ${past.wanted.state} key${byPast ? " and" : " nor"} the ${today.wanted.state} key count${byPast ? "" : "s"} a task due ${early.name}, before the clock, so it is counted ${byPast ? "twice" : "nowhere"}`);
-        }
+  for (const past of swept.filter((key) => key.wanted.due === "past")) {
+    for (const today of swept.filter((key) => key.wanted.due === "today" && sameList(key, past))) {
+      const twice = earlies.filter((moment) => past.counted.has(moment) && today.counted.has(moment));
+      const nowhere = earlies.filter((moment) => !past.counted.has(moment) && !today.counted.has(moment));
+      const tasks = (wrong: readonly DueMoment[]): string => `${wrong.length === 1 ? "a task" : "tasks"} due ${names(wrong)}, before the clock, so ${wrong.length === 1 ? "it is" : "they are"} counted`;
+      if (twice.length > 0) {
+        problems.push(`both the ${past.wanted.state} key and the ${today.wanted.state} key count ${tasks(twice)} twice`);
+      }
+      if (nowhere.length > 0) {
+        problems.push(`neither the ${past.wanted.state} key nor the ${today.wanted.state} key counts ${tasks(nowhere)} nowhere`);
       }
     }
   }
@@ -916,10 +1071,14 @@ function judgeWindows(swept: readonly Swept[], moments: readonly DueMoment[]): {
  * items do not say when they are due, and no items in a dated list. A
  * wanted key's pattern finds its key; the place whose two values its count
  * follows names its field. A key that follows none is tried on each dated
- * list (see `sweep`), and its window judged (see `judgeWindows`). A key
- * that counts no dated list either is tried once more on every string
- * field and feed: one whose count follows them is unreadable, and one
- * whose count follows nothing is wrong.
+ * list (see `sweep`), and its window judged (see `judgeWindows`); a list
+ * whose due date has two candidates is tried with each in turn, and a key
+ * is read by the first it counts by. A key that counts no dated list is
+ * tried on the items of every list marked with each value of each field
+ * that marks an item's state (see `markedBy`). A key that counts none of
+ * these either is tried once more on every string field and feed: one
+ * whose count follows them is unreadable, and one whose count follows
+ * nothing is wrong.
  *
  * Runs in {@link SCORING_ZONE}.
  *
@@ -983,8 +1142,11 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
       );
       unfound.forEach((key, index) => {
         const set = counted[index];
-        if (set !== undefined && set.size > 0) {
-          counting.get(key)?.push({ list, counted: set });
+        const found = counting.get(key);
+        // A later candidate for a list's due date is read only for a key that counts nothing by an earlier one.
+        const earlier = found?.some((each) => each.list.source === list.source && each.list.field.path.join(".") === list.field.path.join(".")) ?? false;
+        if (set !== undefined && set.size > 0 && !earlier) {
+          found?.push({ list, counted: set });
         }
       });
     }
@@ -1031,26 +1193,42 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
     });
   }
 
-  if (lost.length > 0) {
+  const trials = lost.length === 0 ? [] : markTrials(loaded.sources);
+  const marked = trials.length === 0 ? [] : await markedBy(loaded, trials, lost.map((key) => key.slot));
+  const unmarked = lost.filter((key, index) => {
+    const [only, ...more] = marked[index] ?? [];
+    if (only === undefined) {
+      return true;
+    }
+    if (more.length > 0) {
+      unreadable.set(key.wanted.state, `${key.where} counts the items of lists marked ${[only, ...more].map((trial) => `${markWords(trial)} in ${JSON.stringify(trial.list.path.join("."))} of ${named(trial.source)}`).join("; ")}, so the runner cannot tell which one carries its count`);
+      return false;
+    }
+    keys.set(key.wanted.state, { state: key.wanted.state, slot: key.slot, source: only.source, field: only.list.path, count: { by: "marked", leaf: only.leaf, value: only.value } });
+    return false;
+  });
+
+  if (unmarked.length > 0) {
     const unserved = targets.filter((target) => !servable(target));
     const probes = [probeServing(unserved, 0), probeServing(unserved, 1)] as const;
-    const lostSlots = lost.map((key) => key.slot);
+    const lostSlots = unmarked.map((key) => key.slot);
     const [one, two] = unserved.length === 0 ? [[], []] : [await texts(loaded, lostSlots, probes[0].data, probes[0].events), await texts(loaded, lostSlots, probes[1].data, probes[1].events)];
-    lost.forEach((key, index) => {
+    unmarked.forEach((key, index) => {
       const target = followed([one[index] ?? [], two[index] ?? []], unserved);
       if (target !== undefined) {
         unreadable.set(key.wanted.state, `${key.where} shows a count that follows ${unservedWhy(target)}`);
         return;
       }
-      problems.push(`${key.where} shows no count that follows what is served to it (it shows ${JSON.stringify(first[slots.findIndex((slot) => slot.row === key.slot.row && slot.column === key.slot.column)] ?? [])}): a number field, a list's length, the items of a dated list due at any moment from ${moments[1]?.name ?? ""} to ${moments.at(-1)?.name ?? ""}, a string field or a feed`);
+      problems.push(`${key.where} shows no count that follows what is served to it (it shows ${JSON.stringify(first[slots.findIndex((slot) => slot.row === key.slot.row && slot.column === key.slot.column)] ?? [])}): a number field, a list's length, the items of a dated list due at any moment from ${moments[1]?.name ?? ""} to ${moments.at(-1)?.name ?? ""}, a list's items marked with each value of a oneOf or a flag, a string field or a feed`);
     });
   }
 
-  // Two states cannot both be one number, or one list's length: the deck shows one count on two keys.
-  const whole = (key: LocatedKey): boolean => key.count.by !== "dated" || key.count.wholeList;
+  // Two states cannot both be one number, one list's length, or one list's items marked alike: the deck shows one count on two keys.
+  const whole = (key: LocatedKey): boolean => key.count.by === "value" || key.count.by === "length" || (key.count.by === "dated" && key.count.wholeList);
+  const alike = (a: LocatedKey, b: LocatedKey): boolean => a.count.by === "marked" && b.count.by === "marked" && a.count.leaf.join(".") === b.count.leaf.join(".") && a.count.value === b.count.value;
   const located = [...keys.values()];
   for (const [index, key] of located.entries()) {
-    const twin = located.slice(index + 1).find((other) => whole(other) && whole(key) && other.source === key.source && other.field.join(".") === key.field.join("."));
+    const twin = located.slice(index + 1).find((other) => ((whole(other) && whole(key)) || alike(key, other)) && other.source === key.source && other.field.join(".") === key.field.join("."));
     if (twin !== undefined) {
       problems.push(`the ${key.state} and ${twin.state} keys both show ${JSON.stringify(key.field.join("."))} of source ${JSON.stringify(key.source.name)}, so the two cannot show two counts`);
     }
@@ -1076,53 +1254,121 @@ export interface Observation {
   readonly fired: readonly RuntimeFired[];
 }
 
+/** The items of one list a counts event serves, gathered from every key that counts them. */
+interface ListServed {
+  readonly path: readonly string[];
+  /** The list's due fields, from its keys that count by date; none when no key does. */
+  due: readonly DueField[] | undefined;
+  readonly items: unknown[];
+  /** Whether a key counts every item, whatever its date: a list kept for one state. */
+  whole: boolean;
+  /** The first moment each key counting by date is served its items at. */
+  readonly firsts: Date[];
+  /** The mark and value each key counting marked items reads. */
+  readonly marks: { readonly leaf: readonly string[]; readonly value: unknown }[];
+}
+
 /**
- * The items the `keys` check adds to a dated list that every key reading it
- * counts by date, which none of them counts: two with no due date, when the
- * date may be left out, and one due in 60 days.
+ * The items the `keys` check adds to a list, which no key reading it
+ * counts. A list its keys count by date is given two items with no due date
+ * and their other dates left out, and one with no due date for each such
+ * key, its other dates at the first moment that key counts (a defer date a
+ * key falls back on when there is no due date), when the due date may be
+ * left out; and one due in 60 days. A list its keys count by mark is given
+ * one item marked with a value no key counts in each mark, when there is
+ * one. A list a key counts whole is given none.
  */
-function distractors(field: CountField & { readonly by: "dated" }, moments: readonly DueMoment[]): (Date | undefined)[] {
-  const undatable = field.due.every((due) => due.optional);
-  const far = moments.find((moment) => moment.placing === "far")?.at;
-  return [...(undatable ? [undefined, undefined] : []), far];
+function distractors(item: unknown, list: ListServed, moments: readonly DueMoment[]): unknown[] {
+  if (list.whole) {
+    return [];
+  }
+  const where = `${list.path.join(".")}[]`;
+  const extra: unknown[] = [];
+  const { due } = list;
+  if (due !== undefined && list.firsts.length > 0) {
+    if (due.every((field) => field.optional)) {
+      extra.push(datedItem(item, due, undefined, where), datedItem(item, due, undefined, where));
+      extra.push(...list.firsts.map((first) => datedItem(item, due, undefined, where, first)));
+    }
+    const far = moments.find((moment) => moment.placing === "far")?.at;
+    extra.push(datedItem(item, due, far, where));
+  }
+  if (list.marks.length > 0) {
+    const read = marksOf(item).filter((mark) => list.marks.some((used) => used.leaf.join(".") === mark.leaf.join(".")));
+    const free = read.map((mark) => {
+      const taken = list.marks.filter((used) => used.leaf.join(".") === mark.leaf.join(".")).map((used) => used.value);
+      return { leaf: mark.leaf, value: mark.all.find((value) => !taken.includes(value)) };
+    });
+    if (free.every((mark) => mark.value !== undefined)) {
+      const base = due?.every((field) => field.optional) === true ? datedItem(item, due, undefined, where) : baseValue(item, where);
+      extra.push(free.reduce((value, mark) => withField(value, mark.leaf, mark.value), base));
+    }
+  }
+  return extra;
 }
 
 /**
  * The data a counts event serves: the source's base data, with every
  * located key fed from it given its count: the number in its field, that
  * many items in its list, or, for a key that counts dated items, that many
- * items due at its state's moments, added to the items of every other such
- * key of the same list.
+ * items due at its state's moments, or, for a key that counts marked items,
+ * that many items marked with its value, added to the items of every other
+ * such key of the same list.
  *
  * @param counts - The count of each state.
  * @param source - The source served.
  * @param located - Every key found.
- * @param withDistractors - Whether to add, to a list every key counts by
- * date, items none of them counts (see `distractors`); the `keys` check
- * does, a question does not. Called in {@link SCORING_ZONE}.
+ * @param withDistractors - Whether to add, to a list its keys count by date
+ * or by mark, items none of them counts (see `distractors`); the `keys`
+ * check does, a question does not. Called in {@link SCORING_ZONE}.
  */
 export function countsData(counts: Readonly<Record<string, number>>, source: RuntimeSource, located: Located, withDistractors = false): unknown {
   let data: unknown = baseData(source.shape);
-  const dueItems = new Map<string, { field: CountField & { readonly by: "dated" }; moments: (Date | undefined)[]; whole: boolean }>();
+  const lists = new Map<string, ListServed>();
   for (const sibling of located.keys.values()) {
     if (sibling.source !== source) {
       continue;
     }
     const count = counts[sibling.state] ?? 0;
     const route = sibling.count;
-    if (route.by !== "dated") {
-      data = withCount(source.shape, data, sibling.field, count);
-      continue;
-    }
     const name = sibling.field.join(".");
-    const list = dueItems.get(name) ?? { field: { path: sibling.field, by: "dated", due: route.due }, moments: [], whole: false };
-    list.moments.push(...Array.from({ length: count }, (_, index) => route.moments[index % Math.max(route.moments.length, 1)] ?? PROBE_DATE));
-    list.whole ||= route.wholeList;
-    dueItems.set(name, list);
+    const item = (): unknown => itemShape(source.shape, sibling.field);
+    const where = `${name}[]`;
+    const list = (): ListServed => {
+      const served = lists.get(name) ?? { path: sibling.field, due: undefined, items: [], whole: false, firsts: [], marks: [] };
+      lists.set(name, served);
+      return served;
+    };
+    switch (route.by) {
+      case "value":
+      case "length":
+        data = withCount(source.shape, data, sibling.field, count);
+        break;
+      case "dated": {
+        const served = list();
+        served.due = route.due;
+        served.whole ||= route.wholeList;
+        const [first] = route.moments;
+        if (first !== undefined) {
+          served.firsts.push(first);
+        }
+        served.items.push(...Array.from({ length: count }, (_, index) => datedItem(item(), route.due, route.moments[index % Math.max(route.moments.length, 1)] ?? new Date(CLOCK_INSTANT), where)));
+        break;
+      }
+      case "marked": {
+        const served = list();
+        served.marks.push({ leaf: route.leaf, value: route.value });
+        // The list as the runner found it, so an item marked for this key is left undated when a key counting by date may read it.
+        const field = countFields(source.shape).find((each) => each.path.join(".") === name) ?? { path: sibling.field, by: "length" };
+        served.items.push(...Array.from({ length: count }, () => markedItem(item(), field, route.leaf, route.value, where)));
+        break;
+      }
+    }
   }
   const moments = withDistractors ? dueMoments() : [];
-  for (const { field, moments: due, whole } of dueItems.values()) {
-    data = withDueItems(source.shape, data, field, withDistractors && !whole ? [...due, ...distractors(field, moments)] : due);
+  for (const list of lists.values()) {
+    const extra = withDistractors ? distractors(itemShape(source.shape, list.path), list, moments) : [];
+    data = withField(data, list.path, [...list.items, ...extra]);
   }
   return data;
 }
@@ -1278,7 +1524,8 @@ export function checkKeys(loaded: LoadedDeck, scenario: CountKeysScenario, locat
       }
       const also = key.count.by === "dated" ? key.count.alsoCounts : [];
       const includes = also.length === 0 ? "" : ` (its own ${String(scenario.counts[key.state] ?? 0)} and ${also.map((state) => `${state}'s ${String(scenario.counts[state] ?? 0)}`).join(" and ")}: it includes today, as OmniFocus's Due Soon does)`;
-      found.push(`${key.state} at ${where} shows ${String(wants[0] ?? 0)}${includes} and fires on a ${gestures.join(" and a ")}`);
+      const capped = showsNumber(shows[0] ?? [], wants[0] ?? 0) ? "" : ` (capped, as ${JSON.stringify(shows[0] ?? [])})`;
+      found.push(`${key.state} at ${where} shows ${String(wants[0] ?? 0)}${capped}${includes} and fires on a ${gestures.join(" and a ")}`);
     }
     const unread = [...located.unreadable.values()];
     const notJudged = `not judged: ${unread.join("; ")}`;

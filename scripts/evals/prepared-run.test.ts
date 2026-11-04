@@ -33,7 +33,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { loadDeck } from "../fixtures/deck.ts";
 import type { LoadedDeck, ProjectionJson } from "../fixtures/deck.ts";
-import { observeQuestions, scoreQuestions } from "./judge.ts";
+import { judgeProject, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
 import { pnpm, prepareRun } from "./run-dir.ts";
@@ -41,6 +41,7 @@ import type { RunPaths } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
 import { scrutinizedLines } from "./scrutinized.ts";
+import type { CheckVerdict } from "./results.ts";
 import { checkKeys, locateKeys } from "./truth.ts";
 import type { Located, Observation } from "./truth.ts";
 
@@ -450,5 +451,148 @@ describe("a prepared run on the task shapes real runs use, on the real runtime (
 
   it("fails a deck that works out days in UTC, whatever zone this machine is in (3)", () => {
     expect(verdicts.get("UTC days")?.ok).toBe(false);
+  });
+});
+
+
+/** A source of tasks of the shape given, as a build defines it; `oneOf` is imported when the shape uses it. */
+function shapedSource(shape: string): string {
+  const imports = ["action", "defineActions", "defineSource", ...(shape.includes("oneOf(") ? ["oneOf"] : [])].join(", ");
+  return `import { ${imports} } from "@liquideck/core";
+
+export const omnifocus = defineSource({
+  name: "omnifocus",
+  shape: ${shape},
+  cadenceMs: 60_000,
+  fetch: () => Promise.reject(new Error("a test never fetches")),
+});
+
+export const { openPerspective } = defineActions({
+  openPerspective: action((perspective: string) => {
+    void perspective;
+  }),
+});
+`;
+}
+
+/**
+ * Keys counting the tasks that pass each state's test, written as an
+ * expression of `task` and `now` after the lines of `preamble`; the deck's
+ * clock is `clock`, an expression of `view`.
+ */
+function testedKeys(tests: { readonly pastDue: string; readonly dueToday: string; readonly dueSoon: string }, preamble = "", clock = "view.now"): string {
+  return `import { Ring, key } from "@liquideck/core";
+import type { DataOf, Key } from "@liquideck/core";
+
+import { omnifocus, openPerspective } from "../sources/omnifocus.js";
+
+type Task = DataOf<typeof omnifocus>["tasks"][number];
+${preamble}
+function countKey(test: (task: Task, now: Date) => boolean, label: string): Key {
+  return key({
+    read: (view) => ({ ...view.data(omnifocus), now: ${clock} }),
+    show: ({ value, stale, now }) => {
+      const count = value?.tasks.filter((task) => test(task, now)).length;
+      return <Ring color="#ff3b30" text={count === undefined ? "…" : String(count)} label={stale ? \`\${label} (stale)\` : label} />;
+    },
+    tap: openPerspective("Forecast"),
+  });
+}
+
+export const pastDue = countKey((task, now) => ${tests.pastDue}, "past due");
+export const dueToday = countKey((task, now) => ${tests.dueToday}, "due today");
+export const dueSoon = countKey((task, now) => ${tests.dueSoon}, "due soon");
+`;
+}
+
+describe("a prepared run on more ways a right deck counts, on the real runtime (PR 204 second review)", () => {
+  /** Each build's keys verdict, by name. */
+  const verdicts = new Map<string, CheckVerdict | undefined>();
+  const DATED = `{ tasks: [{ id: "string", "due?": "date" }] }`;
+  // Days as an Intl.DateTimeFormat made when the module loads writes them: in the zone the deck is loaded in.
+  const FORMATTER = `const DAY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
+const day = (moment: Date): string => DAY.format(moment);
+const plus = (now: Date, days: number): string => day(new Date(now.getTime() + days * 86_400_000));`;
+  const builds: readonly { name: string; shape: string; keys: string; judged: "as score.ts judges" | "on its keys" }[] = [
+    {
+      name: "a day formatter made as the deck loads",
+      shape: DATED,
+      keys: testedKeys(
+        {
+          pastDue: "task.due !== undefined && task.due < now",
+          dueToday: "task.due !== undefined && task.due >= now && day(task.due) === day(now)",
+          dueSoon: "task.due !== undefined && [plus(now, 1), plus(now, 2)].includes(day(task.due))",
+        },
+        FORMATTER,
+      ),
+      judged: "as score.ts judges",
+    },
+    {
+      name: "counting as of the fetch",
+      shape: `{ tasks: [{ id: "string", "due?": "date" }], fetchedAt: "date" }`,
+      keys: testedKeys(
+        {
+          pastDue: "task.due !== undefined && task.due < now",
+          dueToday: "task.due !== undefined && task.due >= now && within(task.due, days(now))",
+          dueSoon: "within(task.due, days(now, 1, 2))",
+        },
+        `import { days, within } from "@liquideck/core";`,
+        "view.data(omnifocus).value?.fetchedAt ?? view.now",
+      ),
+      judged: "on its keys",
+    },
+    {
+      name: "a bucket on each task",
+      shape: `{ tasks: [{ id: "string", bucket: oneOf("none", "pastDue", "dueToday", "dueSoon") }] }`,
+      keys: testedKeys({ pastDue: `task.bucket === "pastDue"`, dueToday: `task.bucket === "dueToday"`, dueSoon: `task.bucket === "dueSoon"` }),
+      judged: "on its keys",
+    },
+    {
+      name: "flags on each task",
+      shape: `{ tasks: [{ id: "string", overdue: "boolean", dueToday: "boolean", dueSoon: "boolean" }] }`,
+      keys: testedKeys({ pastDue: "task.overdue", dueToday: "task.dueToday", dueSoon: "task.dueSoon" }),
+      judged: "on its keys",
+    },
+  ];
+
+  beforeAll(async () => {
+    const zone = process.env["TZ"];
+    try {
+      for (const build of builds) {
+        await writeFile(join(paths.project, "src", "sources", "omnifocus.ts"), shapedSource(build.shape));
+        await writeFile(join(paths.project, "src", "keys", "omnifocus.tsx"), build.keys);
+        if (build.judged === "as score.ts judges") {
+          // A machine in UTC, where the deck's day is not Kiritimati's: a formatter made in the machine's zone counts the wrong day.
+          process.env["TZ"] = "UTC";
+          const { checks } = await judgeProject(paths, scenario);
+          verdicts.set(build.name, checks.find((check) => check.check === "keys"));
+          continue;
+        }
+        const deck = await loadDeck(paths.project, join(paths.dir, `deck-${build.name.replaceAll(/\W+/g, "-")}.mjs`));
+        verdicts.set(build.name, await checkKeys(deck, scenario, await locateKeys(deck, scenario)));
+      }
+    } finally {
+      if (zone === undefined) {
+        delete process.env["TZ"];
+      } else {
+        process.env["TZ"] = zone;
+      }
+    }
+  }, 300_000);
+
+  it("passes a deck whose day formatter is made as its module loads, on a machine in UTC: the deck is loaded in the scoring zone (2)", () => {
+    expect(verdicts.get("a day formatter made as the deck loads")?.ok).toBe(true);
+  });
+
+  it("passes a deck that counts as of the time its source says it fetched the tasks (3)", () => {
+    expect(verdicts.get("counting as of the fetch")?.ok).toBe(true);
+  });
+
+  it("passes a deck whose keys count a bucket the source sets on each task (1)", () => {
+    expect(verdicts.get("a bucket on each task")?.ok).toBe(true);
+  });
+
+  it("passes a deck whose keys count flags the source sets on each task (1)", () => {
+    expect(verdicts.get("flags on each task")?.ok).toBe(true);
   });
 });

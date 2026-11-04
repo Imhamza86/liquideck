@@ -65,12 +65,13 @@ export type ScenarioEvent = CountsEvent | FailureEvent | PressEvent;
  * the window each key counts against its state's span (see `truth.ts`):
  *
  * - `past`: due on an earlier day, a month back included.
- * - `today`: due today after the clock, to just before midnight. An item due
- *   today before the clock is past due or due today, as the deck draws the
- *   line, but one or the other.
+ * - `today`: due today after the clock, to just before midnight. Each item
+ *   due today before the clock is past due or due today, as the deck draws
+ *   the line, but one or the other.
  * - `soon`: due after today, inside the window the deck chose for soon,
- *   whatever its length, but not two months out. The window may include
- *   today, as OmniFocus's Due Soon does; it never includes a past-due item.
+ *   whatever its length, as long as it holds a day of the 7 after today,
+ *   but not two months out. The window may include today, as OmniFocus's
+ *   Due Soon does; it never includes a past-due item.
  */
 export type DueSpan = "past" | "today" | "soon";
 

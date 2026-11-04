@@ -76,14 +76,17 @@ const HEAD = "keys (at 2026-11-02T10:40 in Pacific/Kiritimati)";
  * The moments a dated item is served due at, worked out by hand from the
  * rule `dueMoments` states and the clock every runner starts a deck at,
  * DECK_AT, 10:40 on Monday 2 November 2026, read in Pacific/Kiritimati
- * (UTC+14): past is noon yesterday, 5 days and 30 days ago; today is
- * halfway from 10:40 to midnight, 17:20, and 23:55; after today, nearest
+ * (UTC+14): past is noon yesterday, 5 days and 30 days ago; today after
+ * the clock is an hour after it, 11:40, then 13:00, halfway from 10:40 to
+ * midnight, 17:20, and 23:55; after today, nearest
  * first, 00:05 tomorrow, tomorrow halfway to 10:40, 05:20, then noon
  * tomorrow and noon each day after.
  */
 const YESTERDAY_NOON = new Date("2026-11-01T12:00:00+14:00");
 const FIVE_DAYS_AGO = new Date("2026-10-28T12:00:00+14:00");
 const A_MONTH_AGO = new Date("2026-10-03T12:00:00+14:00");
+const HOUR_AFTER_CLOCK = new Date("2026-11-02T11:40:00+14:00");
+const ONE_PM = new Date("2026-11-02T13:00:00+14:00");
 const LATER_TODAY = new Date("2026-11-02T17:20:00+14:00");
 const LATE_TODAY = new Date("2026-11-02T23:55:00+14:00");
 const JUST_AFTER_MIDNIGHT = new Date("2026-11-03T00:05:00+14:00");
@@ -93,7 +96,10 @@ const NOON_IN_TWO_DAYS = new Date("2026-11-04T12:00:00+14:00");
 
 /** Where a past-due, a due-today and a due-soon task (soon, two days after today) of the scenario's are served, in turn. */
 const PAST_MOMENTS = [YESTERDAY_NOON, FIVE_DAYS_AGO, A_MONTH_AGO];
-const TODAY_MOMENTS = [LATER_TODAY, LATE_TODAY];
+const TODAY_MOMENTS = [HOUR_AFTER_CLOCK, ONE_PM, LATER_TODAY, LATE_TODAY];
+
+/** The instant the deck's clock starts at, 10:40 in Pacific/Kiritimati, which every date outside a dated list is given. */
+const CLOCK_INSTANT = new Date("2026-11-02T10:40:00+14:00");
 const TWO_DAY_MOMENTS = [JUST_AFTER_MIDNIGHT, EARLY_TOMORROW, NOON_TOMORROW, NOON_IN_TWO_DAYS];
 
 /** The due field of the tasks in the decks below: a date that may be left out. */
@@ -266,7 +272,7 @@ describe("data from a source's shape", () => {
       ratio: 0,
       title: "",
       on: false,
-      when: new Date("2026-11-02T09:00:00.000Z"),
+      when: CLOCK_INSTANT,
       state: "idle",
       counts: { today: 0, note: "" },
       tasks: [],
@@ -276,7 +282,7 @@ describe("data from a source's shape", () => {
   it("gives each date field its own date, so changing one served date leaves the next data's as it was (PR 204 review)", () => {
     const first = baseData(SHAPE);
     (first["when"] as Date).setFullYear(2000);
-    expect(baseData(SHAPE)["when"]).toEqual(new Date("2026-11-02T09:00:00.000Z"));
+    expect(baseData(SHAPE)["when"]).toEqual(CLOCK_INSTANT);
   });
 
   it("refuses a field of a kind the shape format does not have", () => {
@@ -338,7 +344,7 @@ describe("the truth", () => {
       throw new Error("the scenario and the deck above have these");
     }
     expect(await observe(LOADED, pastDue, located, tap)).toEqual({
-      delivered: [{ type: "data", source: "omnifocus", data: { pastDue: 3, dueToday: 5, dueSoon: 0, fetchedAt: "2026-11-02T09:00:00.000Z" } }, { type: "tap" }],
+      delivered: [{ type: "data", source: "omnifocus", data: { pastDue: 3, dueToday: 5, dueSoon: 0, fetchedAt: CLOCK_INSTANT.toISOString() } }, { type: "tap" }],
       shows: { texts: ["3", "past due"], color: "#ff3b30", glow: 1, moves: null },
       fired: [{ action: "openPerspective", payload: "Past Due" }],
     });
@@ -518,7 +524,7 @@ describe("the truth on a deck that works its counts out from dated tasks (jsx-03
     const checked = await checkKeys(wrong, SCENARIO, await locateKeys(wrong, SCENARIO));
     expect(checked.ok).toBe(false);
     expect(checked.message).toContain("the pastDue key at 0,1 does not count tasks due 30 days ago at 12:00, 5 days ago at 12:00 and yesterday at 12:00, which are past due");
-    expect(checked.message).toContain("the pastDue key at 0,1 counts tasks due today at 17:20 and today at 23:55, which are not past due");
+    expect(checked.message).toContain("the pastDue key at 0,1 counts tasks due today at 11:40, today at 13:00, today at 17:20 and today at 23:55, which are not past due");
   });
 
   it("fails a deck whose due-soon key counts nothing after today", async () => {
@@ -577,7 +583,7 @@ describe("a deck the runner cannot read", () => {
     const located = await locateKeys(constant, SCENARIO);
     expect(located.unreadable.size).toBe(0);
     expect(located.problems[0]).toBe(
-      'the pastDue key at 0,1 shows no count that follows what is served to it (it shows ["7","past due"]): a number field, a list\'s length, the items of a dated list due at any moment from 30 days ago at 12:00 to in 60 days at 12:00, a string field or a feed',
+      'the pastDue key at 0,1 shows no count that follows what is served to it (it shows ["7","past due"]): a number field, a list\'s length, the items of a dated list due at any moment from 30 days ago at 12:00 to in 60 days at 12:00, a list\'s items marked with each value of a oneOf or a flag, a string field or a feed',
     );
     expect((await checkKeys(constant, SCENARIO, located)).ok).toBe(false);
   });
