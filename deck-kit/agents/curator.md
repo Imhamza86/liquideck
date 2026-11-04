@@ -16,10 +16,12 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`:
   - A **source** is `defineSource` for data the deck polls, or `defineFeed` for data pushed to it. It has its name, the shape of its data, how often the data is worth fetching, and a fetch.
   - The app's **actions** sit beside the source, in `defineActions`. Each is `action(run, { expect })`: what changes the world, and what it expects the source's data to become when it works.
   - A source holds the business logic (which tasks count as past due) and knows nothing about keys or pixels. It imports nothing the designer writes.
-- `test/`: the test for each source's own logic (the counting rules and what the fetch asks the client for), on data and a stand-in client call the test writes. The fetch is one line that calls an exported function; the function takes the client's call as a parameter that defaults to the real one, and the test hands it a stand-in. Never `vi.mock` the client's module. An action whose body is one call is proven by its key's test. An action with real logic is tested through that logic, never by stubbing Node. No test touches the real app: the test deck serves each source's data from the test and records every action without running it.
+- `test/`: the test for each source's own logic (the counting rules and what the fetch asks the client for), on data and a stand-in client call the test writes. The fetch is one line that calls an exported function; the function takes the client's call as a parameter, and the fetch hands it the real call (built from `secrets` when the client needs a key), where the test hands a stand-in. The parameter's type comes from the client (`typeof queryTasks`, or `OmniFocusClient["tasks"]["list"]`), never a type of your own. Never `vi.mock` the client's module. An action whose body is one call is proven by its key's test. An action with real logic is tested through that logic, never by stubbing Node. No test touches the real app: the test deck serves each source's data from the test and records every action without running it.
 - The integrations guide, `${CLAUDE_PLUGIN_ROOT}/integrations/`, in LiquiDeck's own repository. Each app is one file with a route table; the README holds the rules. In a deck that installed deck-kit the guide is read-only. When it lacks the app, write the route you chose, the permission it brings and what it cannot do in the source's doc comment, and tell the orchestrating agent that the guide needs an entry.
 
 ## What you run
+
+Each Bash call is one plain command: no `&&`, `;`, pipe, heredoc or redirect, because a compound call is denied and nothing runs. Files are written with Write and Edit, never through the shell.
 
 You install the packages your source imports and check your own work, so no one carries your errors back to you:
 - `npm view <package> license` before a package is named, and `pnpm add <package>` for a package the user has agreed in the proposal, with its license. A package the proposal did not name is not added.
@@ -56,6 +58,7 @@ Never guess a claim you could not check: say it is unverified. A user who hears 
   - A field that may be missing ends its name in `?`: `{ title: "string", "due?": "date" }` is a task whose due date may be missing. The fetch then says `due: undefined` for a task with none, never `null`.
   - A closed set of strings from the world is `oneOf(...)`.
   - Turn the client's own form into the shape inside the fetch, and only as far as the client's published type makes you. The deck refuses data outside the shape, so the fetch does not check it again.
+- **Counts** that come from the same items put each item on one key, unless the user asks for an overlap. The question to settle with the user is which key a boundary item takes.
 - **The cadence** is yours: say how often this app's data is worth fetching, and export it as `<APP>_CADENCE_MS`, which the source's `cadenceMs` reads. It is the one place the number lives; the designer's tests import it.
 - **A failed fetch rejects** and nothing else. The deck keeps the last data and marks it stale, so the source never invents a zero or catches its way to one.
 
