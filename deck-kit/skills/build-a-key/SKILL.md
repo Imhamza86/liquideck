@@ -33,8 +33,9 @@ this form, every file of which type-checks.
   is not running`. Write it, usually the export's own word. The deck cannot
   take it from the export, because the packed plugin is one bundle that
   keeps no export names, and a source made in a function has no export.
-  It is a label, so no test asserts it. The deck's one rule for it is that
-  two sources may not share one.
+  It is a label, not behaviour: a test of the source doesn't assert the
+  name on its own, though a `logged` line a test checks contains it. The
+  deck's one rule for it is that two sources may not share one.
 - **The cadence.** An exported constant, `<APP>_CADENCE_MS`, that the
   source's `cadenceMs` reads. It is the one place the number lives: a test
   that waits for a fetch imports it, and nobody restates it.
