@@ -459,7 +459,10 @@ The layer rule:
 - A source imports nothing from a key, the deck's state, the style or the
   deck.
 - A key may import the source and action definitions it reads and fires.
-- UI state that is a key's own is made in its factory, not in `src/state/`.
+- UI state that only one control reads is made beside it in `src/keys/`
+  (in its factory, its `content`, or at its file's module scope for a value
+  the whole deck has once), not in `src/state/`. `state(...)` is allowed in
+  both places, and the check does not count readers.
 - Only `src/deck.ts` places controls.
 
 `pnpm run check` holds a project to these places (`build-a-key`, step 7).

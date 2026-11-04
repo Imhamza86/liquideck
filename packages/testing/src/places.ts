@@ -10,8 +10,9 @@
  * - every module under `src/` sits in a place;
  * - a source, a feed or an action imports nothing the designer writes;
  * - each part is made in its place: a source and its actions in
- *   `src/sources/`, a control in `src/keys/`, UI state in `src/state/` or a
- *   key's factory, the roles, the style and the deck in their own files;
+ *   `src/sources/`, a control in `src/keys/`, UI state in `src/state/` or,
+ *   when only one control reads it, beside that control in `src/keys/`, the
+ *   roles, the style and the deck in their own files;
  * - only a source or an action reaches outside the deck, so a control
  *   reads the world only as data, through its view.
  *
@@ -179,7 +180,7 @@ const PLACED_FUNCTIONS: readonly { readonly names: readonly string[]; readonly p
   {
     names: ["state"],
     places: ["src/state/", "src/keys/"],
-    remedy: "UI state is made in src/state/ when it is the deck's and more than one control reads it, or in src/keys/ in a key's factory or a container's content.",
+    remedy: "UI state is made in src/state/ when it is the deck's and more than one control reads it, or, when only one control reads it, in src/keys/ beside that control: in its factory, a container's content, or its file's module scope.",
   },
   { names: ["defineRoles"], places: ["src/roles.ts"], remedy: "The roles are made in src/roles.ts; a key imports them from there." },
   { names: ["defineStyle"], places: ["src/style.ts"], remedy: "The deck's style is made in src/style.ts; src/deck.ts imports it from there." },
