@@ -23,7 +23,10 @@ The elements are `g`, `rect`, `circle`, `ellipse`, `line`, `path`, `polygon`,
 `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop` and
 `clipPath`. They share paint (`fill`, `stroke`, `strokeWidth`,
 `strokeLinecap`, `strokeDasharray`), `opacity`, a static `transform` and a
-`clipPath`. Colours are hex. There is no canvas: anything the parts do not
+`clipPath`. Colours are hex. A face component types a colour it takes as
+`Color` (`#${string}`) from `@liquideck/core`, or as `Paint` when it may
+also be `"none"` or a gradient. A plain `string` is refused by `fill` and
+`stroke`, so a props type that says `string` does not compile. There is no canvas: anything the parts do not
 draw is drawn as shapes, and even a game is many small positioned shapes.
 
 ## The parts

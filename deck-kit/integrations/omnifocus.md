@@ -102,9 +102,13 @@ counts in the project:
   `within(due, days(now))` with `days` and `within` from LiquiDeck's core;
 - due soon: `effectiveDueDate` within a window the deck chooses, such as
   the three days after today, `within(due, days(now, 1, 3))`. OmniFocus
-  has its own Due Soon setting (Settings › Dates & Times); this route does
-  not expose it, so the window is written in the source client and said
-  to the user.
+  has its own Due Soon setting (Settings › Dates & Times). The published
+  `@macts/omnifocus` 0.2.0 typings have no operation that reads a setting
+  or runs a script (read on 2026-11-04), so this route does not expose it
+  as far as the typings show; the server package was not read, so whether
+  the server can is unverified. Route 2 may reach it (below). Unless the
+  user follows that setting, the window is written in the source client
+  and said to the user.
 
 Cost to state plainly: one request per refresh carrying every task in the
 database, at the source's cadence (30 s unless the client says otherwise).
@@ -149,15 +153,27 @@ JSON it returns. OmniFocus must be running; otherwise the call fails with
 the error code `OMNIFOCUS_NOT_RUNNING`.
 
 **For the counts.** `queryTasks(options)` takes due-date predicates
-(`dueBefore`, `dueAfter`, `dueOn`, `dueWithin` such as `"2d"`), a `status`
+(`dueBefore`, `dueAfter`, `dueOn`, `dueWithin` such as `"2d"`; these are in
+the published 0.8.0 typings, read on 2026-11-04, though its README shows
+only a `dueBefore` example), a `status`
 of `active`, `completed`, `dropped` or `deferred`, and `count: true`,
 which returns only the number of matching tasks. Each count is one call
-that moves one integer, and the filter runs inside OmniFocus. The same
-Due Soon caveat as route 1: the deck chooses the window. OmniJS itself has
-`Task.Status.DueSoon` and `Task.Status.Overdue`, reachable through this
-package's `evaluateScript` or `runOmniJS`; whether `DueSoon` follows the
-user's setting is not stated in Omni's documentation and was not verified.
+that moves one integer, and the filter runs inside OmniFocus.
 `queryForecast({ days })` is the same window as the Forecast perspective.
+
+**OmniFocus's own Due Soon setting.** Omni Automation's settings page
+(<https://omni-automation.com/omnifocus/settings.html>, fetched on
+2026-11-04) lists `DueSoonInterval` and `DueSoonGranularity` among
+"the resulting keys in OmniFocus 4.3", and shows a script reading
+`DueSoonGranularity` with `settings.integerForKey` (default 1). It states
+no unit or meaning for either key and shows no example for
+`DueSoonInterval`. So a script looks able to read the setting, and this
+package's `evaluateScript` (inline OmniJS, result `unknown`) looks able to
+run it. Not verified: that a script reads either key in OmniFocus 4, the
+unit of each, and whether `Task.Status.DueSoon` (which OmniJS has, beside
+`Task.Status.Overdue`) follows the setting; the page does not mention it.
+A deck that follows the user's setting needs this route, and says that the
+unit is unverified. Otherwise the deck chooses the window.
 
 **For completing a task.** `completeTask(taskId)` returns the task's id,
 name and `completed`.
@@ -248,8 +264,6 @@ published package says:
 
 ## Not possible on any route
 
-- Reading the user's Due Soon setting is unverified on every route; the
-  deck states its own window.
 - Opening Forecast filtered to one state on the Mac. Forecast shows past
   due and today together; one state per key needs a custom perspective.
 - Being told when a task changes. Every route polls.

@@ -60,7 +60,8 @@ export interface TreeProjection {
    * drawing order with words, at its own opacity times that of every
    * element above it; a `tspan`'s opacity inside it is not counted. So
    * {@link dim | dim(tree, 0.35)} and a group at 0.35 around the words both
-   * read 0.35. `undefined` for a picture with no words, however dimly it is
+   * read 0.35, and a `Ring` at a `glow` of 0 reads 0.45, since the ring and
+   * its text are drawn at that opacity when dim. `undefined` for a picture with no words, however dimly it is
    * drawn, and for a blank control. Only static opacity is counted: an
    * animated opacity, such as a breathing part's, is left out, and the
    * timing of the tree's first animation is in {@link TreeProjection.moves}.
