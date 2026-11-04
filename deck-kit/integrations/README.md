@@ -66,6 +66,8 @@ A secret the runtime needs, such as a `macts` API key, is declared by the
 source by name, `secrets: ["mactsApiKey"]`, or once by a group of actions,
 and its fetch or run is handed the value as `secrets.mactsApiKey`; the
 client reads no file and no variable itself. The value lives in the user's secret store,
+`userSecrets` from the framework's `@liquideck/secrets` package, which also
+provides the `liquideck-secrets` command below. The store is the directory
 `~/.config/liquideck/secrets/`, readable by the user alone, outside every
 project and so never under version control or in the packed plugin. The
 plugin reads it there. The user stores it once:

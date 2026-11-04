@@ -73,7 +73,10 @@ in the deck's project (see the README). The source declares
 `apiKey: secrets.mactsApiKey`. The port is 8372 unless the user chose
 another: the client's default base URL is `http://localhost:8372`, and the
 published 0.2.0 `macts --serve` and `macts service install` listen on 8372
-when given no `--port` (read in the published code on 2026-11-03). The
+when given no `--port` (read in the published code on 2026-11-03: the
+client's `baseUrl` option is documented in its typings as defaulting to that
+URL, and the server's own default is the constant `DEFAULT_PORT = 8372`; the launchd
+agent passes `--port` only when `service install` was given one). The
 CLI's README says `--port` defaults to 3000 and uses 3000 and 8080 in its
 examples; that is wrong for 0.2.0, so do not pass `baseUrl` for it. Pass
 `baseUrl` only when the user started the server with `--port`; the server's
