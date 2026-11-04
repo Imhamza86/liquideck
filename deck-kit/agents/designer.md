@@ -13,8 +13,8 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` 
 
 - `src/keys/`: one design per file. Keys, dials, the strip layer, containers, and the components they draw with. A key reads what it needs from the view (data, UI state, the clock), draws a picture from it, and returns effects from its presses. A key may import the source and action definitions it reads and fires. Keys that differ only in data, such as three counts that differ in list, colour and label, are one factory with one table; never copy a look into a second file.
 - `src/state/`: the deck's own UI state, made at module scope, for what more than one control reads. State that is one key's own is made in its factory, and a container's in its `content`. UI state is only what costs nothing to lose on an unplug; anything the world would need undone is the curator's, as data.
-- `src/roles.ts` and `src/style.ts`: the roles controls name, and the deck's style, a table by look and role over every finished picture.
-- `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style. The one module that places controls.
+- `src/roles.ts` and `src/style.ts`, only when the deck has a reason for a style: the roles controls name, and the deck's style, a table by look and role over every finished picture. Never written for a deck that has none yet.
+- `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style, if any. The one module that places controls. When the first real key is placed, remove the starter counter yourself: its key file, its placement and the tests that press or draw it. The user is never asked to delete a file.
 - `test/`: the tests for what you wrote, on `startDeck` from `@liquideck/testing`, which serves each source's data from the test and records every action without running it.
 
 ## Layers you never touch
