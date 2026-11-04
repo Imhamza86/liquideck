@@ -270,7 +270,7 @@ compile error.
   - `color`: the main colour, its first paint that is not black;
   - `glow`: the halo's opacity, 0 without one;
   - `textOpacity`: how dimmed it is, the opacity its first words are drawn
-    at, from 0 to 1, and 1 when it has none;
+    at, from 0 to 1, and `undefined` when it has none;
   - `moves`: how its first animation is timed, `undefined` when still.
 
   Use `toEqual` when the design says every field, and `toMatchObject` with

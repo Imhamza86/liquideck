@@ -17,7 +17,7 @@
  * - **textOpacity**: the opacity the picture's first words are drawn at: the
  *   first `text` element with words, at its own opacity times each
  *   element's above it, so `dim(tree, 0.5)` and a group at 0.5 around the
- *   words both read 0.5; 1 when there are no words;
+ *   words both read 0.5; `undefined` when there are no words;
  * - **moves**: the first `animate` node in document order, outermost
  *   first, by its timing as declared, or `undefined` when nothing animates.
  */
@@ -60,11 +60,12 @@ export interface TreeProjection {
    * drawing order with words, at its own opacity times that of every
    * element above it; a `tspan`'s opacity inside it is not counted. So
    * {@link dim | dim(tree, 0.35)} and a group at 0.35 around the words both
-   * read 0.35. 1 for a picture with no words, however dimly it is drawn,
-   * and for a blank control. An animated opacity, such as a breathing part's, is
-   * motion (see {@link TreeProjection.moves}), not dimming.
+   * read 0.35. `undefined` for a picture with no words, however dimly it is
+   * drawn, and for a blank control. Only static opacity is counted: an
+   * animated opacity, such as a breathing part's, is left out, and the
+   * timing of the tree's first animation is in {@link TreeProjection.moves}.
    */
-  readonly textOpacity: number;
+  readonly textOpacity: number | undefined;
   /** How the first animation in drawing order is timed, outermost first, or `undefined` when nothing animates. */
   readonly moves: TreeMotion | undefined;
 }
@@ -93,9 +94,9 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
 /**
  * Reduce a control's finished tree to its words, main colour, glow, the
  * opacity its first words are drawn at, and motion, so two trees can be
- * compared without comparing coordinates. A deck's test asserts a picture
- * the parts do not draw through this, from what the control
- * {@link ShownControl.shows}.
+ * compared without comparing coordinates. A deck's test passes it a
+ * control's {@link ShownControl.shows | shows} to assert a picture the parts
+ * do not draw.
  *
  * @example
  * ```ts
@@ -109,12 +110,12 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
  *
  * @param tree - The finished tree, or `null` for a blank control.
  * @returns Its texts, main colour, glow, the opacity its first words are
- * drawn at (1 when it has no words, however dim), and motion.
+ * drawn at (`undefined` when it has no words), and motion.
  *
  * @public
  */
 export function projectTree(tree: Node | null): TreeProjection {
-  if (tree === null) return { texts: [], color: undefined, glow: 0, textOpacity: 1, moves: undefined };
+  if (tree === null) return { texts: [], color: undefined, glow: 0, textOpacity: undefined, moves: undefined };
   const nodes = nodesOf(tree);
   let color: Color | undefined;
   for (const { node } of nodes) {
@@ -139,7 +140,7 @@ export function projectTree(tree: Node | null): TreeProjection {
     texts: textsOf(tree),
     color,
     glow: lit === undefined ? 0 : Math.round(lit.opacity * 100) / 100,
-    textOpacity: words === undefined ? 1 : Math.round(words.opacity * 100) / 100,
+    textOpacity: words === undefined ? undefined : Math.round(words.opacity * 100) / 100,
     moves,
   };
 }

@@ -110,9 +110,8 @@ export interface ShownControl {
   /**
    * Its tree after the style, with animations as declared; `null` is blank.
    * A test compares a picture drawn by the parts with the part's own tree,
-   * whole, and a picture the parts do not draw through {@link projectTree}:
-   * its words, main colour, glow, the opacity of its first words, and
-   * motion, without coordinates.
+   * whole, and passes a picture the parts do not draw to
+   * {@link projectTree}, which reduces it to a {@link TreeProjection}.
    */
   readonly shows: Node | null;
   /** The words in its tree, in drawing order; empty for a blank control. */

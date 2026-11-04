@@ -113,12 +113,12 @@ describe("projectTree", () => {
     expect(projectTree(tree).textOpacity).toBe(1);
   });
 
-  it("projects a picture without words at full opacity", () => {
-    expect(projectTree({ type: "g", opacity: 0.3, children: [{ type: "circle", cx: 72, cy: 72, r: 10, fill: "#ff3b30" }] }).textOpacity).toBe(1);
+  it("reports no text opacity for a picture without words, however dimly it is drawn", () => {
+    expect(projectTree({ type: "g", opacity: 0.3, children: [{ type: "circle", cx: 72, cy: 72, r: 10, fill: "#ff3b30" }] }).textOpacity).toBeUndefined();
   });
 
   it("projects a blank control to nothing", () => {
-    expect(projectTree(null)).toEqual({ texts: [], color: undefined, glow: 0, textOpacity: 1, moves: undefined });
+    expect(projectTree(null)).toStrictEqual({ texts: [], color: undefined, glow: 0, textOpacity: undefined, moves: undefined });
   });
 });
 
