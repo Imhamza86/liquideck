@@ -26,6 +26,7 @@ import { isRecord } from "../fixtures/scenario.ts";
 import { changedPaths } from "../fixtures/workdir.ts";
 import { readerArgs, readerReply, runClaude, sessionEnv } from "./claude.ts";
 import { accuracy, scoreQuestion } from "./prediction.ts";
+import { checkReach } from "./reach.ts";
 import type { Answer, QuestionResult } from "./prediction.ts";
 import type { CheckVerdict, CountKeysResults, ReadingAnswer, RunFacts, WholeDeckResults } from "./results.ts";
 import type { RunPaths, RunRecord } from "./run-dir.ts";
@@ -47,7 +48,8 @@ function why(error: unknown): string {
 
 /**
  * Run the checks on the finished project: `diff-in-scope`, `places`,
- * `keys` and `tests`, every one whatever the others found. A whole-deck scenario has
+ * `keys` and `tests`, every one whatever the others found, and `reach`, which
+ * only reports (see `reach.ts`) and is always `ok`. A whole-deck scenario has
  * no `keys` check.
  *
  * @param paths - The run.
@@ -71,6 +73,7 @@ export async function judgeProject(paths: RunPaths, scenario: AgentScenario): Pr
     checks.push({ check: "keys", ok: false, message: `keys: the deck could not be loaded: ${why(error)}` });
   }
   checks.push(await checkTests(paths.project));
+  checks.push(await checkReach(paths));
   return { deck, checks };
 }
 
