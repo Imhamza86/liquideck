@@ -57,25 +57,38 @@ this form, every file of which type-checks.
 From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
 
 ```ts
-/** How often the deck fetches the three lists. The source and every test that waits for a fetch read it here. */
-export const OMNIFOCUS_CADENCE_MS = 30_000;
+/**
+ * The three lists as OmniFocus holds them at `now`. The fetch is this
+ * function and one call of it, so the logic is a function a test can call.
+ * `query` is the client's call, taken as a parameter that defaults to the
+ * real one: a test hands a stand-in and checks what the lists ask for and
+ * what they make of the answer, with no module mocked.
+ */
+export async function listsAt(now: Date, query: typeof queryTasks = queryTasks) {
+  /** The tasks a query matches, open ones only, oldest due first. */
+  const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
+    const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
+    if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
+    return result.items
+      .map((each) => ({ id: each.id, title: each.name, due: each.dueDate === null ? undefined : new Date(each.dueDate) }))
+      .toSorted((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
+  };
+  const today = days(now);
+  const soon = days(now, 1, 3);
+  const [pastDue, dueToday, dueSoon] = await Promise.all([
+    tasksDue({ dueBefore: now.toISOString() }),
+    tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
+    tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
+  ]);
+  return { pastDue, dueToday, dueSoon };
+}
 
 /** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
 export const omnifocus = defineSource({
   name: "omnifocus",
   cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
-  fetch: async () => {
-    const now = new Date();
-    const today = days(now);
-    const soon = days(now, 1, 3);
-    const [pastDue, dueToday, dueSoon] = await Promise.all([
-      tasksDue({ dueBefore: now.toISOString() }),
-      tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
-      tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
-    ]);
-    return { pastDue, dueToday, dueSoon };
-  },
+  fetch: () => listsAt(new Date()),
 });
 ```
 
@@ -83,16 +96,35 @@ Before writing the actions, apply the rule from `the-model`: anything that
 must later be undone lives in the world as data. Write the record and the
 source that reads it back here, not as UI state in a key.
 
-Test: `test/<app>.test.ts` drives the source's own logic (which tasks count
-as past due) on data the test writes. A test never reaches the user's real
-app.
+Test the fetch through a function, never a module mock. A source's `fetch`
+is not reachable from a test: `defineSource` keeps it for the runtime, and the
+test deck serves each source's data instead of running it. So the fetch is one
+line, `fetch: () => listsAt(new Date())`, and the logic is the exported
+function it calls. That function takes the clock and the client's call as
+parameters, the call defaulting to the real one (`query: typeof queryTasks =
+queryTasks`). `test/<app>.test.ts` hands it the date and a stand-in for the
+call, written in the test, and checks what the function asked the client for
+(the windows of "past due" and "due soon") and what it made of the answer
+(the order, a missing due date, a refusal that rejects). That is the one test
+that exercises the call into the client, and the one line of wiring left
+untested is the fetch. Do not `vi.mock` the client's module: it is seven
+lines of stub for a call the parameter already lets the test replace, and the
+mock hides a change in the client's own types that the stand-in, typed as the
+real call, catches. A source that only forwards the client's answer, with no
+logic of its own, has nothing to test and needs no function. A test never
+reaches the user's real app.
 
 ## 2. The deck's UI state, if more than one control reads it (the designer)
 
 `src/state/<name>.ts`, made at module scope, so the owner is the deck. Only
-state that more than one control reads goes here. State that is one key's
-own is made in that key's factory (step 3), and state that is a container's
-is made in its `content` (step 4). Each handler is pure. A revert after idle
+state that more than one control reads goes here. State that only one
+control reads stays beside it in `src/keys/`, never in `src/state/`: in that
+key's factory (step 3) when each placement keeps its own, in its `content`
+(step 4) when it is a container's, and at module scope in the control's own
+file when the deck has one value that only this control reads (`dismissed` in
+`src/keys/toast.tsx`). A second control that comes to read it moves it to
+`src/state/`. `liquideck-testing places` allows `state(...)` in both places
+and does not count readers, so this rule is the guide's. Each handler is pure. A revert after idle
 is derived from a `touchedAt`, as `the-model` says, and a moment that ends a
 value is an `expires`.
 
@@ -320,8 +352,8 @@ belongs, and it holds the project to these rules:
 - every module under `src/` is in one of the places;
 - a source imports no key, state, roles, style or deck, not even a type;
 - each part is made in its place: sources, feeds and actions in
-  `src/sources/`, controls in `src/keys/`, UI state in `src/state/` or in a
-  key's factory or a container's content, and the roles, the style, the
+  `src/sources/`, controls in `src/keys/`, UI state in `src/state/` or, beside the
+  one control that reads it, in `src/keys/`, and the roles, the style, the
   pages and the deck in their own files;
 - only a source or an action imports `child_process`, `http`, `https` or
   `http2`, or calls `fetch`. A process or a request made through another
