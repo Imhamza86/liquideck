@@ -19,7 +19,7 @@ each is a named step. The pieces:
 | `pnpm run check:lint` | ESLint, typescript-eslint strict type-checked, TSDoc syntax. |
 | `pnpm -r check:types` | `tsc --noEmit` per package over `src/` and `test/`. Tests are type-checked, not only stripped. |
 | `pnpm run check:types` | `tsc --noEmit` over the workspace scripts and configs. |
-| `pnpm run test` | Vitest, one project per package plus one for the workspace scripts. |
+| `pnpm run test` | Vitest, one project per package plus one for the workspace scripts. Needs no build first: it builds the packages itself when their output is missing or older than their source (see below). |
 | `pnpm run check:api-report` | API Extractor compares the public API with the committed `etc/*.api.md` report. |
 | `pnpm run check:declaration-rollup` | Packs each package and fails if the tarball carries any declaration file other than the rollup. |
 | `pnpm run check:depcruise` | dependency-cruiser enforces the dependency rules from the brief. |
@@ -33,10 +33,27 @@ each is a named step. The pieces:
 | `pnpm run check:deck-kit` | The `deck-kit/` plugin is structurally sound: manifest and marketplace entry valid and agreeing on the name, every agent and skill carrying the frontmatter the format needs, each role naming the places of a user project it owns and never touches as the model assigns them, the reader holding read tools only, every link in the plugin resolving, every passage a skill quotes matching the example project, and the example project type-checking. Runs `claude plugin validate --strict` when `claude` is present and says so when it is not. |
 | `pnpm run build:docs` | API Documenter writes the API docs to `docs/api/` (generated, not committed). |
 
+## Testing needs no build first
+
+On a fresh checkout, `pnpm test` at the root, or `pnpm test` in a package
+under `packages/`, passes straight after `pnpm install`. Some tests run a
+package as a consumer does, from its `exports` and `bin` at `dist/`: the
+command-line tools as subprocesses, the pack command, the simulator's page.
+Vitest's global setup (`scripts/vitest/ensure-built.ts`) runs `pnpm run build`
+before the tests when any package's `dist/` is missing or older than its
+source, so a test never runs against a stale build. A package's `test` script
+passes `--root ../.. --project <name>` so it runs the same root configuration.
+
+The sample deck and the fixtures are user projects that a run copies out of
+the repository, so their own `test` script stays a plain `vitest run`; it
+imports the packages through `dist/`, so run it after `pnpm test` or
+`pnpm run build`. Type checks (`pnpm -r check:types`) likewise read the
+packages' rolled-up declarations from `dist/` and need `pnpm run build`.
+
 ## Running a deck
 
-After `pnpm run build`, run the sample deck's tests, preview it in the browser,
-or pack its plugin:
+After `pnpm run build` (or a `pnpm test`), run the sample deck's tests,
+preview it in the browser, or pack its plugin:
 
 ```bash
 pnpm --filter sample-deck test
