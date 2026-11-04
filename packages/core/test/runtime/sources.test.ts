@@ -10,7 +10,7 @@
  * stale while not connected, and connected again after 1 s, doubling to
  * 60 s while it fails.
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 3, question 5
+ * @see docs/research/paradigm-simplification.md, section 3, question 5
  */
 import { describe, expect, it } from "vitest";
 

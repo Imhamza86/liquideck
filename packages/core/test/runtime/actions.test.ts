@@ -6,7 +6,7 @@
  * fails or is superseded. A run is held only while it is open or lays an
  * expected change over the data (architecture review, finding 4).
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decisions 4 and 6, and section 3, question 8
+ * @see docs/research/paradigm-simplification.md, section 2, decisions 4 and 6, and section 3, question 8
  */
 import { describe, expect, it } from "vitest";
 
