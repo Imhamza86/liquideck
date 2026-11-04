@@ -16,8 +16,10 @@
  * 3. Each role names its places under two fixed headings, and the
  *    assignment is the model's: the designer owns the keys, the deck's UI
  *    state, the roles, the style and the deck; the curator owns the
- *    sources and their actions. The reader, the prediction subject, has the
- *    read tools and nothing else.
+ *    sources and their actions. Each role's `tools` allowlist holds what the
+ *    arc asks of it (the curator installs and checks, the designer checks and
+ *    reaches nothing). The reader, the prediction subject, has the read tools
+ *    and nothing else.
  * 4. Every relative link and every `${CLAUDE_PLUGIN_ROOT}` path in the
  *    plugin's markdown resolves, so the integrations guide and the skills
  *    are reachable from where they are named.
@@ -61,7 +63,26 @@ export interface Role {
   readonly name: string;
   readonly owns: readonly LayerPlace[];
   readonly never: readonly LayerPlace[];
+  /**
+   * The tools the role's `tools` allowlist may name: the arc asks nothing
+   * more of the role. A tool outside the list is a grant the arc does not
+   * make, and a name in `required` that is missing is checking the role
+   * would be asked for and could not do.
+   */
+  readonly tools: { readonly allowed: readonly string[]; readonly required: readonly string[] };
 }
+
+/** The tools every role that writes code has: reading, writing and editing files, and the two searches. */
+const FILE_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Grep", "Glob"];
+
+/** The research tools of the arc's first step: a role fetches a listing, a repository or a vendor's documentation. */
+const RESEARCH_TOOLS: readonly string[] = ["WebFetch", "WebSearch"];
+
+/** The one command that proves a role's work: types, places and the tests, run by the role that wrote them. */
+const CHECK = "Bash(pnpm run check)";
+
+/** The tests alone, for iterating. */
+const TEST = "Bash(pnpm test)";
 
 /**
  * The ownership the model fixes: the designer owns the keys, the deck's UI
@@ -70,8 +91,26 @@ export interface Role {
  * check, so the assignment cannot drift by an edit to prose.
  */
 export const ROLES: readonly Role[] = [
-  { name: "designer", owns: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"], never: ["src/sources/"] },
-  { name: "curator", owns: ["src/sources/"], never: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"] },
+  {
+    name: "designer",
+    owns: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"],
+    never: ["src/sources/"],
+    // The designer reaches nothing: it runs the check and removes the starter counter, and installs nothing.
+    tools: {
+      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, "Bash(rm src/keys/counter.tsx)", "Bash(rm test/counter.test.tsx)"],
+      required: [...FILE_TOOLS, CHECK, TEST],
+    },
+  },
+  {
+    name: "curator",
+    owns: ["src/sources/"],
+    never: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"],
+    // The curator installs what its source imports, finds the license first, and runs the check on its own work.
+    tools: {
+      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, "Bash(pnpm add:*)", "Bash(npm view:*)", CHECK, TEST],
+      required: [...FILE_TOOLS, "Bash(pnpm add:*)", CHECK, TEST],
+    },
+  },
 ];
 
 /** The plugin's example project, relative to the plugin root: the files the skills quote. */
@@ -378,10 +417,7 @@ export function checkRole(role: Role, file: string, body: string): Finding[] {
  * @param fields - The reader's frontmatter fields.
  */
 export function checkReaderTools(file: string, fields: ReadonlyMap<string, string>): Finding[] {
-  const tools = (fields.get("tools") ?? "")
-    .split(",")
-    .map((tool) => tool.trim().replace(/^["']|["']$/g, ""))
-    .filter((tool) => tool !== "");
+  const tools = listedTools(fields);
   if (tools.length === 0) {
     return [{ file, problem: "the reader must list `tools`; without the allowlist it inherits every tool" }];
   }
@@ -393,6 +429,44 @@ export function checkReaderTools(file: string, fields: ReadonlyMap<string, strin
   }
   if (!tools.includes("Read")) {
     findings.push({ file, problem: "the reader must have `Read`" });
+  }
+  return findings;
+}
+
+/** The tools in a `tools` field, either spelling, as names with any quotes removed. */
+function listedTools(fields: ReadonlyMap<string, string>): string[] {
+  return (fields.get("tools") ?? "")
+    .split(",")
+    .map((tool) => tool.trim().replace(/^["']|["']$/g, ""))
+    .filter((tool) => tool !== "");
+}
+
+/**
+ * Check the tools of a role that writes code: an explicit allowlist (an
+ * omitted `tools` inherits every tool, and the run then decides by chance
+ * whether the role may install or check), within what the arc asks of the
+ * role, and with everything the arc asks it to do for itself. A role asked to
+ * run the check that cannot is the failure this holds against.
+ *
+ * @param role - The role's expected assignment.
+ * @param file - The agent's path for findings.
+ * @param fields - The agent's frontmatter fields.
+ */
+export function checkRoleTools(role: Role, file: string, fields: ReadonlyMap<string, string>): Finding[] {
+  const tools = listedTools(fields);
+  if (tools.length === 0) {
+    return [{ file, problem: `the ${role.name} must list \`tools\`; without the allowlist it inherits every tool` }];
+  }
+  const findings: Finding[] = [];
+  for (const tool of tools) {
+    if (!role.tools.allowed.includes(tool)) {
+      findings.push({ file, problem: `the ${role.name} may not have the tool "${tool}"; the arc asks only ${role.tools.allowed.join(", ")}` });
+    }
+  }
+  for (const tool of role.tools.required) {
+    if (!tools.includes(tool)) {
+      findings.push({ file, problem: `the ${role.name} must have \`${tool}\`; the arc asks it for work it could not do without it` });
+    }
   }
   return findings;
 }
@@ -639,7 +713,7 @@ export function checkPlugin(files: PluginFiles): Finding[] {
     }
     const frontmatter = parseFrontmatter(text);
     if (frontmatter !== undefined) {
-      findings.push(...checkRole(role, file, frontmatter.body));
+      findings.push(...checkRole(role, file, frontmatter.body), ...checkRoleTools(role, file, frontmatter.fields));
     }
   }
   const readerFile = `${PLUGIN_DIR}/agents/${READER}.md`;
