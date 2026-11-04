@@ -176,6 +176,14 @@ describe("the starter check and its fix", () => {
     expect(manifest.dependencies["@liquideck/core"]).toBe("^7.0.0");
   });
 
+  // Regression: every error reading the starter was taken for "no starter", so a starter that could not be read was reported as missing files.
+  it("reports a starter it cannot read as the error it is, not as missing files", async () => {
+    const root = await miniature();
+    await mkdir(join(root, STARTER_DIR, ".."), { recursive: true });
+    await writeFile(join(root, STARTER_DIR), "not a directory\n");
+    await expect(starterDifferences(root)).rejects.toThrow(/ENOTDIR/);
+  });
+
   it("fails when the fixture changes and the starter does not", async () => {
     const root = await miniature();
     await writeStarter(root);

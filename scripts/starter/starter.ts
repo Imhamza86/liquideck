@@ -216,9 +216,17 @@ export function projectDifferences(expected: ProjectFiles, actual: ProjectFiles)
  * they are the same. A missing starter directory counts as every file missing.
  *
  * @param root - The workspace root.
+ * @throws Error when the starter is there but cannot be read, such as a
+ * file in place of its directory or a directory it may not read: that is not
+ * a starter that differs, and saying it is would hide the cause.
  */
 export async function starterDifferences(root: string): Promise<string[]> {
-  const actual = await readProjectFiles(join(root, STARTER_DIR)).catch(() => new Map<string, Buffer>());
+  const actual = await readProjectFiles(join(root, STARTER_DIR)).catch((error: unknown) => {
+    if ((error as { code?: unknown }).code === "ENOENT") {
+      return new Map<string, Buffer>();
+    }
+    throw error;
+  });
   return projectDifferences(await expectedStarter(root), actual);
 }
 
