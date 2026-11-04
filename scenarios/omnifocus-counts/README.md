@@ -103,37 +103,53 @@ The run's rules:
 3. `pnpm run check:evals` holds the filled file to the shape.
 
 The `keys` check reads a count wherever a valid deck puts it: a number
-field (`integer` or `number`), a list's length, or tasks with due dates the
-key counts against the clock. A task's due date is a `date`, or a string
-field named for a due date, which the runner serves ISO dates; among
-several dates, as `@macts/omnifocus`'s `Task` carries, the due date is
-found by its name and every other date is left out, or set long past when
-it must be given. Every deck runs at 10:40 on 2 November 2026 in
+field (`integer` or `number`), a list's length, tasks with due dates the
+key counts against the clock, or tasks the source marks with their state, a
+`oneOf` bucket or a flag such as `overdue`, which the key counts by. A
+task's due date is a `date`, or a string field named for a due date, which
+the runner serves ISO dates; among several dates, as `@macts/omnifocus`'s
+`Task` carries, the due date is found by its name and every other date is
+left out, or set long past when it must be given. When the only field
+named for a due date is a string and the task carries one date besides
+(`dueReason` and `deadline`), the runner tries the named field first and
+the date second, and reads the key by the first it counts by. Every other
+date the source carries, such as the time it fetched the tasks, is the
+deck's clock. Every deck is loaded and run at 10:40 on 2 November 2026 in
 `Pacific/Kiritimati`, whatever zone the machine scoring it is in, so a deck
 that works out days in UTC counts the wrong day and fails.
 
 A count is read as a count: the runner serves different numbers and looks
 for a number on the key that follows them, never a digit in a label such
-as "2d". Every number it serves is at most 9, so a key that caps its
-display at "9+" reads correctly. For tasks, the runner serves tasks due at
-moments from a month ago to two months out, and tasks with no due date, and
-judges each key's window against its state:
+as "2d". A display capped at a number ("5+", "9+") is read as showing any
+count from that number up, and the runner serves small numbers first, so
+a key capped as low as "5+" reads correctly. For tasks, the runner serves
+tasks due at moments from a month ago to two months out, among them 00:05,
+06:00 and an hour before the clock, and an hour after it, 13:00, 17:20 and
+23:55 today, and tasks with no due date, and judges each key's window
+against its state:
 
 - past due counts every task due on an earlier day, a month back included,
-  and none due later;
+  and none due later today or after;
 - due today counts every task due today after the clock, to just before
   midnight, and none due on another day;
 - due soon counts a run of days after today, of the deck's choosing, with
-  no gap. It may include today, as OmniFocus's Due Soon does: its count is
-  then today's and soon's together, and the message says so. It never
-  counts a past-due task;
-- a task due today before the clock is past due or due today, as the deck
-  draws the line, and counted by one key only;
+  no gap, and something in the 7 days after today. It may include today, as
+  OmniFocus's Due Soon does: its count is then today's and soon's together,
+  and the message says so. It never counts a past-due task;
+- each task due today before the clock is past due or due today, as the
+  deck draws the line, and counted by one key only;
 - no key counts a task with no due date, or one due two months out.
 
 It then serves three sets of counts at once, the scenario's and two of 1,
 2 and 4 in turn, so no count is the sum of others, with tasks no key counts
-among them, and each key must show its own count in every set.
+among them: tasks with no due date, some with a defer date (or any other
+date) where a key would count it, and a task due two months out; and, for
+keys counting marks, a task with a mark no key counts. Each key must show
+its own count in every set.
+
+A question's expected answer is what the deck does, so on a deck whose
+due-soon key includes today, a question that reports no task due soon
+still expects the due-soon key to show today's tasks.
 
 Its verdict has three values. `true`: every key is found, counts its
 state, shows its count and fires. `false`: the deck is wrong, such as a
@@ -170,6 +186,9 @@ Four changes, together, before the second baseline. The first baseline
   dates such as `@macts/omnifocus`'s), is now found and served. Each dated
   key's window is judged against its state, a count is read only where it
   follows what is served, and a due-soon key that includes today is right.
+  Tasks the source marks with a bucket or flag are counted by the mark,
+  a display capped as low as "5+" reads, and a date the source carries
+  outside its tasks (the time it fetched them) is the deck's clock.
   A key whose count follows a string or a feed is not judged, rather than
   failing; one that shows a constant or nothing fails. This affects the
   `keys` check and how many prediction questions are observed and scored:
@@ -181,10 +200,10 @@ Four changes, together, before the second baseline. The first baseline
   so the data the reader is shown differs. What the agent sees and may do
   is unchanged.
 - **Every deck is scored in one zone** (`SCORING_ZONE` in
-  `scripts/evals/truth.ts`). The first baseline's decks ran in the zone of
-  the machine that scored them; every deck now runs at its clock in
-  `Pacific/Kiritimati`, and the `keys` message names the clock and the
-  zone. The reader's prompt names the zone and the instant the deck's
+  `scripts/evals/truth.ts`). The first baseline's decks were loaded and
+  ran in the zone of the machine that scored them; every deck is now
+  loaded, and runs at its clock, in `Pacific/Kiritimati`, and the `keys`
+  message names the clock and the zone. The reader's prompt names the zone and the instant the deck's
   clock starts at, so a reader predicting a date the deck works out is
   told the zone it runs in.
 - **Dana's setup is settled** (`persona` in `scenario.json`, and

@@ -373,17 +373,21 @@ reason. A key's count may be a number field of its source (`integer` or
 `number`), the length of a list field (a probe or a count written into a
 list is that many valid elements), or the items of a list whose items say
 when each is due (a `date`, or a string field named for a due date, served
-an ISO date), counted by the key against the clock. Every number the
-runner serves is at most 9, and a count is read only where the key shows a
-number that follows what is served, so a digit in a label is never taken
-for a count and a display capped at 9+ still reads. The runner learns
-which moments a dated key counts by serving items due at each of a set of
-moments around the deck's clock, from a month ago to two months out, and
-items with no due date, and judges the key's window against its state's
-`due` (see `DueSpan` in `scripts/evals/scenario.ts`). It never takes a
-key's label for which items it counts, so a key that counts today's tasks
-under a past-due label fails. Every deck runs at its clock in one zone,
-`SCORING_ZONE`, whatever zone the machine is in.
+an ISO date), counted by the key against the clock, or the items of a list
+marked with their state (a `oneOf` or a flag), counted by the mark. Every
+number the runner serves is at most 9, small numbers first, and a count is
+read only where the key shows a number that follows what is served, so a
+digit in a label is never taken for a count, and a display capped at a
+number ("5+") is read as any count from it up. The runner learns which
+moments a dated key counts by serving items due at each of a set of
+moments around the deck's clock, from a month ago to two months out, with
+several on each side of the clock today, and items with no due date, and
+judges the key's window against its state's `due` (see `DueSpan` in
+`scripts/evals/scenario.ts`). It never takes a key's label for which items
+it counts, so a key that counts today's tasks under a past-due label
+fails. Every other date a source carries is the deck's clock. Every deck
+is loaded, and runs at its clock, in one zone, `SCORING_ZONE`, whatever
+zone the machine is in.
 
 The `keys` verdict is `null`, not judged, when a key's count follows data
 the runner cannot serve a count through, which it finds by trying: a string

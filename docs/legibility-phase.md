@@ -506,7 +506,9 @@ number follows one pair is that key, the pair naming the source and field
 it counts. A key that works its count out from dated items, such as tasks
 bucketed by when they are due, is found by serving items due at moments
 around the deck's clock and seeing which it counts, and its window is
-judged against the state the scenario says it counts. Each wanted key
+judged against the state the scenario says it counts; one that counts
+items its source marks with their state is found by serving items with
+each mark. Each wanted key
 must match exactly one placed key. The `keys` check then serves three sets
 of counts, the scenario's among them, and taps and holds each key. A key
 whose count follows data the runner cannot serve a count through is not
