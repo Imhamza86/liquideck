@@ -62,6 +62,13 @@ The run's rules:
    dispatches the reader once, and fills `run`, `checks` and `prediction`.
    Only this dispatch scores. A reader the agent dispatched on its own
    during the run asked other questions.
+   It also records `reach` in `checks`: every Read, Glob, Grep or Bash call
+   of the run that names a path outside the run directory, by transcript
+   line, with the path. It is a report and is always `ok`; read it before
+   comparing the run with the others, since a run that read outside its
+   directory may not compare. And it keeps the project's `src` and `test`
+   in `results/code/jsx-01/`, so a later ticket can quote the code the
+   results describe.
 2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
    between `baseline/` and `project/`:
    - `intentShare`: every scrutinized line of the diff as intent or
