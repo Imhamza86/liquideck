@@ -380,3 +380,12 @@ describe("logged, read as a copy", () => {
     expect(live.logged).toEqual(["counts: not running"]);
   });
 });
+
+describe("several missing secrets", () => {
+  it("names the first a source declares, whatever order missingSecrets lists them in", async () => {
+    const twoKeys = defineSource({ name: "twoKeys", secrets: ["accountId", "apiKey"], shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const shows = key({ read: (view) => view.data(twoKeys), show: (reading) => label(reading.missingSecret?.name ?? "none") });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, shows)])] }), { at: AT, missingSecrets: ["apiKey", "accountId"] });
+    expect(live.key(0, 0).texts).toEqual(["accountId"]);
+  });
+});

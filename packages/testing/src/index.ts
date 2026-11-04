@@ -289,7 +289,14 @@ export interface StartDeckOptions {
    * a word, so a misspelt name changes nothing; check that the key shows
    * the missing secret. A reading's `missingSecret.howToStore` is the test
    * deck's fixed sentence, not a store's, so a test asserts on
-   * `missingSecret.name`.
+   * `missingSecret.name`. When a source declares several that are missing,
+   * its reading names the first it declares, as the live world's does.
+   *
+   * @example
+   * ```ts
+   * const deck = await startDeck(myDeck, { at: "2026-11-02T10:40", data: [serving(govee, GOVEE_NORMAL)], missingSecrets: ["goveeApiKey"] });
+   * expect(deck.key(3, 7).texts).toEqual(["◉", "store goveeApiKey"]);
+   * ```
    */
   readonly missingSecrets?: readonly string[];
 }
