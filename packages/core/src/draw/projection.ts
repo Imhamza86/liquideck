@@ -14,7 +14,7 @@
  * - **glow**: the halo's opacity, times the opacity of each element above
  *   it, so a dimmed key glows less; 0 when nothing is filled with a radial
  *   gradient. This is how the parts draw `glow`, so `glow={0.8}` reads 0.8;
- * - **textOpacity**: how dimmed the picture is, read from its words: the
+ * - **textOpacity**: the opacity the picture's first words are drawn at: the
  *   first `text` element with words, at its own opacity times each
  *   element's above it, so `dim(tree, 0.5)` and a group at 0.5 around the
  *   words both read 0.5; 1 when there are no words;
@@ -41,8 +41,8 @@ export interface TreeMotion {
 
 /**
  * A control's finished tree reduced to its words, main colour, glow, the
- * opacity its first words are drawn at, and motion: what a reader can
- * predict from a deck's code, for comparing what controls show without
+ * opacity its first words are drawn at, and motion: what a deck's test can
+ * state from the deck's code, so it compares what controls show without
  * comparing coordinates.
  *
  * @public
@@ -93,15 +93,16 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
 /**
  * Reduce a control's finished tree to its words, main colour, glow, the
  * opacity its first words are drawn at, and motion, so two trees can be
- * compared without comparing coordinates. A test of a picture the parts do not draw asserts its look
- * through this, from what a control `shows`.
+ * compared without comparing coordinates. A deck's test asserts a picture
+ * the parts do not draw through this, from what the control
+ * {@link ShownControl.shows}.
  *
  * @example
  * ```ts
  * projectTree(Ring({ color: "#5e5ce6", text: "20:00", label: "focus", glow: 1 }));
  * // { texts: ["20:00", "focus"], color: "#5e5ce6", glow: 1, textOpacity: 1, moves: undefined }
  *
- * // In a deck's test, `live` is the test deck `startDeck` from `@liquideck/testing` started:
+ * // In a deck's test, started with `startDeck` from `@liquideck/testing`:
  * const live = await startDeck(deck, { at: "2026-11-02T10:40" });
  * expect(projectTree(live.key(0, 1).shows)).toMatchObject({ texts: ["0", "today"], textOpacity: 0.35 });
  * ```

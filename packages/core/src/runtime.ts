@@ -109,10 +109,10 @@ export interface MountOptions {
 export interface ShownControl {
   /**
    * Its tree after the style, with animations as declared; `null` is blank.
-   * A test compares a picture drawn from the parts whole, with the part's
-   * own tree as the expected value, and a picture of the deck's own through
-   * {@link projectTree}: its words, main colour, glow, how dimly its first
-   * words are drawn, and motion, without its coordinates.
+   * A test compares a picture drawn by the parts with the part's own tree,
+   * whole, and a picture the parts do not draw through {@link projectTree}:
+   * its words, main colour, glow, the opacity of its first words, and
+   * motion, without coordinates.
    */
   readonly shows: Node | null;
   /** The words in its tree, in drawing order; empty for a blank control. */
