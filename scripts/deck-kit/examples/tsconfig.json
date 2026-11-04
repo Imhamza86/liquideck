@@ -8,5 +8,5 @@
     "jsx": "react-jsx",
     "jsxImportSource": "@liquideck/core"
   },
-  "include": ["ofocus-sdk.d.ts", "../../../deck-kit/examples/src/**/*.ts", "../../../deck-kit/examples/src/**/*.tsx", "../../../deck-kit/examples/test/**/*.ts", "../../../deck-kit/examples/test/**/*.tsx"]
+  "include": ["ofocus-sdk.d.ts", "ofocus-stand-in.ts", "../../../deck-kit/examples/src/**/*.ts", "../../../deck-kit/examples/src/**/*.tsx", "../../../deck-kit/examples/test/**/*.ts", "../../../deck-kit/examples/test/**/*.tsx"]
 }
