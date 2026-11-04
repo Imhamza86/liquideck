@@ -35,13 +35,14 @@ SCRIPTS=$(ls -d ~/.claude/plugins/cache/*/code-review/*/skills/review/scripts 2>
 The reviewer anchors findings to report lines at the pull request's head, and the poster checks the head has not moved, so the review runs against a worktree at that commit:
 
 ```bash
+rm -rf scratch/api-review/pr-<n>/work
 WORKSPACE=$(ls -d ~/.claude/plugins/cache/*/code-review/*/skills/workspace/scripts | sort -V | tail -1)
 WORKTREE=$(bash "$WORKSPACE/worktree.sh" for-pr <n>)
 node "$SCRIPTS/review-init.mjs" --work-area scratch/api-review/pr-<n>/work --worktree "$WORKTREE" \
   --repo mike-north/liquideck --pr <n>
 ```
 
-The reviewer only reads, so the worktree needs no install. `review-init` refuses a dirty worktree; `worktree.sh` reuses a clean one.
+The first line empties this pull request's own work area, so a run starts with none of an earlier run's findings: `review-init` only creates the area's directories and `review-cleanup` leaves `findings/` behind, so a second run against a new head would otherwise merge the first run's SARIF into the new review. It touches nothing else: not another pull request's area, and not the pending review on GitHub, which the poster alone replaces. The reviewer only reads, so the worktree needs no install. `review-init` refuses a dirty worktree; `worktree.sh` reuses a clean one.
 
 ## 4. Dispatch the reviewer
 
@@ -64,7 +65,7 @@ node "$SCRIPTS/post-review.mjs" --sarif scratch/api-review/pr-<n>/merged.sarif.j
 node "$SCRIPTS/review-cleanup.mjs" --work-area scratch/api-review/pr-<n>/work
 ```
 
-Exit codes from the poster that need a decision: `4` means the pull request's head moved since the material was gathered, so start again from step 1; `6` means a pending review from another source is already on the pull request, so stop and tell Mike rather than touching it. A rerun on the same head replaces the reviewer's own earlier pending review (the poster recognises its marker).
+Exit codes from the poster that need a decision: `4` means the pull request's head moved since the material was gathered, so start again from step 1 (step 3 clears the work area); `6` means a pending review from another source is already on the pull request, so stop and tell Mike rather than touching it. A rerun on the same head replaces the reviewer's own earlier pending review (the poster recognises its marker).
 
 ## 6. Report
 

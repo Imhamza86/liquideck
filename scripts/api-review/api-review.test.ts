@@ -194,6 +194,23 @@ describe("parseReportDiff", () => {
     expect(change?.symbols).toEqual([{ name: "Thing", change: "changed", line: 10 }]);
   });
 
+  // The shape issue #37 reported: one member's type changes and another is
+  // added in the same existing interface, declaration outside the hunk.
+  it("lists the interface once as changed when one member changes and another is added (#37)", () => {
+    const diff = `--- a/packages/simulator/etc/simulator.api.md
++++ b/packages/simulator/etc/simulator.api.md
+@@ -20,5 +20,6 @@ export interface Simulator {
+     close(): void;
+-    displayed(): Frame;
++    displayed(): readonly Frame[];
++    readonly isAnimating: boolean;
+     press(key: number): void;
+ }
+`;
+    const [change] = parseReportDiff(diff);
+    expect(change?.symbols.map((symbol) => [symbol.name, symbol.change])).toEqual([["Simulator", "changed"]]);
+  });
+
   it("does not blame the hunk-header symbol for lines of the next declaration (#160)", () => {
     const [change] = parseReportDiff(MEMBER_ADDED_DIFF);
     expect(change?.symbols.map((symbol) => symbol.name)).not.toContain("Unrelated");
