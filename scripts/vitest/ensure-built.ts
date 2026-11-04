@@ -28,6 +28,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** The directory holding the packages that are built. */
 const PACKAGES = join(ROOT, "packages");
 
+/** Files shared by every package's build, which a package's own inputs do not cover. */
+const SHARED_INPUTS = [join(ROOT, "tsconfig.base.json"), join(ROOT, "api-extractor.base.json")];
+
 /** Scratch space the workspace's tools write into; the lock lives here. */
 const TEMP = join(ROOT, "temp");
 
@@ -37,10 +40,10 @@ const TEMP = join(ROOT, "temp");
  * @throws Error when the build fails, so no test runs against a partial build.
  */
 export default async function setup(): Promise<void> {
-  if (!needsBuild(PACKAGES)) return;
+  if (!needsBuild(PACKAGES, SHARED_INPUTS)) return;
   mkdirSync(TEMP, { recursive: true });
   await withLock(join(TEMP, "test-build.lock"), () => {
-    if (!needsBuild(PACKAGES)) return;
+    if (!needsBuild(PACKAGES, SHARED_INPUTS)) return;
     const build = spawnSync("pnpm", ["run", "build"], { cwd: ROOT, encoding: "utf8" });
     if (build.status !== 0) {
       throw new Error(

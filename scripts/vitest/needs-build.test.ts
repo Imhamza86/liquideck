@@ -59,6 +59,15 @@ describe("needsBuild", () => {
     },
   );
 
+  it("builds when output is older than a shared input such as the base tsconfig", () => {
+    pkg("a", 10);
+    const base = join(packages, "tsconfig.base.json");
+    writeFileSync(base, "{}");
+    utimesSync(base, T0 + 20, T0 + 20);
+    expect(needsBuild(packages, [base])).toBe(true);
+    expect(needsBuild(packages)).toBe(false);
+  });
+
   it("does not build when every package's output is newer than its inputs", () => {
     pkg("a", 10);
     pkg("b", 10);

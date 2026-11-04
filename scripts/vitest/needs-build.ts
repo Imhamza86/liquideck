@@ -26,8 +26,9 @@ function newestMtime(path: string): number {
  * `api-extractor*.json`.
  *
  * @param dir - A package's directory.
+ * @param sharedInputs - Files outside the package that every package's build reads, such as the base `tsconfig`.
  */
-export function isPackageStale(dir: string): boolean {
+export function isPackageStale(dir: string, sharedInputs: readonly string[] = []): boolean {
   const marker = join(dir, OUTPUT_MARKER);
   if (!existsSync(marker)) return true;
   const builtAt = statSync(marker).mtimeMs;
@@ -35,6 +36,7 @@ export function isPackageStale(dir: string): boolean {
     join(dir, "src"),
     join(dir, "package.json"),
     join(dir, "tsconfig.build.json"),
+    ...sharedInputs,
     ...readdirSync(dir)
       .filter((name) => name.startsWith("api-extractor") && name.endsWith(".json"))
       .map((name) => join(dir, name)),
@@ -47,9 +49,10 @@ export function isPackageStale(dir: string): boolean {
  * its dependents stale too, so the answer is for the workspace as a whole.
  *
  * @param packagesDir - The directory whose child directories are the packages.
+ * @param sharedInputs - Files outside the packages that every package's build reads; a change to one rebuilds all.
  */
-export function needsBuild(packagesDir: string): boolean {
+export function needsBuild(packagesDir: string, sharedInputs: readonly string[] = []): boolean {
   return readdirSync(packagesDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .some((entry) => isPackageStale(join(packagesDir, entry.name)));
+    .some((entry) => isPackageStale(join(packagesDir, entry.name), sharedInputs));
 }
