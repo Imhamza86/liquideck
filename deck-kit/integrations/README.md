@@ -2,10 +2,13 @@
 
 Read this before you search. It says, for a scriptable Mac app, which route
 to take to its data and its actions, in what order, what the user will be
-asked to allow on each route, and what no route can do. Search (GitHub, npm,
-the app's own automation documentation) covers only what this guide does
-not: the packages that matter most for this problem rank far below unrelated
-results in search, which is why the guide exists.
+asked to allow on each route, and what no route can do. It settles which
+package to use, so search for packages (GitHub, npm) only where it has no
+answer: the packages that matter most for this problem rank far below
+unrelated results in search, which is why the guide exists. It does not
+settle what the software can do. An entry records what its author needed on
+the day it was written, so the research skill's five areas are explored
+either way.
 
 The guide is for the agents in deck-kit. The designer reads it when a user
 asks for a key that shows or acts on an app; the curator owns it and adds an
@@ -36,8 +39,8 @@ for any later one in the project.
    routes could not do. Unscoped, untyped, and invisible to anything that
    audits what the deck may do.
 
-The route an entry recommends for each thing the scenario needs is in that
-entry; the order above is the rule the entry applies.
+Each entry says which route suits which job; the order above is the rule it
+applies.
 
 ## Design time versus runtime
 

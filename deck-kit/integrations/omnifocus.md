@@ -5,12 +5,12 @@ routes as published on 2026-11-01 and against the design in
 `docs/legibility-phase.md`. Where a claim could not be checked without a
 running OmniFocus or a plugged-in deck it says so.
 
-## What the scenario needs
+## What this entry covers
 
 1. **Three counts**: tasks past due, due today, due soon.
-2. **Open OmniFocus on one of those states**, from a hold on the key that
+2. **Opening OmniFocus on one of those states**, from a hold on the key that
    shows it.
-3. **Complete a task** by its id, for the cascade that shows one key per
+3. **Completing a task** by its id, for a cascade that shows one key per
    task.
 
 ## Route table
@@ -119,7 +119,7 @@ time; the `ofocus` route below is verified by its own documentation.
 
 **For opening the app on a state: not possible on this route.** No
 operation activates OmniFocus, opens a perspective or opens an item.
-Opening is route 3 for this scenario, with that reason.
+Opening on a state is route 3, with that reason.
 
 **Permissions the user sees.** The scope of the key when they create it,
 and macOS's Automation prompt for the server process the first time it
@@ -191,8 +191,8 @@ allows; that is route 1's scoped key.
 
 ## Route 3: hand-written, for opening on a state
 
-Neither package opens OmniFocus on a perspective, so opening in this
-scenario is `openUrl`, the framework's own action, on OmniFocus's URL
+Neither package opens OmniFocus on a perspective, so opening on a state
+is `openUrl`, the framework's own action, on OmniFocus's URL
 scheme, named in the source with this paragraph as its reason:
 
 - `omnifocus:///forecast` opens Forecast, which shows past due and due
@@ -255,13 +255,15 @@ published package says:
 - Being told when a task changes. Every route polls.
 - Anything while OmniFocus is not running.
 
-## Recommendation for the scenario
+## Which route suits which job
 
-Counts through route 1 with a key scoped to `omnifocus:tasks:list`, the
-count computed in the source client; or route 2 when the user will not run
-a server, one `count: true` query per state. Opening on a state through
-route 3's URL scheme, with the reason above. Completing a task, when the
-cascade is built, through route 2's `completeTask`, or route 1's
-`markComplete` once its target form has been verified at design time.
+- **Counts:** route 1 with a key scoped to `omnifocus:tasks:list`, the count
+  computed in the source client; or route 2 when the user will not run a
+  server, one `count: true` query per state.
+- **Opening on a state:** route 3's URL scheme, with the reason above.
+- **Completing a task,** when a cascade is built: route 2's `completeTask`,
+  or route 1's `markComplete` once its target form has been verified at
+  design time.
+
 Whichever is chosen, the source client's test drives its counting on data
 the test writes; no test touches the user's OmniFocus.
