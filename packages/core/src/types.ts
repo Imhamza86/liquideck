@@ -109,11 +109,12 @@ export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
  * @public
  */
 export interface MissingSecret {
-  /** The secret's name, as the source declares it: `mactsApiKey`. */
+  /** The secret's name, as a source, feed or action group declares it: `goveeApiKey`. */
   readonly name: string;
   /**
    * How a person stores it, as the secret store says: one sentence, such
-   * as the command to pipe it into. It never contains a value.
+   * as the command to pipe it into. It never contains a value, because
+   * `SecretStore.howToStore`, which it comes from, promises none.
    */
   readonly howToStore: string;
 }

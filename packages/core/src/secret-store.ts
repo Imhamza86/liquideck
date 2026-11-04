@@ -47,9 +47,11 @@ export interface SecretStore {
  * secret it declares is not stored, or is stored empty.
  *
  * A world rejects with this, rather than a plain error, so the deck can
- * tell a missing secret from any other failure and report which one on the
- * source's reading. Its message names the secret and says how to store it;
- * like {@link MissingSecret}, it never holds a value.
+ * tell a missing secret from any other failure and report which one on a
+ * source's or feed's reading. A run refused this way fails like any other:
+ * its expected change is dropped and the deck logs its message, since a
+ * run's refusal goes on no reading. Its message names the secret and says
+ * how to store it; like {@link MissingSecret}, it never holds a value.
  *
  * @public
  */

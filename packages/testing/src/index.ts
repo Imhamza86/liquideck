@@ -187,12 +187,14 @@ export interface TestDeck {
   /** Every action presses fired so far, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /**
-   * Every line the deck itself logged so far, in order: a failed fetch,
-   * connection or run (a source's failure once per reason), a source's
-   * recovery, and an event outside a feed's shape. An action's console
-   * output, which the plugin's log also holds on the device, never appears
-   * here, because the test deck runs no action. Each read is a copy, as
-   * `fired` is.
+   * Every line the deck itself logged so far, in order: a source's failed
+   * fetch or a feed's failed connection (once per reason), its recovery, an
+   * event outside a feed's shape, and a failed run. On the device the
+   * plugin's log holds more, which never appears here: an action's console
+   * output, since the test deck runs no action, and the surface's own lines
+   * (a refused press, a failed image command or page request), since the
+   * test deck has no surface and rejects a refusal instead. Each read is a
+   * new copy, as `fired` is.
    */
   readonly logged: readonly string[];
   /**
@@ -275,9 +277,11 @@ export interface StartDeckOptions {
    * fetch or connect, whatever it was served, and reads stale with the
    * secret on its reading's `missingSecret`; a run of an action whose group
    * declares one is fired and fails at once. Left out, every secret counts
-   * as stored. A name that no source, feed or action group in the deck
-   * declares changes nothing. A reading's `missingSecret.howToStore` is the
-   * test deck's own sentence, so a test asserts on `missingSecret.name`.
+   * as stored. A name that nothing in the deck declares is ignored without
+   * a word, so a misspelt name changes nothing; check that the key shows
+   * the missing secret. A reading's `missingSecret.howToStore` is the test
+   * deck's fixed sentence, not a store's, so a test asserts on
+   * `missingSecret.name`.
    */
   readonly missingSecrets?: readonly string[];
 }
