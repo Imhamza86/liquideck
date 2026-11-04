@@ -7,6 +7,14 @@
  * each its own. The runtime reaches a definition's fetch, cadence and
  * secrets through {@link sourceInternals}, which is not part of the
  * authoring API.
+ *
+ * The runtime knows a source by the object, never by its name. The name is
+ * a label for the person reading the log and the deck's refusals, and the
+ * author writes it. It is not inferred: the packed plugin is one bundle
+ * with no source maps, so neither the export's name nor the defining line
+ * reaches the running deck, and a source made in a function has no export.
+ * A default taken from the stack, as `state` takes one, would label the
+ * same source differently in a test and on the device.
  */
 import { checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
