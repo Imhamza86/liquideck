@@ -41,4 +41,18 @@ describe("opening, on the test deck", () => {
     expect(live.logged).toEqual(["openUrl failed: OmniFocus is not installed", "openUrl failed: OmniFocus is not running"]);
     await expect(live.failRun(openUrl, "again")).rejects.toThrow(/openUrl/);
   });
+
+  it("rejects a press that builds a URL openUrl refuses, and records nothing", async () => {
+    const id = "task a";
+    const live = await startDeck(
+      defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [across(0, 0, [key({ show: () => label("Open"), tap: () => openUrl(id) })])])] }),
+      { at: "2026-11-02T10:40" },
+    );
+    await expect(live.key(0, 0).tap()).rejects.toThrow(new TypeError('"task a" is not a URL with a scheme, such as "omnifocus:///forecast".'));
+    expect(live.fired).toEqual([]);
+  });
+
+  it("throws when openUrl is called with a URL it refuses, before any deck starts", () => {
+    expect(() => openUrl("forecast")).toThrow(TypeError);
+  });
 });

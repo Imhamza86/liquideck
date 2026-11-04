@@ -21,7 +21,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
+import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -240,6 +240,15 @@ describe("presses", () => {
     time.flush();
     expect(logged.some((line) => line.includes("A key coming up was refused: state(...) was made while pressing the key at home 0,0"))).toBe(true);
     expect(app.imageCommands).toHaveLength(36);
+  });
+
+  it("log a press that builds a URL openUrl refuses as a refused press, and fire nothing", () => {
+    const deck = oneKey(key({ show: () => label("Open"), tap: () => openUrl("task a") }));
+    const { time, app, logged, fired } = host(deck);
+    app.tap({ row: 0, column: 0 });
+    time.flush();
+    expect(logged).toEqual(['A key coming up was refused: "task a" is not a URL with a scheme, such as "omnifocus:///forecast".']);
+    expect(fired).toEqual([]);
   });
 });
 

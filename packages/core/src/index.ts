@@ -23,9 +23,11 @@
  * Passing one state into two factories couples them; that is the only way
  * two controls share state.
  *
- * A press returns things to do: actions, made with `defineActions`, and
- * messages to UI state. One action ships ready-made: `openUrl`, which
- * opens a URL on the Mac.
+ * A press returns things to do, of three kinds: actions, made with
+ * `defineActions`, which change the world; messages, made by calling a UI
+ * state's handler by name (`night.toggle()`), which change UI state; and
+ * page changes, made with `showPage`. One action ships ready-made,
+ * `openUrl`, which opens a URL on the Mac.
  *
  * Pictures are trees of a curated SVG subset; the JSX factory is `@liquideck/core/jsx-runtime`, and the test
  * deck is `@liquideck/testing`. `keySvg` also turns a key's finished tree

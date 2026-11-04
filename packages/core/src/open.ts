@@ -4,7 +4,8 @@
  * an action like any other, made by `defineActions` in a group of its own,
  * so calling it makes a `Do` a press returns, a test deck records it by
  * name and payload without running it, and a failed run reaches the deck's
- * log.
+ * log. Unlike an action a deck makes, it checks its payload when it is
+ * called, so a URL it would refuse is caught by a test, which runs no press.
  *
  * It is for macOS, as the deck is. A run asks `/usr/bin/open` (Launch
  * Services) to open the URL; it starts no shell, and the URL is checked
@@ -17,8 +18,13 @@
  * logged.
  */
 import { action, defineActions, type Action } from "./actions.js";
+import type { Do } from "./types.js";
 
-/** The program that opens: macOS's `open`, by absolute path, since the plugin's PATH is minimal. */
+/**
+ * The program that opens: macOS's `open`, by absolute path, so the run does
+ * not depend on `PATH`, which in the plugin is the four system directories
+ * the Stream Deck app starts it with and nothing a user set.
+ */
 const OPEN = "/usr/bin/open";
 
 /** Why a run opened nothing where there is no process to run `open` with. */
@@ -58,9 +64,14 @@ async function runOpen(args: readonly string[], signal: AbortSignal, what: strin
   });
 }
 
-/** The URL as `open` is handed it: parsed, never a file, never something `open` could read as an option. */
+/**
+ * The URL as `open` is handed it: parsed, never a file, never something
+ * `open` could read as an option.
+ *
+ * @throws TypeError when the URL has no scheme or is a `file:` URL.
+ */
 function checkedUrl(url: string): string {
-  // `new URL`, not `URL.parse`: the run must refuse the same way in every runtime core loads in, older browsers too.
+  // `new URL`, not `URL.parse`: it must refuse the same way in every runtime core loads in, older browsers too.
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -73,6 +84,7 @@ function checkedUrl(url: string): string {
 
 const opening = defineActions({
   openUrl: action(async (url: string, { signal }) => {
+    // Checked when the `Do` was made; parsed again here for the form `open` is handed.
     const href = checkedUrl(url);
     await runOpen([href], signal, href);
   }),
@@ -84,13 +96,24 @@ const opening = defineActions({
  * `openUrl(url)` returns a `Do`, which a press returns, as with any other
  * action; it is fired as `{ action: "openUrl", payload: url }`.
  *
- * The run hands the URL to `/usr/bin/open` as one argument, with no shell,
- * after parsing it: it must be an absolute URL with a scheme, and not a
- * `file:` URL, since opening a file can run it. It opens the URL as
- * parsed, so a space in the path is sent as `%20`. The run fails, and the
- * deck logs `openUrl failed: …`, when the URL is refused or macOS cannot
- * open it, such as when no app handles its scheme. Build a URL from data
- * with `encodeURIComponent` around each value.
+ * The URL is checked when `openUrl(url)` is called: it must be an absolute
+ * URL with a scheme, and not a `file:` URL, since opening a file can run
+ * it. A press written as a value, such as `hold: openUrl("forecast")`,
+ * therefore throws when the module that makes the key loads, so every test
+ * that imports the deck fails before the deck starts. A URL built from data inside a press, such as
+ * `tap: ({ task }) => openTask(task.id)`, throws when the press runs. That
+ * is not a failed run: the press is refused and none of its effects
+ * happen. On the test deck the press rejects with the `TypeError`; on the
+ * Mac and in the simulator the deck logs the refused press, such as
+ * `A key coming up was refused`, with the error. Build a URL from data
+ * with `encodeURIComponent` around each value, so a value cannot make it
+ * something other than a URL.
+ *
+ * The run hands the URL to `/usr/bin/open` as one argument, with no shell.
+ * It names `open` by its absolute path because the plugin runs with a
+ * minimal `PATH`. It opens the URL as parsed, so a space in the path is
+ * sent as `%20`. The run fails, and the deck logs `openUrl failed: …`,
+ * when macOS cannot open it, such as when no app handles its scheme.
  *
  * macOS only, as the deck is. In the simulator nothing opens: the run
  * fails and the deck logs `openUrl failed: …`, in the browser's console.
@@ -103,13 +126,27 @@ const opening = defineActions({
  * was written. Give a deck's own action another name.
  *
  * @example
+ * An app's URLs are the source's knowledge, so they are named in
+ * `src/sources/`, beside the app's source, and a key fires them:
  * ```ts
- * // A ring's hold: OmniFocus's Forecast.
- * hold: openUrl("omnifocus:///forecast"),
- * // A task's Open key: the task, by the id in the data.
- * tap: openUrl(`omnifocus:///task/${encodeURIComponent(task.id)}`),
+ * // src/sources/omnifocus.ts
+ * export const openForecast = () => openUrl("omnifocus:///forecast");
+ * export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+ *
+ * // src/keys/rings.tsx: a ring's hold opens Forecast.
+ * hold: openForecast(),
  * ```
+ *
+ * @param url - The URL to open: absolute, with a scheme, not `file:`.
+ * @returns The `Do` that opens it, for a press to return.
+ * @throws TypeError when `url` has no scheme or is a `file:` URL.
  *
  * @public
  */
-export const openUrl: Action<string> = opening.openUrl;
+export const openUrl: Action<string> = Object.assign(
+  (url: string): Do => {
+    checkedUrl(url);
+    return opening.openUrl(url);
+  },
+  { actionName: opening.openUrl.actionName },
+);

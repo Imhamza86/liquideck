@@ -68,34 +68,6 @@ describe("openUrl", () => {
     expect(execFile.mock.calls[0]?.[1]).toEqual(["omnifocus:///perspective/Due%20Soon"]);
   });
 
-  it.each([
-    ["an option of open's", "-a Calculator"],
-    ["a bare word", "omnifocus"],
-    ["a path", "/Applications/Calculator.app"],
-    ["the empty string", ""],
-  ])("refuses %s, which is not a URL with a scheme, without running open, and the deck logs it", async (_what, url) => {
-    const logged = await tapLive(openUrl(url));
-    expect(execFile).not.toHaveBeenCalled();
-    expect(logged).toEqual([`openUrl failed: ${JSON.stringify(url)} is not a URL with a scheme, such as "omnifocus:///forecast".`]);
-  });
-
-  it("refuses a value that is not a URL in the same words where URL.parse does not exist, as in an older browser (PR #186 review)", async () => {
-    vi.stubGlobal("URL", Object.assign(class extends URL {}, { parse: undefined }));
-    try {
-      const logged = await tapLive(openUrl("-a Calculator"));
-      expect(execFile).not.toHaveBeenCalled();
-      expect(logged).toEqual(['openUrl failed: "-a Calculator" is not a URL with a scheme, such as "omnifocus:///forecast".']);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("refuses a file URL, since opening a file could run it", async () => {
-    const logged = await tapLive(openUrl("file:///Users/someone/run-me.command"));
-    expect(execFile).not.toHaveBeenCalled();
-    expect(logged).toEqual(['openUrl failed: "file:///Users/someone/run-me.command" is a file URL; opening a file could run it, so openUrl opens no file.']);
-  });
-
   it("fails, and the deck logs what macOS said, when no app opens the URL", async () => {
     execFile.mockImplementation((_file, _args, _options, callback) => {
       callback(new Error("Command failed: /usr/bin/open nothing-handles-this:x"), "", "No application knows how to open URL nothing-handles-this:x.\n");
@@ -119,5 +91,44 @@ describe("openUrl", () => {
       callback(new Error("spawn /usr/bin/open ENOENT"), "", "");
     });
     expect(await tapLive(openUrl("https://example.com/"))).toEqual(["openUrl failed: macOS could not open https://example.com/: spawn /usr/bin/open ENOENT"]);
+  });
+});
+
+/** The refusal of a value that is not a URL with a scheme. */
+const NOT_A_URL = (url: string) => new TypeError(`${JSON.stringify(url)} is not a URL with a scheme, such as "omnifocus:///forecast".`);
+
+describe("openUrl(url), refused when it is called (API review of #186: the test deck never runs a press's run, so a refusal there reached only the Mac)", () => {
+  it.each([
+    ["an option of open's", "-a Calculator"],
+    ["a bare word", "forecast"],
+    ["a path", "/Applications/Calculator.app"],
+    ["the empty string", ""],
+  ])("throws a TypeError for %s, which is not a URL with a scheme", (_what, url) => {
+    expect(() => openUrl(url)).toThrow(NOT_A_URL(url));
+    expect(() => openUrl(url)).toThrow(TypeError);
+  });
+
+  it("throws a TypeError for a file URL, since opening a file could run it", () => {
+    expect(() => openUrl("file:///Users/someone/run-me.command")).toThrow(
+      new TypeError('"file:///Users/someone/run-me.command" is a file URL; opening a file could run it, so openUrl opens no file.'),
+    );
+  });
+
+  it("refuses in the same words where URL.parse does not exist, as in an older browser (PR #186 review)", () => {
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { parse: undefined }));
+    try {
+      expect(() => openUrl("-a Calculator")).toThrow(NOT_A_URL("-a Calculator"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("throws in the press when the URL is built from data at press time: the press is refused, nothing runs and open is never called", () => {
+    const logged: string[] = [];
+    const id = "not a url";
+    const running = mountDeck(oneKey(key({ show: () => label("Open"), tap: () => openUrl(id) })), { at: MONDAY, world: liveWorld(), log: (line) => logged.push(line) });
+    expect(() => { tap(running, 0, 0); }).toThrow(NOT_A_URL(id));
+    expect(execFile).not.toHaveBeenCalled();
+    expect(logged).toEqual([]);
   });
 });
