@@ -127,8 +127,12 @@ was made, so the same checks can judge either.
 ## How a scenario runs
 
 1. The fixture is copied to `temp/scenario-<name>/` and the copy's
-   `node_modules` is a symlink to the fixture's, so the framework packages
-   resolve without an install. Work copies sit directly under `temp/`, two
+   `node_modules` is a directory of its own holding a symlink to each
+   package the fixture has installed, so the framework packages resolve
+   without an install and whatever a run writes there (a test runner's
+   cache) stays in the copy. A recorded change may not name a path inside
+   `node_modules`, in `change/` or in `remove`: applying it fails before
+   anything is written. Work copies sit directly under `temp/`, two
    levels below the workspace root like the fixture itself, so the project's
    relative `tsconfig.json` `extends` resolves the same way.
 2. `change/` is copied over it and `remove` is applied.
