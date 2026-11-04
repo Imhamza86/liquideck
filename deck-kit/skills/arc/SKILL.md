@@ -9,7 +9,7 @@ A user's sentence becomes keys on the deck in this order. Each step has its skil
 
 1. **Research before proposing** (`research-before-proposing`). The integrations guide first, then the Marketplace for interaction ideas, then GitHub and npm, then the app's own automation documentation. Done by the curator for routes and by the designer for interactions; the two run in parallel.
 2. **Three things before any code** (`before-any-code`). The styling source; options for an ask that is underspecified; the data route and the permission prompt. All three said to the user before a file is written, and the user's choice taken.
-3. **Build a key** (`build-a-key`). The source and its actions, the deck's UI state if any, the key, a container if any, its place in the deck, tests on the test deck, `pnpm run check`. The curator writes the source and its actions, and finishes them before the designer starts; the designer writes the rest. Both work in the model `the-model` gives, and the designer draws as `draw-a-key` says.
+3. **Build a key** (`build-a-key`). The source and its actions, the deck's UI state if any, the key, a container if any, its place in the deck, tests on the test deck, `pnpm run check` and `pnpm test`. The curator writes the source and its actions, and finishes them before the designer starts; the designer writes the rest. Both work in the model `the-model` gives, and the designer draws as `draw-a-key` says.
 4. **Tell the user** (`tell-the-user`). What was built, what it will ask them to allow, what is not possible.
 
 ## What the two roles agree on, and when it is settled
@@ -24,7 +24,7 @@ what it needs from there and never restates a number. A test that waits for a
 fetch advances by the exported cadence, so it cannot disagree with the source.
 
 The contract is **settled** when the curator's source file is written and
-`pnpm run check` is green on it, and the designer starts the keys from that
+`pnpm run check` and `pnpm test` are green on it, and the designer starts the keys from that
 file, not before. The curator says the contract in words in step 2, so the user
 hears it with the permission prompt; the source file then makes it exact. A
 fact that must change later goes back through the orchestrating agent to the
@@ -42,11 +42,11 @@ errors back:
   `npm view` before that. The designer installs nothing: a key imports the
   framework and the project's own sources, and a package it seems to need is a
   need it relays.
-- **Each role runs `pnpm run check` on what it wrote.** The curator runs it on
+- **Each role runs `pnpm run check` and `pnpm test` on what it wrote.** The curator runs both on
   the source, its actions and their test (the starter counter keeps the deck
-  green around them); the designer runs it on the keys, the state, the placement
-  and the deck's tests. `pnpm test` runs the tests alone while a role iterates.
-  A role reports done only on a green check it ran itself.
+  green around them); the designer runs both on the keys, the state, the placement
+  and the deck's tests. `pnpm run check` is the types and the places; `pnpm test` is the tests, and
+  a role runs both. A role reports done only on green it ran itself.
 - **The designer removes the starter** (see below) with `rm` on those two
   files, and runs nothing that fetches, installs or reaches an app.
 - **The reader runs nothing**, as it says.
@@ -57,14 +57,14 @@ commands named here.
 
 ## The starter and the style
 
-A new project starts with a counter so that `pnpm run check` has something to
+A new project starts with a counter so that `pnpm run check` and `pnpm test` have something to
 prove. It is the deck's agents' to remove, never the user's: when the first
 real key is placed, the designer deletes the counter's key file, its
 placement in `src/deck.ts`, and every test that presses or draws it (the
 counter's own test and any preview of it), and edits the project's `README.md`
 to match. The counter is the starter's `src/keys/counter.tsx` and
 `test/counter.test.tsx`; a test that presses it besides is edited to drop the
-counter's cases. The user is not asked to delete a file, and `pnpm run check` is
+counter's cases. The user is not asked to delete a file, and `pnpm run check` and `pnpm test` are
 green before and after.
 
 A deck gets `src/style.ts` and `src/roles.ts` only when it has a reason: a

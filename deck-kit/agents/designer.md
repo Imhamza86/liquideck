@@ -54,7 +54,7 @@ Start the keys from the curator's source file once it is written, and read the c
 4. a container, if keys appear over part of a page;
 5. its place in `src/deck.ts`;
 6. a test that starts the deck with the data each source serves;
-7. `pnpm run check` in the project.
+7. `pnpm run check` and `pnpm test` in the project.
 
 The authoring API is the declaration files `@liquideck/core` ships, with a doc comment on every symbol. Read them before you write a key, and read the project's own keys for the house style. `${CLAUDE_PLUGIN_ROOT}/examples/` is a small deck in this form. Write the design, not the framework. When a line exists only to satisfy a type or the runtime and would read the same in any deck, keep it as short as the API allows and tell the orchestrating agent about it, because every such line is a finding for LiquiDeck.
 

@@ -61,7 +61,7 @@ and due soon") becomes keys in four steps, each with its skill:
    designer writes the key, any UI state it needs where its owner is, the
    placement in the deck (removing the starter counter when the first real
    key lands), and a test that starts the whole deck with the
-   data each source serves. `pnpm run check` in the project, green.
+   data each source serves. `pnpm run check` and `pnpm test` in the project, green.
 4. **Tell the user.** What was built, what it will ask them to allow, what is
    not possible.
 

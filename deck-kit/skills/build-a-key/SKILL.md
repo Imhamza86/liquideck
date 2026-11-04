@@ -1,6 +1,6 @@
 ---
 name: build-a-key
-description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check`.
+description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check` and `pnpm test`.
 ---
 
 # Build a key
@@ -302,14 +302,17 @@ describe("the cascade", () => {
 });
 ```
 
-## 7. `pnpm run check` in the project
+## 7. `pnpm run check` and `pnpm test` in the project
 
-Types, tests and places, green, before anything is said to be done. The
+Types and places, then the tests, green, before anything is said to be done.
+`pnpm run check` runs the types and the places; `pnpm test` runs the tests, and
+the project's `check` does not. The
 places are checked by `liquideck-testing places`, from `@liquideck/testing`,
 which the project's `check:places` script runs:
 
 ```bash
 pnpm run check
+pnpm test
 ```
 
 It names each break with the file, the line, the rule and where the thing
