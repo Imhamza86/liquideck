@@ -163,3 +163,40 @@ describe("Animate and Breathe", () => {
     expect(Breathe({ period: 2000, children: words })).toStrictEqual({ type: "animate", period: 2000, opacity: [0.35, 1], easing: "sine", children: [words] });
   });
 });
+
+describe("text placement is independent of dominant-baseline (#163)", () => {
+  /** A single-line `text`: where it was centred is its `y` less the baseline offset. */
+  const centreOf = (line: Node): number => {
+    if (line.type !== "text" || line.fontSize === undefined) throw new Error("expected sized text");
+    return line.y - BASELINE_OFFSET * line.fontSize;
+  };
+
+  it("puts a ring's number at the ring's centre", () => {
+    for (const text of ["7", "42", "25:00"]) {
+      const ring = Ring({ color: "#30d158", text, glow: 1 });
+      const circle = nodes(ring).find((node) => node.type === "circle" && node.fill === "none");
+      const [number] = texts(ring);
+      if (circle?.type !== "circle" || number === undefined) throw new Error("Ring drew no circle or number");
+      expect(centreOf(number)).toBeCloseTo(circle.cy, 1);
+    }
+  });
+
+  it("puts an icon's label on its line, 0.86 of the key down", () => {
+    const [label] = texts(Icon({ name: "bulb", color: "#ffe4ce", glow: 1, label: "desk" }));
+    if (label === undefined) throw new Error("Icon drew no label");
+    expect(centreOf(label)).toBeCloseTo(0.86 * 144, 1);
+  });
+
+  it("centres a lone strip line in the slice's 100 px height", () => {
+    const [line] = texts(Lines({ lines: ["desk"] }));
+    if (line === undefined) throw new Error("Lines drew no text");
+    expect(centreOf(line)).toBeCloseTo(50, 1);
+  });
+
+  it("emits no dominantBaseline attribute on any part's text", () => {
+    const trees = [Ring({ color: "#30d158", text: "3", label: "past due", glow: 1 }), Icon({ name: "bulb", color: "#fff", glow: 0, label: "x", mark: "◉" }), Words({ text: "Done", label: "x" }), Lines({ lines: ["a", "b"] })];
+    for (const tree of trees) {
+      for (const node of nodes(tree)) expect("dominantBaseline" in node).toBe(false);
+    }
+  });
+});
