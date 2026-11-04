@@ -43,9 +43,10 @@ this form, every file of which type-checks.
 - **The actions.** The source's actions sit beside it, in `defineActions`.
   Each is `action(run, { expect })`, and `expect` says what the data becomes
   when it works.
-- **Opening.** Opening a URL or an app is an action `@liquideck/core` ships:
-  `openUrl(url)` and `openApp(bundleId)`, macOS only. Nobody writes a
-  process for it. The app's URL is the source's knowledge, so name it here,
+- **Opening.** Opening a URL is an action `@liquideck/core` ships,
+  `openUrl(url)`, macOS only; an app is opened through its URL scheme.
+  Nobody writes a process for it, and no action of the deck's own is named
+  `openUrl`. The app's URL is the source's knowledge, so name it here,
   `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
   `encodeURIComponent` around each value from data.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
@@ -110,7 +111,7 @@ hold, down, up })`:
 - **Which gesture opens an app.** A key that shows something opens its app
   on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
   in the cascade, and its hold opens OmniFocus. A key whose only job is to
-  open (a launcher, the cascade's Open) opens on a `tap`. Opening takes the
+  open (the cascade's Open, a key that opens a web page) opens on a `tap`. Opening takes the
   user away from the deck and to another window, so it goes on the
   deliberate press unless opening is what the key is for.
 - `role` names the key's role for the deck's style. Leave it out when the

@@ -330,13 +330,15 @@ export const openForecast = () => openUrl("omnifocus:///forecast");
 export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
 ```
 
-**Opening a URL or an app** is an action the framework ships, so no deck
-writes a process for it: `openUrl(url)` opens a URL in the app that handles
-its scheme, and `openApp(bundleId)` opens an app, as above. They are macOS
-only, as the deck is. A test sees them as it sees any action, in `fired`
-with the URL or bundle id as the payload, and nothing opens; a failed open
-reaches the deck's log as `openUrl failed: …`. Which gesture opens an app
-is in `build-a-key`, step 3.
+**Opening a URL** is an action the framework ships, so no deck writes a
+process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
+that handles its scheme, as above, so an app is opened through its URL
+scheme. It is macOS only, as the deck is; in the simulator nothing opens.
+A test sees it as it sees any action, in `fired` with the URL as the
+payload, and nothing opens; a failed open reaches the deck's log as
+`openUrl failed: …`. A deck's own action is never named `openUrl`, since a
+test tells actions apart by name. Which gesture opens an app is in
+`build-a-key`, step 3.
 
 ## The rule: what must be undone lives in the world
 
