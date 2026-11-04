@@ -51,7 +51,9 @@ this form, every file of which type-checks.
   Nobody writes a process for it, and no action of the deck's own is named
   `openUrl`. The app's URL is the source's knowledge, so name it here,
   `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
-  `encodeURIComponent` around each value from data.
+  `encodeURIComponent` around each value from data. Encoding leaves `.` and
+  `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
+  `omnifocus:///`), so refuse a value that can be one of them.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for

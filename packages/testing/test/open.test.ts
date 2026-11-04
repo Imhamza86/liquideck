@@ -5,7 +5,7 @@
  *
  * @see ../src/index.ts `fired` and `failRun`
  */
-import { STREAM_DECK_PLUS_XL, across, defineDeck, key, openUrl, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, across, action, defineActions, defineDeck, key, openUrl, page } from "@liquideck/core";
 import type { Node } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -54,5 +54,27 @@ describe("opening, on the test deck", () => {
 
   it("throws when openUrl is called with a URL it refuses, before any deck starts", () => {
     expect(() => openUrl("forecast")).toThrow(TypeError);
+  });
+
+  it("cannot tell a deck's own openUrl from the built-in: the deck starts, fired names both openUrl, and failRun fails the oldest open run of either", async () => {
+    const own = defineActions({ openUrl: action<string>(() => undefined) });
+    const live = await startDeck(
+      defineDeck({
+        device: STREAM_DECK_PLUS_XL,
+        pages: [page("p", [across(0, 0, [key({ show: () => label("own"), tap: own.openUrl("deck-own:1") }), key({ show: () => label("built-in"), tap: openUrl("omnifocus:///forecast") })])])],
+      }),
+      { at: "2026-11-02T10:40" },
+    );
+    await live.key(0, 0).tap();
+    await live.key(0, 1).tap();
+    expect(live.fired).toEqual([
+      { action: "openUrl", payload: "deck-own:1" },
+      { action: "openUrl", payload: "omnifocus:///forecast" },
+    ]);
+    // The built-in's handle fails the deck's own run, the oldest open one named openUrl; the next fails the built-in's.
+    await live.failRun(openUrl, "first");
+    await live.failRun(own.openUrl, "second");
+    expect(live.logged).toEqual(["openUrl failed: first", "openUrl failed: second"]);
+    await expect(live.failRun(openUrl, "third")).rejects.toThrow(/openUrl/);
   });
 });

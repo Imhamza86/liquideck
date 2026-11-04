@@ -93,8 +93,9 @@ const opening = defineActions({
 /**
  * An action that opens a URL on the Mac, in the app that handles its
  * scheme: a web page in the browser, `omnifocus:///forecast` in OmniFocus.
- * `openUrl(url)` returns a `Do`, which a press returns, as with any other
- * action; it is fired as `{ action: "openUrl", payload: url }`.
+ * It is an action like any other, made with {@link (defineActions:1) | defineActions}:
+ * `openUrl(url)` returns a {@link Do}, which a press returns, and it is
+ * fired as `{ action: "openUrl", payload: url }`.
  *
  * The URL is checked when `openUrl(url)` is called: it must be an absolute
  * URL with a scheme, and not a `file:` URL, since opening a file can run
@@ -103,28 +104,36 @@ const opening = defineActions({
  * that imports the deck fails before the deck starts.
  *
  * A URL that comes whole from data, such as a meeting's link a source
- * reads, is checked when the press runs: `tap: ({ link }) => openUrl(link)`
- * throws then when `link` is not a URL with a scheme. That is not a failed
- * run: the press is refused and none of its effects happen. On the test
- * deck the press rejects with the `TypeError`; on the Mac and in the
+ * reads, is checked when the key is pressed:
+ * `tap: ({ link }) => openUrl(link)` throws at the press when `link` has no
+ * scheme or is a `file:` URL. The action never starts, so this is not a
+ * failed run: the press is refused and none of its effects happen. On the
+ * test deck the press rejects with the `TypeError`; on the Mac and in the
  * simulator the deck logs the refused press, such as
  * `A key coming up was refused`, with the error.
  *
- * A URL the deck builds around a value from data, such as `openTask` in the
- * example, has the deck's own scheme, so it is always a URL. There the
- * hazard is the value changing which item opens: an id of `../../forecast`
- * written in as it is makes `omnifocus:///task/../../forecast`, which is
- * parsed and opened as `omnifocus:///forecast`, and a `?` or `#` in an id
- * starts a query or a fragment. Put `encodeURIComponent` around each value,
- * as `openTask` does, so it stays one segment of the path.
+ * A URL the deck writes up to a value from data, such as `openTask` in the
+ * example, starts with a scheme the deck writes itself, such as
+ * `omnifocus:`, so it is never refused for want of one. There the hazard is
+ * the value changing which item opens: an id of `../../forecast` written in
+ * as it is makes `omnifocus:///task/../../forecast`, which is parsed and
+ * opened as `omnifocus:///forecast`, and a `?` or `#` in an id starts a
+ * query or a fragment. Put `encodeURIComponent` around each value, as
+ * `openTask` does, so a `/`, `?` or `#` in it stays inside one segment of
+ * the path. It leaves `.` and `..` as they are, and the URL still resolves
+ * them: an id of `..` makes `omnifocus:///task/..`, which opens as
+ * `omnifocus:///`. So refuse a value that can be `.` or `..` before writing
+ * it in, as `openTask` does.
  *
  * The action does not depend on `PATH`: its run calls `/usr/bin/open` by
  * that absolute path, so it works in the plugin, whose `PATH` is only the
  * system directories (`findings/04-install-path.md` in LiquiDeck's
  * repository). The URL is handed over as one argument, with no shell, as
- * parsed, so a space in the path is sent as `%20`. The run fails, and the
- * deck logs `openUrl failed: …`, when macOS cannot open the URL, such as
- * when no app handles its scheme.
+ * parsed: a space in a path made of segments, as in
+ * `omnifocus:///perspective/Due Soon`, is sent as `%20`, while a URL whose
+ * path is not made of segments, such as a `mailto:` URL, keeps the space.
+ * The run fails, and the deck logs `openUrl failed: …`, when macOS cannot
+ * open the URL, such as when no app handles its scheme.
  *
  * macOS only, as the deck is. In the simulator nothing opens: the run
  * fails and the deck logs `openUrl failed: …`, in the browser's console.
@@ -134,7 +143,8 @@ const opening = defineActions({
  * named `openUrl` gets two actions a test cannot tell apart: `fired` names
  * both `openUrl`, `failRun(openUrl, …)` fails the oldest open run of
  * either, and the deck's log names both `openUrl`. Each still runs as it
- * was written. Give a deck's own action another name.
+ * was written, and the deck starts without complaint. Give a deck's own
+ * action another name.
  *
  * @example
  * An app's URLs are the source's knowledge, so they are named in
@@ -142,14 +152,20 @@ const opening = defineActions({
  * ```ts
  * // src/sources/omnifocus.ts
  * export const openForecast = () => openUrl("omnifocus:///forecast");
- * export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+ * export const openTask = (id: string) => {
+ *   // Encoding keeps a `/`, `?` or `#` inside the id; it leaves `.` and `..`, which the URL would resolve.
+ *   if (id === "." || id === "..") throw new RangeError(`${JSON.stringify(id)} is not a task id.`);
+ *   return openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+ * };
  *
  * // src/keys/rings.tsx: a ring's hold opens Forecast.
  * hold: openForecast(),
+ * // src/keys/cascade.tsx: a task's Open key opens the task.
+ * tap: ({ task }) => openTask(task.id),
  * ```
  *
  * @param url - The URL to open: absolute, with a scheme, not `file:`.
- * @returns The `Do` that opens it, for a press to return.
+ * @returns The {@link Do} that opens it, for a press to return.
  * @throws TypeError when `url` has no scheme or is a `file:` URL.
  *
  * @public

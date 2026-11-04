@@ -70,10 +70,18 @@ describe("openUrl", () => {
     expect(execFile.mock.calls.map((call) => call[1])).toEqual([["omnifocus:///forecast"], ["omnifocus:///task/..%2F..%2Fforecast"]]);
   });
 
-  it("opens the URL as parsed, so a space in the path is sent as %20", async () => {
+  it("opens the URL as parsed: a space in a path made of segments is sent as %20, and a mailto: URL keeps it", async () => {
     opens();
     await tapLive(openUrl("omnifocus:///perspective/Due Soon"));
-    expect(execFile.mock.calls[0]?.[1]).toEqual(["omnifocus:///perspective/Due%20Soon"]);
+    await tapLive(openUrl("mailto:hi there@example.com"));
+    expect(execFile.mock.calls.map((call) => call[1])).toEqual([["omnifocus:///perspective/Due%20Soon"], ["mailto:hi there@example.com"]]);
+  });
+
+  it("opens omnifocus:/// for an id of .., which encodeURIComponent leaves as it is, as the doc says", async () => {
+    opens();
+    expect(encodeURIComponent("..")).toBe("..");
+    await tapLive(openUrl(`omnifocus:///task/${encodeURIComponent("..")}`));
+    expect(execFile.mock.calls[0]?.[1]).toEqual(["omnifocus:///"]);
   });
 
   it("fails, and the deck logs what macOS said, when no app opens the URL", async () => {
