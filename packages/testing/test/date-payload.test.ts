@@ -93,6 +93,8 @@ describe("an action whose payload carries a date (#133)", () => {
     const zoneBefore = process.env["TZ"];
     process.env["TZ"] = "America/New_York";
     try {
+      // The zone took: Eastern Standard Time is UTC−5 in January.
+      expect(new Date(2026, 0, 15).getTimezoneOffset()).toBe(300);
       const morning = nextMorning(new Date(2026, 9, 31, 10, 40));
       expect(morning.getHours()).toBe(9);
       // 09:00 EST (UTC−5) on 1 November.
