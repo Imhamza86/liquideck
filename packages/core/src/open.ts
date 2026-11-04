@@ -22,8 +22,8 @@ import type { Do } from "./types.js";
 
 /**
  * The program that opens: macOS's `open`, by absolute path, so the run does
- * not depend on `PATH`, which in the plugin is the four system directories
- * the Stream Deck app starts it with and nothing a user set.
+ * not depend on `PATH`, which in the plugin is only `/usr/bin:/bin:/usr/sbin:/sbin`
+ * (`findings/04-install-path.md`, "Runtime environment is minimal").
  */
 const OPEN = "/usr/bin/open";
 
@@ -100,24 +100,35 @@ const opening = defineActions({
  * URL with a scheme, and not a `file:` URL, since opening a file can run
  * it. A press written as a value, such as `hold: openUrl("forecast")`,
  * therefore throws when the module that makes the key loads, so every test
- * that imports the deck fails before the deck starts. A URL built from data inside a press, such as
- * `tap: ({ task }) => openTask(task.id)`, throws when the press runs. That
- * is not a failed run: the press is refused and none of its effects
- * happen. On the test deck the press rejects with the `TypeError`; on the
- * Mac and in the simulator the deck logs the refused press, such as
- * `A key coming up was refused`, with the error. Build a URL from data
- * with `encodeURIComponent` around each value, so a value cannot make it
- * something other than a URL.
+ * that imports the deck fails before the deck starts.
  *
- * The run hands the URL to `/usr/bin/open` as one argument, with no shell.
- * It names `open` by its absolute path because the plugin runs with a
- * minimal `PATH`. It opens the URL as parsed, so a space in the path is
- * sent as `%20`. The run fails, and the deck logs `openUrl failed: …`,
- * when macOS cannot open it, such as when no app handles its scheme.
+ * A URL that comes whole from data, such as a meeting's link a source
+ * reads, is checked when the press runs: `tap: ({ link }) => openUrl(link)`
+ * throws then when `link` is not a URL with a scheme. That is not a failed
+ * run: the press is refused and none of its effects happen. On the test
+ * deck the press rejects with the `TypeError`; on the Mac and in the
+ * simulator the deck logs the refused press, such as
+ * `A key coming up was refused`, with the error.
+ *
+ * A URL the deck builds around a value from data, such as `openTask` in the
+ * example, has the deck's own scheme, so it is always a URL. There the
+ * hazard is the value changing which item opens: an id of `../../forecast`
+ * written in as it is makes `omnifocus:///task/../../forecast`, which is
+ * parsed and opened as `omnifocus:///forecast`, and a `?` or `#` in an id
+ * starts a query or a fragment. Put `encodeURIComponent` around each value,
+ * as `openTask` does, so it stays one segment of the path.
+ *
+ * The action does not depend on `PATH`: its run calls `/usr/bin/open` by
+ * that absolute path, so it works in the plugin, whose `PATH` is only the
+ * system directories (`findings/04-install-path.md` in LiquiDeck's
+ * repository). The URL is handed over as one argument, with no shell, as
+ * parsed, so a space in the path is sent as `%20`. The run fails, and the
+ * deck logs `openUrl failed: …`, when macOS cannot open the URL, such as
+ * when no app handles its scheme.
  *
  * macOS only, as the deck is. In the simulator nothing opens: the run
  * fails and the deck logs `openUrl failed: …`, in the browser's console.
- * On the test deck nothing runs: the press is recorded in `fired`.
+ * On the test deck nothing runs: the action is recorded in `fired`.
  *
  * Actions are told apart by name, so a deck that defines its own action
  * named `openUrl` gets two actions a test cannot tell apart: `fired` names

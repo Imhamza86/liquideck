@@ -250,8 +250,12 @@ const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
  *
  * @example
  * ```ts
+ * // `tasks` is a source whose data is `{ open: Task[] }`; the task leaves
+ * // the list at the press, until OmniFocus reports.
  * export const { completeTask } = defineActions({
- *   completeTask: action((id: string) => omnifocus.complete(id)),
+ *   completeTask: action((id: string) => omnifocusClient.complete(id), {
+ *     expect: (id) => tasks.patch(({ open }) => ({ open: open.filter((task) => task.id !== id) })),
+ *   }),
  * });
  * // A key's tap: completeTask(task.id)
  * ```
