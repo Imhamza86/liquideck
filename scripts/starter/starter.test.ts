@@ -26,6 +26,7 @@
 import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -46,6 +47,17 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 /** A temporary directory outside the repository. */
 function scratch(): Promise<string> {
   return mkdtemp(join(tmpdir(), "liquideck-starter-"));
+}
+
+/**
+ * Run pnpm in the project, its output without terminal escape codes. CI
+ * forces colour, which puts codes inside the lines the tests read (vitest's
+ * `Tests  3 passed`), so a match on the output must not depend on whether the
+ * run was coloured.
+ */
+async function pnpmPlain(cwd: string, args: readonly string[]): Promise<{ ok: boolean; output: string }> {
+  const result = await pnpm(cwd, args);
+  return { ok: result.ok, output: stripVTControlCharacters(result.output) };
 }
 
 /** A JSON file of the starter, parsed. */
@@ -203,9 +215,9 @@ describe("a project started from the starter, outside this repository", () => {
     await cp(join(ROOT, STARTER_DIR), project, { recursive: true });
     const overrides = [...packed.values()].map((pkg) => `  '${pkg.name}': file:../framework/${pkg.tarball}`).join("\n");
     await writeFile(join(project, "pnpm-workspace.yaml"), `overrides:\n${overrides}\n`);
-    installed = await pnpm(project, ["install"]);
-    checked = await pnpm(project, ["run", "check"]);
-    tested = await pnpm(project, ["test"]);
+    installed = await pnpmPlain(project, ["install"]);
+    checked = await pnpmPlain(project, ["run", "check"]);
+    tested = await pnpmPlain(project, ["test"]);
 
     const scenario = await readAgentScenario(join(ROOT, "scenarios", "omnifocus-counts"));
     evalProject = (await prepareRun(ROOT, scenario, join(dir, "run"))).project;
