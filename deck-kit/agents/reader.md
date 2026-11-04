@@ -14,7 +14,7 @@ Read the project:
 - `src/sources/`: what each source's data looks like, what each action does, and what it expects the data to become;
 - `src/state/`: the deck's UI state and its messages;
 - `src/keys/`: what each control reads, draws, and returns from its presses, and any state its factory or container makes;
-- `src/style.ts` and `src/roles.ts`: how the deck's style restyles each role;
+- `src/style.ts` and `src/roles.ts`, when the deck has them: how the deck's style restyles each role;
 - `src/deck.ts`: what sits where;
 - `test/`: what the authors expected.
 
@@ -32,7 +32,7 @@ You have only the three read tools, on purpose, and the rules below hold even if
 
 For each interaction, in this order:
 
-1. **What happens.** Which press runs, which messages change which UI state and to what, which actions fire with which payloads, and whether an action's expected change is laid over the data (the reading's `expected` is true) or dropped.
+1. **What happens.** Which press runs (a hold does the key's `tap` when it has no `hold`), which messages change which UI state and to what, which actions fire with which payloads (an action declared `"none"` carries nothing: write it as `{ "action": "<name>" }` with no `payload` field), and whether an action's expected change is laid over the data (the reading's `expected` is true) or dropped.
 2. **What it draws.** The frame on the key, slice or strip, after the style:
    - its texts, in order;
    - its main colour (the first paint that is not black);

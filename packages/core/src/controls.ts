@@ -54,7 +54,11 @@ export interface KeySpec<It> {
   show(it: It): Node | null;
   /** A tap: released less than `HOLD_MS` after it went down, on the deck clock. */
   readonly tap?: Press<It>;
-  /** A hold: released `HOLD_MS` or longer after it went down. Left out, a hold does what `tap` does. */
+  /**
+   * A hold: released `HOLD_MS` or longer after it went down. Left out, a hold
+   * does what `tap` does, so a key with only a `tap` fires it on a hold too.
+   * Give a `hold` of `[]` to make a hold do nothing.
+   */
   readonly hold?: Press<It>;
   /** The key went down. A tap or hold still arrives on release. */
   readonly down?: Press<It>;
@@ -266,6 +270,12 @@ function made<Control extends object>(face: Control, spec: AnySpec): Control {
 
 /**
  * Make a key. Write `read` first: the key's other parts are typed from it.
+ *
+ * A key's presses are chosen on release. A release before `HOLD_MS` is a
+ * tap and does `tap`. A release at or after `HOLD_MS` is a hold and does
+ * `hold`; a key with no `hold` does its `tap` instead, so a key with only a
+ * `tap` runs it on a hold too. A key with only a `hold` does nothing on a
+ * tap. A `hold` of `[]` makes a hold do nothing.
  *
  * @example
  * ```tsx

@@ -9,7 +9,7 @@ Each is said to the user, plainly, and the user's answer is taken before a file 
 
 ## 1. The styling source
 
-Say which design language the keys will follow. The rule: match the app the keys are about (OmniFocus's own colours, type and the look of its Apple Watch complications, for an OmniFocus key), unless the deck already has a style, in which case the style wins and the app's language is not used. A deck's style restyles by role, so a new key takes a role the style already names, or the proposal says which new role it adds and what the style does with it at each look. Name the source in one sentence ("the rings follow OmniFocus's complications: red, orange and yellow, the count inside, a small-caps label under it"), so the user can say no.
+Say which design language the keys will follow. The rule: match the app the keys are about (OmniFocus's own colours, type and the look of its Apple Watch complications, for an OmniFocus key), unless the deck already has a style, in which case the style wins and the app's language is not used. A deck without a style does not get one for a key: it draws its own picture, and the style is added when the deck has a reason (`arc`). A deck's style restyles by role, so a new key takes a role the style already names, or the proposal says which new role it adds and what the style does with it at each look. Name the source in one sentence ("the rings follow OmniFocus's complications: red, orange and yellow, the count inside, a small-caps label under it"), so the user can say no.
 
 ## 2. The ask is underspecified
 

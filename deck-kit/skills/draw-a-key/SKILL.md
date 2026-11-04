@@ -164,6 +164,10 @@ export const toast = stripLayer({
 
 ## The deck style, by role
 
+A deck has a style only when it has a reason (`arc`, "The starter and the
+style"): a look that changes the whole deck, or a second control to restyle
+with the first. Without one, a key draws its own picture and names no role.
+
 The deck's look, by time of day or by a mode, is not written in any key. A
 key names its role, and the style restyles every finished picture by its
 role:

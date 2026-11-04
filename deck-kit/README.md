@@ -19,7 +19,8 @@ clock, and draws SVG, written as JSX. The authoring API is
 
 - `agents/designer.md`: the **designer** owns the keys (`src/keys/`), the
   deck's UI state (`src/state/`), the style and its roles (`src/style.ts`,
-  `src/roles.ts`) and the deck (`src/deck.ts`), researches the Elgato
+  `src/roles.ts`, only when the deck has a reason for a style) and the deck
+  (`src/deck.ts`), researches the Elgato
   Marketplace, GitHub and npm, shows options before building, and never
   obtains a Marketplace plugin's code.
 - `agents/curator.md`: the **curator** owns the sources and actions
@@ -51,14 +52,15 @@ and due soon") becomes keys in four steps, each with its skill:
    Then GitHub and npm, with a license check on anything used. Then the
    app's own automation documentation, for what is actually possible.
 2. **Three things before any code.** The styling source: the app's design
-   language unless the deck has a style. The ask is underspecified, so the
+   language unless the deck has a style. A deck with no style gets none for a key. The ask is underspecified, so the
    designer offers options, with a throwaway prototype when a picture
    decides it. The data route and the permission prompt, stated plainly by
    the curator, with what is hard and what is impossible.
 3. **Build a key.** The curator writes the source, the actions with what
    each expects the data to become, and the test of their logic. The
    designer writes the key, any UI state it needs where its owner is, the
-   placement in the deck, and a test that starts the whole deck with the
+   placement in the deck (removing the starter counter when the first real
+   key lands), and a test that starts the whole deck with the
    data each source serves. `pnpm run check` in the project, green.
 4. **Tell the user.** What was built, what it will ask them to allow, what is
    not possible.

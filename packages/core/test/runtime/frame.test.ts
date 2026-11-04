@@ -189,6 +189,23 @@ describe("a key's presses", () => {
     expect(recording.runs.map((run) => run.request.payload)).toEqual(["tap"]);
   });
 
+  it("do nothing on a tap when the key has only a hold", () => {
+    const recording = recordingWorld();
+    const { fire } = defineActions({ fire: action<string>(() => undefined) });
+    const running = mountDeck(oneKey(key({ show: () => null, hold: fire("hold") })), { at: MONDAY, world: recording.world });
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(recording.runs).toEqual([]);
+  });
+
+  it("do nothing on a hold when the key's hold is an empty list, though it has a tap", () => {
+    const recording = recordingWorld();
+    const { fire } = defineActions({ fire: action<string>(() => undefined) });
+    const running = mountDeck(oneKey(key({ show: () => null, tap: fire("tap"), hold: [] })), { at: MONDAY, world: recording.world });
+    hold(running, 0, 0);
+    expect(recording.runs).toEqual([]);
+  });
+
   it("are measured by key, so two keys down at once each get their own press", () => {
     const recording = recordingWorld();
     const { fire } = defineActions({ fire: action<string>(() => undefined) });

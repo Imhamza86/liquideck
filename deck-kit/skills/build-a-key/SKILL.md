@@ -95,11 +95,15 @@ hold, down, up })`:
   what `show` and the presses need. Write it first.
 - `show` draws from that value alone, as `draw-a-key` says, with the look as
   a table when it depends on a status.
-- `tap` (and `hold`, which does what `tap` does when left out) returns
-  effects: an action (`openForecast()`), a message (`cascade.ring(list)`),
-  a list of them in order, or nothing. A press may be a function of what
-  `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
-- `role` names the key's role for the deck's style.
+- `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and
+  does `tap`; a release at or after it is a hold and does `hold`. A key with
+  no `hold` does its `tap` on a hold, so a key with only a `tap` runs it on a
+  hold too; to make a hold do nothing, give `hold: []`. A key with only a
+  `hold` does nothing on a tap. A press is an action (`openForecast()`), a
+  message (`cascade.ring(list)`), a list of them in order, or nothing. It
+  may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
+- `role` names the key's role for the deck's style. Leave it out when the
+  deck has no style (`arc` says when it should).
 
 A dial is `dial({ read, role, show, turn, press, hold, tap })`. `turn` is
 handed the ticks, and `step(value, ticks, range)` keeps a number within a
@@ -127,7 +131,9 @@ for an item. It is keyed by the item, and state made in `content` is its own.
   column, keyColumns)` place controls, by row and column from 0.
 - `showPage(name)` is the effect that shows a page.
 - `defineDeck({ device, pages, start, dials: { 1: …, 6: … }, strip, style })`
-  is the deck.
+  is the deck. `style` is optional: leave it out until the deck has a reason
+  for one, and delete the starter counter when the first real key is placed
+  (`arc`, "The starter and the style").
 - The deck refuses at start a placement that overlaps another (except a
   container over keys), a page name no page has, and the two refusals of
   `the-model`.
