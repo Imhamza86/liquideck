@@ -28,6 +28,9 @@ this form, every file of which type-checks.
 - **The source.** `defineSource` with a name, the shape of its data (the
   fields the keys will show, with their kinds), a cadence, and a fetch.
   `defineFeed` is for data pushed rather than polled.
+- **The cadence.** An exported constant, `<APP>_CADENCE_MS`, that the
+  source's `cadenceMs` reads. It is the one place the number lives: a test
+  that waits for a fetch imports it, and nobody restates it.
 - **The shape.**
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
   - Which day a date falls on is `within(due, days(now))` (today) or
@@ -54,10 +57,13 @@ this form, every file of which type-checks.
 From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
 
 ```ts
-/** The three lists, fetched every 30 s. */
+/** How often the deck fetches the three lists. The source and every test that waits for a fetch read it here. */
+export const OMNIFOCUS_CADENCE_MS = 30_000;
+
+/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
 export const omnifocus = defineSource({
   name: "omnifocus",
-  cadenceMs: 30_000,
+  cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: async () => {
     const now = new Date();
@@ -194,8 +200,8 @@ compile error.
   until the next `serve`. The deck sees either at its next fetch, as it
   would from the real source: one still open is answered at once (before
   the source first answers), and otherwise the deck fetches again one
-  cadence later, so `live.advance(cadenceMs)` (30 000 unless the source names
-  one), or now on `live.replug()`. `live.emit(feed, event)` delivers an
+  cadence later, so `live.advance(OMNIFOCUS_CADENCE_MS)`, the source's
+  exported cadence and never a number typed again, or now on `live.replug()`. `live.emit(feed, event)` delivers an
   event to a feed, and `live.disconnect(feed)` drops its connection: the feed
   is stale until the deck connects again a second later (`live.advance(1_000)`).
 - **The clock.** `live.advance(ms)` moves it. Expiries, `after`s, fetches
@@ -225,7 +231,7 @@ import { Ring } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
-import { omnifocus } from "../src/sources/omnifocus.js";
+import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
 describe("the rings", () => {
@@ -241,8 +247,8 @@ describe("the rings", () => {
 
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
-    // The deck sees the failure at its next fetch, one 30 s cadence later.
-    await live.advance(30_000);
+    // The deck sees the failure at its next fetch, one cadence later.
+    await live.advance(OMNIFOCUS_CADENCE_MS);
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 

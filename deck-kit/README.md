@@ -76,7 +76,8 @@ From LiquiDeck's repository, `pnpm run check:deck-kit`
 (`node scripts/deck-kit/check.ts`). It checks four things:
 
 - it is structurally a plugin: the manifest, the marketplace entry, every
-  agent's and skill's frontmatter, the reader's read-only tools, and every
+  agent's and skill's frontmatter, each writing role's tools (what the arc asks
+  of it, no more) and the reader's read-only tools, and every
   relative link and `${CLAUDE_PLUGIN_ROOT}` path;
 - each role names the places it owns and the ones it never touches;
 - every code block in the prose is quoted, verbatim, from the example file
