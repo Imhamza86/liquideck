@@ -3,9 +3,9 @@
  * `git` the caller supplies.
  *
  * The pull request's changed files and report diff come from `git diff` over
- * the pull request's base and head commits, never from `gh`: `gh pr view
- * --json files` stops at 100 files and `gh pr diff` fails above 300, and a
- * truncated list would read as "nothing to review". The file count `gh`
+ * the pull request's base and head commits, never from `gh`. The `files`
+ * field of `gh pr view` stops at 100 files and `gh pr diff` fails above 300,
+ * and a truncated list would read as "nothing to review". The file count `gh`
  * reports is checked against the local list, so an incomplete list is an
  * error rather than a silent miss.
  */
