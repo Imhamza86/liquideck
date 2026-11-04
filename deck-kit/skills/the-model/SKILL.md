@@ -31,6 +31,12 @@ The view has three things in it:
   - `stale` is true when the last refresh failed. The last data is kept.
   - `expected` is true while an action's expected change is laid over the
     data (below).
+  - `missingSecret` is set while the source is stale because a secret it
+    declares is not stored: its `name` and the store's `howToStore`
+    sentence, never a value. A key that reads a source with secrets shows
+    the name (`store mactsApiKey`), so a person can tell a missing key from
+    an app that stopped answering. A test starts the deck with
+    `missingSecrets: ["mactsApiKey"]` to see it.
   - Data comes back after a replug, fetched again, not held.
 - **UI state**, `view.state(state)`: anything else the deck must remember.
   Losing all of it on an unplug is acceptable. "Store" is not a word of the
@@ -273,6 +279,9 @@ they change, with `defineActions`, which names each by its key.
 - `run(payload, context)` changes the world. Its context has the group's
   `secrets`, the clock's `now`, an abort `signal`, and `after(ms)`.
 - It rejects when it fails, and catches nothing to hide a failure.
+- What it writes to the console goes to the deck's log, with the deck's
+  own failures: the plugin's log on the device, the browser's console in
+  the simulator. Write what helps debug the run; never a secret's value.
 - What it resolves to is performed next, in order. That is how an action
   chains one from another group.
 - A group's options are given once: `secrets` for every action in it, and
