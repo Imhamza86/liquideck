@@ -33,6 +33,7 @@ import {
   checkReaderTools,
   checkReferences,
   checkRole,
+  checkRoleTools,
   checkSkill,
   findReferences,
   formatReport,
@@ -144,6 +145,56 @@ describe("checkRole", () => {
     for (const role of ROLES) {
       expect([...role.owns, ...role.never].sort()).toEqual([...LAYER_PLACES].sort());
     }
+  });
+});
+
+describe("checkRoleTools", () => {
+  const designer = ROLES[0];
+  const curator = ROLES[1];
+  const fields = (tools: string): ReadonlyMap<string, string> => new Map([["tools", tools]]);
+  const CURATOR_TOOLS = "Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, Bash(pnpm add:*), Bash(npm view:*), Bash(pnpm run check), Bash(pnpm test)";
+  const DESIGNER_TOOLS = "Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, Bash(pnpm run check), Bash(pnpm test), Bash(rm src/keys/counter.tsx), Bash(rm test/counter.test.tsx)";
+
+  it("accepts the grants the arc asks of each role", () => {
+    if (designer === undefined || curator === undefined) return;
+    expect(checkRoleTools(curator, "f", fields(CURATOR_TOOLS))).toEqual([]);
+    expect(checkRoleTools(designer, "f", fields(DESIGNER_TOOLS))).toEqual([]);
+  });
+
+  // The OmniFocus baseline: the curator could not install or run the check, so the lead carried the errors back.
+  it("refuses a curator that cannot install a package or run the check", () => {
+    if (curator === undefined) return;
+    expect(problems(checkRoleTools(curator, "f", fields("Read, Write, Edit, Grep, Glob")))).toEqual([
+      "the curator must have `WebFetch`; the arc asks it for work it could not do without it",
+      "the curator must have `WebSearch`; the arc asks it for work it could not do without it",
+      "the curator must have `Bash(pnpm add:*)`; the arc asks it for work it could not do without it",
+      "the curator must have `Bash(npm view:*)`; the arc asks it for work it could not do without it",
+      "the curator must have `Bash(pnpm run check)`; the arc asks it for work it could not do without it",
+      "the curator must have `Bash(pnpm test)`; the arc asks it for work it could not do without it",
+    ]);
+  });
+
+  it("refuses a designer that cannot research or remove the starter counter", () => {
+    if (designer === undefined) return;
+    expect(problems(checkRoleTools(designer, "f", fields("Read, Write, Edit, Grep, Glob, Bash(pnpm run check), Bash(pnpm test)")))).toEqual([
+      "the designer must have `WebFetch`; the arc asks it for work it could not do without it",
+      "the designer must have `WebSearch`; the arc asks it for work it could not do without it",
+      "the designer must have `Bash(rm src/keys/counter.tsx)`; the arc asks it for work it could not do without it",
+      "the designer must have `Bash(rm test/counter.test.tsx)`; the arc asks it for work it could not do without it",
+    ]);
+  });
+
+  it("refuses an omitted allowlist, which inherits every tool", () => {
+    if (curator === undefined) return;
+    expect(problems(checkRoleTools(curator, "f", new Map()))[0]).toMatch(/must list `tools`/);
+  });
+
+  it("refuses the designer a way to install, fetch or run anything else", () => {
+    if (designer === undefined) return;
+    expect(problems(checkRoleTools(designer, "f", fields(`${DESIGNER_TOOLS}, Bash(pnpm add:*), Bash`)))).toEqual([
+      expect.stringContaining('the designer may not have the tool "Bash(pnpm add:*)"'),
+      expect.stringContaining('the designer may not have the tool "Bash"'),
+    ]);
   });
 });
 

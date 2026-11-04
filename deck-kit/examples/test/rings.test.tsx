@@ -8,7 +8,7 @@ import { Ring } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
-import { omnifocus } from "../src/sources/omnifocus.js";
+import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
 /** The deck on a weekday morning, with OmniFocus answering the test lists. */
@@ -27,8 +27,8 @@ describe("the rings", () => {
 
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
-    // The deck sees the failure at its next fetch, one 30 s cadence later.
-    await live.advance(30_000);
+    // The deck sees the failure at its next fetch, one cadence later.
+    await live.advance(OMNIFOCUS_CADENCE_MS);
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 

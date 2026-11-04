@@ -1,6 +1,6 @@
 ---
 name: build-a-key
-description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check`.
+description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check` and `pnpm test`.
 ---
 
 # Build a key
@@ -35,6 +35,9 @@ this form, every file of which type-checks.
   keeps no export names, and a source made in a function has no export.
   It is a label, so no test asserts it. The deck's one rule for it is that
   two sources may not share one.
+- **The cadence.** An exported constant, `<APP>_CADENCE_MS`, that the
+  source's `cadenceMs` reads. It is the one place the number lives: a test
+  that waits for a fetch imports it, and nobody restates it.
 - **The shape.**
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
   - Which day a date falls on is `within(due, days(now))` (today) or
@@ -61,10 +64,13 @@ this form, every file of which type-checks.
 From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
 
 ```ts
-/** The three lists, fetched every 30 s. */
+/** How often the deck fetches the three lists. The source and every test that waits for a fetch read it here. */
+export const OMNIFOCUS_CADENCE_MS = 30_000;
+
+/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
 export const omnifocus = defineSource({
   name: "omnifocus",
-  cadenceMs: 30_000,
+  cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: async () => {
     const now = new Date();
@@ -214,8 +220,8 @@ compile error.
   until the next `serve`. The deck sees either at its next fetch, as it
   would from the real source: one still open is answered at once (before
   the source first answers), and otherwise the deck fetches again one
-  cadence later, so `live.advance(cadenceMs)` (30 000 unless the source names
-  one), or now on `live.replug()`. `live.emit(feed, event)` delivers an
+  cadence later, so `live.advance(OMNIFOCUS_CADENCE_MS)`, the source's
+  exported cadence and never a number typed again, or now on `live.replug()`. `live.emit(feed, event)` delivers an
   event to a feed, and `live.disconnect(feed)` drops its connection: the feed
   is stale until the deck connects again a second later (`live.advance(1_000)`).
 - **The clock.** `live.advance(ms)` moves it. Expiries, `after`s, fetches
@@ -245,7 +251,7 @@ import { Ring } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
-import { omnifocus } from "../src/sources/omnifocus.js";
+import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
 /** The deck on a weekday morning, with OmniFocus answering the test lists. */
@@ -264,8 +270,8 @@ describe("the rings", () => {
 
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
-    // The deck sees the failure at its next fetch, one 30 s cadence later.
-    await live.advance(30_000);
+    // The deck sees the failure at its next fetch, one cadence later.
+    await live.advance(OMNIFOCUS_CADENCE_MS);
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 
@@ -322,14 +328,17 @@ describe("the cascade", () => {
 });
 ```
 
-## 7. `pnpm run check` in the project
+## 7. `pnpm run check` and `pnpm test` in the project
 
-Types, tests and places, green, before anything is said to be done. The
+Types and places, then the tests, green, before anything is said to be done.
+`pnpm run check` runs the types and the places; `pnpm test` runs the tests, and
+the project's `check` does not. The
 places are checked by `liquideck-testing places`, from `@liquideck/testing`,
 which the project's `check:places` script runs:
 
 ```bash
 pnpm run check
+pnpm test
 ```
 
 It names each break with the file, the line, the rule and where the thing
