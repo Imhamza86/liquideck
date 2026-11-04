@@ -4,7 +4,10 @@
  * Usage: `node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>]`
  *
  * Runs the checks on the project the agent left and fills the results
- * file's mechanical parts, keeping its hand-scored ones. A run or a results
+ * file's mechanical parts, keeping its hand-scored ones. It also keeps a
+ * copy of the project's `src` and `test` in `code/<run>/` beside the results
+ * file (see `kept-code.ts`), so the code the results describe outlives the
+ * run directory. A run or a results
  * file on an arm of history (see `arms.ts`) is refused: it is kept as it
  * was recorded, never scored again.
  *
@@ -26,6 +29,7 @@ import { parseArgs } from "node:util";
 
 import { ARM } from "./arms.ts";
 import { askReader, deliveredEvents, dispatchReader, fillResults, fillWholeDeck, judgeProject, observeQuestions, scoreQuestions, suppliedReply } from "./judge.ts";
+import { keepCode } from "./kept-code.ts";
 import { ANSWERS_SCHEMA, parseAnswers, readerPrompt } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import type { CountKeysResults, Results, WholeDeckResults } from "./results.ts";
@@ -65,6 +69,8 @@ if (dir === undefined || resultsFile === undefined) {
   for (const check of checks) {
     console.log(`  ${check.ok ? "ok  " : "FAIL"}  ${check.message}`);
   }
+  const keptCode = await keepCode(paths, resultsFile);
+  console.log(`  kept ${keptCode.kept.map((name) => `project/${name}`).join(" and ")} in ${keptCode.dir}`);
 
   if (scenario.grading === "whole-deck") {
     const instruments = await readInstruments(scenario);

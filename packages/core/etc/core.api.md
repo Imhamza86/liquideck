@@ -515,6 +515,9 @@ export interface OneOf<Value extends string> {
 export function oneOf<const Values extends readonly [string, ...string[]]>(...values: Values): OneOf<Values[number]>;
 
 // @public
+export const openUrl: Action<string>;
+
+// @public
 export interface Page {
     readonly name: string;
 }

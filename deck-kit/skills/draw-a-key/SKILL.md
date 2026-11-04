@@ -65,19 +65,24 @@ export function Meter({ share, color, text }: { readonly share: number; readonly
 > keep conditionals for values that are not a status, such as a zero count
 > or a stale mark.
 
-The table is a `Record` keyed by the status, so a status the table misses
-does not compile. With a status read from the world as `oneOf(...)`, the
-table needs no cast:
+Write the table as its rows and end it with `as const`. Give it no type:
+TypeScript infers one from the rows, and `as const` keeps each colour a
+`Color` rather than a `string`. There is no union of the statuses and no
+row type to declare. The lookup still checks the table: a status the table
+misses does not compile where the key looks it up, and a field the key
+reads must be in every row, so a row with nothing to say for it writes
+`undefined`. With a status read from the world as `oneOf(...)`, the lookup
+needs no cast:
 
 From [`src/keys/focus.tsx`](../../examples/src/keys/focus.tsx):
 
 ```tsx
-const STATUS: Readonly<Record<FocusStatus, { readonly color: Color; readonly label: string; readonly lit: boolean; readonly breathe: number | undefined }>> = {
+const STATUS = {
   stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
   running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
   paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },
   done: { color: "#34c759", label: "focus", lit: true, breathe: 600 },
-};
+} as const;
 
 /** "25:00" for a length in milliseconds, rounded up to the second. */
 const mmss = (ms: number) => {
@@ -112,6 +117,37 @@ export const focusKey = key({
 
 Keys that differ only by which list, light or app they show are one factory
 with one table, not one file each. A change to the look is then one edit.
+The table names the keys: the factory takes `keyof typeof` the table, so the
+names are written once, as the table's rows. A name the table lacks does not
+compile where `src/deck.ts` calls the factory, and a name the source lacks
+does not compile where the key reads the source. `src/deck.ts` places each
+key by calling the factory with its name, never by mapping over the table,
+so the deck says which key sits where:
+
+From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
+
+```tsx
+const RINGS = {
+  pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
+  dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
+  dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
+} as const;
+
+export function ring(list: keyof typeof RINGS) {
+  const { color, label, breathe } = RINGS[list];
+```
+
+From [`src/deck.ts`](../../examples/src/deck.ts):
+
+```ts
+  across(0, 0, [ring("pastDue"), ring("dueToday"), ring("dueSoon"), focusKey, nightKey]),
+```
+
+When a union of the names already exists because more than one file uses
+them, such as the lists a source, a state and a column share, the factory
+takes that union and the table is still written without a type. A table
+whose rows hold functions that take arguments is the one that has a type,
+so the functions' parameters are typed from it: the deck style below.
 
 ## A date on a key
 

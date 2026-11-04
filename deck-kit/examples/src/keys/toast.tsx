@@ -9,16 +9,16 @@
  * dismissed is deck UI state: losing it on an unplug is harmless, since the
  * notifications are gone too.
  */
-import { Animate, state, stripLayer, type Color, type Message } from "@liquideck/core";
+import { Animate, state, stripLayer, type Message } from "@liquideck/core";
 import { notifications } from "../sources/notifications.js";
 
 const SHOW_MS = 3_000;
 const SLIDE_MS = 300;
 
-const LEVELS: Readonly<Record<"info" | "urgent", { readonly background: Color; readonly stays: boolean }>> = {
+const LEVELS = {
   info: { background: "#3a3a3c", stays: false },
   urgent: { background: "#ff3b30", stays: true },
-};
+} as const;
 
 /** Every notification numbered up to this one was dismissed. */
 const dismissed = state({ initial: -1, on: { upTo: (_, { payload: seq }: Message<number>) => seq } });

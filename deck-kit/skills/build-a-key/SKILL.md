@@ -28,6 +28,14 @@ this form, every file of which type-checks.
 - **The source.** `defineSource` with a name, the shape of its data (the
   fields the keys will show, with their kinds), a cadence, and a fetch.
   `defineFeed` is for data pushed rather than polled.
+- **The name.** The name is the word the plugin's log, the test deck's
+  `logged` and the deck's refusals use for the source: `omnifocus: OmniFocus
+  is not running`. Write it, usually the export's own word. The deck cannot
+  take it from the export, because the packed plugin is one bundle that
+  keeps no export names, and a source made in a function has no export.
+  It is a label, not behaviour: a test of the source doesn't assert the
+  name on its own, though a `logged` line a test checks contains it. The
+  deck's one rule for it is that two sources may not share one.
 - **The cadence.** An exported constant, `<APP>_CADENCE_MS`, that the
   source's `cadenceMs` reads. It is the one place the number lives: a test
   that waits for a fetch imports it, and nobody restates it.
@@ -49,6 +57,14 @@ this form, every file of which type-checks.
 - **The actions.** The source's actions sit beside it, in `defineActions`.
   Each is `action(run, { expect })`, and `expect` says what the data becomes
   when it works.
+- **Opening.** Opening a URL is an action `@liquideck/core` ships,
+  `openUrl(url)`, macOS only; an app is opened through its URL scheme.
+  Nobody writes a process for it, and no action of the deck's own is named
+  `openUrl`. The app's URL is the source's knowledge, so name it here,
+  `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
+  `encodeURIComponent` around each value from data. Encoding leaves `.` and
+  `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
+  `omnifocus:///`), so refuse a value that can be one of them.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
@@ -145,6 +161,12 @@ hold, down, up })`:
   `hold` does nothing on a tap. A press is an action (`openForecast()`), a
   message (`cascade.ring(list)`), a list of them in order, or nothing. It
   may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
+- **Which gesture opens an app.** A key that shows something opens its app
+  on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
+  in the cascade, and its hold opens OmniFocus. A key whose only job is to
+  open (the cascade's Open, a key that opens a web page) opens on a `tap`. Opening takes the
+  user away from the deck and to another window, so it goes on the
+  deliberate press unless opening is what the key is for.
 - `role` names the key's role for the deck's style. Leave it out when the
   deck has no style (`arc` says when it should).
 
@@ -222,6 +244,19 @@ export default defineDeck({
 { at, data })`: at a fixed local time, with the data each source serves as
 `serving(source, data)`. `serving` types the data by the source's shape, so a wrong field is a
 compile error.
+- **One start, named once.** When most of a file's tests start the deck the
+  same way, write that start once at the top of the file:
+  `const started = () => startDeck(deck, { at, data })`, with a comment
+  saying the world it starts in ("the deck on a weekday morning, with
+  OmniFocus answering the test lists"). Each test then begins
+  `const live = await started();`. A test that starts differently (before
+  the first data, at night, with a secret missing) calls `startDeck` itself,
+  so the difference is in that test's own line. Keep `started` without
+  parameters: a parameter that changes some of the data has to decide what
+  happens to the rest, and that rule would then live in a helper the reader
+  must open. `@liquideck/testing` has no API for this on purpose. The line
+  is as short as one would be, and only the file can say what its tests
+  share.
 - **Reading a control.** `live.key(row, column)`, `live.dial(n)` and
   `live.strip` read what a control shows now. `shows` is its tree after the
   style. Animations are declared there, not evaluated. `texts` is the text
@@ -266,9 +301,12 @@ import deck from "../src/deck.js";
 import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
+/** The deck on a weekday morning, with OmniFocus answering the test lists. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+
 describe("the rings", () => {
   it("shows each list's count in its colour", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     expect(live.key(0, 0).shows).toEqual(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />);
     expect(live.key(0, 1).shows).toEqual(<Ring color="#ff9500" text="0" label="due today" glow={0} />);
   });
@@ -285,9 +323,9 @@ describe("the rings", () => {
   });
 
   it("opens Forecast on a hold", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     await live.key(0, 0).hold();
-    expect(live.fired).toEqual([{ action: "openForecast" }]);
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
 });
 ```
@@ -299,7 +337,8 @@ From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
  * The cascade, as the design says: a tap on a ring lays its list over
  * row 1; a tap on a task offers Done, Open and Back; Done hides the task at
  * once, because `completeTask` expects it gone, and a refusal brings it
- * back. Twenty seconds with no tap closes the row.
+ * back; Open opens the task in OmniFocus and closes the row. Twenty seconds
+ * with no tap closes the row.
  */
 import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
@@ -307,11 +346,14 @@ import deck from "../src/deck.js";
 import { completeTask, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
+/** The deck on a weekday morning, with OmniFocus answering the test lists. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+
 const words = (texts: readonly string[]) => texts.join(" ");
 
 describe("the cascade", () => {
   it("hides a task at once on Done, and shows it again when OmniFocus refuses", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     await live.key(0, 0).tap();
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
 
@@ -325,8 +367,17 @@ describe("the cascade", () => {
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
   });
 
-  it("closes 20 s after the last tap in it", async () => {
+  it("opens the task in OmniFocus on Open, and closes the row", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    await live.key(0, 0).tap();
+    await live.key(1, 0).tap();
+    await live.key(1, 2).tap();
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///task/a" }]);
+    expect(live.key(1, 0).shows).toBeNull();
+  });
+
+  it("closes 20 s after the last tap in it", async () => {
+    const live = await started();
     await live.key(0, 0).tap();
     await live.advance(20_000);
     expect(live.key(1, 0).shows).toBeNull();

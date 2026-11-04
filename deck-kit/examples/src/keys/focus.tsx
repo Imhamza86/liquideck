@@ -3,18 +3,18 @@
  * data (../sources/focus.ts), so the two cannot disagree. The look is a
  * table by status, one ring, and a ternary for the text.
  */
-import { Ring, dial, key, type Color, type Press, type View } from "@liquideck/core";
-import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus, type FocusStatus } from "../sources/focus.js";
+import { Ring, dial, key, type Press, type View } from "@liquideck/core";
+import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus } from "../sources/focus.js";
 import { roles } from "../roles.js";
 import { focusLength } from "../state/focus-length.js";
 import { Meter } from "./meter.js";
 
-const STATUS: Readonly<Record<FocusStatus, { readonly color: Color; readonly label: string; readonly lit: boolean; readonly breathe: number | undefined }>> = {
+const STATUS = {
   stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
   running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
   paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },
   done: { color: "#34c759", label: "focus", lit: true, breathe: 600 },
-};
+} as const;
 
 /** "25:00" for a length in milliseconds, rounded up to the second. */
 const mmss = (ms: number) => {

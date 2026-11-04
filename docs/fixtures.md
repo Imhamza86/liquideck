@@ -253,7 +253,7 @@ reader and totals the grades.
 
 Each run's results go in `results/<run>.json`, in a shape fixed by
 `scripts/evals/results.ts`: the arm the run was on, the run's facts, the
-runner's checks, the intent share with every plumbing line by location, the
+runner's checks (the `reach` report among them), the intent share with every plumbing line by location, the
 prediction with each question's answer and observed truth (for a
 whole-deck scenario, the delivered count and the reading test in its
 place), the checkpoints with the transcript line that shows each, and the
@@ -301,8 +301,25 @@ shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 scenario's `n`th sentence word for word.
 
 `score.ts` runs the checks on the project the agent left: `diff-in-scope`
-against the baseline, `keys` and `tests`. A whole-deck scenario has no
-`keys` check. For a count-keys scenario it then observes every question,
+against the baseline, `places`, `keys` and `tests`, and `reach`. A
+whole-deck scenario has no `keys` check.
+
+`reach` reports and judges nothing: it is always `ok`. It reads the run's
+`transcript.jsonl` and lists every Read, Glob, Grep or Bash call that names
+a path outside the run directory, each by transcript line, tool and path
+(`scripts/evals/reach.ts`). A Bash command is read for its words that are
+paths (those with a `/`, `..` or `~`, and a `cd`'s target); a path inside a
+quoted script or built by the shell cannot be read, so such a call is listed
+apart as one whose path could not be read, never taken as having stayed
+inside. Nothing refuses a call that leaves the run, and what leaving should
+count for is not decided.
+
+`score.ts` also keeps a copy of the project's `src` and `test` (only those
+two directories, without installed dependencies or build output) in
+`results/code/<run>/`, beside the results file, so the code a run was scored
+on outlives its run directory. A later scoring of the same run replaces the
+copy. The workspace's lint ignores `results/code/`: it is code to read and
+quote, not part of the workspace, and may not compile against it. For a count-keys scenario it then observes every question,
 dispatches `deck-kit:reader` once under its own configuration on the
 scenario's model, and writes the facts, the checks and the scored
 prediction into the results file, keeping the hand-scored parts. For a
