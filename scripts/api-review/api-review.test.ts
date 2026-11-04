@@ -273,9 +273,66 @@ describe("findSymbolSource", () => {
       ["packages/core/src/index.ts", "export { KeyControl } from './surface.js';"],
       ["packages/core/src/surface.ts", SOURCE],
     ]);
-    const found = findSymbolSources(sources, ["KeyControl", "Nowhere"]);
+    const found = findSymbolSources(sources, ["KeyControl", "Nowhere"], "packages/core/src/index.ts");
     expect(found.get("KeyControl")?.file).toBe("packages/core/src/surface.ts");
     expect(found.get("Nowhere")).toBeUndefined();
+  });
+});
+
+describe("findSymbolSources: the declaration the package exports", () => {
+  const ENTRY = "packages/core/src/index.ts";
+  const INTERNAL = "/** The internal client's source. Not public. */\nexport interface Source<Data> {";
+  const PUBLIC = "/** The public source. */\nexport interface Source<Data> {";
+
+  it("shows the doc of the declaration the entry re-exports when another file declares the same name first", () => {
+    // Regression: two files declare `Source`; the internal one is listed first
+    // and used to win. The entry re-exports the one in types.ts.
+    const sources = new Map([
+      [ENTRY, 'export type { Feed, Source } from "./types.js";\nexport type { FetchContext } from "./source-client.js";'],
+      ["packages/core/src/source-client.ts", INTERNAL],
+      ["packages/core/src/types.ts", PUBLIC],
+    ]);
+    const found = findSymbolSources(sources, ["Source"], ENTRY).get("Source");
+    expect(found?.file).toBe("packages/core/src/types.ts");
+    expect(found?.tsdoc).toBe("/** The public source. */");
+  });
+
+  it("follows a renaming re-export to the local declaration", () => {
+    const sources = new Map([
+      [ENTRY, 'export { Inner as Source } from "./types.js";'],
+      ["packages/core/src/a.ts", INTERNAL],
+      ["packages/core/src/types.ts", "/** Renamed. */\nexport interface Inner {"],
+    ]);
+    const found = findSymbolSources(sources, ["Source"], ENTRY).get("Source");
+    expect(found?.file).toBe("packages/core/src/types.ts");
+    expect(found?.tsdoc).toBe("/** Renamed. */");
+  });
+
+  it("follows a chain of re-exports and an export-star", () => {
+    const sources = new Map([
+      [ENTRY, 'export * from "./draw/index.js";'],
+      ["packages/core/src/other.ts", INTERNAL],
+      ["packages/core/src/draw/index.ts", 'export { Source } from "./deep.js";'],
+      ["packages/core/src/draw/deep.ts", PUBLIC],
+    ]);
+    expect(findSymbolSources(sources, ["Source"], ENTRY).get("Source")?.file).toBe("packages/core/src/draw/deep.ts");
+  });
+
+  it("finds a symbol the entry file declares itself", () => {
+    const sources = new Map([
+      [ENTRY, "/** Here. */\nexport const BEAT = 1;"],
+      ["packages/core/src/other.ts", "export const BEAT = 2;"],
+    ]);
+    expect(findSymbolSources(sources, ["BEAT"], ENTRY).get("BEAT")?.file).toBe(ENTRY);
+  });
+
+  it("does not take a re-export of a different name for the symbol", () => {
+    const sources = new Map([
+      [ENTRY, 'export type { Feed } from "./types.js";'],
+      ["packages/core/src/types.ts", "export interface Feed {\n}\nexport interface Source<Data> {"],
+    ]);
+    // Not exported by the entry, so it falls back to the declaring file.
+    expect(findSymbolSources(sources, ["Source"], ENTRY).get("Source")?.file).toBe("packages/core/src/types.ts");
   });
 });
 

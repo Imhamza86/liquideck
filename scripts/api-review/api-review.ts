@@ -269,26 +269,112 @@ export function findSymbolSource(source: string, name: string): Omit<SymbolSourc
   return { declaration, tsdoc: lines.slice(start, end + 1).join("\n") };
 }
 
+/** Matches `export { a, type B, c as D } from "./m.js"` (with or without `type`), capturing the specifier list and the module. */
+const NAMED_REEXPORT = /export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
+
+/** Matches `export * from "./m.js"`, capturing the module. */
+const STAR_REEXPORT = /export\s+\*\s*from\s*["']([^"']+)["']/g;
+
+/**
+ * Resolve a relative module specifier, as written in a source file, to the
+ * path of the `.ts` file in `sources` it names.
+ *
+ * @returns The path, or `undefined` when the specifier is not relative or no
+ *   such file is in `sources`.
+ */
+function resolveModule(from: string, specifier: string, sources: ReadonlyMap<string, string>): string | undefined {
+  if (!specifier.startsWith(".")) {
+    return undefined;
+  }
+  const segments = from.split("/").slice(0, -1);
+  for (const part of specifier.split("/")) {
+    if (part === "..") segments.pop();
+    else if (part !== ".") segments.push(part);
+  }
+  const base = segments.join("/").replace(/\.[cm]?js$/, "");
+  return [`${base}.ts`, `${base}/index.ts`].find((candidate) => sources.has(candidate));
+}
+
+/**
+ * Find where a file's exported `name` is declared, following re-exports.
+ *
+ * A declaration in the file itself wins; otherwise the named and `export *`
+ * re-exports are followed, so the result is the declaration a consumer
+ * importing `name` from the file gets, not any other declaration that happens
+ * to share the name.
+ */
+function resolveExport(
+  file: string,
+  name: string,
+  sources: ReadonlyMap<string, string>,
+  visited: Set<string>,
+): SymbolSource | undefined {
+  const key = `${file}\0${name}`;
+  const source = sources.get(file);
+  if (source === undefined || visited.has(key)) {
+    return undefined;
+  }
+  visited.add(key);
+  const own = findSymbolSource(source, name);
+  if (own !== undefined) {
+    return { file, ...own };
+  }
+  for (const [, specifiers = "", module = ""] of source.matchAll(NAMED_REEXPORT)) {
+    for (const specifier of specifiers.split(",")) {
+      const [local, exported] = specifier
+        .trim()
+        .replace(/^type\s+/, "")
+        .split(/\s+as\s+/);
+      if ((exported ?? local) !== name || local === undefined || local === "") {
+        continue;
+      }
+      const target = resolveModule(file, module, sources);
+      const found = target === undefined ? undefined : resolveExport(target, local, sources, visited);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+  }
+  for (const [, module = ""] of source.matchAll(STAR_REEXPORT)) {
+    const target = resolveModule(file, module, sources);
+    const found = target === undefined ? undefined : resolveExport(target, name, sources, visited);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Locate each symbol's declaration across a package's source files.
  *
+ * A name can be declared in more than one file (an internal type and the
+ * public one it shadows), so the declaration shown is the one the package
+ * exports: the one reached by following the entry file's re-exports. Only a
+ * name the entry file does not export at all (another entry point's symbol)
+ * falls back to the first file in `sources` that declares it.
+ *
  * @param sources - Source file contents keyed by path.
  * @param names - The exported symbols to find.
+ * @param entry - The path, in `sources`, of the package's entry file.
  * @returns For each name, its source and TSDoc, or `undefined` when no file
  *   exports it (a re-export of another package's symbol, for instance).
  */
 export function findSymbolSources(
   sources: ReadonlyMap<string, string>,
   names: readonly string[],
+  entry: string,
 ): Map<string, SymbolSource | undefined> {
   const found = new Map<string, SymbolSource | undefined>();
   for (const name of names) {
-    let result: SymbolSource | undefined;
-    for (const [file, source] of sources) {
-      const located = findSymbolSource(source, name);
-      if (located !== undefined) {
-        result = { file, ...located };
-        break;
+    let result = resolveExport(entry, name, sources, new Set());
+    if (result === undefined) {
+      for (const [file, source] of sources) {
+        const located = findSymbolSource(source, name);
+        if (located !== undefined) {
+          result = { file, ...located };
+          break;
+        }
       }
     }
     found.set(name, result);

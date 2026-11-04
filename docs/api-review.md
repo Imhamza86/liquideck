@@ -32,7 +32,7 @@ node scripts/api-review/material.ts --pr <n>
 prints `api-review: #<n> changes no API report; nothing to review.` when no
 report changed, and otherwise one Markdown document: the exported symbols each
 report change touches with their line numbers at the head commit, the report
-diff, each changed symbol's TSDoc as written in source at head, the pull
+diff, each changed symbol's TSDoc as written in source at head (the declaration the package's `src/index.ts` exports, followed through its re-exports, not a same-named internal one), the pull
 request description, the ticket it closes, and every package's full report at
 head. `scripts/api-review/api-review.ts` is the parsing, with its tests beside
 it; `material.ts` only talks to `gh` and `git`.
