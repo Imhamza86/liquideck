@@ -2,7 +2,7 @@
  * OmniFocus: the tasks past due, due today and due soon, and what a key can
  * do to one. The lists come through `@ofocus/sdk` (route 2 of the
  * integrations guide, since the user runs no `macts` server); opening
- * Forecast or a task is an `open` of OmniFocus's URL scheme (route 3),
+ * Forecast or a task is `openUrl` on OmniFocus's URL scheme (route 3),
  * because neither package opens a perspective.
  *
  * Which tasks count as past due, due today and due soon is decided here and
@@ -12,12 +12,8 @@
  * Completing a task says what the lists become, so every key that reads
  * them hides the task at once, and shows it again if OmniFocus refuses.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { action, defineActions, defineSource } from "@liquideck/core";
+import { action, defineActions, defineSource, openUrl } from "@liquideck/core";
 import { completeTask as complete, queryTasks, type CliOutput, type TaskQueryOptions } from "@ofocus/sdk";
-
-const run = promisify(execFile);
 
 /** The lists, by the name a ring, a column and the cascade use. */
 export type List = "pastDue" | "dueToday" | "dueSoon";
@@ -72,18 +68,17 @@ const expectGone = (id: string) =>
     dueSoon: lists.dueSoon.filter((each) => each.id !== id),
   }));
 
-export const { completeTask, openForecast, openTask } = defineActions({
+export const { completeTask } = defineActions({
   completeTask: action(
     async (id: string) => {
       answer(await complete(id));
     },
     { expect: expectGone },
   ),
-  /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
-  openForecast: action(async () => {
-    await run("open", ["omnifocus:///forecast"]);
-  }),
-  openTask: action(async (id: string) => {
-    await run("open", [`omnifocus:///task/${id}`]);
-  }),
 });
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);

@@ -43,6 +43,11 @@ this form, every file of which type-checks.
 - **The actions.** The source's actions sit beside it, in `defineActions`.
   Each is `action(run, { expect })`, and `expect` says what the data becomes
   when it works.
+- **Opening.** Opening a URL or an app is an action `@liquideck/core` ships:
+  `openUrl(url)` and `openApp(bundleId)`, macOS only. Nobody writes a
+  process for it. The app's URL is the source's knowledge, so name it here,
+  `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
+  `encodeURIComponent` around each value from data.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
@@ -102,6 +107,12 @@ hold, down, up })`:
   `hold` does nothing on a tap. A press is an action (`openForecast()`), a
   message (`cascade.ring(list)`), a list of them in order, or nothing. It
   may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
+- **Which gesture opens an app.** A key that shows something opens its app
+  on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
+  in the cascade, and its hold opens OmniFocus. A key whose only job is to
+  open (a launcher, the cascade's Open) opens on a `tap`. Opening takes the
+  user away from the deck and to another window, so it goes on the
+  deliberate press unless opening is what the key is for.
 - `role` names the key's role for the deck's style. Leave it out when the
   deck has no style (`arc` says when it should).
 
@@ -244,7 +255,7 @@ describe("the rings", () => {
   it("opens Forecast on a hold", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
     await live.key(0, 0).hold();
-    expect(live.fired).toEqual([{ action: "openForecast" }]);
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
 });
 ```
@@ -256,7 +267,8 @@ From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
  * The cascade, as the design says: a tap on a ring lays its list over
  * row 1; a tap on a task offers Done, Open and Back; Done hides the task at
  * once, because `completeTask` expects it gone, and a refusal brings it
- * back. Twenty seconds with no tap closes the row.
+ * back; Open opens the task in OmniFocus and closes the row. Twenty seconds
+ * with no tap closes the row.
  */
 import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect, it } from "vitest";
@@ -280,6 +292,15 @@ describe("the cascade", () => {
 
     await live.failRun(completeTask, "OmniFocus is not running");
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
+  });
+
+  it("opens the task in OmniFocus on Open, and closes the row", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    await live.key(0, 0).tap();
+    await live.key(1, 0).tap();
+    await live.key(1, 2).tap();
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///task/a" }]);
+    expect(live.key(1, 0).shows).toBeNull();
   });
 
   it("closes 20 s after the last tap in it", async () => {

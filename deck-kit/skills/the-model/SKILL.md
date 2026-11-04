@@ -314,22 +314,29 @@ const expectGone = (id: string) =>
     dueSoon: lists.dueSoon.filter((each) => each.id !== id),
   }));
 
-export const { completeTask, openForecast, openTask } = defineActions({
+export const { completeTask } = defineActions({
   completeTask: action(
     async (id: string) => {
       answer(await complete(id));
     },
     { expect: expectGone },
   ),
-  /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
-  openForecast: action(async () => {
-    await run("open", ["omnifocus:///forecast"]);
-  }),
-  openTask: action(async (id: string) => {
-    await run("open", [`omnifocus:///task/${id}`]);
-  }),
 });
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
 ```
+
+**Opening a URL or an app** is an action the framework ships, so no deck
+writes a process for it: `openUrl(url)` opens a URL in the app that handles
+its scheme, and `openApp(bundleId)` opens an app, as above. They are macOS
+only, as the deck is. A test sees them as it sees any action, in `fired`
+with the URL or bundle id as the payload, and nothing opens; a failed open
+reaches the deck's log as `openUrl failed: …`. Which gesture opens an app
+is in `build-a-key`, step 3.
 
 ## The rule: what must be undone lives in the world
 

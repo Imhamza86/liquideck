@@ -32,6 +32,6 @@ describe("the rings", () => {
   it("opens Forecast on a hold", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
     await live.key(0, 0).hold();
-    expect(live.fired).toEqual([{ action: "openForecast" }]);
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
 });
