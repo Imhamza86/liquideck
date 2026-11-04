@@ -140,11 +140,12 @@ const opening = defineActions({
  * On the test deck nothing runs: the action is recorded in `fired`.
  *
  * Actions are told apart by name, so a deck that defines its own action
- * named `openUrl` gets two actions a test cannot tell apart: `fired` names
- * both `openUrl`, `failRun(openUrl, …)` fails the oldest open run of
- * either, and the deck's log names both `openUrl`. Each still runs as it
- * was written, and the deck starts without complaint. Give a deck's own
- * action another name.
+ * named `openUrl` cannot also use this one: the deck refuses two different
+ * actions with one name. A press that is a value fires one or the other
+ * and the deck refuses when it mounts; a press that is a function is
+ * refused, with none of its effects, at the first press that fires the
+ * second. A deck that defines its own `openUrl` and never uses this one is
+ * fine. Otherwise give the deck's own action another name.
  *
  * @example
  * An app's URLs are the source's knowledge, so they are named in
