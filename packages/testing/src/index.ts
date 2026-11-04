@@ -7,7 +7,8 @@
  * animations as declared (not evaluated), and the text in it, in order. A
  * test compares a tree drawn from the parts whole, and a picture of the
  * deck's own through `projectTree` from `@liquideck/core`, which reduces a
- * tree to its words, main colour, glow, dimming and motion.
+ * tree to its words, main colour, glow, how dimly its first words are
+ * drawn, and motion.
  *
  * The test deck drives the same running deck a device does, through the
  * same contract (`mountDeck` from `@liquideck/core`): a tap is the key

@@ -40,9 +40,10 @@ export interface TreeMotion {
 }
 
 /**
- * A control's finished tree reduced to its words, main colour, glow,
- * dimming and motion: what a reader can predict from a deck's code, for
- * comparing what controls show without comparing coordinates.
+ * A control's finished tree reduced to its words, main colour, glow, the
+ * opacity its first words are drawn at, and motion: what a reader can
+ * predict from a deck's code, for comparing what controls show without
+ * comparing coordinates.
  *
  * @public
  */
@@ -58,10 +59,10 @@ export interface TreeProjection {
    * to 1 (full strength), rounded to hundredths: the first `text` element in
    * drawing order with words, at its own opacity times that of every
    * element above it; a `tspan`'s opacity inside it is not counted. So
-   * `dim(tree, 0.35)` and a group at 0.35 around the words both read 0.35.
-   * 1 for a picture with no words, however dimly it is drawn, and for a
-   * blank control. An animated opacity, such as a breathing part's, is
-   * motion (see `moves`), not dimming.
+   * {@link dim | dim(tree, 0.35)} and a group at 0.35 around the words both
+   * read 0.35. 1 for a picture with no words, however dimly it is drawn,
+   * and for a blank control. An animated opacity, such as a breathing part's, is
+   * motion (see {@link TreeProjection.moves}), not dimming.
    */
   readonly textOpacity: number;
   /** How the first animation in drawing order is timed, outermost first, or `undefined` when nothing animates. */
@@ -90,9 +91,9 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
 }
 
 /**
- * Reduce a control's finished tree to its words, main colour, glow,
- * dimming and motion, so two trees can be compared without comparing
- * coordinates. A test of a picture the parts do not draw asserts its look
+ * Reduce a control's finished tree to its words, main colour, glow, the
+ * opacity its first words are drawn at, and motion, so two trees can be
+ * compared without comparing coordinates. A test of a picture the parts do not draw asserts its look
  * through this, from what a control `shows`.
  *
  * @example
@@ -106,7 +107,8 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
  * ```
  *
  * @param tree - The finished tree, or `null` for a blank control.
- * @returns Its texts, main colour, glow, dimming and motion.
+ * @returns Its texts, main colour, glow, the opacity its first words are
+ * drawn at (1 when it has no words, however dim), and motion.
  *
  * @public
  */
