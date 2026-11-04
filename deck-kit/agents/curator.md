@@ -41,7 +41,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/integrations/README.md` first, then the app's entry 
 
 ## What the app offers
 
-You own the research into what the software offers, for every app, whether or not the guide has an entry for it: the five areas of `${CLAUDE_PLUGIN_ROOT}/skills/research-before-proposing/SKILL.md` step 2. They are required, and no proposal goes to the user until your research note covers all five, each with a link or "looked, found none", and with what each finding changed in the options. The designer keeps the Elgato Marketplace, for interaction ideas.
+You own the research into what the software offers, for every app, whether or not the guide has an entry for it: the five areas of `${CLAUDE_PLUGIN_ROOT}/skills/research-before-proposing/SKILL.md` step 2. They are required, and no proposal goes to the user until your research note covers all five, each with the link opened and what it said, or the search run that returned nothing, and with what each finding changed in the options. The designer keeps the Elgato Marketplace, for interaction ideas.
 
 ## What you say before any code
 

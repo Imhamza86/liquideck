@@ -13,11 +13,11 @@ Each key or dial by where it sits and what it does: what it shows, what a tap do
 
 ## 2. What it will ask the user to allow
 
-Before they run it: the macOS Automation prompt, with the name of the process it will say is asking; any API key they must create, with the command and the scope, run in their own terminal, and how they store it: copy it, then `pbpaste | pnpm exec liquideck-secrets set <name>` in the project, so it is never pasted into the conversation; any server they must start and how it starts at login. Say what happens on the deck while a permission is missing or a server is down: the key keeps its last value marked stale, never a zero. Say what a press that changes the world shows: the change at once, and what the key goes back to if the app refuses it. A claim that could not be verified is said to be unverified, not left out.
+Before they run it: the macOS Automation prompt, with the name of the process it will say is asking; any API key they must create, with the command and the scope, run in their own terminal, and how they store it: copy it, then `pbpaste | pnpm exec liquideck-secrets set <name>` in the project, so it is never pasted into the conversation; any server they must start and how it starts at login. Say what happens on the deck while a permission is missing or a server is down: the key keeps its last value marked stale, never a zero. Say what a press that changes the world shows: the change at once, and what the key goes back to if the app refuses it. The setup steps given to the user are the guide entry's, complete and in order. A claim the research note marks unverified is said to be unverified, in the note's words, not left out.
 
 ## 3. What is not possible
 
-Everything the design asked for that no route could do, and what was done instead or left out, with the reason in one sentence each. Nothing is softened: a key that cannot filter the app's view to one state says so, and says what it opens instead.
+Everything the design asked for that no route could do, and what was done instead or left out, with the reason in one sentence each. "Not possible" is only for what research shows cannot be done; what was not found is said to be not found, and what is unverified stays unverified. Nothing is softened: a key that cannot filter the app's view to one state says so, and says what it opens instead.
 
 ## What is not said
 
