@@ -60,7 +60,9 @@ export interface Source<Data> {
   /**
    * The names of the secrets the source declares, in the order declared;
    * empty when it needs none. Names only: a source never holds a secret's
-   * value. A world that stands in for the live one, such as the test deck,
+   * value. Each name is 1 to 64 letters and digits starting with a letter,
+   * and appears once, because `defineSource` and `defineFeed` throw a
+   * RangeError for anything else. A world that stands in for the live one, such as the test deck,
    * reads it to refuse with a {@link MissingSecretError} when one is not
    * stored. The live world never reads it: it asks its secret store for
    * the same names.
@@ -142,9 +144,11 @@ export interface Reading<Data> {
    * that is why it is stale: a secret it declares is not stored, or is
    * stored empty. When several are missing it names the first, in the
    * order the source declares them, so a person who stores it sees the
-   * next one at the following refresh. `undefined` while the source is
-   * fresh, or stale for any other reason. A key shows it so a person can
-   * tell a missing secret from an app that stopped answering.
+   * next one at the following refresh. It is set only while `stale` is
+   * true. It is `undefined` before the source's first fetch or connection
+   * has failed, while the data is current, and while the source is stale
+   * for any other reason. A key shows it so a person can tell a missing
+   * secret from an app that stopped answering.
    */
   readonly missingSecret: MissingSecret | undefined;
 }
