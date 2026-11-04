@@ -275,12 +275,12 @@ describe("formatReport", () => {
 });
 
 describe("the real plugin", () => {
-  it("is structurally sound, with the two roles, the reader and the seven skills", async () => {
+  it("is structurally sound, with the two roles, the reader and the eight skills", async () => {
     const files = await readPlugin(ROOT);
     expect(checkPlugin(files)).toEqual([]);
     expect(await checkExamplePlaces(ROOT)).toEqual([]);
     expect([...files.agents.keys()].sort()).toEqual([`${PLUGIN_DIR}/agents/curator.md`, `${PLUGIN_DIR}/agents/designer.md`, `${PLUGIN_DIR}/agents/reader.md`]);
-    expect([...files.skills.keys()].map((dir) => dir.split("/").at(-1)).sort()).toEqual(["arc", "before-any-code", "build-a-key", "draw-a-key", "research-before-proposing", "tell-the-user", "the-model"]);
+    expect([...files.skills.keys()].map((dir) => dir.split("/").at(-1)).sort()).toEqual(["arc", "before-any-code", "build-a-key", "draw-a-key", "research-before-proposing", "start-a-project", "tell-the-user", "the-model"]);
     for (const reader of GUIDE_READERS) {
       expect(files.markdown.has(`${PLUGIN_DIR}/${reader}`)).toBe(true);
     }
