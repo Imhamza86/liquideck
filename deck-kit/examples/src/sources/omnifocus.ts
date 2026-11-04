@@ -40,10 +40,13 @@ async function tasksDue(range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">)
     .toSorted((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
 }
 
-/** The three lists, fetched every 30 s. */
+/** How often the deck fetches the three lists. The source and every test that waits for a fetch read it here. */
+export const OMNIFOCUS_CADENCE_MS = 30_000;
+
+/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
 export const omnifocus = defineSource({
   name: "omnifocus",
-  cadenceMs: 30_000,
+  cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: async () => {
     const now = new Date();

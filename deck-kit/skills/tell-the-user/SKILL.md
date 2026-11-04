@@ -1,6 +1,6 @@
 ---
 name: tell-the-user
-description: This skill should be used when a LiquiDeck build is finished and the user is about to be told the result: after `pnpm run check` is green on a new key, dial or source, or when a design turned out not to be possible. It gives the three things the user is told and the order to tell them in.
+description: This skill should be used when a LiquiDeck build is finished and the user is about to be told the result: after `pnpm run check` and `pnpm test` are green on a new key, dial or source, or when a design turned out not to be possible. It gives the three things the user is told and the order to tell them in.
 ---
 
 # What the user is told at the end
