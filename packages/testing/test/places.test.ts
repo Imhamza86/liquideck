@@ -200,6 +200,15 @@ describe("checkPlaces", () => {
         }),
       ).toEqual([]);
     });
+
+    it("lets a source or a key fire openUrl and openApp, actions the core ships ready-made rather than ones it makes", async () => {
+      expect(
+        await violationsWith({
+          "src/sources/omnifocus.ts": 'import { openUrl } from "@liquideck/core";\nexport const openForecast = () => openUrl("omnifocus:///forecast");\n',
+          "src/keys/launcher.tsx": 'import { Words, key, openApp } from "@liquideck/core";\nexport const ghostty = key({ show: () => <Words text="Ghostty" />, tap: openApp("com.mitchellh.ghostty") });\n',
+        }),
+      ).toEqual([]);
+    });
   });
 
   describe("only-sources-and-actions-reach-the-world", () => {

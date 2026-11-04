@@ -250,10 +250,10 @@ const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
  *
  * @example
  * ```ts
- * export const apps = defineActions({
- *   openApp: action((bundleId: string) => openApplication(bundleId)),
+ * export const { completeTask } = defineActions({
+ *   completeTask: action((id: string) => omnifocus.complete(id)),
  * });
- * // A key's tap: apps.openApp("com.mitchellh.ghostty")
+ * // A key's tap: completeTask(task.id)
  * ```
  *
  * @param actions - Each action by its name.

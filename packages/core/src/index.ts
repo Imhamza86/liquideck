@@ -21,6 +21,10 @@
  * Passing one state into two factories couples them; that is the only way
  * two controls share state.
  *
+ * A press returns things to do: actions, made with `defineActions`, and
+ * messages to UI state. Two actions ship ready-made, `openUrl` and
+ * `openApp`, which open a URL or an app on the Mac.
+ *
  * Pictures are trees of a curated SVG subset; the JSX factory is `@liquideck/core/jsx-runtime`, and the test
  * deck is `@liquideck/testing`. `keySvg` also turns a key's finished tree
  * into a preview without mounting a surface.
@@ -34,6 +38,7 @@ export { defineRoles, type Role, type Roles } from "./roles.js";
 export { defineFeed, defineSource, type ConnectContext, type FeedSpec, type SourceSpec } from "./source.js";
 export type { FetchContext } from "./source-client.js";
 export { action, defineActions, type Action, type ActionGroupOptions, type ActionOptions, type ActionSpec, type Actions, type Run, type RunContext } from "./actions.js";
+export { openApp, openUrl } from "./open.js";
 export { state, type Handler, type Message, type Messages, type State, type StateSpec } from "./state.js";
 export {
   container,
