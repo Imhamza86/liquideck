@@ -12,9 +12,51 @@ import { ShownControl } from '@liquideck/core';
 import { Source } from '@liquideck/core';
 
 // @public
+export function checkPlaces(projectDir: string): Promise<readonly PlaceViolation[]>;
+
+// @public
 export interface Fired {
     readonly action: string;
     readonly payload?: unknown;
+}
+
+// @public
+export function formatPlaceViolation(violation: PlaceViolation): string;
+
+// @public
+export type PlacePath = (typeof PLACES)[number]["path"];
+
+// @public
+export type PlaceRule = "every-module-has-a-place" | "sources-know-nothing-of-the-deck" | "made-in-its-place" | "only-sources-reach-the-world";
+
+// @public
+export const PLACES: readonly [{
+    readonly path: "src/sources/";
+    readonly holds: "sources, feeds and the actions that change what they read";
+}, {
+    readonly path: "src/state/";
+    readonly holds: "the deck's own UI state, read by more than one control";
+}, {
+    readonly path: "src/keys/";
+    readonly holds: "keys, dials, the strip layer, containers, and the components they draw with";
+}, {
+    readonly path: "src/roles.ts";
+    readonly holds: "the roles controls name";
+}, {
+    readonly path: "src/style.ts";
+    readonly holds: "the deck's style";
+}, {
+    readonly path: "src/deck.ts";
+    readonly holds: "pages, placements, dials, the strip and the deck";
+}];
+
+// @public
+export interface PlaceViolation {
+    readonly file: string;
+    readonly found: string;
+    readonly instead: string;
+    readonly line: number | undefined;
+    readonly rule: PlaceRule;
 }
 
 // @public
