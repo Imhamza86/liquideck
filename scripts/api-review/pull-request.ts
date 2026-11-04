@@ -75,9 +75,9 @@ export function gatherMaterial(tools: Tools, prNumber: number): ReviewMaterial |
 
   const range = `${pr.baseRefOid}...${pr.headRefOid}`;
   // GitHub counts a rename as one changed file, so the completeness check
-  // uses git's rename detection; reports are found with it off so that a
+  // forces git's rename detection on, whatever `diff.renames` says; reports are found with it off so that a
   // report renamed away still appears under its old path.
-  const countedFiles = lines(git("diff", "--name-only", range)).length;
+  const countedFiles = lines(git("diff", "--name-only", "--find-renames", range)).length;
   const changedPaths = lines(git("diff", "--name-only", "--no-renames", range));
   if (countedFiles !== pr.changedFiles) {
     throw new Error(

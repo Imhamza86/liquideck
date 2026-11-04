@@ -107,6 +107,13 @@ describe("gatherMaterial", () => {
     expect(material?.changes.map((change) => change.report)).toEqual([REPORT]);
   });
 
+  // Copilot review on #177: the count must not depend on a machine's `diff.renames` setting.
+  it("counts a rename once even when the clone sets diff.renames=false", () => {
+    const tools = pullRequestWith(2, AFTER, 4, true);
+    tools.git("config", "diff.renames", "false");
+    expect(gatherMaterial(tools, 1)?.changes.map((change) => change.report)).toEqual([REPORT]);
+  });
+
   it("fails loudly rather than report nothing when the file list is incomplete", () => {
     const tools = pullRequestWith(3, AFTER, 500);
     expect(() => gatherMaterial(tools, 1)).toThrow(/incomplete list/);
