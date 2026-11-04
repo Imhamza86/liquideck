@@ -11,9 +11,12 @@ import deck from "../src/deck.js";
 import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
+/** The deck on a weekday morning, with OmniFocus answering the test lists. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+
 describe("the rings", () => {
   it("shows each list's count in its colour", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     expect(live.key(0, 0).shows).toEqual(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />);
     expect(live.key(0, 1).shows).toEqual(<Ring color="#ff9500" text="0" label="due today" glow={0} />);
   });
@@ -30,7 +33,7 @@ describe("the rings", () => {
   });
 
   it("opens Forecast on a hold", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     await live.key(0, 0).hold();
     expect(live.fired).toEqual([{ action: "openForecast" }]);
   });

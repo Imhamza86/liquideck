@@ -11,14 +11,17 @@ import { describe, expect, it } from "vitest";
 
 import deck from "../src/deck.js";
 
+/** The deck on a weekday morning; the counters read no source. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40" });
+
 describe("the counter", () => {
   it("shows 0 before any tap", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    const live = await started();
     expect(live.key(0, 0).shows).toEqual(<Words text="0" />);
   });
 
   it("shows 1 then 2 after two taps, and fires nothing", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    const live = await started();
     await live.key(0, 0).tap();
     expect(live.key(0, 0).texts).toEqual(["1"]);
     await live.key(0, 0).tap();
@@ -27,7 +30,7 @@ describe("the counter", () => {
   });
 
   it("counts on its own: a tap on the top-left counter leaves the one beneath the cascade at 0", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    const live = await started();
     await live.key(0, 0).tap();
     expect(live.key(1, 4).texts).toEqual(["0"]);
   });

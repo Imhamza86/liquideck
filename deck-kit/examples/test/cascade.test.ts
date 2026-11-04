@@ -10,11 +10,14 @@ import deck from "../src/deck.js";
 import { completeTask, omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
 
+/** The deck on a weekday morning, with OmniFocus answering the test lists. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+
 const words = (texts: readonly string[]) => texts.join(" ");
 
 describe("the cascade", () => {
   it("hides a task at once on Done, and shows it again when OmniFocus refuses", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     await live.key(0, 0).tap();
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
 
@@ -29,7 +32,7 @@ describe("the cascade", () => {
   });
 
   it("closes 20 s after the last tap in it", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    const live = await started();
     await live.key(0, 0).tap();
     await live.advance(20_000);
     expect(live.key(1, 0).shows).toBeNull();
