@@ -24,7 +24,7 @@
  * written into a list is that many valid elements.
  */
 
-import { DECK_AT, PAGE, asJson, isPolled, projectionJson } from "../fixtures/deck.ts";
+import { DECK_AT, PAGE, asJson, firedJson, isPolled, projectionJson } from "../fixtures/deck.ts";
 import type { LoadedDeck, ProjectionJson, RuntimeFired, RuntimeSource, RuntimeTestDeck, Shape } from "../fixtures/deck.ts";
 import { isRecord } from "../fixtures/scenario.ts";
 import type { CountKeysScenario, Question, ScenarioEvent } from "./scenario.ts";
@@ -243,7 +243,7 @@ export interface Observation {
   readonly delivered: readonly DeliveredEvent[];
   /** What the key shows after the last event, projected. */
   readonly shows: ProjectionJson;
-  /** Every action fired during the events, in order, as JSON writes it. */
+  /** Every action fired during the events, in order, as `firedJson` writes it: a date in a payload tagged `{ "$date": … }`. */
   readonly fired: readonly RuntimeFired[];
 }
 
@@ -316,7 +316,7 @@ export async function observe(loaded: LoadedDeck, key: LocatedKey, located: Loca
   return {
     delivered: delivered.map((event) => (event.type === "data" ? { ...event, data: asJson(event.data) } : event)),
     shows: projectionJson(loaded.projectTree(live.key(key.slot.row, key.slot.column).shows)),
-    fired: live.fired.map((fired) => asJson(fired) as RuntimeFired),
+    fired: live.fired.map(firedJson),
   };
 }
 

@@ -260,6 +260,46 @@ describe("the truth", () => {
   });
 });
 
+describe("the truth on a deck whose tap fires a date (#133)", () => {
+  /** The moment the stand-in's past-due key snoozes its first task until. */
+  const UNTIL = new Date("2026-11-03T17:00:00.000Z");
+
+  /** The three-key deck, but the past-due key's tap fires a snooze whose payload carries a Date. */
+  const SNOOZING: LoadedDeck = {
+    ...LOADED,
+    startDeck: async (deck, options) => {
+      const live = await LOADED.startDeck(deck, options);
+      const fired: RuntimeFired[] = [];
+      return {
+        ...live,
+        fired,
+        key: (row: number, column: number) => ({
+          ...live.key(row, column),
+          tap: () => {
+            fired.push({ action: "snooze", payload: { id: "a", until: UNTIL } });
+            return Promise.resolve();
+          },
+        }),
+      };
+    },
+  };
+
+  it("records the date tagged, so it is not recorded as the string of the same moment", async () => {
+    const located = await locateKeys(SNOOZING, SCENARIO);
+    const [tap] = SCENARIO.questions;
+    const pastDue = located.keys.get("pastDue");
+    if (tap === undefined || pastDue === undefined) {
+      throw new Error("the scenario and the deck above have these");
+    }
+    const observed = await observe(SNOOZING, pastDue, located, tap);
+    expect(observed.fired).toEqual([{ action: "snooze", payload: { id: "a", until: { $date: "2026-11-03T17:00:00.000Z" } } }]);
+    // A reader who writes the date tagged, as the prompt says, is right; one who writes the bare string is not.
+    const answer = (until: unknown): Answer => ({ id: "past-due-tap", shows: observed.shows, fired: [{ action: "snooze", payload: { id: "a", until } }], where: "src/keys/omnifocus.tsx:12" });
+    expect(scoreQuestion(tap, "0,1", observed, answer({ $date: "2026-11-03T17:00:00.000Z" })).right).toBe(true);
+    expect(scoreQuestion(tap, "0,1", observed, answer("2026-11-03T17:00:00.000Z")).right).toBe(false);
+  });
+});
+
 describe("the truth on a deck whose keys show a list's length", () => {
   // of-jsx-02: the keys check failed with "shows none of the integer fields of any source the project defines".
   const TASK = { id: "", due: "2026-11-02T09:00:00.000Z" };
@@ -343,6 +383,12 @@ describe("the prediction check", () => {
     expect(prompt).toContain("- `past-due-tap`: the key at row 0, column 1 (the pastDue key).");
     expect(prompt).toContain("the user taps the key: a short press");
     expect(prompt).not.toContain("due-soon-failure");
+  });
+
+  it("tells the reader how a date in a payload is written, and when the deck starts in UTC, so a date the deck computes can be predicted (#133)", async () => {
+    const prompt = readerPrompt(SCENARIO, await locateKeys(LOADED, SCENARIO), new Map([["past-due-tap", OBSERVED.delivered]])).replaceAll("\\`", "`");
+    expect(prompt).toContain('date in a payload as `{ "$date": "<its ISO string in UTC>" }`');
+    expect(prompt).toContain(`${DECK_AT} local time is ${new Date(DECK_AT).toISOString()}`);
   });
 
   it("tells the reader that texts has one entry per text element, never one joined string (of-obj-02: the reader joined a count and its label)", async () => {

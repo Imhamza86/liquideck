@@ -89,6 +89,35 @@ describe("a run", () => {
     expect(outcomes(exactly.watched)).toEqual(["wait:worked"]);
   });
 
+  it("is given a date in its payload as the Date the press made, and so is its expect (#133)", async () => {
+    const until = new Date("2026-11-03T09:00");
+    const ran: unknown[] = [];
+    const expected: unknown[] = [];
+    const snoozed = defineSource({ name: "snoozed", shape: { "until?": "date" }, fetch: () => Promise.resolve({ until: undefined }) });
+    const { snooze } = defineActions({
+      snooze: action(
+        (payload: { readonly until: Date }) => {
+          ran.push(payload.until);
+        },
+        {
+          expect: (payload) => {
+            expected.push(payload.until);
+            return snoozed.patch(() => ({ until: payload.until }));
+          },
+        },
+      ),
+    });
+    const { running, watched } = live(snooze({ until }));
+    tap(running, 0, 0);
+    await flush();
+    expect(outcomes(watched)).toEqual(["snooze:worked"]);
+    // The very object the press made: a Date at the same moment, never the string JSON would make of it.
+    expect(ran).toEqual([until]);
+    expect(ran[0]).toBeInstanceOf(Date);
+    expect(expected).toEqual([until]);
+    expect(expected[0]).toBeInstanceOf(Date);
+  });
+
   it("performs what it resolves to next, in order", async () => {
     const order: string[] = [];
     const { second } = defineActions({ second: action(() => { order.push("second"); }) });

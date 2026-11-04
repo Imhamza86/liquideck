@@ -212,7 +212,32 @@ export function projectionJson(projection: unknown): ProjectionJson {
   };
 }
 
-/** A value as JSON writes it, so a recorded payload compares with a written one: dates as ISO strings, nothing undefined. */
+/**
+ * A source's data as JSON writes it, so recorded data compares with written
+ * data: dates as ISO strings, nothing undefined. A date stays readable as
+ * one because the source's published schema says which fields are dates
+ * (`"date"` is published as an RFC 3339 date-time string). An action's
+ * payload has no such schema, so it is written by {@link firedJson}.
+ */
 export function asJson(value: unknown): unknown {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * An action the deck fired, as JSON, so a recorded action compares with one
+ * a scenario or a reader wrote. As {@link asJson}, but a `Date` anywhere in
+ * the payload is written `{ "$date": "<ISO 8601 in UTC>" }` (MongoDB's
+ * relaxed Extended JSON), or `{ "$date": null }` when it names no moment:
+ * a payload has no schema saying which strings are dates, so without the
+ * tag a fired `Date` would read as the string of the same moment. Already
+ * JSON, as a written action is, it comes back as it is.
+ */
+export function firedJson(fired: RuntimeFired): RuntimeFired {
+  return JSON.parse(
+    JSON.stringify(fired, function (this: unknown, key: string, written: unknown) {
+      // JSON.stringify hands the replacer a Date already turned into its string by toJSON, so the original is read from its holder.
+      const original = (this as Record<string, unknown>)[key];
+      return original instanceof Date ? { $date: Number.isNaN(original.getTime()) ? null : original.toISOString() } : written;
+    }),
+  ) as RuntimeFired;
 }
