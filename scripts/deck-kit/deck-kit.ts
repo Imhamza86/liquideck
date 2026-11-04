@@ -50,7 +50,7 @@ export const PLUGIN_DIR = "deck-kit";
 export const PLUGIN_NAME = "deck-kit";
 
 /** The places of a user project, as the model lays them out (`deck-kit/skills/the-model/SKILL.md`, "Where each thing lives") and the framework's places check holds a project to them. */
-export const LAYER_PLACES: readonly PlacePath[] = PLACES.map((place) => place.path);
+export const LAYER_PLACES: readonly PlacePath[] = PLACES;
 
 /** One of the places of a user project. */
 export type LayerPlace = PlacePath;

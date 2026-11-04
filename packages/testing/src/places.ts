@@ -18,11 +18,9 @@
  * `test/` is outside `src/` and may import anything.
  *
  * The check reads the project's modules as source text and resolves the
- * relative imports between them by path. It does not follow a path alias,
- * a package's `imports` field or an import of the project by its own name.
- * The TypeScript compiler, which every user project already has, parses
- * each module; it is loaded only when a check runs, so a test that imports
- * the test deck never loads it.
+ * relative imports between them by path. The TypeScript compiler, which
+ * every user project already has, parses each module; it is loaded only
+ * when a check runs, so a test that imports the test deck never loads it.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, posix, relative, sep } from "node:path";
@@ -30,27 +28,22 @@ import { join, posix, relative, sep } from "node:path";
 import type * as TypeScript from "typescript";
 
 /**
- * The places of a user project, relative to the project root, and what
- * each holds. A directory place ends in `/` and holds everything under it;
- * a file place is that one module.
+ * One place of a user project, by its path relative to the project root. A
+ * directory place ends in `/` and holds every module under it, at any
+ * depth; a file place is that one module and no other, so `src/deck.tsx`
+ * or `src/roles.js` is in no place.
  *
  * @public
  */
-export const PLACES = [
-  { path: "src/sources/", holds: "sources, feeds and the actions that change what they read" },
-  { path: "src/state/", holds: "the deck's own UI state, read by more than one control" },
-  { path: "src/keys/", holds: "keys, dials, the strip layer, containers, and the components they draw with" },
-  { path: "src/roles.ts", holds: "the roles controls name" },
-  { path: "src/style.ts", holds: "the deck's style" },
-  { path: "src/deck.ts", holds: "pages, placements, dials, the strip and the deck" },
-] as const;
+export type PlacePath = "src/sources/" | "src/state/" | "src/keys/" | "src/roles.ts" | "src/style.ts" | "src/deck.ts";
 
 /**
- * One place of a user project, by its path relative to the project root.
+ * The places of a user project, in the order the model lists them:
+ * sources, the deck's UI state, keys, roles, style, deck.
  *
  * @public
  */
-export type PlacePath = (typeof PLACES)[number]["path"];
+export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"];
 
 /**
  * A rule of the places, by name:
@@ -60,18 +53,34 @@ export type PlacePath = (typeof PLACES)[number]["path"];
  * - `sources-know-nothing-of-the-deck`: a module under `src/sources/`
  *   imports nothing from `src/keys/`, `src/state/`, `src/roles.ts`,
  *   `src/style.ts` or `src/deck.ts`, not even a type.
- * - `made-in-its-place`: each maker of `@liquideck/core` is imported only
- *   in the place that holds what it makes.
- * - `only-sources-reach-the-world`: outside `src/sources/`, no module
- *   spawns a process, makes an HTTP call or calls `fetch`.
+ * - `made-in-its-place`: these functions of `@liquideck/core`, imported
+ *   by name or used through a namespace import, are imported only where
+ *   what they make lives: `defineSource`, `defineFeed`, `defineActions`
+ *   and `action` in `src/sources/`; `key`, `dial`, `stripLayer` and
+ *   `container` in `src/keys/`; `state` in `src/state/` or `src/keys/`;
+ *   `defineRoles` in `src/roles.ts`; `defineStyle` in `src/style.ts`;
+ *   `defineDeck` and `page` in `src/deck.ts`. Every other export of the
+ *   package may be imported anywhere, and a type-only import is never
+ *   judged.
+ * - `only-sources-and-actions-reach-the-world`: outside `src/sources/`,
+ *   which holds the sources and their actions, no module imports
+ *   `child_process`, `http`, `https` or `http2` (with or without the
+ *   `node:` prefix) as a value, by an `import` or `export ... from`
+ *   declaration, `import(...)` or `require(...)`, and no module calls a
+ *   function by the bare name `fetch`. Nothing else is seen: a type-only
+ *   import of those modules is allowed, and a process spawned or a request
+ *   made through another package, such as execa or undici, or through
+ *   `globalThis.fetch`, passes.
  *
  * @public
  */
-export type PlaceRule = "every-module-has-a-place" | "sources-know-nothing-of-the-deck" | "made-in-its-place" | "only-sources-reach-the-world";
+export type PlaceRule = "every-module-has-a-place" | "sources-know-nothing-of-the-deck" | "made-in-its-place" | "only-sources-and-actions-reach-the-world";
 
 /**
  * One way a user project departs from its places: which file, which rule,
- * what was found there and where the thing belongs instead.
+ * what was found there and the remedy. `found` and `remedy` are wording
+ * for people to read and may change in any release; code that acts on a
+ * violation matches on `rule`, `file` and `line`.
  *
  * @public
  */
@@ -80,13 +89,23 @@ export interface PlaceViolation {
   readonly rule: PlaceRule;
   /** The module, relative to the project root with `/` separators (`src/keys/ring.tsx`). */
   readonly file: string;
-  /** The line of the import or call, from 1; `undefined` when the module as a whole is misplaced. */
+  /** The line of the import or call, from 1; `undefined` when the module as a whole is in no place. */
   readonly line: number | undefined;
-  /** What the module does that breaks the rule (`imports defineActions from @liquideck/core`). */
+  /** What the module does that breaks the rule, in words (`imports defineActions from @liquideck/core`). */
   readonly found: string;
-  /** What to do instead, naming the place the thing belongs in. */
-  readonly instead: string;
+  /** What to do about it, in words, naming the place the thing belongs in. */
+  readonly remedy: string;
 }
+
+/** What each place holds, as the model's table says it; the wording of the placement remedy. */
+const HOLDS: Readonly<Record<PlacePath, string>> = {
+  "src/sources/": "sources, feeds and the actions that change what they read",
+  "src/state/": "the deck's own UI state, read by more than one control",
+  "src/keys/": "keys, dials, the strip layer, containers, and the components they draw with",
+  "src/roles.ts": "the roles controls name",
+  "src/style.ts": "the deck's style",
+  "src/deck.ts": "pages, placements, dials, the strip and the deck",
+};
 
 /** The file extensions of a module the check reads. A declaration file (`.d.ts`) holds no code and has no place. */
 const MODULE_EXTENSION = /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/;
@@ -97,59 +116,59 @@ const DECLARATION = /\.d\.[cm]?ts$/;
 /** The source directory the places are under. */
 const SRC = "src";
 
-/** The core package, whose makers have places. */
+/** The core package, some of whose functions may be imported only in one place. */
 const CORE = "@liquideck/core";
 
 /** The places a source must import nothing from: everything the designer writes. */
 const DESIGNER_PLACES: readonly PlacePath[] = ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"];
 
 /**
- * The makers of `@liquideck/core` that have a place, each with the places
- * it may be imported in and the sentence that says where it belongs. A
- * maker not listed (a drawing component, `showPage`, `step`, the
+ * The functions of `@liquideck/core` that may be imported only in some
+ * places, each with those places and the remedy that says where it belongs.
+ * A function not listed (a drawing component, `showPage`, `step`, the
  * placements `at`, `across` and `columns`) may be imported anywhere.
  */
-const MAKERS: readonly { readonly names: readonly string[]; readonly places: readonly PlacePath[]; readonly instead: string }[] = [
+const PLACED_FUNCTIONS: readonly { readonly names: readonly string[]; readonly places: readonly PlacePath[]; readonly remedy: string }[] = [
   {
     names: ["defineSource", "defineFeed"],
     places: ["src/sources/"],
-    instead: "A source or a feed is written in src/sources/, one file per app; a key imports it and reads it with view.data(...).",
+    remedy: "A source or a feed is written in src/sources/, one file per app; a key imports it and reads it with view.data(...).",
   },
   {
     names: ["defineActions", "action"],
     places: ["src/sources/"],
-    instead: "Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.",
+    remedy: "Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.",
   },
   {
     names: ["key", "dial", "stripLayer", "container"],
     places: ["src/keys/"],
-    instead: "Keys, dials, the strip layer and containers are written in src/keys/, one design per file; src/deck.ts places them.",
+    remedy: "Keys, dials, the strip layer and containers are written in src/keys/, one design per file; src/deck.ts places them.",
   },
   {
     names: ["state"],
     places: ["src/state/", "src/keys/"],
-    instead: "UI state is made in src/state/ when it is the deck's and more than one control reads it, or in src/keys/ in a key's factory or a container's content.",
+    remedy: "UI state is made in src/state/ when it is the deck's and more than one control reads it, or in src/keys/ in a key's factory or a container's content.",
   },
-  { names: ["defineRoles"], places: ["src/roles.ts"], instead: "The roles are made in src/roles.ts; a key imports them from there." },
-  { names: ["defineStyle"], places: ["src/style.ts"], instead: "The deck's style is made in src/style.ts; src/deck.ts imports it from there." },
-  { names: ["defineDeck", "page"], places: ["src/deck.ts"], instead: "The pages and the deck are made in src/deck.ts, the one module that places controls." },
+  { names: ["defineRoles"], places: ["src/roles.ts"], remedy: "The roles are made in src/roles.ts; a key imports them from there." },
+  { names: ["defineStyle"], places: ["src/style.ts"], remedy: "The deck's style is made in src/style.ts; src/deck.ts imports it from there." },
+  { names: ["defineDeck", "page"], places: ["src/deck.ts"], remedy: "The pages and the deck are made in src/deck.ts, the one module that places controls." },
 ];
 
 /** The Node modules through which code reaches outside: a process spawn (and `osascript` with it) and an HTTP call. */
 const WORLD_MODULES: ReadonlySet<string> = new Set(["child_process", "http", "https", "http2"]);
 
-/** What a module outside `src/sources/` does instead of reaching the world. */
-const WORLD_INSTEAD = "Only a source or an action reaches outside the deck; write it in src/sources/, and read its data through view.data(...) or fire the action from a press.";
+/** The remedy for a module outside `src/sources/` that reaches the world. */
+const WORLD_REMEDY = "Only a source or an action reaches outside the deck; write it in src/sources/, and read its data through view.data(...) or fire the action from a press.";
 
-/** What to do with a module that sits in no place. */
-const PLACEMENT_INSTEAD = `Move it to the place of what it holds: ${PLACES.map((place) => `${place.path} (${place.holds})`).join("; ")}.`;
+/** The remedy for a module that sits in no place. */
+const PLACEMENT_REMEDY = `Move it to the place of what it holds: ${PLACES.map((place) => `${place} (${HOLDS[place]})`).join("; ")}.`;
 
-/** What a source does instead of importing from the designer's places. */
-const SOURCE_INSTEAD = `A source, a feed or an action imports nothing the designer writes (${DESIGNER_PLACES.join(", ")}); keep what both need in src/sources/, and let the designer's module import it from there.`;
+/** The remedy for a source that imports from the designer's places. */
+const SOURCE_REMEDY = `A source, a feed or an action imports nothing the designer writes (${DESIGNER_PLACES.join(", ")}); keep what both need in src/sources/, and let the designer's module import it from there.`;
 
 /** The place a path relative to the project root sits in, if any. A file place matches only its own path. */
 function placeOf(path: string): PlacePath | undefined {
-  return PLACES.find((place) => (place.path.endsWith("/") ? path.startsWith(place.path) : path === place.path))?.path;
+  return PLACES.find((place) => (place.endsWith("/") ? path.startsWith(place) : path === place));
 }
 
 /**
@@ -159,7 +178,7 @@ function placeOf(path: string): PlacePath | undefined {
  */
 function placeOfTarget(target: string): PlacePath | undefined {
   const stem = target.replace(MODULE_EXTENSION, "");
-  return PLACES.find((place) => (place.path.endsWith("/") ? `${target}/`.startsWith(place.path) : stem === place.path.replace(MODULE_EXTENSION, "")))?.path;
+  return PLACES.find((place) => (place.endsWith("/") ? `${target}/`.startsWith(place) : stem === place.replace(MODULE_EXTENSION, "")));
 }
 
 /** One import a module makes, as written. */
@@ -170,8 +189,8 @@ interface ModuleImport {
   readonly typeOnly: boolean;
 }
 
-/** One use of a maker of `@liquideck/core`: a named import, or a property of a namespace import. */
-interface MakerUse {
+/** One value imported from `@liquideck/core`: a named import, or a property of a namespace import. */
+interface CoreImport {
   readonly name: string;
   readonly line: number;
 }
@@ -179,7 +198,7 @@ interface MakerUse {
 /** What the check needs of one module. */
 interface ModuleFacts {
   readonly imports: readonly ModuleImport[];
-  readonly makers: readonly MakerUse[];
+  readonly coreImports: readonly CoreImport[];
   /** The lines that call the global `fetch`. */
   readonly fetches: readonly number[];
 }
@@ -204,12 +223,12 @@ function scriptKind(ts: typeof TypeScript, file: string): TypeScript.ScriptKind 
   return ts.ScriptKind.TS;
 }
 
-/** Parse one module and collect its imports, its uses of core's makers and its calls to `fetch`. */
+/** Parse one module and collect its imports, the values it imports from `@liquideck/core` and its calls to `fetch`. */
 function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFacts {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
   const lineOf = (node: TypeScript.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const imports: ModuleImport[] = [];
-  const makers: MakerUse[] = [];
+  const coreImports: CoreImport[] = [];
   const fetches: number[] = [];
   const coreNamespaces = new Set<string>();
 
@@ -222,7 +241,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
         coreNamespaces.add(bindings.name.text);
       } else {
         for (const element of bindings.elements) {
-          if (!element.isTypeOnly) makers.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element) });
+          if (!element.isTypeOnly) coreImports.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element) });
         }
       }
     }
@@ -250,12 +269,12 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
         fetches.push(lineOf(node));
       }
     } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && coreNamespaces.has(node.expression.text)) {
-      makers.push({ name: node.name.text, line: lineOf(node) });
+      coreImports.push({ name: node.name.text, line: lineOf(node) });
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { imports, makers, fetches };
+  return { imports, coreImports, fetches };
 }
 
 /** The violations of one module that sits in `place`. */
@@ -266,21 +285,21 @@ function violationsOf(file: string, place: PlacePath, facts: ModuleFacts): Place
     if (specifier.startsWith("./") || specifier.startsWith("../")) {
       const target = placeOfTarget(posix.normalize(posix.join(posix.dirname(file), specifier)));
       if (isSource && target !== undefined && DESIGNER_PLACES.includes(target)) {
-        violations.push({ rule: "sources-know-nothing-of-the-deck", file, line, found: `imports ${specifier}, which is in ${target}`, instead: SOURCE_INSTEAD });
+        violations.push({ rule: "sources-know-nothing-of-the-deck", file, line, found: `imports ${specifier}, which is in ${target}`, remedy: SOURCE_REMEDY });
       }
     } else if (!isSource && !typeOnly && WORLD_MODULES.has(specifier.replace(/^node:/, ""))) {
-      violations.push({ rule: "only-sources-reach-the-world", file, line, found: `imports ${specifier}`, instead: WORLD_INSTEAD });
+      violations.push({ rule: "only-sources-and-actions-reach-the-world", file, line, found: `imports ${specifier}`, remedy: WORLD_REMEDY });
     }
   }
   if (!isSource) {
     for (const line of facts.fetches) {
-      violations.push({ rule: "only-sources-reach-the-world", file, line, found: "calls fetch", instead: WORLD_INSTEAD });
+      violations.push({ rule: "only-sources-and-actions-reach-the-world", file, line, found: "calls fetch", remedy: WORLD_REMEDY });
     }
   }
-  for (const { name, line } of facts.makers) {
-    const maker = MAKERS.find((each) => each.names.includes(name));
-    if (maker !== undefined && !maker.places.includes(place)) {
-      violations.push({ rule: "made-in-its-place", file, line, found: `imports ${name} from ${CORE}`, instead: maker.instead });
+  for (const { name, line } of facts.coreImports) {
+    const placed = PLACED_FUNCTIONS.find((each) => each.names.includes(name));
+    if (placed !== undefined && !placed.places.includes(place)) {
+      violations.push({ rule: "made-in-its-place", file, line, found: `imports ${name} from ${CORE}`, remedy: placed.remedy });
     }
   }
   return violations;
@@ -309,12 +328,20 @@ function byFileAndLine(a: PlaceViolation, b: PlaceViolation): number {
  * Check a user project against its places.
  *
  * Reads every module under `src/` (TypeScript and JavaScript, JSX
- * included; declaration files skipped) and reports each that sits in no
- * place, and each import or call in a placed module that breaks a rule of
- * {@link PlaceRule}. A module in no place is reported once, for where it
- * is; its imports are judged once it is in a place.
+ * included) and reports each that sits in no place, and each import or
+ * call in a placed module that breaks a rule of {@link PlaceRule}. A module
+ * in no place is reported once, for where it is; its imports are judged
+ * once it is in a place.
  *
- * @param projectDir - The user project's root, the directory holding `src/`.
+ * What it does not see: anything outside `src/` (so `test/` may import
+ * anything), any `node_modules` directory under `src/`, and declaration
+ * files (`.d.ts`). It resolves only relative imports (`./` and `../`), by
+ * path, so an import through a `tsconfig.json` path alias, a `#` import
+ * from the package's `imports` field, or an import of the project by its
+ * own package name is not followed, and a source importing the designer's
+ * modules that way is not reported.
+ *
+ * @param projectDir - The user project's root, the directory holding `src/`. A relative path is resolved against the current working directory.
  * @returns Every violation, sorted by file and line; empty when the project keeps to its places.
  * @throws Error when `projectDir` has no `src/` directory, or the project has no `typescript` package to parse with.
  *
@@ -330,7 +357,7 @@ export async function checkPlaces(projectDir: string): Promise<readonly PlaceVio
   for (const file of await modulesUnder(projectDir, srcDir)) {
     const place = placeOf(file);
     if (place === undefined) {
-      violations.push({ rule: "every-module-has-a-place", file, line: undefined, found: "is in no place", instead: PLACEMENT_INSTEAD });
+      violations.push({ rule: "every-module-has-a-place", file, line: undefined, found: "is in no place", remedy: PLACEMENT_REMEDY });
       continue;
     }
     violations.push(...violationsOf(file, place, readFacts(ts, file, await readFile(join(projectDir, file), "utf8"))));
@@ -339,17 +366,22 @@ export async function checkPlaces(projectDir: string): Promise<readonly PlaceVio
 }
 
 /**
- * A violation as one line: the file and line, what was found, the rule in
- * parentheses, and what to do instead.
+ * A violation as one line: where it is, what was found, the rule in
+ * parentheses, and the remedy. Where it is means the file and its line,
+ * or the file alone for a module in no place.
  *
- * `src/keys/ring.tsx:4: imports defineActions from @liquideck/core (made-in-its-place). Actions are written beside …`
+ * @example
+ * ```
+ * src/keys/ring.tsx:4: imports defineActions from @liquideck/core (made-in-its-place). Actions are written beside …
+ * src/helpers.ts: is in no place (every-module-has-a-place). Move it to the place of what it holds: …
+ * ```
  *
- * @param violation - The violation.
+ * @param violation - The violation to print, as {@link checkPlaces} reported it.
  * @returns One line, without a trailing newline.
  *
  * @public
  */
 export function formatPlaceViolation(violation: PlaceViolation): string {
   const where = violation.line === undefined ? violation.file : `${violation.file}:${String(violation.line)}`;
-  return `${where}: ${violation.found} (${violation.rule}). ${violation.instead}`;
+  return `${where}: ${violation.found} (${violation.rule}). ${violation.remedy}`;
 }

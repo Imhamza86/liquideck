@@ -145,10 +145,13 @@ Each verdict's message starts with the check's name.
   `checkPlaces` from `@liquideck/testing`, the check the project's own
   `check:places` script runs (`liquideck-testing places`). Every module
   must sit in a place, a source must import nothing the designer writes,
-  each maker of `@liquideck/core` must be imported in the place that holds
-  what it makes, and only a source may spawn a process, make an HTTP call
-  or call `fetch`. The message lists each violation with its file and
-  line, the rule, and where the thing belongs.
+  the functions of `@liquideck/core` that make a part of the deck
+  (`defineSource`, `defineActions`, `key`, `state`, `defineDeck` and the
+  rest) must be imported in the place that holds what they make, and
+  only a module in `src/sources/` may import `child_process`, `http`,
+  `https` or `http2` as a value, or call `fetch` by that name. The
+  message lists each violation with its file and line, the rule, and
+  where the thing belongs.
 - **keys.** The copy's `src/deck.ts` is bundled with esbuild together with
   every module under `src/` and the project's own `startDeck` and
   `projectTree`, so the deck runs on the framework the project installed

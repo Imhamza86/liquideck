@@ -303,8 +303,9 @@ belongs, and it holds the project to these rules:
   `src/sources/`, controls in `src/keys/`, UI state in `src/state/` or in a
   key's factory or a container's content, and the roles, the style, the
   pages and the deck in their own files;
-- only a source or an action spawns a process, makes an HTTP call or calls
-  `fetch`.
+- only a source or an action imports `child_process`, `http`, `https` or
+  `http2`, or calls `fetch`. A process or a request made through another
+  package passes the check, and still belongs in a source.
 
 Before you say you are done, also read your imports for what the check
 cannot see: a key imports only the sources and actions it reads and fires.

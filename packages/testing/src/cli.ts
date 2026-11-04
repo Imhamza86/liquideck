@@ -16,7 +16,7 @@
 
 import { checkPlaces, formatPlaceViolation, PLACES } from "./places.js";
 
-const USAGE = `Usage: liquideck-testing places\n  Checks the project in the current directory against its places: ${PLACES.map((place) => place.path).join(", ")}.`;
+const USAGE = `Usage: liquideck-testing places\n  Checks the project in the current directory against its places: ${PLACES.join(", ")}.`;
 
 const args = process.argv.slice(2);
 if (args.length !== 1 || args[0] !== "places") {

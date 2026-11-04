@@ -9,6 +9,8 @@
  * @see ../../../deck-kit/agents/designer.md "Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own."
  * @see ../../../deck-kit/agents/curator.md "a source or an action imports nothing the designer writes"
  */
+import { relative } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { PLACES, checkPlaces, formatPlaceViolation, type PlaceViolation } from "../src/index.js";
@@ -29,7 +31,7 @@ const brief = (violations: readonly PlaceViolation[]): string[] => violations.ma
 
 describe("PLACES", () => {
   it("names the six places of a user project, as the model's table does", () => {
-    expect(PLACES.map((place) => place.path)).toEqual(["src/sources/", "src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"]);
+    expect(PLACES).toEqual(["src/sources/", "src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"]);
   });
 });
 
@@ -50,9 +52,16 @@ describe("checkPlaces", () => {
         "src/index.ts:undefined every-module-has-a-place is in no place",
         "src/shared/domain.ts:undefined every-module-has-a-place is in no place",
       ]);
-      // Where it belongs: the place of what it holds, each named with what it holds.
-      for (const place of PLACES) {
-        expect(violations[0]?.instead).toContain(`${place.path} (${place.holds})`);
+      // Where it belongs: the place of what it holds, each named with what it holds, as the model's table says it.
+      for (const place of [
+        "src/sources/ (sources, feeds and the actions that change what they read)",
+        "src/state/ (the deck's own UI state, read by more than one control)",
+        "src/keys/ (keys, dials, the strip layer, containers, and the components they draw with)",
+        "src/roles.ts (the roles controls name)",
+        "src/style.ts (the deck's style)",
+        "src/deck.ts (pages, placements, dials, the strip and the deck)",
+      ]) {
+        expect(violations[0]?.remedy).toContain(place);
       }
     });
 
@@ -84,7 +93,7 @@ describe("checkPlaces", () => {
         "src/sources/mixed.ts:6 sources-know-nothing-of-the-deck imports ../deck.js, which is in src/deck.ts",
         "src/sources/mixed.ts:7 sources-know-nothing-of-the-deck imports ../keys/tasks.js, which is in src/keys/",
       ]);
-      expect(violations[0]?.instead).toMatch(/keep what both need in src\/sources\//);
+      expect(violations[0]?.remedy).toMatch(/keep what both need in src\/sources\//);
     });
 
     it("lets a source import another source, and a key, the state and the deck import a source", async () => {
@@ -115,8 +124,8 @@ describe("checkPlaces", () => {
         "src/keys/launch.tsx:1 made-in-its-place imports defineFeed from @liquideck/core",
         "src/keys/launch.tsx:1 made-in-its-place imports defineSource from @liquideck/core",
       ]);
-      expect(violations[0]?.instead).toBe("Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.");
-      expect(violations[3]?.instead).toMatch(/^A source or a feed is written in src\/sources\//);
+      expect(violations[0]?.remedy).toBe("Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.");
+      expect(violations[3]?.remedy).toMatch(/^A source or a feed is written in src\/sources\//);
     });
 
     it("reports a control made outside src/keys/, and UI state made outside src/state/ and src/keys/", async () => {
@@ -137,7 +146,7 @@ describe("checkPlaces", () => {
 
     it("reports the roles, the style, a page or the deck made outside their own files", async () => {
       const violations = await violationsWith({ "src/keys/everything.ts": 'import { defineDeck, defineRoles, defineStyle, page } from "@liquideck/core";\nvoid [defineDeck, defineRoles, defineStyle, page];\n' });
-      expect(violations.map((each) => [each.found, each.instead])).toEqual([
+      expect(violations.map((each) => [each.found, each.remedy])).toEqual([
         ["imports defineDeck from @liquideck/core", "The pages and the deck are made in src/deck.ts, the one module that places controls."],
         ["imports defineRoles from @liquideck/core", "The roles are made in src/roles.ts; a key imports them from there."],
         ["imports defineStyle from @liquideck/core", "The deck's style is made in src/style.ts; src/deck.ts imports it from there."],
@@ -145,12 +154,12 @@ describe("checkPlaces", () => {
       ]);
     });
 
-    it("sees a maker reached through a namespace import, at the line it is used", async () => {
+    it("sees a placed function reached through a namespace import, at the line it is used", async () => {
       const violations = await violationsWith({ "src/keys/ns.ts": 'import * as core from "@liquideck/core";\n\nexport const tasks = core.defineSource;\nexport const words = core.Words;\n' });
       expect(brief(violations)).toEqual(["src/keys/ns.ts:3 made-in-its-place imports defineSource from @liquideck/core"]);
     });
 
-    it("ignores a type-only import, and the makers the model gives no place: drawing, placements, showPage, step", async () => {
+    it("ignores a type-only import, and the functions the model gives no place: drawing, placements, showPage, step", async () => {
       expect(
         await violationsWith({
           "src/keys/types.ts": 'import type { action, defineSource } from "@liquideck/core";\nimport { type defineActions, Words, across, at, columns, showPage, step } from "@liquideck/core";\nexport type T = typeof action | typeof defineSource | typeof defineActions;\nvoid [Words, across, at, columns, showPage, step];\n',
@@ -159,7 +168,7 @@ describe("checkPlaces", () => {
     });
   });
 
-  describe("only-sources-reach-the-world", () => {
+  describe("only-sources-and-actions-reach-the-world", () => {
     it("reports a process spawn, an HTTP call or a fetch outside src/sources/", async () => {
       const violations = await violationsWith({
         "src/keys/reach.tsx": [
@@ -175,15 +184,15 @@ describe("checkPlaces", () => {
         "src/state/load.ts": 'export const load = async () => (await import("node:child_process")).execFile;\n',
       });
       expect(brief(violations)).toEqual([
-        "src/keys/reach.tsx:1 only-sources-reach-the-world imports node:child_process",
-        "src/keys/reach.tsx:2 only-sources-reach-the-world imports child_process",
-        "src/keys/reach.tsx:3 only-sources-reach-the-world imports node:https",
-        "src/keys/reach.tsx:4 only-sources-reach-the-world imports http",
-        "src/keys/reach.tsx:5 only-sources-reach-the-world imports node:http2",
-        "src/keys/reach.tsx:6 only-sources-reach-the-world calls fetch",
-        "src/state/load.ts:1 only-sources-reach-the-world imports node:child_process",
+        "src/keys/reach.tsx:1 only-sources-and-actions-reach-the-world imports node:child_process",
+        "src/keys/reach.tsx:2 only-sources-and-actions-reach-the-world imports child_process",
+        "src/keys/reach.tsx:3 only-sources-and-actions-reach-the-world imports node:https",
+        "src/keys/reach.tsx:4 only-sources-and-actions-reach-the-world imports http",
+        "src/keys/reach.tsx:5 only-sources-and-actions-reach-the-world imports node:http2",
+        "src/keys/reach.tsx:6 only-sources-and-actions-reach-the-world calls fetch",
+        "src/state/load.ts:1 only-sources-and-actions-reach-the-world imports node:child_process",
       ]);
-      expect(violations[0]?.instead).toMatch(/^Only a source or an action reaches outside the deck; write it in src\/sources\/, and read its data through view\.data/);
+      expect(violations[0]?.remedy).toMatch(/^Only a source or an action reaches outside the deck; write it in src\/sources\/, and read its data through view\.data/);
     });
 
     it("lets a source reach the world, and anyone import only a type from an HTTP module", async () => {
@@ -201,6 +210,16 @@ describe("checkPlaces", () => {
     expect(violations.map((each) => `${each.file}:${String(each.line)}`)).toEqual(["src/a.ts:undefined", "src/keys/a.ts:3", "src/keys/b.ts:1", "src/keys/b.ts:2"]);
   });
 
+  it("takes a project directory relative to the current working directory, and reports files relative to the project", async () => {
+    const project = await writeProject({ ...IN_PLACE, "src/helpers.ts": "export {};\n" });
+    try {
+      const violations = await checkPlaces(relative(process.cwd(), project.dir));
+      expect(brief(violations)).toEqual(["src/helpers.ts:undefined every-module-has-a-place is in no place"]);
+    } finally {
+      await project.remove();
+    }
+  });
+
   it("refuses a directory with no src/", async () => {
     const project = await writeProject({ "test/a.test.ts": "export {};\n" });
     try {
@@ -213,12 +232,12 @@ describe("checkPlaces", () => {
 
 describe("formatPlaceViolation", () => {
   it("prints the file and line, what was found, the rule, and what to do instead", () => {
-    expect(formatPlaceViolation({ rule: "made-in-its-place", file: "src/keys/a.ts", line: 4, found: "imports page from @liquideck/core", instead: "Do this." })).toBe(
+    expect(formatPlaceViolation({ rule: "made-in-its-place", file: "src/keys/a.ts", line: 4, found: "imports page from @liquideck/core", remedy: "Do this." })).toBe(
       "src/keys/a.ts:4: imports page from @liquideck/core (made-in-its-place). Do this.",
     );
   });
 
   it("prints the file alone for a module out of place", () => {
-    expect(formatPlaceViolation({ rule: "every-module-has-a-place", file: "src/a.ts", line: undefined, found: "is in no place", instead: "Move it." })).toBe("src/a.ts: is in no place (every-module-has-a-place). Move it.");
+    expect(formatPlaceViolation({ rule: "every-module-has-a-place", file: "src/a.ts", line: undefined, found: "is in no place", remedy: "Move it." })).toBe("src/a.ts: is in no place (every-module-has-a-place). Move it.");
   });
 });
