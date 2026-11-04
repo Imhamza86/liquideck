@@ -24,6 +24,7 @@ What it shows, and which skill explains it:
 | `src/keys/night.tsx`, `src/keys/pages.tsx` | a key sending a message; a key placed on two pages | `build-a-key` |
 | `src/roles.ts`, `src/style.ts` | the deck style, a table by look and role | `draw-a-key` |
 | `src/deck.ts` | pages, placements, a dial, the strip and the style | `build-a-key` |
-| `test/` | the test deck: data served, presses, the clock, failed runs, the style | `build-a-key` |
+| `test/omnifocus.test.ts` | a source's fetch logic, on a stand-in for the client's call | `build-a-key` |
+| `test/` | the rest: the test deck, with data served, presses, the clock, failed runs, the style | `build-a-key` |
 
 The sources import `@ofocus/sdk` and Node's own modules, as a real deck's would.
