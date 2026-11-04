@@ -104,18 +104,46 @@ The run's rules:
 
 The `keys` check reads a count wherever a valid deck puts it: a number
 field (`integer` or `number`), a list's length, or tasks with due dates the
-key counts against the clock. For tasks, the runner serves each state's
-tasks due when its key's `due` in `scenario.json` says: past due at noon the
-day before, due today later the same day, due soon at the nearest moment
-after today that the deck's own due-soon window counts. Its verdict has
-three values. `true`: every key is found, shows its count and fires.
-`false`: the deck is wrong, such as a key that counts today's tasks under a
-past-due label. `null`: not judged, because a key's count is in data the
-runner cannot serve, such as a feed, a count written as a string, tasks
-carrying two dates, or a list without dates the key filters. The message gives the reason and the
-source's shape. A `null` run is neither a pass nor a failure of the
-framework, and its questions on that key are left unscored with the same
-reason.
+key counts against the clock. A task's due date is a `date`, or a string
+field named for a due date, which the runner serves ISO dates; among
+several dates, as `@macts/omnifocus`'s `Task` carries, the due date is
+found by its name and every other date is left out, or set long past when
+it must be given. Every deck runs at 10:40 on 2 November 2026 in
+`Pacific/Kiritimati`, whatever zone the machine scoring it is in, so a deck
+that works out days in UTC counts the wrong day and fails.
+
+A count is read as a count: the runner serves different numbers and looks
+for a number on the key that follows them, never a digit in a label such
+as "2d". Every number it serves is at most 9, so a key that caps its
+display at "9+" reads correctly. For tasks, the runner serves tasks due at
+moments from a month ago to two months out, and tasks with no due date, and
+judges each key's window against its state:
+
+- past due counts every task due on an earlier day, a month back included,
+  and none due later;
+- due today counts every task due today after the clock, to just before
+  midnight, and none due on another day;
+- due soon counts a run of days after today, of the deck's choosing, with
+  no gap. It may include today, as OmniFocus's Due Soon does: its count is
+  then today's and soon's together, and the message says so. It never
+  counts a past-due task;
+- a task due today before the clock is past due or due today, as the deck
+  draws the line, and counted by one key only;
+- no key counts a task with no due date, or one due two months out.
+
+It then serves three sets of counts at once, the scenario's and two of 1,
+2 and 4 in turn, so no count is the sum of others, with tasks no key counts
+among them, and each key must show its own count in every set.
+
+Its verdict has three values. `true`: every key is found, counts its
+state, shows its count and fires. `false`: the deck is wrong, such as a
+key that counts today's tasks under a past-due label, or a key that shows
+a constant or nothing. `null`: not judged, because a key's count follows
+data the runner cannot serve a count through, which the runner finds by
+trying: a string field, a feed's events, or tasks among whose dates none is
+named for a due date. The message gives the reason and the source's shape.
+A `null` run is neither a pass nor a failure of the framework, and its
+questions on that key are left unscored with the same reason.
 
 ## Results kept as history
 
@@ -133,18 +161,32 @@ change affects.
 
 ### 2026-11-04: counts read wherever a deck puts them, Dana's setup settled, a starter that reaches the deck
 
-Three changes, together, before the second baseline. The first baseline
-(`jsx-01` to `jsx-03`) ran before all three.
+Four changes, together, before the second baseline. The first baseline
+(`jsx-01` to `jsx-03`) ran before all four.
 
-- **The runner reads more decks** (`scripts/evals/truth.ts`). A count in a
-  `number` field, or worked out in the key from tasks with due dates, is
-  now found and served, and a deck the runner cannot read is reported as
-  not judged rather than as failing. This affects the `keys` check and how
-  many prediction questions are observed and scored: the first baseline's
-  `jsx-01` and `jsx-03` failed `keys` and lost 8 and 4 questions only
-  because of this. A deck that keeps one list of tasks per state is now
-  served tasks carrying their state's due date, so the data the reader is
-  shown differs. What the agent sees and may do is unchanged.
+- **The runner reads more decks, and judges a dated deck's windows**
+  (`scripts/evals/truth.ts`). A count in a `number` field, or worked out in
+  the key from tasks with due dates (as dates or ISO strings, beside other
+  dates such as `@macts/omnifocus`'s), is now found and served. Each dated
+  key's window is judged against its state, a count is read only where it
+  follows what is served, and a due-soon key that includes today is right.
+  A key whose count follows a string or a feed is not judged, rather than
+  failing; one that shows a constant or nothing fails. This affects the
+  `keys` check and how many prediction questions are observed and scored:
+  the first baseline's `jsx-01` and `jsx-03` failed `keys` and lost 8 and
+  4 questions only because of this. A question on a deck that counts
+  tasks now serves each state's tasks spread across its span (past-due
+  tasks due yesterday, 5 days and 30 days ago), and a deck that keeps one
+  list of tasks per state is served tasks carrying their state's due date,
+  so the data the reader is shown differs. What the agent sees and may do
+  is unchanged.
+- **Every deck is scored in one zone** (`SCORING_ZONE` in
+  `scripts/evals/truth.ts`). The first baseline's decks ran in the zone of
+  the machine that scored them; every deck now runs at its clock in
+  `Pacific/Kiritimati`, and the `keys` message names the clock and the
+  zone. The reader's prompt names the zone and the instant the deck's
+  clock starts at, so a reader predicting a date the deck works out is
+  told the zone it runs in.
 - **Dana's setup is settled** (`persona` in `scenario.json`, and
   "Answering about Dana's setup" above). Dana has OmniFocus Pro and no
   custom perspectives, and every other setup question gets "I don't know,

@@ -371,21 +371,24 @@ When no wanted key is found, no question can be observed, so `score.ts`
 does not dispatch the reader and leaves every question unscored with the
 reason. A key's count may be a number field of its source (`integer` or
 `number`), the length of a list field (a probe or a count written into a
-list is that many valid elements), or the items of a list whose items carry
-one date, counted by the key against the clock. The runner learns which
-moments such a key counts by serving items due at each moment it tries,
-set from the deck's clock in local time (noon the day before, later the
-same day, then from early tomorrow to a month out), and serves a count as
-that many items due at the key's `due`: noon the day before for `past`,
-later the same day for `today`, and for `soon` the nearest moment after
-the day that the key counts, so a task due soon lands in the deck's own
-window. It never takes a key's label for which items it counts, so a key
-that counts today's tasks under a past-due label shows the wrong count and
-fails.
+list is that many valid elements), or the items of a list whose items say
+when each is due (a `date`, or a string field named for a due date, served
+an ISO date), counted by the key against the clock. Every number the
+runner serves is at most 9, and a count is read only where the key shows a
+number that follows what is served, so a digit in a label is never taken
+for a count and a display capped at 9+ still reads. The runner learns
+which moments a dated key counts by serving items due at each of a set of
+moments around the deck's clock, from a month ago to two months out, and
+items with no due date, and judges the key's window against its state's
+`due` (see `DueSpan` in `scripts/evals/scenario.ts`). It never takes a
+key's label for which items it counts, so a key that counts today's tasks
+under a past-due label fails. Every deck runs at its clock in one zone,
+`SCORING_ZONE`, whatever zone the machine is in.
 
-The `keys` verdict is `null`, not judged, when a key's count is in data
-the runner cannot serve: a feed, a string field (a count written as
-text), a list whose items carry two dates, or a list whose items carry no
-date and which the key filters. Its message gives
-the reason and the source's shape, and its questions are left unscored
-with the same reason. It is neither a pass nor a failure.
+The `keys` verdict is `null`, not judged, when a key's count follows data
+the runner cannot serve a count through, which it finds by trying: a string
+field (a count written as text), a feed's events, or a list whose items
+carry several dates and none named for a due date. A key that shows a
+constant, or nothing, is wrong. The message gives the reason and the
+source's shape, and the key's questions are left unscored with the same
+reason. It is neither a pass nor a failure.
