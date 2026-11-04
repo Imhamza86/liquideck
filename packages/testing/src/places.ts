@@ -38,7 +38,8 @@ import type * as TypeScript from "typescript";
 export type PlacePath = "src/sources/" | "src/state/" | "src/keys/" | "src/roles.ts" | "src/style.ts" | "src/deck.ts";
 
 /**
- * The places of a user project, in the order the model lists them:
+ * The places of a user project, each once, in the order of the table in
+ * deck-kit's `the-model` skill, "Where each thing lives in the project":
  * sources, the deck's UI state, keys, roles, style, deck.
  *
  * @public
@@ -91,7 +92,7 @@ export interface PlaceViolation {
   readonly file: string;
   /** The line of the import or call, from 1; `undefined` when the module as a whole is in no place. */
   readonly line: number | undefined;
-  /** What the module does that breaks the rule, in words (`imports defineActions from @liquideck/core`). */
+  /** What was found in the module, in words: what it imports or calls (`imports defineActions from @liquideck/core`, `calls fetch`), or that it `is in no place`. */
   readonly found: string;
   /** What to do about it, in words, naming the place the thing belongs in. */
   readonly remedy: string;
@@ -206,11 +207,11 @@ interface ModuleFacts {
 /** The TypeScript compiler, loaded once, on the first check. */
 let compiler: Promise<typeof TypeScript> | undefined;
 
-/** Load the TypeScript compiler, saying what is missing when the project has none. */
+/** Load the TypeScript compiler, this package's peer dependency, saying what is missing when it cannot be loaded. */
 function loadCompiler(): Promise<typeof TypeScript> {
   const loading = (compiler ??= import("typescript").catch((error: unknown) => {
     compiler = undefined;
-    throw new Error(`checking the places needs the typescript package installed in the project: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`checking the places needs typescript, a peer dependency of @liquideck/testing: ${error instanceof Error ? error.message : String(error)}`);
   }));
   return loading;
 }
@@ -342,8 +343,15 @@ function byFileAndLine(a: PlaceViolation, b: PlaceViolation): number {
  * modules that way is not reported.
  *
  * @param projectDir - The user project's root, the directory holding `src/`. A relative path is resolved against the current working directory.
- * @returns Every violation, sorted by file and line; empty when the project keeps to its places.
- * @throws Error when `projectDir` has no `src/` directory, or the project has no `typescript` package to parse with.
+ * @returns Every violation, sorted by file and line; empty when the project keeps to its places. Rejects with an Error when `projectDir` has no `src/` directory, or when `typescript`, this package's peer dependency, cannot be loaded.
+ *
+ * @example
+ * ```ts
+ * const violations = await checkPlaces(dir);
+ * for (const violation of violations) {
+ *   console.error(formatPlaceViolation(violation));
+ * }
+ * ```
  *
  * @public
  */
