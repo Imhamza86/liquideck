@@ -54,6 +54,7 @@ Never guess a claim you could not check: say it is unverified. A user who hears 
 - **The rule first.** Anything that changes the world and must later be undone lives in the world as data. A timer that must end, a mode that must be turned off, a keep-awake: the action writes it to the world (the app, a record file the deck owns, a Focus mode), and a source reads it back. Then nothing is owed when the deck is unplugged, and every key that shows it agrees.
 - **What it expects.** An action that changes what a source reads says what the data becomes, with `expect: (payload) => source.patch((data) => …)`. The deck shows that at once and drops it if the action fails, so the designer never keeps a pending write.
 - **Failure.** An action's run rejects when it fails, and catches nothing to hide the failure.
+- **Debugging.** What a run writes to the console reaches the deck's log beside its failures: the plugin's log on the device, the browser's console in the simulator. Never write a secret's value.
 - **Groups.** Secrets the actions need are declared once on their group, `defineActions({ secrets: ["goveeApiKey"] }, { … })`. Actions that supersede each other (start, pause, reset) are one `exclusive` group. A wait is `after(ms)` from the run's context, on the deck's clock. One action chains another by returning it.
 
 ## Secrets

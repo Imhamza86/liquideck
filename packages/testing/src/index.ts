@@ -24,7 +24,13 @@
  * fetch of a source nothing served stays open until the test serves it, so
  * the source reads as `undefined`, not stale. A feed's connection delivers
  * the events the test emits, and the deck connects again after `disconnect`
- * as it would to a real feed.
+ * as it would to a real feed. A secret the test says is missing
+ * (`missingSecrets`) fails what declares it, as the live world would, so a
+ * key can be tested for how it shows a missing secret.
+ *
+ * What the deck logs (a failed fetch, connection or run, a recovery, an
+ * event outside a feed's shape) is kept in `logged`, so a test reads it the
+ * way a person reads the plugin's log.
  *
  * Every verb that returns a promise reports a refusal by rejecting, never
  * by throwing.
@@ -39,6 +45,7 @@
  */
 import {
   HOLD_MS,
+  MissingSecretError,
   mountDeck,
   type Action,
   type Connection,
@@ -188,6 +195,25 @@ export interface TestDeck {
   /** Every action presses fired so far, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /**
+   * Every line the deck itself logged so far, in order, each one whole line:
+   *
+   * - a source's failed fetch or a feed's failed connection, once per
+   *   reason: `<source>: <why>`, such as
+   *   `counts: fetched data outside its shape: …`;
+   * - its recovery: `<source>: recovered`;
+   * - an event outside a feed's shape:
+   *   `<feed>: an event outside its shape was dropped: …`;
+   * - a failed run: `<action> failed: <why>`.
+   *
+   * On the device the
+   * plugin's log holds more, which never appears here: an action's console
+   * output, since the test deck runs no action, and the surface's own lines
+   * (a refused press, a failed image command or page request), since the
+   * test deck has no surface and rejects a refusal instead. Each read is a
+   * new copy, as `fired` is.
+   */
+  readonly logged: readonly string[];
+  /**
    * A polled source reports new data: every open run that expects a change
    * to it settles as worked, and the source's fetches answer the data from
    * now on. A fetch still open is answered at once; otherwise the deck sees
@@ -261,7 +287,30 @@ export interface StartDeckOptions {
    * not stale, until the test serves it.
    */
   readonly data?: readonly Serving<unknown>[];
+  /**
+   * The names of the secrets the user has not stored. The deck meets each
+   * as it would on the device: a source or feed that declares one fails to
+   * fetch or connect, whatever it was served, and reads stale with the
+   * secret on its reading's `missingSecret`; a run of an action whose group
+   * declares one is fired and fails at once. Left out, every secret counts
+   * as stored. A name that nothing in the deck declares is ignored without
+   * a word, so a misspelt name changes nothing; check that the key shows
+   * the missing secret. A reading's `missingSecret.howToStore` is the test
+   * deck's fixed sentence, not a store's, so a test asserts on
+   * `missingSecret.name`. When a source declares several that are missing,
+   * its reading names the first it declares, as the live world's does.
+   *
+   * @example
+   * ```ts
+   * const deck = await startDeck(myDeck, { at: "2026-11-02T10:40", data: [serving(govee, GOVEE_NORMAL)], missingSecrets: ["goveeApiKey"] });
+   * expect(deck.key(3, 7).texts).toEqual(["◉", "store goveeApiKey"]);
+   * ```
+   */
+  readonly missingSecrets?: readonly string[];
 }
+
+/** How the test deck says to store a secret it was started without, on a reading's `missingSecret` and in the log. */
+const HOW_TO_STORE_IN_A_TEST = "The test deck was started with it in missingSecrets.";
 
 /** A local date-time as ISO writes it, without a zone. */
 const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/;
@@ -328,6 +377,14 @@ const SETTLE_ROUNDS = 10;
  */
 class RecordingWorld implements World {
   readonly runs: RecordedRun[] = [];
+
+  /** The names of the secrets the test says are not stored. */
+  private readonly missingSecrets: ReadonlySet<string>;
+
+  /** @param missingSecrets - The names of the secrets the test says are not stored. */
+  constructor(missingSecrets: ReadonlySet<string>) {
+    this.missingSecrets = missingSecrets;
+  }
   /** How many fetches and connections the deck has asked for, so a test step can tell when the deck stops asking. */
   asked = 0;
   private readonly answers = new Map<Source<unknown>, Answers>();
@@ -335,6 +392,11 @@ class RecordingWorld implements World {
   private readonly kinds = new Map<Source<unknown>, "polled" | "feed">();
 
   perform(request: RunRequest): Promise<undefined> {
+    const missing = this.missingOf(request.action, request.secrets);
+    if (missing !== undefined) {
+      this.runs.push({ request, settled: true, work: () => undefined, fail: () => undefined });
+      return Promise.reject(missing);
+    }
     return new Promise((resolve, reject) => {
       const run: RecordedRun = {
         request,
@@ -355,6 +417,8 @@ class RecordingWorld implements World {
   fetch(source: Source<unknown>): Promise<unknown> {
     this.kinds.set(source, "polled");
     this.asked += 1;
+    const missing = this.missingOf(source.name, source.secrets);
+    if (missing !== undefined) return Promise.reject(missing);
     const answers = this.answersFor(source);
     if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
     if (answers.served) return Promise.resolve(answers.data);
@@ -364,6 +428,8 @@ class RecordingWorld implements World {
   connect(source: Feed<unknown>, connection: Connection): Promise<void> {
     this.kinds.set(source, "feed");
     this.asked += 1;
+    const missing = this.missingOf(source.name, source.secrets);
+    if (missing !== undefined) return Promise.reject(missing);
     const pushes = this.pushesFor(source);
     return new Promise((resolve) => {
       const live = { connection, end: () => { resolve(); } };
@@ -378,6 +444,12 @@ class RecordingWorld implements World {
       );
       for (const event of pushes.queued.splice(0)) connection.emit(event);
     });
+  }
+
+  /** The refusal the live world would give what declares these secrets, naming the first the test says is missing; `undefined` when none is. */
+  private missingOf(who: string, secrets: readonly string[]): MissingSecretError | undefined {
+    const name = secrets.find((secret) => this.missingSecrets.has(secret));
+    return name === undefined ? undefined : new MissingSecretError(who, { name, howToStore: HOW_TO_STORE_IN_A_TEST });
   }
 
   /** Whether the deck has connected this source, which makes it a feed. */
@@ -468,7 +540,7 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  * ```
  *
  * @param deck - The deck, from `defineDeck`.
- * @param options - When it starts, and what each polled source serves.
+ * @param options - When it starts, what each polled source serves, and which secrets are missing.
  * @returns The running test deck, once what was served reached it.
  * Rejects with a `RangeError` when `at` is not a local ISO time without a
  * zone, with a `TypeError` when a feed is given data to serve, and with
@@ -478,16 +550,17 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  * @public
  */
 export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<TestDeck> {
-  const world = new RecordingWorld();
+  const world = new RecordingWorld(new Set(options.missingSecrets));
   for (const { source, data } of options.data ?? []) world.serve(source, data);
-  const running = mountDeck(deck, { at: localTime(options.at), world, log: () => undefined });
+  const logged: string[] = [];
+  const running = mountDeck(deck, { at: localTime(options.at), world, log: (line) => logged.push(line) });
   const feed = (options.data ?? []).find(({ source }) => world.isFeed(source));
   if (feed !== undefined) {
     running.stop();
     throw new TypeError(`${feed.source.name} is a feed, so it has no data to serve; emit its events instead.`);
   }
   await settle(running, world);
-  return testDeck(running, world);
+  return testDeck(running, world, logged);
 }
 
 /**
@@ -505,8 +578,8 @@ async function settle(running: MountedDeck, world: RecordingWorld): Promise<void
   }
 }
 
-/** The test face of a running deck on a recording world. */
-function testDeck(running: MountedDeck, world: RecordingWorld): TestDeck {
+/** The test face of a running deck on a recording world, with the lines it logged. */
+function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly string[]): TestDeck {
   /** A run the test may still settle: not settled, and not aborted by the deck (superseded, or the deck stopped). */
   const open = () => world.runs.filter((run) => !run.settled && !run.request.context.signal.aborted);
 
@@ -575,6 +648,9 @@ function testDeck(running: MountedDeck, world: RecordingWorld): TestDeck {
     replug: () => act(() => { running.replugged(); }),
     get fired() {
       return world.runs.map(({ request }): Fired => (request.hasPayload ? { action: request.action, payload: request.payload } : { action: request.action }));
+    },
+    get logged() {
+      return [...logged];
     },
     serve: async (source, data) => {
       world.refuseFeed(source, "emit its events");

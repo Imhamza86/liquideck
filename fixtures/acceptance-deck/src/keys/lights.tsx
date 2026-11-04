@@ -5,7 +5,9 @@
  * off is a dim grey bulb, offline a slashed one that does nothing. A tap
  * toggles it, and the key shows the new state at once because `setPower`
  * says what it expects. A hold makes dial 3 drive it, and the driven
- * light's key wears `◉`.
+ * light's key wears `◉`. While the Govee API key is not stored, every
+ * light's key says which secret to store (`store goveeApiKey`), so a
+ * missing key is not mistaken for Govee not answering.
  */
 import { Icon, Lines, dial, key, step, type Do, type IconName, type View } from "@liquideck/core";
 import { PALETTE, hueOf, lightColor } from "./look.js";
@@ -32,16 +34,19 @@ const powerToggle = (id: LightId, light: Light | undefined): Do | undefined => (
 export function lightKey(id: LightId) {
   const label = labelOf(id);
   return key({
-    read: (view) => ({ light: lightIn(view.data(govee).value, id), stale: view.data(govee).stale, driven: view.state(goveeDial).light === id }),
+    read: (view) => {
+      const { value, stale, missingSecret } = view.data(govee);
+      return { light: lightIn(value, id), stale, missingSecret, driven: view.state(goveeDial).light === id };
+    },
     role: roles.light,
-    show: ({ light, stale, driven }) => {
+    show: ({ light, stale, missingSecret, driven }) => {
       const { icon, lit, says } = LOOKS[statusOf(light)];
       return (
         <Icon
           name={icon}
           color={lit && light ? lightColor(light) : PALETTE.grey}
           glow={lit && light ? light.brightness / 100 : 0}
-          label={says ?? (stale ? `${label} (stale)` : label)}
+          label={missingSecret === undefined ? (says ?? (stale ? `${label} (stale)` : label)) : `store ${missingSecret.name}`}
           mark={driven ? "◉" : undefined}
         />
       );

@@ -19,7 +19,7 @@
  * change laid over the data while it is open. The world only carries the
  * run to reality and reports how it went.
  */
-import type { SecretStore } from "./secret-store.js";
+import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { createSource, type Source as LiveSource } from "./source-client.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals } from "./source.js";
@@ -76,8 +76,9 @@ export interface World {
    * @param request - The run: the action, its payload, the secrets its
    * group declares and the deck's context for it.
    * @returns What the action's run resolved to, which the deck performs
-   * next. Rejects as the run rejected, or when a secret the group declares
-   * is not stored.
+   * next. Rejects as the run rejected, or with a
+   * {@link MissingSecretError} when a secret the group declares is not
+   * stored.
    */
   perform(request: RunRequest): Promise<Effects | undefined>;
   /**
@@ -85,8 +86,10 @@ export interface World {
    *
    * @param source - The polled source.
    * @returns The data, which the deck checks against the source's shape.
-   * Rejects when the fetch fails. Data outside the shape counts as a failed
-   * fetch too; either way the deck keeps the last data, marked stale.
+   * Rejects when the fetch fails, with a {@link MissingSecretError} when a
+   * secret the source declares is not stored, which the deck reports on
+   * the source's reading. Data outside the shape counts as a failed fetch
+   * too; either way the deck keeps the last data, marked stale.
    */
   fetch(source: Source<unknown>): Promise<unknown>;
   /**
@@ -97,7 +100,9 @@ export interface World {
    * @param source - The feed.
    * @param connection - Where events go, and the signal that ends the connection.
    * @returns A promise that resolves when the connection ends and rejects
-   * when it fails; either way the deck connects again later.
+   * when it fails, with a {@link MissingSecretError} when a secret the feed
+   * declares is not stored, which the deck reports on the feed's reading;
+   * either way the deck connects again later.
    */
   connect(source: Feed<unknown>, connection: Connection): Promise<void>;
 }
@@ -120,15 +125,15 @@ const NO_SECRETS: SecretStore = {
 };
 
 /**
- * Read every secret a group or source declares, or fail naming the first
- * one that is not stored.
+ * Read every secret a group or feed declares, or fail with a
+ * {@link MissingSecretError} naming the first one that is not stored.
  */
 async function secretsFor(store: SecretStore, names: readonly string[], who: string): Promise<Readonly<Record<string, string>>> {
   const secrets: Record<string, string> = {};
   for (const name of names) {
     const value = await store.read(name);
     if (value === undefined || value === "") {
-      throw new Error(`${who} needs the secret ${JSON.stringify(name)}, which is not stored. ${store.howToStore(name)}`);
+      throw new MissingSecretError(who, { name, howToStore: store.howToStore(name) });
     }
     secrets[name] = value;
   }
@@ -175,7 +180,9 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
         lives.set(source, live);
       }
       const event = await live.refresh();
-      if (event.type === "failure") throw new Error(event.message);
+      if (event.type === "failure") {
+        throw event.missingSecret === undefined ? new Error(event.message) : new MissingSecretError(source.name, event.missingSecret);
+      }
       return event.data;
     },
     async connect(source, connection) {

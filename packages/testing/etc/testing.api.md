@@ -57,6 +57,7 @@ export function startDeck(deck: Deck, options: StartDeckOptions): Promise<TestDe
 export interface StartDeckOptions {
     readonly at: string;
     readonly data?: readonly Serving<unknown>[];
+    readonly missingSecrets?: readonly string[];
 }
 
 // @public
@@ -70,6 +71,7 @@ export interface TestDeck {
     readonly fired: readonly Fired[];
     flipTo(page: string): Promise<void>;
     key(row: number, column: number): TestKey;
+    readonly logged: readonly string[];
     readonly page: string;
     replug(): Promise<void>;
     serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;

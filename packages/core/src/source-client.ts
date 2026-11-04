@@ -9,6 +9,7 @@ import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
 import type { SecretStore } from "./secret-store.js";
 import type { DataOf, DataShape } from "./shape.js";
+import type { MissingSecret } from "./types.js";
 
 /**
  * What a polled source's fetch is given: what it needs from outside that it
@@ -182,6 +183,12 @@ export interface FailureEvent {
   readonly type: "failure";
   /** Why there is no data, for a log or a person: the error's own message. */
   readonly message: string;
+  /**
+   * The secret the fetch could not run without, when that is why: one the
+   * source declares that is not stored, or is stored empty. Absent for any
+   * other failure, a store that could not be read among them.
+   */
+  readonly missingSecret?: MissingSecret;
 }
 
 /**
@@ -344,10 +351,12 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
       };
     }
     if (value === undefined || value === "") {
+      const howToStore = store.howToStore(name);
       return {
         event: {
           type: "failure",
-          message: `${definition.name} needs the secret ${JSON.stringify(name)}, which is not stored. ${store.howToStore(name)}`,
+          message: `${definition.name} needs the secret ${JSON.stringify(name)}, which is not stored. ${howToStore}`,
+          missingSecret: { name, howToStore },
         },
       };
     }
