@@ -1,0 +1,304 @@
+# Live reload: a deck change reaches the device without a reinstall
+
+Design for issue #31, written 2026-11-03 against `main` at 14e1fca. Nothing here
+was run on the hardware or in the Stream Deck app. Evidence comes from
+`docs/process.md`, `docs/research/elgato-hardware-and-prior-art.md`, `findings/02`
+and `findings/04`, finding 08 (`findings/08-device-checks.md`, which lives on the
+`worktree-device-checks` branch and is not yet on `main`), the plugin package, the
+`streamdeck` CLI 1.10.4 help text and the `@elgato/streamdeck` 3.0.4 typings.
+**Unknown** marks anything those sources don't settle.
+
+## Recommendation
+
+Install the plugin once. After that, the installed plugin runs whatever deck the
+project last built.
+
+- **Split the plugin in two.** The installed *shell* owns the Elgato SDK. The
+  *deck build* (core, the surface and the user's deck, bundled together) goes
+  into a new folder under the project's `dist/live/` on every build.
+- **One worker thread per deck build.** The shell starts a new build in a fresh
+  `worker_threads` worker, replays the visible slots to it, then stops and
+  terminates the old one. The app sees no event: no restart, dialog or focus change.
+- **`liquideck-plugin push <deck-module>`** writes the build and waits for the
+  shell to say it took it. It exits 0 only when the new deck is on the device.
+- **Refuse a build whose profile no longer matches** (a page added, removed or
+  renamed, or the first dial). The shell keeps the old deck and flashes the SDK's
+  alert on its keys; `push` exits non-zero, names the change, packs the
+  installable and prints its `open`. No change can leave a deck silently stale.
+
+Only the official SDK and Node built-ins; no new package, no developer mode. The
+project folder becomes the deck's home: the installed plugin carries no deck of
+its own. Rejected: `streamdeck link` plus `restart` (§2, route A), which covers
+the same changes at more cost.
+
+## 1. What a user does today
+
+| # | Step | Cost |
+|---|---|---|
+| 1 | The agent finishes the change and checks it in the simulator (`pnpm run dev`) and the tests. | No hardware. |
+| 2 | The agent runs `pnpm run build:deck`, which is `liquideck-plugin pack src/deck.ts`. It bundles the plugin and the deck with esbuild, generates the profile, writes the manifest with a build number based on the pack time, and zips `dist/com.liquideck.plugin.streamDeckPlugin`. | 0.85 s wall-clock for the sample deck on this machine. |
+| 3 | `docs/process.md` says to install only when the user asks to put the deck on hardware. So the agent either asks or runs the printed `open "<…>.streamDeckPlugin"`. | One round trip with the user, if the agent asks. |
+| 4 | The Stream Deck app comes to the front and shows a sheet. On a first install the sheet is "Are you sure you want to install "LiquiDeck" plugin?" (finding 08, after #170). Over an installed copy, commit 9b1f56c says the higher build number makes the app "offer Update". The wording of that sheet and its click count were never recorded in a finding: **unknown**. | **1 click by a person**, at least. The app takes focus. |
+| 5 | The app stops the old plugin, installs the new one and starts it. On a fresh install the device was reported connected about 0.2 s after start, and the app moved the device to profile page 0 about 4.9 s after that (finding 08). For an update, **unknown**. | About 5 s on a fresh install. |
+| 6 | **Whether the app replaces the installed profile on an update is unknown.** If it keeps the old one, a page added by this change never reaches the device. The runtime then logs "no page has that name" once per slot and stays where it is (finding 08). That is a silent stale deck. | Possibly a broken deck with no sign on the device. |
+| 7 | UI state is lost, because the process is new. Any run in flight is killed with its process. The device may land on page 0 instead of the page the user was on: **unknown** for updates. | Every change resets the deck. |
+
+Every change costs a person's click, a focus steal, seconds and the deck's
+state; for a page change nobody can yet say whether it works at all.
+
+## 2. The candidate routes
+
+### What the profile depends on
+
+A route avoids a reinstall only for changes that leave the installed profile
+correct. `profileLayout` (`packages/stream-deck-app/src/profile-layout.ts`) puts
+the plugin's one action on **every key of every page**, and on every dial when
+the deck uses any dial or a strip layer, and writes each page's **name** into the
+action's settings. So the profile depends on four things only: the device type,
+the page names in order, whether any dial or strip layer is used, and the
+profile name. Call those four the **profile key**. Decks with the same profile
+key run on the same installed profile; everything else about a deck is code.
+
+| Change | Profile key changes? |
+|---|---|
+| A key's drawing, its style, its motion | No |
+| An action's code, or a new action. The plugin has one Stream Deck action; a deck's actions are its own code, run through the world, so a deck never needs a new manifest action. | No |
+| A source, or a new source. A new secret goes into the store with `liquideck-secrets` and is read at fetch time. | No |
+| The layout of a page: moving, adding or removing a key, or adding a cascade | No |
+| A dial's flow or picture, while some dial or strip layer is already used | No |
+| The first dial or strip layer, or removing the last | **Yes** |
+| A page added, removed, renamed or reordered | **Yes** |
+| A new device, or a new profile name (`--name`, or the `package.json` name) | **Yes** |
+
+### Route A: `streamdeck link` once, then `streamdeck restart` after each build
+
+`link` points the app at the staged `dist/com.liquideck.plugin.sdPlugin` folder.
+After each `pack`, `restart` stops the plugin and starts it again from that
+folder.
+
+- **What it handles.** Every "No" row in the table. A restart reloads the code,
+  and finding 02 saw all 42 slots appear again within 9 ms, with the same ids and
+  the device's page in their settings, so the deck stays on its page.
+- **What it can't handle.** Every "Yes" row. The app reads a plugin's declared
+  profiles only on link or install, not on restart (finding 08; `docs/process.md`
+  line 101). A profile change needs `unlink` plus `link`. After a relink, the app
+  showed its "contains preconfigured profile(s)" prompt on the next switch
+  (finding 08, with `AutoInstall: false`). With `AutoInstall: true` after a
+  relink: **unknown**.
+- **What it needs.** `@elgato/cli` in every user project (a new package, needing
+  Mike's approval). Removing the installed copy first with `streamdeck unlink
+  -d`, which orphans its profile with "?" keys (finding 04); whether a relink then
+  adds a second "copy" is **unknown**, as is whether `link` needs developer mode.
+  Linked plugins start with `--inspect` (finding 04), so end users would run with
+  a debugger port open. And `stagePlugin` deletes and rewrites the linked folder,
+  the SDK's `logs/` included, on every pack while the plugin runs from it.
+- **UI state and runs.** UI state is lost, because a restart is a new process.
+  Runs in flight die with the process and get no abort signal. Images stay on
+  the keys until the new process draws.
+
+### Route B: the running plugin picks up a rebuilt deck itself
+
+**Constraint found in the code.** `pack-deck.ts` bundles the runtime and the deck
+with code splitting, so they share one copy of `@liquideck/core`. That matters
+because a deck is a marker that core reads by identity. If the plugin re-imported
+only a rebuilt `deck.js`, the new file would pull in a new core chunk, and the
+plugin's own core could not read the deck. **So the reloadable unit has to be core,
+the surface (`hostDeck`) and the deck together.** The stable part is just the SDK
+adapter and the `StreamDeckApp` seam, which already carries plain data only.
+
+**Second constraint.** An installed plugin runs from the app's copy under
+Application Support, not from the project. A rebuild in `dist/` never reaches
+that copy, and nothing of ours may write into it. So either the plugin is linked
+(route A's costs again), or the installed shell loads its deck build from the
+project by absolute path. That second option is the one issue #31 lists last.
+
+There are two ways for the shell to load a new build:
+
+- **B1, in-process import** of each build's entry from a fresh folder. Simple,
+  but ESM can't unload, so each reload leaks a module graph (about 90 KB of core
+  and deck for the sample deck), and anything the user's code left running (a
+  timer, a socket not tied to its `AbortSignal`) outlives the reload and keeps
+  fetching and acting with no deck to show it.
+- **B2, a worker per build (recommended).** The shell carries the seam over a
+  `MessagePort`: slot events in, image commands and page requests out, each with
+  a reply. `terminate()` frees everything the old deck held, leaks included, and
+  a crash inside the deck takes down only its worker.
+
+For both B1 and B2:
+
+- **What it handles.** Every "No" row. The app never notices: the slots, their ids
+  and the device's page stay exactly as they were. The shell replays the visible
+  slots to the new deck, which takes the device's page from their settings and
+  redraws each slot once. That is 42 images on the + XL, well inside the budget.
+  The keys keep their last image until then.
+- **What it can't handle.** The "Yes" rows. The installed profile is fixed at
+  install. A build with a different profile key is refused, never swapped (§3).
+- **What it needs.** No change to the manifest or the profile. The pack writes
+  the absolute path of the project's live folder, and the profile key it packed,
+  into the installed shell. The plugin process must be able to read and watch the
+  project folder; under `~/Documents` or `~/Desktop` macOS privacy controls may
+  stop it: **unknown** (U3).
+- **UI state and runs.** The shell stops the old deck, which aborts its open runs
+  with "The deck stopped." and closes its feeds, then terminates the worker. The
+  new deck starts with initial UI state and fetches its sources again, as a
+  reinstall does today. A run that already reached the world may still complete
+  there, and the new deck shows it when the source reports; pending writes are
+  never UI state, so nothing is owed.
+
+### Route C: B2, plus a profile key that changes less
+
+Two of B2's reinstall triggers can go later without touching the deck model.
+Place the action on every dial whenever the device has dials (the deck already
+draws blank cells), so the first dial stops changing the key. Write the page's
+**index** into the action's settings instead of its name, mapped to a name by the
+running deck, so renames and reorders stop changing it. Then only a page added or
+removed, a new device, a new profile name or a new shell (a LiquiDeck upgrade)
+needs a reinstall. Spare pages to absorb the page count were rejected: swipes
+wrap through every page of a profile (finding 08), onto blank pages.
+
+### Other routes considered
+
+- **The plugin exits and the app respawns it.** Restart without the CLI, but it
+  doesn't solve the installed-copy problem, and whether the macOS app respawns an
+  exited plugin is **unknown** (a Windows report says about 2 s, research §2).
+- **A deep link as the trigger** (`streamdeck://plugins/message/com.liquideck.plugin/reload?streamdeck=hidden`).
+  Arrives in under 1 s (finding 04), but goes through Launch Services, and whether
+  it brings the app forward is **unknown**. Watching the folder needs neither;
+  keep the link as a fallback if watching fails on hardware (U4).
+
+## 3. Changes that still need a reinstall, and how each side is told
+
+A reinstall is needed when the profile key changes (the "Yes" rows), or when the
+deck build speaks another protocol than the shell (a LiquiDeck upgrade that
+changed the shell's half of the seam).
+
+- **The agent.** `push` compares the build's profile key and protocol with what
+  the running shell reported (§4). On a mismatch it writes nothing to `current`,
+  names the change ("this change adds the page "tasks"; the deck needs a
+  reinstall"), packs the installable, prints its `open` and exits 1.
+- **The deck.** The shell checks too, so a build that skipped `push` is caught.
+  It keeps the old deck running, calls the SDK's `showAlert()` on every visible
+  key, writes the refusal to the status file and logs it. A broken build gets the
+  same: a module that throws, an export that isn't a deck, a deck `mountDeck`
+  refuses.
+- **No shell answers** (not installed, installed from another project or before
+  this change, or not running). `push` times out saying so and exits 2. It never
+  reports success without the shell saying the deck runs.
+- **The project folder is gone** (moved or deleted). The shell draws a plain
+  "LiquiDeck can't find its deck at <path>" picture on its keys, without core.
+
+## 4. Ticket 1, ready to build
+
+**Title:** Put a rebuilt deck on the running plugin without a reinstall
+
+**Outcome:** After one install, `liquideck-plugin push src/deck.ts` puts a changed
+deck on the device in seconds, with no dialog; a change that needs a reinstall is
+refused out loud on both sides.
+
+**The test that proves it** (integration, `packages/plugin/test/`, on the emulated
+app from `@liquideck/stream-deck-app`): pack the sample deck into a temp folder;
+start the shell's composition on an emulated app that installed that pack; change
+one key's label in a copy of the deck; run `push`. Assert the emulated device's
+image for that slot shows the new label, the emulated app recorded no install,
+restart or page request, and `push` exited 0. A second case adds a page: `push`
+exits 1 and prints the `open`, the emulated app recorded an alert on every
+visible key, and the old deck's images are still on the device.
+
+**Scope**
+
+- **Live folder** (`packages/plugin/src/live/live-folder.ts`, shared by `pack`,
+  `push` and the shell). `<out>/live/<id>/` holds one deck build, `id` being its
+  content hash, with `build.json` `{ protocol, profileKey }`. `current` names the
+  running id, written to a temp name and renamed into place. `status.json`, written
+  by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
+  profileKey, at }`. Keep `current` and the build before it; prune the rest. An
+  unchanged deck gets the same id, so pushing it again is a no-op.
+- **Deck build** (`packages/plugin/src/live/deck-worker.ts`, the worker entry):
+  core, `hostDeck`, the live world, the user's secret store and the deck, in one
+  esbuild build with one copy of core, as today. Over its port it hosts the deck
+  on a port-carried `StreamDeckApp`, routes the deck's log and console to the
+  shell, and answers `stop`.
+- **Shell.** `packages/plugin/src/plugin.ts` becomes a thin entry over a testable
+  `startShell(app, options)`. It reads `bin/live.json` (`{ folder, profileKey }`,
+  written by `pack`), watches the folder, remembers each visible slot's
+  appearance, starts the build `current` names in a new worker and replays the
+  appearances to it, and only once that deck reports mounted stops and terminates
+  the old worker. It writes `status.json` and refuses as §3 says. Bundle it
+  without core: the SDK and the relay are all it holds.
+- **Seam.** Add `alertSlot(slot)` to `StreamDeckApp`; `connectElgatoSdk` calls
+  `showAlert()`, the emulated app records it. That changes stream-deck-app's
+  public API: update the report, add a changeset, run the API review.
+- **`pack`** writes the first deck build and `current` beside the installable,
+  and `bin/live.json` into the shell. It stays the only command that writes an
+  installable. No self-contained mode, no flag.
+- **`push`**: `liquideck-plugin push <deck-module> [--out <dir>] [--timeout <s>]`,
+  10 s by default. Builds the deck build, compares its key and protocol with
+  `status.json` and refuses as §3 says, else writes `current` and waits for
+  `status.json` to name the new id. Exits 0 running, 1 reinstall needed, 2 no
+  shell answered.
+- **Docs.** Rewrite "On hardware" in `docs/process.md` (install once, `push` after
+  each change, the exit codes); add a `push:deck` script and a README line to
+  `examples/sample-deck`; changesets for `@liquideck/plugin` (the new command) and
+  `@liquideck/stream-deck-app` (the seam).
+
+**Out of scope:** route C's wider profile key, letting old runs drain, the
+deep-link fallback (tickets 2 to 4).
+
+**Acceptance**
+
+- The two cases above pass.
+- Unit tests for the live folder (atomic `current`, pruning, same-id no-ops) and
+  for each refusal (profile key, protocol, a module that throws, an export that
+  isn't a deck, a deck `mountDeck` refuses), each keeping the old deck.
+- A test that terminating a worker stops a timer the old deck leaked.
+- A command-level test running `push` as a subprocess with no shell: exit 2 and
+  its message.
+- A UAT running the worker under `node --no-global-search-paths
+  --enable-source-maps` with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, the app's flags
+  and environment per finding 04.
+- `pnpm run check` and `pnpm run build:docs` exit 0.
+
+**Before merging, Mike accepts one widening:** the shell runs whatever JavaScript
+appears in the project's `dist/live/`, with no click. It is the same user and the
+same trust as the project's code, which already runs in the plugin, but it is a
+deliberate change.
+
+**Later tickets:**
+
+2. Make the profile key change less (route C): every dial, and pages by index.
+3. Let the old deck's open runs settle, for a bounded time, before stopping it.
+   This needs core to report its open runs.
+4. The deep-link trigger, only if U4 fails.
+
+## 5. What can be proved without hardware, and what can't
+
+**Provable in tests, and required.** A swap leaves the slots, their ids and the
+device's page untouched, so everything ticket 1 adds sits behind the
+`StreamDeckApp` seam, where the emulated app proves it: the replay keeps the
+device's page, each visible slot is redrawn exactly once, the old worker's
+commands are dropped once it is detached, each refusal keeps the old deck and
+records the alerts, `push` exits as specified, `current` swaps atomically, and the
+worker runs under the app's Node flags and bare `PATH`.
+
+The emulated app must grow a **profile cache** (the profile key it installed,
+refreshed by neither a deck swap nor a restart, as finding 08 saw for restarts)
+and record **alerts** like any other command. Once U1 is settled, it should play
+an update install as observed, the way it plays the first install today.
+
+**Learned only on hardware.** The smallest check for each unknown. Mike can do
+them in one sitting of about 15 minutes, in this order, on a build of ticket 1
+made from a scratch project under `~/Documents`:
+
+| # | Unknown today | Smallest check |
+|---|---|---|
+| U3 | Can a plugin started by the app read a project under `~/Documents` (macOS privacy controls), and under `~/Development`? | Install the pack. Does the deck draw, or does a privacy prompt or the "can't find its deck" picture appear? If it draws, repeat from `~/Development` only when it didn't. |
+| U4 | Does watching the live folder fire inside the app-launched plugin? | `push` a label change. It exits 0 when it does. |
+| U7 | How long does it take from `push` to the key changing on the device? | Time the same push on the camera. |
+| U6 | Does `showAlert()` show over a plugin-set image, and does the image come back afterwards? | `push` a change that adds a page. Watch the keys, and check that they still work after the alert. |
+| U1 | When a higher-build `.streamDeckPlugin` is opened over an installed one whose profile pages changed: which sheets appear, how many clicks do they take, and is the profile **replaced**, added as a **copy**, or **kept**? | `open` the installable that the refused push printed. Count the sheets, then read the profile list and swipe through the pages. |
+| U2 | After that update, which page does the device land on, and does the deck follow it? | Same step: note the page shown and whether a press works. |
+
+U1 matters even if ticket 1 never ships: if the app keeps the old profile on an
+update, today's reinstall path is silently broken for page changes. Route A's
+unknowns (whether `link` needs developer mode, how a relink treats an
+`AutoInstall` profile) are worth a run only if route B fails on hardware.
