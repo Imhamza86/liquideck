@@ -37,12 +37,13 @@ const REPORT_BEFORE = "// @public\nexport interface Thing {\n    a: string;\n}\n
  * (named so they sort before the report) and a report change, and return the
  * tools plus the `changedFiles` count `gh` would report.
  */
-function pullRequestWith(fillerFiles: number, reportAfter: string, ghChangedFiles?: number): Tools {
+function pullRequestWith(fillerFiles: number, reportAfter: string, ghChangedFiles?: number, renamed = false): Tools {
   const root = mkdtempSync(join(tmpdir(), "api-review-"));
   roots.push(root);
   gitIn(root, "init", "--quiet", "-b", "main");
   mkdirSync(join(root, dirname(REPORT)), { recursive: true });
   writeFileSync(join(root, REPORT), REPORT_BEFORE);
+  writeFileSync(join(root, "old-name.txt"), "a file that is renamed on the branch, long enough to be detected as a rename\n".repeat(5));
   gitIn(root, "add", "-A");
   gitIn(root, "commit", "--quiet", "-m", "base");
   const base = gitIn(root, "rev-parse", "HEAD").trim();
@@ -52,6 +53,9 @@ function pullRequestWith(fillerFiles: number, reportAfter: string, ghChangedFile
     writeFileSync(join(root, "aaa", `file-${String(index).padStart(4, "0")}.txt`), "x\n");
   }
   writeFileSync(join(root, REPORT), reportAfter);
+  if (renamed) {
+    gitIn(root, "mv", "old-name.txt", "new-name.txt");
+  }
   gitIn(root, "add", "-A");
   gitIn(root, "commit", "--quiet", "-m", "head");
   const head = gitIn(root, "rev-parse", "HEAD").trim();
@@ -95,6 +99,12 @@ describe("gatherMaterial", () => {
     const tools = pullRequestWith(3, REPORT_BEFORE, 3);
     // The report is unchanged, so only the 3 filler files differ.
     expect(gatherMaterial(tools, 1)).toBeUndefined();
+  });
+
+  // GitHub counts a rename as one changed file; the completeness check must too.
+  it("does not mistake a rename's two paths for extra files", () => {
+    const material = gatherMaterial(pullRequestWith(2, AFTER, 4, true), 1);
+    expect(material?.changes.map((change) => change.report)).toEqual([REPORT]);
   });
 
   it("fails loudly rather than report nothing when the file list is incomplete", () => {
