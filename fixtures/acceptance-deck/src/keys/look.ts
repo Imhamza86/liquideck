@@ -1,8 +1,7 @@
 /**
- * Shared domain rules for the acceptance deck: session classification,
- * time-dependent looks, light temperature and the palette. These functions
- * depend only on their inputs, so sources and controls interpret the same
- * world data consistently. Closed session states also key the view tables.
+ * The deck's look, shared by its keys and its style: the palette from the
+ * ask, how a title is cut and a time is written, and how a light's colour
+ * is drawn. These depend only on their inputs.
  */
 import type { Color } from "@liquideck/core";
 
@@ -24,28 +23,6 @@ export const PALETTE = {
   claude: "#d97757",
 } as const satisfies Readonly<Record<string, Color>>;
 
-/** What a Claude session can be doing, from what its hook last reported, in the order sessions take the keys. */
-export const CLAUDE_STATES = ["allow", "asks", "failed", "done", "working"] as const;
-
-export type ClaudeState = (typeof CLAUDE_STATES)[number];
-
-/** The states that need Mike, in the order they take the keys. */
-export const NEEDS_ME: readonly ClaudeState[] = ["allow", "asks", "failed"];
-
-/** Classify a hook record by the ask's rules: never by a model. */
-export function classify(event: string, message: string): ClaudeState {
-  if (event === "permission") return "allow";
-  if (event === "stop_failure") return "failed";
-  if (event === "stop") return message.trimEnd().endsWith("?") ? "asks" : "done";
-  return "working";
-}
-
-/** Sort sessions for the keys: by state, then the one waiting longest first. */
-export function byNeed<S extends { readonly state: ClaudeState; readonly since: Date }>(sessions: readonly S[]): readonly S[] {
-  const rank = (state: ClaudeState) => CLAUDE_STATES.indexOf(state);
-  return [...sessions].sort((a, b) => rank(a.state) - rank(b.state) || a.since.getTime() - b.since.getTime());
-}
-
 /** `4m`, or `1h` from 60 minutes, rounded down. */
 export function waited(since: Date, now: Date): string {
   const minutes = Math.floor((now.getTime() - since.getTime()) / 60_000);
@@ -56,30 +33,6 @@ export function waited(since: Date, now: Date): string {
 export function mmss(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-/** The three looks of the day. */
-export type DayLook = "work" | "evening" | "night";
-
-/** The ask's table: Night 22:00 to 08:00 or in Night mode; Work weekdays 08:00 to 18:00; Evening otherwise. */
-export function dayLook(now: Date, nightMode: boolean): DayLook {
-  const hour = now.getHours();
-  const weekend = now.getDay() === 0 || now.getDay() === 6;
-  if (nightMode || hour >= 22 || hour < 8) return "night";
-  return !weekend && hour < 18 ? "work" : "evening";
-}
-
-/** Saturday and Sunday start on Home. */
-export function isWeekend(now: Date): boolean {
-  return now.getDay() === 0 || now.getDay() === 6;
-}
-
-/** The next 08:00 after a moment, when Night mode turns itself off. */
-export function nextMorning(after: Date): Date {
-  const morning = new Date(after);
-  morning.setHours(8, 0, 0, 0);
-  if (morning <= after) morning.setDate(morning.getDate() + 1);
-  return morning;
 }
 
 /** A white temperature drawn as its colour, the nearest of the ask's five. */
@@ -120,14 +73,4 @@ export function hueOf(hex: string): number {
   if (span === 0) return 0;
   const sector = max === r ? ((g - b) / span) % 6 : max === g ? (b - r) / span + 2 : (r - g) / span + 4;
   return Math.round((sector * 60 + 360) % 360);
-}
-
-/** A hue drawn as a fully saturated colour, as Govee shows it. */
-export function hueHex(hue: number): Color {
-  const channel = (offset: number) => {
-    const k = (offset + hue / 60) % 6;
-    const value = 1 - Math.max(0, Math.min(k, 4 - k, 1));
-    return Math.round(value * 255).toString(16).padStart(2, "0");
-  };
-  return `#${channel(5)}${channel(3)}${channel(1)}`;
 }

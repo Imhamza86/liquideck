@@ -12,9 +12,33 @@ import { ShownControl } from '@liquideck/core';
 import { Source } from '@liquideck/core';
 
 // @public
+export function checkPlaces(projectDir: string): Promise<readonly PlaceViolation[]>;
+
+// @public
 export interface Fired {
     readonly action: string;
     readonly payload?: unknown;
+}
+
+// @public
+export function formatPlaceViolation(violation: PlaceViolation): string;
+
+// @public
+export type PlacePath = "src/sources/" | "src/state/" | "src/keys/" | "src/roles.ts" | "src/style.ts" | "src/deck.ts";
+
+// @public
+export type PlaceRule = "every-module-has-a-place" | "sources-know-nothing-of-the-deck" | "made-in-its-place" | "only-sources-and-actions-reach-the-world";
+
+// @public
+export const PLACES: readonly PlacePath[];
+
+// @public
+export interface PlaceViolation {
+    readonly file: string;
+    readonly found: string;
+    readonly line: number | undefined;
+    readonly remedy: string;
+    readonly rule: PlaceRule;
 }
 
 // @public

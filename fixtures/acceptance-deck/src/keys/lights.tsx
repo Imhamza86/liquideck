@@ -8,8 +8,8 @@
  * light's key wears `◉`.
  */
 import { Icon, Lines, dial, key, step, type Do, type IconName, type View } from "@liquideck/core";
-import { PALETTE, hueOf, lightColor } from "../shared/domain.js";
-import { LIGHTS, govee, lightIn, setBrightness, setHue, setKelvin, setPower, type Light, type LightId } from "../shared/sources/govee.js";
+import { PALETTE, hueOf, lightColor } from "./look.js";
+import { LIGHTS, govee, lightIn, setBrightness, setHue, setKelvin, setPower, type Light, type LightId } from "../sources/govee.js";
 import { roles } from "../roles.js";
 import { goveeDial, modeNow, type GoveeMode } from "../state/govee-dial.js";
 

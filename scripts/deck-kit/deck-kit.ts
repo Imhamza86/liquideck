@@ -21,7 +21,10 @@
  * 4. Every relative link and every `${CLAUDE_PLUGIN_ROOT}` path in the
  *    plugin's markdown resolves, so the integrations guide and the skills
  *    are reachable from where they are named.
- * 5. Every code block in the markdown, other than a shell command, quotes
+ * 5. The example project keeps to its places: every module sits in a
+ *    place and no import crosses a rule between places, by the check a
+ *    user project runs (`checkPlaces` from `@liquideck/testing`).
+ * 6. Every code block in the markdown, other than a shell command, quotes
  *    an example file verbatim: it follows a line that names the file and
  *    links to it under `examples/`, and its lines appear in
  *    that file as written. The examples are type-checked
@@ -38,17 +41,19 @@ import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { delimiter, dirname, join, normalize, relative, sep } from "node:path";
 import { promisify } from "node:util";
 
+import { PLACES, checkPlaces, formatPlaceViolation, type PlacePath } from "@liquideck/testing";
+
 /** The plugin's directory, relative to the workspace root. */
 export const PLUGIN_DIR = "deck-kit";
 
 /** The plugin's name, as the manifest and the marketplace entry must both state it. */
 export const PLUGIN_NAME = "deck-kit";
 
-/** The places of a user project, as the model lays them out (`deck-kit/skills/the-model/SKILL.md`, "Where each thing lives"). */
-export const LAYER_PLACES = ["src/sources/", "src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"] as const;
+/** The places of a user project, as the model lays them out (`deck-kit/skills/the-model/SKILL.md`, "Where each thing lives") and the framework's places check holds a project to them. */
+export const LAYER_PLACES: readonly PlacePath[] = PLACES;
 
 /** One of the places of a user project. */
-export type LayerPlace = (typeof LAYER_PLACES)[number];
+export type LayerPlace = PlacePath;
 
 /** A role that writes code: which layers it owns and which it never touches. Together the two lists cover every place. */
 export interface Role {
@@ -658,6 +663,22 @@ export function checkPlugin(files: PluginFiles): Finding[] {
   findings.push(...checkReferences(files.markdown, (path) => files.paths.has(path)));
   findings.push(...checkQuotes(files.markdown, files.examples));
   return findings;
+}
+
+/**
+ * Check that the example project keeps to its places, by the check a user
+ * project runs. Each violation is a finding on the example project
+ * (`deck-kit/examples`), whose problem is the violation as the command
+ * prints it, starting with the module's path inside the project and its
+ * line. So a skill can never quote an example that breaks the rules it
+ * teaches.
+ *
+ * @param root - The workspace root.
+ */
+export async function checkExamplePlaces(root: string): Promise<Finding[]> {
+  const examples = `${PLUGIN_DIR}/${EXAMPLES_DIR}`;
+  const violations = await checkPlaces(join(root, examples));
+  return violations.map((violation) => ({ file: examples, problem: formatPlaceViolation(violation) }));
 }
 
 /** What running the official validator came to. */

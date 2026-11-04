@@ -437,3 +437,5 @@ The layer rule:
 - A key may import the source and action definitions it reads and fires.
 - UI state that is a key's own is made in its factory, not in `src/state/`.
 - Only `src/deck.ts` places controls.
+
+`pnpm run check` holds a project to these places (`build-a-key`, step 7).

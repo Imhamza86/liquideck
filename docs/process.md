@@ -27,7 +27,7 @@ each is a named step. The pieces:
 | `pnpm run check:publint` | publint, strict mode, on each package. |
 | `pnpm run check:attw` | Are The Types Wrong on each packed package, ESM-only profile. |
 | `pnpm run check:no-major-changeset` | No changeset declares a `major` release. |
-| `pnpm run check:fixtures` | Every recorded scenario under `scenarios/`: a fixture user project, a recorded change, three checks. `docs/fixtures.md` has the formats. |
+| `pnpm run check:fixtures` | Every recorded scenario under `scenarios/`: a fixture user project, a recorded change, four checks. `docs/fixtures.md` has the formats. |
 | `pnpm run check:evals` | Every agent-driven scenario under `scenarios/` reads, and every results file beside it has the fixed shape, empty or filled. Drives no agent. `docs/fixtures.md` has the formats and how a run is driven. |
 | `pnpm run check:integrations-guide` | Every route named in `deck-kit/integrations/` is installable: npm packages at the stated version or newer, `osascript` on the `PATH`; a route named in prose must be in a route table. Skips with a message when the registry is unreachable. |
 | `pnpm run check:deck-kit` | The `deck-kit/` plugin is structurally sound: manifest and marketplace entry valid and agreeing on the name, every agent and skill carrying the frontmatter the format needs, each role naming the places of a user project it owns and never touches as the model assigns them, the reader holding read tools only, every link in the plugin resolving, every passage a skill quotes matching the example project, and the example project type-checking. Runs `claude plugin validate --strict` when `claude` is present and says so when it is not. |

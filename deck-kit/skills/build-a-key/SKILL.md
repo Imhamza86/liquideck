@@ -293,11 +293,28 @@ describe("the cascade", () => {
 
 ## 7. `pnpm run check` in the project
 
-Types and tests, green, before anything is said to be done. Before you say
-you are done, check the layer rule by reading your imports:
-- a source imports no key, state, style or deck;
-- a key imports only the sources and actions it reads and fires;
-- only `src/deck.ts` places controls.
+Types, tests and places, green, before anything is said to be done. The
+places are checked by `liquideck-testing places`, from `@liquideck/testing`,
+which the project's `check:places` script runs:
+
+```bash
+pnpm run check
+```
+
+It names each break with the file, the line, the rule and where the thing
+belongs, and it holds the project to these rules:
+- every module under `src/` is in one of the places;
+- a source imports no key, state, roles, style or deck, not even a type;
+- each part is made in its place: sources, feeds and actions in
+  `src/sources/`, controls in `src/keys/`, UI state in `src/state/` or in a
+  key's factory or a container's content, and the roles, the style, the
+  pages and the deck in their own files;
+- only a source or an action imports `child_process`, `http`, `https` or
+  `http2`, or calls `fetch`. A process or a request made through another
+  package passes the check, and still belongs in a source.
+
+Before you say you are done, also read your imports for what the check
+cannot see: a key imports only the sources and actions it reads and fires.
 
 ## Throughout
 

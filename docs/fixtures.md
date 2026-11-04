@@ -130,8 +130,8 @@ was made, so the same checks can judge either.
    levels below the workspace root like the fixture itself, so the project's
    relative `tsconfig.json` `extends` resolves the same way.
 2. `change/` is copied over it and `remove` is applied.
-3. The three checks run. Every check runs even when an earlier one failed,
-   so a report always carries all three verdicts.
+3. The four checks run. Every check runs even when an earlier one failed,
+   so a report always carries all four verdicts.
 
 ## How the checks decide
 
@@ -141,6 +141,17 @@ Each verdict's message starts with the check's name.
   (`node_modules/` and `dist/` ignored), before anything is bundled or
   built. Every added, modified or deleted path must be allowed by
   `allowedPaths`; the message lists the paths outside.
+- **places.** The copy's `src/` is checked against the model's places by
+  `checkPlaces` from `@liquideck/testing`, the check the project's own
+  `check:places` script runs (`liquideck-testing places`). Every module
+  must sit in a place, a source must import nothing the designer writes,
+  the functions of `@liquideck/core` that make a part of the deck
+  (`defineSource`, `defineActions`, `key`, `state`, `defineDeck` and the
+  rest) must be imported in the place that holds what they make, and
+  only a module in `src/sources/` may import `child_process`, `http`,
+  `https` or `http2` as a value, or call `fetch` by that name. The
+  message lists each violation with its file and line, the rule, and
+  where the thing belongs.
 - **keys.** The copy's `src/deck.ts` is bundled with esbuild together with
   every module under `src/` and the project's own `startDeck` and
   `projectTree`, so the deck runs on the framework the project installed
@@ -154,11 +165,6 @@ Each verdict's message starts with the check's name.
 - **tests.** `tsc -p tsconfig.json` and `vitest run` run in the copy, the
   commands behind the project's `check:types` and `test` scripts. The
   message carries the tail of the failing tool's output.
-
-Where each part of a deck lives (sources and their actions in
-`src/sources/`, deck-owned UI state in `src/state/`, controls in
-`src/keys/`, placement in `src/deck.ts`) is the model's rule, taught by
-deck-kit; no check enforces it yet.
 
 ## Adding a fixture
 
@@ -190,12 +196,12 @@ The runner is three steps, exported from `scripts/fixtures/run.ts`:
 
 1. `prepareScenarioWorkdir` copies the fixture to a fresh work directory.
 2. `applyScenarioChange` applies the recorded `change/`.
-3. `runChecks` runs the three checks and returns the three verdicts.
+3. `runChecks` runs the four checks and returns the four verdicts.
 
 A recorded scenario uses all three. An agent-driven scenario, below, uses
 none of the first two: its copy must behave like a real user's project,
 which a work copy under `temp/` cannot, so it has a prepare step of its own.
-It keeps the third's `diff-in-scope` and `tests`, pointed at what the agent
+It keeps the third's `diff-in-scope`, `places` and `tests`, pointed at what the agent
 left, with a `keys` check of its own. The checks never look at how the
 change arrived, only at the changed project, and they report every verdict
 rather than stopping at the first failure.

@@ -1,7 +1,7 @@
 {
   "name": "@liquideck/testing",
   "version": "0.0.0",
-  "description": "LiquiDeck testing: the test deck a user project proves its deck on, headless and on a fixed clock",
+  "description": "LiquiDeck testing: the test deck a user project proves its deck on, headless and on a fixed clock, and the check that keeps the project's modules in their places",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -11,6 +11,9 @@
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
+  },
+  "bin": {
+    "liquideck-testing": "./dist/cli.js"
   },
   "files": [
     "dist"
@@ -31,5 +34,11 @@
   },
   "dependencies": {
     "@liquideck/core": "workspace:^"
+  },
+  "peerDependencies": {
+    "typescript": "^6.0.3"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
   }
 }

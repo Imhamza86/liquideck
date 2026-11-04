@@ -8,8 +8,8 @@
  * was turned, so nothing has to wake for it.
  */
 import { dial, state, type Color, type Message } from "@liquideck/core";
-import { PALETTE } from "../shared/domain.js";
-import { system } from "../shared/sources/system.js";
+import { PALETTE } from "./look.js";
+import { system } from "../sources/system.js";
 import { roles } from "../roles.js";
 
 type Load = "cpu" | "memory" | "disk" | "battery";

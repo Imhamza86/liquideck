@@ -29,6 +29,12 @@
  * Every verb that returns a promise reports a refusal by rejecting, never
  * by throwing.
  *
+ * The package also checks that a project keeps to its places: `checkPlaces`
+ * reads a project's `src/` and reports each module out of its place and
+ * each import, re-export or call that crosses a rule between places, and
+ * the `liquideck-testing places` command is that check for the project it
+ * runs in.
+ *
  * @packageDocumentation
  */
 import {
@@ -45,6 +51,8 @@ import {
   type Source,
   type World,
 } from "@liquideck/core";
+
+export { PLACES, checkPlaces, formatPlaceViolation, type PlacePath, type PlaceRule, type PlaceViolation } from "./places.js";
 
 /**
  * A polled source paired with the data its fetches answer from the start.

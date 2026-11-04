@@ -8,8 +8,8 @@
  */
 import { Icon, Lines } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { govee, setPower } from "../src/shared/sources/govee.js";
-import { GOVEE_NORMAL } from "../src/shared/test-data.js";
+import { govee, setPower } from "../src/sources/govee.js";
+import { GOVEE_NORMAL } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 

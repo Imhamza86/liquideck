@@ -3,7 +3,7 @@
  * percentages, every 2 s.
  */
 import { defineSource } from "@liquideck/core";
-import { systemStats } from "../clients.js";
+import { systemStats } from "./clients.js";
 
 export const system = defineSource({
   name: "system",

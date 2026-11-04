@@ -19,7 +19,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { checkDiffInScope, checkTests } from "../fixtures/checks.ts";
+import { checkDiffInScope, checkProjectPlaces, checkTests } from "../fixtures/checks.ts";
 import { loadDeck } from "../fixtures/deck.ts";
 import type { LoadedDeck } from "../fixtures/deck.ts";
 import { isRecord } from "../fixtures/scenario.ts";
@@ -46,8 +46,8 @@ function why(error: unknown): string {
 }
 
 /**
- * Run the checks on the finished project: `diff-in-scope`, `keys` and
- * `tests`, every one whatever the others found. A whole-deck scenario has
+ * Run the checks on the finished project: `diff-in-scope`, `places`,
+ * `keys` and `tests`, every one whatever the others found. A whole-deck scenario has
  * no `keys` check.
  *
  * @param paths - The run.
@@ -57,6 +57,7 @@ function why(error: unknown): string {
 export async function judgeProject(paths: RunPaths, scenario: AgentScenario): Promise<{ deck: JudgedDeck | undefined; checks: CheckVerdict[] }> {
   const checks: CheckVerdict[] = [];
   checks.push(checkDiffInScope(await changedPaths(paths.baseline, paths.project), scenario.allowedPaths));
+  checks.push(await checkProjectPlaces(paths.project));
   let deck: JudgedDeck | undefined;
   try {
     const loaded = await loadDeck(paths.project, join(paths.dir, "deck.mjs"));

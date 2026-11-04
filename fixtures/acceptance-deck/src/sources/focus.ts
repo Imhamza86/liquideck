@@ -10,7 +10,7 @@
  * ran out.
  */
 import { action, defineActions, defineSource, type DataOf } from "@liquideck/core";
-import { focusClient } from "../clients.js";
+import { focusClient } from "./clients.js";
 import { flashDeskGreen } from "./govee.js";
 import { playSound } from "./mac.js";
 

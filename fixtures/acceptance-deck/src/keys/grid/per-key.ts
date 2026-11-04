@@ -3,7 +3,7 @@
  * number of keys can be armed at once and none affects another.
  */
 import { columns, type Key } from "@liquideck/core";
-import type { List } from "../shared/sources/omnifocus.js";
+import type { List } from "../../sources/omnifocus.js";
 import { LISTS, OPS_IN_ORDER, armedState, opKey, type Op } from "./ops.js";
 
 /** A key that owns its armed state: a higher-order key. */
