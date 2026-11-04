@@ -75,7 +75,21 @@ export interface MountOptions {
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
-  /** Where the deck logs a failed run or refresh, and an event outside its shape, one line each. Left out, the console's error stream. */
+  /**
+   * Where the deck logs, one whole line each, in one of four forms:
+   *
+   * - a polled source's failed fetch or a feed's failed connection, once per
+   *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
+   *   said, or `fetched data outside its shape: <violations>` when the world
+   *   answered data outside it;
+   * - a failing source's recovery: `<source>: recovered`;
+   * - an event outside a feed's shape, dropped:
+   *   `<feed>: an event outside its shape was dropped: <violations>`;
+   * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
+   *   rejection said.
+   *
+   * Left out, the console's error stream.
+   */
   readonly log?: (line: string) => void;
   /**
    * Called when the deck changed on its own, between the surface's calls: a
