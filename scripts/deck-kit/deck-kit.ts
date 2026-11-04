@@ -78,11 +78,14 @@ const FILE_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Grep", "Glob"];
 /** The research tools of the arc's first step: a role fetches a listing, a repository or a vendor's documentation. */
 const RESEARCH_TOOLS: readonly string[] = ["WebFetch", "WebSearch"];
 
-/** The one command that proves a role's work: types, places and the tests, run by the role that wrote them. */
+/** The command that proves a role's types and places, run by the role that wrote them. */
 const CHECK = "Bash(pnpm run check)";
 
-/** The tests alone, for iterating. */
+/** The tests, which the project's `check` does not run. */
 const TEST = "Bash(pnpm test)";
+
+/** The designer's removal of the starter counter: its key file and its test, the two files the arc names. */
+const STARTER_REMOVALS: readonly string[] = ["Bash(rm src/keys/counter.tsx)", "Bash(rm test/counter.test.tsx)"];
 
 /**
  * The ownership the model fixes: the designer owns the keys, the deck's UI
@@ -97,8 +100,8 @@ export const ROLES: readonly Role[] = [
     never: ["src/sources/"],
     // The designer reaches nothing: it runs the check and removes the starter counter, and installs nothing.
     tools: {
-      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, "Bash(rm src/keys/counter.tsx)", "Bash(rm test/counter.test.tsx)"],
-      required: [...FILE_TOOLS, CHECK, TEST],
+      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, ...STARTER_REMOVALS],
+      required: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, ...STARTER_REMOVALS],
     },
   },
   {
@@ -108,7 +111,7 @@ export const ROLES: readonly Role[] = [
     // The curator installs what its source imports, finds the license first, and runs the check on its own work.
     tools: {
       allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, "Bash(pnpm add:*)", "Bash(npm view:*)", CHECK, TEST],
-      required: [...FILE_TOOLS, "Bash(pnpm add:*)", CHECK, TEST],
+      required: [...FILE_TOOLS, ...RESEARCH_TOOLS, "Bash(pnpm add:*)", "Bash(npm view:*)", CHECK, TEST],
     },
   },
 ];
