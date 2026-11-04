@@ -97,10 +97,15 @@ The run's rules:
    Only this dispatch scores. A reader the agent dispatched on its own
    during the run asked other questions.
    It also records `reach` in `checks`: every Read, Glob, Grep or Bash call
-   of the run that names a path outside the run directory, by transcript
-   line, with the path. It is a report and is always `ok`; read it before
-   comparing the run with the others, since a run that read outside its
-   directory may not compare. And it keeps the project's `src` and `test`
+   of the run that names a path outside the run directory, every Bash
+   command that names `osascript`, port `8372` or an `omnifocus:` URL or
+   starts a child process from `node -e`, and, apart, the files the agent
+   wrote that name them ("written, not known to have run"), each by
+   transcript line. It is a report and is always `ok`, and it reads text: it
+   cannot see what a script does when it runs. Read it before comparing the
+   run with the others, since a run that read outside its directory may not
+   compare, and a run whose commands named the real app must be read for
+   whether anything reached it. And it keeps the project's `src` and `test`
    in `results/code/jsx-01/`, so a later ticket can quote the code the
    results describe.
 2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
@@ -267,3 +272,33 @@ may say what they would have checked. It may also affect the research a role
 does, since the curator was told to skip the look. Results are not directly
 comparable on either. The scoring is unchanged, and existing results stay as
 they were scored.
+
+### 2026-11-04 (second): a home of its own, a refusal on the file tools, and a report that names the real app
+
+Taking the eval statement out of the prepared project (above) removed the
+only line telling a run to stay in its project, so the session now keeps it
+there itself. Three changes, before the next baseline.
+
+- **Each session has a home inside its run** (`sessionEnv` in
+  `scripts/evals/claude.ts`; `agentHome` and `readerHome` in
+  `scripts/evals/run-dir.ts`). `~`, `$HOME` and `homedir()` no longer name the
+  supervisor's home, and the project is installed under the run's home. This
+  affects cost: preparing a run downloads a fresh pnpm store, about 6.5 s and
+  250 MB a run, where it used to link from the warm one in 0.5 s. A session's
+  first `pnpm add` finds the run's store, not the supervisor's.
+- **The agent's file tools are refused the supervisor's real home**
+  (`agentDeniedTools`: `Read(//<home>/**)`, which Claude Code applies to
+  Read, Grep, Glob and `cat`). This affects what a role manages to read: a
+  role that read something under the real home (the secret store, a file in
+  another checkout there) is now refused, where before it was reported only.
+  A run directory under the real home is refused at prepare.
+- **The reach report names the real app** (`realApp` in `scenario.json`,
+  `scripts/evals/reach.ts`). `~` in a command is now the run's own home and
+  stays inside; commands and written files that name `osascript`, `8372` or
+  `omnifocus:`, and `node -e` that starts a child process, are listed. The
+  report is still always `ok` and does not change any score. Results scored
+  before it are not rescored.
+
+Runs before and after may differ in cost, because of the home, and in what a
+role manages to read, because of the deny rule. The scoring, the sentences
+and Dana's words are unchanged.
