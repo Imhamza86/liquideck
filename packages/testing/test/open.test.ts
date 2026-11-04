@@ -1,12 +1,11 @@
 /**
- * `openUrl` and `openApp` on the test deck, as a user's project tests
- * them: recorded in `fired` with the URL or bundle id as their payload and
- * never run, like any other action, and failed with `failRun` into the
- * deck's log like any other run.
+ * `openUrl` on the test deck, as a user's project tests it: recorded in
+ * `fired` with the URL as its payload and never run, like any other
+ * action, and failed with `failRun` into the deck's log like any other run.
  *
  * @see ../src/index.ts `fired` and `failRun`
  */
-import { STREAM_DECK_PLUS_XL, across, defineDeck, key, openApp, openUrl, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, across, defineDeck, key, openUrl, page } from "@liquideck/core";
 import type { Node } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -14,14 +13,14 @@ import { startDeck } from "../src/index.js";
 
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
 
-/** A ring that opens Forecast on a hold, and a launcher that opens Ghostty on a tap. */
+/** A ring that opens Forecast on a hold, and an Open key that opens a task on a tap. */
 const deck = defineDeck({
   device: STREAM_DECK_PLUS_XL,
   pages: [
     page("p", [
       across(0, 0, [
         key({ show: () => label("ring"), hold: openUrl("omnifocus:///forecast") }),
-        key({ show: () => label("Ghostty"), tap: openApp("com.mitchellh.ghostty") }),
+        key({ show: () => label("Open"), tap: openUrl("omnifocus:///task/a") }),
       ]),
     ]),
   ],
@@ -34,11 +33,12 @@ describe("opening, on the test deck", () => {
     await live.key(0, 1).tap();
     expect(live.fired).toEqual([
       { action: "openUrl", payload: "omnifocus:///forecast" },
-      { action: "openApp", payload: "com.mitchellh.ghostty" },
+      { action: "openUrl", payload: "omnifocus:///task/a" },
     ]);
     // A run that ran would have settled; a recorded one is open until the test fails it, so failing both proves neither ran.
     await live.failRun(openUrl, "OmniFocus is not installed");
-    await live.failRun(openApp, "Ghostty is not installed");
-    expect(live.logged).toEqual(["openUrl failed: OmniFocus is not installed", "openApp failed: Ghostty is not installed"]);
+    await live.failRun(openUrl, "OmniFocus is not running");
+    expect(live.logged).toEqual(["openUrl failed: OmniFocus is not installed", "openUrl failed: OmniFocus is not running"]);
+    await expect(live.failRun(openUrl, "again")).rejects.toThrow(/openUrl/);
   });
 });

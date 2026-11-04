@@ -1,29 +1,38 @@
 /**
- * Opening: the two actions the framework ships ready-made, because a key
- * that opens a URL or an app is one of the commonest things a deck does.
- * They are actions like any other, made by `defineActions` in a group of
- * their own, so a press returns them, a test deck records them by name and
- * payload without running them, and a failed run reaches the deck's log.
+ * Opening a URL: the action the framework ships ready-made, because a key
+ * that opens something is one of the commonest things a deck does. It is
+ * an action like any other, made by `defineActions` in a group of its own,
+ * so calling it makes a `Do` a press returns, a test deck records it by
+ * name and payload without running it, and a failed run reaches the deck's
+ * log.
  *
- * They are for macOS, as the deck is. A run asks `/usr/bin/open` (Launch
- * Services) to open the URL or the app; it starts no shell, and the URL or
- * bundle id is checked first and handed over as one argument, so a value
- * that came from data can never become a command or an option.
+ * It is for macOS, as the deck is. A run asks `/usr/bin/open` (Launch
+ * Services) to open the URL; it starts no shell, and the URL is checked
+ * first and handed over as one argument, so a value that came from data can
+ * never become a command or an option.
  *
  * `node:child_process` is imported when a run starts, not when the module
  * loads, so the package still loads where there is no Node, such as the
- * simulator's page; a run there fails, and the failure is logged.
+ * simulator's page; a run there opens nothing and fails, and the failure is
+ * logged.
  */
 import { action, defineActions, type Action } from "./actions.js";
 
 /** The program that opens: macOS's `open`, by absolute path, since the plugin's PATH is minimal. */
 const OPEN = "/usr/bin/open";
 
-/**
- * A bundle identifier: reverse-DNS labels of letters, digits and hyphens,
- * each starting with a letter or digit, at least two of them.
- */
-const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
+/** Why a run opened nothing where there is no process to run `open` with. */
+const NO_PROCESS = "there is no process to open it with here (the simulator's page runs no process), so nothing was opened";
+
+/** `execFile` from `node:child_process`, or `undefined` where the module has none, as in a browser. */
+async function loadExecFile(): Promise<typeof import("node:child_process").execFile | undefined> {
+  try {
+    const loaded: Partial<typeof import("node:child_process")> = await import("node:child_process");
+    return typeof loaded.execFile === "function" ? loaded.execFile : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Run `/usr/bin/open` with these arguments, with no shell.
@@ -31,10 +40,12 @@ const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
  * @param args - The arguments, each already checked.
  * @param signal - Aborts the run when it is superseded or the deck stops.
  * @param what - What is being opened, as the failure names it.
- * @returns Resolves when `open` exits 0; rejects with what it said otherwise.
+ * @returns Resolves when `open` exits 0; rejects with what it said
+ * otherwise, and at once where there is no process to run it with.
  */
 async function runOpen(args: readonly string[], signal: AbortSignal, what: string): Promise<void> {
-  const { execFile } = await import("node:child_process");
+  const execFile = await loadExecFile();
+  if (execFile === undefined) throw new Error(`could not open ${what}: ${NO_PROCESS}.`);
   await new Promise<void>((resolve, reject) => {
     execFile(OPEN, args, { signal }, (error, _stdout, stderr) => {
       if (error === null) {
@@ -65,16 +76,13 @@ const opening = defineActions({
     const href = checkedUrl(url);
     await runOpen([href], signal, href);
   }),
-  openApp: action(async (bundleId: string, { signal }) => {
-    if (!BUNDLE_ID.test(bundleId)) throw new TypeError(`${JSON.stringify(bundleId)} is not a bundle id, such as "com.omnigroup.OmniFocus4".`);
-    await runOpen(["-b", bundleId], signal, bundleId);
-  }),
 });
 
 /**
- * Open a URL on the Mac, in the app that handles its scheme: a web page in
- * the browser, `omnifocus:///forecast` in OmniFocus. An action like any
- * other, fired as `{ action: "openUrl", payload: url }`; a press returns it.
+ * An action that opens a URL on the Mac, in the app that handles its
+ * scheme: a web page in the browser, `omnifocus:///forecast` in OmniFocus.
+ * `openUrl(url)` returns a `Do`, which a press returns, as with any other
+ * action; it is fired as `{ action: "openUrl", payload: url }`.
  *
  * The run hands the URL to `/usr/bin/open` as one argument, with no shell,
  * after parsing it: it must be an absolute URL with a scheme, and not a
@@ -84,7 +92,15 @@ const opening = defineActions({
  * open it, such as when no app handles its scheme. Build a URL from data
  * with `encodeURIComponent` around each value.
  *
- * macOS only, as the deck is.
+ * macOS only, as the deck is. In the simulator nothing opens: the run
+ * fails and the deck logs `openUrl failed: …`, in the browser's console.
+ * On the test deck nothing runs: the press is recorded in `fired`.
+ *
+ * Actions are told apart by name, so a deck that defines its own action
+ * named `openUrl` gets two actions a test cannot tell apart: `fired` names
+ * both `openUrl`, `failRun(openUrl, …)` fails the oldest open run of
+ * either, and the deck's log names both `openUrl`. Each still runs as it
+ * was written. Give a deck's own action another name.
  *
  * @example
  * ```ts
@@ -97,28 +113,3 @@ const opening = defineActions({
  * @public
  */
 export const openUrl: Action<string> = opening.openUrl;
-
-/**
- * Open an app on the Mac by its bundle id, starting it if it is not
- * running and bringing it to the front: `open -b`. An action like any
- * other, fired as `{ action: "openApp", payload: bundleId }`; a press
- * returns it.
- *
- * A bundle id is letters, digits and hyphens in dot-separated labels, such
- * as `com.omnigroup.OmniFocus4`; anything else is refused before `open`
- * runs, and nothing passes through a shell. The run fails, and the deck
- * logs `openApp failed: …`, when the id is refused or no installed app has
- * it. To open an app on a particular place in it, use {@link openUrl} with
- * the app's URL scheme.
- *
- * macOS only, as the deck is.
- *
- * @example
- * ```ts
- * // A launcher's tap.
- * tap: openApp("com.mitchellh.ghostty"),
- * ```
- *
- * @public
- */
-export const openApp: Action<string> = opening.openApp;

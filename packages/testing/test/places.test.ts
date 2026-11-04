@@ -201,11 +201,11 @@ describe("checkPlaces", () => {
       ).toEqual([]);
     });
 
-    it("lets a source or a key fire openUrl and openApp, actions the core ships ready-made rather than ones it makes", async () => {
+    it("lets a source or a key fire openUrl, an action the core ships ready-made rather than one it makes", async () => {
       expect(
         await violationsWith({
           "src/sources/omnifocus.ts": 'import { openUrl } from "@liquideck/core";\nexport const openForecast = () => openUrl("omnifocus:///forecast");\n',
-          "src/keys/launcher.tsx": 'import { Words, key, openApp } from "@liquideck/core";\nexport const ghostty = key({ show: () => <Words text="Ghostty" />, tap: openApp("com.mitchellh.ghostty") });\n',
+          "src/keys/forecast.tsx": 'import { Words, key, openUrl } from "@liquideck/core";\nexport const forecast = key({ show: () => <Words text="Forecast" />, tap: openUrl("omnifocus:///forecast") });\n',
         }),
       ).toEqual([]);
     });
