@@ -7,7 +7,7 @@
  * second). The style's look is computed once a frame, again only when what
  * it read changed, and counts as new only when its value is.
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 7, "Redrawing"
+ * @see docs/research/paradigm-simplification.md, section 2, decision 7, "Redrawing"
  */
 import { describe, expect, it } from "vitest";
 

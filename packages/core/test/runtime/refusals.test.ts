@@ -10,7 +10,7 @@
  * container over keys), places off the grid, two pages with one name, and
  * a page that is shown but does not exist.
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 3
+ * @see docs/research/paradigm-simplification.md, section 2, decision 3
  */
 import { describe, expect, it } from "vitest";
 
