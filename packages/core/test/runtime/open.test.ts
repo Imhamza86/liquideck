@@ -74,6 +74,17 @@ describe("openUrl", () => {
     expect(logged).toEqual([`openUrl failed: ${JSON.stringify(url)} is not a URL with a scheme, such as "omnifocus:///forecast".`]);
   });
 
+  it("refuses a value that is not a URL in the same words where URL.parse does not exist, as in an older browser (PR #186 review)", async () => {
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { parse: undefined }));
+    try {
+      const logged = await tapLive(openUrl("-a Calculator"));
+      expect(execFile).not.toHaveBeenCalled();
+      expect(logged).toEqual(['openUrl failed: "-a Calculator" is not a URL with a scheme, such as "omnifocus:///forecast".']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("refuses a file URL, since opening a file could run it", async () => {
     const logged = await tapLive(openUrl("file:///Users/someone/run-me.command"));
     expect(execFile).not.toHaveBeenCalled();

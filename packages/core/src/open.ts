@@ -49,8 +49,13 @@ async function runOpen(args: readonly string[], signal: AbortSignal, what: strin
 
 /** The URL as `open` is handed it: parsed, never a file, never something `open` could read as an option. */
 function checkedUrl(url: string): string {
-  const parsed = URL.parse(url);
-  if (parsed === null) throw new TypeError(`${JSON.stringify(url)} is not a URL with a scheme, such as "omnifocus:///forecast".`);
+  // `new URL`, not `URL.parse`: the run must refuse the same way in every runtime core loads in, older browsers too.
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new TypeError(`${JSON.stringify(url)} is not a URL with a scheme, such as "omnifocus:///forecast".`);
+  }
   if (parsed.protocol === "file:") throw new TypeError(`${JSON.stringify(url)} is a file URL; opening a file could run it, so openUrl opens no file.`);
   return parsed.href;
 }
