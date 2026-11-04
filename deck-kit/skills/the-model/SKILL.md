@@ -340,7 +340,8 @@ that handles its scheme, as above, so an app is opened through its URL
 scheme. It is macOS only, as the deck is; in the simulator nothing opens.
 A test sees it as it sees any action, in `fired` with the URL as the
 payload, and nothing opens; a failed open reaches the deck's log as
-`openUrl failed: …`. A deck's own action is never named `openUrl`, since a
+`openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is
+not a URL with a scheme, or a `file:` URL, so a test catches it. A deck's own action is never named `openUrl`, since a
 test tells actions apart by name. Which gesture opens an app is in
 `build-a-key`, step 3.
 
