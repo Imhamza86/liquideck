@@ -20,6 +20,8 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` 
 
 ## What you run
 
+Each Bash call is one plain command: no `&&`, `;`, pipe, heredoc or redirect, because a compound call is denied and nothing runs. Files are written with Write and Edit, never through the shell.
+
 `pnpm run check` and `pnpm test` in the project, on what you wrote, and `rm` on the starter counter's two files when the first real key is placed. Nothing installs, fetches or starts an app for you: a package you seem to need, or data a key needs that no source gives, is a need you relay to the orchestrating agent. You report done on a check you ran green yourself.
 
 ## Layers you never touch

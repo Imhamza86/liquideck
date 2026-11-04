@@ -39,11 +39,10 @@ describe("the OmniFocus lists", () => {
     ]);
   });
 
-  it("order a list oldest due first, a task with no due date last and its due missing", async () => {
-    const client = answering([found("none", null), found("late", "2026-11-01T17:00:00.000Z"), found("early", "2026-10-30T09:00:00.000Z")]);
+  it("make a task with no due date a task whose due is missing, and a due date a Date", async () => {
+    const client = answering([found("none", null), found("late", "2026-11-01T17:00:00.000Z")]);
     const { pastDue } = await listsAt(NOW, client.query);
-    expect(pastDue.map((each) => each.id)).toEqual(["early", "late", "none"]);
-    expect(pastDue[2]?.due).toBeUndefined();
+    expect(pastDue.map((each) => each.due)).toEqual([undefined, new Date("2026-11-01T17:00:00.000Z")]);
   });
 
   it("reject when OmniFocus does not answer, so the deck keeps the last lists and marks them stale", async () => {

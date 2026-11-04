@@ -282,8 +282,9 @@ export interface StartDeckOptions {
   /**
    * The names of the secrets the user has not stored. The deck meets each
    * as it would on the device: a source or feed that declares one fails to
-   * fetch or connect, whatever it was served, and reads stale with the
-   * secret on its reading's `missingSecret`; a run of an action whose group
+   * fetch or connect, whatever it was served, so the data served for it
+   * never reaches a key: its reading has no `value` and is stale, with the
+   * secret on its `missingSecret`; a run of an action whose group
    * declares one is fired and fails at once. Left out, every secret counts
    * as stored. A name that nothing in the deck declares is ignored without
    * a word, so a misspelt name changes nothing; check that the key shows
