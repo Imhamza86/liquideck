@@ -275,7 +275,7 @@ function made<Control extends object>(face: Control, spec: AnySpec): Control {
  * tap and does `tap`. A release at or after `HOLD_MS` is a hold and does
  * `hold`; a key with no `hold` does its `tap` instead, so a key with only a
  * `tap` runs it on a hold too. A key with only a `hold` does nothing on a
- * tap.
+ * tap. A `hold` of `[]` makes a hold do nothing.
  *
  * @example
  * ```tsx
