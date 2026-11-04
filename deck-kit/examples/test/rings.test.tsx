@@ -35,6 +35,6 @@ describe("the rings", () => {
   it("opens Forecast on a hold", async () => {
     const live = await started();
     await live.key(0, 0).hold();
-    expect(live.fired).toEqual([{ action: "openForecast" }]);
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
 });

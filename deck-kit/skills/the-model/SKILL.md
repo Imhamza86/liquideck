@@ -318,22 +318,32 @@ const expectGone = (id: string) =>
     dueSoon: lists.dueSoon.filter((each) => each.id !== id),
   }));
 
-export const { completeTask, openForecast, openTask } = defineActions({
+export const { completeTask } = defineActions({
   completeTask: action(
     async (id: string) => {
       answer(await complete(id));
     },
     { expect: expectGone },
   ),
-  /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
-  openForecast: action(async () => {
-    await run("open", ["omnifocus:///forecast"]);
-  }),
-  openTask: action(async (id: string) => {
-    await run("open", [`omnifocus:///task/${id}`]);
-  }),
 });
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
 ```
+
+**Opening a URL** is an action the framework ships, so no deck writes a
+process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
+that handles its scheme, as above, so an app is opened through its URL
+scheme. It is macOS only, as the deck is; in the simulator nothing opens.
+A test sees it as it sees any action, in `fired` with the URL as the
+payload, and nothing opens; a failed open reaches the deck's log as
+`openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is
+not a URL with a scheme, or a `file:` URL, so a test catches it. A deck's own action is never named `openUrl`, since a
+test tells actions apart by name. Which gesture opens an app is in
+`build-a-key`, step 3.
 
 ## The rule: what must be undone lives in the world
 

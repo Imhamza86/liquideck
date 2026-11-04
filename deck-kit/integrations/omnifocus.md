@@ -188,9 +188,9 @@ allows; that is route 1's scoped key.
 
 ## Route 3: hand-written, for opening on a state
 
-Neither package opens OmniFocus on a perspective, so the open action in
-this scenario is an `open` of OmniFocus's URL scheme, written in the
-project with this paragraph as its reason:
+Neither package opens OmniFocus on a perspective, so opening in this
+scenario is `openUrl`, the framework's own action, on OmniFocus's URL
+scheme, named in the source with this paragraph as its reason:
 
 - `omnifocus:///forecast` opens Forecast, which shows past due and due
   today together, on the Mac.
@@ -203,8 +203,9 @@ project with this paragraph as its reason:
 - `omnifocus:///task/<id>` opens one task; `@ofocus/sdk`'s `openItem`
   wraps this.
 
-An `open` of a URL goes through Launch Services, not an Apple event, so no
-Automation prompt is expected for it; that was not verified here. Anything
+`openUrl` hands the URL to `/usr/bin/open`, which goes through Launch
+Services, not an Apple event, so no Automation prompt is expected for it;
+that was not verified here. Anything
 beyond opening a URL on this route is `osascript` from the project, which
 is the whole-app Automation grant of route 2 without its types or its
 error shape.

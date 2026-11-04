@@ -30,10 +30,11 @@ for any later one in the project.
    process's own Automation permission. The reason it is second: the
    permission is then held by whatever process runs the deck, for the whole
    app, and a second app brings a second package with a second shape.
-3. **Hand-written automation last:** `osascript` or an `open` of the app's
-   URL scheme, written in the project. Only with the reason written beside
-   it, naming what the first two routes could not do. Unscoped, untyped,
-   and invisible to anything that audits what the deck may do.
+3. **Hand-written automation last:** `osascript` written in the project, or
+   `openUrl`, the framework's own action, on the app's URL scheme.
+   Only with the reason written beside it, naming what the first two
+   routes could not do. Unscoped, untyped, and invisible to anything that
+   audits what the deck may do.
 
 The route an entry recommends for each thing the scenario needs is in that
 entry; the order above is the rule the entry applies.
