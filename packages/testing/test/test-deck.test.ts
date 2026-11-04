@@ -354,6 +354,19 @@ describe("a missing secret (#122)", () => {
     expect(live.logged).toContain('keyed: keyed needs the secret "tasksApiKey", which is not stored. The test deck was started with it in missingSecrets.');
   });
 
+  it("never delivers the data a source with a missing secret was served: its reading has no value and is stale", async () => {
+    const readings: Reading<unknown>[] = [];
+    const reads = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("first", [at(0, 0, key({ read: (view) => view.data(keyed), show: (reading) => { readings.push(reading); return label("x"); } }))])],
+    });
+    const live = await startDeck(reads, { at: AT, data: [serving(keyed, { overdue: 2 })], missingSecrets: ["tasksApiKey"] });
+    expect(live.key(0, 0).texts).toEqual(["x"]); // drawing the key is what reads the source
+
+    expect(readings.every((reading) => reading.value === undefined)).toBe(true);
+    expect(readings.at(-1)?.stale).toBe(true);
+  });
+
   it("fires a run whose group declares a missing secret, and fails it at once", async () => {
     const live = await startDeck(keyedDeck(), { at: AT, missingSecrets: ["tasksApiKey"] });
     await live.key(0, 0).tap();
