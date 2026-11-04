@@ -13,7 +13,7 @@
  * @see ../src/index.ts for `fired`, `failRun` and `serve`.
  * @see https://github.com/mike-north/liquideck/issues/133
  */
-import { STREAM_DECK_PLUS_XL, action, at, days, defineActions, defineDeck, defineSource, key, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, key, page } from "@liquideck/core";
 import type { Node } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -43,8 +43,11 @@ const { snooze } = defineActions({
   }),
 });
 
-/** 09:00 on the day after the one `now` falls in. */
-const nextMorning = (now: Date): Date => new Date(days(now, 1).start.getTime() + 9 * 3_600_000);
+/**
+ * 09:00 on the day after the one `now` falls in, built from the local date
+ * so a change of the clocks between midnight and 09:00 cannot move it.
+ */
+const nextMorning = (now: Date): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9);
 
 /**
  * The snooze key: what it is snoozed until, written as the hour and the
@@ -81,6 +84,25 @@ describe("an action whose payload carries a date (#133)", () => {
     expect(live.key(0, 0).texts).toEqual(["until 3/11 9:00"]);
     await live.failRun(snooze, "the app refused");
     expect(live.key(0, 0).texts).toEqual(["awake"]);
+  });
+
+  it("snoozes until 09:00 by the clock on a day the clocks change, not nine hours after midnight", () => {
+    // 1 November 2026 in New York is 25 hours long: the clocks go back at 02:00, so
+    // midnight plus nine hours is 08:00 there. Pinned to that zone so the day is on
+    // the calendar whatever zone the machine running the tests is in.
+    const zoneBefore = process.env["TZ"];
+    process.env["TZ"] = "America/New_York";
+    try {
+      // The zone took: Eastern Standard Time is UTC−5 in January.
+      expect(new Date(2026, 0, 15).getTimezoneOffset()).toBe(300);
+      const morning = nextMorning(new Date(2026, 9, 31, 10, 40));
+      expect(morning.getHours()).toBe(9);
+      // 09:00 EST (UTC−5) on 1 November.
+      expect(morning.toISOString()).toBe("2026-11-01T14:00:00.000Z");
+    } finally {
+      if (zoneBefore === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = zoneBefore;
+    }
   });
 
   it("shows the date the source reports once the run worked and the deck fetched again", async () => {

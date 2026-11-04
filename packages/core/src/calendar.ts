@@ -7,8 +7,9 @@
  * and a run its context's `now`, and a test that fixes the deck's clock
  * fixes what they answer. A day is a day of the calendar in the local time
  * zone of the process running the deck (the user's Mac on the device, the
- * machine's for the test deck, whose `at` is local time too), so a day that
- * daylight saving starts or ends is 23 or 25 hours long, never 24.
+ * machine's for the test deck, which reads `@liquideck/testing`'s
+ * `StartDeckOptions.at` as local time too), so a day that daylight saving
+ * starts or ends is 23 or 25 hours long, never 24.
  *
  * This module is a leaf: it imports nothing.
  */
@@ -40,8 +41,12 @@ export interface Span {
  * starts or ends.
  *
  * A day is a day of the calendar in the time zone of the process running
- * the deck: the user's Mac on the device, the machine running the tests on
- * the test deck, whose `at` is local time too. A test that compares a date
+ * the deck. On the device that is the zone the user's Mac is set to, the
+ * one its clock shows: the Stream Deck app starts the plugin with no `TZ`
+ * in its environment (`findings/04-install-path.md`, "Runtime environment
+ * is minimal"), so Node takes the system's zone. On the test deck it is the
+ * zone of the machine running the tests, the one `@liquideck/testing`
+ * reads `StartDeckOptions.at` in as local time. A test that compares a date
  * written as an instant (`new Date("…Z")`) with `days(view.now)`, and must
  * give the same answer on every machine, fixes the zone (`TZ`) as well as
  * the deck's clock.
