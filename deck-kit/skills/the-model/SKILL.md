@@ -44,7 +44,11 @@ The view has three things in it:
   model: UI state is never business data.
 - **The clock**, `view.now`: the deck's one time, on the beat. A test moves
   it. A control whose `read` read `now` is drawn again each beat. One that
-  did not is drawn only when what it read changed.
+  did not is drawn only when what it read changed. Days are counted from it
+  with `days(now, first, last)`, local calendar days from the start of the
+  first to the end of the last, and `within(moment, span)`: no deck writes
+  its own day arithmetic, and a day that daylight saving makes 23 or 25
+  hours long comes out right.
 
 `read` is written first, because the rest of the key is typed from it. A
 key with no `read` has a `show` that takes nothing.
@@ -262,7 +266,7 @@ export const cascadeRow = container({
       }
       return tasks.slice(0, 9).map((each) =>
         key({
-          show: () => <Words text={each.title} label={each.due === undefined ? "no date" : each.due.toLocaleDateString()} />,
+          show: () => <Words text={each.title} label={dueLabel(each.due, view.now)} />,
           tap: touching(chosen.choose(each.id)),
         }),
       );
