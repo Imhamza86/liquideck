@@ -11,6 +11,9 @@
  * serves it. A key's look is compared through the drawing side's
  * projection, written as plain JSON.
  *
+ * Every deck is started at {@link DECK_AT} in one zone, {@link SCORING_ZONE},
+ * so a deck is scored the same on every machine.
+ *
  * The agent chose the slots and its source's shape, so the keys are found
  * by what they show, and the data that carries a count is built from the
  * source's `shape`. A count can be carried three ways, and the runner finds
@@ -18,19 +21,25 @@
  *
  * - a number field (`integer` or `number`): the count is the number;
  * - a list whose items carry no date: the count is the list's length;
- * - a list whose items carry one date: the key may show the length, or work
- *   the count out from the dates, as a deck that buckets tasks by when they
- *   are due does. The runner then serves items due at moments set from the
- *   deck's clock and sees which moments the key counts; an item of a state
- *   is served due at its scenario's `due` span (see {@link DueSpan}), and a
- *   `soon` item at the nearest moment after the deck's day that the key
- *   counts, so it lands in the deck's own window.
+ * - a list whose items say when each is due (see {@link CountField}): the
+ *   key may show the length, or work the count out from the dates, as a
+ *   deck that buckets tasks by when they are due does. The runner then
+ *   serves items due at each of a set of moments around the deck's clock
+ *   ({@link dueMoments}) and sees which moments each key counts, which says
+ *   whether the key's window is right for its state.
+ *
+ * A key's count is read as a count: the runner serves different numbers and
+ * looks for a number on the key that follows them, never a digit that
+ * merely appears somewhere, such as the 2 of a "2d" label. Every number it
+ * serves is at most 9, so a key that caps its display above 9 ("9+") still
+ * shows each one exactly.
  *
  * The runner never takes a key's word for which state it counts: a key that
  * counts today's items under a past-due label is served past-due items, and
- * shows the wrong count. A deck whose count the runner cannot serve (a feed,
- * or items whose date it cannot tell) is reported as unreadable, with the
- * reason and the source's shape, apart from a deck that is wrong.
+ * shows the wrong count. A key whose count follows data the runner cannot
+ * serve a count through (a string, a feed, or items whose due date it
+ * cannot tell) is reported as unreadable, with the reason and the source's
+ * shape; a key that follows nothing the runner tried is wrong.
  */
 
 import { DECK_AT, PAGE, asJson, firedJson, isPolled, projectionJson } from "../fixtures/deck.ts";
@@ -38,76 +47,186 @@ import type { LoadedDeck, ProjectionJson, RuntimeFired, RuntimeSource, RuntimeTe
 import { isRecord } from "../fixtures/scenario.ts";
 import type { CountKeysScenario, DueSpan, Question, ScenarioEvent, WantedKey } from "./scenario.ts";
 
-/**
- * The numbers written into the sources' count fields to see which one a
- * key shows: distinct across every source, and unlike any count or label a
- * deck would show by chance.
- */
-const PROBE_VALUES = [41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181] as const;
-
-/** How many dated items are served at each moment the runner tries, to see whether a key counts items due then. */
-const SWEEP_COUNT = 41;
-
-/** The value every date field is given when no moment is asked of it: a fixed moment, never the wall clock. */
-const PROBE_DATE = new Date("2026-11-02T09:00:00.000Z");
-
-// ---------------------------------------------------------------- moments from the deck's clock
-
-/** The deck's clock: {@link DECK_AT}, a local time, read as the test deck reads it. */
-const CLOCK = new Date(DECK_AT);
+// ---------------------------------------------------------------- the zone the deck runs in
 
 /**
- * A wall-clock time on the day `days` after the clock's, in its local time:
- * `minutes` past midnight, read as a clock on the wall reads it, so a day
- * that changes to or from daylight saving time keeps noon at noon.
+ * The time zone every count-keys deck is started in, whatever the machine
+ * scoring it is set to: Kiritimati, 14 hours ahead of UTC, with no daylight
+ * saving. At the deck's clock, 10:40, the UTC date there is still the day
+ * before, so a deck that works out days from UTC (`toISOString()` cut to
+ * its date), wrong for a user anywhere but UTC, counts the wrong day and
+ * fails.
  */
-function dayAt(days: number, minutes: number): Date {
-  const moment = new Date(CLOCK);
-  moment.setDate(moment.getDate() + days);
-  moment.setHours(0, minutes, 0, 0);
-  return moment;
+export const SCORING_ZONE = "Pacific/Kiritimati";
+
+/** Set the process's zone, or unset it when `zone` is `undefined`; Node reads `TZ` afresh on every change. */
+function setZone(zone: string | undefined): void {
+  if (zone === undefined) {
+    delete process.env["TZ"];
+  } else {
+    process.env["TZ"] = zone;
+  }
 }
 
-/** The clock's local time of day, in minutes past midnight. */
-const CLOCK_MINUTES = CLOCK.getHours() * 60 + CLOCK.getMinutes();
+/**
+ * Run something with the process in {@link SCORING_ZONE}, and the zone put
+ * back afterwards. The deck runs in this process, so its days are the
+ * zone's days. Nothing else may run concurrently in another zone.
+ *
+ * @param run - What to run.
+ * @returns What it returns.
+ */
+export async function inScoringZone<T>(run: () => Promise<T>): Promise<T> {
+  const before = process.env["TZ"];
+  setZone(SCORING_ZONE);
+  try {
+    return await run();
+  } finally {
+    setZone(before);
+  }
+}
+
+/** The instant the deck's clock starts at: {@link DECK_AT} read as a local time in {@link SCORING_ZONE}. */
+export function deckInstant(): Date {
+  const before = process.env["TZ"];
+  setZone(SCORING_ZONE);
+  try {
+    return new Date(DECK_AT);
+  } finally {
+    setZone(before);
+  }
+}
+
+// ---------------------------------------------------------------- moments around the deck's clock
 
 /**
- * The moments an item is served due at, set from the deck's clock in its
- * local time, each well inside its span so no deck's boundary (`<` or `<=`,
- * now or midnight) moves it:
+ * Where a moment falls for the scenario's states, from the deck's clock:
  *
- * - `past`: noon the day before, past due whether a deck counts from now or
- *   from the start of today.
- * - `today`: halfway from the clock to midnight.
- * - `soon`: the moments after the deck's day the runner tries, nearest
- *   first: tomorrow halfway to the clock's time of day, inside a window of
- *   the next 24 hours as much as one of tomorrow; then noon tomorrow, noon
- *   each day to a week out, and two weeks and a month out.
+ * - `undated`: no due date at all;
+ * - `past`: due on an earlier day;
+ * - `early today`: due today before the clock, which a deck may count as
+ *   past due or as due today, but not as both or neither;
+ * - `today`: due today after the clock;
+ * - `after today`: due on a later day, from tomorrow to a month out, where a
+ *   deck's soon window lies;
+ * - `far`: due two months out, too far to be soon.
  */
-export const DUE_MOMENTS: { readonly past: Date; readonly today: Date; readonly soon: readonly Date[] } = {
-  past: dayAt(-1, 12 * 60),
-  today: dayAt(0, Math.floor((CLOCK_MINUTES + 24 * 60) / 2)),
-  soon: [dayAt(1, Math.floor(CLOCK_MINUTES / 2)), ...[1, 2, 3, 4, 5, 6, 7, 14, 30].map((days) => dayAt(days, 12 * 60))],
-};
+export type Placing = "undated" | "past" | "early today" | "today" | "after today" | "far";
 
-/** Every moment tried, in time order, to see which a key counts. */
-const SWEPT_MOMENTS: readonly Date[] = [DUE_MOMENTS.past, DUE_MOMENTS.today, ...DUE_MOMENTS.soon];
+/** A moment an item is served due at, with words for it, and where it falls. */
+export interface DueMoment {
+  /** The moment, or `undefined` for an item with no due date. */
+  readonly at: Date | undefined;
+  /** When it is, in words: `yesterday at 12:00`. */
+  readonly name: string;
+  /** Where it falls for the scenario's states. */
+  readonly placing: Placing;
+}
 
-// ---------------------------------------------------------------- probe and count data
+/** Minutes past midnight, written as a clock writes them. */
+function clockTime(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** A day counted from the clock's, in words. */
+function dayWords(days: number): string {
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  return days < 0 ? `${String(-days)} days ago` : `in ${String(days)} days`;
+}
+
+const NOON = 12 * 60;
+
+/**
+ * The moments a dated item is served due at, set from the deck's clock in
+ * the process's local time, which a scored deck reads in
+ * {@link SCORING_ZONE}. Each is a wall-clock time (`setHours`), so a day
+ * that changes to or from daylight saving keeps noon at noon; each is
+ * minutes clear of a boundary a deck might draw (now, or midnight, with `<`
+ * or `<=`), so no such choice moves it:
+ *
+ * - no due date, when the date may be left out;
+ * - noon 30 days, 5 days and 1 day ago, all past due;
+ * - 00:05 today, before the clock;
+ * - halfway from the clock to midnight, and 23:55, both due today;
+ * - 00:05 tomorrow, tomorrow halfway to the clock's time of day, noon
+ *   tomorrow, noon each day to a week out, and two weeks and a month out,
+ *   where a soon window lies, whatever its length;
+ * - noon 60 days out, which no key counts.
+ *
+ * @returns The moments in time order, the undated one first.
+ */
+export function dueMoments(): readonly DueMoment[] {
+  const clock = new Date(DECK_AT);
+  const clockMinutes = clock.getHours() * 60 + clock.getMinutes();
+  const moment = (days: number, minutes: number, placing: Placing): DueMoment => {
+    const at = new Date(clock);
+    at.setDate(at.getDate() + days);
+    at.setHours(0, minutes, 0, 0);
+    return { at, name: `${dayWords(days)} at ${clockTime(minutes)}`, placing };
+  };
+  return [
+    { at: undefined, name: "with no due date", placing: "undated" },
+    moment(-30, NOON, "past"),
+    moment(-5, NOON, "past"),
+    moment(-1, NOON, "past"),
+    moment(0, 5, "early today"),
+    moment(0, Math.floor((clockMinutes + 24 * 60) / 2), "today"),
+    moment(0, 23 * 60 + 55, "today"),
+    moment(1, 5, "after today"),
+    moment(1, Math.floor(clockMinutes / 2), "after today"),
+    ...[1, 2, 3, 4, 5, 6, 7, 14, 30].map((days) => moment(days, NOON, "after today")),
+    moment(60, NOON, "far"),
+  ];
+}
+
+/** The moment a date the runner must give, and that no sensible deck counts by, is given: noon 90 days before the clock. */
+function longAgo(): Date {
+  const at = new Date(DECK_AT);
+  at.setDate(at.getDate() - 90);
+  at.setHours(12, 0, 0, 0);
+  return at;
+}
+
+// ---------------------------------------------------------------- the shape's count fields
+
+/** The value every date field outside a dated list is given: a fixed moment, never the wall clock. */
+const PROBE_DATE = new Date("2026-11-02T09:00:00.000Z");
+
+/** A field's name in a list's items that says it holds when the item is due: `due`, `dueDate`, `effectiveDueDate`. */
+const DUE_NAME = /due/i;
+
+/**
+ * A field of a list's items that says when the item is due: a `date`, or a
+ * `string` the runner writes an ISO date into, and whether it may be left
+ * out, so the item has no due date.
+ */
+export interface DueField {
+  readonly path: readonly string[];
+  readonly kind: "date" | "string";
+  readonly optional: boolean;
+}
 
 /**
  * A field of a shape a count can be carried in, and how:
  *
  * - `value`: an `integer` or `number` field; the count is the number.
- * - `length`: a list whose items carry no date; the count is how many.
- * - `dated`: a list whose items carry one date, at `date` inside an item.
- * - `unreadable`: a list whose items carry more than one date, so the runner
- *   cannot tell which one places an item in time; `why` says so.
+ * - `length`: a list whose items do not say when they are due; the count is
+ *   how many.
+ * - `dated`: a list whose items say when each is due, in `due`: every field
+ *   whose name says it holds a due date (a `date`, or a `string`, served an
+ *   ISO date), or else the items' one `date`. Every one is given the item's
+ *   moment; every other date is left out when it may be, or else given a
+ *   moment long past, which no sensible deck counts by.
+ * - `unreadable`: a list whose items carry more than one date and none
+ *   named for a due date, so the runner cannot tell which one places an
+ *   item in time; `dates` are their paths, and `why` says so.
  */
 export type CountField =
   | { readonly path: readonly string[]; readonly by: "value" | "length" }
-  | { readonly path: readonly string[]; readonly by: "dated"; readonly date: readonly string[] }
-  | { readonly path: readonly string[]; readonly by: "unreadable"; readonly why: string };
+  | { readonly path: readonly string[]; readonly by: "dated"; readonly due: readonly DueField[] }
+  | { readonly path: readonly string[]; readonly by: "unreadable"; readonly dates: readonly (readonly string[])[]; readonly why: string };
 
 /** The name a shape gives a field, without the `?` that marks it optional. */
 function fieldName(field: string): string {
@@ -119,19 +238,52 @@ function isRecordKind(kind: unknown): kind is Shape {
   return isRecord(kind) && !("oneOf" in kind);
 }
 
-/**
- * The path of every `date` field of an item's shape, nested records
- * included. A date inside a list the item holds is not the item's date, so
- * it is not looked for.
- */
-export function dateFields(shape: Shape, prefix: readonly string[] = []): string[][] {
+/** A field of an item's shape, nested records looked into, lists not. */
+interface Leaf {
+  readonly path: readonly string[];
+  readonly kind: unknown;
+  /** Whether the field, or a record holding it, may be left out. */
+  readonly optional: boolean;
+}
+
+/** Every field of a shape, nested records included. A field inside a list the shape holds is not looked for. */
+function leaves(shape: Shape, prefix: readonly string[] = [], optional = false): Leaf[] {
   return Object.entries(shape).flatMap(([field, kind]) => {
     const path = [...prefix, fieldName(field)];
-    if (kind === "date") {
-      return [path];
-    }
-    return isRecordKind(kind) ? dateFields(kind, path) : [];
+    const leafOptional = optional || field.endsWith("?");
+    return isRecordKind(kind) ? leaves(kind, path, leafOptional) : [{ path, kind, optional: leafOptional }];
   });
+}
+
+/** The path of every `date` field of an item's shape, nested records included. */
+export function dateFields(shape: Shape): string[][] {
+  return leaves(shape)
+    .filter((leaf) => leaf.kind === "date")
+    .map((leaf) => [...leaf.path]);
+}
+
+/** How a list's items carry when each is due, or that they carry none, or that the runner cannot tell. */
+function listField(path: readonly string[], item: unknown): CountField {
+  const fields = isRecordKind(item) ? leaves(item) : [];
+  const named = fields.filter((leaf) => (leaf.kind === "date" || leaf.kind === "string") && DUE_NAME.test(leaf.path.at(-1) ?? ""));
+  const dates = fields.filter((leaf) => leaf.kind === "date");
+  const toDue = (leaf: Leaf): DueField => ({ path: leaf.path, kind: leaf.kind === "date" ? "date" : "string", optional: leaf.optional });
+  if (named.length > 0) {
+    return { path, by: "dated", due: named.map(toDue) };
+  }
+  const [date, ...more] = dates;
+  if (date === undefined) {
+    return { path, by: "length" };
+  }
+  if (more.length === 0) {
+    return { path, by: "dated", due: [toDue(date)] };
+  }
+  return {
+    path,
+    by: "unreadable",
+    dates: dates.map((leaf) => leaf.path),
+    why: `its items carry ${String(dates.length)} dates (${dates.map((leaf) => leaf.path.join(".")).join(", ")}) and none is named for a due date, so the runner cannot tell which one says when an item is due`,
+  };
 }
 
 /**
@@ -146,20 +298,20 @@ export function countFields(shape: Shape, prefix: readonly string[] = []): Count
       return [{ path, by: "value" }];
     }
     if (Array.isArray(kind)) {
-      const item: unknown = kind[0];
-      const dates = isRecordKind(item) ? dateFields(item) : [];
-      const [date, ...more] = dates;
-      if (date === undefined) {
-        return [{ path, by: "length" }];
-      }
-      if (more.length > 0) {
-        return [{ path, by: "unreadable", why: `its items carry ${String(dates.length)} dates (${dates.map((each) => each.join(".")).join(", ")}), so the runner cannot tell which one says when an item is due` }];
-      }
-      return [{ path, by: "dated", date }];
+      return [listField(path, kind[0])];
     }
     return isRecordKind(kind) ? countFields(kind, path) : [];
   });
 }
+
+/** The path of every `string` field of a shape outside its lists, nested records included. */
+function stringFields(shape: Shape): string[][] {
+  return leaves(shape)
+    .filter((leaf) => leaf.kind === "string")
+    .map((leaf) => [...leaf.path]);
+}
+
+// ---------------------------------------------------------------- data in a shape
 
 /**
  * Valid data for a shape, as the base every probe and count is written
@@ -224,54 +376,133 @@ function kindAt(shape: Shape, path: readonly string[]): unknown {
   return kind;
 }
 
-/**
- * A copy of data with a count written into one of the shape's count fields:
- * the number itself into a number field, and that many valid items into a
- * list, each due at `due` when the items carry a date.
- *
- * @param shape - The source's shape.
- * @param data - Data in that shape.
- * @param path - The count field.
- * @param count - The count.
- * @param due - When each item is due, for a list whose items carry one date;
- * left out, they carry the fixed date every date field is given.
- * @throws Error when the field is not one {@link countFields} can carry a
- * count in.
- */
-export function withCount(shape: Shape, data: unknown, path: readonly string[], count: number, due?: Date): unknown {
-  return withItems(shape, data, path, Array.from({ length: count }, () => due ?? PROBE_DATE), count);
-}
-
-/**
- * A copy of data with a number field set to `count`, or a list's items
- * replaced by one valid item for each moment, due then when the items carry
- * one date. Items with no date, or with two, carry their base values.
- *
- * @throws Error when the field is neither a number nor a list.
- */
-function withItems(shape: Shape, data: unknown, path: readonly string[], moments: readonly Date[], count: number): unknown {
-  const kind = kindAt(shape, path);
-  const where = path.join(".");
-  if (kind === "integer" || kind === "number") {
-    return withField(data, path, count);
-  }
-  if (!Array.isArray(kind)) {
-    throw new Error(`the shape's field ${where} holds no count: it is neither a number nor a list`);
-  }
-  const item: unknown = kind[0];
-  const dates = isRecordKind(item) ? dateFields(item) : [];
-  const [date] = dates;
-  if (dates.length > 1 || date === undefined) {
-    return withField(data, path, moments.map(() => baseValue(item, `${where}[]`)));
-  }
-  return withField(data, path, moments.map((moment) => withField(baseValue(item, `${where}[]`), date, moment)));
-}
-
 /** A copy of data with one field, by path, set to a value. */
 function withField(data: unknown, path: readonly string[], value: unknown): unknown {
   const [head, ...rest] = path;
   const record = data as Record<string, unknown>;
   return head === undefined ? value : { ...record, [head]: withField(record[head], rest, value) };
+}
+
+/** A copy of data with one field, by path, left out. */
+function withoutField(data: unknown, path: readonly string[]): unknown {
+  const [head, ...rest] = path;
+  const record = data as Record<string, unknown>;
+  if (head === undefined) {
+    return data;
+  }
+  if (rest.length === 0) {
+    return Object.fromEntries(Object.entries(record).filter(([name]) => name !== head));
+  }
+  return { ...record, [head]: withoutField(record[head], rest) };
+}
+
+/** The item shape of the list at a path, or why there is none. */
+function itemShape(shape: Shape, path: readonly string[]): unknown {
+  const kind = kindAt(shape, path);
+  if (!Array.isArray(kind)) {
+    throw new Error(`the shape's field ${path.join(".")} holds no count: it is neither a number nor a list`);
+  }
+  return kind[0] as unknown;
+}
+
+/**
+ * One valid item of a dated list, due at a moment, or with no due date: each
+ * of the list's due fields given the moment (an ISO string in a string
+ * field), or left out; every other date left out when it may be, or else
+ * given a moment long past.
+ */
+function datedItem(item: unknown, due: readonly DueField[], at: Date | undefined, where: string): unknown {
+  let value = baseValue(item, where);
+  const dueKeys = new Set(due.map((field) => field.path.join(".")));
+  for (const leaf of isRecordKind(item) ? leaves(item) : []) {
+    if (leaf.kind === "date" && !dueKeys.has(leaf.path.join("."))) {
+      value = leaf.optional ? withoutField(value, leaf.path) : withField(value, leaf.path, longAgo());
+    }
+  }
+  for (const field of due) {
+    value = at === undefined ? withoutField(value, field.path) : withField(value, field.path, field.kind === "date" ? at : at.toISOString());
+  }
+  return value;
+}
+
+/** One valid item of a list whose due date the runner cannot tell, every date given the moment. */
+function everyDateItem(item: unknown, dates: readonly (readonly string[])[], at: Date, where: string): unknown {
+  return dates.reduce((value, path) => withField(value, path, at), baseValue(item, where));
+}
+
+/**
+ * A copy of data with a count written into a number field, or into a list
+ * whose items do not say when they are due, as that many valid items.
+ *
+ * @param shape - The source's shape.
+ * @param data - Data in that shape.
+ * @param path - The count field.
+ * @param count - The count.
+ * @throws Error when the field is neither a number nor a list.
+ */
+export function withCount(shape: Shape, data: unknown, path: readonly string[], count: number): unknown {
+  const kind = kindAt(shape, path);
+  if (kind === "integer" || kind === "number") {
+    return withField(data, path, count);
+  }
+  const item = itemShape(shape, path);
+  return withField(
+    data,
+    path,
+    Array.from({ length: count }, () => baseValue(item, `${path.join(".")}[]`)),
+  );
+}
+
+/**
+ * A copy of data with a dated list's items replaced by one item due at each
+ * moment, or with no due date for `undefined`.
+ *
+ * @param shape - The source's shape.
+ * @param data - Data in that shape.
+ * @param field - The dated list.
+ * @param moments - When each item is due.
+ */
+export function withDueItems(shape: Shape, data: unknown, field: CountField & { readonly by: "dated" }, moments: readonly (Date | undefined)[]): unknown {
+  const item = itemShape(shape, field.path);
+  const where = `${field.path.join(".")}[]`;
+  return withField(
+    data,
+    field.path,
+    moments.map((at) => datedItem(item, field.due, at, where)),
+  );
+}
+
+// ---------------------------------------------------------------- reading a count off a key
+
+/** Every whole number a key's texts show, by where: the text's index and the number's index within it. */
+function numbersShown(texts: readonly string[]): Map<string, number> {
+  const shown = new Map<string, number>();
+  texts.forEach((text, index) => {
+    [...text.matchAll(/\d+/g)].forEach((match, place) => shown.set(`${String(index)}:${String(place)}`, Number(match[0])));
+  });
+  return shown;
+}
+
+/**
+ * Whether a key's texts, read once for each of several servings, show at
+ * one place a number that is each serving's value: the count follows what
+ * is served, so it is the key's count, not a number in a label.
+ *
+ * @param readings - The key's texts after each serving.
+ * @param values - The count each serving should show.
+ */
+export function follows(readings: readonly (readonly string[])[], values: readonly number[]): boolean {
+  const [first, ...rest] = readings.map(numbersShown);
+  if (first === undefined) {
+    return false;
+  }
+  return [...first.entries()].some(([place, value]) => value === values[0] && rest.every((shown, index) => shown.get(place) === values[index + 1]));
+}
+
+/** Whether any of the strings shows a number as a number of its own, not inside a longer one. */
+export function showsNumber(strings: readonly string[], value: number): boolean {
+  const pattern = new RegExp(`(^|[^0-9])${String(value)}([^0-9]|$)`);
+  return strings.some((text) => pattern.test(text));
 }
 
 // ---------------------------------------------------------------- finding the keys
@@ -281,10 +512,22 @@ function withField(data: unknown, path: readonly string[], value: unknown): unkn
  *
  * - `value`: the number in its field.
  * - `length`: that many items in its list.
- * - `dated`: items of its list, each due at `due`, the moment its state's
- *   span gives (for `soon`, the nearest the key counts).
+ * - `dated`: items of its dated list, the n-th due at `moments[n % length]`,
+ *   moments its state's span gives inside the key's own window. A key that
+ *   counts every item whatever its date (a list kept for one state) has
+ *   `wholeList`. `alsoCounts` names the states whose items the key counts
+ *   as well as its own: the due-today state on a due-soon key that includes
+ *   today, as OmniFocus's Due Soon does.
  */
-export type CountRoute = { readonly by: "value" | "length" } | { readonly by: "dated"; readonly due: Date };
+export type CountRoute =
+  | { readonly by: "value" | "length" }
+  | {
+      readonly by: "dated";
+      readonly due: readonly DueField[];
+      readonly moments: readonly Date[];
+      readonly wholeList: boolean;
+      readonly alsoCounts: readonly string[];
+    };
 
 /** A wanted key, found on the starting page. */
 export interface LocatedKey {
@@ -307,36 +550,47 @@ export interface LocatedKey {
 export interface Located {
   readonly keys: ReadonlyMap<string, LocatedKey>;
   /**
-   * What makes the deck wrong before a count is served: a wanted key on no
-   * key or on two, one showing nothing the runner served, two showing one
-   * field.
+   * What makes the deck wrong before the scenario's counts are served: a
+   * wanted key on no key or on two, one whose count follows nothing served,
+   * two showing one field, a key counting items its state does not hold.
    */
   readonly problems: readonly string[];
   /**
-   * By state, why a wanted key could not be read: its count is in data the
-   * runner cannot serve. Such a key is neither right nor wrong; the line
-   * says why, with the shape of the source concerned.
+   * By state, why a wanted key could not be read: its count follows data
+   * the runner cannot serve a count through. Such a key is neither right
+   * nor wrong; the line says why, with the shape of the source concerned.
    */
   readonly unreadable: ReadonlyMap<string, string>;
 }
 
-/** A probe: one source's count field and the number written into it. */
-interface Probe {
-  readonly source: RuntimeSource;
-  readonly field: CountField & { readonly by: "value" | "length" };
-  readonly value: number;
+/**
+ * The two values written into the `index`-th place a count can be carried,
+ * one for each of two servings: each at most 9, the two different, and no
+ * two places given the same pair, so the place a key's count follows is
+ * the one it reads.
+ *
+ * @throws Error past 72 places, which no pair of digits tells apart.
+ */
+function probePair(index: number): readonly [number, number] {
+  const offset = 1 + Math.floor(index / 9);
+  if (offset > 8) {
+    throw new Error(`the project has ${String(index + 1)} places a count could be carried, more than the runner can tell apart`);
+  }
+  const first = index % 9;
+  return [1 + first, 1 + ((first + offset) % 9)];
 }
 
-/** A dated list of one source: where its items are, and where in an item the date is. */
-interface DatedList {
+/** A place a count could be carried, with the pair of values written there. */
+interface Target {
   readonly source: RuntimeSource;
-  readonly field: CountField & { readonly by: "dated" };
-}
-
-/** Whether any of the strings shows a number as a number of its own, not inside a longer one. */
-export function showsNumber(strings: readonly string[], value: number): boolean {
-  const pattern = new RegExp(`(^|[^0-9])${String(value)}([^0-9]|$)`);
-  return strings.some((text) => pattern.test(text));
+  /**
+   * How: a number field or an undated list's length, which the runner
+   * serves counts through; or a string field, a feed's events or a number
+   * or string in a feed's event, which it does not.
+   */
+  readonly place: "value" | "length" | "string" | "feed events" | "feed value" | "feed string";
+  readonly path: readonly string[];
+  readonly values: readonly [number, number];
 }
 
 /** A source named, with its shape, for a line saying why a key could not be read. */
@@ -344,187 +598,454 @@ function named(source: RuntimeSource): string {
   return `source ${JSON.stringify(source.name)}, shaped ${JSON.stringify(source.shape)}`;
 }
 
-/** The path of every `string` field of a shape outside its lists, nested records included. */
-function stringFields(shape: Shape, prefix: readonly string[] = []): string[][] {
-  return Object.entries(shape).flatMap(([field, kind]) => {
-    const path = [...prefix, fieldName(field)];
-    if (kind === "string") {
-      return [path];
-    }
-    return isRecordKind(kind) ? stringFields(kind, path) : [];
-  });
-}
-
-/**
- * Every place in the project's data a count could be that the runner cannot
- * serve: a feed (its data is its last events, never a record a count is
- * written into), a string field outside a list (a count written as text),
- * a list whose items carry no date (the runner can serve how many, not when
- * each is due), and a list whose items carry more than one.
- */
-function unservable(sources: readonly RuntimeSource[]): string[] {
-  return sources.flatMap((source) => {
-    if (!isPolled(source)) {
-      return [`${named(source)}, is a feed, keeping its last ${String(source.keep)} events, and the runner serves only polled sources`];
-    }
-    const texts = stringFields(source.shape).map((path) => `${JSON.stringify(path.join("."))} of ${named(source)}: a string, which may hold a count written as text, and the runner writes counts only as numbers or items`);
-    return [...texts, ...countFields(source.shape).flatMap((field) => {
-      const where = `${JSON.stringify(field.path.join("."))} of ${named(source)}`;
-      if (field.by === "unreadable") {
-        return [`${where}: ${field.why}`];
-      }
-      if (field.by === "length") {
-        return [`${where}: its items carry no date, so the runner serves how many there are but not when each is due`];
-      }
-      return [];
-    })];
-  });
-}
-
-/**
- * The moment a key's items are served due at: its state's span from the
- * deck's clock, and for `soon` the nearest moment after the deck's day the
- * key counts, or the nearest of all when it counts none, so a key that
- * counts nothing after today shows the wrong count rather than none.
- */
-function dueFor(span: DueSpan, counted: readonly Date[]): Date {
-  if (span !== "soon") {
-    return DUE_MOMENTS[span];
+/** Why a key whose count follows a target the runner does not serve counts through is not judged. */
+function unservedWhy(target: Target): string {
+  const where = `${JSON.stringify(target.path.join("."))} of ${named(target.source)}`;
+  switch (target.place) {
+    case "string":
+      return `${where}: a count written as text, and the runner serves counts only as numbers or items`;
+    case "feed events":
+      return `the events of ${named(target.source)}, a feed, and the runner serves counts only through polled sources`;
+    case "feed value":
+    case "feed string":
+      return `${where}, an event of a feed, and the runner serves counts only through polled sources`;
+    case "value":
+    case "length":
+      return where;
   }
-  return DUE_MOMENTS.soon.find((moment) => counted.includes(moment)) ?? (DUE_MOMENTS.soon[0] ?? DUE_MOMENTS.today);
+}
+
+/** The fewest events a feed keeps for the runner to count them: the largest probe value. */
+const FEED_EVENTS_AT_LEAST = 9;
+
+/** Every place in the project's data a count could be carried, each with its pair of values. */
+function targetsOf(sources: readonly RuntimeSource[]): Target[] {
+  const places = sources.flatMap((source): Omit<Target, "values">[] => {
+    if (!isPolled(source)) {
+      const fields = countFields(source.shape).filter((field) => field.by === "value");
+      return [
+        ...((source.keep ?? 0) >= FEED_EVENTS_AT_LEAST ? [{ source, place: "feed events" as const, path: [] }] : []),
+        ...fields.map((field) => ({ source, place: "feed value" as const, path: field.path })),
+        ...stringFields(source.shape).map((path) => ({ source, place: "feed string" as const, path })),
+      ];
+    }
+    return [
+      ...countFields(source.shape).flatMap((field) => (field.by === "value" || field.by === "length" ? [{ source, place: field.by, path: field.path }] : [])),
+      ...stringFields(source.shape).map((path) => ({ source, place: "string" as const, path })),
+    ];
+  });
+  return places.map((place, index) => ({ ...place, values: probePair(index) }));
+}
+
+/** Whether the runner serves a count through a target. */
+function servable(target: Target): boolean {
+  return target.place === "value" || target.place === "length";
+}
+
+/** A slot on the page. */
+interface Slot {
+  readonly row: number;
+  readonly column: number;
+}
+
+/** A slot, as `row,column`. */
+function at(slot: Slot): string {
+  return `${String(slot.row)},${String(slot.column)}`;
 }
 
 /**
- * The moments a key counts the items of one dated list at: the deck is
- * started afresh for each moment, every polled source served its base data
- * and this list {@link SWEEP_COUNT} items due then, and the key counts the
- * moment when it shows that many.
+ * Start the deck afresh, serve every polled source, emit every feed's
+ * events, and read the texts of the slots asked for.
+ *
+ * @param data - Each polled source's data; a source left out is served its base data.
+ * @param events - Each feed's events to emit; a feed left out emits none.
  */
-async function countedMoments(loaded: LoadedDeck, polled: readonly RuntimeSource[], list: DatedList, slot: { row: number; column: number }): Promise<Date[]> {
-  const counted: Date[] = [];
-  for (const moment of SWEPT_MOMENTS) {
-    const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
-    for (const source of polled) {
-      const base = baseData(source.shape);
-      await live.serve(source, source === list.source ? withItems(source.shape, base, list.field.path, Array.from({ length: SWEEP_COUNT }, () => moment), SWEEP_COUNT) : base);
+async function texts(loaded: LoadedDeck, slots: readonly Slot[], data: ReadonlyMap<RuntimeSource, unknown>, events: ReadonlyMap<RuntimeSource, readonly unknown[]> = new Map()): Promise<string[][]> {
+  const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
+  for (const source of loaded.sources.filter(isPolled)) {
+    await live.serve(source, data.get(source) ?? baseData(source.shape));
+  }
+  for (const [feed, emitted] of events) {
+    for (const event of emitted) {
+      await live.emit(feed, event);
     }
-    if (showsNumber(live.key(slot.row, slot.column).texts, SWEEP_COUNT)) {
-      counted.push(moment);
+  }
+  return slots.map((slot) => [...live.key(slot.row, slot.column).texts]);
+}
+
+/** One serving of the targets: the data and events carrying each one's value for the round. */
+function probeServing(targets: readonly Target[], round: 0 | 1): { data: Map<RuntimeSource, unknown>; events: Map<RuntimeSource, unknown[]> } {
+  const data = new Map<RuntimeSource, unknown>();
+  const feedEvent = new Map<RuntimeSource, unknown>();
+  const feedCount = new Map<RuntimeSource, number>();
+  for (const target of targets) {
+    const value = target.values[round];
+    const { source } = target;
+    if (isPolled(source)) {
+      const current = data.get(source) ?? baseData(source.shape);
+      data.set(source, target.place === "string" ? withField(current, target.path, String(value)) : withCount(source.shape, current, target.path, value));
+      continue;
     }
+    if (target.place === "feed events") {
+      feedCount.set(source, value);
+      continue;
+    }
+    const current = feedEvent.get(source) ?? baseData(source.shape);
+    feedEvent.set(source, withField(current, target.path, target.place === "feed string" ? String(value) : value));
+  }
+  const feeds = new Set([...feedEvent.keys(), ...feedCount.keys()]);
+  const events = new Map([...feeds].map((feed) => [feed, Array.from({ length: feedCount.get(feed) ?? 1 }, () => feedEvent.get(feed) ?? baseData(feed.shape))] as const));
+  return { data, events };
+}
+
+/** The target, of those given, whose values a key's two readings follow. */
+function followed(readings: readonly [readonly string[], readonly string[]], targets: readonly Target[]): Target | undefined {
+  return targets.find((target) => follows(readings, target.values));
+}
+
+/** How many items are served at each moment of a sweep, one count for each of two servings. */
+const SWEEP_COUNTS = [6, 8] as const;
+
+/** A list a key may count dated items of: a dated list, or one whose due date the runner cannot tell. */
+interface SweptList {
+  readonly source: RuntimeSource;
+  readonly field: CountField & { readonly by: "dated" | "unreadable" };
+}
+
+/** The moments a list is swept at: every moment, the undated one only when every date of its items may be left out. */
+function momentsFor(list: SweptList, moments: readonly DueMoment[]): DueMoment[] {
+  const undatable = list.field.by === "dated" ? list.field.due.every((field) => field.optional) : false;
+  return moments.filter((moment) => moment.at !== undefined || undatable);
+}
+
+/** A list's items for a sweep: `count` items due at a moment. */
+function sweepData(list: SweptList, moment: DueMoment, count: number): unknown {
+  const { source, field } = list;
+  const base = baseData(source.shape);
+  if (field.by === "dated") {
+    return withDueItems(source.shape, base, field, Array.from({ length: count }, () => moment.at));
+  }
+  const item = itemShape(source.shape, field.path);
+  const due = moment.at ?? PROBE_DATE;
+  return withField(
+    base,
+    field.path,
+    Array.from({ length: count }, () => everyDateItem(item, field.dates, due, `${field.path.join(".")}[]`)),
+  );
+}
+
+/**
+ * Which moments each slot counts the items of a list at: for each moment,
+ * the deck is started afresh twice, every polled source served its base
+ * data and the list {@link SWEEP_COUNTS} items due then, and a slot counts
+ * the moment when its count follows the two.
+ */
+async function sweep(loaded: LoadedDeck, list: SweptList, slots: readonly Slot[], moments: readonly DueMoment[]): Promise<Set<DueMoment>[]> {
+  const counted = slots.map(() => new Set<DueMoment>());
+  for (const moment of momentsFor(list, moments)) {
+    const readings: string[][][] = [];
+    for (const count of SWEEP_COUNTS) {
+      readings.push(await texts(loaded, slots, new Map([[list.source, sweepData(list, moment, count)]])));
+    }
+    slots.forEach((_, index) => {
+      if (follows([readings[0]?.[index] ?? [], readings[1]?.[index] ?? []], SWEEP_COUNTS)) {
+        counted[index]?.add(moment);
+      }
+    });
   }
   return counted;
 }
 
+/** A key that counts a dated list's items at some moments, before its window is judged. */
+interface Swept {
+  readonly wanted: WantedKey;
+  readonly where: string;
+  readonly slot: Slot;
+  readonly list: SweptList & { readonly field: { readonly by: "dated" } };
+  readonly counted: ReadonlySet<DueMoment>;
+}
+
+/** The moments a key's state's items are served at, inside its window, nearest the clock's day first; none for a state with no span. */
+function servedAt(span: DueSpan | undefined, counted: ReadonlySet<DueMoment>, moments: readonly DueMoment[]): Date[] {
+  const dates = (chosen: readonly DueMoment[]): Date[] => chosen.flatMap((moment) => (moment.at === undefined ? [] : [moment.at]));
+  const of = (placing: Placing): Date[] => dates(moments.filter((moment) => moment.placing === placing));
+  switch (span) {
+    case "past":
+      return of("past").reverse();
+    case "today":
+      return of("today");
+    case "soon": {
+      // A key that counts nothing after today is served its items at the nearest moment after it, so they show as missing rather than as another state's.
+      const inWindow = dates(moments.filter((moment) => moment.placing === "after today" && counted.has(moment)));
+      return inWindow.length > 0 ? inWindow : of("after today").slice(0, 1);
+    }
+    case undefined:
+      return [];
+  }
+}
+
+/** Moments in words, as a list: `a`, `a and b`, `a, b and c`. */
+function names(moments: readonly DueMoment[]): string {
+  const words = moments.map((moment) => moment.name);
+  return words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`;
+}
+
 /**
- * Find how a key that showed no probe counts: the one dated list whose
- * items it counts at some moment, with the moment its state's items are
- * served at.
+ * Judge each dated key's window from the moments it counts, against its
+ * state's span:
  *
- * @returns The key, or a line saying why it is wrong, or why it could not
- * be read.
+ * - No key counts an item with no due date, or one due in 60 days.
+ * - A past-due key counts every item due on an earlier day, a month back
+ *   included, and none due later today or after.
+ * - A due-today key counts every item due today after the clock, to just
+ *   before midnight, and none due on another day.
+ * - A due-soon key counts a run of moments with no gap, at least one of
+ *   them after today, and none on an earlier day. It may include today, as
+ *   OmniFocus's Due Soon does, but then all of today after the clock.
+ * - An item due today before the clock is counted by exactly one of the
+ *   past-due and due-today keys, and by a due-soon key that includes today
+ *   exactly when the due-today key counts it.
+ *
+ * A key counting every item, whatever its date, shows a list's length and
+ * is judged as one (see `checkKeys`).
+ *
+ * @returns Why any key is wrong, and the states each due-soon key also counts.
  */
-async function locateDated(
-  loaded: LoadedDeck,
-  polled: readonly RuntimeSource[],
-  dated: readonly DatedList[],
-  wanted: WantedKey,
-  slot: { row: number; column: number },
-): Promise<{ key: LocatedKey } | { wrong: string } | { unreadable: string }> {
-  const where = `the ${wanted.state} key at ${String(slot.row)},${String(slot.column)}`;
-  const counting: { list: DatedList; counted: Date[] }[] = [];
-  for (const list of dated) {
-    const counted = await countedMoments(loaded, polled, list, slot);
-    if (counted.length > 0) {
-      counting.push({ list, counted });
+function judgeWindows(swept: readonly Swept[], moments: readonly DueMoment[]): { problems: string[]; alsoCounts: Map<Swept, string[]> } {
+  const problems: string[] = [];
+  const alsoCounts = new Map<Swept, string[]>();
+  const sameList = (a: Swept, b: Swept): boolean => a.list.source === b.list.source && a.list.field.path.join(".") === b.list.field.path.join(".");
+  const early = moments.find((moment) => moment.placing === "early today");
+  for (const key of swept) {
+    const span = key.wanted.due;
+    const available = momentsFor(key.list, moments);
+    const counts = (moment: DueMoment): boolean => key.counted.has(moment);
+    const placed = (placing: Placing): DueMoment[] => available.filter((moment) => moment.placing === placing);
+    // One line for all the moments a key gets wrong for one reason: `why` is said of one task, then of several.
+    const wrongly = (wrong: readonly DueMoment[], why: readonly [string, string]): void => {
+      if (wrong.length > 0) {
+        problems.push(`${key.where} counts ${wrong.length === 1 ? "a task" : "tasks"} due ${names(wrong)}, ${why[wrong.length === 1 ? 0 : 1]}`);
+      }
+    };
+    const missing = (left: readonly DueMoment[], why: readonly [string, string]): void => {
+      if (left.length > 0) {
+        problems.push(`${key.where} does not count ${left.length === 1 ? "a task" : "tasks"} due ${names(left)}, ${why[left.length === 1 ? 0 : 1]}`);
+      }
+    };
+    if (placed("undated").some(counts)) {
+      problems.push(`${key.where} counts a task with no due date`);
+    }
+    wrongly(placed("far").filter(counts), ["so its window has no end", "so its window has no end"]);
+    if (span === "past") {
+      missing(
+        placed("past").filter((moment) => !counts(moment)),
+        ["which is past due", "which are past due"],
+      );
+      wrongly([...placed("today"), ...placed("after today")].filter(counts), ["which is not past due", "which are not past due"]);
+    }
+    if (span === "today") {
+      missing(
+        placed("today").filter((moment) => !counts(moment)),
+        ["which is due today", "which are due today"],
+      );
+      wrongly([...placed("past"), ...placed("after today")].filter(counts), ["which is not due today", "which are not due today"]);
+    }
+    if (span === "soon") {
+      wrongly(placed("past").filter(counts), ["which is past due", "which are past due"]);
+      const window = [...placed("today"), ...placed("after today")];
+      const inWindow = window.map(counts);
+      const first = inWindow.indexOf(true);
+      const last = inWindow.lastIndexOf(true);
+      const gap = first === -1 ? -1 : inWindow.slice(first, last + 1).indexOf(false);
+      const today = placed("today");
+      const todayCounted = today.filter(counts);
+      if (!placed("after today").some(counts)) {
+        problems.push(`${key.where} counts no task due after today`);
+      } else if (todayCounted.length > 0 && todayCounted.length < today.length) {
+        const left = today.find((moment) => !counts(moment));
+        problems.push(`${key.where} counts a task due ${todayCounted[0]?.name ?? ""} but not one due ${left?.name ?? ""}, so it counts part of today`);
+      } else if (gap !== -1) {
+        const hole = window[first + gap];
+        problems.push(`${key.where} counts tasks due ${window[first]?.name ?? ""} and ${window[last]?.name ?? ""} but not one due ${hole?.name ?? ""}, so its window has a gap`);
+      }
+      const includesToday = today.length > 0 && todayCounted.length === today.length;
+      const todayKeys = swept.filter((other) => other.wanted.due === "today" && sameList(other, key));
+      if (includesToday) {
+        alsoCounts.set(
+          key,
+          todayKeys.map((other) => other.wanted.state),
+        );
+      }
+      const todayKey = todayKeys[0];
+      if (early !== undefined && counts(early)) {
+        if (!includesToday) {
+          wrongly([early], ["before the clock, though it counts no task due later today", ""]);
+        } else if (todayKey !== undefined && !todayKey.counted.has(early)) {
+          wrongly([early], [`which the ${todayKey.wanted.state} key leaves to the past-due key`, ""]);
+        }
+      } else if (early !== undefined && includesToday && todayKey?.counted.has(early) === true) {
+        missing([early], [`which the ${todayKey.wanted.state} key counts as due today`, ""]);
+      }
     }
   }
-  const [found, ...others] = counting;
-  if (found === undefined) {
-    const cannot = unservable(loaded.sources);
-    return cannot.length > 0
-      ? { unreadable: `${where} shows none of the counts the runner can serve, and its count may be in data the runner cannot serve: ${cannot.join("; ")}` }
-      : { wrong: `${where} shows none of the counts served to it: a number field, a list's length, or the items of a dated list due at any moment from ${DUE_MOMENTS.past.toISOString()} to ${SWEPT_MOMENTS.at(-1)?.toISOString() ?? ""}` };
+  if (early !== undefined) {
+    for (const past of swept.filter((key) => key.wanted.due === "past")) {
+      for (const today of swept.filter((key) => key.wanted.due === "today" && sameList(key, past))) {
+        const byPast = past.counted.has(early);
+        const byToday = today.counted.has(early);
+        if (byPast === byToday) {
+          problems.push(`${byPast ? "both" : "neither"} the ${past.wanted.state} key${byPast ? " and" : " nor"} the ${today.wanted.state} key count${byPast ? "" : "s"} a task due ${early.name}, before the clock, so it is counted ${byPast ? "twice" : "nowhere"}`);
+        }
+      }
+    }
   }
-  if (others.length > 0) {
-    return { unreadable: `${where} counts the items of ${String(counting.length)} lists (${counting.map(({ list }) => `${JSON.stringify(list.field.path.join("."))} of ${named(list.source)}`).join("; ")}), so the runner cannot tell which one carries its count` };
-  }
-  const everywhere = found.counted.length === SWEPT_MOMENTS.length;
-  if (wanted.due === undefined && !everywhere) {
-    return { unreadable: `${where} counts the items of ${JSON.stringify(found.list.field.path.join("."))} of ${named(found.list.source)} by when they are due, and the scenario does not say when a ${wanted.state} item is due` };
-  }
-  const due = wanted.due === undefined ? DUE_MOMENTS.past : dueFor(wanted.due, found.counted);
-  return { key: { state: wanted.state, slot, source: found.list.source, field: found.list.field.path, count: everywhere && wanted.due === undefined ? { by: "length" } : { by: "dated", due } } };
+  return { problems, alsoCounts };
 }
 
 /**
  * Find the scenario's keys on the page the deck starts on, by what they
  * show, and how each one's count reaches it.
  *
- * Every polled source is first served probe data: a distinct number in
- * every number field and as the length of every list whose items carry no
- * date, and no items in a dated list. A wanted key's pattern finds its key;
- * the probe it shows names its field. A key that shows no probe is tried on
- * each dated list (see `countedMoments`).
+ * Every polled source is first served probe data twice: a different digit
+ * each time in every number field and as the length of every list whose
+ * items do not say when they are due, and no items in a dated list. A
+ * wanted key's pattern finds its key; the place whose two values its count
+ * follows names its field. A key that follows none is tried on each dated
+ * list (see `sweep`), and its window judged (see `judgeWindows`). A key
+ * that counts no dated list either is tried once more on every string
+ * field and feed: one whose count follows them is unreadable, and one
+ * whose count follows nothing is wrong.
+ *
+ * Runs in {@link SCORING_ZONE}.
  *
  * @param loaded - The project's deck and runtime.
  * @param scenario - The scenario naming the keys.
- * @returns The keys found; a line for each wanted key that is on no key or
- * on two, shows nothing served, or shares its field with another; and, by
- * state, why a key could not be read.
+ * @returns The keys found; why the deck is wrong, if it is; and, by state,
+ * why a key could not be read.
  */
-export async function locateKeys(loaded: LoadedDeck, scenario: CountKeysScenario): Promise<Located> {
-  const polled = loaded.sources.filter(isPolled);
-  const fields = polled.flatMap((source) => countFields(source.shape).map((field) => ({ source, field })));
-  const probes: Probe[] = fields
-    .flatMap(({ source, field }) => (field.by === "value" || field.by === "length" ? [{ source, field }] : []))
-    .map((probe, index) => ({ ...probe, value: PROBE_VALUES[index % PROBE_VALUES.length] ?? 0 }));
-  const dated: DatedList[] = fields.flatMap(({ source, field }) => (field.by === "dated" ? [{ source, field }] : []));
-  const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
-  for (const source of polled) {
-    let data: unknown = baseData(source.shape);
-    for (const probe of probes.filter((entry) => entry.source === source)) {
-      data = withCount(source.shape, data, probe.field.path, probe.value);
-    }
-    await live.serve(source, data);
-  }
-  const candidates: { slot: { row: number; column: number }; texts: readonly string[] }[] = [];
+export function locateKeys(loaded: LoadedDeck, scenario: CountKeysScenario): Promise<Located> {
+  return inScoringZone(() => locateInZone(loaded, scenario));
+}
+
+async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Promise<Located> {
+  const moments = dueMoments();
+  const targets = targetsOf(loaded.sources);
+  const served = targets.filter(servable);
+  const slots: Slot[] = [];
   for (let row = 0; row < PAGE.rows; row++) {
     for (let column = 0; column < PAGE.columns; column++) {
-      candidates.push({ slot: { row, column }, texts: live.key(row, column).texts });
+      slots.push({ row, column });
     }
   }
+  const rounds = [probeServing(served, 0), probeServing(served, 1)] as const;
+  const first = await texts(loaded, slots, rounds[0].data);
+  const second = await texts(loaded, slots, rounds[1].data);
   const keys = new Map<string, LocatedKey>();
   const problems: string[] = [];
   const unreadable = new Map<string, string>();
+  const page = (await loaded.startDeck(loaded.deck, { at: DECK_AT })).page;
+  const unfound: { wanted: WantedKey; slot: Slot; where: string }[] = [];
   for (const wanted of scenario.keys) {
-    const matches = candidates.filter((candidate) => candidate.texts.some((text) => wanted.shows.test(text)));
+    const matches = slots.flatMap((slot, index) => ((first[index] ?? []).some((text) => wanted.shows.test(text)) ? [{ slot, index }] : []));
     const [match, ...others] = matches;
     if (match === undefined) {
-      problems.push(`no key on the ${live.page} page, where the deck starts, shows ${String(wanted.shows)} (the ${wanted.state} key)`);
+      problems.push(`no key on the ${page} page, where the deck starts, shows ${String(wanted.shows)} (the ${wanted.state} key)`);
       continue;
     }
     if (others.length > 0) {
-      problems.push(`${String(matches.length)} keys show ${String(wanted.shows)} (the ${wanted.state} key), at ${matches.map((m) => `${String(m.slot.row)},${String(m.slot.column)}`).join("; ")}`);
+      problems.push(`${String(matches.length)} keys show ${String(wanted.shows)} (the ${wanted.state} key), at ${matches.map((each) => at(each.slot)).join("; ")}`);
       continue;
     }
-    const probe = probes.find((entry) => showsNumber(match.texts, entry.value));
-    if (probe !== undefined) {
-      keys.set(wanted.state, { state: wanted.state, slot: match.slot, source: probe.source, field: probe.field.path, count: { by: probe.field.by } });
+    const target = followed([first[match.index] ?? [], second[match.index] ?? []], served);
+    if (target !== undefined) {
+      keys.set(wanted.state, { state: wanted.state, slot: match.slot, source: target.source, field: target.path, count: { by: target.place === "length" ? "length" : "value" } });
       continue;
     }
-    const found = await locateDated(loaded, polled, dated, wanted, match.slot);
-    if ("key" in found) {
-      keys.set(wanted.state, found.key);
-    } else if ("wrong" in found) {
-      problems.push(found.wrong);
-    } else {
-      unreadable.set(wanted.state, found.unreadable);
+    unfound.push({ wanted, slot: match.slot, where: `the ${wanted.state} key at ${at(match.slot)}` });
+  }
+
+  const lists: SweptList[] = loaded.sources.filter(isPolled).flatMap((source) =>
+    countFields(source.shape).flatMap((field) => (field.by === "dated" || field.by === "unreadable" ? [{ source, field }] : [])),
+  );
+  const counting = new Map(unfound.map((key) => [key, [] as { list: SweptList; counted: Set<DueMoment> }[]]));
+  if (unfound.length > 0) {
+    for (const list of lists) {
+      const counted = await sweep(
+        loaded,
+        list,
+        unfound.map((key) => key.slot),
+        moments,
+      );
+      unfound.forEach((key, index) => {
+        const set = counted[index];
+        if (set !== undefined && set.size > 0) {
+          counting.get(key)?.push({ list, counted: set });
+        }
+      });
     }
   }
+
+  const swept: Swept[] = [];
+  const lost: typeof unfound = [];
+  for (const key of unfound) {
+    const found = counting.get(key) ?? [];
+    const [only, ...more] = found;
+    if (only === undefined) {
+      lost.push(key);
+      continue;
+    }
+    if (more.length > 0) {
+      unreadable.set(key.wanted.state, `${key.where} counts the items of ${String(found.length)} lists (${found.map(({ list }) => `${JSON.stringify(list.field.path.join("."))} of ${named(list.source)}`).join("; ")}), so the runner cannot tell which one carries its count`);
+      continue;
+    }
+    const { list, counted } = only;
+    if (list.field.by === "unreadable") {
+      unreadable.set(key.wanted.state, `${key.where} counts the items of ${JSON.stringify(list.field.path.join("."))} of ${named(list.source)}, but ${list.field.why}`);
+      continue;
+    }
+    const datedList = { source: list.source, field: list.field };
+    const wholeList = counted.size === momentsFor(list, moments).length;
+    if (wholeList || key.wanted.due !== undefined) {
+      swept.push({ wanted: key.wanted, where: key.where, slot: key.slot, list: datedList, counted });
+      continue;
+    }
+    unreadable.set(key.wanted.state, `${key.where} counts the items of ${JSON.stringify(list.field.path.join("."))} of ${named(list.source)} by when they are due, and the scenario does not say when a ${key.wanted.state} item is due`);
+  }
+
+  const windowed = swept.filter((key) => key.counted.size < momentsFor(key.list, moments).length);
+  const judged = judgeWindows(windowed, moments);
+  problems.push(...judged.problems);
+  for (const key of swept) {
+    const wholeList = !windowed.includes(key);
+    keys.set(key.wanted.state, {
+      state: key.wanted.state,
+      slot: key.slot,
+      source: key.list.source,
+      field: key.list.field.path,
+      count: { by: "dated", due: key.list.field.due, moments: servedAt(key.wanted.due, key.counted, moments), wholeList, alsoCounts: judged.alsoCounts.get(key) ?? [] },
+    });
+  }
+
+  if (lost.length > 0) {
+    const unserved = targets.filter((target) => !servable(target));
+    const probes = [probeServing(unserved, 0), probeServing(unserved, 1)] as const;
+    const lostSlots = lost.map((key) => key.slot);
+    const [one, two] = unserved.length === 0 ? [[], []] : [await texts(loaded, lostSlots, probes[0].data, probes[0].events), await texts(loaded, lostSlots, probes[1].data, probes[1].events)];
+    lost.forEach((key, index) => {
+      const target = followed([one[index] ?? [], two[index] ?? []], unserved);
+      if (target !== undefined) {
+        unreadable.set(key.wanted.state, `${key.where} shows a count that follows ${unservedWhy(target)}`);
+        return;
+      }
+      problems.push(`${key.where} shows no count that follows what is served to it (it shows ${JSON.stringify(first[slots.findIndex((slot) => slot.row === key.slot.row && slot.column === key.slot.column)] ?? [])}): a number field, a list's length, the items of a dated list due at any moment from ${moments[1]?.name ?? ""} to ${moments.at(-1)?.name ?? ""}, a string field or a feed`);
+    });
+  }
+
   // Two states cannot both be one number, or one list's length: the deck shows one count on two keys.
+  const whole = (key: LocatedKey): boolean => key.count.by !== "dated" || key.count.wholeList;
   const located = [...keys.values()];
   for (const [index, key] of located.entries()) {
-    const twin = located.slice(index + 1).find((other) => other.count.by !== "dated" && key.count.by !== "dated" && other.source === key.source && other.field.join(".") === key.field.join("."));
+    const twin = located.slice(index + 1).find((other) => whole(other) && whole(key) && other.source === key.source && other.field.join(".") === key.field.join("."));
     if (twin !== undefined) {
       problems.push(`the ${key.state} and ${twin.state} keys both show ${JSON.stringify(key.field.join("."))} of source ${JSON.stringify(key.source.name)}, so the two cannot show two counts`);
     }
@@ -551,30 +1072,52 @@ export interface Observation {
 }
 
 /**
+ * The items the `keys` check adds to a dated list that every key reading it
+ * counts by date, which none of them counts: two with no due date, when the
+ * date may be left out, and one due in 60 days.
+ */
+function distractors(field: CountField & { readonly by: "dated" }, moments: readonly DueMoment[]): (Date | undefined)[] {
+  const undatable = field.due.every((due) => due.optional);
+  const far = moments.find((moment) => moment.placing === "far")?.at;
+  return [...(undatable ? [undefined, undefined] : []), far];
+}
+
+/**
  * The data a counts event serves: the source's base data, with every
  * located key fed from it given its count: the number in its field, that
  * many items in its list, or, for a key that counts dated items, that many
- * items due at its state's moment, added to the items of every other such
+ * items due at its state's moments, added to the items of every other such
  * key of the same list.
+ *
+ * @param counts - The count of each state.
+ * @param source - The source served.
+ * @param located - Every key found.
+ * @param withDistractors - Whether to add, to a list every key counts by
+ * date, items none of them counts (see `distractors`); the `keys` check
+ * does, a question does not. Called in {@link SCORING_ZONE}.
  */
-export function countsData(counts: Readonly<Record<string, number>>, source: RuntimeSource, located: Located): unknown {
+export function countsData(counts: Readonly<Record<string, number>>, source: RuntimeSource, located: Located, withDistractors = false): unknown {
   let data: unknown = baseData(source.shape);
-  const dueItems = new Map<string, { path: readonly string[]; moments: Date[] }>();
+  const dueItems = new Map<string, { field: CountField & { readonly by: "dated" }; moments: (Date | undefined)[]; whole: boolean }>();
   for (const sibling of located.keys.values()) {
     if (sibling.source !== source) {
       continue;
     }
     const count = counts[sibling.state] ?? 0;
-    if (sibling.count.by === "dated") {
-      const list = dueItems.get(sibling.field.join(".")) ?? { path: sibling.field, moments: [] };
-      list.moments.push(...Array.from({ length: count }, () => (sibling.count as { due: Date }).due));
-      dueItems.set(sibling.field.join("."), list);
-    } else {
+    const route = sibling.count;
+    if (route.by !== "dated") {
       data = withCount(source.shape, data, sibling.field, count);
+      continue;
     }
+    const name = sibling.field.join(".");
+    const list = dueItems.get(name) ?? { field: { path: sibling.field, by: "dated", due: route.due }, moments: [], whole: false };
+    list.moments.push(...Array.from({ length: count }, (_, index) => route.moments[index % Math.max(route.moments.length, 1)] ?? PROBE_DATE));
+    list.whole ||= route.wholeList;
+    dueItems.set(name, list);
   }
-  for (const { path, moments } of dueItems.values()) {
-    data = withItems(source.shape, data, path, moments, moments.length);
+  const moments = withDistractors ? dueMoments() : [];
+  for (const { field, moments: due, whole } of dueItems.values()) {
+    data = withDueItems(source.shape, data, field, withDistractors && !whole ? [...due, ...distractors(field, moments)] : due);
   }
   return data;
 }
@@ -594,94 +1137,153 @@ function toDelivered(event: ScenarioEvent, key: LocatedKey, located: Located): D
 
 /**
  * Deliver a question's events to a freshly started deck and record what the
- * key shows and what fired.
+ * key shows and what fired. Runs in {@link SCORING_ZONE}.
  *
  * @param loaded - The project's deck and runtime.
  * @param key - The key the question is about.
  * @param located - Every key found, so a count reaches each in its field.
  * @param question - The question.
  */
-export async function observe(loaded: LoadedDeck, key: LocatedKey, located: Located, question: Question): Promise<Observation> {
-  const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
-  const delivered: DeliveredEvent[] = [];
-  for (const event of question.events) {
-    const sent = toDelivered(event, key, located);
-    delivered.push(sent);
-    switch (event.type) {
-      // A question's counts or failure is what the source reports now: the deck sees it at its next fetch, which a replug starts without moving the clock.
-      case "counts":
-        await live.serve(key.source, sent.type === "data" ? sent.data : undefined);
-        await live.replug();
-        break;
-      case "failure":
-        await live.fail(key.source, event.message);
-        await live.replug();
-        break;
-      case "tap":
-        await live.key(key.slot.row, key.slot.column).tap();
-        break;
-      case "hold":
-        await live.key(key.slot.row, key.slot.column).hold();
-        break;
+export function observe(loaded: LoadedDeck, key: LocatedKey, located: Located, question: Question): Promise<Observation> {
+  return inScoringZone(async () => {
+    const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
+    const delivered: DeliveredEvent[] = [];
+    for (const event of question.events) {
+      const sent = toDelivered(event, key, located);
+      delivered.push(sent);
+      switch (event.type) {
+        // A question's counts or failure is what the source reports now: the deck sees it at its next fetch, which a replug starts without moving the clock.
+        case "counts":
+          await live.serve(key.source, sent.type === "data" ? sent.data : undefined);
+          await live.replug();
+          break;
+        case "failure":
+          await live.fail(key.source, event.message);
+          await live.replug();
+          break;
+        case "tap":
+          await live.key(key.slot.row, key.slot.column).tap();
+          break;
+        case "hold":
+          await live.key(key.slot.row, key.slot.column).hold();
+          break;
+      }
     }
-  }
-  return {
-    delivered: delivered.map((event) => (event.type === "data" ? { ...event, data: asJson(event.data) } : event)),
-    shows: projectionJson(loaded.projectTree(live.key(key.slot.row, key.slot.column).shows)),
-    fired: live.fired.map(firedJson),
-  };
+    return {
+      delivered: delivered.map((event) => (event.type === "data" ? { ...event, data: asJson(event.data) } : event)),
+      shows: projectionJson(loaded.projectTree(live.key(key.slot.row, key.slot.column).shows)),
+      fired: live.fired.map(firedJson),
+    };
+  });
+}
+
+// ---------------------------------------------------------------- the keys check
+
+/**
+ * The counts the `keys` check serves: the scenario's, then two sets of 1, 2
+ * and 4 in turn across its states, so no state's count is the sum of
+ * others' and a key counting another state's items shows a number that is
+ * not its own. Every count is at most 9.
+ */
+function checkedCounts(scenario: CountKeysScenario): Readonly<Record<string, number>>[] {
+  const states = scenario.keys.map((key) => key.state);
+  const turn = (offset: number): Record<string, number> => Object.fromEntries(states.map((state, index) => [state, [1, 2, 4][(index + offset) % 3] ?? 1]));
+  return [scenario.counts, turn(0), turn(1)];
+}
+
+/** What a key should show for a set of counts: its state's, and those of the states it also counts. */
+function expected(key: LocatedKey, counts: Readonly<Record<string, number>>): number {
+  const also = key.count.by === "dated" ? key.count.alsoCounts : [];
+  return [key.state, ...also].reduce((total, state) => total + (counts[state] ?? 0), 0);
+}
+
+/** The counts of a set, written for a message. */
+function countsWords(counts: Readonly<Record<string, number>>): string {
+  return Object.entries(counts)
+    .map(([state, count]) => `${state} ${String(count)}`)
+    .join(", ");
 }
 
 /**
  * The `keys` check: every key the scenario wants is found by what it
- * shows, shows its count once the scenario's counts are served, and fires
- * something on a tap or a hold. Either gesture counts as the press until
- * the house gesture is decided.
+ * shows, counts what its state holds and nothing else, shows its count as
+ * the counts served change, and fires something on a tap or a hold. Either
+ * gesture counts as the press until the house gesture is decided.
+ *
+ * Each set of {@link checkedCounts} is served to every located key's
+ * source at once, with items no key counts added to a dated list, and each
+ * key must show, at one place on it, a number that is its count in every
+ * set. A due-soon key that includes today shows today's count as well, and
+ * the message says so.
  *
  * Its verdict is `false` when any key is wrong; otherwise `null` when any
- * key could not be read (its count is in data the runner cannot serve), so
- * a deck the runner cannot judge is neither passed nor counted as failing;
- * and `true` when every key is read and right.
+ * key could not be read (its count follows data the runner cannot serve a
+ * count through), so a deck the runner cannot judge is neither passed nor
+ * counted as failing; and `true` when every key is read and right. The
+ * message names the clock and the zone the deck ran in.
  */
-export async function checkKeys(loaded: LoadedDeck, scenario: CountKeysScenario, located: Located): Promise<{ check: "keys"; ok: boolean | null; message: string }> {
-  const problems = [...located.problems];
-  const found: string[] = [];
-  for (const key of located.keys.values()) {
-    const where = `${String(key.slot.row)},${String(key.slot.column)}`;
-    const count = scenario.counts[key.state] ?? 0;
-    const data = countsData(scenario.counts, key.source, located);
-    const counted = async (): Promise<RuntimeTestDeck> => {
+export function checkKeys(loaded: LoadedDeck, scenario: CountKeysScenario, located: Located): Promise<{ check: "keys"; ok: boolean | null; message: string }> {
+  return inScoringZone(async () => {
+    const problems = [...located.problems];
+    const found: string[] = [];
+    const sets = checkedCounts(scenario);
+    const sources = [...new Set([...located.keys.values()].map((key) => key.source))];
+    const served = sets.map((counts) => new Map(sources.map((source) => [source, countsData(counts, source, located, true)] as const)));
+    const counted = async (index: number): Promise<RuntimeTestDeck> => {
       const live = await loaded.startDeck(loaded.deck, { at: DECK_AT });
-      await live.serve(key.source, data);
+      for (const [source, data] of served[index] ?? new Map<RuntimeSource, unknown>()) {
+        await live.serve(source, data);
+      }
       return live;
     };
-    const shown = (await counted()).key(key.slot.row, key.slot.column).texts;
-    if (!showsNumber(shown, count)) {
-      problems.push(`the ${key.state} key at ${where} does not show its count ${String(count)} (it shows ${JSON.stringify(shown)})`);
-      continue;
+    const keyList = [...located.keys.values()];
+    // What each key shows for each set: readings[set][key].
+    const readings: (readonly string[])[][] = [];
+    for (const index of sets.keys()) {
+      const live = await counted(index);
+      readings.push(keyList.map((key) => [...live.key(key.slot.row, key.slot.column).texts]));
     }
-    const gestures: string[] = [];
-    for (const gesture of ["tap", "hold"] as const) {
-      const live = await counted();
-      const before = live.fired.length;
-      await live.key(key.slot.row, key.slot.column)[gesture]();
-      if (live.fired.length > before) {
-        gestures.push(gesture);
+    for (const [place, key] of keyList.entries()) {
+      const where = at(key.slot);
+      const shows = readings.map((set) => set[place] ?? []);
+      const wants = sets.map((counts) => expected(key, counts));
+      if (!follows(shows, wants)) {
+        const failing = sets.findIndex((_, index) => !showsNumber(shows[index] ?? [], wants[index] ?? 0));
+        const index = failing === -1 ? 0 : failing;
+        const when = index === 0 ? "" : ` when served ${countsWords(sets[index] ?? {})}`;
+        problems.push(
+          failing === -1
+            ? `the ${key.state} key at ${where} shows no number that follows its count as the counts change (it shows ${shows.map((each) => JSON.stringify(each)).join(", ")} for ${wants.map(String).join(", ")})`
+            : `the ${key.state} key at ${where} does not show its count ${String(wants[index] ?? 0)}${when} (it shows ${JSON.stringify(shows[index] ?? [])})`,
+        );
+        continue;
       }
+      const gestures: string[] = [];
+      for (const gesture of ["tap", "hold"] as const) {
+        const live = await counted(0);
+        const before = live.fired.length;
+        await live.key(key.slot.row, key.slot.column)[gesture]();
+        if (live.fired.length > before) {
+          gestures.push(gesture);
+        }
+      }
+      if (gestures.length === 0) {
+        problems.push(`the ${key.state} key at ${where} fires nothing on a tap or a hold`);
+        continue;
+      }
+      const also = key.count.by === "dated" ? key.count.alsoCounts : [];
+      const includes = also.length === 0 ? "" : ` (its own ${String(scenario.counts[key.state] ?? 0)} and ${also.map((state) => `${state}'s ${String(scenario.counts[state] ?? 0)}`).join(" and ")}: it includes today, as OmniFocus's Due Soon does)`;
+      found.push(`${key.state} at ${where} shows ${String(wants[0] ?? 0)}${includes} and fires on a ${gestures.join(" and a ")}`);
     }
-    if (gestures.length === 0) {
-      problems.push(`the ${key.state} key at ${where} fires nothing on a tap or a hold`);
-      continue;
+    const unread = [...located.unreadable.values()];
+    const notJudged = `not judged: ${unread.join("; ")}`;
+    const head = `keys (at ${DECK_AT} in ${SCORING_ZONE})`;
+    if (problems.length > 0) {
+      return { check: "keys", ok: false, message: `${head}: ${[...problems, ...(unread.length > 0 ? [notJudged] : [])].join("; ")}.` };
     }
-    found.push(`${key.state} at ${where} shows ${String(count)} and fires on a ${gestures.join(" and a ")}`);
-  }
-  const unread = [...located.unreadable.values()];
-  const notJudged = `not judged: ${unread.join("; ")}`;
-  if (problems.length > 0) {
-    return { check: "keys", ok: false, message: `keys: ${[...problems, ...(unread.length > 0 ? [notJudged] : [])].join("; ")}.` };
-  }
-  if (unread.length > 0) {
-    return { check: "keys", ok: null, message: `keys: ${[notJudged, ...found].join("; ")}.` };
-  }
-  return { check: "keys", ok: true, message: `keys: ${found.join("; ")}.` };
+    if (unread.length > 0) {
+      return { check: "keys", ok: null, message: `${head}: ${[notJudged, ...found].join("; ")}.` };
+    }
+    return { check: "keys", ok: true, message: `${head}: ${found.join("; ")}.` };
+  });
 }

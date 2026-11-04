@@ -180,7 +180,7 @@ describe("a prepared run", () => {
     expect(await checkKeys(loaded, scenario, located)).toEqual({
       check: "keys",
       ok: true,
-      message: "keys: pastDue at 1,2 shows 3 and fires on a tap and a hold; dueToday at 1,3 shows 5 and fires on a tap and a hold; dueSoon at 1,4 shows 2 and fires on a tap and a hold.",
+      message: "keys (at 2026-11-02T10:40 in Pacific/Kiritimati): pastDue at 1,2 shows 3 and fires on a tap and a hold; dueToday at 1,3 shows 5 and fires on a tap and a hold; dueSoon at 1,4 shows 2 and fires on a tap and a hold.",
     });
   });
 
@@ -305,7 +305,7 @@ describe("a prepared run whose keys count dated tasks (D1)", () => {
     expect(await checkKeys(loaded, scenario, located)).toEqual({
       check: "keys",
       ok: true,
-      message: "keys: pastDue at 1,2 shows 3 and fires on a tap and a hold; dueToday at 1,3 shows 5 and fires on a tap and a hold; dueSoon at 1,4 shows 2 and fires on a tap and a hold.",
+      message: "keys (at 2026-11-02T10:40 in Pacific/Kiritimati): pastDue at 1,2 shows 3 and fires on a tap and a hold; dueToday at 1,3 shows 5 and fires on a tap and a hold; dueSoon at 1,4 shows 2 and fires on a tap and a hold.",
     });
   });
 
@@ -321,5 +321,134 @@ describe("a prepared run whose keys count dated tasks (D1)", () => {
     expect(texts("due-today-tap")).toEqual(["5", "due today"]);
     expect(texts("due-today-failure")).toEqual(["5", "due today (stale)"]);
     expect(texts("past-due-cleared")).toEqual(["0", "past due"]);
+  });
+});
+
+/**
+ * A source that serves `Task`s shaped as the `@macts/omnifocus` typings
+ * have them, every date optional since the client types each `Date | null`,
+ * with the effective due date as a `date` or as the ISO string a build that
+ * keeps the client's `Date | string` declares.
+ *
+ * @see https://github.com/mike-north/macts, packages/omnifocus/src/contract/index.ts, `Task`
+ */
+function mactsSource(due: "date" | "string"): string {
+  return `import { action, defineActions, defineSource } from "@liquideck/core";
+
+export const omnifocus = defineSource({
+  name: "omnifocus",
+  shape: {
+    tasks: [
+      {
+        id: "string",
+        "name?": "string",
+        "flagged?": "boolean",
+        "deferDate?": "date",
+        "plannedDate?": "date",
+        "dueDate?": "date",
+        "completionDate?": "date",
+        "creationDate?": "date",
+        "modificationDate?": "date",
+        "effectiveDeferDate?": "date",
+        "effectiveDueDate?": "${due}",
+        "effectivelyCompleted?": "boolean",
+        "effectivelyDropped?": "boolean",
+      },
+    ],
+  },
+  cadenceMs: 60_000,
+  fetch: () => Promise.reject(new Error("a test never fetches")),
+});
+
+export const { openPerspective } = defineActions({
+  openPerspective: action((perspective: string) => {
+    void perspective;
+  }),
+});
+`;
+}
+
+/**
+ * Keys counting the open tasks by their effective due date with core's
+ * calendar, by the rules given as expressions of \`due\` and \`now\`.
+ */
+function mactsKeys(rules: { readonly pastDue: string; readonly dueToday: string; readonly dueSoon: string }): string {
+  return `import { Ring, days, key, within } from "@liquideck/core";
+import type { Key } from "@liquideck/core";
+
+import { omnifocus, openPerspective } from "../sources/omnifocus.js";
+
+type Task = { readonly effectiveDueDate?: Date | string; readonly effectivelyCompleted?: boolean; readonly effectivelyDropped?: boolean };
+
+function dueOf(task: Task): Date | undefined {
+  if (task.effectivelyCompleted === true || task.effectivelyDropped === true) return undefined;
+  const due = task.effectiveDueDate;
+  return due === undefined ? undefined : new Date(due);
+}
+
+function countKey(counts: (due: Date | undefined, now: Date) => boolean, label: string): Key {
+  return key({
+    read: (view) => ({ ...view.data(omnifocus), now: view.now }),
+    show: ({ value, stale, now }) => {
+      const count = value?.tasks.filter((task: Task) => counts(dueOf(task), now)).length;
+      return <Ring color="#ff3b30" text={count === undefined ? "…" : String(count)} label={stale ? \`\${label} (stale)\` : label} />;
+    },
+    tap: openPerspective("Forecast"),
+  });
+}
+
+export const pastDue = countKey((due, now) => ${rules.pastDue}, "past due");
+export const dueToday = countKey((due, now) => ${rules.dueToday}, "due today");
+export const dueSoon = countKey((due, now) => ${rules.dueSoon}, "due soon");
+`;
+}
+
+/** Right rules: past due before now, due today from now to midnight, due soon the two days after today. */
+const MACTS_RIGHT = {
+  pastDue: "due !== undefined && due < now",
+  dueToday: "due !== undefined && due >= now && within(due, days(now))",
+  dueSoon: "within(due, days(now, 1, 2))",
+};
+
+describe("a prepared run on the task shapes real runs use, on the real runtime (PR 204 review)", () => {
+  /** Each build's keys verdict, by name. */
+  const verdicts = new Map<string, { ok: boolean | null; message: string }>();
+  const builds: readonly [string, "date" | "string", typeof MACTS_RIGHT][] = [
+    ["macts dates", "date", MACTS_RIGHT],
+    ["macts ISO strings", "string", MACTS_RIGHT],
+    // OmniFocus's Due Soon: from now to the end of the second day after today, today's tasks included.
+    ["OmniFocus's due soon", "date", { ...MACTS_RIGHT, dueSoon: "due !== undefined && due >= now && within(due, days(now, 0, 2))" }],
+    // Days worked out in UTC, wrong for a user anywhere but UTC.
+    ["UTC days", "string", { ...MACTS_RIGHT, dueToday: "due !== undefined && due >= now && due.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)" }],
+  ];
+
+  beforeAll(async () => {
+    for (const [name, due, rules] of builds) {
+      await writeFile(join(paths.project, "src", "sources", "omnifocus.ts"), mactsSource(due));
+      await writeFile(join(paths.project, "src", "keys", "omnifocus.tsx"), mactsKeys(rules));
+      const deck = await loadDeck(paths.project, join(paths.dir, `deck-${name.replaceAll(/\W+/g, "-")}.mjs`));
+      verdicts.set(name, await checkKeys(deck, scenario, await locateKeys(deck, scenario)));
+    }
+  }, 120_000);
+
+  it("judges, and passes, a deck on @macts/omnifocus's Task, whose tasks carry a due date beside eight other dates (5)", () => {
+    expect(verdicts.get("macts dates")?.ok).toBe(true);
+  });
+
+  it("judges, and passes, the same deck when the effective due date is an ISO string (5)", () => {
+    expect(verdicts.get("macts ISO strings")?.ok).toBe(true);
+  });
+
+  it("passes a due-soon key that includes today, and says so (6)", () => {
+    expect(verdicts.get("OmniFocus's due soon")).toEqual({
+      ok: true,
+      check: "keys",
+      message:
+        "keys (at 2026-11-02T10:40 in Pacific/Kiritimati): pastDue at 1,2 shows 3 and fires on a tap and a hold; dueToday at 1,3 shows 5 and fires on a tap and a hold; dueSoon at 1,4 shows 7 (its own 2 and dueToday's 5: it includes today, as OmniFocus's Due Soon does) and fires on a tap and a hold.",
+    });
+  });
+
+  it("fails a deck that works out days in UTC, whatever zone this machine is in (3)", () => {
+    expect(verdicts.get("UTC days")?.ok).toBe(false);
   });
 });

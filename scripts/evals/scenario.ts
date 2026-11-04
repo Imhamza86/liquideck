@@ -61,14 +61,16 @@ export type ScenarioEvent = CountsEvent | FailureEvent | PressEvent;
 /**
  * When an item of a state is due, measured from the deck's clock, for a deck
  * that counts the items of a list by their date rather than being given the
- * count. The three are disjoint, as the states they place are:
+ * count. The runner serves items due at moments around the clock and judges
+ * the window each key counts against its state's span (see `truth.ts`):
  *
- * - `past`: due before the deck's day began, so past due however a deck
- *   draws the line (before now, or before today).
- * - `today`: due later on the deck's day, after its clock.
- * - `soon`: due after the deck's day, inside the window the deck chose for
- *   soon, whatever its length: the runner finds the nearest such moment the
- *   key counts (see `truth.ts`).
+ * - `past`: due on an earlier day, a month back included.
+ * - `today`: due today after the clock, to just before midnight. An item due
+ *   today before the clock is past due or due today, as the deck draws the
+ *   line, but one or the other.
+ * - `soon`: due after today, inside the window the deck chose for soon,
+ *   whatever its length, but not two months out. The window may include
+ *   today, as OmniFocus's Due Soon does; it never includes a past-due item.
  */
 export type DueSpan = "past" | "today" | "soon";
 

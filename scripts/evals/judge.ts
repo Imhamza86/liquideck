@@ -50,8 +50,8 @@ function why(error: unknown): string {
  * Run the checks on the finished project: `diff-in-scope`, `places`,
  * `keys` and `tests`, every one whatever the others found, and `reach`, which
  * only reports (see `reach.ts`) and is always `ok`. `keys` is `null`, not
- * judged, when the deck's counts are in data the runner cannot serve. A
- * whole-deck scenario has no `keys` check.
+ * judged, when a key's count follows data the runner cannot serve a count
+ * through. A whole-deck scenario has no `keys` check.
  *
  * @param paths - The run.
  * @param scenario - The scenario.

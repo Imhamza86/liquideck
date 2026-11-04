@@ -71,6 +71,8 @@ export interface RuntimeTestDeck {
   readonly fired: readonly RuntimeFired[];
   serve(source: RuntimeSource, data: unknown): Promise<void>;
   fail(source: RuntimeSource, message: string): Promise<void>;
+  /** A feed pushes an event, which the deck receives over the feed's connection. */
+  emit(feed: RuntimeSource, event: unknown): Promise<void>;
   /** The device was replugged: the deck fetches every polled source now, so it sees what was served or failed since its last fetch. */
   replug(): Promise<void>;
 }

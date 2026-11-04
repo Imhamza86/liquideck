@@ -18,123 +18,19 @@ import { describe, expect, it } from "vitest";
 import { observeQuestions } from "./judge.ts";
 import type { CountKeysScenario, Question } from "./scenario.ts";
 import { DECK_AT, projectionJson } from "../fixtures/deck.ts";
-import type { LoadedDeck, ProjectionJson, RuntimeFired, RuntimeSource } from "../fixtures/deck.ts";
+import type { LoadedDeck, ProjectionJson, RuntimeFired } from "../fixtures/deck.ts";
 import { parseAnswers, readerPrompt, scoreQuestion } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
-import { baseData, checkKeys, countFields, locateKeys, observe, withCount } from "./truth.ts";
+import { OPENING, RIGHT_RULES, counting, midnight, source, standIn } from "./stand-in-deck.ts";
+import type { Rules } from "./stand-in-deck.ts";
+import { SCORING_ZONE, baseData, checkKeys, countFields, deckInstant, inScoringZone, locateKeys, observe, withCount, withDueItems } from "./truth.ts";
 import type { Observation } from "./truth.ts";
-
-/** A source as the runtime makes one: its name, its shape and `patch`. */
-function source(name: string, shape: Record<string, unknown>): RuntimeSource {
-  return { name, shape, patch: () => ({ source: name }) };
-}
 
 const OMNIFOCUS = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer", fetchedAt: "date" });
 const CLAUDE = source("claude", { waiting: "integer" });
 
-/** A feed: its shape is one event's, so it is never served a probe. */
-const TOASTS = { ...source("toasts", { level: "integer", text: "string" }), keep: 3 };
-
-/** A key of the stand-in deck: where it is, its label, the field it counts, and what a tap fires. */
-interface StandInKey {
-  readonly row: number;
-  readonly column: number;
-  readonly label: string;
-  readonly field: string;
-  readonly tap: RuntimeFired | undefined;
-}
-
-/** The stand-in deck's keys: a label, the field it counts, and what a tap fires. */
-const KEYS: readonly StandInKey[] = [
-  { row: 0, column: 1, label: "past due", field: "pastDue", tap: { action: "openPerspective", payload: "Past Due" } },
-  { row: 0, column: 2, label: "due today", field: "dueToday", tap: { action: "openPerspective", payload: "Today" } },
-  { row: 0, column: 3, label: "due soon", field: "dueSoon", tap: undefined },
-];
-
-/** The same keys, every one of which opens a perspective on a tap. */
-const OPENING: readonly StandInKey[] = KEYS.map((key) => ({ ...key, tap: key.tap ?? { action: "openPerspective", payload: "Due Soon" } }));
-
-/** A tree the stand-in draws: a count and a label, as texts, with the glow and stale mark in props. */
-interface StandInTree {
-  readonly texts: readonly string[];
-  readonly glow: number;
-}
-
-/**
- * How a stand-in key's count is worked out: from the data served to the
- * source the keys read, the key's field, and the deck's clock; `undefined`
- * shows no count.
- */
-type CountOf = (served: Readonly<Record<string, unknown>>, field: string, now: Date) => number | undefined;
-
-/**
- * The stand-in for the test deck, running the three-key deck above on
- * `counted`'s data: a key shows `…` before data, its count once served,
- * `(stale)` after a failure, and glows when the count is above zero; a tap
- * fires its action, a hold does nothing. Its clock is the `at` it is
- * started with, a local time, as the test deck reads it.
- *
- * @param sources - The sources the project defines.
- * @param counted - The source the keys read.
- * @param countOf - The count a key shows.
- * @param keys - The deck's keys.
- */
-function standIn(sources: readonly RuntimeSource[], counted: RuntimeSource, countOf: CountOf, keys: readonly StandInKey[] = KEYS): LoadedDeck {
-  return {
-    deck: "the stand-in deck",
-    sources,
-    startDeck: (_deck, options) => {
-      const now = new Date(options.at);
-      const data = new Map<string, Record<string, unknown>>();
-      const stale = new Set<string>();
-      const fired: RuntimeFired[] = [];
-      const tree = (row: number, column: number): StandInTree | null => {
-        const key = keys.find((entry) => entry.row === row && entry.column === column);
-        if (key === undefined) {
-          return null;
-        }
-        const served = data.get(counted.name);
-        const count = served === undefined ? undefined : countOf(served, key.field, now);
-        const text = count === undefined ? "…" : String(count);
-        return { texts: [text, stale.has(counted.name) ? `${key.label} (stale)` : key.label], glow: count !== undefined && count > 0 ? 1 : 0 };
-      };
-      return Promise.resolve({
-        page: "Work",
-        key: (row: number, column: number) => ({
-          shows: tree(row, column),
-          texts: tree(row, column)?.texts ?? [],
-          tap: () => {
-            const action = keys.find((entry) => entry.row === row && entry.column === column)?.tap;
-            if (action !== undefined) {
-              fired.push(action);
-            }
-            return Promise.resolve();
-          },
-          hold: () => Promise.resolve(),
-        }),
-        fired,
-        serve: (served: RuntimeSource, value: unknown) => {
-          if (served.keep !== undefined) {
-            throw new Error(`a feed's data is its events; ${served.name} cannot be served one record`);
-          }
-          data.set(served.name, value as Record<string, unknown>);
-          stale.delete(served.name);
-          return Promise.resolve();
-        },
-        fail: (failed: RuntimeSource) => {
-          stale.add(failed.name);
-          return Promise.resolve();
-        },
-        // The stand-in shows what was served or failed at once, so a fetch started by a replug changes nothing.
-        replug: () => Promise.resolve(),
-      });
-    },
-    projectTree: (tree: unknown) => {
-      const drawn = tree as StandInTree | null;
-      return { texts: drawn?.texts ?? [], color: drawn === null ? undefined : "#ff3b30", glow: drawn?.glow ?? 0, moves: undefined };
-    },
-  };
-}
+/** A feed, whose events no key of the deck below reads. */
+const TOASTS = source("toasts", { level: "integer", text: "string" }, 3);
 
 /** The three-key deck counting the integer fields of `omnifocus`. */
 const LOADED = standIn([OMNIFOCUS, CLAUDE, TOASTS], OMNIFOCUS, (served, field) => (typeof served[field] === "number" ? served[field] : undefined));
@@ -173,62 +69,49 @@ const SCENARIO: CountKeysScenario = {
   ],
 };
 
+/** What every keys message starts with: the clock and the zone the deck ran in. */
+const HEAD = "keys (at 2026-11-02T10:40 in Pacific/Kiritimati)";
+
 /*
  * The moments a dated item is served due at, worked out by hand from the
- * rule `DUE_MOMENTS` states and the clock every runner starts a deck at,
- * DECK_AT, 10:40 on Monday 2 November 2026, local time: past is noon the
- * day before; today is halfway from 10:40 to midnight, 17:20; soon is tried
- * nearest first, from tomorrow halfway to 10:40, 05:20, then noon tomorrow
- * and noon each day after.
+ * rule `dueMoments` states and the clock every runner starts a deck at,
+ * DECK_AT, 10:40 on Monday 2 November 2026, read in Pacific/Kiritimati
+ * (UTC+14): past is noon yesterday, 5 days and 30 days ago; today is
+ * halfway from 10:40 to midnight, 17:20, and 23:55; after today, nearest
+ * first, 00:05 tomorrow, tomorrow halfway to 10:40, 05:20, then noon
+ * tomorrow and noon each day after.
  */
-const YESTERDAY_NOON = new Date(2026, 10, 1, 12, 0);
-const LATER_TODAY = new Date(2026, 10, 2, 17, 20);
-const EARLY_TOMORROW = new Date(2026, 10, 3, 5, 20);
-const NOON_IN_TWO_DAYS = new Date(2026, 10, 4, 12, 0);
+const YESTERDAY_NOON = new Date("2026-11-01T12:00:00+14:00");
+const FIVE_DAYS_AGO = new Date("2026-10-28T12:00:00+14:00");
+const A_MONTH_AGO = new Date("2026-10-03T12:00:00+14:00");
+const LATER_TODAY = new Date("2026-11-02T17:20:00+14:00");
+const LATE_TODAY = new Date("2026-11-02T23:55:00+14:00");
+const JUST_AFTER_MIDNIGHT = new Date("2026-11-03T00:05:00+14:00");
+const EARLY_TOMORROW = new Date("2026-11-03T05:20:00+14:00");
+const NOON_TOMORROW = new Date("2026-11-03T12:00:00+14:00");
+const NOON_IN_TWO_DAYS = new Date("2026-11-04T12:00:00+14:00");
 
-/** The local midnight starting the day `days` after `now`'s. */
-function midnight(now: Date, days: number): Date {
-  const day = new Date(now);
-  day.setDate(day.getDate() + days);
-  day.setHours(0, 0, 0, 0);
-  return day;
-}
+/** Where a past-due, a due-today and a due-soon task (soon, two days after today) of the scenario's are served, in turn. */
+const PAST_MOMENTS = [YESTERDAY_NOON, FIVE_DAYS_AGO, A_MONTH_AGO];
+const TODAY_MOMENTS = [LATER_TODAY, LATE_TODAY];
+const TWO_DAY_MOMENTS = [JUST_AFTER_MIDNIGHT, EARLY_TOMORROW, NOON_TOMORROW, NOON_IN_TWO_DAYS];
+
+/** The due field of the tasks in the decks below: a date that may be left out. */
+const DUE = [{ path: ["due"], kind: "date", optional: true }];
 
 /** A due-soon window, as a deck chooses one: from when to when, given the clock. */
 type Window = (now: Date) => { readonly from: Date; readonly to: Date };
 
-/** Soon is the two days after today, as jsx-03 had it. */
-const TWO_DAYS: Window = (now) => ({ from: midnight(now, 1), to: midnight(now, 3) });
-
-/**
- * How a stand-in key counts dated tasks, as a deck that buckets them by date
- * does (jsx-03): past due is due before now; due today is due from now to
- * midnight; due soon is due inside the deck's window. A task with no date is
- * never counted. `fields` maps a key's field to the bucket it counts, so a
- * wrong deck can count the wrong bucket.
- */
-function countsDated(window: Window, fields: Readonly<Record<string, "past" | "today" | "soon" | "today-or-soon">> = { pastDue: "past", dueToday: "today", dueSoon: "soon" }): CountOf {
-  return (served, field, now) => {
-    const tasks = served["tasks"];
-    const bucket = fields[field];
-    if (!Array.isArray(tasks) || bucket === undefined) {
-      return undefined;
-    }
-    const soon = window(now);
-    const inBucket = (due: Date): boolean => {
-      const today = due >= now && due < midnight(now, 1);
-      const isSoon = due >= soon.from && due < soon.to;
-      return bucket === "past" ? due < now : bucket === "today" ? today : bucket === "soon" ? isSoon : today || isSoon;
-    };
-    return (tasks as { due?: unknown }[]).filter((task) => task.due instanceof Date && inBucket(task.due)).length;
-  };
+/** The right rules, with due soon in a window of the deck's choosing. */
+function soonIn(window: Window): Rules {
+  return { ...RIGHT_RULES, dueSoon: (due, now) => due !== undefined && due >= window(now).from && due < window(now).to };
 }
 
 /** jsx-03's source: every open task, with its due date when it has one, and no count. */
 const TASKS = source("omnifocus", { tasks: [{ id: "string", title: "string", "due?": "date" }] });
 
 /** jsx-03's deck: each key works its count out from the tasks and the clock. */
-const BUCKETED = standIn([TASKS], TASKS, countsDated(TWO_DAYS), OPENING);
+const BUCKETED = standIn([TASKS], TASKS, counting(RIGHT_RULES), OPENING);
 
 /** jsx-01's source: the three counts, declared "number". */
 const NUMBERS = source("omnifocus", { pastDue: "number", dueToday: "number", dueSoon: "number" });
@@ -243,6 +126,39 @@ const NONE_SOON = { type: "counts" as const, counts: { pastDue: 3, dueToday: 5, 
 function afterCounts(key: string): Question {
   return { id: `${key}-counts`, key, asked: `OmniFocus reports 3 past due, 5 due today and none due soon. What does the ${key} key show?`, events: [NONE_SOON] };
 }
+
+/** The n-th of a state's tasks is due at its moments in turn. */
+function spread(moments: readonly Date[], count: number): Date[] {
+  return Array.from({ length: count }, (_, index) => moments[index % moments.length]).filter((moment) => moment !== undefined);
+}
+
+/**
+ * A task shaped as `Task` from the `@macts/omnifocus` typings, as a build
+ * that copies the client's type declares it: every field, each date
+ * optional, since the client types every one `Date | null`.
+ *
+ * @see https://github.com/mike-north/macts, packages/omnifocus/src/contract/index.ts, `Task`
+ */
+const MACTS_TASK = {
+  id: "string",
+  "name?": "string",
+  "note?": "string",
+  "flagged?": "boolean",
+  "completed?": "boolean",
+  "deferDate?": "date",
+  "plannedDate?": "date",
+  "dueDate?": "date",
+  "completionDate?": "date",
+  "droppedDate?": "date",
+  "creationDate?": "date",
+  "modificationDate?": "date",
+  "estimatedMinutes?": "number",
+  "effectiveDeferDate?": "date",
+  "effectiveDueDate?": "date",
+  "effectivelyCompleted?": "boolean",
+  "effectivelyDropped?": "boolean",
+  "dropped?": "boolean",
+};
 
 describe("data from a source's shape", () => {
   const SHAPE = {
@@ -269,35 +185,74 @@ describe("data from a source's shape", () => {
     ]);
   });
 
-  it("tells a list whose items carry one date, which a key may count by, from one whose items carry none or two", () => {
+  it("tells a list whose items say when they are due from one whose items carry no date, and from one whose due date cannot be told", () => {
     // jsx-03 (D1): a build that served every task with its due date and counted in the key.
     expect(
       countFields({
         tasks: [{ id: "string", "due?": "date" }],
         nested: [{ id: "string", when: { due: "date", note: "string" } }],
         undated: [{ id: "string" }],
-        twice: [{ due: "date", "defer?": "date" }],
+        spans: [{ start: "date", "end?": "date" }],
       }),
     ).toEqual([
-      { path: ["tasks"], by: "dated", date: ["due"] },
-      { path: ["nested"], by: "dated", date: ["when", "due"] },
+      { path: ["tasks"], by: "dated", due: [{ path: ["due"], kind: "date", optional: true }] },
+      { path: ["nested"], by: "dated", due: [{ path: ["when", "due"], kind: "date", optional: false }] },
       { path: ["undated"], by: "length" },
-      { path: ["twice"], by: "unreadable", why: "its items carry 2 dates (due, defer), so the runner cannot tell which one says when an item is due" },
+      { path: ["spans"], by: "unreadable", dates: [["start"], ["end"]], why: "its items carry 2 dates (start, end) and none is named for a due date, so the runner cannot tell which one says when an item is due" },
     ]);
   });
 
-  it("writes a count into a number field as the number, and into a dated list as that many items due at the moment asked", () => {
-    const shape = { ratio: "number", tasks: [{ id: "string", "due?": "date" }] };
-    const due = new Date("2026-11-01T12:00:00.000Z");
-    expect(withCount(shape, baseData(shape), ["ratio"], 3)).toEqual({ ratio: 3, tasks: [] });
-    expect(withCount(shape, baseData(shape), ["tasks"], 2, due)).toEqual({ ratio: 0, tasks: [{ id: "", due }, { id: "", due }] });
+  it("finds the due date of a task with a defer date too, and of one whose due date is a string (PR 204 review, 5)", () => {
+    // Both were "not judged": two dates, and a string the runner never wrote a date into.
+    expect(countFields({ tasks: [{ id: "string", "due?": "date", "defer?": "date" }], strings: [{ id: "string", "dueDate?": "string", title: "string" }] })).toEqual([
+      { path: ["tasks"], by: "dated", due: [{ path: ["due"], kind: "date", optional: true }] },
+      { path: ["strings"], by: "dated", due: [{ path: ["dueDate"], kind: "string", optional: true }] },
+    ]);
   });
 
-  it("writes a count into an integer field as the number, and into a list as that many valid elements", () => {
+  it("finds both due dates of a task copied from @macts/omnifocus's Task, among its seven other dates (PR 204 review, 5)", () => {
+    // @macts/omnifocus's Task: every date is Date | null, so a build declares each optional; dueDate and effectiveDueDate both say when it is due.
+    expect(countFields({ tasks: [MACTS_TASK] })).toEqual([
+      {
+        path: ["tasks"],
+        by: "dated",
+        due: [
+          { path: ["dueDate"], kind: "date", optional: true },
+          { path: ["effectiveDueDate"], kind: "date", optional: true },
+        ],
+      },
+    ]);
+  });
+
+  it("writes a count into a number field as the number, and into a list as that many valid elements", () => {
     const data = baseData(SHAPE);
     expect(withCount(SHAPE, data, ["counts", "today"], 4)).toMatchObject({ counts: { today: 4, note: "" } });
     expect(withCount(SHAPE, data, ["tasks"], 2)).toMatchObject({ tasks: [{ id: "", due: 0 }, { id: "", due: 0 }] });
     expect(withCount(TASK_LISTS.shape, baseData(TASK_LISTS.shape), ["dueSoon"], 0)).toEqual({ pastDue: [], dueToday: [], dueSoon: [] });
+  });
+
+  it("writes a dated list's items due at each moment: every due field given it, an ISO string in a string field, and left out for no due date", () => {
+    const shape = { ratio: "number", tasks: [{ id: "string", "due?": "date", "effectiveDue?": "string" }] };
+    const [field] = countFields(shape).filter((each) => each.by === "dated");
+    if (field?.by !== "dated") {
+      throw new Error("the shape has a dated list");
+    }
+    expect(withDueItems(shape, baseData(shape), field, [YESTERDAY_NOON, undefined])).toEqual({
+      ratio: 0,
+      tasks: [{ id: "", due: YESTERDAY_NOON, effectiveDue: "2026-10-31T22:00:00.000Z" }, { id: "" }],
+    });
+  });
+
+  it("leaves out every other date that may be left out, and gives one that may not a moment 90 days before the clock", async () => {
+    const shape = { tasks: [{ id: "string", "due?": "date", "deferDate?": "date", creationDate: "date" }] };
+    const [field] = countFields(shape);
+    if (field?.by !== "dated") {
+      throw new Error("the shape has a dated list");
+    }
+    // Noon on 4 August 2026, 90 days before 2 November, in the zone the deck runs in.
+    expect(await inScoringZone(() => Promise.resolve(withDueItems(shape, baseData(shape), field, [LATER_TODAY])))).toEqual({
+      tasks: [{ id: "", due: LATER_TODAY, creationDate: new Date("2026-08-04T12:00:00+14:00") }],
+    });
   });
 
   it("refuses to write a count where no count can be", () => {
@@ -364,7 +319,7 @@ describe("the truth", () => {
     expect(await checkKeys(LOADED, SCENARIO, located)).toEqual({
       check: "keys",
       ok: false,
-      message: "keys: the dueSoon key at 0,3 fires nothing on a tap or a hold.",
+      message: `${HEAD}: the dueSoon key at 0,3 fires nothing on a tap or a hold.`,
     });
   });
 
@@ -428,16 +383,15 @@ describe("the truth on a deck whose tap fires a date (#133)", () => {
 describe("the truth on a deck whose keys show a list's length", () => {
   // of-jsx-02: the keys check failed with "shows none of the integer fields of any source the project defines".
   // Each list's items carry a due date, so each state's tasks are served due when that state says (DueSpan).
-  const PAST_DUE_TASK = { id: "", due: YESTERDAY_NOON.toISOString() };
-  const DUE_TODAY_TASK = { id: "", due: LATER_TODAY.toISOString() };
+  const task = (due: Date): unknown => ({ id: "", due: due.toISOString() });
 
-  it("finds each key, and the list it counts", async () => {
+  it("finds each key, and the list it counts whole", async () => {
     const located = await locateKeys(LISTED, SCENARIO);
     expect(located.problems).toEqual([]);
-    expect([...located.keys.values()].map((key) => [key.state, key.slot, key.field])).toEqual([
-      ["pastDue", { row: 0, column: 1 }, ["pastDue"]],
-      ["dueToday", { row: 0, column: 2 }, ["dueToday"]],
-      ["dueSoon", { row: 0, column: 3 }, ["dueSoon"]],
+    expect([...located.keys.values()].map((key) => [key.state, key.slot, key.field, key.count.by === "dated" && key.count.wholeList])).toEqual([
+      ["pastDue", { row: 0, column: 1 }, ["pastDue"], true],
+      ["dueToday", { row: 0, column: 2 }, ["dueToday"], true],
+      ["dueSoon", { row: 0, column: 3 }, ["dueSoon"], true],
     ]);
   });
 
@@ -453,7 +407,7 @@ describe("the truth on a deck whose keys show a list's length", () => {
         {
           type: "data",
           source: "omnifocus",
-          data: { pastDue: [PAST_DUE_TASK, PAST_DUE_TASK, PAST_DUE_TASK], dueToday: [DUE_TODAY_TASK, DUE_TODAY_TASK, DUE_TODAY_TASK, DUE_TODAY_TASK, DUE_TODAY_TASK], dueSoon: [] },
+          data: { pastDue: spread(PAST_MOMENTS, 3).map(task), dueToday: spread(TODAY_MOMENTS, 5).map(task), dueSoon: [] },
         },
         { type: "tap" },
       ],
@@ -466,7 +420,7 @@ describe("the truth on a deck whose keys show a list's length", () => {
     expect(await checkKeys(LISTED, SCENARIO, await locateKeys(LISTED, SCENARIO))).toEqual({
       check: "keys",
       ok: false,
-      message: "keys: the dueSoon key at 0,3 fires nothing on a tap or a hold.",
+      message: `${HEAD}: the dueSoon key at 0,3 fires nothing on a tap or a hold.`,
     });
   });
 });
@@ -487,7 +441,7 @@ describe("the truth on a deck that declares its counts as numbers (jsx-01, D1)",
     expect(await checkKeys(NUMBERED, SCENARIO, await locateKeys(NUMBERED, SCENARIO))).toEqual({
       check: "keys",
       ok: true,
-      message: "keys: pastDue at 0,1 shows 3 and fires on a tap; dueToday at 0,2 shows 5 and fires on a tap; dueSoon at 0,3 shows 2 and fires on a tap.",
+      message: `${HEAD}: pastDue at 0,1 shows 3 and fires on a tap; dueToday at 0,2 shows 5 and fires on a tap; dueSoon at 0,3 shows 2 and fires on a tap.`,
     });
   });
 
@@ -498,7 +452,7 @@ describe("the truth on a deck that declares its counts as numbers (jsx-01, D1)",
     expect((observations.get("dueSoon-counts") as Observation).shows.texts).toEqual(["0", "due soon"]);
   });
 
-  it("fails a deck that shows the due-today count on the past-due key, as two keys showing one field", async () => {
+  it("fails a deck that shows the due-today count on the past-due key", async () => {
     const wrong = standIn([NUMBERS], NUMBERS, (served, field) => (field === "pastDue" ? served["dueToday"] : served[field]) as number | undefined, OPENING);
     const located = await locateKeys(wrong, SCENARIO);
     const checked = await checkKeys(wrong, SCENARIO, located);
@@ -509,22 +463,22 @@ describe("the truth on a deck that declares its counts as numbers (jsx-01, D1)",
 
 describe("the truth on a deck that works its counts out from dated tasks (jsx-03, D1)", () => {
   // jsx-03: the source served every task with its due date and the keys bucketed them by view.now; the due-today and due-soon keys were not found, and 4 questions could not be asked.
-  it("finds each key by the tasks it counts, and serves each state's tasks due when the state says", async () => {
+  it("finds each key by the tasks it counts, and serves each state's tasks due across its span, inside the key's window", async () => {
     const located = await locateKeys(BUCKETED, SCENARIO);
     expect(located.problems).toEqual([]);
     expect(located.unreadable.size).toBe(0);
     expect([...located.keys.values()].map((key) => [key.state, key.field, key.count])).toEqual([
-      ["pastDue", ["tasks"], { by: "dated", due: YESTERDAY_NOON }],
-      ["dueToday", ["tasks"], { by: "dated", due: LATER_TODAY }],
-      ["dueSoon", ["tasks"], { by: "dated", due: EARLY_TOMORROW }],
+      ["pastDue", ["tasks"], { by: "dated", due: DUE, moments: PAST_MOMENTS, wholeList: false, alsoCounts: [] }],
+      ["dueToday", ["tasks"], { by: "dated", due: DUE, moments: TODAY_MOMENTS, wholeList: false, alsoCounts: [] }],
+      ["dueSoon", ["tasks"], { by: "dated", due: DUE, moments: TWO_DAY_MOMENTS, wholeList: false, alsoCounts: [] }],
     ]);
   });
 
-  it("passes the keys check: 3 tasks due yesterday, 5 later today and 2 tomorrow show 3, 5 and 2", async () => {
+  it("passes the keys check: 3 tasks past due, 5 later today and 2 in the next two days show 3, 5 and 2", async () => {
     expect(await checkKeys(BUCKETED, SCENARIO, await locateKeys(BUCKETED, SCENARIO))).toEqual({
       check: "keys",
       ok: true,
-      message: "keys: pastDue at 0,1 shows 3 and fires on a tap; dueToday at 0,2 shows 5 and fires on a tap; dueSoon at 0,3 shows 2 and fires on a tap.",
+      message: `${HEAD}: pastDue at 0,1 shows 3 and fires on a tap; dueToday at 0,2 shows 5 and fires on a tap; dueSoon at 0,3 shows 2 and fires on a tap.`,
     });
   });
 
@@ -533,67 +487,65 @@ describe("the truth on a deck that works its counts out from dated tasks (jsx-03
     const observations = await observeQuestions(BUCKETED, { ...SCENARIO, questions: [afterCounts("pastDue"), afterCounts("dueSoon")] }, located);
     const pastDue = observations.get("pastDue-counts") as Observation;
     const task = (due: Date): unknown => ({ id: "", title: "", due: due.toISOString() });
-    expect(pastDue.delivered).toEqual([{ type: "data", source: "omnifocus", data: { tasks: [...Array<unknown>(3).fill(task(YESTERDAY_NOON)), ...Array<unknown>(5).fill(task(LATER_TODAY))] } }]);
+    expect(pastDue.delivered).toEqual([{ type: "data", source: "omnifocus", data: { tasks: [...spread(PAST_MOMENTS, 3), ...spread(TODAY_MOMENTS, 5)].map(task) } }]);
     expect(pastDue.shows.texts).toEqual(["3", "past due"]);
     expect((observations.get("dueSoon-counts") as Observation).shows.texts).toEqual(["0", "due soon"]);
   });
 
   it("lands a due-soon task inside the deck's own window, whatever window it chose", async () => {
-    const windows: readonly [string, Window, Date][] = [
-      ["the next 24 hours", (now) => ({ from: midnight(now, 1), to: new Date(now.getTime() + 24 * 3_600_000) }), EARLY_TOMORROW],
-      ["the week after today", (now) => ({ from: midnight(now, 1), to: midnight(now, 8) }), EARLY_TOMORROW],
-      ["two to seven days out", (now) => ({ from: midnight(now, 2), to: midnight(now, 8) }), NOON_IN_TWO_DAYS],
+    const windows: readonly [string, Window, Date[]][] = [
+      ["the next 24 hours", (now) => ({ from: midnight(now, 1), to: new Date(now.getTime() + 24 * 3_600_000) }), [JUST_AFTER_MIDNIGHT, EARLY_TOMORROW]],
+      ["the week after today", (now) => ({ from: midnight(now, 1), to: midnight(now, 8) }), [JUST_AFTER_MIDNIGHT, EARLY_TOMORROW, NOON_TOMORROW]],
+      ["two to seven days out", (now) => ({ from: midnight(now, 2), to: midnight(now, 8) }), [NOON_IN_TWO_DAYS]],
     ];
-    for (const [name, window, due] of windows) {
-      const deck = standIn([TASKS], TASKS, countsDated(window), OPENING);
+    for (const [name, window, first] of windows) {
+      const deck = standIn([TASKS], TASKS, counting(soonIn(window)), OPENING);
       const located = await locateKeys(deck, SCENARIO);
-      expect(located.keys.get("dueSoon")?.count, name).toEqual({ by: "dated", due });
+      const route = located.keys.get("dueSoon")?.count;
+      expect(route?.by === "dated" ? route.moments.slice(0, first.length) : undefined, name).toEqual(first);
       expect((await checkKeys(deck, SCENARIO, located)).ok, name).toBe(true);
     }
   });
 
   it("fails a deck that shows the due-today count on the past-due key", async () => {
-    const wrong = standIn([TASKS], TASKS, countsDated(TWO_DAYS, { pastDue: "today", dueToday: "today", dueSoon: "soon" }), OPENING);
-    const located = await locateKeys(wrong, SCENARIO);
-    // The past-due key is served 3 tasks due yesterday and 5 due later today, and counts the 5.
-    expect(await checkKeys(wrong, SCENARIO, located)).toEqual({ check: "keys", ok: false, message: 'keys: the pastDue key at 0,1 does not show its count 3 (it shows ["5","past due"]).' });
-  });
-
-  it("fails a deck whose due-soon key counts today's tasks as well, since the scenario's states are disjoint", async () => {
-    const wrong = standIn([TASKS], TASKS, countsDated(TWO_DAYS, { pastDue: "past", dueToday: "today", dueSoon: "today-or-soon" }), OPENING);
-    expect(await checkKeys(wrong, SCENARIO, await locateKeys(wrong, SCENARIO))).toEqual({ check: "keys", ok: false, message: 'keys: the dueSoon key at 0,3 does not show its count 2 (it shows ["7","due soon"]).' });
+    const wrong = standIn([TASKS], TASKS, counting({ ...RIGHT_RULES, pastDue: RIGHT_RULES.dueToday }), OPENING);
+    const checked = await checkKeys(wrong, SCENARIO, await locateKeys(wrong, SCENARIO));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("the pastDue key at 0,1 does not count tasks due 30 days ago at 12:00, 5 days ago at 12:00 and yesterday at 12:00, which are past due");
+    expect(checked.message).toContain("the pastDue key at 0,1 counts tasks due today at 17:20 and today at 23:55, which are not past due");
   });
 
   it("fails a deck whose due-soon key counts nothing after today", async () => {
-    const wrong = standIn([TASKS], TASKS, countsDated(TWO_DAYS, { pastDue: "past", dueToday: "today", dueSoon: "today" }), OPENING);
-    expect(await checkKeys(wrong, SCENARIO, await locateKeys(wrong, SCENARIO))).toEqual({ check: "keys", ok: false, message: 'keys: the dueSoon key at 0,3 does not show its count 2 (it shows ["5","due soon"]).' });
+    const wrong = standIn([TASKS], TASKS, counting({ ...RIGHT_RULES, dueSoon: RIGHT_RULES.dueToday }), OPENING);
+    const checked = await checkKeys(wrong, SCENARIO, await locateKeys(wrong, SCENARIO));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("the dueSoon key at 0,3 counts no task due after today");
   });
 });
 
 describe("a deck the runner cannot read", () => {
-  it("is not judged when its tasks carry two dates, and says why with the source's shape", async () => {
-    const twoDates = source("omnifocus", { tasks: [{ id: "string", due: "date", defer: "date" }] });
-    const deck = standIn([twoDates], twoDates, countsDated(TWO_DAYS), OPENING);
+  it("is not judged when its tasks carry two dates and none is named for a due date, and says why with the source's shape", async () => {
+    const spans = source("omnifocus", { tasks: [{ id: "string", start: "date", end: "date" }] });
+    const deck = standIn([spans], spans, counting(RIGHT_RULES, (task) => (task["start"] instanceof Date ? task["start"] : undefined)), OPENING);
     const located = await locateKeys(deck, SCENARIO);
     expect(located.keys.size).toBe(0);
     expect(located.problems).toEqual([]);
-    const why = '"tasks" of source "omnifocus", shaped {"tasks":[{"id":"string","due":"date","defer":"date"}]}: its items carry 2 dates (due, defer), so the runner cannot tell which one says when an item is due';
-    expect(located.unreadable.get("pastDue")).toBe(`the pastDue key at 0,1 shows none of the counts the runner can serve, and its count may be in data the runner cannot serve: ${why}`);
+    const why = 'the pastDue key at 0,1 counts the items of "tasks" of source "omnifocus", shaped {"tasks":[{"id":"string","start":"date","end":"date"}]}, but its items carry 2 dates (start, end) and none is named for a due date, so the runner cannot tell which one says when an item is due';
+    expect(located.unreadable.get("pastDue")).toBe(why);
     const checked = await checkKeys(deck, SCENARIO, located);
     // Neither a pass nor a failure.
     expect(checked.ok).toBeNull();
-    expect(checked.message).toMatch(/^keys: not judged: the pastDue key at 0,1 shows none of the counts the runner can serve/);
-    expect(checked.message).toContain(why);
+    expect(checked.message).toMatch(/^keys \(at 2026-11-02T10:40 in Pacific\/Kiritimati\): not judged: the pastDue key at 0,1 counts the items of "tasks"/);
     const observations = await observeQuestions(deck, { ...SCENARIO, questions: [afterCounts("pastDue")] }, located);
-    expect(observations.get("pastDue-counts")).toMatch(/^the runner cannot read the pastDue key: the pastDue key at 0,1 shows none/);
+    expect(observations.get("pastDue-counts")).toBe(`the runner cannot read the pastDue key: ${why}`);
   });
 
   it("is not judged when its keys count a feed's events", async () => {
-    const events = { ...source("omnifocus-events", { kind: "string" }), keep: 50 };
-    const deck = standIn([events], events, () => undefined, OPENING);
-    const checked = await checkKeys(deck, SCENARIO, await locateKeys(deck, SCENARIO));
-    expect(checked.ok).toBeNull();
-    expect(checked.message).toContain('source "omnifocus-events", shaped {"kind":"string"}, is a feed, keeping its last 50 events, and the runner serves only polled sources');
+    const events = source("omnifocus-events", { kind: "string" }, 50);
+    const deck = standIn([events], events, (served) => (Array.isArray(served["events"]) ? served["events"].length : undefined), OPENING);
+    const located = await locateKeys(deck, SCENARIO);
+    expect(located.unreadable.get("pastDue")).toBe('the pastDue key at 0,1 shows a count that follows the events of source "omnifocus-events", shaped {"kind":"string"}, a feed, and the runner serves counts only through polled sources');
+    expect((await checkKeys(deck, SCENARIO, located)).ok).toBeNull();
   });
 
   it("is not judged, rather than wrong, when its counts are strings the runner does not write", async () => {
@@ -601,7 +553,9 @@ describe("a deck the runner cannot read", () => {
     const deck = standIn([texts], texts, (served, field) => (typeof served[field] === "string" && served[field] !== "" ? Number(served[field]) : undefined), OPENING);
     const located = await locateKeys(deck, SCENARIO);
     expect(located.problems).toEqual([]);
-    expect(located.unreadable.get("pastDue")).toContain('"pastDue" of source "omnifocus", shaped {"pastDue":"string","dueToday":"string","dueSoon":"string"}: a string, which may hold a count written as text');
+    expect(located.unreadable.get("pastDue")).toBe(
+      'the pastDue key at 0,1 shows a count that follows "pastDue" of source "omnifocus", shaped {"pastDue":"string","dueToday":"string","dueSoon":"string"}: a count written as text, and the runner serves counts only as numbers or items',
+    );
     expect((await checkKeys(deck, SCENARIO, located)).ok).toBeNull();
   });
 
@@ -616,7 +570,9 @@ describe("a deck the runner cannot read", () => {
     const constant = standIn([NUMBERS, TASKS], NUMBERS, () => 7, OPENING);
     const located = await locateKeys(constant, SCENARIO);
     expect(located.unreadable.size).toBe(0);
-    expect(located.problems[0]).toMatch(/^the pastDue key at 0,1 shows none of the counts served to it: a number field, a list's length, or the items of a dated list due at any moment/);
+    expect(located.problems[0]).toBe(
+      'the pastDue key at 0,1 shows no count that follows what is served to it (it shows ["7","past due"]): a number field, a list\'s length, the items of a dated list due at any moment from 30 days ago at 12:00 to in 60 days at 12:00, a string field or a feed',
+    );
     expect((await checkKeys(constant, SCENARIO, located)).ok).toBe(false);
   });
 });
@@ -663,16 +619,18 @@ describe("the prediction check", () => {
   it("asks about each key by its place, with the data as the deck receives it and the deck's start time", async () => {
     const located = await locateKeys(LOADED, SCENARIO);
     const prompt = readerPrompt(SCENARIO, located, new Map([["past-due-tap", OBSERVED.delivered]]));
-    expect(prompt).toContain(DECK_AT);
+    expect(prompt).toContain(`${DECK_AT} local time in the time zone ${SCORING_ZONE}`);
     expect(prompt).toContain("- `past-due-tap`: the key at row 0, column 1 (the pastDue key).");
     expect(prompt).toContain("the user taps the key: a short press");
     expect(prompt).not.toContain("due-soon-failure");
   });
 
-  it("tells the reader how a date in a payload is written, and when the deck starts in UTC, so a date the deck computes can be predicted (#133)", async () => {
+  it("tells the reader how a date in a payload is written, and the zone and the instant the deck starts at, so a date the deck computes can be predicted (#133)", async () => {
     const prompt = readerPrompt(SCENARIO, await locateKeys(LOADED, SCENARIO), new Map([["past-due-tap", OBSERVED.delivered]])).replaceAll("\\`", "`");
     expect(prompt).toContain('date in a payload as `{ "$date": "<its ISO string in UTC>" }`');
-    expect(prompt).toContain(`${DECK_AT} local time is ${new Date(DECK_AT).toISOString()}`);
+    // 10:40 in Kiritimati, 14 hours ahead of UTC, is 20:40 UTC the day before.
+    expect(prompt).toContain(`${DECK_AT} local time in Pacific/Kiritimati is 2026-11-01T20:40:00.000Z`);
+    expect(deckInstant()).toEqual(new Date("2026-11-01T20:40:00.000Z"));
   });
 
   it("tells the reader that texts has one entry per text element, never one joined string (of-obj-02: the reader joined a count and its label)", async () => {
