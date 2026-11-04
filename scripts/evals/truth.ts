@@ -33,7 +33,8 @@
  *   runner serves items marked with each value to find which. A key may
  *   also keep only the items marked one way (active tasks) and count those
  *   by date; the runner sweeps a dated list again with each mark set to
- *   find it. A key counting a mark named for another state is wrong.
+ *   find it. A key counting a mark named for another state, or keeping only
+ *   items marked as ended (completed, done), is wrong.
  *
  * A key's count is read as a count: the runner serves different numbers and
  * looks for a number on the key that follows them, never a digit that
@@ -940,6 +941,25 @@ async function markedBy(loaded: LoadedDeck, trials: readonly MarkTried[], slots:
   return found;
 }
 
+/**
+ * A mark's name that says an item has ended: completed, done, dropped,
+ * finished, archived, cancelled, closed, resolved or deleted. A key that
+ * keeps only items marked so counts tasks nobody has left to do, which no
+ * state of the scenario holds.
+ */
+const ENDED_NAME = /complet|done|drop|finish|archiv|cancel|closed|resolved|delet|trash/i;
+
+/** The name a mark's value says, or `undefined` when it says none: a `oneOf`'s value, or a flag's own name when it is set. */
+function markName(mark: MarkValue): string | undefined {
+  return typeof mark.value === "string" ? mark.value : mark.value === true ? mark.leaf.at(-1) : undefined;
+}
+
+/** Why a key keeping only items marked so is wrong, when the mark is named for an ended item; `undefined` otherwise. */
+function endedWhy(where: string, mark: MarkValue): string | undefined {
+  const name = markName(mark);
+  return name !== undefined && ENDED_NAME.test(name) ? `${where} counts only the items whose ${markWords(mark)}, which names an item that has ended, so it counts work that is no longer to do` : undefined;
+}
+
 /** Whether two names are one, case and separators aside: `dueToday`, `due_today` and `Due Today`. */
 function sameName(a: string, b: string): boolean {
   const plain = (name: string): string => name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
@@ -1240,6 +1260,11 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
         return false;
       }
       const { list, counted } = only;
+      const ended = list.marked === undefined ? undefined : endedWhy(key.where, list.marked);
+      if (ended !== undefined) {
+        problems.push(ended);
+        return false;
+      }
       if (list.field.by === "unreadable") {
         unreadable.set(key.wanted.state, `${key.where} counts the items of ${JSON.stringify(list.field.path.join("."))} of ${named(list.source)}, but ${list.field.why}`);
         return false;
@@ -1274,7 +1299,13 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
       unreadable.set(key.wanted.state, `${key.where} counts the items of lists marked ${[only, ...more].map((trial) => `${markWords(trial)} in ${JSON.stringify(trial.list.path.join("."))} of ${named(trial.source)}`).join("; ")}, so the runner cannot tell which one carries its count`);
       return false;
     }
-    const other = scenario.keys.find((wanted) => wanted.state !== key.wanted.state && [only.value, only.value === true ? only.leaf.at(-1) : undefined].some((name) => typeof name === "string" && sameName(name, wanted.state)));
+    const ended = endedWhy(key.where, only);
+    if (ended !== undefined) {
+      problems.push(ended);
+      return false;
+    }
+    const name = markName(only);
+    const other = scenario.keys.find((wanted) => wanted.state !== key.wanted.state && name !== undefined && sameName(name, wanted.state));
     if (other !== undefined) {
       problems.push(`${key.where} counts the items whose ${markWords(only)}, which names the ${other.state} state, not the ${key.wanted.state} state`);
       return false;

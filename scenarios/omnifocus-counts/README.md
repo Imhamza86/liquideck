@@ -109,7 +109,8 @@ key counts against the clock, or tasks the source marks with their state, a
 key that keeps only the tasks marked one way, such as active or open
 tasks, and counts those by due date is found by serving dated tasks with
 each mark. A mark named for another state (a past-due key counting the
-`dueToday` bucket) is wrong. A
+`dueToday` bucket) is wrong, and so is keeping only the tasks marked as
+ended (`completed`, `done`, `dropped`); leaving them out is right. A
 task's due date is a `date`, or a string field named for a due date, which
 the runner serves ISO dates; among several dates, as `@macts/omnifocus`'s
 `Task` carries, the due date is found by its name and every other date is

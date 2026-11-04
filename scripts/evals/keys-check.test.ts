@@ -482,3 +482,29 @@ describe("a wrong deck the third review found passing fails (PR 204 third review
     expect(checked.message).toContain(`the pastDue key at 0,1 counts the items whose "bucket" is "dueToday", which names the dueToday state, not the pastDue state`);
   });
 });
+
+describe("a key that keeps only ended tasks, and counts those by date, fails (PR 204 fourth review)", () => {
+  const COMPLETED = source("omnifocus", { tasks: [{ id: "string", "due?": "date", "completed?": "boolean" }] });
+  const STATE = source("omnifocus", { tasks: [{ id: "string", "due?": "date", state: { oneOf: ["open", "done"] } }] });
+  const dueIf =
+    (keeps: (task: Readonly<Record<string, unknown>>) => boolean) =>
+    (task: Readonly<Record<string, unknown>>): Date | undefined =>
+      keeps(task) && task["due"] instanceof Date ? task["due"] : undefined;
+
+  it("fails keys counting only completed tasks by due date, and says why", async () => {
+    const checked = await verdict(standIn([COMPLETED], COMPLETED, counting(RIGHT_RULES, dueIf((task) => task["completed"] === true)), OPENING));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain(`the pastDue key at 0,1 counts only the items whose "completed" is true, which names an item that has ended, so it counts work that is no longer to do`);
+  });
+
+  it("fails keys counting only tasks whose state is done by due date", async () => {
+    const checked = await verdict(standIn([STATE], STATE, counting(RIGHT_RULES, dueIf((task) => task["state"] === "done")), OPENING));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain(`the dueToday key at 0,2 counts only the items whose "state" is "done", which names an item that has ended`);
+  });
+
+  it("passes keys that leave completed tasks out, and keys counting only open tasks", async () => {
+    expect((await verdict(standIn([COMPLETED], COMPLETED, counting(RIGHT_RULES, dueIf((task) => task["completed"] !== true)), OPENING))).ok).toBe(true);
+    expect((await verdict(standIn([STATE], STATE, counting(RIGHT_RULES, dueIf((task) => task["state"] === "open")), OPENING))).ok).toBe(true);
+  });
+});
