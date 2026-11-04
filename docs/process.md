@@ -43,11 +43,14 @@ Vitest's global setup (`scripts/vitest/ensure-built.ts`) runs `pnpm run build`
 before the tests when any package's `dist/` is missing or older than its
 source, so a test never runs against a stale build. A package's `test` script
 passes `--root ../.. --project <name>` so it runs the same root configuration.
+Runs that start together, such as `pnpm -r --filter "./packages/*" test`, take a lock
+for the build, so one builds and the others wait.
 
 The sample deck and the fixtures are user projects that a run copies out of
 the repository, so their own `test` script stays a plain `vitest run`; it
 imports the packages through `dist/`, so run it after `pnpm test` or
-`pnpm run build`. Type checks (`pnpm -r check:types`) likewise read the
+`pnpm run build`, which also means a bare `pnpm -r test` is not a fresh-checkout
+command. Type checks (`pnpm -r check:types`) likewise read the
 packages' rolled-up declarations from `dist/` and need `pnpm run build`.
 
 ## Running a deck
