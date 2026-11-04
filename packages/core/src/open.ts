@@ -147,10 +147,9 @@ const opening = defineActions({
  *
  * Actions are told apart by name, so a deck that defines its own action
  * named `openUrl` cannot also use this one: the deck refuses two different
- * actions with one name. A press that is a value fires one or the other
- * and the deck refuses when it mounts; a press that is a function is
- * refused, with none of its effects, at the first press that fires the
- * second. A deck that defines its own `openUrl` and never uses this one is
+ * actions with one name. When presses that are values fire both, the deck
+ * refuses when it mounts; when a press that is a function fires the
+ * second, that press is refused, with none of its effects. A deck that defines its own `openUrl` and never uses this one is
  * fine. Otherwise give the deck's own action another name.
  *
  * @example
