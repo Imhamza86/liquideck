@@ -33,10 +33,11 @@ The view has three things in it:
     data (below).
   - `missingSecret` is set while the source is stale because a secret it
     declares is not stored: its `name` and the store's `howToStore`
-    sentence, never a value. A key that reads a source with secrets shows
-    the name (`store mactsApiKey`), so a person can tell a missing key from
-    an app that stopped answering. A test starts the deck with
-    `missingSecrets: ["mactsApiKey"]` to see it.
+    sentence, never a value. A key that reads a source with secrets draws
+    the name where it would draw the stale mark, such as
+    ``label={missingSecret ? `store ${missingSecret.name}` : label}``, so a
+    person can tell a missing key from an app that stopped answering. A
+    test starts the deck with `missingSecrets: ["mactsApiKey"]` to see it.
   - Data comes back after a replug, fetched again, not held.
 - **UI state**, `view.state(state)`: anything else the deck must remember.
   Losing all of it on an unplug is acceptable. "Store" is not a word of the

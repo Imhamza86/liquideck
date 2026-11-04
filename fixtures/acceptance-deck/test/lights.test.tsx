@@ -36,6 +36,14 @@ describe("the Govee lights", () => {
     expect(live.key(3, 7).shows).toEqual(deskOff);
   });
 
+  it("says which secret to store on a light's key while the Govee API key is missing, and toggles nothing", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(govee, GOVEE_NORMAL)], missingSecrets: ["goveeApiKey"] });
+    expect(live.key(3, 7).shows).toEqual(<Icon name="bulb" color="#8e8e93" glow={0} label="store goveeApiKey" mark="◉" />);
+
+    await live.key(3, 7).tap();
+    expect(live.fired).toEqual([]);
+  });
+
   it("steps the desk bar's warmth on dial 3, and is back on brightness 10 s after the last touch", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(govee, GOVEE_NORMAL)] });
     expect(live.dial(3).shows).toEqual(<Lines lines={["desk", "bright 80"]} tint="#ffe4ce" />);
