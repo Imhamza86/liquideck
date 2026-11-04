@@ -10,6 +10,10 @@
  * @see https://code.claude.com/docs/en/plugin-marketplaces for the marketplace file.
  * @see https://code.claude.com/docs/en/sub-agents for subagent frontmatter (`name`, `description`, `tools`).
  */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -21,6 +25,7 @@ import {
   READ_TOOLS,
   ROLES,
   checkAgent,
+  checkExamplePlaces,
   checkManifest,
   checkMarketplace,
   checkPlugin,
@@ -195,6 +200,23 @@ describe("checkQuotes", () => {
   });
 });
 
+describe("checkExamplePlaces", () => {
+  it("reports an example that breaks a rule of the places, on the example project", async () => {
+    const root = await mkdtemp(join(tmpdir(), "deck-kit-places-"));
+    try {
+      await mkdir(join(root, PLUGIN_DIR, "examples", "src", "keys"), { recursive: true });
+      await writeFile(join(root, PLUGIN_DIR, "examples", "src", "keys", "omnifocus.ts"), 'import { defineSource } from "@liquideck/core";\n\nexport const omnifocus = defineSource;\n');
+      const findings = await checkExamplePlaces(root);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.file).toBe(`${PLUGIN_DIR}/examples`);
+      // A source is the curator's, in src/sources/ (the-model, "Where each thing lives in the project").
+      expect(findings[0]?.problem).toMatch(/^src\/keys\/omnifocus\.ts:1: imports defineSource from @liquideck\/core \(made-in-its-place\)\. .*src\/sources\//);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("formatReport", () => {
   it("prints one line per finding and the official verdict", () => {
     expect(formatReport([{ file: "a", problem: "b" }], { status: "skipped", detail: "no claude" })).toEqual(["deck-kit: a: b", "deck-kit: skipped: no claude"]);
@@ -205,6 +227,7 @@ describe("the real plugin", () => {
   it("is structurally sound, with the two roles, the reader and the seven skills", async () => {
     const files = await readPlugin(ROOT);
     expect(checkPlugin(files)).toEqual([]);
+    expect(await checkExamplePlaces(ROOT)).toEqual([]);
     expect([...files.agents.keys()].sort()).toEqual([`${PLUGIN_DIR}/agents/curator.md`, `${PLUGIN_DIR}/agents/designer.md`, `${PLUGIN_DIR}/agents/reader.md`]);
     expect([...files.skills.keys()].map((dir) => dir.split("/").at(-1)).sort()).toEqual(["arc", "before-any-code", "build-a-key", "draw-a-key", "research-before-proposing", "tell-the-user", "the-model"]);
     for (const reader of GUIDE_READERS) {

@@ -309,8 +309,11 @@ A user project has one place for each part, named after what goes in it:
 reads and fires; no source imports a key. Deck-kit's roles say which
 places each may touch, under fixed headings that `pnpm run check:deck-kit`
 holds to this table, and the fixture runner's `diff-in-scope` check holds
-a change to the paths its scenario allows. No lint checks the import rule
-in a user project yet.
+a change to the paths its scenario allows. `liquideck-testing places`,
+from `@liquideck/testing`, checks the places and the import rule in a user
+project: a project's `check:places` script runs it, `pnpm run check:deck-kit`
+runs it on deck-kit's examples, and the fixture runner and the eval judge
+run it as their `places` check.
 
 ## The instrument: a LiquiDeck plugin for the user's agent
 

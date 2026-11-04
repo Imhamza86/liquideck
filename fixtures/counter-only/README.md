@@ -27,5 +27,8 @@ change.
 `test/counter.test.tsx` starts the deck on the test deck, taps the counter
 and asserts on what it shows.
 
-`pnpm run check` type-checks the project and runs its tests. From the
-workspace root, `pnpm run check` builds the framework packages first.
+`pnpm run check` type-checks the project, checks that every module is in
+its place and no import crosses a rule between places (`pnpm run
+check:places`, which runs `liquideck-testing places`), and runs its tests.
+From the workspace root, `pnpm run check` builds the framework packages
+first.

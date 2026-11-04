@@ -13,7 +13,7 @@
  * workspace built first, like every test that resolves a workspace package
  * through `dist`.
  *
- * @see ../../docs/fixtures.md for the scenario format and the three checks.
+ * @see ../../docs/fixtures.md for the scenario format and the four checks.
  */
 import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -293,8 +293,8 @@ describe("runScenario", () => {
     return scenarioDir;
   }
 
-  it("lists the three checks in report order", () => {
-    expect(CHECK_NAMES).toEqual(["diff-in-scope", "keys", "tests"]);
+  it("lists the four checks in report order", () => {
+    expect(CHECK_NAMES).toEqual(["diff-in-scope", "places", "keys", "tests"]);
   });
 
   it("fails the diff-in-scope check, and only that one, when the recorded change touches a path the scenario does not allow", async () => {
@@ -302,6 +302,7 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", false],
+      ["places", true],
       ["keys", true],
       ["tests", true],
     ]);
@@ -326,11 +327,39 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", true],
+      ["places", true],
       ["keys", false],
       ["tests", true],
     ]);
-    expect(report.results[1]?.message).toMatch(/^keys: slot 0,1 after event 1 \(\{"type":"tap"\}\) should show \{"texts":\["ON"\]\} but shows \{"texts":\["on"\]/);
+    expect(report.results[2]?.message).toMatch(/^keys: slot 0,1 after event 1 \(\{"type":"tap"\}\) should show \{"texts":\["ON"\]\} but shows \{"texts":\["on"\]/);
     expect(formatReport(report)).toContain("  FAIL  keys: slot 0,1");
+    await rm(report.workdir, { recursive: true, force: true });
+  }, 60_000);
+
+  it("fails the places check, and only that one, when the change writes an action in src/keys/", async () => {
+    const scenarioDir = await tampered("add-toggle-action-in-keys", (raw) => raw);
+    await writeFile(
+      join(scenarioDir, "change", "src", "keys", "launch.ts"),
+      'import { action, defineActions } from "@liquideck/core";\n\nexport const { launch } = defineActions({ launch: action(async () => {}) });\n',
+    );
+    const report = await runScenario(PATHS, scenarioDir, `-${String(process.pid)}`);
+    expect(report.ok).toBe(false);
+    expect(report.results.map((result) => [result.check, result.ok])).toEqual([
+      ["diff-in-scope", true],
+      ["places", false],
+      ["keys", true],
+      ["tests", true],
+    ]);
+    // Actions are the curator's, written beside their source in src/sources/ (deck-kit's the-model, "Actions, and what they expect").
+    const instead = "Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.";
+    expect(report.results[1]?.message).toBe(
+      [
+        "places: 2 violation(s):",
+        `src/keys/launch.ts:1: imports action from @liquideck/core (made-in-its-place). ${instead}`,
+        `src/keys/launch.ts:1: imports defineActions from @liquideck/core (made-in-its-place). ${instead}`,
+      ].join("\n"),
+    );
+    expect(formatReport(report)).toContain("  FAIL  places: 2 violation(s):");
     await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 

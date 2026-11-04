@@ -100,3 +100,6 @@ and fetches nothing, so no test touches anything real.
 
 Run the tests from the workspace root with `pnpm run check`, which builds
 the framework packages first, or with `pnpm test` here after a build.
+`pnpm run check` here type-checks the project and checks that every module
+is in its place and no import crosses a rule between places (`pnpm run
+check:places`, which runs `liquideck-testing places`).

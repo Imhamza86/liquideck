@@ -24,7 +24,7 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` 
 
 ## The layer rule
 
-Before you say you are done, read your imports against the layer rule. No file of yours is imported by a source. A key imports only the sources and actions it reads and fires. Only `src/deck.ts` places controls.
+Before you say you are done, read your imports against the layer rule. No file of yours is imported by a source. A key imports only the sources and actions it reads and fires. Only `src/deck.ts` places controls. `pnpm run check` runs the places check (`liquideck-testing places`), which names any break by file, line and rule.
 
 ## Three decisions the model asks of you
 

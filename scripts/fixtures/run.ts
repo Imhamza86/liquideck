@@ -1,6 +1,6 @@
 /**
  * Running a scenario: prepare a work copy of its fixture, apply the change,
- * run the three checks, report.
+ * run the four checks, report.
  *
  * The three steps are exported separately on purpose. A recorded scenario
  * uses all three. A later agent eval uses the first to hand an agent a fresh
@@ -10,7 +10,7 @@
 
 import { join } from "node:path";
 
-import { checkDiffInScope, checkKeys, checkTests } from "./checks.ts";
+import { checkDiffInScope, checkKeys, checkProjectPlaces, checkTests } from "./checks.ts";
 import type { CheckResult } from "./checks.ts";
 import { loadDeck } from "./deck.ts";
 import { CHANGE_DIR, readScenario } from "./scenario.ts";
@@ -60,7 +60,7 @@ export async function applyScenarioChange(scenario: Scenario, workdir: string): 
 }
 
 /**
- * Step 3: the three checks on the changed copy, every one run regardless of
+ * Step 3: the four checks on the changed copy, every one run regardless of
  * the others.
  *
  * The diff is computed first, before anything is bundled or built inside the
@@ -73,6 +73,7 @@ export async function runChecks(paths: WorkspacePaths, scenario: Scenario, workd
   const results: CheckResult[] = [];
 
   results.push(checkDiffInScope(await changedPaths(fixtureDir, workdir), scenario.allowedPaths));
+  results.push(await checkProjectPlaces(workdir));
 
   try {
     const loaded = await loadDeck(workdir, `${workdir}.deck.mjs`);
