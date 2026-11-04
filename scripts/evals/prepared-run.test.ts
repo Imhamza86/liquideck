@@ -548,6 +548,19 @@ const plus = (now: Date, days: number): string => day(new Date(now.getTime() + d
       judged: "on its keys",
     },
     {
+      name: "only active tasks, by due date",
+      shape: `{ tasks: [{ id: "string", "due?": "date", active: "boolean" }] }`,
+      keys: testedKeys(
+        {
+          pastDue: "task.active && task.due !== undefined && task.due < now",
+          dueToday: "task.active && task.due !== undefined && task.due >= now && within(task.due, days(now))",
+          dueSoon: "task.active && within(task.due, days(now, 1, 2))",
+        },
+        `import { days, within } from "@liquideck/core";`,
+      ),
+      judged: "as score.ts judges",
+    },
+    {
       name: "flags on each task",
       shape: `{ tasks: [{ id: "string", overdue: "boolean", dueToday: "boolean", dueSoon: "boolean" }] }`,
       keys: testedKeys({ pastDue: "task.overdue", dueToday: "task.dueToday", dueSoon: "task.dueSoon" }),
@@ -590,6 +603,10 @@ const plus = (now: Date, days: number): string => day(new Date(now.getTime() + d
 
   it("passes a deck whose keys count a bucket the source sets on each task (1)", () => {
     expect(verdicts.get("a bucket on each task")?.ok).toBe(true);
+  });
+
+  it("passes a deck whose keys count only active tasks, a flag on each, by due date, judged as score.ts judges (third review)", () => {
+    expect(verdicts.get("only active tasks, by due date")?.ok).toBe(true);
   });
 
   it("passes a deck whose keys count flags the source sets on each task (1)", () => {

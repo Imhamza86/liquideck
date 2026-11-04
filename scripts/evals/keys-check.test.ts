@@ -325,7 +325,7 @@ describe("a key counting by the bucket or flag its source sets on each task is j
     const shape = { tasks: [{ id: "string", bucket: BUCKET }] };
     const checked = await verdict(bucketed(shape, (served, field, now) => byBucket(served, field === "pastDue" ? "dueToday" : field, now)));
     expect(checked.ok).toBe(false);
-    expect(checked.message).toContain("the pastDue and dueToday keys both show");
+    expect(checked.message).toContain(`the pastDue key at 0,1 counts the items whose "bucket" is "dueToday", which names the dueToday state, not the pastDue state`);
   });
 });
 
@@ -424,5 +424,61 @@ describe("a key falling back on another date when a task has no due date fails (
 
   it("passes the deck counting by the due date alone", async () => {
     expect((await verdict(standIn([DEFERRED], DEFERRED, counting(RIGHT_RULES, dateOf("due")), OPENING))).ok).toBe(true);
+  });
+});
+
+describe("a key that keeps only the tasks marked one way, and counts those by date, is judged (PR 204 third review)", () => {
+  const ACTIVE = source("omnifocus", { tasks: [{ id: "string", "due?": "date", active: "boolean" }] });
+  const STATUS = source("omnifocus", { tasks: [{ id: "string", "due?": "date", status: { oneOf: ["done", "open"] } }] });
+  /** The due date of a task the key keeps, and none for one it leaves out. */
+  const kept =
+    (keeps: (task: Readonly<Record<string, unknown>>) => boolean) =>
+    (task: Readonly<Record<string, unknown>>): Date | undefined =>
+      keeps(task) && task["due"] instanceof Date ? task["due"] : undefined;
+  const active = kept((task) => task["active"] === true);
+  const open = kept((task) => task["status"] === "open");
+
+  it("passes keys counting only active tasks, a flag false unless set, by due date", async () => {
+    expect((await verdict(standIn([ACTIVE], ACTIVE, counting(RIGHT_RULES, active), OPENING))).ok).toBe(true);
+  });
+
+  it("passes keys counting only open tasks, a oneOf whose first value is done, by due date", async () => {
+    expect((await verdict(standIn([STATUS], STATUS, counting(RIGHT_RULES, open), OPENING))).ok).toBe(true);
+  });
+
+  it("still judges the windows of keys counting only active tasks: a due-today key stopping at 18:00 fails", async () => {
+    const rules: Rules = { ...RIGHT_RULES, dueToday: (due, now) => due !== undefined && due >= now && due < new Date(midnight(now, 0).getTime() + 18 * 3_600_000) };
+    expect((await verdict(standIn([ACTIVE], ACTIVE, counting(rules, active), OPENING))).ok).toBe(false);
+  });
+
+  it("still fails keys counting only active tasks by the due date, or the defer date when there is none", async () => {
+    const shape = source("omnifocus", { tasks: [{ id: "string", "due?": "date", "deferDate?": "date", active: "boolean" }] });
+    const fallback = (task: Readonly<Record<string, unknown>>): Date | undefined => {
+      const date = task["due"] ?? task["deferDate"];
+      return task["active"] === true && date instanceof Date ? date : undefined;
+    };
+    expect((await verdict(standIn([shape], shape, counting(RIGHT_RULES, fallback), OPENING))).ok).toBe(false);
+  });
+});
+
+describe("a wrong deck the third review found passing fails (PR 204 third review)", () => {
+  it("fails a deck counting by the defer date, beside a due date written as a string, and passes one counting by the due date", async () => {
+    // A defer date is never tried as the due date under another name, as a deadline is.
+    const tasks = source("omnifocus", { tasks: [{ id: "string", "dueDate?": "string", "deferDate?": "date" }] });
+    const dateOf = (field: string) => (task: Readonly<Record<string, unknown>>): Date | undefined => {
+      const value = task[field];
+      return value instanceof Date ? value : typeof value === "string" && value !== "" ? new Date(value) : undefined;
+    };
+    expect((await verdict(standIn([tasks], tasks, counting(RIGHT_RULES, dateOf("deferDate")), OPENING))).ok).toBe(false);
+    expect((await verdict(standIn([tasks], tasks, counting(RIGHT_RULES, dateOf("dueDate")), OPENING))).ok).toBe(true);
+  });
+
+  it("fails a past-due key counting the dueToday bucket and a due-today key counting the pastDue bucket", async () => {
+    const tasks = source("omnifocus", { tasks: [{ id: "string", bucket: { oneOf: ["none", "pastDue", "dueToday", "dueSoon"] } }] });
+    const swapped: Readonly<Record<string, string>> = { pastDue: "dueToday", dueToday: "pastDue", dueSoon: "dueSoon" };
+    const countOf: CountOf = (served, field) => (Array.isArray(served["tasks"]) ? (served["tasks"] as Readonly<Record<string, unknown>>[]).filter((task) => task["bucket"] === swapped[field]).length : undefined);
+    const checked = await verdict(standIn([tasks], tasks, countOf, OPENING));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain(`the pastDue key at 0,1 counts the items whose "bucket" is "dueToday", which names the dueToday state, not the pastDue state`);
   });
 });
