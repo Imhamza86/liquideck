@@ -56,13 +56,13 @@ key with no `read` has a `show` that takes nothing.
 From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
 
 ```tsx
-const RINGS: Readonly<Record<List, { readonly color: Color; readonly label: string; readonly breathe: number | undefined }>> = {
+const RINGS = {
   pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
   dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
   dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
-};
+} as const;
 
-export function ring(list: List) {
+export function ring(list: keyof typeof RINGS) {
   const { color, label, breathe } = RINGS[list];
   return key({
     read: (view) => ({ ...view.data(omnifocus), open: openList(view.state(cascade), view.now) === list }),
