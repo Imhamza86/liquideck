@@ -36,8 +36,11 @@ make it a fixture rather than an example:
 
 The fixture, `counter-only`, holds one key, the counter, on the top-left key
 of its one page, with its test on the test deck. It is also the starter a
-user's project begins as: `pnpm run fix:starter` writes it, made standalone,
-into deck-kit's `skills/start-a-project/starter/`, and `pnpm run
+user's project begins as: `pnpm run fix:starter` writes it, made standalone
+(its framework dependencies named by version, the base `tsconfig.json`
+options folded in, and the workspace's `allowBuilds` in a
+`pnpm-workspace.yaml` of its own, since pnpm reads it nowhere else), into
+deck-kit's `skills/start-a-project/starter/`, and `pnpm run
 check:starter` fails when that copy differs, so a migration of the fixture
 is a migration of the starter in the same commit. Every eval run starts from
 it, and two recorded scenarios change it: `add-toggle` adds a toggle beside
@@ -295,7 +298,8 @@ a lockfile of its own and a `CLAUDE.md` saying it is an eval run, a
 baseline copy, a frozen copy of deck-kit, and empty Claude Code
 configuration directories for the agent and the reader. The project's
 framework dependencies name versions as a user's would, its own
-`pnpm-workspace.yaml` points them at the tarballs, and its `tsconfig.json`
+`pnpm-workspace.yaml` points them at the tarballs above the starter's own
+settings, and its `tsconfig.json`
 holds the base options its `extends` reached inside the workspace. So the
 agent can install packages, and `pnpm run check` runs with no word about
 installs.

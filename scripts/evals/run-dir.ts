@@ -19,8 +19,8 @@
  *   framework dependencies name versions, as a user's would, and its
  *   `tsconfig.json` holds the workspace's base options itself, since the
  *   `extends` path that reached them from `fixtures/` reaches nothing from
- *   here. Beside it the run adds only what an eval needs: a
- *   `pnpm-workspace.yaml` that points the framework at the tarballs, and a
+ *   here. Beside it the run adds only what an eval needs: the lines of its
+ *   `pnpm-workspace.yaml` that point the framework at the tarballs, and a
  *   `CLAUDE.md` saying it is an eval run (see {@link evalStatement}). It is
  *   installed, with a lockfile of its own. This is where the agent works.
  * - `baseline/`: the project as the agent first saw it, without
@@ -304,20 +304,20 @@ export async function packFramework(root: string, framework: string): Promise<Ma
 }
 
 /**
- * The project's `pnpm-workspace.yaml`: the framework from the tarballs, and
- * esbuild's install script left unrun as the workspace leaves it.
+ * The project's `pnpm-workspace.yaml`: the framework from the tarballs, in
+ * place of the registry's, above the settings the standalone project carries
+ * itself (see `standaloneWorkspaceSettings`), which are kept as they are.
+ *
+ * @param packed - The framework's tarballs.
+ * @param own - The project's own `pnpm-workspace.yaml`, or `undefined` when it has none.
  */
-function workspaceYaml(packed: ReadonlyMap<string, PackedPackage>): string {
+function workspaceYaml(packed: ReadonlyMap<string, PackedPackage>, own: string | undefined): string {
   const overrides = [...packed.values()].map((pkg) => `  '${pkg.name}': file:../framework/${pkg.tarball}`).join("\n");
   return yaml`# The LiquiDeck framework under test, packed from the repository it was
 # prepared from, in place of the registry's.
 overrides:
 ${overrides}
-# esbuild ships its binary as an optional platform package; its install script
-# only double-checks that, so it is not needed.
-allowBuilds:
-  esbuild: false
-`;
+${own ?? ""}`;
 }
 
 /** Copy a project directory, leaving out installed dependencies and build output. */
@@ -354,8 +354,9 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
 
   const fixtureDir = join(root, "fixtures", fixture);
   const versions = new Map([...packed.values()].map((pkg) => [pkg.name, pkg.version]));
-  await writeProjectFiles(paths.project, await standaloneProject(fixtureDir, versions));
-  await writeFile(join(paths.project, "pnpm-workspace.yaml"), workspaceYaml(packed));
+  const project = await standaloneProject(fixtureDir, versions);
+  await writeProjectFiles(paths.project, project);
+  await writeFile(join(paths.project, "pnpm-workspace.yaml"), workspaceYaml(packed, project.get("pnpm-workspace.yaml")?.toString("utf8")));
   const statement = join(paths.project, EVAL_STATEMENT_FILE);
   if (await stat(statement).then(() => true, () => false)) {
     throw new Error(`${fixtureDir} already has a ${EVAL_STATEMENT_FILE}; the eval statement needs that file for itself.`);

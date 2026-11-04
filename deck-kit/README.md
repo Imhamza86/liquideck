@@ -48,7 +48,7 @@ orchestrating agent copies in the starter that `skills/start-a-project/`
 carries, runs `pnpm install`, and proves it with `pnpm run check` and
 `pnpm test` before the arc begins. The starter is one key, the counter, with
 its tests, and every line of plumbing a project needs: the scripts, the
-framework's dependencies and the `tsconfig.json`. So the user's agent writes
+framework's dependencies, the `pnpm-workspace.yaml` and the `tsconfig.json`. So the user's agent writes
 none of it by hand. It is the project LiquiDeck's evals start from, written
 from the same fixture (`fixtures/counter-only`), so a user's deck starts
 where the roles were measured.

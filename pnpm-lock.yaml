@@ -314,6 +314,12 @@ importers:
         specifier: workspace:^
         version: link:../../packages/core
     devDependencies:
+      '@liquideck/plugin':
+        specifier: workspace:^
+        version: link:../../packages/plugin
+      '@liquideck/simulator':
+        specifier: workspace:^
+        version: link:../../packages/simulator
       '@liquideck/testing':
         specifier: workspace:^
         version: link:../../packages/testing

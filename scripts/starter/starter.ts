@@ -7,8 +7,9 @@
  * `workspace:^` links and its `tsconfig.json` extends the workspace's base,
  * so it cannot be copied out as it is. {@link standaloneProject} makes it a
  * project that stands alone: every `workspace:` dependency named by the
- * version this checkout's package declares, and the base options folded into
- * its `tsconfig.json`. Nothing else changes.
+ * version this checkout's package declares, the base options folded into
+ * its `tsconfig.json`, and the workspace's install settings for its members
+ * in a `pnpm-workspace.yaml` of its own. Nothing else changes.
  *
  * Two places take that project:
  *
@@ -25,7 +26,7 @@
  * So the eval measures the start a user gets.
  */
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, parse, relative, resolve, sep } from "node:path";
 
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
 import { isRecord } from "../fixtures/scenario.ts";
@@ -112,6 +113,72 @@ export async function standaloneTsconfig(projectDir: string, tsconfig: Record<st
   return { ...(typeof base["$schema"] === "string" ? { $schema: base["$schema"] } : {}), ...own, compilerOptions: options };
 }
 
+/** pnpm's file of a workspace's settings, which pnpm finds by walking up from where it runs. */
+const WORKSPACE_FILE = "pnpm-workspace.yaml";
+
+/**
+ * The workspace settings that decide how a member's own dependencies
+ * install, which a member gets from the workspace and a standalone project
+ * must carry itself: `allowBuilds`, which packages may run their install
+ * scripts. Without it pnpm refuses a dependency's script and the install
+ * fails.
+ */
+const INSTALL_SETTINGS = ["allowBuilds"] as const;
+
+/**
+ * The top-level block of a key in a `pnpm-workspace.yaml`, as written: the
+ * comment lines just above it, the key's line and every indented line after
+ * it. A file read as text, since a top-level block is all that is taken.
+ *
+ * @returns The block's lines, or `undefined` when the file has no such key.
+ */
+function topLevelBlock(text: string, key: string): string[] | undefined {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line === `${key}:` || line.startsWith(`${key}: `));
+  if (start === -1) {
+    return undefined;
+  }
+  let first = start;
+  while (first > 0 && (lines[first - 1] ?? "").startsWith("#")) {
+    first--;
+  }
+  let end = start + 1;
+  while (end < lines.length && /^\s+\S/.test(lines[end] ?? "")) {
+    end++;
+  }
+  return lines.slice(first, end);
+}
+
+/**
+ * The `pnpm-workspace.yaml` a member of a workspace needs to install on its
+ * own: the {@link INSTALL_SETTINGS} of the workspace file pnpm would find
+ * for it (the nearest above it), copied as the workspace writes them, with
+ * their comments.
+ *
+ * @param projectDir - The member's directory.
+ * @returns The file's text, or `undefined` when no workspace file above it
+ * holds any of the settings.
+ */
+export async function standaloneWorkspaceSettings(projectDir: string): Promise<string | undefined> {
+  let dir = dirname(resolve(projectDir));
+  for (;;) {
+    const text = await readFile(join(dir, WORKSPACE_FILE), "utf8").catch((error: unknown) => {
+      if ((error as { code?: unknown }).code === "ENOENT") {
+        return undefined;
+      }
+      throw error;
+    });
+    if (text !== undefined) {
+      const blocks = INSTALL_SETTINGS.flatMap((key) => topLevelBlock(text, key) ?? []);
+      return blocks.length === 0 ? undefined : `${blocks.join("\n")}\n`;
+    }
+    if (dir === parse(dir).root) {
+      return undefined;
+    }
+    dir = dirname(dir);
+  }
+}
+
 /** A project's files: each file's contents by its path relative to the project, with `/` between segments. */
 export type ProjectFiles = ReadonlyMap<string, Buffer>;
 
@@ -148,7 +215,9 @@ function jsonFile(value: unknown): Buffer {
 /**
  * A fixture made a standalone project: its files, with `package.json` and
  * `tsconfig.json` made standalone (see {@link standaloneManifest} and
- * {@link standaloneTsconfig}) and every other file as it is.
+ * {@link standaloneTsconfig}), a `pnpm-workspace.yaml` holding the
+ * workspace's install settings (see {@link standaloneWorkspaceSettings}), and
+ * every other file as it is.
  *
  * @param fixtureDir - The fixture's directory.
  * @param versions - Each framework package's version, by name.
@@ -159,6 +228,10 @@ export async function standaloneProject(fixtureDir: string, versions: ReadonlyMa
   files.set("package.json", jsonFile(standaloneManifest(manifest, versions)));
   const tsconfig = JSON.parse(await readFile(join(fixtureDir, "tsconfig.json"), "utf8")) as Record<string, unknown>;
   files.set("tsconfig.json", jsonFile(await standaloneTsconfig(fixtureDir, tsconfig)));
+  const settings = await standaloneWorkspaceSettings(fixtureDir);
+  if (settings !== undefined) {
+    files.set(WORKSPACE_FILE, Buffer.from(settings));
+  }
   return files;
 }
 
