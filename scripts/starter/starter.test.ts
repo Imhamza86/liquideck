@@ -75,22 +75,43 @@ async function pnpmPlain(cwd: string, args: readonly string[]): Promise<{ ok: bo
 }
 
 /**
+ * Stop a process group started detached. A group that has already exited,
+ * which it may have before its leader's exit is seen, is left alone rather
+ * than failing the test (`ESRCH`).
+ */
+function stopGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+      throw error;
+    }
+  }
+}
+
+/**
  * Start `pnpm run dev` in the project as the simulator's own test starts the
  * command: with `--no-secrets`, so no secret store is opened, and the
  * browser kept shut. Resolves with the address it serves once it prints
- * one, and a way to stop it and everything it started.
+ * one, and a way to stop it and everything it started; rejects at once when
+ * the command cannot be started.
  */
 async function startDev(cwd: string): Promise<{ origin: string; output: () => string; stop: () => void }> {
   const child = spawn("pnpm", ["run", "dev", "--no-secrets"], { cwd, detached: true, env: { ...toolEnv(), BROWSER: "none", NO_COLOR: "1" } });
   let output = "";
+  let failed: Error | undefined;
+  child.on("error", (error) => (failed = error));
   child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
   child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
   const stop = (): void => {
     if (child.pid !== undefined && child.exitCode === null) {
-      process.kill(-child.pid, "SIGTERM");
+      stopGroup(child.pid);
     }
   };
   for (let waited = 0; waited < 60_000; waited += 100) {
+    if (failed !== undefined) {
+      throw new Error(`pnpm run dev could not be started: ${failed.message}`);
+    }
     const match = /http:\/\/localhost:\d+/.exec(stripVTControlCharacters(output));
     if (match !== null) {
       return { origin: match[0], output: () => stripVTControlCharacters(output), stop };
@@ -108,6 +129,27 @@ async function startDev(cwd: string): Promise<{ origin: string; output: () => st
 async function starterJson(name: string): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(join(ROOT, STARTER_DIR, name), "utf8")) as Record<string, unknown>;
 }
+
+describe("the helpers that start and stop pnpm run dev (PR 204 review)", () => {
+  it("rejects at once, with the reason, when the command cannot be started", async () => {
+    // A child that fails to spawn emits "error" and never exits; with no listener the error was uncaught.
+    await expect(startDev(join(await scratch(), "missing"))).rejects.toThrow(/pnpm run dev could not be started: .*ENOENT/);
+  }, 10_000);
+
+  it("leaves a process group that has already exited alone", async () => {
+    const child = spawn(process.execPath, ["-e", ""], { detached: true });
+    await new Promise((resolve) => child.on("exit", resolve));
+    const pid = child.pid;
+    if (pid === undefined) {
+      throw new Error("node started, so it had a pid");
+    }
+    // The group is gone: killing it raises ESRCH, which stopping ignores.
+    expect(() => process.kill(-pid, "SIGTERM")).toThrow(/ESRCH/);
+    expect(() => {
+      stopGroup(pid);
+    }).not.toThrow();
+  });
+});
 
 describe("standaloneManifest", () => {
   it("names a workspace link by the version declared for it, and keeps every other range as written", () => {
