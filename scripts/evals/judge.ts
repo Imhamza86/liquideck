@@ -49,8 +49,9 @@ function why(error: unknown): string {
 /**
  * Run the checks on the finished project: `diff-in-scope`, `places`,
  * `keys` and `tests`, every one whatever the others found, and `reach`, which
- * only reports (see `reach.ts`) and is always `ok`. A whole-deck scenario has
- * no `keys` check.
+ * only reports (see `reach.ts`) and is always `ok`. `keys` is `null`, not
+ * judged, when the deck's counts are in data the runner cannot serve. A
+ * whole-deck scenario has no `keys` check.
  *
  * @param paths - The run.
  * @param scenario - The scenario.
@@ -87,7 +88,8 @@ export async function observeQuestions(loaded: LoadedDeck, scenario: CountKeysSc
   for (const question of scenario.questions) {
     const key = located.keys.get(question.key);
     if (key === undefined) {
-      observations.set(question.id, `the ${question.key} key was not found`);
+      const unreadable = located.unreadable.get(question.key);
+      observations.set(question.id, unreadable === undefined ? `the ${question.key} key was not found` : `the runner cannot read the ${question.key} key: ${unreadable}`);
       continue;
     }
     try {

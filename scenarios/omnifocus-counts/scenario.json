@@ -26,15 +26,18 @@
   "keys": [
     {
       "state": "pastDue",
-      "shows": "past ?due|overdue"
+      "shows": "past ?due|overdue",
+      "due": "past"
     },
     {
       "state": "dueToday",
-      "shows": "today"
+      "shows": "today",
+      "due": "today"
     },
     {
       "state": "dueSoon",
-      "shows": "soon"
+      "shows": "soon",
+      "due": "soon"
     }
   ],
   "questions": [

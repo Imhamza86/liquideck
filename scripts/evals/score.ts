@@ -67,7 +67,7 @@ if (dir === undefined || resultsFile === undefined) {
 
   const { deck, checks } = await judgeProject(paths, scenario);
   for (const check of checks) {
-    console.log(`  ${check.ok ? "ok  " : "FAIL"}  ${check.message}`);
+    console.log(`  ${check.ok === null ? "n/a " : check.ok ? "ok  " : "FAIL"}  ${check.message}`);
   }
   const keptCode = await keepCode(paths, resultsFile);
   console.log(`  kept ${keptCode.kept.map((name) => `project/${name}`).join(" and ")} in ${keptCode.dir}`);

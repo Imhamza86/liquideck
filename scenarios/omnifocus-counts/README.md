@@ -81,6 +81,21 @@ The run's rules:
    - `distance`: each finding put to Mike's test, with the ticket it became.
 3. `pnpm run check:evals` holds the filled file to the shape.
 
+The `keys` check reads a count wherever a valid deck puts it: a number
+field (`integer` or `number`), a list's length, or tasks with due dates the
+key counts against the clock. For tasks, the runner serves each state's
+tasks due when its key's `due` in `scenario.json` says: past due at noon the
+day before, due today later the same day, due soon at the nearest moment
+after today that the deck's own due-soon window counts. Its verdict has
+three values. `true`: every key is found, shows its count and fires.
+`false`: the deck is wrong, such as a key that counts today's tasks under a
+past-due label. `null`: not judged, because a key's count is in data the
+runner cannot serve, such as a feed, tasks carrying two dates, or a list
+without dates the key filters. The message gives the reason and the
+source's shape. A `null` run is neither a pass nor a failure of the
+framework, and its questions on that key are left unscored with the same
+reason.
+
 ## Results kept as history
 
 `results/run-01.json` and `run-02.json` were recorded on the `today` arm,

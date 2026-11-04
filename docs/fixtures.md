@@ -244,8 +244,11 @@ A `count-keys` scenario (`omnifocus-counts`) also holds:
   the finished deck must have. A key is found by what it shows, never by
   its slot, since the agent chooses where it goes: `shows` is a
   case-insensitive pattern one of the key's texts must match, and the key
-  must show the number served in one of its source's count fields (an
-  integer, or a list's length), which becomes the field the key counts.
+  must show a count served in its source's own shape: a number field
+  (`integer` or `number`), a list's length, or the items of a list whose
+  items carry a date, which the key counts by when they are due. A key's
+  `due` (`past`, `today` or `soon`) says when an item of its state is due,
+  so the runner can serve such a list (see below).
 - `questions`: the prediction questions, each a key, the question in words,
   and events (`counts`, `tap`, `hold`, `failure`). No answer is written by
   hand; the runner takes the truth from the test deck, comparing the key's
@@ -362,6 +365,22 @@ reason under `relabelled`. Only `run.json` changes.
 
 When no wanted key is found, no question can be observed, so `score.ts`
 does not dispatch the reader and leaves every question unscored with the
-reason. A key's count may be an integer field of its source or the length
-of a list field: a probe or a count written into a list is that many valid
-elements.
+reason. A key's count may be a number field of its source (`integer` or
+`number`), the length of a list field (a probe or a count written into a
+list is that many valid elements), or the items of a list whose items carry
+one date, counted by the key against the clock. The runner learns which
+moments such a key counts by serving items due at each moment it tries,
+set from the deck's clock in local time (noon the day before, later the
+same day, then from early tomorrow to a month out), and serves a count as
+that many items due at the key's `due`: noon the day before for `past`,
+later the same day for `today`, and for `soon` the nearest moment after
+the day that the key counts, so a task due soon lands in the deck's own
+window. It never takes a key's label for which items it counts, so a key
+that counts today's tasks under a past-due label shows the wrong count and
+fails.
+
+The `keys` verdict is `null`, not judged, when a key's count is in data
+the runner cannot serve: a feed, a list whose items carry two dates, or a
+list whose items carry no date and which the key filters. Its message gives
+the reason and the source's shape, and its questions are left unscored
+with the same reason. It is neither a pass nor a failure.
