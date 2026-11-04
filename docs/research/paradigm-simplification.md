@@ -6,9 +6,9 @@
 > and aren't in the repo.
 
 This pass applies the decisions under "Decided" in
-`docs/research/paradigm-assessment.md`, "Decided" to model A
-from the alternatives study. It also answers the questions those decisions
-leave open, and gets A ready for a validation run.
+`docs/research/paradigm-assessment.md` to model A from the alternatives study.
+It also answers the questions those decisions leave open, and gets A ready for
+a validation run.
 
 The code is in `scratch/alternatives/stores-v2/`:
 - **API:** `api/liquideck.d.ts` (the model), `api/tree.d.ts` (frames),
