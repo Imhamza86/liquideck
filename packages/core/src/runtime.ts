@@ -381,7 +381,7 @@ const PRESS_REFUSAL = (first: string, second: string, why: string) =>
  */
 const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
   `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
-    name === "openUrl" ? " The built-in openUrl is one of them: name the deck's own action something else, or use the built-in." : ""
+    name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
   }`;
 
 /** Whether effects are a list rather than one `Do`. */
