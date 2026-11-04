@@ -37,7 +37,7 @@ const REPORT_BEFORE = "// @public\nexport interface Thing {\n    a: string;\n}\n
  * (named so they sort before the report) and a report change, and return the
  * tools plus the `changedFiles` count `gh` would report.
  */
-function pullRequestWith(fillerFiles: number, reportAfter: string, ghChangedFiles?: number, renamed = false): Tools {
+function pullRequestWith(fillerFiles: number, reportAfter: string, ghChangedFiles?: number, renamed = false, sourceFiles: Readonly<Record<string, string>> = {}): Tools {
   const root = mkdtempSync(join(tmpdir(), "api-review-"));
   roots.push(root);
   gitIn(root, "init", "--quiet", "-b", "main");
@@ -53,6 +53,10 @@ function pullRequestWith(fillerFiles: number, reportAfter: string, ghChangedFile
     writeFileSync(join(root, "aaa", `file-${String(index).padStart(4, "0")}.txt`), "x\n");
   }
   writeFileSync(join(root, REPORT), reportAfter);
+  for (const [path, contents] of Object.entries(sourceFiles)) {
+    mkdirSync(join(root, dirname(path)), { recursive: true });
+    writeFileSync(join(root, path), contents);
+  }
   if (renamed) {
     gitIn(root, "mv", "old-name.txt", "new-name.txt");
   }
@@ -112,6 +116,19 @@ describe("gatherMaterial", () => {
     const tools = pullRequestWith(2, AFTER, 4, true);
     tools.git("config", "diff.renames", "false");
     expect(gatherMaterial(tools, 1)?.changes.map((change) => change.report)).toEqual([REPORT]);
+  });
+
+  // Regression: `Source` is declared in an internal file listed before the public
+  // one; the material showed the internal doc instead of what the package exports.
+  it("shows the TSDoc of the declaration the package entry exports, not a same-named internal one", () => {
+    const tools = pullRequestWith(0, `${REPORT_BEFORE}\n// @public\nexport interface Source<Data> {\n}\n`, 4, false, {
+      "packages/core/src/index.ts": 'export type { Source } from "./types.js";\n',
+      "packages/core/src/source-client.ts": "/** INTERNAL doc. */\nexport interface Source<Data> {\n}\n",
+      "packages/core/src/types.ts": "/** PUBLIC doc. */\nexport interface Source<Data> {\n}\n",
+    });
+    const source = gatherMaterial(tools, 1)?.sources.get("Source");
+    expect(source?.file).toBe("packages/core/src/types.ts");
+    expect(source?.tsdoc).toBe("/** PUBLIC doc. */");
   });
 
   it("fails loudly rather than report nothing when the file list is incomplete", () => {
