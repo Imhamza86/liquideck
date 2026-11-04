@@ -4,7 +4,7 @@
  * because a session moves between the four keys as the order changes.
  */
 import { state, type Message } from "@liquideck/core";
-import type { ClaudeState } from "../shared/domain.js";
+import type { ClaudeState } from "../sources/claude.js";
 
 export const claudeSeen = state({
   // The cast types the state itself (its `S`), which the lint rule does not see.

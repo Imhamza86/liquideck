@@ -6,7 +6,14 @@
  * follow the Mac's own schedule.
  */
 import { state } from "@liquideck/core";
-import { nextMorning } from "../shared/domain.js";
+
+/** The next 08:00 after a moment, when Night mode turns itself off. */
+function nextMorning(after: Date): Date {
+  const morning = new Date(after);
+  morning.setHours(8, 0, 0, 0);
+  if (morning <= after) morning.setDate(morning.getDate() + 1);
+  return morning;
+}
 
 export const night = state({
   initial: { on: false, until: undefined as Date | undefined },

@@ -5,7 +5,7 @@
  * again if OmniFocus refused.
  */
 import { action, defineActions, defineSource } from "@liquideck/core";
-import { omnifocusClient } from "../clients.js";
+import { omnifocusClient } from "./clients.js";
 
 /** The lists, by the name a ring and a column use. */
 export type List = "pastDue" | "dueToday" | "dueSoon" | "flagged";

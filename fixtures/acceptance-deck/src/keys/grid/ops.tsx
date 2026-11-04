@@ -10,9 +10,9 @@
  * takes the state it uses.
  */
 import { Words, key, state, type Color, type Do, type Message } from "@liquideck/core";
-import { PALETTE, cut } from "../shared/domain.js";
-import { completeTask, deferToTomorrow, omnifocus, openTask, type List } from "../shared/sources/omnifocus.js";
-import { roles } from "../roles.js";
+import { PALETTE, cut } from "../look.js";
+import { completeTask, deferToTomorrow, omnifocus, openTask, type List } from "../../sources/omnifocus.js";
+import { roles } from "../../roles.js";
 
 export const LISTS: readonly List[] = ["pastDue", "dueToday", "dueSoon", "flagged"];
 

@@ -3,9 +3,18 @@
  * the secret once; each control says what it expects the light to become,
  * so a key shows the change at once and reverts if the call fails.
  */
-import { action, defineActions, defineSource, type DataOf } from "@liquideck/core";
-import { goveeApi } from "../clients.js";
-import { hueHex } from "../domain.js";
+import { action, defineActions, defineSource, type Color, type DataOf } from "@liquideck/core";
+import { goveeApi } from "./clients.js";
+
+/** A hue drawn as a fully saturated colour, as Govee shows it. */
+export function hueHex(hue: number): Color {
+  const channel = (offset: number) => {
+    const k = (offset + hue / 60) % 6;
+    const value = 1 - Math.max(0, Math.min(k, 4 - k, 1));
+    return Math.round(value * 255).toString(16).padStart(2, "0");
+  };
+  return `#${channel(5)}${channel(3)}${channel(1)}`;
+}
 
 export type LightId = "desk" | "keyL" | "keyR" | "floor" | "shelf" | "bedroom";
 

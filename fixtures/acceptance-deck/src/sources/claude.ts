@@ -3,8 +3,29 @@
  * and bringing a session's terminal to the front.
  */
 import { action, defineActions, defineSource, oneOf } from "@liquideck/core";
-import { claudeHooks, mac } from "../clients.js";
-import { CLAUDE_STATES, byNeed, classify } from "../domain.js";
+import { claudeHooks, mac } from "./clients.js";
+
+/** What a Claude session can be doing, from what its hook last reported, in the order sessions take the keys. */
+export const CLAUDE_STATES = ["allow", "asks", "failed", "done", "working"] as const;
+
+export type ClaudeState = (typeof CLAUDE_STATES)[number];
+
+/** The states that need Mike, in the order they take the keys. */
+export const NEEDS_ME: readonly ClaudeState[] = ["allow", "asks", "failed"];
+
+/** Classify a hook record by the ask's rules: never by a model. */
+export function classify(event: string, message: string): ClaudeState {
+  if (event === "permission") return "allow";
+  if (event === "stop_failure") return "failed";
+  if (event === "stop") return message.trimEnd().endsWith("?") ? "asks" : "done";
+  return "working";
+}
+
+/** Sort sessions for the keys: by state, then the one waiting longest first. */
+export function byNeed<S extends { readonly state: ClaudeState; readonly since: Date }>(sessions: readonly S[]): readonly S[] {
+  const rank = (state: ClaudeState) => CLAUDE_STATES.indexOf(state);
+  return [...sessions].sort((a, b) => rank(a.state) - rank(b.state) || a.since.getTime() - b.since.getTime());
+}
 
 export const claude = defineSource({
   name: "claude",

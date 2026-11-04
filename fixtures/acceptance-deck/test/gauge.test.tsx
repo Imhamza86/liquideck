@@ -5,8 +5,8 @@
  * @see ../../../../brief-simplification.md, "A gauge dial"
  */
 import { serving, startDeck } from "@liquideck/testing";
-import { system } from "../src/shared/sources/system.js";
-import { SYSTEM_NORMAL } from "../src/shared/test-data.js";
+import { system } from "../src/sources/system.js";
+import { SYSTEM_NORMAL } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 

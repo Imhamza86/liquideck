@@ -6,7 +6,7 @@
  * `completeTask` and `deferToTomorrow` expect, not by state here.
  */
 import { state, type Message } from "@liquideck/core";
-import type { List } from "../shared/sources/omnifocus.js";
+import type { List } from "../sources/omnifocus.js";
 
 interface Cascade {
   readonly list: List | undefined;

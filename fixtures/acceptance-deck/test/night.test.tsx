@@ -7,9 +7,9 @@
  */
 import { Icon, Words, dim, recolor } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { claude } from "../src/shared/sources/claude.js";
-import { govee } from "../src/shared/sources/govee.js";
-import { CLAUDE_NORMAL, GOVEE_NORMAL, UNTIL_MORNING_MS } from "../src/shared/test-data.js";
+import { claude } from "../src/sources/claude.js";
+import { govee } from "../src/sources/govee.js";
+import { CLAUDE_NORMAL, GOVEE_NORMAL, UNTIL_MORNING_MS } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 

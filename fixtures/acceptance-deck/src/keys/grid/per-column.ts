@@ -4,7 +4,7 @@
  * are independent.
  */
 import { columns } from "@liquideck/core";
-import type { List } from "../shared/sources/omnifocus.js";
+import type { List } from "../../sources/omnifocus.js";
 import { LISTS, OPS_IN_ORDER, armedState, opKey } from "./ops.js";
 
 const column = (list: List) => {

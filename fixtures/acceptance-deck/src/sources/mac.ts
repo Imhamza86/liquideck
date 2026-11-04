@@ -2,7 +2,7 @@
  * The Mac: opening apps, folders and windows, and sounds.
  */
 import { action, defineActions } from "@liquideck/core";
-import { mac } from "../clients.js";
+import { mac } from "./clients.js";
 
 export const { openApp, newWindow, openUrl, openFolder, newFinderWindow, playSound } = defineActions({
   openApp: action((bundleId: string) => mac.open(bundleId)),

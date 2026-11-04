@@ -8,7 +8,7 @@
  * a replug the last ten are gone; the folder is not read back.
  */
 import { defineFeed, oneOf } from "@liquideck/core";
-import { notificationFolder } from "../clients.js";
+import { notificationFolder } from "./clients.js";
 
 export const LEVELS = ["info", "urgent"] as const;
 

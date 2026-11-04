@@ -7,8 +7,8 @@
  * session's state changes. Stale: the last look, still, `(stale)` added.
  */
 import { Ring, key, type Color, type View } from "@liquideck/core";
-import { NEEDS_ME, PALETTE, waited, type ClaudeState } from "../shared/domain.js";
-import { claude, focusSession, frontGhostty } from "../shared/sources/claude.js";
+import { PALETTE, waited } from "./look.js";
+import { NEEDS_ME, claude, focusSession, frontGhostty, type ClaudeState } from "../sources/claude.js";
 import { roles } from "../roles.js";
 import { claudeSeen } from "../state/claude-seen.js";
 
