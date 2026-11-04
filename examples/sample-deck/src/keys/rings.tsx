@@ -11,16 +11,16 @@
  * state; a tap does nothing.
  */
 import { Ring, key } from "@liquideck/core";
-import type { Color, Key } from "@liquideck/core";
+import type { Key } from "@liquideck/core";
 
 import { omnifocus, openOmniFocus } from "../sources/omnifocus.js";
 import type { Due } from "../sources/omnifocus.js";
 
-const RINGS: Readonly<Record<Due, { readonly color: Color; readonly label: string; readonly breathe: number | undefined }>> = {
+const RINGS = {
   pastDue: { color: "#ff3b30", label: "past due", breathe: 1_200 },
   dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
   dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
-};
+} as const;
 
 /** The ring counting one state. */
 export function ring(due: Due): Key {
