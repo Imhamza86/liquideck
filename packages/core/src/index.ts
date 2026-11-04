@@ -14,6 +14,8 @@
  *   remember, made with `state(...)`. Losing all of it on an unplug is
  *   acceptable, so nothing the world needs undone may live there.
  * - **The clock**, `view.now`: one clock for the whole deck, on a beat.
+ *   `days(now)` is the local calendar day it falls in, and `within` says
+ *   whether a moment falls in such a span, so no deck counts days by hand.
  *
  * UI state belongs to an owner, decided by where `state(...)` is called:
  * the deck (module scope), a key or dial factory (each call makes its own),
@@ -28,6 +30,7 @@
  * @packageDocumentation
  */
 export { BEAT_MS, FRAME_MS, exact, type ExactMoment } from "./clock.js";
+export { days, within, type Span } from "./calendar.js";
 export { oneOf, type DataOf, type DataShape, type FieldKind, type FieldValue, type ListShape, type OneOf, type ScalarKind } from "./shape.js";
 export type { Do, Effects, ExpectedChange, Feed, MissingSecret, Reading, Source, Stamped, StateRef, View } from "./types.js";
 export { defineRoles, type Role, type Roles } from "./roles.js";
