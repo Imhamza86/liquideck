@@ -31,9 +31,8 @@ A deck reads three things: data from sources, UI state, and the clock.
 The sources and actions:
 
 - `src/sources/task-counts.ts`: the task counts, `overdue` and `dueToday`,
-  fetched every 30 s with the task app's API key, `tasksApiKey`. The fetch
-  is a stand-in that answers with fixed counts; it runs once the key is
-  stored with `pbpaste | pnpm exec liquideck-secrets set tasksApiKey`.
+  fetched every 30 s. The fetch is a stand-in that answers with fixed
+  counts.
 - `src/sources/omnifocus.ts`: how many OmniFocus tasks are past due, due
   today and due soon, and `openOmniFocus`, which opens OmniFocus on one of
   those states. Both are stand-ins: the fetch answers 3, 0 and 7, and the
@@ -65,9 +64,8 @@ The controls:
   acknowledges it, then a grey bell at rest; the next tap makes it breathe
   again. `attention()` makes a key with a bell of its own.
 - `src/keys/overdue-count.tsx`: the overdue count, read from the task
-  counts: `…` before the first count, then the count, `3 (stale)` while
-  the source has stopped answering, and `store tasksApiKey` while the task
-  app's API key is not stored.
+  counts: `…` before the first count, then the count, and `3 (stale)` while
+  the source has stopped answering.
 - `src/keys/rings.tsx`: the three OmniFocus rings, in the style of
   OmniFocus's Apple Watch complications: a ring in red, orange or yellow
   with the count inside and a label beneath. The look by state is a table

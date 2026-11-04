@@ -2,8 +2,7 @@
  * The overdue key shows the count the task counts give it. Proven on the
  * test deck, which serves data only when told to: `…` before any data, the
  * overdue count once served, the same count marked stale once the source
- * fails, the new count once it answers again, and the secret to store
- * while the task app's API key is missing.
+ * fails, and the new count once it answers again.
  *
  * @see ../src/keys/overdue-count.tsx
  */
@@ -35,11 +34,6 @@ describe("the overdue key", () => {
     await live.serve(taskCounts, { overdue: 2, dueToday: 5 });
     await live.advance(30_000);
     expect(live.key(0, 3).texts).toEqual(["2"]);
-  });
-
-  it("says which secret to store while the task app's API key is missing, whatever was served", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(taskCounts, { overdue: 3, dueToday: 5 })], missingSecrets: ["tasksApiKey"] });
-    expect(live.key(0, 3).shows).toEqual(<Words text="store tasksApiKey" />);
   });
 
   it("does nothing on a tap", async () => {
