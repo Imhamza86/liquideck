@@ -29,7 +29,7 @@ this form, every file of which type-checks.
   fields the keys will show, with their kinds), a cadence, and a fetch.
   `defineFeed` is for data pushed rather than polled.
 - **The name.** The name is the word the plugin's log, the test deck's
-  `logged` and the deck's refusals use for the source: `omnifocus: OmniFocus
+  `logged` and the deck's refusals use for the source: `tasks: the app
   is not running`. Write it, usually the export's own word. The deck cannot
   take it from the export, because the packed plugin is one bundle that
   keeps no export names, and a source made in a function has no export.
@@ -65,51 +65,14 @@ this form, every file of which type-checks.
   `openUrl(url)`, macOS only; an app is opened through its URL scheme.
   Nobody writes a process for it, and no action of the deck's own is named
   `openUrl`. The app's URL is the source's knowledge, so name it here,
-  `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
-  `encodeURIComponent` around each value from data. Encoding leaves `.` and
-  `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
-  `omnifocus:///`), so refuse a value that can be one of them.
+  with `encodeURIComponent` around each value from data. Encoding leaves
+  `.` and `..` as they are, and a URL resolves them as path segments, so
+  refuse a value that can be one of them. The integration entry gives the
+  app's URLs and what each opens.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
   it.
-
-From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
-
-```ts
-/**
- * The three lists as OmniFocus holds them at `now`. The fetch is this
- * function and one call of it, so the logic is a function a test can call.
- * `query` is the client's call, taken as a parameter with no default: the
- * fetch hands the real call (built from `secrets` when the client needs a
- * key), and a test hands a stand-in and checks what the lists ask for and
- * what they make of the answer, with no module mocked.
- */
-export async function listsAt(now: Date, query: typeof queryTasks) {
-  /** The tasks a query matches, open ones only. */
-  const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
-    const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
-    if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-    return result.items.map((each) => ({ id: each.id, title: each.name, due: parseDate(each.dueDate) }));
-  };
-  const today = days(now);
-  const soon = days(now, 1, 3);
-  const [pastDue, dueToday, dueSoon] = await Promise.all([
-    tasksDue({ dueBefore: now.toISOString() }),
-    tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
-    tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
-  ]);
-  return { pastDue, dueToday, dueSoon };
-}
-
-/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
-export const omnifocus = defineSource({
-  name: "omnifocus",
-  cadenceMs: OMNIFOCUS_CADENCE_MS,
-  shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
-  fetch: () => listsAt(new Date(), queryTasks),
-});
-```
 
 Before writing the actions, apply the rule from `the-model`: anything that
 must later be undone lives in the world as data. Write the record and the
@@ -159,19 +122,22 @@ hold, down, up })`:
 
 - `read` takes from the view what the key needs: `view.data(source)`,
   `view.state(state)`, `view.now`, `view.page`. Return one value, the whole of
-  what `show` and the presses need. Write it first.
+  what `show` and the presses need. Write it first. If the first fetch fails,
+  `view.data(source).value` is still `undefined` and `stale` is `true`:
+  draw the missing value and the stale mark together. While the first
+  fetch is pending, `stale` is `false`.
 - `show` draws from that value alone, as `draw-a-key` says, with the look as
   a table when it depends on a status.
 - `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and
   does `tap`; a release at or after it is a hold and does `hold`. A key with
   no `hold` does its `tap` on a hold, so a key with only a `tap` runs it on a
   hold too; to make a hold do nothing, give `hold: []`. A key with only a
-  `hold` does nothing on a tap. A press is an action (`openForecast()`), a
+  `hold` does nothing on a tap. A press is an action (`openApp()`), a
   message (`cascade.ring(list)`), a list of them in order, or nothing. It
   may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
 - **Which gesture opens an app.** A key that shows something opens its app
   on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
-  in the cascade, and its hold opens OmniFocus. A key whose only job is to
+  in the cascade, and its hold opens the app. A key whose only job is to
   open (the cascade's Open, a key that opens a web page) opens on a `tap`. Opening takes the
   user away from the deck and to another window, so it goes on the
   deliberate press unless opening is what the key is for.
@@ -256,7 +222,7 @@ compile error.
   same way, write that start once at the top of the file:
   `const started = () => startDeck(deck, { at, data })`, with a comment
   saying the world it starts in ("the deck on a weekday morning, with
-  OmniFocus answering the test lists"). Each test then begins
+  the task app answering the test lists"). Each test then begins
   `const live = await started();`. A test that starts differently (before
   the first data, at night, with a secret missing) calls `startDeck` itself,
   so the difference is in that test's own line. Keep `started` without
@@ -293,7 +259,7 @@ compile error.
   until the next `serve`. The deck sees either at its next fetch, as it
   would from the real source: one still open is answered at once (before
   the source first answers), and otherwise the deck fetches again one
-  cadence later, so `live.advance(OMNIFOCUS_CADENCE_MS)`, the source's
+  cadence later, so `live.advance(APP_CADENCE_MS)`, the source's
   exported cadence and never a number typed again, or now on `live.replug()`. `live.emit(feed, event)` delivers an
   event to a feed, and `live.disconnect(feed)` drops its connection: the feed
   is stale until the deck connects again a second later (`live.advance(1_000)`).
@@ -314,46 +280,11 @@ came out.
 From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
 
 ```tsx
-/**
- * The rings, as the design says: each list's count in its colour, lit when
- * there is a count and breathing for past due; "…" before OmniFocus first
- * answers; the last counts marked stale when it stops answering; Forecast
- * on a hold. Every expected tree is written from the design.
- */
-import { Ring } from "@liquideck/core";
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
-import deck from "../src/deck.js";
-import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
-import { LISTS } from "./data.js";
-
-/** The deck on a weekday morning, with OmniFocus answering the test lists. */
-const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
-
-describe("the rings", () => {
   it("shows each list's count in its colour", async () => {
     const live = await started();
     expect(live.key(0, 0).shows).toEqual(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />);
     expect(live.key(0, 1).shows).toEqual(<Ring color="#ff9500" text="0" label="due today" glow={0} />);
   });
-
-  it("waits with … for the first data, and keeps the last counts, marked stale, when OmniFocus stops answering", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
-    expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="…" label="due soon" glow={0} />);
-
-    await live.serve(omnifocus, LISTS);
-    await live.fail(omnifocus, "OmniFocus is not running");
-    // The deck sees the failure at its next fetch, one cadence later.
-    await live.advance(OMNIFOCUS_CADENCE_MS);
-    expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
-  });
-
-  it("opens Forecast on a hold", async () => {
-    const live = await started();
-    await live.key(0, 0).hold();
-    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
-  });
-});
 ```
 
 From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
@@ -369,61 +300,6 @@ From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
     await live.dial(6).press();
     expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", textOpacity: 0.45 });
   });
-```
-
-From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
-
-```ts
-/**
- * The cascade, as the design says: a tap on a ring lays its list over
- * row 1; a tap on a task offers Done, Open and Back; Done hides the task at
- * once, because `completeTask` expects it gone, and a refusal brings it
- * back; Open opens the task in OmniFocus and closes the row. Twenty seconds
- * with no tap closes the row.
- */
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
-import deck from "../src/deck.js";
-import { completeTask, omnifocus } from "../src/sources/omnifocus.js";
-import { LISTS } from "./data.js";
-
-/** The deck on a weekday morning, with OmniFocus answering the test lists. */
-const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
-
-const words = (texts: readonly string[]) => texts.join(" ");
-
-describe("the cascade", () => {
-  it("hides a task at once on Done, and shows it again when OmniFocus refuses", async () => {
-    const live = await started();
-    await live.key(0, 0).tap();
-    expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
-
-    await live.key(1, 0).tap();
-    await live.key(1, 1).tap();
-    expect(live.fired).toEqual([{ action: "completeTask", payload: "a" }]);
-    expect(words(live.key(1, 0).texts)).toContain("Call the bank");
-    expect(words(live.key(0, 0).texts)).toContain("1");
-
-    await live.failRun(completeTask, "OmniFocus is not running");
-    expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
-  });
-
-  it("opens the task in OmniFocus on Open, and closes the row", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
-    await live.key(0, 0).tap();
-    await live.key(1, 0).tap();
-    await live.key(1, 2).tap();
-    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///task/a" }]);
-    expect(live.key(1, 0).shows).toBeNull();
-  });
-
-  it("closes 20 s after the last tap in it", async () => {
-    const live = await started();
-    await live.key(0, 0).tap();
-    await live.advance(20_000);
-    expect(live.key(1, 0).shows).toBeNull();
-  });
-});
 ```
 
 ## 7. `pnpm run check` and `pnpm test` in the project

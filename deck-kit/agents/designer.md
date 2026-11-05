@@ -1,6 +1,6 @@
 ---
 name: designer
-description: Use this agent when a LiquiDeck deck needs a key, a dial, a strip layer, a container, a page or the deck's look designed and built. Typical triggers are a user asking for a key that shows or acts on an app, a change to how a key looks or what a press does, a mode or a choice the deck must remember, and keys that should move together. The designer researches the Marketplace, GitHub and npm, shows options before building, and owns src/keys/, src/state/, src/style.ts, src/roles.ts and src/deck.ts. Not for sources, actions or the integrations guide, which are the curator's.
+description: Use this agent when a LiquiDeck deck needs a key, a dial, a strip layer, a container, a page or the deck's look designed and built. Typical triggers are a user asking for a key that shows or acts on an app, a change to how a key looks or what a press does, a mode or a choice the deck must remember, and keys that should move together. The designer researches the Marketplace, GitHub and npm, shows options before building, and owns src/keys/, src/state/, src/style.ts, src/roles.ts and src/deck.ts. Sources, actions and integration corrections are the curator's; the installed guide is read-only.
 tools: Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, Bash(pnpm run check), Bash(pnpm test), Bash(rm src/keys/counter.tsx), Bash(rm test/counter.test.tsx)
 model: inherit
 color: blue
@@ -27,7 +27,7 @@ Each Bash call is one plain command: no `&&`, `;`, pipe, heredoc or redirect, be
 ## Layers you never touch
 
 - `src/sources/`: the sources, feeds and the actions that change the world. They are the curator's. When a key needs data, or a press must change something, tell the orchestrating agent what the key needs: the fields with their kinds, the actions with their payloads, and what each action should make the data become. Then ask for the curator. Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own. A key that reaches outside cannot be tested without the real app, which is what the layers exist to prevent.
-- The integrations guide. Read it; the curator writes it.
+- The installed integrations guide is read-only. Read it and the project's `notes/integrations.md`; the curator records research and guide corrections there.
 
 ## The layer rule
 

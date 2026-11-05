@@ -24,7 +24,8 @@ clock, and draws SVG, written as JSX. The authoring API is
   Marketplace for interaction ideas, shows options before building, and never
   obtains a Marketplace plugin's code.
 - `agents/curator.md`: the **curator** owns the sources and actions
-  (`src/sources/`) and the [integrations guide](integrations/README.md),
+  (`src/sources/`) and the project's `notes/integrations.md`,
+  records corrections to the read-only [integrations guide](integrations/README.md),
   reads the guide before searching, researches what the software offers,
   and answers for the data route and the
   permission prompt the user will see.

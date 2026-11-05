@@ -1,6 +1,6 @@
 ---
 name: start-a-project
-description: This skill should be used when a user asks for anything on their LiquiDeck deck and the folder holds no LiquiDeck project yet, no `package.json` that depends on `@liquideck/core`, such as a first "make me some buttons for OmniFocus" in an empty folder, or "start a new deck". It gives the starter project to copy and the commands that prove it, before the arc's first step.
+description: This skill should be used when a user asks for anything on their LiquiDeck deck and the folder holds no LiquiDeck project yet, no `package.json` that depends on `@liquideck/core`, such as a first "make me some task buttons" in an empty folder, or "start a new deck". It gives the starter project to copy and the commands that prove it, before the arc's first step.
 ---
 
 # Start a project
