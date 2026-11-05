@@ -476,3 +476,24 @@ This changes no grade and no score. Comparability is unaffected: old
 results still show the exact words they were graded against and keep
 their original grades. The sixth entry's comparability boundary remains
 as documented.
+
+### 2026-11-05: places catches direct openUrl use outside sources
+
+The mechanical `places` check now restricts `@liquideck/core`'s `openUrl`
+to `src/sources/`, including named imports, aliases, named re-exports and
+namespace members. A direct `openUrl` in a key now fails `places`; the key
+can import a named helper from the app's source instead. The check cannot
+establish who owns an arbitrary URL string and does not judge URL construction.
+A run's `places` verdict before and after this change is not directly
+comparable. Checkpoint 9 is unchanged. Past results are not rescored.
+
+Namespace member checks resolve the import's lexical binding. A same-named
+parameter or local declaration does not take the core action; correcting
+that false positive leaves the rule, checkpoint 9 and all past scores and
+grades unchanged.
+
+Default parameter reads use their separate JavaScript environment: a
+function declared only in the body cannot hide a namespace read in a
+parameter initializer. The correction preserves enforcement for `openUrl`
+and the existing restricted functions; checkpoint 9 and all past scores,
+grades and kept code remain unchanged.
