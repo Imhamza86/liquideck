@@ -11,8 +11,13 @@ the day it was written, so the research skill's five areas are explored
 either way.
 
 The guide is for the agents in deck-kit. The designer reads it when a user
-asks for a key that shows or acts on an app; the curator owns it and adds an
-entry when a deck needs an app it does not cover.
+asks for a key that shows or acts on an app. The installed guide is
+read-only: the curator keeps missing entries and corrections in the deck
+project's `notes/integrations.md`, with evidence and what remains unverified.
+The designer keeps `notes/marketplace.md`. Each writes only their own note.
+The orchestrating agent reads both notes in full before writing the proposal;
+the designer reads both notes in full before building, so findings remain
+available for the rest of the session.
 
 ## The order for a scriptable Mac app
 
@@ -55,7 +60,7 @@ kinds of tool must not be confused:
   write realistic test data. That look is read-only, through a route whose
   read scope the tool enforces (for OmniFocus, `macts` with a key granted
   only `omnifocus:tasks:list`, not `@ofocus/mcp`), and only after the user
-  agrees in the conversation. In an eval run the test data stands in for it.
+  agrees in the conversation.
 - **Runtime dependencies** are libraries the source client in
   `src/sources/` imports: `@macts/omnifocus`, `@ofocus/sdk`. The deck's
   tests never touch the real app: a test serves each source's data itself

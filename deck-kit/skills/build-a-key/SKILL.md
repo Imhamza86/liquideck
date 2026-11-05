@@ -47,8 +47,12 @@ this form, every file of which type-checks.
   - A field that may be missing ends in `?`, and the fetch says `undefined`
     for it, never `null`.
   - A closed set of strings is `oneOf(...)`.
-  - The fetch converts a client's other forms (an ISO string, `null`) only
-    where its published type says they arrive.
+  - Parse a client's date string with `parseDate(value)` from
+    `@liquideck/core`, before counting or filtering. Only `null` and
+    `undefined` mean no date. A valid `Date` is returned as is; invalid
+    dates, non-ISO strings and other types throw so the refresh fails.
+    Date-only strings mean local midnight of that calendar day;
+    date-times without an offset also mean local time.
   - The deck refuses data outside the shape.
 - **The logic.** Business logic lives here: which tasks count as past due
   belongs to the source, not to a key.
@@ -65,6 +69,9 @@ this form, every file of which type-checks.
   `encodeURIComponent` around each value from data. Encoding leaves `.` and
   `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
   `omnifocus:///`), so refuse a value that can be one of them.
+  `openUrl` cannot observe whether the target app opened the intended item
+  after macOS accepts the URL. Never promise an automatic fallback for that
+  failure; offer a separate gesture for a manual fallback.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
@@ -82,20 +89,28 @@ From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
  * what they make of the answer, with no module mocked.
  */
 export async function listsAt(now: Date, query: typeof queryTasks) {
-  /** The tasks a query matches, open ones only. */
-  const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
-    const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
-    if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-    return result.items.map((each) => ({ id: each.id, title: each.name, due: each.dueDate === null ? undefined : new Date(each.dueDate) }));
-  };
+  // The SDK's own-date predicates would discard inherited deadlines before
+  // projection. Select the effective field and request the complete list.
+  const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));
+  if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
+  if (result.hasMore) throw new Error("OmniFocus returned an incomplete task list");
   const today = days(now);
   const soon = days(now, 1, 3);
-  const [pastDue, dueToday, dueSoon] = await Promise.all([
-    tasksDue({ dueBefore: now.toISOString() }),
-    tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
-    tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
-  ]);
-  return { pastDue, dueToday, dueSoon };
+  /** One dated task, with the client's string converted at the source boundary. */
+  type DatedTask = { id: string; title: string; due: Date };
+  const lists: Record<List, DatedTask[]> = { pastDue: [], dueToday: [], dueSoon: [] };
+  for (const each of result.items) {
+    // 0.8.0 projects this field but its OFTask type omits it. Refuse an
+    // absent projection rather than treating every task as having no date.
+    if (!("effectiveDueDate" in each)) throw new Error("OmniFocus did not return effectiveDueDate");
+    const due = parseDate(each.effectiveDueDate);
+    if (due === undefined) continue;
+    const item = { id: each.id, title: each.name, due };
+    if (due < now) lists.pastDue.push(item);
+    else if (within(due, today)) lists.dueToday.push(item);
+    else if (within(due, soon)) lists.dueSoon.push(item);
+  }
+  return lists;
 }
 
 /** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
@@ -117,8 +132,10 @@ test deck serves each source's data instead of running it. So the fetch is one
 line, `fetch: () => listsAt(new Date(), queryTasks)`, and the logic is the
 exported function it calls. That function takes the clock and the client's call
 as parameters, the call typed from the client (`query: typeof queryTasks`),
-never as a type of your own. A client built from a secret changes only the
-fetch, which builds the client there from `secrets` and hands over its call. `test/<app>.test.ts`
+never as a type of your own. A client built from `secrets` is built inside `fetch`, which hands its call
+to the logic function; no factory takes the key. A deck test uses
+`serving(source, data)`, which never runs the fetch; see [the source](../../examples/src/sources/account.ts)
+and [its test](../../examples/test/account.test.tsx). `test/<app>.test.ts`
 hands the function the date and a stand-in for the call, written in the test
 and typed with the client's own exported types (a `Pick` of its `Task` for
 what the logic reads), never a restated interface. It checks what the function
@@ -151,9 +168,21 @@ value is an `expires`.
 `src/keys/<design>.tsx`, one design per file. `key({ read, role, show, tap,
 hold, down, up })`:
 
+- **App actions belong to the source.** Import named action helpers from
+  `src/sources/`; never import or call `openUrl` or construct an app URL in
+  `src/keys/`. URL schemes, paths and parameters are app knowledge, even
+  when the action is built in and opening is the key's only job. If the
+  helper is missing, ask the orchestrating agent for the curator to add it.
 - `read` takes from the view what the key needs: `view.data(source)`,
   `view.state(state)`, `view.now`, `view.page`. Return one value, the whole of
-  what `show` and the presses need. Write it first.
+  what `show` and the presses need. Write it first. If the first fetch fails,
+  `view.data(source).value` is still `undefined` and `stale` is `true`:
+  draw the missing value and the stale mark together. While the first
+  fetch is pending, `stale` is `false`.
+- **Missing secrets.** If the source declares secrets, carry
+  `missingSecret` from the reading into what `show` receives. When set,
+  draw its name and what to store, ahead of a generic stale or offline
+  mark. The name is safe to show; the secret's value is never shown.
 - `show` draws from that value alone, as `draw-a-key` says, with the look as
   a table when it depends on a status.
 - `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and
@@ -263,6 +292,24 @@ compile error.
   `live.strip` read what a control shows now. `shows` is its tree after the
   style. Animations are declared there, not evaluated. `texts` is the text
   in it, in order.
+- **What a control looks like.** A picture drawn from the parts is compared
+  whole: `expect(live.key(0, 0).shows).toEqual(<Ring … />)`, the part's own
+  tree written from the design. A picture of the deck's own is compared
+  through its projection, `projectTree(shows)` from `@liquideck/core`,
+  which reduces the tree to what it means without its coordinates:
+  - `texts`: the words, in drawing order;
+  - `color`: the main colour, its first paint that is not black;
+  - `glow`: the halo's opacity, 0 without one;
+  - `textOpacity`: how dimmed it is, the opacity its first words are drawn
+    at, from 0 to 1, and `undefined` when it has none;
+  - `moves`: how its first animation is timed, `undefined` when still.
+
+  Use `toEqual` when the design says every field, and `toMatchObject` with
+  the fields it names. Never search a tree for a look: not
+  `JSON.stringify(shows)`, and not `keySvg(shows)` searched for an
+  attribute. A string search couples the test to how the picture is drawn,
+  passes on a paint the picture no longer shows, and cannot say which part
+  is dimmed.
 - **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
   `press()` and `touch()`. `live.serve(source, data)` sets what a polled
   source's fetches answer, and `live.fail(source, message)` makes them fail
@@ -286,6 +333,10 @@ data, with data, when the source fails and goes stale, what a press fires,
 what an expected change shows at once and what a refusal puts back. Expected
 values come from the design, never from running the code and copying what
 came out.
+
+For a source that declares secrets, also start with `missingSecrets: [name]`
+and assert that the key names what to store, before any data and with data
+served; see [the account test](../../examples/test/account.test.tsx).
 
 From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
 
@@ -330,6 +381,21 @@ describe("the rings", () => {
     expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
 });
+```
+
+From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
+
+```ts
+  it("draws dial 6's meter in the timer's colour, dim until the timer runs", async () => {
+    const live = await started();
+    expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, textOpacity: 0.45, moves: undefined });
+
+    await live.key(0, 3).tap();
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["focus 25:00"], color: "#5e5ce6", textOpacity: 1 });
+
+    await live.dial(6).press();
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", textOpacity: 0.45 });
+  });
 ```
 
 From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):

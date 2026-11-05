@@ -34,6 +34,7 @@ const SCENARIO: CountKeysScenario = {
   sentences: ["s"],
   sentenceFiles: [undefined],
   persona: "p",
+  realApp: [],
   model: "claude-sonnet-5-5",
   allowedPaths: ["src/"],
   counts: { pastDue: 3, dueToday: 5, dueSoon: 2 },

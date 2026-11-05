@@ -28,7 +28,10 @@ The view has three things in it:
 
 - **Data**, `view.data(source)`: what the world says, as a reading.
   - `value` is undefined before the first report.
-  - `stale` is true when the last refresh failed. The last data is kept.
+  - `stale` is true when the last refresh failed. If the first fetch fails,
+    `value` is still `undefined` and `stale` is `true`: a key can have no
+    value and be stale. While the first fetch is pending, `stale` is
+    `false`. After a successful report, a failed refresh keeps the last data.
   - `expected` is true while an action's expected change is laid over the
     data (below).
   - `missingSecret` is set while the source is stale because a secret it
@@ -338,6 +341,10 @@ export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURICo
 process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
 that handles its scheme, as above, so an app is opened through its URL
 scheme. It is macOS only, as the deck is; in the simulator nothing opens.
+The curator calls `openUrl` in `src/sources/` and exports a named action
+helper that keys import. An app's URL scheme, paths and parameters are app
+knowledge: never import or call `openUrl` or construct an app URL in
+`src/keys/`, even when opening is the key's only job.
 A test sees it as it sees any action, in `fired` with the URL as the
 payload, and nothing opens; a failed open reaches the deck's log as
 `openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is

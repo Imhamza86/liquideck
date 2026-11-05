@@ -4,12 +4,16 @@
  * Usage: `node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>]`
  *
  * Runs the checks on the project the agent left and fills the results
- * file's mechanical parts, keeping its hand-scored ones. It also keeps a
- * copy of the project's `src` and `test` in `code/<run>/` beside the results
- * file (see `kept-code.ts`), so the code the results describe outlives the
- * run directory. A run or a results
- * file on an arm of history (see `arms.ts`) is refused: it is kept as it
- * was recorded, never scored again.
+ * file's mechanical parts, keeping its hand-scored ones. Before any check, it
+ * keeps a copy of the project's `src` and `test` in `code/<run>/` beside the
+ * results file (see `kept-code.ts`), so the code the results describe is the
+ * code the agent left, and outlives the run directory. Every check that runs
+ * the project's code runs it sealed (see `sealed-runner.ts`); on a machine
+ * where the seal cannot apply, it refuses to score. A run or a results
+ * file on an arm of history (see `arms.ts`), or a results file with
+ * superseded checkpoint words, is refused: it is kept as it was recorded,
+ * never scored again. The shape check's acceptance of former words is
+ * solely for preserving past evidence, not for grading new work.
  *
  * - **count-keys**: observes every prediction question on the test deck,
  *   dispatches the reader once, or reads its answers from `--answers` in the
@@ -34,6 +38,7 @@ import { ANSWERS_SCHEMA, parseAnswers, readerPrompt } from "./prediction.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import type { CountKeysResults, Results, WholeDeckResults } from "./results.ts";
 import { readRunRecord, runPaths } from "./run-dir.ts";
+import { openSealedRunner } from "./sealed-runner.ts";
 import { readAgentScenario } from "./scenario.ts";
 import { READING_ANSWERS_SCHEMA, parseReadingAnswers, readInstruments, readingPrompt, totalGrades } from "./whole-deck.ts";
 
@@ -64,38 +69,51 @@ if (dir === undefined || resultsFile === undefined) {
   if (results.arm !== ARM) {
     throw new Error(`${resultsFile} is of a run on the ${results.arm} arm, which is kept as history and not scored again.`);
   }
-
-  const { deck, checks } = await judgeProject(paths, scenario);
-  for (const check of checks) {
-    console.log(`  ${check.ok === null ? "n/a " : check.ok ? "ok  " : "FAIL"}  ${check.message}`);
+  // The runner preserves hand grades, so rescoring an old rubric would mix
+  // current mechanical scores with grades made under a different contract.
+  if (results.checkpoints.some((entry, index) => entry.checkpoint !== scenario.checkpoints[index])) {
+    throw new Error(`${resultsFile} uses superseded checkpoint words and cannot be scored again. Past results keep their original words and grades.`);
   }
+
   const keptCode = await keepCode(paths, resultsFile);
   console.log(`  kept ${keptCode.kept.map((name) => `project/${name}`).join(" and ")} in ${keptCode.dir}`);
-
-  if (scenario.grading === "whole-deck") {
-    const instruments = await readInstruments(scenario);
-    const reading =
-      values.answers === undefined && values.grades !== undefined
-        ? undefined
-        : await reply(() => readingPrompt(instruments.questions), READING_ANSWERS_SCHEMA, scenario.model, paths).then(({ reply: answers, dispatch }) => ({ answers: parseReadingAnswers(answers), dispatch }));
-    const totals = values.grades === undefined ? undefined : totalGrades(JSON.parse(await readFile(values.grades, "utf8")), values.grades, instruments);
-    const filled = fillWholeDeck(results as WholeDeckResults, record, checks, reading, totals);
-    await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);
-    console.log(
-      `reading test: ${String(filled.readingTest.answers.length)} answer(s) recorded; delivered: ${filled.delivered.delivered === null ? "not graded yet" : `${String(filled.delivered.delivered)} of ${String(filled.delivered.items)}`}; results written to ${resultsFile}`,
-    );
-  } else if (deck?.located === undefined) {
-    throw new Error("the deck did not load, so no question can be observed.");
-  } else {
-    const { loaded, located } = deck;
-    const observations = await observeQuestions(loaded, scenario, located);
-    const delivered = deliveredEvents(observations);
-    const { reply: answers, dispatch } = await askReader(delivered.size, () => reply(() => readerPrompt(scenario, located, delivered), ANSWERS_SCHEMA, scenario.model, paths));
-    const filled = fillResults(results as CountKeysResults, record, checks, scoreQuestions(scenario, located, observations, parseAnswers(answers)), dispatch);
-    await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);
-    for (const question of filled.prediction.questions) {
-      console.log(`  ${question.right === true ? "right" : question.right === false ? "WRONG" : "unscored"}  ${question.id}${question.note === null ? "" : ` (${question.note})`}`);
+  for (const { path, why } of keptCode.leftOut) {
+    console.log(`  not kept: project/${path}, ${why}`);
+  }
+  const runner = await openSealedRunner(paths);
+  try {
+    const { deck, checks } = await judgeProject(paths, scenario, runner);
+    for (const check of checks) {
+      console.log(`  ${check.ok === null ? "n/a " : check.ok ? "ok  " : "FAIL"}  ${check.message}`);
     }
-    console.log(`prediction: ${String(filled.prediction.right)} of ${String(filled.prediction.scored)} right; results written to ${resultsFile}`);
+
+    if (scenario.grading === "whole-deck") {
+      const instruments = await readInstruments(scenario);
+      const reading =
+        values.answers === undefined && values.grades !== undefined
+          ? undefined
+          : await reply(() => readingPrompt(instruments.questions), READING_ANSWERS_SCHEMA, scenario.model, paths).then(({ reply: answers, dispatch }) => ({ answers: parseReadingAnswers(answers), dispatch }));
+      const totals = values.grades === undefined ? undefined : totalGrades(JSON.parse(await readFile(values.grades, "utf8")), values.grades, instruments);
+      const filled = fillWholeDeck(results as WholeDeckResults, record, checks, reading, totals);
+      await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);
+      console.log(
+        `reading test: ${String(filled.readingTest.answers.length)} answer(s) recorded; delivered: ${filled.delivered.delivered === null ? "not graded yet" : `${String(filled.delivered.delivered)} of ${String(filled.delivered.items)}`}; results written to ${resultsFile}`,
+      );
+    } else if (deck?.located === undefined) {
+      throw new Error("the deck did not load, so no question can be observed.");
+    } else {
+      const { loaded, located } = deck;
+      const observations = await observeQuestions(loaded, scenario, located, runner);
+      const delivered = deliveredEvents(observations);
+      const { reply: answers, dispatch } = await askReader(delivered.size, () => reply(() => readerPrompt(scenario, located, delivered), ANSWERS_SCHEMA, scenario.model, paths));
+      const filled = fillResults(results as CountKeysResults, record, checks, scoreQuestions(scenario, located, observations, parseAnswers(answers)), dispatch);
+      await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);
+      for (const question of filled.prediction.questions) {
+        console.log(`  ${question.right === true ? "right" : question.right === false ? "WRONG" : "unscored"}  ${question.id}${question.note === null ? "" : ` (${question.note})`}`);
+      }
+      console.log(`prediction: ${String(filled.prediction.right)} of ${String(filled.prediction.scored)} right; results written to ${resultsFile}`);
+    }
+  } finally {
+    await runner.close();
   }
 }

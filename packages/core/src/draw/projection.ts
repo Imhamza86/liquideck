@@ -1,10 +1,11 @@
 /**
  * The projection of a tree: what a reader can predict from a deck's code
  * without predicting every coordinate, so a test can compare what controls
- * show without comparing coordinates.
+ * show without comparing coordinates. A deck's test asserts a picture of its
+ * own through it, and the eval's runner compares keys through it.
  *
  * A tree is too detailed to predict field by field, so a control's finished
- * tree is reduced to four things:
+ * tree is reduced to five things:
  *
  * - **texts**: the words shown, in order (./texts.ts);
  * - **color**: the main colour, the first colour paint in document order
@@ -13,6 +14,10 @@
  * - **glow**: the halo's opacity, times the opacity of each element above
  *   it, so a dimmed key glows less; 0 when nothing is filled with a radial
  *   gradient. This is how the parts draw `glow`, so `glow={0.8}` reads 0.8;
+ * - **textOpacity**: the opacity the picture's first words are drawn at: the
+ *   first `text` element with words, at its own opacity times each
+ *   element's above it, so `dim(tree, 0.5)` and a group at 0.5 around the
+ *   words both read 0.5; `undefined` when there are no words;
  * - **moves**: the first `animate` node in document order, outermost
  *   first, by its timing as declared, or `undefined` when nothing animates.
  */
@@ -35,9 +40,10 @@ export interface TreeMotion {
 }
 
 /**
- * A control's finished tree reduced to its words, main colour, glow and
- * motion: what a reader can predict from a deck's code, for comparing what
- * controls show without comparing coordinates.
+ * A control's finished tree reduced to its words, main colour, glow, the
+ * opacity its first words are drawn at, and motion: what a deck's test can
+ * state from the deck's code, so it compares what controls show without
+ * comparing coordinates.
  *
  * @public
  */
@@ -48,6 +54,19 @@ export interface TreeProjection {
   readonly color: Color | undefined;
   /** The halo's opacity under its ancestors' opacities, rounded to hundredths; 0 without a halo. */
   readonly glow: number;
+  /**
+   * The opacity the picture's first words are drawn at, from 0 (invisible)
+   * to 1 (full strength), rounded to hundredths: the first `text` element in
+   * drawing order with words, at its own opacity times that of every
+   * element above it; a `tspan`'s opacity inside it is not counted. So
+   * {@link dim | dim(tree, 0.35)} and a group at 0.35 around the words both
+   * read 0.35, and a `Ring` at a `glow` of 0 reads 0.45, since the ring and
+   * its text are drawn at that opacity when dim. `undefined` for a picture with no words, however dimly it is
+   * drawn, and for a blank control. Only static opacity is counted: an
+   * animated opacity, such as a breathing part's, is left out, and the
+   * timing of the tree's first animation is in {@link TreeProjection.moves}.
+   */
+  readonly textOpacity: number | undefined;
   /** How the first animation in drawing order is timed, outermost first, or `undefined` when nothing animates. */
   readonly moves: TreeMotion | undefined;
 }
@@ -74,22 +93,30 @@ function nodesOf(tree: Node): readonly { readonly node: Node; readonly opacity: 
 }
 
 /**
- * Reduce a control's finished tree to its words, main colour, glow and
- * motion, so two trees can be compared without comparing coordinates.
+ * Reduce a control's finished tree to its words, main colour, glow, the
+ * opacity its first words are drawn at, and motion, so two trees can be
+ * compared without comparing coordinates. A deck's test passes it a
+ * control's {@link ShownControl.shows | shows} to assert a picture the parts
+ * do not draw.
  *
  * @example
  * ```ts
  * projectTree(Ring({ color: "#5e5ce6", text: "20:00", label: "focus", glow: 1 }));
- * // { texts: ["20:00", "focus"], color: "#5e5ce6", glow: 1, moves: undefined }
+ * // { texts: ["20:00", "focus"], color: "#5e5ce6", glow: 1, textOpacity: 1, moves: undefined }
+ *
+ * // In a deck's test, started with `startDeck` from `@liquideck/testing`:
+ * const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+ * expect(projectTree(live.key(0, 1).shows)).toMatchObject({ texts: ["0", "today"], textOpacity: 0.35 });
  * ```
  *
  * @param tree - The finished tree, or `null` for a blank control.
- * @returns Its texts, main colour, glow and motion.
+ * @returns Its texts, main colour, glow, the opacity its first words are
+ * drawn at (`undefined` when it has no words), and motion.
  *
  * @public
  */
 export function projectTree(tree: Node | null): TreeProjection {
-  if (tree === null) return { texts: [], color: undefined, glow: 0, moves: undefined };
+  if (tree === null) return { texts: [], color: undefined, glow: 0, textOpacity: undefined, moves: undefined };
   const nodes = nodesOf(tree);
   let color: Color | undefined;
   for (const { node } of nodes) {
@@ -100,6 +127,7 @@ export function projectTree(tree: Node | null): TreeProjection {
   }
   const radial = new Set(nodes.flatMap(({ node }) => (node.type === "radialGradient" ? [`url(#${node.id})`] : [])));
   const lit = nodes.find(({ node }) => node.type !== "animate" && "fill" in node && typeof node.fill === "string" && radial.has(node.fill));
+  const words = nodes.find(({ node }) => node.type === "text" && textsOf(node).length > 0);
   const animation = nodes.find(({ node }) => node.type === "animate")?.node;
   let moves: TreeMotion | undefined;
   if (animation?.type === "animate") {
@@ -109,5 +137,11 @@ export function projectTree(tree: Node | null): TreeProjection {
       ...(animation.duration === undefined ? {} : { duration: animation.duration }),
     };
   }
-  return { texts: textsOf(tree), color, glow: lit === undefined ? 0 : Math.round(lit.opacity * 100) / 100, moves };
+  return {
+    texts: textsOf(tree),
+    color,
+    glow: lit === undefined ? 0 : Math.round(lit.opacity * 100) / 100,
+    textOpacity: words === undefined ? undefined : Math.round(words.opacity * 100) / 100,
+    moves,
+  };
 }

@@ -4,7 +4,10 @@
  * Start the whole deck headless at a fixed local time with the data each
  * source serves, press controls by where they sit, and read what they show
  * and what fired. A control shows a tree after the deck's style, with its
- * animations as declared (not evaluated), and the text in it, in order.
+ * animations as declared (not evaluated), and the text in it, in order. A
+ * test compares a picture drawn by the parts with the part's own tree,
+ * whole, and passes a picture the parts do not draw to `projectTree` from
+ * `@liquideck/core`, which reduces it to its projection.
  *
  * The test deck drives the same running deck a device does, through the
  * same contract (`mountDeck` from `@liquideck/core`): a tap is the key

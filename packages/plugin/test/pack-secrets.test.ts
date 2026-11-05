@@ -57,7 +57,7 @@ describe("pack, with the secret a source declares stored", () => {
 
   it("puts the value in no entry of the plugin the app installs", async () => {
     const zipped = unzipSync(new Uint8Array(await readFile(result.pluginFile)));
-    expect(Object.keys(zipped)).toContain("com.liquideck.plugin.sdPlugin/bin/deck.js");
+    expect(Object.keys(zipped)).toContain("com.liquideck.plugin.sdPlugin/bin/live.json");
     for (const [path, bytes] of Object.entries(zipped)) {
       expect(strFromU8(bytes, true).includes(SENTINEL), path).toBe(false);
     }
@@ -65,7 +65,9 @@ describe("pack, with the secret a source declares stored", () => {
 
   it("bundles the source's declaration, so the plugin knows which secret to read", async () => {
     // The deck's own code lands in the chunk the deck and the describing entry shared, so the whole bundle is searched.
-    const bin = join(result.stageDir, "bin");
+    const live = join(outDir, "live");
+    const id = (await readFile(join(live, "current"), "utf8")).trim();
+    const bin = join(live, id);
     const bundled = await Promise.all((await readdir(bin)).filter((name) => name.endsWith(".js")).map((name) => readFile(join(bin, name), "utf8")));
     expect(bundled.some((code) => code.includes("mactsApiKey"))).toBe(true);
   });

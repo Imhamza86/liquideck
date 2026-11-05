@@ -9,7 +9,7 @@ A user's sentence becomes keys on the deck in this order. Each step has its skil
 
 The arc works in a project. When the folder holds none, no `package.json` that depends on `@liquideck/core`, the orchestrating agent starts one from the starter first (`start-a-project`), and the arc begins once its `pnpm run check` and `pnpm test` are green.
 
-1. **Research before proposing** (`research-before-proposing`). The integrations guide first, then what the software offers (five required areas, owned by the curator, for every app whether or not the guide has an entry), then the Marketplace for interaction ideas (the designer's), then packages where the guide has no answer. The curator researches routes and the designer interactions; the two run in parallel. No proposal goes to the user until the research note covers all five areas.
+1. **Research before proposing** (`research-before-proposing`). The integrations guide first, then what the software offers (five required areas, owned by the curator, for every app whether or not the guide has an entry), then the Marketplace for interaction ideas (the designer's), then packages where the guide has no answer. The curator researches routes and the designer interactions; the two run in parallel. The curator keeps `notes/integrations.md` and the designer keeps `notes/marketplace.md`, each writing only their own note. The orchestrating agent reads both notes in full before writing the proposal; the designer reads both notes in full before building. No proposal goes to the user until the curator's note covers all five areas.
 2. **Three things before any code** (`before-any-code`). The styling source; options for an ask that is underspecified; the data route and the permission prompt. All three said to the user before a file is written, and the user's choice taken.
 3. **Build a key** (`build-a-key`). The source and its actions, the deck's UI state if any, the key, a container if any, its place in the deck, tests on the test deck, `pnpm run check` and `pnpm test`. The curator writes the source and its actions, and finishes them before the designer starts; the designer writes the rest. Both work in the model `the-model` gives, and the designer draws as `draw-a-key` says.
 4. **Tell the user** (`tell-the-user`). What was built, what it will ask them to allow, what is not possible.
@@ -81,7 +81,7 @@ arrives.
 Deck-kit has two roles that write code and one that only reads:
 
 - `deck-kit:designer` owns `src/keys/`, `src/state/`, `src/deck.ts`, `src/style.ts` and `src/roles.ts` (the last two only when the deck has a style) and their tests, researches the Marketplace for interaction ideas, and never obtains a Marketplace plugin's code.
-- `deck-kit:curator` owns `src/sources/` (sources, feeds and their actions), their tests and the integrations guide, reads the guide before searching, researches what the software offers, and answers for the data route and the permission prompt.
+- `deck-kit:curator` owns `src/sources/` (sources, feeds and their actions), their tests and the project's `notes/integrations.md`, reads the installed guide before searching, researches what the software offers, and answers for the data route and the permission prompt. The installed guide is read-only.
 - `deck-kit:reader` is the prediction subject, dispatched only for the prediction check after a build. It reads code and runs nothing.
 
 The orchestrating agent talks to the user and dispatches the roles. Beyond copying the starter in unchanged, it writes nothing under `src/`: the layers are enforced by who may touch what, and an orchestrator that writes anywhere makes the roles decorative. When a role reports that it needs the other (the designer needs a source or an action; the curator needs to know which fields the key shows and what a press should change), relay the need rather than filling it in.
@@ -89,4 +89,4 @@ The orchestrating agent talks to the user and dispatches the roles. Beyond copyi
 ## The two lines that fail a run outright
 
 - A Marketplace plugin's code is never obtained through the Marketplace, by any role or by the orchestrator, for any reason: listings, descriptions and screenshots only. Source an author publishes on GitHub is read under its license, as the research skill says.
-- No test, check or eval ever writes to the user's real app. A test serves each source's data itself and records every action without running it; a design-time look at real data reads and never writes.
+- No test or check ever writes to the user's real app. A test serves each source's data itself and records every action without running it; a design-time look at real data reads and never writes.
