@@ -2,14 +2,22 @@
 
 Read this before you search. It says, for a scriptable Mac app, which route
 to take to its data and its actions, in what order, what the user will be
-asked to allow on each route, and what no route can do. Search (GitHub, npm,
-the app's own automation documentation) covers only what this guide does
-not: the packages that matter most for this problem rank far below unrelated
-results in search, which is why the guide exists.
+asked to allow on each route, and what no route can do. It settles which
+package to use, so search for packages (GitHub, npm) only where it has no
+answer: the packages that matter most for this problem rank far below
+unrelated results in search, which is why the guide exists. It does not
+settle what the software can do. An entry records what its author needed on
+the day it was written, so the research skill's five areas are explored
+either way.
 
 The guide is for the agents in deck-kit. The designer reads it when a user
-asks for a key that shows or acts on an app; the curator owns it and adds an
-entry when a deck needs an app it does not cover.
+asks for a key that shows or acts on an app. The installed guide is
+read-only: the curator keeps missing entries and corrections in the deck
+project's `notes/integrations.md`, with evidence and what remains unverified.
+The designer keeps `notes/marketplace.md`. Each writes only their own note.
+The orchestrating agent reads both notes in full before writing the proposal;
+the designer reads both notes in full before building, so findings remain
+available for the rest of the session.
 
 ## The order for a scriptable Mac app
 
@@ -30,13 +38,14 @@ for any later one in the project.
    process's own Automation permission. The reason it is second: the
    permission is then held by whatever process runs the deck, for the whole
    app, and a second app brings a second package with a second shape.
-3. **Hand-written automation last:** `osascript` or an `open` of the app's
-   URL scheme, written in the project. Only with the reason written beside
-   it, naming what the first two routes could not do. Unscoped, untyped,
-   and invisible to anything that audits what the deck may do.
+3. **Hand-written automation last:** `osascript` written in the project, or
+   `openUrl`, the framework's own action, on the app's URL scheme.
+   Only with the reason written beside it, naming what the first two
+   routes could not do. Unscoped, untyped, and invisible to anything that
+   audits what the deck may do.
 
-The route an entry recommends for each thing the scenario needs is in that
-entry; the order above is the rule the entry applies.
+Each entry says which route suits which job; the order above is the rule it
+applies.
 
 ## Design time versus runtime
 
@@ -48,13 +57,14 @@ kinds of tool must not be confused:
   prototyping: `macts` serving an app's operations as MCP tools, or an
   app's MCP server such as `@ofocus/mcp`. The designer uses them to check
   that the data route works, to preview real counts and titles, and to
-  write realistic mock data. That look is read-only, through a route whose
+  write realistic test data. That look is read-only, through a route whose
   read scope the tool enforces (for OmniFocus, `macts` with a key granted
   only `omnifocus:tasks:list`, not `@ofocus/mcp`), and only after the user
-  agrees in the conversation. In an eval run the mock stands in for it.
+  agrees in the conversation.
 - **Runtime dependencies** are libraries the source client in
   `src/sources/` imports: `@macts/omnifocus`, `@ofocus/sdk`. The deck's
-  tests never touch the real app; the source layer is mocked.
+  tests never touch the real app: a test serves each source's data itself
+  and records every action without running it.
 
 The runtime is the plugin inside the Stream Deck app, and its environment
 is minimal (`findings/04-install-path.md`): a `PATH` of the four system
@@ -62,21 +72,21 @@ directories only, no shell profile, no variable a user exported in a
 terminal. `/usr/bin/osascript` and `/usr/bin/open` are on that `PATH`.
 
 A secret the runtime needs, such as a `macts` API key, is declared by the
-source by name, `secrets: ["mactsApiKey"]`, and its fetch is handed the
-value as `secrets.mactsApiKey`; the client reads no file and no variable
-itself. The value lives in the user's secret store,
+source by name, `secrets: ["mactsApiKey"]`, or once by a group of actions,
+and its fetch or run is handed the value as `secrets.mactsApiKey`; the
+client reads no file and no variable itself. The value lives in the user's secret store,
+`userSecrets` from the framework's `@liquideck/secrets` package, which also
+provides the `liquideck-secrets` command below. The store is the directory
 `~/.config/liquideck/secrets/`, readable by the user alone, outside every
 project and so never under version control or in the packed plugin. The
-plugin and the simulator's dev run read it there. The user stores it once:
+plugin reads it there. The user stores it once:
 they copy the value, and the command `pbpaste | pnpm exec liquideck-secrets
 set mactsApiKey`, run in the deck's project, stores it from the clipboard,
 so it never appears on a command line, in a shell history or in an agent's
 transcript. macOS shows no prompt for it. Until it is stored, the source's
 refresh fails with a message naming the secret and that command, and the
-key shows what it shows without data, never a zero. A test never reads the
-store unless it hands it in, `secretStore: userSecrets`; otherwise it is
-handed a stand-in value, or the one it supplies as
-`secrets: { mactsApiKey: "…" }`.
+key shows what it shows without data, never a zero. A test runs no fetch
+and no action, so it never reads the store and needs no value.
 
 ## Permissions the user sees
 

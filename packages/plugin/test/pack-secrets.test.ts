@@ -13,11 +13,11 @@ import { userSecrets } from "@liquideck/secrets";
 import { strFromU8, unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { pack } from "../src/pack/pack.js";
-import type { PackResult } from "../src/pack/pack.js";
+import { packDeck } from "../src/pack/pack-deck.js";
+import type { PackDeckResult } from "../src/pack/pack-deck.js";
 import { storeSecret } from "./store-secret.js";
 
-const SECRET_DECK = new URL("./secret-deck/layout.ts", import.meta.url).pathname;
+const SECRET_DECK = new URL("./secret-deck/deck.ts", import.meta.url).pathname;
 
 /** A value no real secret looks like, and no file can already hold. */
 const SENTINEL = "sentinel-3b6f-not-a-real-key";
@@ -26,7 +26,7 @@ describe("pack, with the secret a source declares stored", () => {
   const realHome = process.env["HOME"];
   let home: string;
   let outDir: string;
-  let result: PackResult;
+  let result: PackDeckResult;
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), "liquideck-home-"));
@@ -36,7 +36,7 @@ describe("pack, with the secret a source declares stored", () => {
     expect(homedir()).toBe(home);
     await storeSecret(home, "mactsApiKey", SENTINEL);
     await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
-    result = await pack({ layoutModule: SECRET_DECK, outDir, profileName: "Secret deck", build: 1 });
+    result = await packDeck({ deckModule: SECRET_DECK, outDir, profileName: "Secret deck", build: 1 });
   }, 60_000);
 
   afterAll(async () => {
@@ -49,7 +49,7 @@ describe("pack, with the secret a source declares stored", () => {
     const entries = await readdir(outDir, { recursive: true, withFileTypes: true });
     const files = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
     expect(files).toContain(result.pluginFile);
-    expect(files).toContain(result.profileFile);
+    expect(files).toContain(join(result.stageDir, `${result.profilePath}.streamDeckProfile`));
     for (const file of files) {
       expect((await readFile(file)).includes(SENTINEL), file).toBe(false);
     }
@@ -57,14 +57,16 @@ describe("pack, with the secret a source declares stored", () => {
 
   it("puts the value in no entry of the plugin the app installs", async () => {
     const zipped = unzipSync(new Uint8Array(await readFile(result.pluginFile)));
-    expect(Object.keys(zipped)).toContain("com.liquideck.plugin.sdPlugin/bin/layout.js");
+    expect(Object.keys(zipped)).toContain("com.liquideck.plugin.sdPlugin/bin/deck.js");
     for (const [path, bytes] of Object.entries(zipped)) {
       expect(strFromU8(bytes, true).includes(SENTINEL), path).toBe(false);
     }
   });
 
   it("bundles the source's declaration, so the plugin knows which secret to read", async () => {
-    const layout = await readFile(join(result.stageDir, "bin", "layout.js"), "utf8");
-    expect(layout).toContain("mactsApiKey");
+    // The deck's own code lands in the chunk the deck and the describing entry shared, so the whole bundle is searched.
+    const bin = join(result.stageDir, "bin");
+    const bundled = await Promise.all((await readdir(bin)).filter((name) => name.endsWith(".js")).map((name) => readFile(join(bin, name), "utf8")));
+    expect(bundled.some((code) => code.includes("mactsApiKey"))).toBe(true);
   });
 });

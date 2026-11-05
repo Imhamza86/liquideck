@@ -1,0 +1,1532 @@
+/**
+ * The runtime: one running deck, as a surface drives it.
+ *
+ * `mountDeck` checks a deck (placements, pages, the refusals that can be
+ * decided before anything runs), draws its first frame, and returns a
+ * running deck. A surface (the plugin on the device, the simulator, the
+ * test deck) drives it through one contract, so the deck behaves the same
+ * everywhere:
+ *
+ * - **Inbound**, the surface tells the deck what the device did, as it
+ *   happens and synchronously: a key or dial went down or came up, a dial
+ *   turned, the strip was touched, the device flipped to a page, a control
+ *   appeared or disappeared, the device was replugged. The surface also
+ *   moves the deck clock with `advanceTo`. What the world reports reaches
+ *   the deck only through the `World` it was mounted with.
+ * - **Outbound**, the surface asks for a `frame()`: the image of every
+ *   control whose picture changed since the last frame, and whether
+ *   anything is moving. The deck holds the frame budget: a still control is
+ *   drawn once; a moving one on the frame tick, or on the beat when more
+ *   trees move than the app's image queue takes at the frame rate.
+ *
+ * What the running deck holds, and nothing else does:
+ *
+ * - **The clock.** One `now` for the whole deck, read on the beat (the beat
+ *   the clock is in). Expiries, `after`s, polls and reconnections happen
+ *   on the way when the clock is advanced; `nextDue` says when the next is.
+ * - **Data.** What each source last reported, whether it is stale (and
+ *   which secret is missing, when that is why), and the expected changes
+ *   laid over it. An expected change lasts from the press
+ *   until the first report *fetched after* its run finished, and is dropped
+ *   at once if the run fails or is superseded in an exclusive group.
+ * - **UI state.** One value per state definition (each definition belongs
+ *   to the deck or to one showing of a container), with its lifetime:
+ *   until changed, until it expires, or until its container closes.
+ * - **Runs**, while they matter: a run is held while it is open or while
+ *   an expected change of its is still laid over the data, and let go after.
+ *
+ * The deck reaches the world only through the `World` it was mounted with
+ * (./world.ts): runs, fetches and connections go there, so what a deck does
+ * to reality is the world's business, not a mode of the runtime.
+ *
+ * Reading is tracked. Each control's `read` (and the style's `look`, and a
+ * container's `shows`) records what it touched: the clock, the page, each
+ * source's data, each state. A control is drawn again only when one of
+ * those changed, and then only if what `read` returned differs by value
+ * from what it returned before.
+ */
+import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
+import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
+import { isMoving } from "./draw/motion.js";
+import { styleFunctions, type StyleFunctions } from "./draw/style.js";
+import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
+import { textsOf } from "./draw/texts.js";
+import type { Node } from "./draw/tree.js";
+import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
+import { schemaFor, schemaViolations } from "./schema.js";
+import { MissingSecretError } from "./secret-store.js";
+import { expectedChangeInternals, sourceInternals, type FeedInternals } from "./source.js";
+import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
+import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
+import type { Do, Effects, Feed, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
+import type { World } from "./world.js";
+
+/**
+ * How a deck is mounted.
+ *
+ * @public
+ */
+export interface MountOptions {
+  /**
+   * The deck clock when the deck mounts. The clock is set to it exactly; a
+   * view reads the beat it is in, and what is scheduled snaps to the beat.
+   */
+  readonly at: Date;
+  /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
+  readonly world: World;
+  /**
+   * Where the deck logs, one whole line each, in one of four forms:
+   *
+   * - a polled source's failed fetch or a feed's failed connection, once per
+   *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
+   *   said, or `fetched data outside its shape: <violations>` when the world
+   *   answered data outside it;
+   * - a failing source's recovery: `<source>: recovered`;
+   * - an event outside a feed's shape, dropped:
+   *   `<feed>: an event outside its shape was dropped: <violations>`;
+   * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
+   *   rejection said.
+   *
+   * Left out, the console's error stream.
+   */
+  readonly log?: (line: string) => void;
+  /**
+   * Called when the deck changed on its own, between the surface's calls: a
+   * report arrived, a run finished or failed, a connection delivered or
+   * dropped. The surface draws a frame in answer. What the surface's own
+   * calls change needs no call: the surface knows. Left out, the surface
+   * learns of such changes only by calling `frame()` on its own schedule.
+   */
+  readonly changed?: () => void;
+}
+
+/**
+ * What a control shows now.
+ *
+ * @public
+ */
+export interface ShownControl {
+  /**
+   * Its tree after the style, with animations as declared; `null` is blank.
+   * A test compares a picture drawn by the parts with the part's own tree,
+   * whole, and passes a picture the parts do not draw to
+   * {@link projectTree}, which reduces it to a {@link TreeProjection}.
+   */
+  readonly shows: Node | null;
+  /** The words in its tree, in drawing order; empty for a blank control. */
+  readonly texts: readonly string[];
+}
+
+/**
+ * A running deck, as a surface drives it.
+ *
+ * An input may throw a refusal (UI state made while pressing, a press that
+ * shows a page no page has, a page the device named that the deck lacks).
+ * A test rethrows it to its author; a surface on the device logs it and
+ * goes on.
+ *
+ * @public
+ */
+export interface MountedDeck {
+  /** The deck clock, exactly (not snapped to the beat): where `advanceTo` last moved it, or the mount's `at`. */
+  readonly clock: Date;
+  /** The name of the page showing. */
+  readonly page: string;
+
+  /**
+   * What a key of the page showing shows now.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left.
+   * @returns Its tree after the style and its words; blank (`null`, no
+   * words) where no key sits, including off the grid.
+   */
+  key(row: number, column: number): ShownControl;
+  /**
+   * What a dial's strip slice shows now: the dial's own tree, without the
+   * strip layer over it.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   * @returns Its tree after the style and its words; blank for a dial not placed.
+   */
+  dial(number: DialNumber): ShownControl;
+  /** What the strip layer shows now; its `shows` is `null` while it draws nothing or none is placed. */
+  readonly stripLayer: ShownControl;
+
+  /**
+   * A key of the page showing went down: its `down` is performed.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left. A place with no key does nothing.
+   */
+  keyDown(row: number, column: number): void;
+  /**
+   * The key came up: a tap when it was down for less than `HOLD_MS` on the
+   * deck clock, else a hold, then its `up`. A release with no down is a tap.
+   *
+   * @param row - The key's row, from 0 at the top.
+   * @param column - The key's column, from 0 at the left.
+   */
+  keyUp(row: number, column: number): void;
+  /**
+   * A dial went down. Its press is decided on release.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   */
+  dialDown(number: DialNumber): void;
+  /**
+   * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   */
+  dialUp(number: DialNumber): void;
+  /**
+   * A dial turned: its `turn` is performed.
+   *
+   * @param number - The dial, 1 to 6 from the left.
+   * @param ticks - How far, in detents: positive clockwise.
+   */
+  dialTurn(number: DialNumber, ticks: number): void;
+  /**
+   * The strip was touched over a dial's slice: the strip layer's `tap`
+   * while it draws, else that dial's `tap`.
+   *
+   * @param slice - The dial whose slice was touched, 1 to 6 from the left.
+   */
+  touch(slice: DialNumber): void;
+  /**
+   * The device flipped to a page (a swipe, or a profile switch); the deck shows it.
+   *
+   * @param name - The page's name.
+   * @throws Error when no page of the deck has that name.
+   */
+  pageShown(name: string): void;
+  /**
+   * A control came into view on the device; its image is in the next frame
+   * whether or not it changed.
+   *
+   * @param control - The key or slice.
+   */
+  appeared(control: Control): void;
+  /**
+   * A control went out of view; its images are left out of frames until it appears again.
+   *
+   * @param control - The key or slice.
+   */
+  disappeared(control: Control): void;
+  /** The device was replugged: every polled source is fetched again now, every feed connected again, and every control's image is in the next frame. */
+  replugged(): void;
+
+  /**
+   * Move the deck clock to a moment, performing on the way what falls due,
+   * on the beat. A moment not after the clock leaves it where it is.
+   *
+   * @param moment - Where the clock moves to.
+   * @throws RangeError for an invalid `Date`.
+   */
+  advanceTo(moment: Date): void;
+  /**
+   * When something next falls due: an expiry, an `after`, a poll or a reconnection.
+   *
+   * @returns The next such moment after the clock, or `undefined` when nothing is due.
+   */
+  nextDue(): Date | undefined;
+  /**
+   * The images that changed since the last frame, for the controls in view.
+   *
+   * @returns The changed images, and whether anything is moving, so the
+   * surface knows whether to come back on the frame tick.
+   */
+  frame(): Frame;
+
+  /** Stop: abort every open run and close every connection. */
+  stop(): void;
+}
+
+// ================================================================ internals
+
+/**
+ * How many controls may move and still be drawn on every frame. Past it the
+ * moving trees are drawn on the beat instead. The device check measured the
+ * rule: with 36 keys, or 42 controls, moving at 16 frames a second ("over
+ * cap → beat") the deck sent 288 and 336 images a second, kept every control
+ * moving at about 12 a second, and left no backlog (drain 267 to 302 ms
+ * against about 180 to 270 ms for one key). See
+ * `findings/08-device-checks.md`, check 2.
+ */
+const MOVING_PER_FRAME = Math.floor(IMAGES_PER_SECOND / (1000 / FRAME_MS));
+
+/** What a read touched, with the versions it saw. */
+interface Deps {
+  now: boolean;
+  page: boolean;
+  readonly sources: Map<Source<unknown>, number>;
+  readonly states: Map<StateDefinition, number>;
+}
+
+const newDeps = (): Deps => ({ now: false, page: false, sources: new Map(), states: new Map() });
+
+/** Something computed from a view, with what it read and when, so it can be told stale. */
+interface Tracked {
+  readonly deps: Deps;
+  readonly beat: number;
+  readonly page: string;
+}
+
+/** What the deck last heard from one source. */
+interface SourceState {
+  readonly source: Source<unknown>;
+  value: unknown;
+  stale: boolean;
+  /**
+   * The reason the source's last failure was logged, while it is failing;
+   * `undefined` once it has recovered. A failure is logged only when it
+   * differs from this, so an outage reads as one line, not one per attempt.
+   */
+  failure: string | undefined;
+  /**
+   * The secret the world said it could not fetch or connect without, at
+   * the last failure; `undefined` after any other failure and once data
+   * arrives. A reading reports it only while the source is stale.
+   */
+  missingSecret: MissingSecret | undefined;
+  version: number;
+  /** For a feed: the next event's number. */
+  seq: number;
+  /** For a feed: whether a connection was ever made. */
+  everConnected: boolean;
+  /** For a polled source: when the next fetch is due; `undefined` while one is in flight. */
+  nextPollAt: number | undefined;
+  /** For a feed: the connection the world holds open. */
+  connection: AbortController | undefined;
+  nextConnectAt: number | undefined;
+  backoffMs: number;
+}
+
+/** One run as the deck holds it. */
+interface Run {
+  readonly target: ActionTarget;
+  readonly action: string;
+  status: "open" | "worked" | "failed" | "superseded";
+  readonly overlays: Overlay[];
+  /** Where its finishing falls in the deck's order of events, for a run that worked. */
+  finishedAt: number | undefined;
+  readonly controller: AbortController;
+}
+
+/** One expected change laid over a source's data. */
+interface Overlay {
+  readonly run: Run;
+  readonly source: Source<unknown>;
+  readonly change: (data: unknown) => unknown;
+}
+
+/** One state's value in this deck. */
+interface StateEntry {
+  value: unknown;
+  expiresAt: number | undefined;
+}
+
+/** A timer on the deck clock, for `after`. */
+interface Timer {
+  readonly at: number;
+  readonly resolve: () => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+/** A container placed on a page, and its showing. */
+interface ContainerInstance {
+  readonly page: string;
+  readonly row: number;
+  readonly column: number;
+  readonly spec: ContainerSpec<string | number>;
+  item: string | number | undefined;
+  /** What its `shows` last read, so it is asked again only when that changed. */
+  shown: Tracked | undefined;
+  scope: ContentScope | undefined;
+  content: readonly Key[] | ((view: View) => readonly Key[]) | undefined;
+  /** The keys its content gave for this frame, when content is a function of the view. */
+  keys: (Tracked & { readonly value: readonly Key[] }) | undefined;
+}
+
+/** A cached drawing of one control. */
+interface Drawing extends Tracked {
+  /** What `read` returned, compared by value before `show` is called again. */
+  readonly it: unknown;
+  readonly tree: Node | null;
+  readonly role: string | undefined;
+  /** The tree after the style, for the look it was styled with. */
+  styled: { readonly lookVersion: number; readonly tree: Node | null } | undefined;
+}
+
+/** What is placed at one cell of a page. */
+interface Cell {
+  readonly key: Key | undefined;
+  readonly containers: readonly ContainerInstance[];
+}
+
+/** The image a control was last given, and what it was made from. */
+interface Rendered {
+  readonly styled: Node | null;
+  readonly layer: Node | null;
+  /** The moment animations were evaluated at, or `undefined` for a still tree. */
+  readonly at: number | undefined;
+  readonly image: string;
+}
+
+/** The refusal of one key placed twice whose presses change, or may change, UI state. */
+const PRESS_REFUSAL = (first: string, second: string, why: string) =>
+  `The key at ${first} is also at ${second}, and ${why}, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
+
+/**
+ * The refusal of two different actions with one name. The deck tells actions
+ * apart by name (`fired`, `failRun` and its log all do), so two with one name
+ * could not be told apart; `first` and `second` say where each is fired.
+ */
+const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
+  `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
+    name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
+  }`;
+
+/** Whether effects are a list rather than one `Do`. */
+const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
+
+/**
+ * A press's effects as a list. Besides `undefined`, the nothing a condition
+ * yields (`session && focusSession(id)`) is no effect too.
+ */
+const effectsOf = (effects: Effects | false | null | "" | 0): readonly Do[] =>
+  effects === undefined || effects === false || effects === null || effects === "" || effects === 0 ? [] : isList(effects) ? effects : [effects];
+
+/** An abort's reason as the error `after` rejects with. */
+const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
+
+const isMessage = (effect: Do) => doTarget(effect).kind === "message";
+
+/** Every `Do` a press holds when it is a value, not a function. */
+const valueEffects = (press: Press<unknown>): readonly Do[] => (typeof press === "function" ? [] : effectsOf(press));
+
+/** The six dials, in order. */
+const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
+
+/**
+ * Whether two values are the same by value: primitives by `Object.is`,
+ * dates by their time, arrays element by element, plain objects key by key,
+ * and anything else (a function, a class instance) by identity. What `read`
+ * returns is compared this way, so a key whose read came to the same thing
+ * is not shown again.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((each, index) => sameValue(each, b[index]));
+  }
+  const protoA: unknown = Object.getPrototypeOf(a);
+  const protoB: unknown = Object.getPrototypeOf(b);
+  if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  const recordB = b as Record<string, unknown>;
+  return keysA.every((key) => Object.hasOwn(recordB, key) && sameValue((a as Record<string, unknown>)[key], recordB[key]));
+}
+
+const runnings = new WeakMap<MountedDeck, Running>();
+
+/**
+ * What a running deck holds, for the runtime's own tests; not part of the
+ * authoring API or the surface contract.
+ *
+ * @param deck - A running deck from `mountDeck`.
+ * @returns How many runs it holds: open, or with an expected change still laid over the data.
+ */
+export function heldRuns(deck: MountedDeck): number {
+  const running = runnings.get(deck);
+  if (running === undefined) throw new TypeError("This deck was not mounted by mountDeck.");
+  return running.heldCount();
+}
+
+/**
+ * Mount a deck: check it, draw its first frame, and start it.
+ *
+ * @param deck - The deck, from `defineDeck`.
+ * @param options - When the clock starts, the world, the log, and what to call when the deck changed on its own.
+ * @returns The running deck.
+ * @throws Error with the deck's refusals: a deck with no page, placements
+ * off the grid or overlapping (but a container over keys), a dial or strip
+ * layer placed on a page, two pages with one name, two sources or feeds
+ * with one name (refused when the second is first read: at mount for every
+ * one a control reads while the first frame draws, later for one read only
+ * after other data arrived), a page that `start` or a
+ * press value names but no page has, a key placed twice whose presses
+ * change UI state or are functions, two different actions with one name
+ * (refused at mount among the presses that are values, and at the first
+ * press that fires the second among those that are functions), and UI
+ * state made while the first frame draws.
+ *
+ * @public
+ */
+export function mountDeck(deck: Deck, options: MountOptions): MountedDeck {
+  const running = new Running(deckSpec(deck), options);
+  runnings.set(running.mounted, running);
+  return running.mounted;
+}
+
+class Running {
+  readonly mounted: MountedDeck;
+  private clock: number;
+  private page: string;
+  private readonly spec: DeckSpec;
+  private readonly world: World;
+  private readonly log: (line: string) => void;
+  private readonly changed: () => void;
+  private readonly pageNames: ReadonlySet<string>;
+  private readonly cells = new Map<string, Map<string, Cell>>();
+  private readonly containers = new Map<string, readonly ContainerInstance[]>();
+  /** Where each placed key sits, as `page row,column`, in page order. */
+  private readonly places = new Map<Key, string[]>();
+  private readonly sourceStates = new Map<Source<unknown>, SourceState>();
+  /** The source or feed each name has been read as, so two with one name are refused. */
+  private readonly sourceNames = new Map<string, Source<unknown>>();
+  private readonly overlays = new Map<Source<unknown>, Overlay[]>();
+  private readonly values = new Map<StateDefinition, StateEntry>();
+  private readonly stateVersions = new Map<StateDefinition, number>();
+  private readonly openScopes = new Set<ContentScope>();
+  /** Runs still open, or whose expected change is still laid over the data. */
+  private readonly held = new Set<Run>();
+  private readonly timers = new Set<Timer>();
+  private readonly keyDrawings = new WeakMap<Key, Drawing>();
+  private readonly dialDrawings = new Map<DialNumber, Drawing>();
+  private layerDrawing: Drawing | undefined;
+  private look: (Tracked & { readonly value: unknown }) | undefined;
+  private lookVersion = 0;
+  /** When each key or dial went down, by control id, for the press measured on release. */
+  private readonly downAt = new Map<string, number>();
+  /** Controls out of view on the device, whose images frames leave out. */
+  private readonly hidden = new Set<string>();
+  /** Controls whose image goes in the next frame whether or not it changed. */
+  private readonly resend = new Set<string>();
+  /** What each control was last given, by control id. */
+  private readonly rendered = new Map<string, Rendered>();
+  /**
+   * Counts up whenever something a view could read changed (a source, a
+   * state, the page, the beat), so work done once per state of the deck
+   * (resolving containers) can tell it has been done.
+   */
+  private revision = 0;
+  private resolvedAt = -1;
+  /**
+   * The deck's order of events: a run finishing and a fetch starting each
+   * take the next number, so "fetched after the run finished" is decided by
+   * order, not by the clock, which two events at one moment share.
+   */
+  private order = 0;
+  private stopped = false;
+
+  constructor(spec: DeckSpec, options: MountOptions) {
+    this.spec = spec;
+    this.clock = options.at.getTime();
+    this.world = options.world;
+    this.log = options.log ?? ((line) => { console.error(line); });
+    this.changed = options.changed ?? (() => undefined);
+    this.pageNames = this.checkPages();
+    const startPage = spec.start === undefined ? spec.pages[0]?.name : spec.start(new Date(this.beat()));
+    if (startPage === undefined) throw new Error("A deck needs at least one page.");
+    this.refuseUnknownPage(startPage, "The deck's start");
+    this.page = startPage;
+    this.checkPresses();
+    this.mounted = this.face();
+    this.drawEverything();
+    this.fireDue();
+  }
+
+  heldCount(): number {
+    return this.held.size;
+  }
+
+  // ------------------------------------------------------------ checks
+
+  /** Place every control, refusing what the grid and the pages forbid. */
+  private checkPages(): ReadonlySet<string> {
+    const names = new Set<string>();
+    for (const page of this.spec.pages) {
+      if (names.has(page.name)) throw new Error(`Two pages are named ${JSON.stringify(page.name)}. Give each page its own name.`);
+      names.add(page.name);
+      const cells = new Map<string, { key: Key | undefined; containers: ContainerInstance[] }>();
+      const instances: ContainerInstance[] = [];
+      const cellAt = (row: number, column: number) => {
+        const id = `${String(row)},${String(column)}`;
+        let cell = cells.get(id);
+        if (cell === undefined) {
+          cell = { key: undefined, containers: [] };
+          cells.set(id, cell);
+        }
+        return cell;
+      };
+      for (const placement of pagePlacements(page)) {
+        for (const { row, column, control } of placementsOf(placement)) {
+          const where = `${page.name} ${String(row)},${String(column)}`;
+          const kind = controlSpec(control);
+          const rows = kind.kind === "container" ? kind.spec.area.rows : 1;
+          const columnsWide = kind.kind === "container" ? kind.spec.area.columns : 1;
+          if (!Number.isInteger(row) || !Number.isInteger(column) || row < 0 || column < 0 || row + rows > DEVICE.keys.rows || column + columnsWide > DEVICE.keys.columns) {
+            throw new Error(
+              `The ${kind.kind} at ${where} does not fit on the deck, which has ${String(DEVICE.keys.rows)} rows and ${String(DEVICE.keys.columns)} columns of keys, numbered from 0.`,
+            );
+          }
+          if (kind.kind === "key") {
+            const cell = cellAt(row, column);
+            if (cell.key !== undefined) throw new Error(`Two keys are placed at ${where}. Place one key at each place; a container may cover keys.`);
+            cell.key = control as Key;
+            const placesOfKey = this.places.get(control as Key) ?? [];
+            placesOfKey.push(where);
+            this.places.set(control as Key, placesOfKey);
+          } else if (kind.kind === "container") {
+            const instance: ContainerInstance = { page: page.name, row, column, spec: kind.spec, item: undefined, shown: undefined, scope: undefined, content: undefined, keys: undefined };
+            for (let down = 0; down < rows; down += 1) {
+              for (let across = 0; across < columnsWide; across += 1) {
+                const cell = cellAt(row + down, column + across);
+                const other = cell.containers[0];
+                if (other !== undefined) {
+                  throw new Error(`The container at ${where} overlaps the container at ${page.name} ${String(other.row)},${String(other.column)}. Containers may cover keys, not each other.`);
+                }
+                cell.containers.push(instance);
+              }
+            }
+            instances.push(instance);
+          } else {
+            throw new Error(`Only keys and containers are placed on a page; the ${kind.kind} at ${where} belongs in defineDeck.`);
+          }
+        }
+      }
+      this.cells.set(page.name, cells);
+      this.containers.set(page.name, instances);
+    }
+    return names;
+  }
+
+  /** The action each name stands for, and where it was first seen fired. */
+  private readonly actionsByName = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+
+  /**
+   * Record that `effect` fires its action, if it is one, under that action's
+   * name. A name stands for one action: a different action with the same name
+   * is refused, whereas the same action again is fine.
+   */
+  private claimActionName(effect: Do, where: string): void {
+    const target = doTarget(effect);
+    if (target.kind !== "action") return;
+    const known = this.actionsByName.get(target.name);
+    if (known === undefined) this.actionsByName.set(target.name, { target, where });
+    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
+  }
+
+  private refuseUnknownPage(name: string, who: string): void {
+    if (!this.pageNames.has(name)) {
+      throw new Error(`${who} shows the page ${JSON.stringify(name)}, but no page has that name. The pages are ${[...this.pageNames].map((each) => JSON.stringify(each)).join(", ")}.`);
+    }
+  }
+
+  /**
+   * What can be decided before anything runs: a value press naming an
+   * unknown page, and one key placed twice whose presses could change UI
+   * state. A press that is a value is read: it is refused when it sends a
+   * message. A press that is a function cannot be read, so a key placed
+   * twice may not have one: the refusal is decided here, at mount, never on
+   * the device at press time.
+   */
+  private checkPresses(): void {
+    const check = (presses: readonly (Press<unknown> | undefined)[], who: string) => {
+      for (const press of presses) {
+        if (press === undefined) continue;
+        for (const effect of valueEffects(press)) {
+          this.claimActionName(effect, `${who.charAt(0).toLowerCase()}${who.slice(1)}`);
+          const target = doTarget(effect);
+          if (target.kind === "page") this.refuseUnknownPage(target.page, who);
+        }
+      }
+    };
+    for (const [placed, where] of this.places) {
+      const { spec } = controlSpec(placed);
+      const presses = [spec.tap, spec.hold, spec.down, spec.up].filter((press) => press !== undefined);
+      check(presses, `The key at ${where[0] ?? ""}`);
+      const [first, second] = where;
+      if (first === undefined || second === undefined) continue;
+      if (presses.some((press) => valueEffects(press).some(isMessage))) throw new Error(PRESS_REFUSAL(first, second, "its presses change UI state"));
+      if (presses.some((press) => typeof press === "function")) {
+        throw new Error(PRESS_REFUSAL(first, second, "its presses are functions, so they may change UI state"));
+      }
+    }
+    for (const [number, dialControl] of Object.entries(this.spec.dials ?? {})) {
+      const { spec } = controlSpec(dialControl);
+      check([spec.press, spec.hold, spec.tap], `Dial ${number}`);
+    }
+    if (this.spec.strip !== undefined) check([controlSpec(this.spec.strip).spec.tap], "The strip layer");
+  }
+
+  // ------------------------------------------------------------ the clock
+
+  /** The deck clock on the beat: the beat the exact clock is in. */
+  private beat(): number {
+    return beatAtOrBefore(this.clock);
+  }
+
+  private now(): Date {
+    return new Date(this.beat());
+  }
+
+  /**
+   * The earliest moment after the exact clock at which something falls due,
+   * if any. A container on the page showing whose `shows` read the clock
+   * makes the next beat due: it closes, or opens, on the beat its answer
+   * changes, whether or not anything is drawn then.
+   */
+  private nextDue(): number | undefined {
+    let next: number | undefined;
+    const consider = (at: number | undefined) => {
+      if (at !== undefined && at > this.clock && (next === undefined || at < next)) next = at;
+    };
+    if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
+    for (const entry of this.values.values()) consider(entry.expiresAt);
+    for (const timer of this.timers) consider(timer.at);
+    for (const state of this.sourceStates.values()) {
+      consider(state.nextPollAt);
+      consider(state.nextConnectAt);
+    }
+    return next;
+  }
+
+  /** Perform what is due at the clock: expiries, timers, polls and connections, and containers whose answer may have changed. */
+  private fireDue(): void {
+    this.resolveContainers();
+    for (const [definition, entry] of this.values) {
+      if (entry.expiresAt !== undefined && entry.expiresAt <= this.clock) this.resetState(definition);
+    }
+    for (const timer of [...this.timers]) {
+      if (timer.at <= this.clock) {
+        this.timers.delete(timer);
+        timer.resolve();
+      }
+    }
+    if (!this.stopped) {
+      for (const state of this.sourceStates.values()) {
+        if (state.nextPollAt !== undefined && state.nextPollAt <= this.clock) this.poll(state);
+        if (state.nextConnectAt !== undefined && state.nextConnectAt <= this.clock) this.connect(state);
+      }
+    }
+  }
+
+  private setClock(ms: number): void {
+    const before = this.beat();
+    this.clock = ms;
+    if (this.beat() !== before) this.touched();
+  }
+
+  private advanceTo(moment: Date): void {
+    const target = moment.getTime();
+    if (Number.isNaN(target)) throw new RangeError("advanceTo takes a moment; got an invalid Date.");
+    if (target <= this.clock) return;
+    for (;;) {
+      const next = this.nextDue();
+      if (next === undefined || next > target) break;
+      this.setClock(next);
+      this.fireDue();
+    }
+    this.setClock(target);
+    this.fireDue();
+  }
+
+  /** Something a view could read changed. */
+  private touched(): void {
+    this.revision += 1;
+  }
+
+  // ------------------------------------------------------------ the view
+
+  /**
+   * A view of the deck now. Given `deps`, it records what it touched: the
+   * clock and the page through their getters, so only a read marks them.
+   */
+  private view(deps: Deps | undefined): View {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the view's getters read the running deck
+    const self = this;
+    return {
+      get now() {
+        if (deps !== undefined) deps.now = true;
+        return self.now();
+      },
+      get page() {
+        if (deps !== undefined) deps.page = true;
+        return self.page;
+      },
+      data<Data>(source: Source<Data>): Reading<Data> {
+        const state = self.sourceState(source);
+        deps?.sources.set(source, state.version);
+        return self.reading(state) as Reading<Data>;
+      },
+      state<S>(ref: StateRef<S>): S {
+        const definition = stateDefinition(ref);
+        deps?.states.set(definition, self.stateVersions.get(definition) ?? 0);
+        return self.valueOf(definition) as S;
+      },
+    };
+  }
+
+  private reading(state: SourceState): Reading<unknown> {
+    const overlays = this.overlays.get(state.source) ?? [];
+    let value = state.value;
+    if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
+    return { value, stale: state.stale, expected: overlays.length > 0, missingSecret: state.stale ? state.missingSecret : undefined };
+  }
+
+  /**
+   * What the deck knows of a source, starting its polling or connection the
+   * first time it is asked. A source first read while drawing or pressing
+   * is fetched or connected once that read is over, not at the next moment
+   * something falls due, so a control that starts reading it does not wait
+   * for the clock to move.
+   */
+  private sourceState(source: Source<unknown>): SourceState {
+    let state = this.sourceStates.get(source);
+    if (state === undefined) {
+      const internals = sourceInternals(source);
+      const named = this.sourceNames.get(source.name);
+      if (named !== undefined && named !== source) {
+        throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
+      }
+      this.sourceNames.set(source.name, source);
+      const created: SourceState = {
+        source,
+        value: undefined,
+        stale: false,
+        failure: undefined,
+        missingSecret: undefined,
+        version: 0,
+        seq: 1,
+        everConnected: false,
+        nextPollAt: internals.kind === "polled" ? this.clock : undefined,
+        connection: undefined,
+        nextConnectAt: internals.kind === "feed" ? this.clock : undefined,
+        backoffMs: 1_000,
+      };
+      state = created;
+      this.sourceStates.set(source, created);
+      queueMicrotask(() => {
+        if (this.stopped) return;
+        const due = (at: number | undefined) => at !== undefined && at <= this.clock;
+        if (!due(created.nextPollAt) && !due(created.nextConnectAt)) return;
+        if (due(created.nextPollAt)) this.poll(created);
+        if (due(created.nextConnectAt)) this.connect(created);
+        this.changed();
+      });
+    }
+    return state;
+  }
+
+  private nextInOrder(): number {
+    this.order += 1;
+    return this.order;
+  }
+
+  private bumpSource(state: SourceState): void {
+    state.version += 1;
+    this.touched();
+  }
+
+  // ------------------------------------------------------------ UI state
+
+  private valueOf(definition: StateDefinition): unknown {
+    if (definition.scope !== undefined && !this.openScopes.has(definition.scope)) return definition.initial;
+    const entry = this.values.get(definition);
+    return entry === undefined ? definition.initial : entry.value;
+  }
+
+  private bumpState(definition: StateDefinition): void {
+    this.stateVersions.set(definition, (this.stateVersions.get(definition) ?? 0) + 1);
+    this.touched();
+  }
+
+  private resetState(definition: StateDefinition): void {
+    if (this.values.delete(definition)) this.bumpState(definition);
+  }
+
+  private sendMessage(definition: StateDefinition, handler: string, effect: Do): void {
+    // A message for a container showing that has closed has no owner left to change.
+    if (definition.scope !== undefined && !this.openScopes.has(definition.scope)) return;
+    const handle = definition.on[handler];
+    if (handle === undefined) throw new Error(`${definition.name} has no message ${JSON.stringify(handler)}.`);
+    const value = handle(this.valueOf(definition), { now: this.now(), payload: doPayload(effect).payload });
+    const ends = definition.expires?.(value);
+    const expiresAt = ends === undefined ? undefined : snapToBeat(ends).getTime();
+    if (expiresAt !== undefined && expiresAt <= this.clock) this.values.delete(definition);
+    else this.values.set(definition, { value, expiresAt });
+    this.bumpState(definition);
+  }
+
+  // ------------------------------------------------------------ data from the world
+
+  /**
+   * A report of data: drop the expected changes of runs that finished before
+   * this report's fetch started, then take the data.
+   *
+   * @param fetchedFrom - Where the fetch's start falls in the deck's order of events.
+   */
+  private takeReport(state: SourceState, value: unknown, fetchedFrom: number): void {
+    for (const run of [...this.held]) {
+      if (run.finishedAt !== undefined && run.finishedAt <= fetchedFrom) this.dropOverlays(run, state.source);
+    }
+    state.value = value;
+    state.stale = false;
+    state.missingSecret = undefined;
+    this.bumpSource(state);
+  }
+
+  private dropOverlays(run: Run, source?: Source<unknown>): void {
+    for (let index = run.overlays.length - 1; index >= 0; index -= 1) {
+      const overlay = run.overlays[index];
+      if (overlay !== undefined && (source === undefined || overlay.source === source)) {
+        run.overlays.splice(index, 1);
+        const laid = this.overlays.get(overlay.source);
+        if (laid !== undefined) {
+          laid.splice(laid.indexOf(overlay), 1);
+          if (laid.length === 0) this.overlays.delete(overlay.source);
+        }
+        this.bumpSource(this.sourceState(overlay.source));
+      }
+    }
+    this.release(run);
+  }
+
+  /** Let a run go once it is neither open nor laying an expected change over the data. */
+  private release(run: Run): void {
+    if (run.status !== "open" && run.overlays.length === 0) this.held.delete(run);
+  }
+
+  private receive(state: SourceState, event: unknown): void {
+    const internals = sourceInternals(state.source) as FeedInternals;
+    const violations = schemaViolations(schemaFor(state.source.shape), event);
+    if (violations.length > 0) {
+      this.log(`${state.source.name}: an event outside its shape was dropped: ${violations.join("; ")}`);
+      return;
+    }
+    const stamped = { ...(event as object), at: this.now(), seq: state.seq };
+    state.seq += 1;
+    const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
+    this.takeReport(state, kept, this.nextInOrder());
+  }
+
+  private markConnected(state: SourceState): void {
+    if (!state.everConnected) {
+      state.everConnected = true;
+      state.value = [];
+    }
+    state.stale = false;
+    this.bumpSource(state);
+  }
+
+  /**
+   * Fetch a polled source once through the world. The next fetch is due one
+   * cadence after this one answers, so a slow fetch is never doubled. Data
+   * outside the source's shape is a failed fetch: the source keeps its last
+   * data, marked stale, and the log says what was outside. A failure is
+   * logged once, again only when its reason changes, and a recovery is logged
+   * once. A fetch the world refused for a missing secret puts that secret on
+   * the source's reading.
+   */
+  private poll(state: SourceState): void {
+    const internals = sourceInternals(state.source);
+    if (internals.kind !== "polled") return;
+    state.nextPollAt = undefined;
+    const startedAt = this.nextInOrder();
+    const cadence = internals.definition.cadenceMs;
+    const failed = (why: string, missingSecret?: MissingSecret) => {
+      state.stale = true;
+      state.missingSecret = missingSecret;
+      this.bumpSource(state);
+      this.logFailure(state, why);
+    };
+    this.world.fetch(state.source).then(
+      (data) => {
+        if (this.stopped) return;
+        state.nextPollAt = this.clock + cadence;
+        const violations = schemaViolations(schemaFor(state.source.shape), data);
+        if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
+        else {
+          this.logRecovery(state);
+          this.takeReport(state, data, startedAt);
+        }
+        this.changed();
+      },
+      (error: unknown) => {
+        if (this.stopped) return;
+        state.nextPollAt = this.clock + cadence;
+        failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
+        this.changed();
+      },
+    );
+  }
+
+  /** Log a source's failure unless the log already says the source is failing for this same reason. */
+  private logFailure(state: SourceState, why: string): void {
+    if (state.failure === why) return;
+    state.failure = why;
+    this.log(`${state.source.name}: ${why}`);
+  }
+
+  /**
+   * Log, once, that a failing source is working again: a polled source's
+   * fetch gave data in its shape, a feed delivered an event. Nothing is
+   * logged for a source that was not failing.
+   */
+  private logRecovery(state: SourceState): void {
+    if (state.failure === undefined) return;
+    state.failure = undefined;
+    this.log(`${state.source.name}: recovered`);
+  }
+
+  /**
+   * Connect a feed through the world, and connect again when the connection
+   * ends or fails. A connection the world refused for a missing secret puts
+   * that secret on the feed's reading.
+   */
+  private connect(state: SourceState): void {
+    state.nextConnectAt = undefined;
+    const controller = new AbortController();
+    state.connection = controller;
+    this.markConnected(state);
+    const again = (failed: boolean, why?: string, missingSecret?: MissingSecret) => {
+      if (this.stopped || state.connection !== controller) return;
+      state.connection = undefined;
+      state.stale = true;
+      state.missingSecret = missingSecret;
+      this.bumpSource(state);
+      if (why !== undefined) this.logFailure(state, why);
+      state.nextConnectAt = this.clock + state.backoffMs;
+      state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
+      this.changed();
+    };
+    this.world
+      .connect(state.source as Feed<unknown>, {
+        emit: (event) => {
+          if (state.connection === controller && !controller.signal.aborted) {
+            state.backoffMs = 1_000;
+            this.logRecovery(state);
+            this.receive(state, event);
+            this.changed();
+          }
+        },
+        signal: controller.signal,
+      })
+      .then(
+        () => { again(false); },
+        (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
+      );
+  }
+
+  /** The device was replugged: fetch every polled source now, connect every feed again, and show everything again. */
+  private replugged(): void {
+    for (const state of this.sourceStates.values()) {
+      const internals = sourceInternals(state.source);
+      if (internals.kind === "polled") {
+        // Fetched again even with a fetch in flight: one that hangs on the old connection would otherwise end polling for good.
+        state.nextPollAt = this.clock;
+      } else {
+        const connection = state.connection;
+        state.connection = undefined;
+        connection?.abort(new Error("The device was replugged."));
+        state.backoffMs = 1_000;
+        state.nextConnectAt = this.clock;
+      }
+    }
+    for (const id of this.rendered.keys()) this.resend.add(id);
+    this.fireDue();
+  }
+
+  // ------------------------------------------------------------ runs
+
+  private startRun(target: ActionTarget, effect: Do): void {
+    const { hasPayload, payload } = doPayload(effect);
+    if (target.group.exclusive) {
+      for (const run of this.held) {
+        if (run.target.group === target.group && run.status === "open") this.supersede(run);
+      }
+    }
+    const run: Run = { target, action: target.name, status: "open", overlays: [], finishedAt: undefined, controller: new AbortController() };
+    for (const expected of expectedChangesOf(target.expect?.(payload))) {
+      const { source, change } = expectedChangeInternals(expected);
+      const overlay: Overlay = { run, source, change };
+      run.overlays.push(overlay);
+      const laid = this.overlays.get(source) ?? [];
+      laid.push(overlay);
+      this.overlays.set(source, laid);
+      this.bumpSource(this.sourceState(source));
+    }
+    this.held.add(run);
+    this.perform(run, payload, hasPayload);
+  }
+
+  private supersede(run: Run): void {
+    run.status = "superseded";
+    run.controller.abort(new Error(`${run.action} was superseded by another run of its group.`));
+    this.dropOverlays(run);
+  }
+
+  private finishRun(run: Run): void {
+    run.status = "worked";
+    run.finishedAt = this.nextInOrder();
+    this.release(run);
+  }
+
+  private failRunWith(run: Run, message: string): void {
+    run.status = "failed";
+    this.log(`${run.action} failed: ${message}`);
+    this.dropOverlays(run);
+  }
+
+  /** Hand a run to the world with its context, then perform what it resolves to. */
+  private perform(run: Run, payload: unknown, hasPayload: boolean): void {
+    const { signal } = run.controller;
+    const after = (ms: number, options?: { readonly exact?: boolean }) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(abortError(signal));
+          return;
+        }
+        const at = options?.exact === true ? this.clock + ms : beatAtOrAfter(this.clock + ms);
+        const timer: Timer = { at, resolve, reject };
+        this.timers.add(timer);
+        signal.addEventListener("abort", () => {
+          this.timers.delete(timer);
+          reject(abortError(signal));
+        }, { once: true });
+      });
+    const context: Omit<RunContext<string>, "secrets"> = { now: this.now(), signal, after };
+    this.world
+      .perform({
+        action: run.action,
+        payload,
+        hasPayload,
+        secrets: run.target.group.secrets,
+        expects: run.overlays.map((overlay) => overlay.source),
+        run: run.target.run,
+        context,
+      })
+      .then(
+        (next) => {
+          if (run.status !== "open" || this.stopped) return;
+          this.finishRun(run);
+          const chained = effectsOf(next);
+          try {
+            for (const effect of chained) this.claimActionName(effect, `the run of ${run.action}`);
+          } catch (error) {
+            this.log(error instanceof Error ? error.message : String(error));
+            this.changed();
+            return;
+          }
+          for (const effect of chained) this.performEffect(effect);
+          this.changed();
+        },
+        (error: unknown) => {
+          if (run.status !== "open" || this.stopped) return;
+          this.failRunWith(run, error instanceof Error ? error.message : String(error));
+          this.changed();
+        },
+      );
+  }
+
+  // ------------------------------------------------------------ performing
+
+  /** Perform one `Do`: start a run, send a message, or show a page. */
+  private performEffect(effect: Do): void {
+    const target: DoTarget = doTarget(effect);
+    if (target.kind === "action") this.startRun(target, effect);
+    else if (target.kind === "message") this.sendMessage(target.state as StateDefinition, target.handler, effect);
+    else {
+      this.refuseUnknownPage(target.page, "A press");
+      this.showPage(target.page);
+    }
+  }
+
+  private showPage(name: string): void {
+    if (this.page === name) return;
+    this.page = name;
+    this.touched();
+  }
+
+  /** Evaluate a press of a control, in the pressing phase, and perform its effects in order. */
+  private press<It>(read: ((view: View) => It) | undefined, press: Press<It> | undefined, what: string): void {
+    if (press === undefined) return;
+    const phase: Phase = { kind: "pressing", what };
+    const effects = inPhase(phase, () => {
+      const view = this.view(undefined);
+      const it = read === undefined ? (undefined as It) : read(view);
+      return effectsOf(typeof press === "function" ? press(it, view) : press);
+    });
+    // All are checked before any is performed, so a refused press does nothing.
+    for (const effect of effects) this.claimActionName(effect, what);
+    for (const effect of effects) this.performEffect(effect);
+  }
+
+  // ------------------------------------------------------------ containers
+
+  /** Open, close or re-key every container on the page showing, once per state of the deck. */
+  private resolveContainers(): void {
+    if (this.resolvedAt === this.revision) return;
+    for (const instance of this.containers.get(this.page) ?? []) this.resolveContainer(instance);
+    this.resolvedAt = this.revision;
+  }
+
+  private resolveContainer(instance: ContainerInstance): void {
+    if (instance.shown !== undefined && this.fresh(instance.shown)) return;
+    const where = `the container at ${instance.page} ${String(instance.row)},${String(instance.column)}`;
+    const deps = newDeps();
+    const item = inPhase({ kind: "drawing", what: where }, () => instance.spec.shows(this.view(deps)));
+    instance.shown = { deps, beat: this.beat(), page: this.page };
+    if (item === instance.item) return;
+    if (instance.scope !== undefined) {
+      this.openScopes.delete(instance.scope);
+      for (const definition of instance.scope.made) this.resetState(definition);
+    }
+    instance.item = item;
+    instance.scope = undefined;
+    instance.content = undefined;
+    instance.keys = undefined;
+    if (item === undefined) return;
+    const scope: ContentScope = { made: [] };
+    instance.scope = scope;
+    this.openScopes.add(scope);
+    instance.content = inPhase({ kind: "content", scope }, () => instance.spec.content(item));
+  }
+
+  /** The keys a showing container lays over its area, in reading order; content that is a function of the view runs once per state of the deck. */
+  private containerKeys(instance: ContainerInstance): readonly Key[] {
+    const content = instance.content;
+    if (content === undefined) return [];
+    if (typeof content !== "function") return content;
+    if (instance.keys !== undefined && this.fresh(instance.keys)) return instance.keys.value;
+    const where = `the container at ${instance.page} ${String(instance.row)},${String(instance.column)}`;
+    const deps = newDeps();
+    const value = inPhase({ kind: "drawing", what: where }, () => content(this.view(deps)));
+    instance.keys = { deps, beat: this.beat(), page: this.page, value };
+    return value;
+  }
+
+  /** The key at a cell of a page: a showing container's, else the one placed there. Containers show only on the page showing. */
+  private keyAt(page: string, row: number, column: number): Key | undefined {
+    const cell = this.cells.get(page)?.get(`${String(row)},${String(column)}`);
+    if (page === this.page) {
+      const showing = cell?.containers.find((instance) => instance.item !== undefined);
+      if (showing !== undefined) {
+        const index = (row - showing.row) * showing.spec.area.columns + (column - showing.column);
+        return this.containerKeys(showing)[index];
+      }
+    }
+    return cell?.key;
+  }
+
+  // ------------------------------------------------------------ drawing
+
+  /** The deck's style's functions, or `undefined` for a deck without a style. */
+  private get style(): StyleFunctions | undefined {
+    return this.spec.style === undefined ? undefined : styleFunctions(this.spec.style);
+  }
+
+  /** The style's look for this frame, computed again only when what it read changed, and counted as new only when its value is. */
+  private currentLook(): unknown {
+    const style = this.style;
+    if (style === undefined) return undefined;
+    if (this.look !== undefined && this.fresh(this.look)) return this.look.value;
+    const deps = newDeps();
+    const value = inPhase({ kind: "drawing", what: "the style's look" }, () => style.look(this.view(deps)));
+    if (this.look === undefined || !sameValue(this.look.value, value)) this.lookVersion += 1;
+    this.look = { deps, beat: this.beat(), page: this.page, value };
+    return value;
+  }
+
+  /** Whether something computed from the view would read the same now. */
+  private fresh(drawn: Tracked): boolean {
+    if (drawn.deps.now && drawn.beat !== this.beat()) return false;
+    if (drawn.deps.page && drawn.page !== this.page) return false;
+    for (const [source, version] of drawn.deps.sources) if (this.sourceState(source).version !== version) return false;
+    for (const [definition, version] of drawn.deps.states) if ((this.stateVersions.get(definition) ?? 0) !== version) return false;
+    return true;
+  }
+
+  /**
+   * Draw a control through its cache: `read` tracked, and `look` and `role`
+   * only when what `read` returned differs by value from last time.
+   */
+  private draw<It>(cached: Drawing | undefined, what: string, read: ((view: View) => It) | undefined, look: (it: It) => Node | null, role: (it: It) => string | undefined): Drawing {
+    if (cached !== undefined && this.fresh(cached)) return cached;
+    const deps = newDeps();
+    return inPhase({ kind: "drawing", what }, () => {
+      const it = read === undefined ? (undefined as It) : read(this.view(deps));
+      const same = cached !== undefined && sameValue(cached.it, it);
+      return {
+        deps,
+        beat: this.beat(),
+        page: this.page,
+        it,
+        tree: same ? cached.tree : look(it),
+        role: same ? cached.role : role(it),
+        styled: same ? cached.styled : undefined,
+      };
+    });
+  }
+
+  /** A drawing after the style, kept with the drawing for the look it was styled with. */
+  private styled(drawing: Drawing, apply: (style: StyleFunctions, tree: Node, role: string | undefined, look: unknown) => Node | null): Node | null {
+    const style = this.style;
+    const tree = drawing.tree;
+    if (tree === null || style === undefined) return tree;
+    const look = this.currentLook();
+    if (drawing.styled?.lookVersion === this.lookVersion) return drawing.styled.tree;
+    const result = inPhase({ kind: "drawing", what: "the style" }, () => apply(style, tree, drawing.role, look));
+    drawing.styled = { lookVersion: this.lookVersion, tree: result };
+    return result;
+  }
+
+  private shown(tree: Node | null): ShownControl {
+    return { shows: tree, texts: textsOf(tree) };
+  }
+
+  /** The styled tree of the key at a cell of a page, or `null` for an empty cell. */
+  private keyTree(page: string, row: number, column: number): Node | null {
+    this.resolveContainers();
+    const found = this.keyAt(page, row, column);
+    if (found === undefined) return null;
+    const spec: KeySpec<unknown> = controlSpec(found).spec;
+    const drawing = this.draw(
+      this.keyDrawings.get(found),
+      `the key at ${page} ${String(row)},${String(column)}`,
+      spec.read?.bind(spec),
+      (it) => spec.show(it),
+      (it) => (typeof spec.role === "function" ? spec.role(it) : spec.role)?.name,
+    );
+    this.keyDrawings.set(found, drawing);
+    return this.styled(drawing, (style, tree, role, look) => style.key(tree, role, look));
+  }
+
+  private dialSpec(number: DialNumber): DialSpec<unknown> | undefined {
+    const placed: Dial | undefined = this.spec.dials?.[number];
+    return placed === undefined ? undefined : controlSpec(placed).spec;
+  }
+
+  /** The styled tree of a dial's slice, or `null` for a dial not placed. */
+  private dialTree(number: DialNumber): Node | null {
+    this.resolveContainers();
+    const spec = this.dialSpec(number);
+    if (spec === undefined) return null;
+    const drawing = this.draw(this.dialDrawings.get(number), `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.show(it), () => spec.role?.name);
+    this.dialDrawings.set(number, drawing);
+    return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
+  }
+
+  private layerSpec(): StripLayerSpec<unknown> | undefined {
+    return this.spec.strip === undefined ? undefined : controlSpec(this.spec.strip).spec;
+  }
+
+  /** The styled tree of the strip layer, or `null` while it draws nothing. */
+  private layerTree(): Node | null {
+    this.resolveContainers();
+    const spec = this.layerSpec();
+    if (spec === undefined) return null;
+    const drawing = this.draw(this.layerDrawing, "the strip layer", spec.read?.bind(spec), (it) => spec.show(it), () => undefined);
+    this.layerDrawing = drawing;
+    return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
+  }
+
+  /**
+   * Draw every control of every page once, so a refusal while drawing is
+   * reported when the deck starts, and every source a control reads is
+   * known, and fetched, from the start, whichever page it is on.
+   */
+  private drawEverything(): void {
+    for (const page of this.spec.pages) {
+      for (let row = 0; row < DEVICE.keys.rows; row += 1) {
+        for (let column = 0; column < DEVICE.keys.columns; column += 1) this.keyTree(page.name, row, column);
+      }
+    }
+    for (const number of DIALS) this.dialTree(number);
+    this.layerTree();
+  }
+
+  /** Whether the deck draws on the strip at all: a dial placed, or a strip layer. */
+  private hasStrip(): boolean {
+    return this.spec.strip !== undefined || DIALS.some((number) => this.spec.dials?.[number] !== undefined);
+  }
+
+  /**
+   * The frame: every control in view whose image is not the one last given.
+   * Each still tree is serialized once; a moving tree at the clock, or on the
+   * beat when more trees move than the app takes at the frame rate.
+   */
+  private frame(): Frame {
+    const controls: { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] = [];
+    for (let row = 0; row < DEVICE.keys.rows; row += 1) {
+      for (let column = 0; column < DEVICE.keys.columns; column += 1) {
+        controls.push({ control: { kind: "key", row, column }, styled: this.keyTree(this.page, row, column), layer: null });
+      }
+    }
+    if (this.hasStrip()) {
+      const layer = this.layerTree();
+      for (const dial of DIALS) controls.push({ control: { kind: "slice", dial }, styled: this.dialTree(dial), layer });
+    }
+    const now = new Date(this.clock);
+    const moving = controls.filter(({ styled, layer }) => isMoving(styled, now) || isMoving(layer, now));
+    const movingAt = moving.length > MOVING_PER_FRAME ? this.beat() : this.clock;
+    const changed: ControlImage[] = [];
+    for (const { control, styled, layer } of controls) {
+      const id = controlId(control);
+      const last = this.rendered.get(id);
+      const moves = isMoving(styled, now) || isMoving(layer, now);
+      const at = moves ? movingAt : undefined;
+      let image: string;
+      if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
+      else {
+        const moment = at === undefined ? undefined : new Date(at);
+        const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
+        image = svgDataUrl(svg);
+        this.rendered.set(id, { styled, layer, at, image });
+      }
+      if (this.hidden.has(id)) continue;
+      if (this.resend.has(id) || last?.image !== image) {
+        this.resend.delete(id);
+        changed.push({ control, image });
+      }
+    }
+    return { page: this.page, changed, moving: moving.length > 0 };
+  }
+
+  // ------------------------------------------------------------ inputs
+
+  private keyDown(row: number, column: number): void {
+    const id = controlId({ kind: "key", row, column });
+    this.downAt.set(id, this.clock);
+    this.resolveContainers();
+    const found = this.keyAt(this.page, row, column);
+    if (found === undefined) return;
+    const spec: KeySpec<unknown> = controlSpec(found).spec;
+    this.press(spec.read?.bind(spec), spec.down, `the key at ${this.page} ${String(row)},${String(column)}`);
+  }
+
+  /** Whether a control released now was held: down for `HOLD_MS` or longer on the deck clock. A release with no down is a tap. */
+  private wasHeld(id: string): boolean {
+    const down = this.downAt.get(id);
+    this.downAt.delete(id);
+    return down !== undefined && this.clock - down >= HOLD_MS;
+  }
+
+  private keyUp(row: number, column: number): void {
+    const held = this.wasHeld(controlId({ kind: "key", row, column }));
+    this.resolveContainers();
+    const found = this.keyAt(this.page, row, column);
+    if (found === undefined) return;
+    const spec: KeySpec<unknown> = controlSpec(found).spec;
+    const read = spec.read?.bind(spec);
+    const what = `the key at ${this.page} ${String(row)},${String(column)}`;
+    this.press(read, held ? (spec.hold ?? spec.tap) : spec.tap, what);
+    this.press(read, spec.up, what);
+  }
+
+  private dialDown(number: DialNumber): void {
+    this.downAt.set(`dial ${String(number)}`, this.clock);
+  }
+
+  private dialUp(number: DialNumber): void {
+    const held = this.wasHeld(`dial ${String(number)}`);
+    this.resolveContainers();
+    const spec = this.dialSpec(number);
+    if (spec === undefined) return;
+    this.press(spec.read?.bind(spec), held ? (spec.hold ?? spec.press) : spec.press, `the dial ${String(number)}`);
+  }
+
+  private dialTurn(number: DialNumber, ticks: number): void {
+    this.resolveContainers();
+    const spec = this.dialSpec(number);
+    const turn = spec?.turn?.bind(spec);
+    if (spec === undefined || turn === undefined) return;
+    this.press(spec.read?.bind(spec), (it: unknown, view: View) => turn(ticks, it, view), `the dial ${String(number)}`);
+  }
+
+  private touch(slice: DialNumber): void {
+    this.resolveContainers();
+    const layer = this.layerSpec();
+    if (layer !== undefined && this.layerTree() !== null) {
+      this.press(layer.read?.bind(layer), layer.tap, "the strip layer");
+      return;
+    }
+    const spec = this.dialSpec(slice);
+    if (spec === undefined) return;
+    this.press(spec.read?.bind(spec), spec.tap, `the dial ${String(slice)}`);
+  }
+
+  private pageShown(name: string): void {
+    this.refuseUnknownPage(name, "The device");
+    this.showPage(name);
+  }
+
+  // ------------------------------------------------------------ the face
+
+  private stop(): void {
+    this.stopped = true;
+    for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
+    for (const state of this.sourceStates.values()) state.connection?.abort(new Error("The deck stopped."));
+    this.timers.clear();
+  }
+
+  private face(): MountedDeck {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the face's getters read the running deck
+    const self = this;
+    return {
+      get clock() {
+        return new Date(self.clock);
+      },
+      get page() {
+        return self.page;
+      },
+      key: (row, column) => self.shown(self.keyTree(self.page, row, column)),
+      dial: (number) => self.shown(self.dialTree(number)),
+      get stripLayer() {
+        return self.shown(self.layerTree());
+      },
+      keyDown: (row, column) => { self.keyDown(row, column); },
+      keyUp: (row, column) => { self.keyUp(row, column); },
+      dialDown: (number) => { self.dialDown(number); },
+      dialUp: (number) => { self.dialUp(number); },
+      dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
+      touch: (slice) => { self.touch(slice); },
+      pageShown: (name) => { self.pageShown(name); },
+      appeared: (control) => {
+        const id = controlId(control);
+        self.hidden.delete(id);
+        self.resend.add(id);
+      },
+      disappeared: (control) => {
+        self.hidden.add(controlId(control));
+      },
+      replugged: () => { self.replugged(); },
+      advanceTo: (moment) => { self.advanceTo(moment); },
+      nextDue: () => {
+        const next = self.nextDue();
+        return next === undefined ? undefined : new Date(next);
+      },
+      frame: () => self.frame(),
+      stop: () => { self.stop(); },
+    };
+  }
+}
+
+/** An action's expected changes, as a list. */
+function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P[] {
+  return patches === undefined ? [] : Array.isArray(patches) ? (patches as readonly P[]) : [patches as P];
+}
+
+/** The secret a world's rejection says was missing, or `undefined` for any other failure. */
+function missingSecretOf(error: unknown): MissingSecret | undefined {
+  return error instanceof MissingSecretError ? error.missingSecret : undefined;
+}

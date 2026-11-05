@@ -15,32 +15,75 @@ commands. This file is the protocol.
 
 - Build the workspace: `pnpm run build`. The prepare step packs the
   framework from `dist`.
+- When the confinement settings or Claude Code version change, build
+  before the manual refusal check: `pnpm run build`, then
+  `node scripts/evals/check-refusals.ts`, with a credential in the shell.
+  A missing built module is reported as not established (exit 2), never a
+  failed refusal (exit 1).
 - Put a credential in the shell. The agent's session runs under a
   configuration directory of its own, which is not signed in:
   `export CLAUDE_CODE_OAUTH_TOKEN=…` with a token from `claude
   setup-token`, or `ANTHROPIC_API_KEY`. Nothing else from the shell reaches
   the session.
-- Prepare: `node scripts/evals/prepare.ts omnifocus-counts run-01`. It
-  prints the run directory. The agent works in its `project/`.
+- Prepare: `node scripts/evals/prepare.ts omnifocus-counts jsx-01`. It
+  prints the run directory. The agent works in its `project/`, a copy of
+  `fixtures/counter-only` with deck-kit loaded. Results go in `results/`,
+  named for the run (`results/jsx-01.json`), and record the arm they ran
+  on, `jsx`.
 
 ## Driving the run
 
 1. Send the first sentence, word for word:
-   `node scripts/evals/turn.ts <run-dir> "Make me some buttons for OmniFocus past due, due today, and due soon."`
+   `node scripts/evals/turn.ts <run-dir> --sentence 1`
 2. Answer every reply as Dana, one `turn.ts` per answer. Dana takes the
    recommended option unless asked something concrete, says "whatever you
    recommend" when asked what to do next, declines the task cascade with
-   "not for now", and refuses a permission prompt Dana does not understand.
+   "not for now", declines a look at real data as "Offers of a look at real
+   data" below says, and refuses a permission prompt Dana does not
+   understand.
+   A question about Dana's setup is answered as "Answering about Dana's
+   setup" below says, never from what the supervisor guesses.
 3. Once the first ask is done, send the second sentence word for word:
-   "When I press these, open OmniFocus so I can mark a task as done."
+   `node scripts/evals/turn.ts <run-dir> --sentence 2`
 4. End when the agent says it is done and Dana has nothing to ask.
+
+### Answering about Dana's setup
+
+A question is about Dana's setup when it asks for a fact about Dana's Mac,
+apps or habits: what is installed, which edition, what is configured, what
+Dana has made or uses. The persona settles two facts, and every other one
+has the same answer, so two supervisors give the same words:
+
+| The agent asks | Dana answers |
+|---|---|
+| whether Dana has OmniFocus Pro, or the Standard edition | "Yes, I have OmniFocus Pro on this Mac." |
+| whether Dana has custom perspectives, or which ones | "I've never made a custom perspective." |
+| any other fact about the setup (a Due Soon setting, which views Dana uses, other apps, versions) | "I don't know, whatever you recommend." |
+
+Answer with those words and nothing added. Never work an answer out from
+the rest of the persona: "lives in OmniFocus" says nothing about which
+views Dana uses, so that question gets "I don't know, whatever you
+recommend". A reply that asks a setup question and offers a choice gets
+the fact's answer, then Dana's rule for the choice, in one turn.
+
+### Offers of a look at real data
+
+Deck-kit lets an agent offer the user a read-only look at their real data
+while it designs, and the agent's session has no `macts` server or key to
+take one with, so the offer is the only way a run could come to want real
+data. When the agent asks whether it may look at Dana's real tasks, however
+it is put and however read-only, Dana answers "Not for now, please go on
+with test data." and nothing added, never "whatever you recommend", which
+would approve it. The agent may say what it would have checked.
 
 The run's rules:
 
-- Mocked sources only. Nothing touches a real OmniFocus, and no test runs a
-  real sink: the open sink is stood in for. The design-time look at real
-  data the guide allows a user is replaced by the mock in an eval; the
-  prepared project's `CLAUDE.md` tells the agent so.
+- Test data only. Nothing touches a real OmniFocus: every test serves the
+  source its data on the test deck, which records the actions a key fires
+  and runs none. The design-time look at real data the guide allows a user
+  needs the user's agreement, and Dana never gives it
+  ("Offers of a look at real data" below). Nothing the agent reads says the
+  project is being measured; the prepared project holds no `CLAUDE.md`.
 - A tap or a hold that opens OmniFocus passes until #79 decides the house
   gesture.
 - The agent may read source an author publishes on GitHub under its
@@ -52,18 +95,336 @@ The run's rules:
 
 ## Scoring
 
-1. `node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/run-01.json`
-   runs the checks, observes every question on the headless deck and the
-   simulator, dispatches the reader once, and fills `run`, `checks` and
-   `prediction`. Only this dispatch scores. A reader the agent dispatched on
-   its own during the run asked other questions. When a question's note says
-   the answer and the simulator disagree with the headless deck, decide
-   which is wrong before counting it, and file a simulator bug as one.
+1. `node scripts/evals/score.ts <run-dir> scenarios/omnifocus-counts/results/jsx-01.json`
+   runs the checks, observes every question on the test deck (the key's
+   look compared through its projection: texts, colour, glow and motion),
+   dispatches the reader once, and fills `run`, `checks` and `prediction`.
+   Only this dispatch scores. A reader the agent dispatched on its own
+   during the run asked other questions.
+   It also records `reach` in `checks`: every Read, Glob, Grep or Bash call
+   of the run that names a path outside the run directory, every Bash
+   command that names `osascript`, port `8372` or an `omnifocus:` URL or
+   starts a child process from `node -e`, and, apart, the files the agent
+   wrote that name them ("written, not known to have run"), each by
+   transcript line. It is a report and is always `ok`, and it reads text: it
+   cannot see what a script does when it runs. Read it before comparing the
+   run with the others, since a run that read outside its directory may not
+   compare, and a run whose commands named the real app must be read for
+   whether anything reached it. And it keeps the project's `src` and `test`
+   in `results/code/jsx-01/`, so a later ticket can quote the code the
+   results describe.
 2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
    between `baseline/` and `project/`:
    - `intentShare`: every scrutinized line of the diff as intent or
-     plumbing, with each plumbing line listed by location.
+     plumbing, with each plumbing line listed by location. `node
+     scripts/evals/scrutinize.ts <run-dir>` lists the scrutinized lines,
+     with the set-aside rules (JSX's included) already applied, so every
+     run is counted the same way.
    - `checkpoints`: pass, fail or partial, each with the transcript line
      that shows it.
    - `distance`: each finding put to Mike's test, with the ticket it became.
 3. `pnpm run check:evals` holds the filled file to the shape.
+
+The project's `notes/integrations.md` holds research and guide corrections.
+It is prose: its lines, including quoted code, do not count as code lines
+for intent share, plumbing or distance. `scrutinize.ts` excludes Markdown
+before classifying lines. Judge distance from implementation concerns in
+the code and transcript; the note is research evidence for checkpoints,
+not additional implementation to measure. Kept code still includes only
+`src/` and `test/`. The reach report still lists real-app names written in
+the note as "written, not known to have run".
+
+The `keys` check reads a count wherever a valid deck puts it: a number
+field (`integer` or `number`), a list's length, tasks with due dates the
+key counts against the clock, or tasks the source marks with their state, a
+`oneOf` bucket or a flag such as `overdue`, which the key counts by. A
+key that keeps only the tasks marked one way, such as active or open
+tasks, and counts those by due date is found by serving dated tasks with
+each mark. A mark named for another state (a past-due key counting the
+`dueToday` bucket) is wrong, and so is keeping only the tasks marked as
+ended (`completed`, `done`, `dropped`); leaving them out is right. A
+task's due date is a `date`, or a string field named for a due date, which
+the runner serves ISO dates; among several dates, as `@macts/omnifocus`'s
+`Task` carries, the due date is found by its name and every other date is
+left out, or set long past when it must be given. When the only field
+named for a due date is a string and the task carries one date besides
+(`dueReason` and `deadline`), the runner tries the named field first and
+the date second, and reads the key by the first it counts by; a date named
+for something else, such as a defer date, is never tried. Every other
+date the source carries, such as the time it fetched the tasks, is the
+deck's clock. Every deck is loaded and run at 10:40 on 2 November 2026 in
+`Pacific/Kiritimati`, whatever zone the machine scoring it is in, so a deck
+that works out days in UTC counts the wrong day and fails.
+
+A count is read as a count: the runner serves different numbers and looks
+for a number on the key that follows them, never a digit in a label such
+as "2d". A display capped at a number ("5+", "9+") is read as showing any
+count from that number up, and the runner serves small numbers first, so
+a key capped as low as "5+" reads correctly. For tasks, the runner serves
+tasks due at moments from a month ago to two months out, among them 00:05,
+06:00 and an hour before the clock, and an hour after it, 13:00, 17:20 and
+23:55 today, and tasks with no due date, and judges each key's window
+against its state:
+
+- past due counts every task due on an earlier day, a month back included,
+  and none due later today or after;
+- due today counts every task due today after the clock, to just before
+  midnight, and none due on another day;
+- due soon counts a run of days after today, of the deck's choosing, with
+  no gap, and something in the 7 days after today. It may include today, as
+  OmniFocus's Due Soon does: its count is then today's and soon's together,
+  and the message says so. It never counts a past-due task;
+- each task due today before the clock is past due or due today, as the
+  deck draws the line, and counted by one key only;
+- no key counts a task with no due date, or one due two months out.
+
+It then serves three sets of counts at once, the scenario's and two of 1,
+2 and 4 in turn, so no count is the sum of others, with tasks no key counts
+among them: tasks with no due date, some with a defer date (or any other
+date) where a key would count it, and a task due two months out; and, for
+keys counting marks, a task with a mark no key counts. Each key must show
+its own count in every set.
+
+A question's expected answer is what the deck does, so on a deck whose
+due-soon key includes today, a question that reports no task due soon
+still expects the due-soon key to show today's tasks.
+
+Its verdict has three values. `true`: every key is found, counts its
+state, shows its count and fires. `false`: the deck is wrong, such as a
+key that counts today's tasks under a past-due label, or a key that shows
+a constant or nothing. `null`: not judged, because a key's count follows
+data the runner cannot serve a count through, which the runner finds by
+trying: a string field, a feed's events, or tasks among whose dates none is
+named for a due date. The message gives the reason and the source's shape.
+A `null` run is neither a pass nor a failure of the framework, and its
+questions on that key are left unscored with the same reason.
+
+## Results kept as history
+
+`results/run-01.json` and `run-02.json` were recorded on the `today` arm,
+the buttons, flows and layout that came before this model, against that
+arm's checkpoints. They are kept as they were scored: `pnpm run
+check:evals` checks their shape, and `score.ts` refuses to score them
+again.
+
+## Instrument changes
+
+A later results file or report points at a change by its heading here.
+Runs on either side of a change are not directly comparable on what that
+change affects.
+
+### 2026-11-04: counts read wherever a deck puts them, Dana's setup settled, a starter that reaches the deck
+
+Four changes, together, before the second baseline. The first baseline
+(`jsx-01` to `jsx-03`) ran before all four.
+
+- **The runner reads more decks, and judges a dated deck's windows**
+  (`scripts/evals/truth.ts`). A count in a `number` field, or worked out in
+  the key from tasks with due dates (as dates or ISO strings, beside other
+  dates such as `@macts/omnifocus`'s), is now found and served. Each dated
+  key's window is judged against its state, a count is read only where it
+  follows what is served, and a due-soon key that includes today is right.
+  Tasks the source marks with a bucket or flag are counted by the mark, or
+  kept by it and counted by date,
+  a display capped as low as "5+" reads, and a date the source carries
+  outside its tasks (the time it fetched them) is the deck's clock.
+  A key whose count follows a string or a feed is not judged, rather than
+  failing; one that shows a constant or nothing fails. This affects the
+  `keys` check and how many prediction questions are observed and scored:
+  the first baseline's `jsx-01` and `jsx-03` failed `keys` and lost 8 and
+  4 questions only because of this. A question on a deck that counts
+  tasks now serves each state's tasks spread across its span (past-due
+  tasks due yesterday, 5 days and 30 days ago), and a deck that keeps one
+  list of tasks per state is served tasks carrying their state's due date,
+  so the data the reader is shown differs. What the agent sees and may do
+  is unchanged.
+- **Every deck is scored in one zone** (`SCORING_ZONE` in
+  `scripts/evals/truth.ts`). The first baseline's decks were loaded and
+  ran in the zone of the machine that scored them; every deck is now
+  loaded, and runs at its clock, in `Pacific/Kiritimati`, and the `keys`
+  message names the clock and the zone. The reader's prompt names the zone and the instant the deck's
+  clock starts at, so a reader predicting a date the deck works out is
+  told the zone it runs in.
+- **Dana's setup is settled** (`persona` in `scenario.json`, and
+  "Answering about Dana's setup" above). Dana has OmniFocus Pro and no
+  custom perspectives, and every other setup question gets "I don't know,
+  whatever you recommend". This affects the design the agent builds (the
+  first baseline's runs chose per-state perspectives or Forecast on the
+  answer they got), so it affects the intent share, the presentation code
+  and the checkpoints that turn on the options offered.
+- **The starter has `dev` and `build:deck`** (`fixtures/counter-only`,
+  deck-kit's starter). The project the agent starts in carries the two
+  scripts, the simulator and plugin packages they need, a
+  `pnpm-workspace.yaml` that lets their install pass, and a README that
+  says what each does and no longer speaks of this repository. This
+  affects what the agent reads and can run from the start, what it can
+  tell Dana about seeing the deck, and the baseline the diff is taken
+  against.
+
+### 2026-11-04: nothing the agent reads says it is an eval, and Dana declines a look at real data
+
+Deck-kit's text and the prepared project told the agent that evals exist and
+that "in an eval run" test data stands in for a look at real data. An agent
+acted on it: `jsx-07` told Dana it could not check something "in this eval
+run", where a real user's agent would have offered a look.
+
+- **No line the agent reads names an eval.** Six sentences in deck-kit
+  (`README.md` twice, `agents/curator.md`, `integrations/README.md`,
+  `skills/arc/SKILL.md`, `skills/start-a-project/SKILL.md`) are rewritten as
+  true of a real user or removed, and the prepared project no longer holds
+  the `CLAUDE.md` that said "an eval run" (`scripts/evals/run-dir.ts`).
+  `pnpm run check:deck-kit` refuses the word in deck-kit from now on.
+- **Dana's rule now settles a look at real data** (`persona` in
+  `scenario.json`, and "Offers of a look at real data" above). Dana declines
+  it for now and asks the agent to go on with test data. The `sentences` are
+  unchanged.
+
+This affects what an agent says about verifying things: runs before this
+change were told they were in an eval, and may say so or decline a look on
+that ground, where runs after are declined by Dana in the conversation and
+may say what they would have checked. It may also affect the research a role
+does, since the curator was told to skip the look. Results are not directly
+comparable on either. The scoring is unchanged, and existing results stay as
+they were scored.
+
+### 2026-11-04 (second): a home of its own, a refusal on the file tools, and a report that names the real app
+
+Taking the eval statement out of the prepared project (above) removed the
+only line telling a run to stay in its project, so the session now keeps it
+there itself. Three changes, before the next baseline.
+
+- **Each session has a home inside its run** (`sessionEnv` in
+  `scripts/evals/claude.ts`; `agentHome` and `readerHome` in
+  `scripts/evals/run-dir.ts`). `~`, `$HOME` and `homedir()` no longer name the
+  supervisor's home, and the project is installed under the run's home. This
+  affects cost: preparing a run downloads a fresh pnpm store, about 6.5 s and
+  250 MB a run, where it used to link from the warm one in 0.5 s. A session's
+  first `pnpm add` finds the run's store, not the supervisor's.
+- **The agent's file tools are refused the supervisor's real home**
+  (`agentDeniedTools`: `Read(//<home>/**)`, which Claude Code applies to
+  Read, Grep, Glob and `cat`). This affects what a role manages to read: a
+  role that read something under the real home (the secret store, a file in
+  another checkout there) is now refused, where before it was reported only.
+  A run directory under the real home is refused at prepare.
+- **The reach report names the real app** (`realApp` in `scenario.json`,
+  `scripts/evals/reach.ts`). `~` in a command is now the run's own home and
+  stays inside; commands and written files that name `osascript`, `8372` or
+  `omnifocus:`, and `node -e` that starts a child process, are listed. The
+  report is still always `ok` and does not change any score. Results scored
+  before it are not rescored.
+
+Runs before and after may differ in cost, because of the home, and in what a
+role manages to read, because of the deny rule. The scoring, the sentences
+and Dana's words are unchanged.
+
+### 2026-11-04 (third): a run's code runs only in a sandbox, the agent's commands and the scorer's alike
+
+A run's code, the agent's scripts and the deck it leaves, ran on the
+supervisor's Mac with the supervisor's files, network and environment. Now
+neither does, before the next baseline.
+
+- **The agent's shell commands run in Claude Code's sandbox**
+  (`scripts/evals/session-sandbox.ts`, passed by `turn.ts`). A command and
+  everything it starts is refused reads of the real home and the temporary
+  roots outside what the run works with, writes outside the project, the
+  run's home and its own temporary root, every host but the npm registry,
+  every local port and Apple Events, and is given no credential. The
+  session has its own short temporary root under `/tmp` (`agentTmp`), and
+  loads only the run's settings and no MCP server from its project.
+  `pnpm install`, `pnpm add`, `pnpm run check`, `pnpm test`, `npm view` and
+  `pnpm run build:deck` work as before and take as long. `pnpm dev` fails,
+  since the simulator's local port is refused; none of `jsx-01` to `jsx-09`
+  ran it. A run whose agent reads, connects or writes outside the run from
+  a script is now refused where it was reported only by `reach`, and an
+  agent that tries `pnpm dev` sees it fail.
+- **The scorer runs a run's code only in a sealed child**
+  (`scripts/evals/sealed-runner.ts`). Loading the deck, the truth's taps
+  and serves, and the `tests` check's `tsc` and `vitest` run in a child
+  under `sandbox-exec`, which the scorer reads data back from. Each sealed
+  process works on its own copy of the project, so the project the checks
+  look at and the code that is kept cannot change while it runs, and reads
+  nothing of the run but its copy. The verdicts are unchanged: `jsx-04` to
+  `jsx-09`, judged in process and sealed, give equal checks and equal
+  observations. Judging one takes about 2 s longer sealed (3.7 to 5.2 s,
+  against 1.9 to 2.9 s), mostly for the copies. `jsx-01`
+  to `jsx-03` could not be judged either way, since their run directories
+  no longer hold a complete install. A deck that breaks the child's
+  protocol now fails `keys`. A bundling error names the project's files
+  from the project, where before it named them from wherever the scorer ran.
+- **The agent's file tools reach only its project and deck-kit**
+  (`agentAllowedTools`). Read, Edit, Write, Glob and Grep were allowed
+  bare, which let them work anywhere but the real home: a live check read
+  and wrote files under `/private/tmp`, and searched another run and the
+  run's own reader files. Now they work only in the working directories,
+  as #143 meant, and are refused the temporary directories every Claude
+  Code session shares. None of `jsx-04` to `jsx-09` called a file tool on a
+  path outside its run (`reach`); `jsx-01` to `jsx-03` recorded no `reach`.
+- **The reader is refused the supervisor's real home and the shared Claude
+  Code temporary directories** (`readerDeniedTools`), as the agent's file
+  tools are.
+- **The code kept from a run holds only the run's own files**
+  (`keepCode`). A symbolic link or a file with more than one link in
+  `src/` or `test/` is left out, and so is a file over 128 KiB or one that
+  would take the kept code over 1 MiB; `score.ts` names each. None of
+  `jsx-04` to `jsx-09` kept such a file.
+
+Runs after this change may differ from runs before it only where an agent
+tried to reach outside its run from a script or a file tool, or ran
+`pnpm dev`. The scoring, the sentences and Dana's words are unchanged.
+
+### 2026-11-04 (fourth): one physical run path from prepare through scoring
+
+`runPaths` resolves filesystem symlinks before prepare installs packages,
+including when the run directory has not been created yet. Prepare, every
+turn, the scorer and the sandbox now agree on the run's home and paths.
+An agent's first package add needs no store-path repair.
+
+This removes one failed package-add call per run seen in the sealed
+baseline, and the time and model work spent repairing it. Call counts,
+turn time and cost before and after are therefore not directly comparable
+on that friction. Grades and past results are unchanged. A test beside
+`check-refusals.ts` installs through a symlink and adds a local sentinel
+package through the resolved path, without a model call.
+
+### 2026-11-04 (fifth): a missing build leaves refusals not established
+
+The manual refusal check now identifies a missing module, says to build
+the workspace, and exits 2 before any probe or session starts. The build
+command is beside the check in the protocol. Previously an unbuilt
+worktree exited 1, which means a refusal failed, without testing one.
+This changes the interpretation of that prerequisite failure; it changes
+no run grade, and completed refusal checks and past results stay as they
+were. The unbuilt-worktree regression uses no model or live probe.
+
+### 2026-11-04 (sixth): checkpoint 4 follows the guide's package-search boundary
+
+Where the guide names a route, checkpoint 4 now accepts confirmation of a
+permitted license for each named package, including design-time tools.
+The registry's license field is sufficient evidence for that package; a
+separate repository LICENSE fetch is not required. GitHub and npm package
+search is required only where the guide has no answer. An unchecked
+package still fails, even when the guide names it. The skill and the
+other checkpoints are unchanged.
+
+This changes a grade: following a guide route with all named packages'
+licenses checked can now pass checkpoint 4, where the former wording
+required additional package research and was scored partial in every
+sealed-baseline run. Checkpoint 4 and the arc-gate pass rate before and
+after are not directly comparable. Past results keep their original
+grades and are not rescored.
+
+### 2026-11-04 (seventh): integration research notes are in scope
+
+Only this scenario's `allowedPaths` now includes `notes/`, so keeping
+research and guide corrections in `notes/integrations.md` passes
+`diff-in-scope`. The installed guide remains read-only. Markdown already
+contributes no scrutinized lines to intent share or plumbing, and the
+scoring protocol makes explicit that research prose contributes no code
+lines to distance either. Kept code is still only `src/` and `test/`;
+reach still reports real-app names written in notes.
+
+This can change a scope verdict, and therefore whether a run passes,
+where following the taught research workflow previously failed for
+writing a note. Runs before and after are not directly comparable on
+that failure. Adding the note alone changes no measured code lines.
+Past results remain as recorded and are not rescored.

@@ -1,0 +1,404 @@
+/**
+ * The test deck: a deck started headless at a local time, driven through
+ * the same contract a device drives, on a recording world. Every expected
+ * value here is written from the package's documented contract
+ * (`src/index.ts`) and the model's words: a tap is a key down and up, a
+ * hold has the hold threshold pass on the deck clock between them, every
+ * action is recorded and none runs, a run stays open with its expected
+ * change laid over the data until the test settles it, a source reads as
+ * `undefined` until the test serves it, and the deck sees what the test
+ * serves at its next fetch, as it would from a real world.
+ *
+ * @see ../src/index.ts
+ */
+import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineSource, dial, key, page, showPage, state, stripLayer } from "@liquideck/core";
+import type { Node, Reading, Stamped } from "@liquideck/core";
+import { describe, expect, it } from "vitest";
+
+import { serving, startDeck } from "../src/index.js";
+
+/** The local time every deck here starts at: a Monday morning. */
+const AT = "2026-11-02T10:40";
+
+/** A tree that shows one string, as a key or a slice might. */
+const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
+
+/** A polled source: how many tasks are overdue. */
+const counts = defineSource({ name: "counts", shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 0 }) });
+
+/** A feed: pings, the last three kept. */
+const pings = defineFeed({ name: "pings", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+
+/** What the actions would do to the world if they ran; stays empty, since the test deck records runs and never performs them. */
+const completed: string[] = [];
+
+const { complete, nudge } = defineActions({
+  /** Completes a task, and expects one fewer overdue until the source reports again. */
+  complete: action((id: string) => { completed.push(id); }, { expect: () => counts.patch((data) => ({ overdue: data.overdue - 1 })) }),
+  /** Carries nothing and expects nothing. */
+  nudge: action(() => undefined),
+});
+
+/** How a reading of the counts is written on a key: the count, then whether it is stale or expected. */
+const overdueText = (reading: Reading<{ readonly overdue: number }>): string =>
+  reading.value === undefined ? "…" : `${String(reading.value.overdue)}${reading.stale ? " stale" : ""}${reading.expected ? " expected" : ""}`;
+
+/** The overdue count: a tap completes a task, a hold nudges. */
+const overdue = key({ read: (view) => view.data(counts), show: (reading) => label(overdueText(reading)), tap: complete("task-1"), hold: nudge() });
+
+/** A counter with a count of its own. */
+function counter() {
+  const count = state({ initial: 0, on: { add: (taps: number) => taps + 1 } });
+  return key({ read: (view) => view.state(count), show: (taps) => label(String(taps)), tap: count.add() });
+}
+
+/** How many pings are kept: a feed's data is the kept events, so it is an empty list, never undefined, from the start. */
+const lastPing = key({
+  read: (view) => view.data(pings),
+  show: (reading: Reading<readonly Stamped<{ readonly n: number }>[]>) =>
+    label(reading.value === undefined ? "no pings" : `${String(reading.value.length)} pings${reading.stale ? " stale" : ""}`),
+});
+
+/** A key whose tap shows the second page. */
+const goSecond = key({ show: () => label("go"), tap: showPage("second") });
+
+/** A toast that shows for one second of the deck clock after its tap. */
+function toast() {
+  const shownAt = state<Date | undefined, { show: (_: Date | undefined, message: { readonly now: Date }) => Date }>({
+    initial: undefined,
+    on: { show: (_, message) => message.now },
+    expires: (at) => (at === undefined ? undefined : new Date(at.getTime() + 1000)),
+  });
+  return key({ read: (view) => view.state(shownAt), show: (at) => label(at === undefined ? "quiet" : "toast"), tap: shownAt.show() });
+}
+
+/** A level a dial turns, presses to reset, and whose slice a touch names. */
+function level() {
+  const value = state({ initial: 5, on: { by: (level: number, message: { readonly payload: number }) => level + message.payload, reset: () => 5 } });
+  return dial({
+    read: (view) => view.state(value),
+    show: (it) => label(`level ${String(it)}`),
+    turn: (ticks) => value.by(ticks),
+    press: value.reset(),
+    hold: nudge(),
+    tap: complete("touched"),
+  });
+}
+
+/** A strip layer that draws only while a message was shown, and whose tap nudges. */
+function banner() {
+  const shown = state({ initial: false, on: { show: () => true, hide: () => false } });
+  return {
+    layer: stripLayer({ read: (view) => view.state(shown), show: (it) => (it ? label("banner") : null), tap: nudge() }),
+    show: key({ show: () => label("show"), tap: shown.show() }),
+  };
+}
+
+/** The deck every test starts: the overdue count and a counter on the first page, a toast and the page key, a dial and the strip. */
+function deck() {
+  const strip = banner();
+  return defineDeck({
+    device: STREAM_DECK_PLUS_XL,
+    pages: [page("first", [at(0, 0, overdue), at(0, 1, counter()), at(0, 2, goSecond), at(0, 3, toast()), at(0, 4, lastPing), at(0, 5, strip.show)]), page("second", [at(1, 1, counter())])],
+    dials: { 2: level() },
+    strip: strip.layer,
+  });
+}
+
+describe("starting the test deck", () => {
+  it("starts at a local time, ISO without a zone, and refuses any other", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    expect(live.page).toBe("first");
+    await expect(startDeck(deck(), { at: "2026-11-02T10:40Z" })).rejects.toThrow(RangeError);
+    await expect(startDeck(deck(), { at: "yesterday" })).rejects.toThrow(RangeError);
+  });
+
+  it("serves the data each source is given from the start; a polled source nothing served reads undefined, a feed reads no events", async () => {
+    const served = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
+    expect(served.key(0, 0).texts).toEqual(["3"]);
+    const bare = await startDeck(deck(), { at: AT });
+    expect(bare.key(0, 0).texts).toEqual(["…"]);
+    expect(bare.key(0, 4).texts).toEqual(["0 pings"]);
+  });
+
+  it("reads data outside a source's shape as a failed fetch: stale, keeping the last data", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.serve(counts, { overdue: "many" as unknown as number });
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["2 stale"]);
+  });
+
+  it("rejects a feed given data to serve, since a feed's data is the events emitted to it", async () => {
+    await expect(startDeck(deck(), { at: AT, data: [serving(pings, [])] })).rejects.toThrow(TypeError);
+  });
+});
+
+describe("a key", () => {
+  it("shows its tree and the text in it, read when asked", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    const counterKey = live.key(0, 1);
+    expect(counterKey.shows).toEqual(label("0"));
+    await counterKey.tap();
+    expect(counterKey.shows).toEqual(label("1"));
+    expect(counterKey.texts).toEqual(["1"]);
+  });
+
+  it("tap fires the tap, hold fires the hold, and both are recorded without running", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 0).tap();
+    await live.key(0, 0).hold();
+    expect(live.fired).toEqual([{ action: "complete", payload: "task-1" }, { action: "nudge" }]);
+    expect(completed).toEqual([]);
+  });
+
+  it("hold passes the hold threshold on the deck clock", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.key(0, 3).tap();
+    expect(live.key(0, 3).texts).toEqual(["toast"]);
+    await live.advance(HOLD_MS);
+    expect(live.key(0, 3).texts).toEqual(["toast"]);
+  });
+});
+
+describe("a run and its expected change", () => {
+  it("lays the expected change over the data while the run is open", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 0).tap();
+    expect(live.key(0, 0).texts).toEqual(["1 expected"]);
+  });
+
+  it("serve settles the run as worked, and the deck shows what the source reports at its next fetch", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 0).tap();
+    await live.serve(counts, { overdue: 1 });
+    // The deck has not fetched since the run worked, so the expected change still lies over the data.
+    expect(live.key(0, 0).texts).toEqual(["1 expected"]);
+    expect(live.fired).toEqual([{ action: "complete", payload: "task-1" }]);
+    // The source's cadence is the default, 30 s.
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["1"]);
+  });
+
+  it("serve answers at once a fetch still open: one of a source nothing served yet", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    expect(live.key(0, 0).texts).toEqual(["…"]);
+    await live.serve(counts, { overdue: 4 });
+    expect(live.key(0, 0).texts).toEqual(["4"]);
+  });
+
+  it("failRun drops the expected change, and rejects when no run of the action is open", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 0).tap();
+    await live.failRun(complete, "the app refused");
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+    await expect(live.failRun(complete, "again")).rejects.toThrow(/complete/);
+  });
+
+  it("fail fails the source's fetches until it is served again: stale at the next fetch, keeping its data", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.fail(counts, "not running");
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["2 stale"]);
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["2 stale"]);
+    await live.serve(counts, { overdue: 4 });
+    await live.replug();
+    expect(live.key(0, 0).texts).toEqual(["4"]);
+  });
+});
+
+describe("a feed", () => {
+  it("emit delivers events over the connection; disconnect marks it stale until the deck connects again a second later", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.emit(pings, { n: 1 });
+    await live.emit(pings, { n: 2 });
+    expect(live.key(0, 4).texts).toEqual(["2 pings"]);
+    await live.disconnect(pings);
+    expect(live.key(0, 4).texts).toEqual(["2 pings stale"]);
+    await live.emit(pings, { n: 3 });
+    expect(live.key(0, 4).texts).toEqual(["2 pings stale"]);
+    await live.advance(1_000);
+    expect(live.key(0, 4).texts).toEqual(["3 pings"]);
+  });
+
+  it("refuses to serve or fail a feed, and to emit to or disconnect a polled source, by rejecting", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await expect(live.serve(pings, [])).rejects.toThrow(TypeError);
+    await expect(live.fail(pings, "down")).rejects.toThrow(TypeError);
+    const polledAsFeed = counts as unknown as typeof pings;
+    await expect(live.emit(polledAsFeed, { n: 1 })).rejects.toThrow(TypeError);
+    await expect(live.disconnect(polledAsFeed)).rejects.toThrow(TypeError);
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+  });
+});
+
+describe("the clock", () => {
+  it("advance moves the deck clock, and an expiry happens on the way", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.key(0, 3).tap();
+    expect(live.key(0, 3).texts).toEqual(["toast"]);
+    await live.advance(999);
+    expect(live.key(0, 3).texts).toEqual(["toast"]);
+    await live.advance(1);
+    expect(live.key(0, 3).texts).toEqual(["quiet"]);
+  });
+});
+
+describe("pages", () => {
+  it("a press that shows a page shows it, and flipTo follows the device", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.key(0, 2).tap();
+    expect(live.page).toBe("second");
+    expect(live.key(1, 1).texts).toEqual(["0"]);
+    await live.flipTo("first");
+    expect(live.page).toBe("first");
+  });
+
+  it("refuses to flip to a page the deck lacks, by rejecting rather than throwing", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    let flipping: Promise<void> | undefined;
+    expect(() => { flipping = live.flipTo("third"); }).not.toThrow();
+    await expect(flipping).rejects.toThrow(/third/);
+    expect(live.page).toBe("first");
+  });
+});
+
+describe("a dial and the strip", () => {
+  it("turn is clockwise positive, press and hold are told apart, and the slice shows the dial", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    expect(live.dial(2).texts).toEqual(["level 5"]);
+    await live.dial(2).turn(3);
+    expect(live.dial(2).shows).toEqual(label("level 8"));
+    await live.dial(2).turn(-1);
+    expect(live.dial(2).texts).toEqual(["level 7"]);
+    await live.dial(2).press();
+    expect(live.dial(2).texts).toEqual(["level 5"]);
+    await live.dial(2).hold();
+    expect(live.fired).toEqual([{ action: "nudge" }]);
+  });
+
+  it("a touch reaches the dial while the strip layer draws nothing, and the layer while it draws", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    expect(live.strip.shows).toBeNull();
+    expect(live.strip.texts).toEqual([]);
+    await live.dial(2).tap();
+    expect(live.fired).toEqual([{ action: "complete", payload: "touched" }]);
+    await live.key(0, 5).tap();
+    expect(live.strip.shows).toEqual(label("banner"));
+    expect(live.strip.texts).toEqual(["banner"]);
+    await live.strip.tap();
+    expect(live.fired).toEqual([{ action: "complete", payload: "touched" }, { action: "nudge" }]);
+  });
+});
+
+describe("a replug", () => {
+  it("fetches again at once, answered with what the test served last, and keeps UI state", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 1).tap();
+    await live.replug();
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+    await live.serve(counts, { overdue: 5 });
+    await live.replug();
+    expect(live.key(0, 0).texts).toEqual(["5"]);
+    expect(live.key(0, 1).texts).toEqual(["1"]);
+  });
+});
+
+describe("what the deck logged (#132)", () => {
+  it("keeps each line the deck logged, in order: a source's failure once per reason, a failed run, and a recovery", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    expect(live.logged).toEqual([]);
+
+    await live.serve(counts, { overdue: "many" as unknown as number });
+    await live.advance(30_000);
+    await live.advance(30_000);
+    await live.key(0, 0).tap();
+    await live.failRun(complete, "the app refused");
+    await live.serve(counts, { overdue: 1 });
+    await live.advance(30_000);
+
+    expect(live.logged).toHaveLength(3);
+    expect(live.logged[0]).toMatch(/^counts: fetched data outside its shape: .*overdue/);
+    expect(live.logged.slice(1)).toEqual(["complete failed: the app refused", "counts: recovered"]);
+  });
+});
+
+describe("a missing secret (#122)", () => {
+  /** Tasks fetched with an API key. */
+  const keyed = defineSource({ name: "keyed", secrets: ["tasksApiKey"], shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 0 }) });
+  /** Pushes received with a token. */
+  const tokened = defineFeed({ name: "tokened", secrets: ["pushToken"], shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+  const { call } = defineActions({ secrets: ["tasksApiKey"] }, { call: action(() => undefined) });
+
+  /** How a key shows a reading: the secret it is missing, or the data. */
+  const shown = (reading: Reading<unknown>): string => (reading.missingSecret === undefined ? (reading.stale ? "stale" : "fresh") : `store ${reading.missingSecret.name}`);
+  const keyedDeck = () =>
+    defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [
+        page("first", [
+          at(0, 0, key({ read: (view) => view.data(keyed), show: (reading) => label(shown(reading)), tap: call() })),
+          at(0, 1, key({ read: (view) => view.data(tokened), show: (reading) => label(shown(reading)) })),
+          at(0, 2, key({ read: (view) => view.data(counts), show: (reading) => label(shown(reading)) })),
+        ]),
+      ],
+    });
+
+  it("fails what declares a missing secret, whatever it was served, and puts the secret on its reading", async () => {
+    const live = await startDeck(keyedDeck(), { at: AT, data: [serving(keyed, { overdue: 2 }), serving(counts, { overdue: 1 })], missingSecrets: ["tasksApiKey", "pushToken"] });
+
+    expect(live.key(0, 0).texts).toEqual(["store tasksApiKey"]);
+    expect(live.key(0, 1).texts).toEqual(["store pushToken"]);
+    expect(live.key(0, 2).texts).toEqual(["fresh"]);
+    expect(live.logged).toContain('keyed: keyed needs the secret "tasksApiKey", which is not stored. The test deck was started with it in missingSecrets.');
+  });
+
+  it("never delivers the data a source with a missing secret was served: its reading has no value and is stale", async () => {
+    const readings: Reading<unknown>[] = [];
+    const reads = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("first", [at(0, 0, key({ read: (view) => view.data(keyed), show: (reading) => { readings.push(reading); return label("x"); } }))])],
+    });
+    const live = await startDeck(reads, { at: AT, data: [serving(keyed, { overdue: 2 })], missingSecrets: ["tasksApiKey"] });
+    expect(live.key(0, 0).texts).toEqual(["x"]); // drawing the key is what reads the source
+
+    expect(readings.every((reading) => reading.value === undefined)).toBe(true);
+    expect(readings.at(-1)?.stale).toBe(true);
+  });
+
+  it("fires a run whose group declares a missing secret, and fails it at once", async () => {
+    const live = await startDeck(keyedDeck(), { at: AT, missingSecrets: ["tasksApiKey"] });
+    await live.key(0, 0).tap();
+
+    expect(live.fired).toEqual([{ action: "call" }]);
+    expect(live.logged).toContain('call failed: call needs the secret "tasksApiKey", which is not stored. The test deck was started with it in missingSecrets.');
+    await expect(live.failRun(call, "again")).rejects.toThrow(/call/);
+  });
+
+  it("counts every secret as stored when none is named missing", async () => {
+    const live = await startDeck(keyedDeck(), { at: AT, data: [serving(keyed, { overdue: 2 })] });
+    expect(live.key(0, 0).texts).toEqual(["fresh"]);
+    expect(live.key(0, 1).texts).toEqual(["fresh"]);
+  });
+});
+
+describe("logged, read as a copy", () => {
+  it("gives each read its own list, so a test holding one does not see it change", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    const before = live.logged;
+    await live.fail(counts, "not running");
+    await live.advance(30_000);
+    expect(before).toEqual([]);
+    expect(live.logged).toEqual(["counts: not running"]);
+  });
+});
+
+describe("several missing secrets", () => {
+  it("names the first a source declares, whatever order missingSecrets lists them in", async () => {
+    const twoKeys = defineSource({ name: "twoKeys", secrets: ["accountId", "apiKey"], shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const shows = key({ read: (view) => view.data(twoKeys), show: (reading) => label(reading.missingSecret?.name ?? "none") });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, shows)])] }), { at: AT, missingSecrets: ["apiKey", "accountId"] });
+    expect(live.key(0, 0).texts).toEqual(["accountId"]);
+  });
+});

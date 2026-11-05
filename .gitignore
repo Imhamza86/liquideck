@@ -157,3 +157,6 @@ packages/*/types/
 packages/*/temp/
 /temp/
 docs/api/
+
+# Claude Code local configuration (auto-added)
+.claude/*.local.*

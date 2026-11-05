@@ -1,0 +1,194 @@
+/**
+ * The words every part of the model shares: what a press makes (`Do`), what a
+ * source and its expected changes are, and what a view reads (`View`,
+ * `Reading`, `StateRef`).
+ *
+ * Types only, and a leaf but for the drawing tree's types: the drawing half
+ * imports `View` from here for the style's `look`, so this module must not
+ * import the runtime or the drawing half's code.
+ */
+import type { DataShape } from "./shape.js";
+
+/**
+ * Something to perform: an action with its payload, a message to UI state,
+ * or a page to show. Making one runs nothing. Opaque: only an action, a
+ * state's message or `showPage` makes one, and a press returns it for the
+ * deck to perform.
+ *
+ * @public
+ */
+export interface Do {
+  /** Tells a `Do` from other values. */
+  readonly kind: "do";
+}
+
+/**
+ * What a press does: nothing, a thing to do, or several in order.
+ *
+ * @public
+ */
+export type Effects = Do | readonly Do[] | undefined;
+
+/**
+ * What an action expects a source's data to become, made by `source.patch`
+ * for `ActionOptions.expect`. The deck shows it until the world reports
+ * again.
+ *
+ * @public
+ */
+export interface ExpectedChange {
+  /** The name of the source whose data it changes. */
+  readonly source: string;
+}
+
+/**
+ * Where a deck's data comes from, made by `defineSource` (polled on a
+ * cadence) or `defineFeed` (pushed to the deck). A source is a definition
+ * and holds no data: a running deck holds what each source last reported,
+ * and a control reads it with `view.data(source)`. An action names the
+ * change it expects to a source's data with `source.patch`.
+ *
+ * @typeParam Data - The data the source delivers.
+ *
+ * @public
+ */
+export interface Source<Data> {
+  /** The source's name, as it appears in logs. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
+  readonly name: string;
+  /** The shape of its data, exactly as the source was defined with it, for tools that make data. */
+  readonly shape: DataShape;
+  /**
+   * The names of the secrets the source declares, in the order declared;
+   * empty when it needs none. Names only: a source never holds a secret's
+   * value. Each name is 1 to 64 letters and digits starting with a letter,
+   * and appears once, because `defineSource` and `defineFeed` throw a
+   * RangeError for anything else. A world that stands in for the live one, such as the test deck,
+   * reads it to refuse with a {@link MissingSecretError} when one is not
+   * stored. The live world never reads it: it asks its secret store for
+   * the same names.
+   */
+  readonly secrets: readonly string[];
+  /**
+   * What an action expects this source's data to become. While the action
+   * runs and until the first report fetched after it finished, every view
+   * reads the data with the change laid over it; if the action fails, the
+   * change is dropped and the view reads what the world said.
+   *
+   * @param change - The data as it is in, the data expected out; pure.
+   * @returns The expected change, for an action's `expect`; on its own it
+   * changes nothing.
+   */
+  patch(change: (data: Data) => Data): ExpectedChange;
+  /** Carries the data's type; never set. */
+  readonly __data?: Data;
+}
+
+/**
+ * One event as a view reads it: as emitted, plus the deck's stamp: `at`,
+ * when it arrived on the deck clock (snapped to the beat), and `seq`, its
+ * number from 1 per source. The stamp replaces an event field of the same
+ * name, so a feed's shape should not use `at` or `seq`.
+ *
+ * @public
+ */
+export type Stamped<Event> = Event & { readonly at: Date; readonly seq: number };
+
+/**
+ * A source that is pushed to rather than polled. Its data is the last
+ * `keep` events, oldest first.
+ *
+ * @public
+ */
+export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
+  /** Carries the event's type; never set. */
+  readonly __event?: Event;
+}
+
+/**
+ * A secret that a source, feed or action group declares and the secret
+ * store does not hold, or holds empty: its name and how a person stores it,
+ * as a reading or a {@link MissingSecretError} reports it. Never its
+ * value, which the deck does not have.
+ *
+ * @public
+ */
+export interface MissingSecret {
+  /** The secret's name, as a source, feed or action group declares it: `goveeApiKey`. */
+  readonly name: string;
+  /**
+   * How a person stores it: one sentence, such as the command to pipe it
+   * into. The live world takes it from the secret store's
+   * {@link SecretStore.howToStore}, which promises it never contains a
+   * value; a world that stands in for the live one, such as the test deck,
+   * gives its own sentence, which must contain none either.
+   */
+  readonly howToStore: string;
+}
+
+/**
+ * What a view last heard from a source: the data (undefined before the
+ * first), whether it is stale, whether an expected change is laid over it,
+ * and which secret is missing when that is why it is stale.
+ *
+ * @public
+ */
+export interface Reading<Data> {
+  /** The data, with every open expected change laid over it in the order the presses made them. */
+  readonly value: Data | undefined;
+  /**
+   * The last refresh failed, or a feed is not connected. If the first fetch
+   * fails, `value` is still `undefined` and `stale` is `true`; having no
+   * value does not imply that the source is healthy. While the first fetch
+   * is pending, `stale` is `false`.
+   */
+  readonly stale: boolean;
+  /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
+  readonly expected: boolean;
+  /**
+   * The secret the source could not be fetched or connected without, while
+   * that is why it is stale: a secret it declares is not stored, or is
+   * stored empty. When several are missing it names the first, in the
+   * order the source declares them, so a person who stores it sees the
+   * next one at the following refresh. It is set only while `stale` is
+   * true. It is `undefined` before the source's first fetch or connection
+   * has failed, while the data is current, and while the source is stale
+   * for any other reason. A key shows it so a person can tell a missing
+   * secret from an app that stopped answering.
+   */
+  readonly missingSecret: MissingSecret | undefined;
+}
+
+/**
+ * A piece of UI state as a view reads it.
+ *
+ * @typeParam S - The value's type.
+ *
+ * @public
+ */
+export interface StateRef<S> {
+  /** Carries the value's type; never set. */
+  readonly __state?: S;
+}
+
+/**
+ * What a control's `read`, a press, a container's `shows` and the style's
+ * `look` can read. Reading is tracked: a control is drawn again when what
+ * it read changes, and on each beat if it read `now`.
+ *
+ * @public
+ */
+export interface View {
+  /** The deck clock, on the beat. */
+  readonly now: Date;
+  /** The name of the page showing. */
+  readonly page: string;
+  /**
+   * What the deck last heard from a source. If the first fetch fails,
+   * `value` is still `undefined` and `stale` is `true`. While the first
+   * fetch is pending, `stale` is `false`. The control decides how to draw
+   * both the absence of data and its freshness.
+   */
+  data<Data>(source: Source<Data>): Reading<Data>;
+  /** A piece of UI state's value, for the owner this control belongs to. */
+  state<S>(state: StateRef<S>): S;
+}

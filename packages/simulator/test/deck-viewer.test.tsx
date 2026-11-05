@@ -1,0 +1,548 @@
+/**
+ * The deck viewer hosts the deck on the emulated Stream Deck app, and is
+ * the device's face and the user's hands, so it shows what the device does:
+ *
+ * - the plugin installs in the observed order with no wait, and nothing is
+ *   drawn or pressed before the device is on the profile's first page;
+ * - a key or knob going down and coming up are two inputs the deck times
+ *   itself, so a short press taps and a long one holds;
+ * - wheel ticks within one grid interval reach the deck as one turn;
+ * - a drag across the strip past one slice's width swipes, and wraps; a press
+ *   under it is a touch, and a swipe is no touch;
+ * - the `‹` `›` buttons and the ← → keys swipe as the strip does;
+ * - a key that shows a page goes through the page request, and the marked
+ *   page moves only when the device flips, 30 ms later;
+ * - what the real app would get wrong shows in a banner, and the deck goes on.
+ *
+ * The behaviours of the app come from `findings/08-device-checks.md`
+ * ("After #170", "App behaviours to emulate"): the install order, the 30 ms
+ * shortest switch delay, swipes that wrap and taps that act on key-up. The
+ * one-slice swipe threshold and the 50 ms turn grid come from
+ * `findings/03-dials-and-touch-strip.md`.
+ *
+ * The document is a stand-in with the few DOM operations the viewer uses,
+ * since the viewer's work is in the wiring, not the browser. What a control
+ * shows is read back out of the SVG the viewer drew on it.
+ *
+ * @see https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events — the pointer events the viewer listens for
+ * @see https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key — the key names it reads
+ */
+import { describe, expect, it } from "vitest";
+
+import { Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, at, defineDeck, dial, key, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+
+import { mountDeckViewer } from "../src/deck-viewer.js";
+
+/** A world nothing comes back from: runs resolve to nothing, fetches and connections stay open. */
+const nowhere: World = {
+  perform: () => Promise.resolve(undefined),
+  fetch: () => new Promise(() => undefined),
+  connect: () => new Promise(() => undefined),
+};
+
+/** The width of one strip slice on the + XL, in natural px: the swipe threshold. */
+const SLICE_WIDTH = 200;
+
+/** The shortest delay seen between a page request and the device's flip, in ms. */
+const SWITCH_MS = 30;
+
+/** A listener the stand-in document registers, by event type. */
+type Listener = (event: FakeEvent) => void;
+
+/** The event a test delivers: what the viewer reads from a pointer, wheel, click or key event. */
+interface FakeEvent {
+  readonly pointerId?: number;
+  readonly clientX?: number;
+  readonly deltaY?: number;
+  readonly key?: string;
+  readonly altKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly shiftKey?: boolean;
+  preventDefault?: () => void;
+}
+
+/** Listeners by event type, delivered as the browser delivers them. */
+class Listeners {
+  private readonly byType = new Map<string, Listener[]>();
+
+  add(type: string, listener: Listener): void {
+    this.byType.set(type, [...(this.byType.get(type) ?? []), listener]);
+  }
+  remove(type: string, listener: Listener): void {
+    this.byType.set(type, (this.byType.get(type) ?? []).filter((other) => other !== listener));
+  }
+  count(type: string): number {
+    return this.byType.get(type)?.length ?? 0;
+  }
+  fire(type: string, event: FakeEvent): void {
+    for (const listener of this.byType.get(type) ?? []) listener({ preventDefault: () => undefined, ...event });
+  }
+}
+
+/**
+ * An element of the stand-in document: the attributes, children, data,
+ * style and listeners the viewer touches, and nothing else.
+ */
+class FakeElement {
+  readonly children: FakeElement[] = [];
+  readonly dataset: Record<string, string> = {};
+  readonly style: Record<string, string> = {};
+  readonly attributes = new Map<string, string>();
+  private readonly listeners = new Listeners();
+  className = "";
+  textContent = "";
+  type = "";
+  hidden = false;
+  captured: number | undefined;
+  /** The element's laid-out size, which only a browser knows; a test sets it. */
+  offsetWidth = 0;
+  offsetHeight = 0;
+  readonly tagName: string;
+  readonly ownerDocument: FakeDocument;
+
+  constructor(tagName: string, ownerDocument: FakeDocument) {
+    this.tagName = tagName;
+    this.ownerDocument = ownerDocument;
+  }
+
+  append(...nodes: FakeElement[]): void {
+    this.children.push(...nodes);
+  }
+  replaceChildren(...nodes: FakeElement[]): void {
+    this.children.splice(0, this.children.length, ...nodes);
+  }
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+  addEventListener(type: string, listener: Listener): void {
+    this.listeners.add(type, listener);
+  }
+  setPointerCapture(pointerId: number): void {
+    this.captured = pointerId;
+  }
+  /** Deliver an event to this element's listeners, as the browser would. */
+  fire(type: string, event: FakeEvent = {}): void {
+    this.listeners.fire(type, event);
+  }
+  /** Every element under this one, this one first. */
+  all(): FakeElement[] {
+    return [this, ...this.children.flatMap((child) => child.all())];
+  }
+}
+
+/** The stand-in document: makes elements, holds a head, finds nothing by selector, and hears keys. */
+class FakeDocument {
+  readonly head = new FakeElement("head", this);
+  /** The window's width, as `documentElement.clientWidth` reports it; a test sets it. */
+  readonly documentElement = { clientWidth: 1600 };
+  private readonly listeners = new Listeners();
+  private readonly window = new Listeners();
+  readonly defaultView = {
+    addEventListener: (type: string, listener: Listener): void => { this.window.add(type, listener); },
+    removeEventListener: (type: string, listener: Listener): void => { this.window.remove(type, listener); },
+  };
+  addEventListener(type: string, listener: Listener): void {
+    this.listeners.add(type, listener);
+  }
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.remove(type, listener);
+  }
+  /** Press a key on the keyboard, as the browser tells the document. */
+  press(event: FakeEvent): void {
+    this.listeners.fire("keydown", event);
+  }
+  /** How many listeners the document has for `keydown`. */
+  keyListeners(): number {
+    return this.listeners.count("keydown");
+  }
+  /** Resize the window to a width and tell its listeners, as the browser does. */
+  resizeTo(width: number): void {
+    this.documentElement.clientWidth = width;
+    this.window.fire("resize", {});
+  }
+  /** How many listeners the window has for `resize`. */
+  resizeListeners(): number {
+    return this.window.count("resize");
+  }
+  createElement(tagName: string): FakeElement {
+    return new FakeElement(tagName, this);
+  }
+  querySelector(): null {
+    return null;
+  }
+}
+
+/** A wall clock and its timers, moved only by the test; timers fire at their own moment, in order. */
+function fakeTime() {
+  let now = new Date("2026-11-03T10:00:00.000Z").getTime();
+  let order = 0;
+  const timers: { at: number; order: number; fire: () => void }[] = [];
+  const advance = (ms: number): void => {
+    const target = now + ms;
+    for (;;) {
+      const next = timers.filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at || a.order - b.order)[0];
+      if (next === undefined) break;
+      now = Math.max(now, next.at);
+      timers.splice(timers.indexOf(next), 1);
+      next.fire();
+    }
+    now = target;
+  };
+  return {
+    now: () => now,
+    setTimer: (fire: () => void, ms: number): (() => void) => {
+      order += 1;
+      const timer = { at: now + ms, order, fire };
+      timers.push(timer);
+      return () => {
+        const index = timers.indexOf(timer);
+        if (index !== -1) timers.splice(index, 1);
+      };
+    },
+    /** How far off each pending timer is, in ms. */
+    delays: () => timers.map((timer) => timer.at - now),
+    advance,
+    /** Fire whatever is due now. */
+    flush: () => { advance(0); },
+  };
+}
+
+/** The text a control shows: what the SVG drawn on it writes, read back out of its data URL. */
+function textOn(element: FakeElement): string | undefined {
+  const match = /^url\("data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)"\)$/.exec(element.style["backgroundImage"] ?? "");
+  if (match?.[1] === undefined) return undefined;
+  return Buffer.from(match[1], "base64").toString("utf8").replace(/<[^>]+>/g, "").trim();
+}
+
+/** A key with a counter: shows the count, a tap adds one, a hold resets. */
+function counterKey() {
+  const count = state({ initial: 0, on: { bump: (n: number) => n + 1, reset: () => 0 } });
+  return key({ read: (view) => view.state(count), show: (n) => <Words text={String(n)} />, tap: count.bump(), hold: count.reset() });
+}
+
+/** A dial with a counter: shows what it was turned by, a turn adds the ticks, a press adds one, a touch resets. */
+function counterDial() {
+  const turned = state({ initial: 0, on: { add: (n: number, { payload }: Message<number>) => n + payload, reset: () => 0 } });
+  return dial({
+    read: (view) => view.state(turned),
+    show: (n) => <Lines lines={[String(n)]} />,
+    turn: (ticks) => turned.add(ticks),
+    press: () => turned.add(1),
+    tap: () => turned.reset(),
+  });
+}
+
+/** A key that is always moving: a label breathing. */
+const spinning = key({ show: () => <Breathe period={2000}><Words text="x" /></Breathe> });
+
+/** Two pages: a counter key on `a`, a key showing "b" on `b`, and a counter on dial 2. */
+const twoPages = () =>
+  defineDeck({
+    device: STREAM_DECK_PLUS_XL,
+    pages: [page("a", [at(0, 0, counterKey())]), page("b", [at(0, 0, key({ show: () => <Words text="b" /> }))])],
+    dials: { 2: counterDial() },
+  });
+
+/** Mount a deck into a stand-in page, with the clock and timers in the test's hands. */
+function shown(deck: Deck, width = 1600) {
+  const doc = new FakeDocument();
+  doc.documentElement.clientWidth = width;
+  const root = doc.createElement("main");
+  const time = fakeTime();
+  const logged: string[] = [];
+  const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
+    world: nowhere,
+    now: time.now,
+    setTimer: time.setTimer,
+    log: (line) => { logged.push(line); },
+  });
+  const elements = root.all();
+  const find = (match: (element: FakeElement) => boolean): FakeElement => {
+    const found = elements.find(match);
+    if (found === undefined) throw new Error("no such element");
+    return found;
+  };
+  const slice = (dial: number) => find((e) => e.dataset["slice"] === String(dial));
+  return {
+    doc,
+    root,
+    viewer,
+    time,
+    logged,
+    key: (row: number, column: number) => find((e) => e.dataset["row"] === String(row) && e.dataset["column"] === String(column)),
+    knob: (dial: number) => find((e) => e.dataset["dial"] === String(dial)),
+    slice,
+    arrow: (direction: "previous" | "next") => find((e) => e.dataset["swipe"] === direction),
+    banner: () => find((e) => e.className === "liquideck-violation"),
+    /** The page marked as the one the device shows, or `undefined` when none is. */
+    devicePage: () => elements.find((e) => e.className === "liquideck-page" && e.getAttribute("aria-current") === "page")?.dataset["page"],
+    /** Press and release a key or knob, with `ms` between on the clock, as the pointer would. */
+    press: (element: FakeElement, ms = 0) => {
+      element.fire("pointerdown", { pointerId: 7 });
+      time.advance(ms);
+      element.fire("pointerup", { pointerId: 7 });
+    },
+    /** Drag on the strip from slice `dial`, starting at page x `from`, through each x in `through`, then let go. */
+    drag: (dial: number, from: number, through: readonly number[]) => {
+      const start = slice(dial);
+      start.fire("pointerdown", { pointerId: 3, clientX: from });
+      for (const x of through) start.fire("pointermove", { pointerId: 3, clientX: x });
+      start.fire("pointerup", { pointerId: 3, clientX: through.at(-1) ?? from });
+    },
+  };
+}
+
+/** {@link shown}, with the install played and the first frame drawn. */
+function installed(deck: Deck, width?: number) {
+  const viewer = shown(deck, width);
+  viewer.time.flush();
+  return viewer;
+}
+
+describe("the deck viewer", () => {
+  it("installs as the device does, with no wait: until the device is on the first page nothing is drawn or pressed, then every control is drawn", () => {
+    const { time, key: keyAt, slice, devicePage, press } = shown(twoPages());
+    expect(keyAt(0, 0).style["backgroundImage"]).toBeUndefined();
+    expect(devicePage()).toBeUndefined();
+    press(keyAt(0, 0));
+    time.flush();
+    expect(devicePage()).toBe("a");
+    expect(textOn(keyAt(0, 0))).toBe("0");
+    expect(keyAt(3, 8).style["backgroundImage"]).toMatch(/^url\("data:image\/svg\+xml;base64,/);
+    expect(textOn(slice(2))).toBe("0");
+  });
+
+  it("passes a short press on as a tap and a long one as a hold, the deck timing them, and redraws only the key that changed", () => {
+    const { time, key: keyAt, press } = installed(twoPages());
+    const still = keyAt(3, 8).style["backgroundImage"];
+    press(keyAt(0, 0), HOLD_MS - 1);
+    expect(keyAt(0, 0).captured).toBe(7);
+    time.flush();
+    expect(textOn(keyAt(0, 0))).toBe("1");
+    expect(keyAt(3, 8).style["backgroundImage"]).toBe(still);
+    press(keyAt(0, 0), HOLD_MS);
+    time.flush();
+    expect(textOn(keyAt(0, 0))).toBe("0");
+  });
+
+  it("gathers wheel ticks within one grid interval into one turn, and passes a knob's press on", () => {
+    const { time, knob, slice, press } = installed(twoPages());
+    const wheel = knob(2);
+    wheel.fire("wheel", { deltaY: 53 });
+    wheel.fire("wheel", { deltaY: 120 });
+    wheel.fire("wheel", { deltaY: -4 });
+    time.advance(49);
+    expect(textOn(slice(2))).toBe("0");
+    time.advance(1);
+    expect(textOn(slice(2))).toBe("1");
+    press(wheel);
+    time.flush();
+    expect(textOn(slice(2))).toBe("2");
+  });
+
+  it("takes a press on the strip that moves less than a slice's width as a touch on the slice it went down on", () => {
+    const { time, knob, slice, drag, devicePage } = installed(twoPages());
+    knob(2).fire("wheel", { deltaY: 1 });
+    time.advance(50);
+    expect(textOn(slice(2))).toBe("1");
+    drag(2, 500, [450, 500 - (SLICE_WIDTH - 1)]);
+    time.flush();
+    expect(textOn(slice(2))).toBe("0");
+    expect(devicePage()).toBe("a");
+  });
+
+  it("swipes as a drag crosses a slice's width, before the pointer lets go, and takes the swipe for no touch: right to left is next, left to right previous, both wrapping", () => {
+    const { time, knob, slice, devicePage } = installed(twoPages());
+    knob(2).fire("wheel", { deltaY: 1 });
+    time.advance(50);
+    const start = slice(2);
+    start.fire("pointerdown", { pointerId: 3, clientX: 900 });
+    start.fire("pointermove", { pointerId: 3, clientX: 900 - (SLICE_WIDTH - 1) });
+    expect(devicePage()).toBe("a");
+    start.fire("pointermove", { pointerId: 3, clientX: 900 - SLICE_WIDTH });
+    expect(devicePage()).toBe("b");
+    start.fire("pointermove", { pointerId: 3, clientX: 900 - SLICE_WIDTH * 3 });
+    start.fire("pointerup", { pointerId: 3, clientX: 900 - SLICE_WIDTH * 3 });
+    expect(devicePage()).toBe("b");
+    time.flush();
+    expect(textOn(slice(2))).toBe("1");
+    start.fire("pointerdown", { pointerId: 4, clientX: 100 });
+    start.fire("pointermove", { pointerId: 4, clientX: 100 + SLICE_WIDTH });
+    start.fire("pointerup", { pointerId: 4, clientX: 100 + SLICE_WIDTH });
+    expect(devicePage()).toBe("a");
+    start.fire("pointerdown", { pointerId: 5, clientX: 100 });
+    start.fire("pointermove", { pointerId: 5, clientX: 100 + SLICE_WIDTH });
+    start.fire("pointerup", { pointerId: 5, clientX: 100 + SLICE_WIDTH });
+    expect(devicePage()).toBe("b");
+  });
+
+  it("measures a drag on a shrunk device in the device's own px: half a slice on the page is a whole slice at half scale", () => {
+    const { root, doc, drag, devicePage } = installed(twoPages(), 750);
+    const frame = root.all().find((e) => e.className === "liquideck-deck");
+    if (frame === undefined) throw new Error("the frame was not drawn");
+    frame.offsetWidth = 1500;
+    frame.offsetHeight = 700;
+    doc.resizeTo(750);
+    drag(3, 400, [400 - (SLICE_WIDTH / 2 - 1)]);
+    expect(devicePage()).toBe("a");
+    drag(3, 400, [400 - SLICE_WIDTH / 2]);
+    expect(devicePage()).toBe("b");
+  });
+
+  it("swipes from the ‹ › buttons and the ← → keys, wrapping, and leaves the keys alone when a modifier is held", () => {
+    const { doc, arrow, devicePage } = installed(twoPages());
+    arrow("next").fire("click");
+    expect(devicePage()).toBe("b");
+    arrow("next").fire("click");
+    expect(devicePage()).toBe("a");
+    arrow("previous").fire("click");
+    expect(devicePage()).toBe("b");
+    doc.press({ key: "ArrowRight" });
+    expect(devicePage()).toBe("a");
+    doc.press({ key: "ArrowLeft" });
+    expect(devicePage()).toBe("b");
+    doc.press({ key: "ArrowLeft", metaKey: true });
+    doc.press({ key: "ArrowRight", altKey: true });
+    doc.press({ key: "Enter" });
+    expect(devicePage()).toBe("b");
+  });
+
+  it("sends a key's page through the device's page request: the deck draws it on the slots shown at once, and the marked page moves when the device flips", () => {
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("a", [at(0, 0, key({ show: () => <Words text="to b" />, tap: showPage("b") }))]), page("b", [at(0, 0, key({ show: () => <Words text="on b" /> }))])],
+    });
+    const { time, key: keyAt, press, devicePage } = installed(deck);
+    press(keyAt(0, 0), 100);
+    time.flush();
+    expect(textOn(keyAt(0, 0))).toBe("on b");
+    expect(devicePage()).toBe("a");
+    time.advance(SWITCH_MS - 1);
+    expect(devicePage()).toBe("a");
+    time.advance(1);
+    expect(devicePage()).toBe("b");
+    time.flush();
+    expect(textOn(keyAt(0, 0))).toBe("on b");
+  });
+
+  it("does nothing on a one-page deck with no dials when it is swiped or a knob is used, as the device does", () => {
+    const { doc, time, arrow, knob, slice, drag, devicePage, logged, press } = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("only", [at(0, 0, counterKey())])] }));
+    arrow("next").fire("click");
+    doc.press({ key: "ArrowLeft" });
+    drag(1, 600, [600 - SLICE_WIDTH]);
+    drag(1, 600, [600]);
+    press(knob(1));
+    knob(1).fire("wheel", { deltaY: 1 });
+    time.advance(1_000);
+    expect(devicePage()).toBe("only");
+    expect(slice(1).style["backgroundImage"]).toBeUndefined();
+    expect(logged).toEqual([]);
+  });
+
+  it("shows in a banner what the real app would get wrong, logs it once, and goes on: here a key let go after a swipe flipped its page away", () => {
+    const { doc, time, key: keyAt, banner, logged, devicePage, press } = installed(twoPages());
+    expect(banner().hidden).toBe(true);
+    keyAt(0, 0).fire("pointerdown", { pointerId: 7 });
+    doc.press({ key: "ArrowRight" });
+    expect(devicePage()).toBe("b");
+    keyAt(0, 0).fire("pointerup", { pointerId: 7 });
+    expect(banner().hidden).toBe(false);
+    expect(banner().textContent).toMatch(/^On the device: The key 0,0 was released after its page flipped away/);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^On the device: The key 0,0 was released after its page flipped away/);
+    doc.press({ key: "ArrowLeft" });
+    press(keyAt(0, 0));
+    time.flush();
+    expect(textOn(keyAt(0, 0))).toBe("1");
+  });
+
+  it("comes back on the frame tick while something moves, and waits for what is next due while nothing does", () => {
+    const moving = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(1, 1, spinning)])] }));
+    expect(moving.time.delays()).toEqual([FRAME_MS]);
+    const still = installed(twoPages());
+    expect(still.time.delays()).toEqual([]);
+  });
+
+  it("logs what the deck refuses at a press and goes on", () => {
+    const refusing = key({ show: () => <Words text="x" />, tap: () => { throw new Error("no"); } });
+    const { logged, key: keyAt, press } = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, refusing)])] }));
+    press(keyAt(0, 0));
+    expect(logged).toEqual(["A key coming up was refused"]);
+  });
+
+  it("stops drawing and listening once stopped: no timer stays, and neither a press, a swipe nor a key reaches the device", () => {
+    const { viewer, doc, time, key: keyAt, arrow, knob, devicePage, press } = installed(twoPages());
+    const before = keyAt(0, 0).style["backgroundImage"];
+    knob(2).fire("wheel", { deltaY: 1 });
+    viewer.stop();
+    expect(time.delays()).toEqual([]);
+    expect(doc.keyListeners()).toBe(0);
+    press(keyAt(0, 0));
+    arrow("next").fire("click");
+    time.advance(1_000);
+    expect(keyAt(0, 0).style["backgroundImage"]).toBe(before);
+    expect(devicePage()).toBe("a");
+  });
+});
+
+describe("the deck viewer in a window narrower than the device", () => {
+  /**
+   * Mount in a window `width` px wide, then lay the frame out `natural` px by
+   * `height` px, as a browser does once the frame is in the page, and tell
+   * the viewer the window resized so it measures.
+   */
+  function inWindow(width: number, natural = 1500, height = 700) {
+    const { doc, root, viewer } = shown(twoPages(), width);
+    const all = root.all();
+    const frame = all.find((e) => e.className === "liquideck-deck");
+    const fit = all.find((e) => e.className === "liquideck-fit");
+    if (frame === undefined || fit === undefined) throw new Error("the frame or its fit box was not drawn");
+    frame.offsetWidth = natural;
+    frame.offsetHeight = height;
+    doc.resizeTo(width);
+    return { doc, viewer, frame, fit };
+  }
+
+  it("shrinks the whole frame to the window's width, keeping its proportions, and sizes the page to what is drawn", () => {
+    const { frame, fit } = inWindow(1000);
+    // Window 1000 px, frame 1500 x 700: one scale of 1000/1500 on both axes.
+    expect(frame.style["transform"]).toBe(`scale(${String(1000 / 1500)})`);
+    expect(Number.parseFloat(fit.style["width"] ?? "")).toBeCloseTo(1000, 6);
+    expect(Number.parseFloat(fit.style["height"] ?? "")).toBeCloseTo(700 * (1000 / 1500), 6);
+  });
+
+  it("leaves the frame at its natural size when the window is wide enough, and never enlarges it", () => {
+    const { doc, frame, fit } = inWindow(1600);
+    doc.resizeTo(2400);
+    expect(frame.style["transform"]).toBe("");
+    expect(fit.style["width"]).toBe("1500px");
+    expect(fit.style["height"]).toBe("700px");
+  });
+
+  it("follows the window: narrower, then wide again", () => {
+    const { doc, frame } = inWindow(1600);
+    doc.resizeTo(750);
+    expect(frame.style["transform"]).toBe("scale(0.5)");
+    doc.resizeTo(1800);
+    expect(frame.style["transform"]).toBe("");
+  });
+
+  it("draws at natural size where nothing can be measured, as a page not yet laid out", () => {
+    const { frame } = inWindow(1000, 0, 0);
+    expect(frame.style["transform"]).toBeUndefined();
+  });
+
+  it("stops listening for the window's resize once stopped", () => {
+    const { doc, viewer } = inWindow(1000);
+    expect(doc.resizeListeners()).toBe(1);
+    viewer.stop();
+    expect(doc.resizeListeners()).toBe(0);
+  });
+});

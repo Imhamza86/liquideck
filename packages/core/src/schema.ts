@@ -1,21 +1,20 @@
 /**
  * The data schema: what a source says about the shape of its data.
  *
- * A client on the source base publishes a JSON Schema for the data it
- * delivers, so that a mock can generate conforming data mechanically and a
- * test can check an event against it, with no fixture written by hand. This
+ * A polled source publishes a JSON Schema for the data it
+ * delivers, so that tools can inspect the contract and every report is checked against
+ * the same rules before it becomes visible to a view. This
  * module holds the small, hand-written subset of JSON Schema the framework
- * uses: four scalar kinds and a date, closed objects of them nested as deep
- * as a client likes, lists of such objects, and fields that may be missing.
+ * uses: scalar kinds, closed string choices and dates, closed objects nested as deep
+ * as a source likes, lists of such objects, and fields that may be missing.
  * It is deliberately not a general JSON Schema implementation; the subset
- * grows only when a client's data needs a keyword it lacks, as the list did
- * when the first flow showed one key per record of a source's data, and the
- * date and the missing field did when a key first showed a task's due date.
+ * describes the data a source may deliver, independently of controls and
+ * presentation.
  *
- * A client author never writes the schema itself. They write a
+ * A source author never writes the schema itself. They write a
  * {@link DataShape}, the shorthand `{ overdue: "integer" }`, and
  * `defineSource` compiles it into the {@link DataSchema} that is published
- * and typed through {@link DataOf}. The three are one fact in three forms:
+ * and checked against the inferred data type. The three are one fact in three forms:
  * the shorthand an author reads, the standard document a tool reads, and the
  * type the compiler checks a fetch against.
  *
@@ -25,106 +24,16 @@
  * `Date`, an ISO 8601 date-time string.
  */
 
-/**
- * The scalar kinds a field can hold. These are JSON Schema's own type names;
- * `integer` is a `number` with no fractional part. A date is not among them,
- * because JSON has no date type: a shape names it `"date"` beside these, and
- * it is published as a string (see {@link DateSchema}).
- *
- * @public
- */
-export type ScalarKind = "integer" | "number" | "string" | "boolean";
-
-/**
- * The shorthand for a list of records: the record's shape in square
- * brackets, as a JSON example of the list would be written with one element.
- * `{ tasks: [{ id: "string", title: "string" }] }` is a field holding any
- * number of tasks, each with an id and a title.
- *
- * Only records can be listed, because a list exists to put one key per
- * record on the deck; a list of bare scalars has had no need yet.
- *
- * @public
- */
-export type ListShape = readonly [DataShape];
-
-/**
- * The shorthand a client author writes for the shape of its data: a field
- * name to a scalar kind, to `"date"`, to a nested shape, or to a list of
- * records.
- *
- * No field but those named may appear; a shape says exactly what a data
- * event carries. Two counts are described whole by
- * `{ overdue: "integer", dueToday: "integer" }`.
- *
- * A field is present in every event unless its name ends in `?`, which
- * says it may be missing: `{ title: "string", "due?": "date" }` is a task
- * whose due date may be missing. The `?` is not part of the field's name:
- * the data's `due` is a `Date`, or is absent or `undefined` when the task
- * has none. Any kind may be marked so, a nested shape or a list included.
- *
- * A `"date"` is a moment in time, with a time of day, not a calendar day:
- * it is published as {@link DateSchema}, `format: "date-time"`. The field
- * holds a `Date` that names a real moment, never an invalid one.
- *
- * @public
- */
-export interface DataShape {
-  /**
-   * A field's kind, `"date"`, the shape of the object it holds, or the shape
-   * of the records it lists. The name ends in `?` when the field may be
-   * missing. A name is never empty and never given twice, with and without
-   * the `?`: `defineSource` refuses a shape that breaks either with a
-   * `RangeError` naming the field.
-   */
-  readonly [field: string]: ScalarKind | "date" | DataShape | ListShape;
-}
-
-/**
- * The TypeScript type of the data a {@link DataShape} describes, so a
- * client's `fetch` is checked against the shape it declared and nothing
- * downstream needs a second declaration of the same fields.
- *
- * A `"date"` field is a `Date`. A field whose name ends in `?` is named
- * without it and is its kind's type or `undefined`, so code reading it must
- * say what a missing one looks like, and a fetch says `undefined` where it
- * has none: `{ "due?": "date" }` is `{ readonly due: Date | undefined }`.
- * At run time a marked field may be absent as well as `undefined`:
- * {@link schemaViolations} accepts either, so read it with
- * `data.due === undefined`, never with `in`. A `"date"` field is a `Date`
- * that names a real moment; an invalid one fails the refresh and is logged
- * by its field.
- *
- * @typeParam Shape - The shape, as `defineSource` infers it from the client.
- *
- * @public
- */
-export type DataOf<Shape extends DataShape> = {
-  readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]:
-    | (Shape[Field] extends "integer" | "number"
-        ? number
-        : Shape[Field] extends "string"
-          ? string
-          : Shape[Field] extends "boolean"
-            ? boolean
-            : Shape[Field] extends "date"
-              ? Date
-              : Shape[Field] extends readonly [infer Item extends DataShape]
-                ? readonly DataOf<Item>[]
-                : Shape[Field] extends DataShape
-                  ? DataOf<Shape[Field]>
-                  : never)
-    | (Field extends `${string}?` ? undefined : never);
-};
+import type { DataShape, ListShape, OneOf, ScalarKind } from "./shape.js";
 
 /**
  * A JSON Schema for one scalar value.
- *
- * @public
  */
 export interface ScalarSchema {
   /** The JSON Schema type of the value. */
   readonly type: ScalarKind;
+  /** Allowed string values, when the shape names a closed choice. */
+  readonly enum?: readonly string[];
 }
 
 /**
@@ -135,8 +44,6 @@ export interface ScalarSchema {
  * In the data a source delivers the value is a `Date`, and
  * {@link schemaViolations} checks it as one: a `Date` naming a real moment
  * conforms, and a string, even a well-formed one, does not.
- *
- * @public
  */
 export interface DateSchema {
   /**
@@ -159,8 +66,6 @@ export interface DateSchema {
  * present, the rest may be missing, and no other property is allowed. This
  * is the shape every source publishes at its root, and the shape a nested
  * {@link DataShape} compiles to.
- *
- * @public
  */
 export interface ObjectSchema {
   /** Discriminates an object schema from a scalar one. */
@@ -180,8 +85,6 @@ export interface ObjectSchema {
 /**
  * A JSON Schema for a list of records: any number of items, each a closed
  * object. This is what a {@link ListShape} compiles to.
- *
- * @public
  */
 export interface ArraySchema {
   /** Discriminates a list from a scalar and an object. */
@@ -194,10 +97,7 @@ export interface ArraySchema {
  * The subset of JSON Schema a source's data is described in: a scalar, a
  * date, a closed object of scalars, dates, objects and lists, or a list of
  * such objects. A document in this subset is a valid JSON Schema any
- * standard tool can read; the framework's own validator and mock read
- * nothing more than this.
- *
- * @public
+ * standard tool can read; the runtime validates reports using only this subset.
  */
 export type DataSchema = ScalarSchema | DateSchema | ObjectSchema | ArraySchema;
 
@@ -214,16 +114,16 @@ function isListShape(kind: DataShape | ListShape): kind is ListShape {
 const MAY_BE_MISSING = "?";
 
 /**
- * Compile a client's shorthand shape into the JSON Schema it publishes.
+ * Compile a source's shorthand shape into the JSON Schema it publishes.
  *
- * @param shape - The shape a client author wrote.
+ * @param shape - The shape a source author wrote.
  * @returns A closed object schema whose `required` lists every field not
  * marked as possibly missing, nested shapes compiled the same way.
  * @throws RangeError when a field's name is only the `?`, or the same name
  * is given twice, once with the `?` and once without.
  */
 export function schemaFor(shape: DataShape): ObjectSchema {
-  const properties: Record<string, DataSchema> = {};
+  const properties = new Map<string, DataSchema>();
   const required: string[] = [];
   for (const [written, kind] of Object.entries(shape)) {
     const mayBeMissing = written.endsWith(MAY_BE_MISSING);
@@ -231,15 +131,22 @@ export function schemaFor(shape: DataShape): ObjectSchema {
     if (field === "") {
       throw new RangeError(`A data shape names a field ${JSON.stringify(written)}; a field needs a name before its "?".`);
     }
-    if (field in properties) {
+    if (properties.has(field)) {
       throw new RangeError(`A data shape names the field ${JSON.stringify(field)} twice, with and without "?"; name it once.`);
     }
-    properties[field] = schemaOfKind(kind);
+    properties.set(field, schemaOfKind(kind));
     if (!mayBeMissing) {
       required.push(field);
     }
   }
-  return { type: "object", properties, required, additionalProperties: false };
+  // fromEntries defines own properties, so a field named like an inherited
+  // name (`toString`, `__proto__`) is a field, not a prototype write.
+  return { type: "object", properties: Object.fromEntries(properties), required, additionalProperties: false };
+}
+
+/** Whether a field restricts a string to a declared set of values. */
+function isOneOf(kind: DataShape | ListShape | OneOf<string>): kind is OneOf<string> {
+  return "oneOf" in kind && Array.isArray(kind.oneOf);
 }
 
 /** The schema one field's kind compiles to. */
@@ -249,6 +156,9 @@ function schemaOfKind(kind: DataShape[string]): DataSchema {
   }
   if (typeof kind === "string") {
     return { type: kind };
+  }
+  if (isOneOf(kind)) {
+    return { type: "string", enum: [...kind.oneOf] };
   }
   return isListShape(kind) ? { type: "array", items: schemaFor(kind[0]) } : schemaFor(kind);
 }
@@ -278,8 +188,6 @@ function schemaOfKind(kind: DataShape[string]): DataSchema {
  * @param value - Any value, usually data a source is about to deliver.
  * @returns The violations found, in document order; empty when the value
  * conforms.
- *
- * @public
  */
 export function schemaViolations(schema: DataSchema, value: unknown): readonly string[] {
   const violations: string[] = [];
@@ -296,17 +204,18 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
     }
     const record: Record<string, unknown> = { ...value };
     for (const [field, property] of Object.entries(schema.properties)) {
-      if (record[field] === undefined && !schema.required.includes(field)) {
+      const present = Object.hasOwn(record, field);
+      if (!schema.required.includes(field) && (!present || record[field] === undefined)) {
         continue;
       }
-      if (!(field in record)) {
+      if (!present) {
         violations.push(`${path}.${field}: missing`);
         continue;
       }
       collectViolations(property, record[field], `${path}.${field}`, violations);
     }
     for (const field of Object.keys(record)) {
-      if (!(field in schema.properties)) {
+      if (!Object.hasOwn(schema.properties, field)) {
         violations.push(`${path}.${field}: not in the schema`);
       }
     }
@@ -330,6 +239,8 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
   }
   if (!isScalar(schema.type, value)) {
     violations.push(`${path}: expected ${describeKind(schema.type)}, got ${show(value)}`);
+  } else if (schema.enum !== undefined && typeof value === "string" && !schema.enum.includes(value)) {
+    violations.push(`${path}: expected one of ${schema.enum.map((each) => JSON.stringify(each)).join(", ")}, got ${show(value)}`);
   }
 }
 

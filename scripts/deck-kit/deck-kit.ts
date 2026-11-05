@@ -13,13 +13,25 @@
  * 2. Every agent has the frontmatter a subagent needs (`name` matching its
  *    file, a `description`), and every skill directory has a `SKILL.md` with
  *    `name` matching the directory and a `description`.
- * 3. Each role names its layers under two fixed headings, and the
- *    assignment is the design's: the designer owns presentation, UI state
- *    and the layout; the curator owns the sources. The reader, the
- *    prediction subject, has the read tools and nothing else.
+ * 3. Each role names its places under two fixed headings, and the
+ *    assignment is the model's: the designer owns the keys, the deck's UI
+ *    state, the roles, the style and the deck; the curator owns the
+ *    sources and their actions. Each role's `tools` allowlist holds what the
+ *    arc asks of it (the curator installs and checks, the designer checks and
+ *    reaches nothing). The reader, the prediction subject, has the read tools
+ *    and nothing else.
  * 4. Every relative link and every `${CLAUDE_PLUGIN_ROOT}` path in the
  *    plugin's markdown resolves, so the integrations guide and the skills
  *    are reachable from where they are named.
+ * 5. The example project keeps to its places: every module sits in a
+ *    place and no import crosses a rule between places, by the check a
+ *    user project runs (`checkPlaces` from `@liquideck/testing`).
+ * 6. Every code block in the markdown, other than a shell command, quotes
+ *    an example file verbatim: it follows a line that names the file and
+ *    links to it under `examples/`, and its lines appear in
+ *    that file as written. The examples are type-checked
+ *    (`scripts/deck-kit/check.ts`), so a skill can never show code that
+ *    does not compile or that the examples do not hold.
  *
  * The official validator, `claude plugin validate --strict`, is run when
  * the `claude` command is present and reported as a skip when it is not,
@@ -31,17 +43,19 @@ import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { delimiter, dirname, join, normalize, relative, sep } from "node:path";
 import { promisify } from "node:util";
 
+import { PLACES, checkPlaces, formatPlaceViolation, type PlacePath } from "@liquideck/testing";
+
 /** The plugin's directory, relative to the workspace root. */
 export const PLUGIN_DIR = "deck-kit";
 
 /** The plugin's name, as the manifest and the marketplace entry must both state it. */
 export const PLUGIN_NAME = "deck-kit";
 
-/** The four places of a user project's layers, as the layer convention names them. */
-export const LAYER_PLACES = ["src/sources/", "src/flows/", "src/buttons/", "src/layout.ts"] as const;
+/** The places of a user project, as the model lays them out (`deck-kit/skills/the-model/SKILL.md`, "Where each thing lives") and the framework's places check holds a project to them. */
+export const LAYER_PLACES: readonly PlacePath[] = PLACES;
 
-/** One of the four layer places. */
-export type LayerPlace = (typeof LAYER_PLACES)[number];
+/** One of the places of a user project. */
+export type LayerPlace = PlacePath;
 
 /** A role that writes code: which layers it owns and which it never touches. Together the two lists cover every place. */
 export interface Role {
@@ -49,18 +63,61 @@ export interface Role {
   readonly name: string;
   readonly owns: readonly LayerPlace[];
   readonly never: readonly LayerPlace[];
+  /**
+   * The tools the role's `tools` allowlist may name: the arc asks nothing
+   * more of the role. A tool outside the list is a grant the arc does not
+   * make, and a name in `required` that is missing is checking the role
+   * would be asked for and could not do.
+   */
+  readonly tools: { readonly allowed: readonly string[]; readonly required: readonly string[] };
 }
 
+/** The tools every role that writes code has: reading, writing and editing files, and the two searches. */
+const FILE_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Grep", "Glob"];
+
+/** The research tools of the arc's first step: a role fetches a listing, a repository or a vendor's documentation. */
+const RESEARCH_TOOLS: readonly string[] = ["WebFetch", "WebSearch"];
+
+/** The command that proves a role's types and places, run by the role that wrote them. */
+const CHECK = "Bash(pnpm run check)";
+
+/** The tests, which the project's `check` does not run. */
+const TEST = "Bash(pnpm test)";
+
+/** The designer's removal of the starter counter: its key file and its test, the two files the arc names. */
+const STARTER_REMOVALS: readonly string[] = ["Bash(rm src/keys/counter.tsx)", "Bash(rm test/counter.test.tsx)"];
+
 /**
- * The layer ownership the design fixes (`docs/legibility-phase.md`, "The
- * instrument"): the designer owns presentation, UI state and the layout; the
- * curator owns the sources. A role definition that says otherwise fails the
+ * The ownership the model fixes: the designer owns the keys, the deck's UI
+ * state, the roles, the style and the deck; the curator owns the sources and
+ * the actions beside them. A role definition that says otherwise fails the
  * check, so the assignment cannot drift by an edit to prose.
  */
 export const ROLES: readonly Role[] = [
-  { name: "designer", owns: ["src/buttons/", "src/flows/", "src/layout.ts"], never: ["src/sources/"] },
-  { name: "curator", owns: ["src/sources/"], never: ["src/buttons/", "src/flows/", "src/layout.ts"] },
+  {
+    name: "designer",
+    owns: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"],
+    never: ["src/sources/"],
+    // The designer reaches nothing: it runs the check and removes the starter counter, and installs nothing.
+    tools: {
+      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, ...STARTER_REMOVALS],
+      required: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, ...STARTER_REMOVALS],
+    },
+  },
+  {
+    name: "curator",
+    owns: ["src/sources/"],
+    never: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"],
+    // The curator installs what its source imports, finds the license first, and runs the check on its own work.
+    tools: {
+      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, "Bash(pnpm add:*)", "Bash(npm view:*)", CHECK, TEST],
+      required: [...FILE_TOOLS, ...RESEARCH_TOOLS, "Bash(pnpm add:*)", "Bash(npm view:*)", CHECK, TEST],
+    },
+  },
 ];
+
+/** The plugin's example project, relative to the plugin root: the files the skills quote. */
+export const EXAMPLES_DIR = "examples";
 
 /** The heading under which a role lists the layers it owns. */
 export const OWNS_HEADING = "## Layers you own";
@@ -307,7 +364,7 @@ function section(body: string, heading: string): string | undefined {
  * Check that a role names its layers as the design assigns them: every
  * place it owns appears under the owns heading and not under the never
  * heading, and every place it never touches the other way round. The two
- * lists must cover all four places, so a fresh agent is never left to guess
+ * lists must cover every place, so a fresh agent is never left to guess
  * about one.
  *
  * @param role - The role's expected assignment.
@@ -355,18 +412,15 @@ export function checkRole(role: Role, file: string, body: string): Finding[] {
 /**
  * Check the reader's tools: a `tools` allowlist that is a non-empty subset
  * of the read tools. With an allowlist, every tool not named is denied, so
- * this is what bars the reader from running the project, the headless deck
- * and the simulator and from any browser tool. An omitted `tools` would
+ * this is what bars the reader from running the project or the test deck,
+ * and from any browser tool. An omitted `tools` would
  * inherit everything, and a denylist would miss a tool added later.
  *
  * @param file - The reader's path for findings.
  * @param fields - The reader's frontmatter fields.
  */
 export function checkReaderTools(file: string, fields: ReadonlyMap<string, string>): Finding[] {
-  const tools = (fields.get("tools") ?? "")
-    .split(",")
-    .map((tool) => tool.trim().replace(/^["']|["']$/g, ""))
-    .filter((tool) => tool !== "");
+  const tools = listedTools(fields);
   if (tools.length === 0) {
     return [{ file, problem: "the reader must list `tools`; without the allowlist it inherits every tool" }];
   }
@@ -378,6 +432,44 @@ export function checkReaderTools(file: string, fields: ReadonlyMap<string, strin
   }
   if (!tools.includes("Read")) {
     findings.push({ file, problem: "the reader must have `Read`" });
+  }
+  return findings;
+}
+
+/** The tools in a `tools` field, either spelling, as names with any quotes removed. */
+function listedTools(fields: ReadonlyMap<string, string>): string[] {
+  return (fields.get("tools") ?? "")
+    .split(",")
+    .map((tool) => tool.trim().replace(/^["']|["']$/g, ""))
+    .filter((tool) => tool !== "");
+}
+
+/**
+ * Check the tools of a role that writes code: an explicit allowlist (an
+ * omitted `tools` inherits every tool, and the run then decides by chance
+ * whether the role may install or check), within what the arc asks of the
+ * role, and with everything the arc asks it to do for itself. A role asked to
+ * run the check that cannot is the failure this holds against.
+ *
+ * @param role - The role's expected assignment.
+ * @param file - The agent's path for findings.
+ * @param fields - The agent's frontmatter fields.
+ */
+export function checkRoleTools(role: Role, file: string, fields: ReadonlyMap<string, string>): Finding[] {
+  const tools = listedTools(fields);
+  if (tools.length === 0) {
+    return [{ file, problem: `the ${role.name} must list \`tools\`; without the allowlist it inherits every tool` }];
+  }
+  const findings: Finding[] = [];
+  for (const tool of tools) {
+    if (!role.tools.allowed.includes(tool)) {
+      findings.push({ file, problem: `the ${role.name} may not have the tool "${tool}"; the arc asks only ${role.tools.allowed.join(", ")}` });
+    }
+  }
+  for (const tool of role.tools.required) {
+    if (!tools.includes(tool)) {
+      findings.push({ file, problem: `the ${role.name} must have \`${tool}\`; the arc asks it for work it could not do without it` });
+    }
   }
   return findings;
 }
@@ -453,6 +545,100 @@ export function checkReferences(markdown: ReadonlyMap<string, string>, exists: (
   return findings;
 }
 
+/** The line that names the example a code block quotes: "From", the file's path in backticks as a link's text, the link, and a colon. */
+const QUOTE_LINE = /^From \[`([^`]+)`\]\(([^)\s]+)\):$/;
+
+/** The languages of a fenced block that is a command to run rather than code of the deck, and so quotes nothing. */
+const COMMAND_FENCES: readonly string[] = ["", "bash"];
+
+/**
+ * Check that every code block in the plugin's markdown quotes an example
+ * verbatim. A block fenced as a shell command, or with no language, is a
+ * command or an output and quotes nothing. Any other block must follow,
+ * past blank lines, a `From` line whose label is the file's path inside
+ * the example project and whose link reaches that file; and the block's
+ * lines, without the blank lines at either end, must appear in the file
+ * one after another, exactly as written. A quote of a region of a file is
+ * as good as the whole file.
+ *
+ * @param markdown - The plugin's markdown files, keyed by path relative to the workspace root.
+ * @param examples - The example project's files, keyed by path relative to the workspace root.
+ */
+export function checkQuotes(markdown: ReadonlyMap<string, string>, examples: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of markdown) {
+    const lines = text.split("\n");
+    for (let index = 0; index < lines.length; index += 1) {
+      const fence = /^```(\S*)$/.exec(lines[index] ?? "");
+      if (fence === null) {
+        continue;
+      }
+      const end = lines.findIndex((line, at) => at > index && line === "```");
+      if (end === -1) {
+        findings.push({ file, problem: `the code block at line ${String(index + 1)} is never closed` });
+        break;
+      }
+      const language = fence[1] ?? "";
+      const body = lines.slice(index + 1, end);
+      const opening = index;
+      index = end;
+      if (COMMAND_FENCES.includes(language)) {
+        continue;
+      }
+      let before = opening - 1;
+      while (before >= 0 && (lines[before] ?? "").trim() === "") {
+        before -= 1;
+      }
+      const named = QUOTE_LINE.exec(lines[before] ?? "");
+      const where = `the \`\`\`${language} block at line ${String(opening + 1)}`;
+      if (named === null) {
+        findings.push({ file, problem: `${where} is hand-written; quote an example file after a \`From [\`path\`](link):\` line instead` });
+        continue;
+      }
+      const [, label = "", link = ""] = named;
+      const target = asPath(join(dirname(file), link));
+      const source = examples.get(target);
+      if (source === undefined || target !== `${PLUGIN_DIR}/${EXAMPLES_DIR}/${label}`) {
+        findings.push({ file, problem: `${where} names ${label}, but its link resolves to ${target}, which is not that example file` });
+        continue;
+      }
+      while (body.length > 0 && (body[0] ?? "").trim() === "") body.shift();
+      while (body.length > 0 && (body.at(-1) ?? "").trim() === "") body.pop();
+      if (!`\n${source}\n`.includes(`\n${body.join("\n")}\n`)) {
+        findings.push({ file, problem: `${where} is not a verbatim excerpt of ${label}; copy the lines from the example as they are` });
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * The word an agent under test must never read in deck-kit: "eval" or
+ * "evals". Whole words only, so `evaluateScript` and "evaluate" are fine.
+ */
+const MEASUREMENT_WORD = /\bevals?\b/i;
+
+/**
+ * Check that nothing the plugin hands a user's agent says it can be an eval.
+ * A real user's agent is never in one, and an agent told it might be acts on
+ * it (it declined a look at real data "in this eval run"). A rule about tests
+ * stays a rule about tests and checks; it does not name a measurement.
+ *
+ * @param texts - Plugin files keyed by path, markdown and examples alike.
+ * @returns One finding per file that holds the word, naming its first line.
+ */
+export function checkNoMeasurementWords(texts: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of texts) {
+    const lines = text.split("\n");
+    const line = lines.findIndex((candidate) => MEASUREMENT_WORD.test(candidate));
+    if (line !== -1) {
+      findings.push({ file, problem: `line ${String(line + 1)} speaks of an eval; what an agent reads here is true of a real user's run, so say what is true for the user or leave it out` });
+    }
+  }
+  return findings;
+}
+
 /** The plugin as read from disk. */
 export interface PluginFiles {
   readonly manifest: string | undefined;
@@ -465,6 +651,8 @@ export interface PluginFiles {
   readonly markdown: ReadonlyMap<string, string>;
   /** Every path under the plugin (files and directories), relative to the workspace root. */
   readonly paths: ReadonlySet<string>;
+  /** Every file of the example project, keyed by path relative to the workspace root. */
+  readonly examples: ReadonlyMap<string, string>;
 }
 
 async function readIfPresent(path: string): Promise<string | undefined> {
@@ -485,6 +673,7 @@ export async function readPlugin(root: string): Promise<PluginFiles> {
   const agents = new Map<string, string>();
   const skills = new Map<string, string | undefined>();
   const markdown = new Map<string, string>();
+  const examples = new Map<string, string>();
   const paths = new Set<string>([PLUGIN_DIR]);
 
   async function walk(dir: string): Promise<void> {
@@ -494,6 +683,8 @@ export async function readPlugin(root: string): Promise<PluginFiles> {
       paths.add(rel);
       if (entry.isDirectory()) {
         await walk(path);
+      } else if (entry.isFile() && rel.startsWith(`${PLUGIN_DIR}/${EXAMPLES_DIR}/`) && !entry.name.endsWith(".md")) {
+        examples.set(rel, await readFile(path, "utf8"));
       } else if (entry.isFile() && entry.name.endsWith(".md")) {
         markdown.set(rel, await readFile(path, "utf8"));
       }
@@ -525,6 +716,7 @@ export async function readPlugin(root: string): Promise<PluginFiles> {
     skills,
     markdown,
     paths,
+    examples,
   };
 }
 
@@ -551,7 +743,7 @@ export function checkPlugin(files: PluginFiles): Finding[] {
     }
     const frontmatter = parseFrontmatter(text);
     if (frontmatter !== undefined) {
-      findings.push(...checkRole(role, file, frontmatter.body));
+      findings.push(...checkRole(role, file, frontmatter.body), ...checkRoleTools(role, file, frontmatter.fields));
     }
   }
   const readerFile = `${PLUGIN_DIR}/agents/${READER}.md`;
@@ -573,7 +765,25 @@ export function checkPlugin(files: PluginFiles): Finding[] {
   }
 
   findings.push(...checkReferences(files.markdown, (path) => files.paths.has(path)));
+  findings.push(...checkQuotes(files.markdown, files.examples));
+  findings.push(...checkNoMeasurementWords(new Map([...files.markdown, ...files.examples])));
   return findings;
+}
+
+/**
+ * Check that the example project keeps to its places, by the check a user
+ * project runs. Each violation is a finding on the example project
+ * (`deck-kit/examples`), whose problem is the violation as the command
+ * prints it, starting with the module's path inside the project and its
+ * line. So a skill can never quote an example that breaks the rules it
+ * teaches.
+ *
+ * @param root - The workspace root.
+ */
+export async function checkExamplePlaces(root: string): Promise<Finding[]> {
+  const examples = `${PLUGIN_DIR}/${EXAMPLES_DIR}`;
+  const violations = await checkPlaces(join(root, examples));
+  return violations.map((violation) => ({ file: examples, problem: formatPlaceViolation(violation) }));
 }
 
 /** What running the official validator came to. */

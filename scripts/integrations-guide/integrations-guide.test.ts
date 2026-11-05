@@ -128,6 +128,29 @@ describe("findMentions", () => {
     expect(mentions).toEqual([{ kind: "command", name: "osascript", file: "a.md" }]);
   });
 
+  // Issue #119: the guide could not name the package that holds the secret
+  // store, because every scoped name in prose was read as an app route.
+  it("does not take the framework's own @liquideck packages for routes, in prose or in an install command", () => {
+    const text = "The store is `userSecrets` from `@liquideck/secrets`.\n\n```bash\npnpm add @liquideck/core@^1.0.0\n```\n";
+    expect(findMentions(guide({ "a.md": text }))).toEqual([]);
+  });
+
+  it("still takes any other scoped name for a route, a lookalike of the framework's scope included", () => {
+    const text = "See `@liquideck-labs/secrets`, `@liquidecks/secrets`, `@macts/notes` and `@acme/liquideck`.";
+    expect(findMentions(guide({ "a.md": text })).map((mention) => mention.name)).toEqual([
+      "@liquideck-labs/secrets",
+      "@liquidecks/secrets",
+      "@macts/notes",
+      "@acme/liquideck",
+    ]);
+  });
+
+  it("fails a guide that names a scoped package with no route beside one of the framework's", () => {
+    const files = guide({ "a.md": `${TABLE}\nStore it with \`@liquideck/secrets\`; read tasks with \`@acme/tasks\`.\n` });
+    const { rows } = parseRouteTables(files);
+    expect(findUnlistedMentions(rows, findMentions(files)).map((mention) => mention.name)).toEqual(["@acme/tasks"]);
+  });
+
   it("does not take a URL scheme or an unscoped word for a route", () => {
     expect(findMentions(guide({ "a.md": "Open `omnifocus:///forecast`; the ofocus repo is on GitHub." }))).toEqual([]);
   });
