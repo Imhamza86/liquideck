@@ -14,7 +14,9 @@
  *   (`allowUnsandboxedCommands: false`). A sandboxed command still needs the
  *   session's allow rules (`autoAllowBashIfSandboxed: false`), so the
  *   commands the agent may run are the ones they were.
- * - **Reads**: everything but the supervisor's real home and the system's
+ * - **Reads**: everything but the supervisor's real home, the places where
+ *   other users' and shared data, other volumes, apps' data and the
+ *   system's keychains lie ({@link PRIVATE_ROOTS}), and the system's
  *   temporary roots, where other runs, a credential kept in a file and the
  *   supervisor's other sessions' files lie. Re-opened inside them: of the
  *   run, what the session works with (its project, the frozen deck-kit, the
@@ -81,6 +83,15 @@ export const TEMPORARY_ROOTS = ["/private/tmp", "/private/var/folders", "/privat
  * the `/tmp/claude-<uid>` every session shares.
  */
 export const SESSION_TMP_MAX_BYTES = 44;
+
+/**
+ * Places a run needs nothing from, refused to a sandboxed command's reads as
+ * the real home is: every user's home and `/Users/Shared`, other volumes
+ * (external and network drives), apps' data for every user, and the
+ * system's keychains. Claude Code's sandbox reads everywhere it is not told
+ * otherwise, so these are named.
+ */
+export const PRIVATE_ROOTS = ["/Users", "/Volumes", "/Library/Application Support", "/Library/Keychains"] as const;
 
 /** The commands whose packages a session runs from the toolchain. */
 const TOOLCHAIN_COMMANDS = ["pnpm", "npm"] as const;
@@ -206,7 +217,7 @@ export function agentSettings(places: SandboxPlaces): SessionSettings {
       autoAllowBashIfSandboxed: false,
       allowAppleEvents: false,
       filesystem: {
-        denyRead: [places.realHome, ...TEMPORARY_ROOTS],
+        denyRead: [places.realHome, ...PRIVATE_ROOTS, ...TEMPORARY_ROOTS],
         allowRead: [...places.runReads, places.tmpRoot, places.pnpmLocks, ...places.toolchain],
         allowWrite: [places.agentHome, places.tmpRoot, places.pnpmLocks],
       },

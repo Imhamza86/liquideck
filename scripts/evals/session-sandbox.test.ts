@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { runPaths } from "./run-dir.ts";
-import { REGISTRY_HOSTS, SESSION_TMP_MAX_BYTES, TEMPORARY_ROOTS, agentSettings, sandboxPlaces, sessionTmpDir } from "./session-sandbox.ts";
+import { PRIVATE_ROOTS, REGISTRY_HOSTS, SESSION_TMP_MAX_BYTES, TEMPORARY_ROOTS, agentSettings, sandboxPlaces, sessionTmpDir } from "./session-sandbox.ts";
 import type { SandboxPlaces } from "./session-sandbox.ts";
 
 /** A run's places as `sandboxPlaces` finds them on a Mac with nodenv. */
@@ -49,8 +49,9 @@ describe("the agent's session sandbox", () => {
     expect(sandbox.autoAllowBashIfSandboxed).toBe(false);
   });
 
-  it("refuses reads of the real home and the temporary roots, and re-opens only the run's places, the session's temporary root, pnpm's locks and the toolchain", () => {
-    expect(sandbox.filesystem.denyRead).toEqual(["/Users/someone", ...TEMPORARY_ROOTS]);
+  it("refuses reads of the real home, every user's data, other volumes, apps' data, the system's keychains and the temporary roots, and re-opens only the run's places, the session's temporary root, pnpm's locks and the toolchain", () => {
+    expect(sandbox.filesystem.denyRead).toEqual(["/Users/someone", ...PRIVATE_ROOTS, ...TEMPORARY_ROOTS]);
+    expect(PRIVATE_ROOTS).toEqual(["/Users", "/Volumes", "/Library/Application Support", "/Library/Keychains"]);
     expect(sandbox.filesystem.allowRead).toEqual([...PLACES.runReads, PLACES.tmpRoot, PLACES.pnpmLocks, ...PLACES.toolchain]);
   });
 
