@@ -70,6 +70,9 @@ if (dir === undefined || resultsFile === undefined) {
 
   const keptCode = await keepCode(paths, resultsFile);
   console.log(`  kept ${keptCode.kept.map((name) => `project/${name}`).join(" and ")} in ${keptCode.dir}`);
+  for (const { path, why } of keptCode.leftOut) {
+    console.log(`  not kept: project/${path}, ${why}`);
+  }
   const runner = await openSealedRunner(paths);
   try {
     const { deck, checks } = await judgeProject(paths, scenario, runner);
