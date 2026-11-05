@@ -35,6 +35,13 @@ describe("finishing a change on an installed deck", () => {
     expect(text).toMatch(/agent never installs/i);
   });
 
+  it("hands off a project started in this conversation without asking an installation question", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+    expect(text).toMatch(/project.{0,60}started in this conversation.{0,100}nothing.{0,100}user to install.{0,100}isn't installed/);
+    expect(text).toMatch(/isn't installed.{0,100}do not push.{0,60}do not ask.{0,100}first-install handoff/i);
+    expect(text).toMatch(/only for an existing project.{0,100}neither.{0,100}ask the user/i);
+  });
+
   it("reports each CLI outcome without turning a refusal or silence into success", async () => {
     const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
     expect(text).toMatch(/Exit \*\*0\*\*.{0,220}only.{0,120}on the device/i);
