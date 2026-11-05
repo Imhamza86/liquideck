@@ -226,6 +226,14 @@ describe("projectDifferences", () => {
 });
 
 describe("the starter deck-kit carries", () => {
+  it("gives an installed deck a push command alongside the first-install pack command", async () => {
+    const manifest = await starterJson("package.json");
+    expect(manifest["scripts"]).toMatchObject({
+      "build:deck": "liquideck-plugin pack src/deck.ts",
+      "push:deck": "liquideck-plugin push src/deck.ts",
+    });
+  });
+
   it("names every framework dependency by the version its package declares, and links nothing in the workspace", async () => {
     const manifest = await starterJson("package.json");
     const ranges = { ...(manifest["dependencies"] as Record<string, string>), ...(manifest["devDependencies"] as Record<string, string>) };
