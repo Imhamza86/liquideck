@@ -1,0 +1,62 @@
+/** Plain-data messages across the worker boundary. No deck marker or SDK object crosses it. */
+import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
+import type { ConsoleLevel } from "../deck-console.js";
+
+/** Event delivery preserves the seam's method-specific arguments.
+ *
+ * @internal
+ */
+export type AppEvent = { [K in keyof AppListeners]: { readonly type: "event"; readonly method: K; readonly args: Parameters<AppListeners[K]> } }[keyof AppListeners];
+/** Commands require a reply so failed SDK writes reach the deck's log.
+ *
+ * @internal
+ */
+export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { readonly type: "command"; readonly id: number; readonly method: K; readonly args: Parameters<StreamDeckApp[K]> } }[Exclude<keyof StreamDeckApp, "listen">];
+/** Shell-to-worker messages, including the activation barrier and graceful stop.
+ *
+ * @internal
+ */
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "stop" };
+/** Worker-to-shell lifecycle and log messages accompany the command/reply seam.
+ *
+ * @internal
+ */
+export type FromWorker = AppCommand | { readonly type: "mounted" | "replayed" | "stopped" } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+
+/** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
+ *
+ * @param listeners - The worker's hosted-surface listeners.
+ * @param message - The seam event to deliver with its original arguments.
+ *
+ * @internal
+ */
+export function deliver(listeners: AppListeners, message: AppEvent): void {
+  switch (message.method) {
+    case "slotAppeared": listeners.slotAppeared(...message.args); break;
+    case "slotDisappeared": listeners.slotDisappeared(...message.args); break;
+    case "keyDown": listeners.keyDown(...message.args); break;
+    case "keyUp": listeners.keyUp(...message.args); break;
+    case "dialTurned": listeners.dialTurned(...message.args); break;
+    case "dialDown": listeners.dialDown(...message.args); break;
+    case "dialUp": listeners.dialUp(...message.args); break;
+    case "touched": listeners.touched(...message.args); break;
+    case "deviceConnected": listeners.deviceConnected(); break;
+  }
+}
+
+/** Invoke only the four supported output commands, never arbitrary methods from deck code.
+ *
+ * @param app - The shell's real or emulated app.
+ * @param message - A supported seam output command.
+ * @returns The app's acknowledgement that the command was sent.
+ *
+ * @internal
+ */
+export function command(app: StreamDeckApp, message: AppCommand): Promise<void> {
+  switch (message.method) {
+    case "setKeyImage": return app.setKeyImage(...message.args);
+    case "setSliceImage": return app.setSliceImage(...message.args);
+    case "showDevicePage": return app.showDevicePage(...message.args);
+    case "alertSlot": return app.alertSlot(...message.args);
+  }
+}
