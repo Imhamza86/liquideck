@@ -10,6 +10,53 @@ import { describe, expect, it } from "vitest";
 /** Read prose with wrapped lines joined, so reflow does not change its contract. */
 const prose = async (path: string): Promise<string> => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
 
+describe("finishing a change on an installed deck", () => {
+  it("keeps delivery in the existing three-part user handoff", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+    expect(text).toMatch(/## 1\. What was built.{0,1400}push:deck/);
+    expect(text).toMatch(/## 2\. What it will ask the user to allow/);
+    expect(text).toMatch(/## 3\. What is not possible/);
+  });
+
+  it.each(["deck-kit/agents/designer.md", "deck-kit/skills/tell-the-user/SKILL.md"])("requires green checks before the final push in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/pnpm run check.{0,80}pnpm test.{0,100}green.{0,300}pnpm run push:deck/);
+    expect(text).toMatch(/last step.{0,100}change/);
+  });
+
+  it("uses project evidence or asks, and never treats a packed build as an install", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+    expect(text).toContain("dist/live/status.json");
+    expect(text).toMatch(/user.{0,80}confirmed.{0,100}this project/i);
+    expect(text).toMatch(/(pack|build:deck).{0,180}(not|never).{0,80}evidence/);
+    expect(text).toMatch(/neither.{0,100}ask the user.{0,100}(guess|push)/i);
+    expect(text).toMatch(/stale.{0,120}(not|never).{0,80}(running|success)/);
+    expect(text).toMatch(/before the first install.{0,180}(do not|never).{0,40}push/i);
+    expect(text).toMatch(/agent never installs/i);
+  });
+
+  it("hands off a project started in this conversation without asking an installation question", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+    expect(text).toMatch(/project.{0,60}started in this conversation.{0,100}nothing.{0,100}user to install.{0,100}isn't installed/);
+    expect(text).toMatch(/isn't installed.{0,100}do not push.{0,60}do not ask.{0,100}first-install handoff/i);
+    expect(text).toMatch(/only for an existing project.{0,100}neither.{0,100}ask the user/i);
+  });
+
+  it("reports each CLI outcome without turning a refusal or silence into success", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+    expect(text).toMatch(/Exit \*\*0\*\*.{0,220}only.{0,120}on the device/i);
+    expect(text).toMatch(/Exit \*\*1\*\*.{0,150}reinstall.{0,180}old deck keeps running.{0,220}reason.{0,100}open.{0,140}user/);
+    expect(text).toMatch(/Exit \*\*2\*\*.{0,180}isn't confirmed running.{0,180}not be installed.{0,100}another project.{0,100}not be running/);
+    expect(text).toMatch(/never.{0,60}success.{0,100}(retry|loop).{0,100}start/i);
+  });
+
+  it("assigns the final push to the designer through the arc", async () => {
+    const text = await prose("deck-kit/skills/arc/SKILL.md");
+    expect(text).toMatch(/4\. \*\*Tell the user\*\*.{0,300}designer.{0,200}push:deck/);
+    expect(text).toMatch(/orchestrating agent.{0,120}(report|relay).{0,100}(outcome|result)/);
+  });
+});
+
 describe("teaching that affects integration designs", () => {
   it("warns that own-date filters discard inherited deadlines before the deck can count them", async () => {
     const guide = await prose("deck-kit/integrations/omnifocus.md");
