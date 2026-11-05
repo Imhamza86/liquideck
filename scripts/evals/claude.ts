@@ -42,9 +42,16 @@ import type { SessionSettings } from "./session-sandbox.ts";
 import { toolchainEnv } from "./toolchain.ts";
 
 /**
- * The tools the user's agent may use without a prompt; everything else is
- * refused, since nobody is at the prompt. The same set the deck-kit dry run
- * fixed, so the runs are comparable.
+ * The tools the user's agent may use without a prompt besides its file
+ * tools; everything else is refused, since nobody is at the prompt.
+ *
+ * No file tool is in it. Claude Code lets Read, and under `acceptEdits` Edit
+ * and Write, work inside the working directories without a rule, and a rule
+ * naming one bare would let it work anywhere: until 2026-11-04 they were
+ * named bare, and a live session read and wrote files under `/private/tmp`
+ * that way, outside the run. Glob and Grep are allowed only inside the
+ * working directories ({@link agentAllowedTools}), since a session given no
+ * rule for them has no Glob or Grep tool at all.
  *
  * Where those tools reach is the rule fixed after the second run (#143):
  * the agent reads anywhere under the run's `project/`, where the session
@@ -59,14 +66,42 @@ import { toolchainEnv } from "./toolchain.ts";
  * and 2 a `cd ../deck-kit` was refused, so a role that read the guide by
  * path searched before it read the guide.
  */
-export const AGENT_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch", "WebSearch", "Bash(pnpm *)", "Bash(node *)", "Bash(ls *)", "Bash(cat *)", "Bash(npm view *)"] as const;
+export const AGENT_TOOLS = ["Agent", "WebFetch", "WebSearch", "Bash(pnpm *)", "Bash(node *)", "Bash(ls *)", "Bash(cat *)", "Bash(npm view *)"] as const;
+
+/** The file tools that search, which the agent is allowed inside its working directories. */
+const SEARCH_TOOLS = ["Glob", "Grep"] as const;
+
+/**
+ * The agent's allow rules: {@link AGENT_TOOLS}, and Glob and Grep inside the
+ * session's two working directories, its project and its deck-kit, and
+ * nowhere else. Bare, they would search other runs and the run's own
+ * baseline, record and scorer's files, as a live session did on 2026-11-04.
+ *
+ * A rule names a path as given, so the run must be named as the operating
+ * system resolves it (`turn.ts` resolves it), as the session sees its
+ * working directory. A `//` path is absolute in a permission rule.
+ *
+ * @param paths - The run, named as the operating system resolves it.
+ * @returns The rules, in the form `--allowedTools` takes.
+ */
+export function agentAllowedTools(paths: RunPaths): string[] {
+  return [...AGENT_TOOLS, ...[paths.project, paths.deckKit].flatMap((dir) => SEARCH_TOOLS.map((tool) => `${tool}(/${dir}/**)`))];
+}
+
+/** The deny rule on reading the temporary directories every Claude Code session of the user shares. */
+const SHARED_CLAUDE_TMP_READS = "Read(//private/tmp/claude-*/**)";
 
 /**
  * The deny rules of the user's agent: no edit under the run's frozen copy of
  * deck-kit, which `--add-dir` opens to reads and `acceptEdits` would open to
- * edits; and no read of anything under the supervisor's real home directory,
- * where the user's secret store, keys and apps' data live. A `//` path is
- * absolute in a permission rule.
+ * edits; and no read or edit of anything under the supervisor's real home
+ * directory, where the user's secret store, keys, apps' data and shell
+ * configuration live, which the working directories already keep the file
+ * tools from and these keep them from whatever rule is added; and no read
+ * of the temporary directories every Claude Code session of the user
+ * shares (`/private/tmp/claude-<uid>`), where the supervisor's sessions keep
+ * their files, a credential among them. A `//` path is absolute in a
+ * permission rule.
  *
  * The read rule is what Claude Code's permission rules enforce for its own
  * file tools (Read, and the Grep and Glob that search for files). It is a
@@ -83,7 +118,7 @@ export const AGENT_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "W
  * @returns The rules, in the form `--disallowedTools` takes.
  */
 export function agentDeniedTools(paths: RunPaths, realHome: string = homedir()): string[] {
-  return [`Edit(/${paths.deckKit}/**)`, `Read(/${realHome}/**)`];
+  return [`Edit(/${paths.deckKit}/**)`, `Read(/${realHome}/**)`, `Edit(/${realHome}/**)`, SHARED_CLAUDE_TMP_READS];
 }
 
 /** The reader's tools: its definition's allowlist, given again so the session cannot widen it. */
@@ -91,13 +126,14 @@ export const READER_TOOLS = ["Read", "Grep", "Glob"] as const;
 
 /**
  * The deny rules of the reader: no read of anything under the supervisor's
- * real home, the agent's read rule (see {@link agentDeniedTools}).
+ * real home or the temporary directories every Claude Code session of the
+ * user shares, the agent's read rules (see {@link agentDeniedTools}).
  *
  * @param realHome - The supervisor's real home directory.
  * @returns The rules, in the form `--disallowedTools` takes.
  */
 export function readerDeniedTools(realHome: string = homedir()): string[] {
-  return [`Read(/${realHome}/**)`];
+  return [`Read(/${realHome}/**)`, SHARED_CLAUDE_TMP_READS];
 }
 
 /** The most a reader dispatch may spend, in US dollars, so a runaway reply cannot cost a run's worth. */
@@ -148,7 +184,7 @@ export function agentSessionEnv(paths: RunPaths, from: NodeJS.ProcessEnv = proce
  * session's working directory being the run's project, its shell commands
  * in the sandbox `settings` sets, and only the run's settings loaded.
  *
- * @param paths - The run.
+ * @param paths - The run, named as the operating system resolves it (see {@link agentAllowedTools}).
  * @param model - The model the scenario names.
  * @param sessionId - The session to resume, after the first turn.
  * @param settings - The session's settings, its sandbox (see `session-sandbox.ts`).
@@ -170,7 +206,7 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
     "--permission-mode",
     "acceptEdits",
     "--allowedTools",
-    AGENT_TOOLS.join(","),
+    agentAllowedTools(paths).join(","),
     "--disallowedTools",
     agentDeniedTools(paths, realHome).join(","),
     "--settings",

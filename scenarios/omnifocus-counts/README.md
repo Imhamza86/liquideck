@@ -333,9 +333,18 @@ neither does, before the next baseline.
   no longer hold a complete install. A deck that breaks the child's
   protocol now fails `keys`. A bundling error names the project's files
   from the project, where before it named them from wherever the scorer ran.
-- **The reader is refused the supervisor's real home**
-  (`readerDeniedTools`), as the agent's file tools are.
+- **The agent's file tools reach only its project and deck-kit**
+  (`agentAllowedTools`). Read, Edit, Write, Glob and Grep were allowed
+  bare, which let them work anywhere but the real home: a live check read
+  and wrote files under `/private/tmp`, and searched another run and the
+  run's own reader files. Now they work only in the working directories,
+  as #143 meant, and are refused the temporary directories every Claude
+  Code session shares. None of `jsx-04` to `jsx-09` called a file tool on a
+  path outside its run (`reach`); `jsx-01` to `jsx-03` recorded no `reach`.
+- **The reader is refused the supervisor's real home and the shared Claude
+  Code temporary directories** (`readerDeniedTools`), as the agent's file
+  tools are.
 
 Runs after this change may differ from runs before it only where an agent
-tried to reach outside its run from a script, or ran `pnpm dev`. The
-scoring, the sentences and Dana's words are unchanged.
+tried to reach outside its run from a script or a file tool, or ran
+`pnpm dev`. The scoring, the sentences and Dana's words are unchanged.

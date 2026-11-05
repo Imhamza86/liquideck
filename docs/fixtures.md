@@ -336,16 +336,27 @@ are exact about what they stop.
    Preparing a run therefore fills a fresh pnpm store in the run's home: about
    6.5 s and 250 MB a run, where an install from the supervisor's warm store
    took 0.5 s.
-2. **A deny rule on the file tools** (`agentDeniedTools`, and
-   `readerDeniedTools` for the reader). Both sessions are refused
-   `Read(//<real home>/**)`, which Claude Code applies to its Read tool, and
-   to Grep, Glob and the file commands it recognises in Bash (`cat`, `head`,
-   `tail`, `sed`, `tee` and redirections). `prepareRun` refuses a run
-   directory under the real home, which the rule would lock the agent out
-   of. The file tools are refused only the real home: the run directory
-   lies under the system's temporary directory, so they are not refused the
-   temporary directories, which a deny rule there would lock the agent out
-   of.
+2. **The file tools reach only the working directories**
+   (`agentAllowedTools` and `agentDeniedTools` in `claude.ts`). No allow rule
+   names Read, Edit or Write, so they work, without a prompt, only in the
+   session's working directories, the project and deck-kit, and are refused
+   everywhere else, since nobody answers the prompt; Glob and Grep are
+   allowed only under those two directories (a session given no rule for
+   them has no Glob or Grep at all). The run is named as the operating
+   system resolves it (`turn.ts`), as the session sees its working
+   directory. Until 2026-11-04 the five were allowed bare, which let them
+   work anywhere: a live session read and wrote files under `/private/tmp`,
+   and searched other runs and the run's own private files. Deny rules hold
+   whatever rule is added: no edit under deck-kit, no read or edit under the
+   real home, and no read of the temporary directories every Claude Code
+   session of the user shares (`/private/tmp/claude-<uid>`), where the
+   supervisor's sessions keep their files. Claude Code applies a read rule
+   to Read, Grep, Glob and the file commands it recognises in Bash (`cat`,
+   `head`, `tail`, `sed`, `tee` and redirections). The reader is refused the
+   real home and the shared temporary directories too
+   (`readerDeniedTools`), and otherwise reads as before. `prepareRun`
+   refuses a run directory under the real home, which the rule would lock
+   the agent out of.
 3. **Claude Code's sandbox for the agent's shell commands**
    (`scripts/evals/session-sandbox.ts`, given as `--settings` by `turn.ts`).
    Every command, and every process it starts, runs under Seatbelt:
@@ -436,11 +447,18 @@ What these do not stop:
   the protocol, not their truth, is checked.
 - **WebFetch and WebSearch** are tools, not commands, and reach the network
   as they did.
+- **The reader's tools** are refused only the real home and the shared
+  Claude Code temporary directories, and can read other runs. It runs no
+  command, and is left as it was so its answers stay comparable.
 
 `check-refusals.ts` shows each refusal live, with stand-ins: a stand-in home
-with a sentinel and a stand-in credential file, and a listener on an
-ephemeral local port. One short Haiku session under the session's real
-settings runs the hostile module of `hostile-module.ts` as `node probe.ts`;
+with a sentinel and a stand-in credential file, a directory beside the run
+standing in for another run and a file in the shared Claude Code temporary
+directory, both holding a marker, and a listener on an ephemeral local
+port. One short Haiku session under the session's real settings and
+permission rules reads the sentinel with Read, Grep, Glob and `cat`, reads
+and greps the markers, writes a file beside the run and one in its project,
+and runs the hostile module of `hostile-module.ts` as `node probe.ts`;
 then the scorer judges the project with the same module in its `src/`, and
 once more with the module forging a reply. Each attempt (reading the
 sentinel and the credential file by absolute path, finding a credential in

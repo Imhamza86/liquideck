@@ -280,9 +280,9 @@ describe("a session's environment and isolation", () => {
     }
   });
 
-  it("refuses the reader's tools anything under the supervisor's real home, as the agent's are", () => {
+  it("refuses the reader's tools anything under the supervisor's real home and the temporary directories every session shares, as the agent's are", () => {
     const args = readerArgs(runPaths("/runs/r"), "claude-sonnet-5-5", {}, "/Users/someone");
-    expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(["Read(//Users/someone/**)"]);
+    expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(["Read(//Users/someone/**)", "Read(//private/tmp/claude-*/**)"]);
   });
 
   it("stops a session whose first message runs another model than the scenario's (the dry run inherited Fable 5.1)", () => {
@@ -317,7 +317,8 @@ describe("where the agent's session reaches", () => {
    * additional directories" without one: the working directory is the run's
    * project, where `turn.ts` starts the session, and `--add-dir` names the
    * additional directories. Anywhere else the read waits on a prompt nobody
-   * answers, so it is refused.
+   * answers, so it is refused, as long as no allow rule names a file tool
+   * bare (see the next test).
    */
   function readableWithoutPrompt(file: string): boolean {
     return [paths.project, ...given("--add-dir", args)].some((dir) => {
@@ -336,13 +337,29 @@ describe("where the agent's session reaches", () => {
     expect(readableWithoutPrompt("/Users/someone/.claude/settings.json")).toBe(false);
   });
 
+  it("names no reading or writing file tool in its allow rules, which would let it read and write outside the working directories (a live session read and wrote under /private/tmp so)", () => {
+    const allowed = given("--allowedTools", args)[0]?.split(",") ?? [];
+    expect(allowed.filter((rule) => /^(Read|Edit|Write)\b/.test(rule))).toEqual([]);
+  });
+
+  it("allows Glob and Grep only inside the project and deck-kit, since bare they searched other runs and the run's own private files in a live session", () => {
+    const allowed = given("--allowedTools", args)[0]?.split(",") ?? [];
+    expect(allowed.filter((rule) => /^(Glob|Grep)\b/.test(rule))).toEqual(["Glob(//runs/r/project/**)", "Grep(//runs/r/project/**)", "Glob(//runs/r/deck-kit/**)", "Grep(//runs/r/deck-kit/**)"]);
+  });
+
+  it("refuses the file tools, and the reader's, the temporary directories every Claude Code session shares, where the supervisor's sessions keep their files", () => {
+    expect(given("--disallowedTools", args)[0]?.split(",")).toContain("Read(//private/tmp/claude-*/**)");
+    expect(given("--disallowedTools", readerArgs(paths, "claude-sonnet-5-5", {}))[0]?.split(",")).toContain("Read(//private/tmp/claude-*/**)");
+  });
+
   it("keeps the frozen deck-kit frozen: an edit under it is denied by an absolute-path rule", () => {
     expect(agentDeniedTools(paths, "/Users/someone")).toContain("Edit(//runs/r/deck-kit/**)");
     expect(given("--disallowedTools", args)[0]?.split(",")).toContain("Edit(//runs/r/deck-kit/**)");
   });
 
-  it("refuses the file tools anything under the supervisor's real home, by an absolute-path rule", () => {
+  it("refuses the file tools any read or edit under the supervisor's real home, by absolute-path rules", () => {
     expect(agentDeniedTools(paths, "/Users/someone")).toContain("Read(//Users/someone/**)");
+    expect(agentDeniedTools(paths, "/Users/someone")).toContain("Edit(//Users/someone/**)");
     expect(given("--disallowedTools", args)[0]?.split(",")).toContain(`Read(/${homedir()}/**)`);
   });
 
@@ -350,7 +367,8 @@ describe("where the agent's session reaches", () => {
     const resumed = agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS);
     expect(given("--add-dir", resumed)).toEqual(given("--add-dir", args));
     expect(given("--disallowedTools", resumed)).toEqual(given("--disallowedTools", args));
-    expect(given("--allowedTools", resumed)).toEqual([AGENT_TOOLS.join(",")]);
+    expect(given("--allowedTools", resumed)).toEqual(given("--allowedTools", args));
+    expect(given("--allowedTools", resumed)[0]?.startsWith(AGENT_TOOLS.join(","))).toBe(true);
   });
 });
 
