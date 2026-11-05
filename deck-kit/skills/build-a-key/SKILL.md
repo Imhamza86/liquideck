@@ -70,17 +70,69 @@ this form, every file of which type-checks.
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
   it.
 
+From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
+
+```ts
+/**
+ * The three lists as OmniFocus holds them at `now`. The fetch is this
+ * function and one call of it, so the logic is a function a test can call.
+ * `query` is the client's call, taken as a parameter with no default: the
+ * fetch hands the real call (built from `secrets` when the client needs a
+ * key), and a test hands a stand-in and checks what the lists ask for and
+ * what they make of the answer, with no module mocked.
+ */
+export async function listsAt(now: Date, query: typeof queryTasks) {
+  /** The tasks a query matches, open ones only. */
+  const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
+    const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
+    if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
+    return result.items.map((each) => ({ id: each.id, title: each.name, due: each.dueDate === null ? undefined : new Date(each.dueDate) }));
+  };
+  const today = days(now);
+  const soon = days(now, 1, 3);
+  const [pastDue, dueToday, dueSoon] = await Promise.all([
+    tasksDue({ dueBefore: now.toISOString() }),
+    tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
+    tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
+  ]);
+  return { pastDue, dueToday, dueSoon };
+}
+
+/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
+export const omnifocus = defineSource({
+  name: "omnifocus",
+  cadenceMs: OMNIFOCUS_CADENCE_MS,
+  shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
+  fetch: () => listsAt(new Date(), queryTasks),
+});
+```
+
 Before writing the actions, apply the rule from `the-model`: anything that
 must later be undone lives in the world as data. Write the record and the
 source that reads it back here, not as UI state in a key.
 
-For a client built from `secrets`, build it inside `fetch` and test the deck
-with `serving(source, data)`; the test deck never runs the fetch or needs a
-client factory (see [the authenticated source](../../examples/src/sources/account.ts)
-and [its test](../../examples/test/account.test.tsx)). If the source has its
-own logic to test, extract only that logic with the clock and the client's
-call as parameters, typed from the client; hand it a stand-in without a
-module mock.
+Test the fetch through a function, never a module mock. A source's `fetch` is
+not reachable from a test: `defineSource` keeps it for the runtime, and the
+test deck serves each source's data instead of running it. So the fetch is one
+line, `fetch: () => listsAt(new Date(), queryTasks)`, and the logic is the
+exported function it calls. That function takes the clock and the client's call
+as parameters, the call typed from the client (`query: typeof queryTasks`),
+never as a type of your own. A client built from `secrets` is built inside `fetch`, which hands its call
+to the logic function; no factory takes the key. A deck test uses
+`serving(source, data)`, which never runs the fetch; see [the source](../../examples/src/sources/account.ts)
+and [its test](../../examples/test/account.test.tsx). `test/<app>.test.ts`
+hands the function the date and a stand-in for the call, written in the test
+and typed with the client's own exported types (a `Pick` of its `Task` for
+what the logic reads), never a restated interface. It checks what the function
+asked the client for (the windows of "past due" and "due soon") and what it
+made of the answer (a missing due date, a refusal that rejects). That is the
+one test that exercises the call into the client, and the one line of wiring
+left untested is the fetch. Do not `vi.mock` the client's module: it is seven
+lines of stub for a call the parameter already lets the test replace, and the
+mock hides a change in the client's own types that the stand-in, typed as the
+real call, catches. A source that only forwards the client's answer, with no
+logic of its own, has nothing to test and needs no function. A test never
+reaches the user's real app.
 
 ## 2. The deck's UI state, if more than one control reads it (the designer)
 

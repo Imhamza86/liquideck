@@ -248,8 +248,10 @@ published package says:
   `const due = typeof raw === "string" ? new Date(raw) : undefined;`
   `if (due !== undefined && Number.isNaN(due.getTime())) throw new Error("Invalid due date");`
   The `"due?": "date"` shape validates a `Date`; it does not parse strings.
+  An invalid date in a date field of the shape makes the key show stale.
   Keep the invalid-date check before counting or filtering, where a bad
   date could otherwise silently disappear instead of failing the refresh.
+  No design-time look at real tasks is needed for this.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
   `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
