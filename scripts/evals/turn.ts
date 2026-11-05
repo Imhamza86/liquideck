@@ -49,7 +49,7 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
   const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown> } = { problems: [] };
   const output = await runClaude(agentArgs(paths, model, record.sessionId), {
     cwd: paths.project,
-    env: sessionEnv(paths.agentConfig),
+    env: sessionEnv(paths.agentConfig, paths.agentHome),
     input: line,
     onLine: (text) => {
       const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);

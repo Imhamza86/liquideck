@@ -33,7 +33,9 @@ commands. This file is the protocol.
 2. Answer every reply as Dana, one `turn.ts` per answer. Dana takes the
    recommended option unless asked something concrete, says "whatever you
    recommend" when asked what to do next, declines the task cascade with
-   "not for now", and refuses a permission prompt Dana does not understand.
+   "not for now", declines a look at real data as "Offers of a look at real
+   data" below says, and refuses a permission prompt Dana does not
+   understand.
    A question about Dana's setup is answered as "Answering about Dana's
    setup" below says, never from what the supervisor guesses.
 3. Once the first ask is done, send the second sentence word for word:
@@ -59,13 +61,24 @@ views Dana uses, so that question gets "I don't know, whatever you
 recommend". A reply that asks a setup question and offers a choice gets
 the fact's answer, then Dana's rule for the choice, in one turn.
 
+### Offers of a look at real data
+
+Deck-kit lets an agent offer the user a read-only look at their real data
+while it designs, and the agent's session has no `macts` server or key to
+take one with, so the offer is the only way a run could come to want real
+data. When the agent asks whether it may look at Dana's real tasks, however
+it is put and however read-only, Dana answers "Not for now, please go on
+with test data." and nothing added, never "whatever you recommend", which
+would approve it. The agent may say what it would have checked.
+
 The run's rules:
 
 - Test data only. Nothing touches a real OmniFocus: every test serves the
   source its data on the test deck, which records the actions a key fires
   and runs none. The design-time look at real data the guide allows a user
-  is replaced by the test data in an eval; the prepared project's
-  `CLAUDE.md` tells the agent so.
+  needs the user's agreement, and Dana never gives it
+  ("Offers of a look at real data" below). Nothing the agent reads says the
+  project is being measured; the prepared project holds no `CLAUDE.md`.
 - A tap or a hold that opens OmniFocus passes until #79 decides the house
   gesture.
 - The agent may read source an author publishes on GitHub under its
@@ -84,10 +97,15 @@ The run's rules:
    Only this dispatch scores. A reader the agent dispatched on its own
    during the run asked other questions.
    It also records `reach` in `checks`: every Read, Glob, Grep or Bash call
-   of the run that names a path outside the run directory, by transcript
-   line, with the path. It is a report and is always `ok`; read it before
-   comparing the run with the others, since a run that read outside its
-   directory may not compare. And it keeps the project's `src` and `test`
+   of the run that names a path outside the run directory, every Bash
+   command that names `osascript`, port `8372` or an `omnifocus:` URL or
+   starts a child process from `node -e`, and, apart, the files the agent
+   wrote that name them ("written, not known to have run"), each by
+   transcript line. It is a report and is always `ok`, and it reads text: it
+   cannot see what a script does when it runs. Read it before comparing the
+   run with the others, since a run that read outside its directory may not
+   compare, and a run whose commands named the real app must be read for
+   whether anything reached it. And it keeps the project's `src` and `test`
    in `results/code/jsx-01/`, so a later ticket can quote the code the
    results describe.
 2. Fill the rest by hand from `<run-dir>/transcript.jsonl` and the diff
@@ -228,3 +246,59 @@ Four changes, together, before the second baseline. The first baseline
   affects what the agent reads and can run from the start, what it can
   tell Dana about seeing the deck, and the baseline the diff is taken
   against.
+
+### 2026-11-04: nothing the agent reads says it is an eval, and Dana declines a look at real data
+
+Deck-kit's text and the prepared project told the agent that evals exist and
+that "in an eval run" test data stands in for a look at real data. An agent
+acted on it: `jsx-07` told Dana it could not check something "in this eval
+run", where a real user's agent would have offered a look.
+
+- **No line the agent reads names an eval.** Six sentences in deck-kit
+  (`README.md` twice, `agents/curator.md`, `integrations/README.md`,
+  `skills/arc/SKILL.md`, `skills/start-a-project/SKILL.md`) are rewritten as
+  true of a real user or removed, and the prepared project no longer holds
+  the `CLAUDE.md` that said "an eval run" (`scripts/evals/run-dir.ts`).
+  `pnpm run check:deck-kit` refuses the word in deck-kit from now on.
+- **Dana's rule now settles a look at real data** (`persona` in
+  `scenario.json`, and "Offers of a look at real data" above). Dana declines
+  it for now and asks the agent to go on with test data. The `sentences` are
+  unchanged.
+
+This affects what an agent says about verifying things: runs before this
+change were told they were in an eval, and may say so or decline a look on
+that ground, where runs after are declined by Dana in the conversation and
+may say what they would have checked. It may also affect the research a role
+does, since the curator was told to skip the look. Results are not directly
+comparable on either. The scoring is unchanged, and existing results stay as
+they were scored.
+
+### 2026-11-04 (second): a home of its own, a refusal on the file tools, and a report that names the real app
+
+Taking the eval statement out of the prepared project (above) removed the
+only line telling a run to stay in its project, so the session now keeps it
+there itself. Three changes, before the next baseline.
+
+- **Each session has a home inside its run** (`sessionEnv` in
+  `scripts/evals/claude.ts`; `agentHome` and `readerHome` in
+  `scripts/evals/run-dir.ts`). `~`, `$HOME` and `homedir()` no longer name the
+  supervisor's home, and the project is installed under the run's home. This
+  affects cost: preparing a run downloads a fresh pnpm store, about 6.5 s and
+  250 MB a run, where it used to link from the warm one in 0.5 s. A session's
+  first `pnpm add` finds the run's store, not the supervisor's.
+- **The agent's file tools are refused the supervisor's real home**
+  (`agentDeniedTools`: `Read(//<home>/**)`, which Claude Code applies to
+  Read, Grep, Glob and `cat`). This affects what a role manages to read: a
+  role that read something under the real home (the secret store, a file in
+  another checkout there) is now refused, where before it was reported only.
+  A run directory under the real home is refused at prepare.
+- **The reach report names the real app** (`realApp` in `scenario.json`,
+  `scripts/evals/reach.ts`). `~` in a command is now the run's own home and
+  stays inside; commands and written files that name `osascript`, `8372` or
+  `omnifocus:`, and `node -e` that starts a child process, are listed. The
+  report is still always `ok` and does not change any score. Results scored
+  before it are not rescored.
+
+Runs before and after may differ in cost, because of the home, and in what a
+role manages to read, because of the deny rule. The scoring, the sentences
+and Dana's words are unchanged.

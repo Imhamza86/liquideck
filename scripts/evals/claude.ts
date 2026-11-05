@@ -11,6 +11,12 @@
  * variables (`CLAUDE_CODE_SIMPLE`, a proxy's `ANTHROPIC_BASE_URL`) that would
  * change how the child behaves.
  *
+ * A session also has a home of its own, inside the run directory, in place of
+ * the supervisor's: `~`, `$HOME` and Node's `homedir()` name it, so the
+ * paths a program builds from the home (the secret store's
+ * `~/.config/liquideck/secrets`, pnpm's store, a cache) neither find the
+ * supervisor's files nor write to them.
+ *
  * A configuration directory of its own is also a session that is not signed
  * in: Claude Code keeps the sign-in per configuration directory. So the
  * supervisor supplies a credential in its environment, a long-lived token
@@ -19,15 +25,14 @@
  */
 
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import type { RunPaths } from "./run-dir.ts";
+import { toolchainEnv } from "./toolchain.ts";
 
 /** The credentials a session may be signed in with, in the order they are looked for. */
 export const CREDENTIAL_VARIABLES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
-
-/** What a session inherits from the supervisor's environment: what a terminal on this Mac would set. */
-const INHERITED_VARIABLES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR"] as const;
 
 /**
  * The tools the user's agent may use without a prompt; everything else is
@@ -52,13 +57,25 @@ export const AGENT_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "W
 /**
  * The deny rules of the user's agent: no edit under the run's frozen copy of
  * deck-kit, which `--add-dir` opens to reads and `acceptEdits` would open to
- * edits. A `//` path is absolute in a permission rule.
+ * edits; and no read of anything under the supervisor's real home directory,
+ * where the user's secret store, keys and apps' data live. A `//` path is
+ * absolute in a permission rule.
+ *
+ * The read rule is what Claude Code's permission rules enforce for its own
+ * file tools (Read, and the Grep and Glob that search for files). It is a
+ * rule on the tools, not on the operating system: see `docs/fixtures.md`
+ * (Agent-driven scenarios) for what a shell command or a script is not
+ * stopped from.
  *
  * @param paths - The run.
+ * @param realHome - The directory to keep the agent out of: the supervisor's
+ * real home directory, as its operating system names it. The run directory
+ * must not lie under it ({@link prepareRun} refuses one that does), or the
+ * agent would be refused its own project.
  * @returns The rules, in the form `--disallowedTools` takes.
  */
-export function agentDeniedTools(paths: RunPaths): string[] {
-  return [`Edit(/${paths.deckKit}/**)`];
+export function agentDeniedTools(paths: RunPaths, realHome: string = homedir()): string[] {
+  return [`Edit(/${paths.deckKit}/**)`, `Read(/${realHome}/**)`];
 }
 
 /** The reader's tools: its definition's allowlist, given again so the session cannot widen it. */
@@ -68,28 +85,23 @@ export const READER_TOOLS = ["Read", "Grep", "Glob"] as const;
 const READER_BUDGET_USD = 10;
 
 /**
- * The environment for a session under a configuration directory.
+ * The environment for a session under a configuration directory and a home.
  *
  * @param configDir - The session's `CLAUDE_CONFIG_DIR`.
+ * @param home - The session's home directory, inside the run (see {@link toolchainEnv}).
  * @param from - The supervisor's environment.
+ * @param execPath - The Node binary running the supervisor (see {@link toolchainEnv}).
  * @returns The session's environment.
  * @throws Error when the supervisor's environment holds no credential.
  */
-export function sessionEnv(configDir: string, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function sessionEnv(configDir: string, home: string, from: NodeJS.ProcessEnv = process.env, execPath: string = process.execPath): Record<string, string> {
   const credential = CREDENTIAL_VARIABLES.find((name) => (from[name] ?? "") !== "");
   if (credential === undefined) {
     throw new Error(
       `The session runs under its own CLAUDE_CONFIG_DIR, which is not signed in. Set ${CREDENTIAL_VARIABLES.join(" or ")} in this shell: \`claude setup-token\` prints a token for the first.`,
     );
   }
-  const env: Record<string, string> = { CLAUDE_CONFIG_DIR: configDir, [credential]: from[credential] ?? "" };
-  for (const name of INHERITED_VARIABLES) {
-    const value = from[name];
-    if (value !== undefined) {
-      env[name] = value;
-    }
-  }
-  return env;
+  return { ...toolchainEnv(home, from, execPath), CLAUDE_CONFIG_DIR: configDir, [credential]: from[credential] ?? "" };
 }
 
 /**
@@ -100,9 +112,10 @@ export function sessionEnv(configDir: string, from: NodeJS.ProcessEnv = process.
  * @param paths - The run.
  * @param model - The model the scenario names.
  * @param sessionId - The session to resume, after the first turn.
+ * @param realHome - The home directory the file tools are refused (see {@link agentDeniedTools}).
  * @returns The arguments to `claude`; the user's line goes on stdin.
  */
-export function agentArgs(paths: RunPaths, model: string, sessionId: string | undefined): string[] {
+export function agentArgs(paths: RunPaths, model: string, sessionId: string | undefined, realHome: string = homedir()): string[] {
   return [
     "-p",
     "--output-format",
@@ -119,7 +132,7 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
     "--allowedTools",
     AGENT_TOOLS.join(","),
     "--disallowedTools",
-    agentDeniedTools(paths).join(","),
+    agentDeniedTools(paths, realHome).join(","),
     ...(sessionId === undefined ? [] : ["--resume", sessionId]),
   ];
 }

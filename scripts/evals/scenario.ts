@@ -123,6 +123,13 @@ interface ScenarioBase {
   /** Who the supervisor answers as, and how that person answers. */
   readonly persona: string;
   /**
+   * What names how the scenario's real app is reached, in a command line or a
+   * written file: for OmniFocus, `osascript`, the `macts` port `8372` and
+   * `omnifocus:` URLs. The reach report lists the commands and written files
+   * that hold one. Empty when the scenario names none.
+   */
+  readonly realApp: readonly string[];
+  /**
    * The model every session of a run uses, the agent's and the reader's, as
    * a model id. Runs compare only on one model, so the scenario names it
    * rather than a session inheriting whatever its configuration defaults to.
@@ -261,7 +268,11 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isStringList(allowedPaths) || allowedPaths.length === 0 || !allowedPaths.every(isCleanRelativePath)) {
     return fail('"allowedPaths" must list at least one relative path with / separators and no . or .. segments.');
   }
-  const base = { name: basename(dir), dir, fixture, checkpoints, description, sentences: said, sentenceFiles, persona, model, allowedPaths };
+  const realApp = raw["realApp"] ?? [];
+  if (!isStringList(realApp) || !realApp.every((name) => name !== "")) {
+    return fail('"realApp", when given, must list the non-empty names of how the real app is reached.');
+  }
+  const base = { name: basename(dir), dir, fixture, checkpoints, description, sentences: said, sentenceFiles, persona, realApp, model, allowedPaths };
 
   if (grading === "whole-deck") {
     const instruments: Record<"checklist" | "readingTest" | "protocol", string> = { checklist: "", readingTest: "", protocol: "" };

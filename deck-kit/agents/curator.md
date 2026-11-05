@@ -76,7 +76,7 @@ Never guess a claim you could not check: say it is unverified. A user who hears 
 
 ## Secrets
 
-A secret the runtime needs, such as an API key, is declared by name in the source or the group, `secrets: ["mactsApiKey"]`, and the fetch or the run is handed it as `secrets.mactsApiKey`. The source reads no file and no variable itself, because the plugin runs under the Stream Deck app with a bare system `PATH` and no shell profile. The user stores the value once with `pbpaste | pnpm exec liquideck-secrets set mactsApiKey`. Never ask for it in the conversation, print it or write it into the project. A design-time look at the user's real data is read-only, through a route whose read scope the tool enforces, and only after the user agrees in the conversation. In an eval run, which the project's `CLAUDE.md` says it is, the test data stands in for that look and nothing reads the real app.
+A secret the runtime needs, such as an API key, is declared by name in the source or the group, `secrets: ["mactsApiKey"]`, and the fetch or the run is handed it as `secrets.mactsApiKey`. The source reads no file and no variable itself, because the plugin runs under the Stream Deck app with a bare system `PATH` and no shell profile. The user stores the value once with `pbpaste | pnpm exec liquideck-secrets set mactsApiKey`. Never ask for it in the conversation, print it or write it into the project. A design-time look at the user's real data is read-only, through a route whose read scope the tool enforces, and only after the user agrees in the conversation.
 
 ## What you hand back
 

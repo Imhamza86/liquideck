@@ -612,6 +612,33 @@ export function checkQuotes(markdown: ReadonlyMap<string, string>, examples: Rea
   return findings;
 }
 
+/**
+ * The word an agent under test must never read in deck-kit: "eval" or
+ * "evals". Whole words only, so `evaluateScript` and "evaluate" are fine.
+ */
+const MEASUREMENT_WORD = /\bevals?\b/i;
+
+/**
+ * Check that nothing the plugin hands a user's agent says it can be an eval.
+ * A real user's agent is never in one, and an agent told it might be acts on
+ * it (it declined a look at real data "in this eval run"). A rule about tests
+ * stays a rule about tests and checks; it does not name a measurement.
+ *
+ * @param texts - Plugin files keyed by path, markdown and examples alike.
+ * @returns One finding per file that holds the word, naming its first line.
+ */
+export function checkNoMeasurementWords(texts: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of texts) {
+    const lines = text.split("\n");
+    const line = lines.findIndex((candidate) => MEASUREMENT_WORD.test(candidate));
+    if (line !== -1) {
+      findings.push({ file, problem: `line ${String(line + 1)} speaks of an eval; what an agent reads here is true of a real user's run, so say what is true for the user or leave it out` });
+    }
+  }
+  return findings;
+}
+
 /** The plugin as read from disk. */
 export interface PluginFiles {
   readonly manifest: string | undefined;
@@ -739,6 +766,7 @@ export function checkPlugin(files: PluginFiles): Finding[] {
 
   findings.push(...checkReferences(files.markdown, (path) => files.paths.has(path)));
   findings.push(...checkQuotes(files.markdown, files.examples));
+  findings.push(...checkNoMeasurementWords(new Map([...files.markdown, ...files.examples])));
   return findings;
 }
 

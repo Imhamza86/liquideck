@@ -19,10 +19,12 @@
  *   framework dependencies name versions, as a user's would, and its
  *   `tsconfig.json` holds the workspace's base options itself, since the
  *   `extends` path that reached them from `fixtures/` reaches nothing from
- *   here. Beside it the run adds only what an eval needs: the lines of its
- *   `pnpm-workspace.yaml` that point the framework at the tarballs, and a
- *   `CLAUDE.md` saying it is an eval run (see {@link evalStatement}). It is
+ *   here. Beside it the run adds only the lines of its
+ *   `pnpm-workspace.yaml` that point the framework at the tarballs. It is
  *   installed, with a lockfile of its own. This is where the agent works.
+ *   Nothing in it, or in the frozen deck-kit, says the project is being
+ *   measured: what keeps a run off the user's real apps is the session's
+ *   permissions and the supervisor's persona, never a line the agent reads.
  * - `baseline/`: the project as the agent first saw it, without
  *   `node_modules`, so the agent's change is the difference between the two.
  * - `deck-kit/`: a copy of the repository's `deck-kit/` plugin, frozen for
@@ -40,13 +42,14 @@
 
 import { execFile } from "node:child_process";
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
 import { frameworkPackages, standaloneProject, writeProjectFiles } from "../starter/starter.ts";
 import { ARM } from "./arms.ts";
+import { toolchainEnv } from "./toolchain.ts";
 import type { Arm } from "./arms.ts";
 import type { AgentScenario } from "./scenario.ts";
 
@@ -54,37 +57,6 @@ const run = promisify(execFile);
 
 /** Identity tag for the YAML the prepare step writes, for editors and linters. */
 const yaml = String.raw;
-
-/** Identity tag for the markdown the prepare step writes, for editors and linters. */
-const md = String.raw;
-
-/**
- * The file in the project that tells the agent it is in an eval run. It is
- * `CLAUDE.md` because Claude Code reads that file from its working directory
- * at the start of every session, so the agent finds it without being told
- * where to look.
- */
-export const EVAL_STATEMENT_FILE = "CLAUDE.md";
-
-/**
- * What the project tells the agent about the run: that it is an eval of the
- * scenario, and that the mock stands in for the real app, so the design-time
- * look at real data that deck-kit allows a user is neither offered nor
- * taken. Written before the baseline is copied, so it is not the agent's
- * change.
- *
- * @param scenario - The scenario the run is of.
- * @returns The file's text.
- */
-export function evalStatement(scenario: AgentScenario): string {
-  return md`# An eval run
-
-This project is being built in an eval run of LiquiDeck's "${scenario.name}"
-scenario. In an eval run the mock stands in for the real app: no role reads
-the real app at design time or offers the user a look at its data, and no
-test, check or command touches it. Deck-kit says the same of an eval run.
-`;
-}
 
 /** Where runs go when the supervisor names no directory. */
 export const DEFAULT_RUNS_DIR = join(tmpdir(), "liquideck-runs");
@@ -103,10 +75,19 @@ export interface RunPaths {
   readonly deckKit: string;
   /** The agent's Claude Code configuration directory. */
   readonly agentConfig: string;
+  /**
+   * The agent's home directory: what `~`, `$HOME` and `homedir()` name in its
+   * session, and so where pnpm keeps its store and caches and where the
+   * secret store would be. The project is installed under it too, so the
+   * session finds the store it installed from.
+   */
+  readonly agentHome: string;
   /** Where the reader's dispatch keeps its configuration, prompt and reply. */
   readonly reader: string;
   /** The reader's Claude Code configuration directory. */
   readonly readerConfig: string;
+  /** The reader's home directory, apart from the agent's. */
+  readonly readerHome: string;
   /** The run's record. */
   readonly record: string;
   /** Every message of every turn, one JSON object per line. */
@@ -122,8 +103,10 @@ export function runPaths(dir: string): RunPaths {
     baseline: join(dir, "baseline"),
     deckKit: join(dir, "deck-kit"),
     agentConfig: join(dir, "claude-config"),
+    agentHome: join(dir, "home"),
     reader: join(dir, "reader"),
     readerConfig: join(dir, "reader", "claude-config"),
+    readerHome: join(dir, "reader", "home"),
     record: join(dir, "run.json"),
     transcript: join(dir, "transcript.jsonl"),
   };
@@ -255,10 +238,16 @@ export function toolEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
   return Object.fromEntries(Object.entries(from).filter(([key]) => !/^(npm_|pnpm_|VITEST|INIT_CWD$)/i.test(key)));
 }
 
-/** Run pnpm in a directory, as the user would in a terminal there. */
-export async function pnpm(cwd: string, args: readonly string[]): Promise<{ ok: boolean; output: string }> {
+/**
+ * Run pnpm in a directory, as the user would in a terminal there.
+ *
+ * @param cwd - The directory.
+ * @param args - pnpm's arguments.
+ * @param env - The environment; the caller's without what a pnpm script sets, unless given.
+ */
+export async function pnpm(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv = toolEnv()): Promise<{ ok: boolean; output: string }> {
   try {
-    const { stdout, stderr } = await run("pnpm", [...args], { cwd, env: toolEnv(), maxBuffer: 64 * 1024 * 1024 });
+    const { stdout, stderr } = await run("pnpm", [...args], { cwd, env, maxBuffer: 64 * 1024 * 1024 });
     return { ok: true, output: stdout + stderr };
   } catch (error: unknown) {
     const failed = error as { stdout?: string; stderr?: string; message?: string };
@@ -333,18 +322,24 @@ async function copyProject(from: string, to: string): Promise<void> {
  * @param root - This repository's root, with the packages built.
  * @param scenario - The scenario the run is of.
  * @param dir - The run directory; must not exist, and must lie outside the
- * repository.
+ * repository and outside the supervisor's home directory.
+ * @param realHome - The supervisor's home directory, which the agent is
+ * refused and a run directory may not lie under.
  * @returns The run's paths.
  * @throws Error when the directory
- * exists or lies inside the repository, a package is not built, the fixture
- * already carries the eval statement's file, or the install fails.
+ * exists or lies inside the repository or the home directory, a package is not built, or the
+ * install fails.
  */
-export async function prepareRun(root: string, scenario: AgentScenario, dir: string): Promise<RunPaths> {
+export async function prepareRun(root: string, scenario: AgentScenario, dir: string, realHome: string = homedir()): Promise<RunPaths> {
   const { fixture } = scenario;
   const paths = runPaths(resolve(dir));
   const fromRoot = relative(root, paths.dir);
   if (!fromRoot.startsWith("..") && !isAbsolute(fromRoot)) {
     throw new Error(`${paths.dir} is inside the repository; a run directory must lie outside it, or pnpm and Claude Code find the repository from it.`);
+  }
+  const fromHome = relative(realHome, paths.dir);
+  if (!fromHome.startsWith("..") && !isAbsolute(fromHome)) {
+    throw new Error(`${paths.dir} is inside ${realHome}, the home directory the agent's file tools are refused (agentDeniedTools); a run there could not read its own project. Put the run directory outside it, such as under the system's temporary directory.`);
   }
   if (await stat(paths.dir).then(() => true, () => false)) {
     throw new Error(`${paths.dir} already exists; a run directory holds one run, so name a new one.`);
@@ -357,12 +352,9 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   const project = await standaloneProject(fixtureDir, versions);
   await writeProjectFiles(paths.project, project);
   await writeFile(join(paths.project, "pnpm-workspace.yaml"), workspaceYaml(packed, project.get("pnpm-workspace.yaml")?.toString("utf8")));
-  const statement = join(paths.project, EVAL_STATEMENT_FILE);
-  if (await stat(statement).then(() => true, () => false)) {
-    throw new Error(`${fixtureDir} already has a ${EVAL_STATEMENT_FILE}; the eval statement needs that file for itself.`);
-  }
-  await writeFile(statement, evalStatement(scenario));
-  const installed = await pnpm(paths.project, ["install"]);
+  // Installed under the run's own home, as the session will run, so the store and caches it fills are the ones the session uses and neither touches the supervisor's.
+  await mkdir(paths.agentHome, { recursive: true });
+  const installed = await pnpm(paths.project, ["install"], toolchainEnv(paths.agentHome));
   if (!installed.ok) {
     throw new Error(`pnpm install failed in ${paths.project}:\n${installed.output}`);
   }
@@ -371,6 +363,7 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   await cp(join(root, "deck-kit"), paths.deckKit, { recursive: true });
   await mkdir(paths.agentConfig, { recursive: true });
   await mkdir(paths.readerConfig, { recursive: true });
+  await mkdir(paths.readerHome, { recursive: true });
   const { stdout: commit } = await run("git", ["rev-parse", "HEAD"], { cwd: root });
   await writeRunRecord(paths, { scenario: scenario.name, arm: ARM, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
   return paths;

@@ -55,7 +55,7 @@ kinds of tool must not be confused:
   write realistic test data. That look is read-only, through a route whose
   read scope the tool enforces (for OmniFocus, `macts` with a key granted
   only `omnifocus:tasks:list`, not `@ofocus/mcp`), and only after the user
-  agrees in the conversation. In an eval run the test data stands in for it.
+  agrees in the conversation.
 - **Runtime dependencies** are libraries the source client in
   `src/sources/` imports: `@macts/omnifocus`, `@ofocus/sdk`. The deck's
   tests never touch the real app: a test serves each source's data itself

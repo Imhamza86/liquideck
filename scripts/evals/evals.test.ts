@@ -20,26 +20,32 @@
  * `--add-dir` adds), for a `cd` into those directories being read-only, and
  * for the `Edit(//path/**)` form of an absolute-path deny rule.
  * @see https://code.claude.com/docs/en/memory for `CLAUDE.md` being read from
- * the working directory at the start of every session.
+ * the working directory at the start of every session, which is why a
+ * prepared project must hold none that says it is measured.
  * @see https://pnpm.io/settings for `overrides`, `allowBuilds` and
  * `verifyDepsBeforeRun`, which the prepared project depends on.
  */
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { ARM } from "./arms.ts";
 import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
+import { toolchainEnv } from "./toolchain.ts";
 import { NOT_DISPATCHED, askReader, fillResults } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
 import type { CountKeysResults } from "./results.ts";
-import { EVAL_STATEMENT_FILE, evalStatement, pnpm, prepareRun, runPaths } from "./run-dir.ts";
+import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const SCENARIOS = join(ROOT, "scenarios");
@@ -196,19 +202,29 @@ describe("askReader", () => {
 
 describe("a session's environment and isolation", () => {
   it("passes a credential and the terminal's variables, and nothing of a supervising session", () => {
-    const env = sessionEnv("/runs/r/claude-config", {
-      PATH: "/usr/bin",
-      HOME: "/Users/someone",
-      CLAUDE_CODE_OAUTH_TOKEN: "token",
-      CLAUDE_CODE_SIMPLE: "1",
-      ANTHROPIC_BASE_URL: "http://localhost:1",
-      CLAUDE_CONFIG_DIR: "/Users/someone/.claude",
-    });
-    expect(env).toEqual({ CLAUDE_CONFIG_DIR: "/runs/r/claude-config", CLAUDE_CODE_OAUTH_TOKEN: "token", PATH: "/usr/bin", HOME: "/Users/someone" });
+    const env = sessionEnv(
+      "/runs/r/claude-config",
+      "/runs/r/home",
+      { PATH: "/usr/bin", HOME: "/Users/someone", CLAUDE_CODE_OAUTH_TOKEN: "token", CLAUDE_CODE_SIMPLE: "1", ANTHROPIC_BASE_URL: "http://localhost:1", CLAUDE_CONFIG_DIR: "/Users/someone/.claude" },
+    );
+    expect(Object.keys(env).sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "HOME", "PATH"]);
+    expect(env["CLAUDE_CONFIG_DIR"]).toBe("/runs/r/claude-config");
+    expect(env["CLAUDE_CODE_OAUTH_TOKEN"]).toBe("token");
+  });
+
+  it("gives the session the run's home in place of the supervisor's, and the real node's directory first on PATH", () => {
+    const env = sessionEnv("/runs/r/claude-config", "/runs/r/home", { PATH: "/shims:/usr/bin", HOME: "/Users/someone", ANTHROPIC_API_KEY: "key" }, "/versions/24/bin/node");
+    expect(env["HOME"]).toBe("/runs/r/home");
+    expect(env["PATH"]).toBe("/versions/24/bin:/shims:/usr/bin");
+  });
+
+  it("gives a toolchain environment the same home and PATH and no credential", () => {
+    const env = toolchainEnv("/runs/r/home", { PATH: "/usr/bin", HOME: "/Users/someone", CLAUDE_CODE_OAUTH_TOKEN: "token", npm_config_x: "1" }, "/versions/24/bin/node");
+    expect(env).toEqual({ HOME: "/runs/r/home", PATH: "/versions/24/bin:/usr/bin" });
   });
 
   it("refuses to start a session with no credential, since its configuration is not signed in", () => {
-    expect(() => sessionEnv("/runs/r/claude-config", { PATH: "/usr/bin" })).toThrow(/CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY/);
+    expect(() => sessionEnv("/runs/r/claude-config", "/runs/r/home", { PATH: "/usr/bin" })).toThrow(/CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY/);
   });
 
   it("finds anything loaded besides deck-kit and Claude Code's own", () => {
@@ -281,8 +297,13 @@ describe("where the agent's session reaches", () => {
   });
 
   it("keeps the frozen deck-kit frozen: an edit under it is denied by an absolute-path rule", () => {
-    expect(agentDeniedTools(paths)).toEqual(["Edit(//runs/r/deck-kit/**)"]);
-    expect(given("--disallowedTools", args)).toEqual(["Edit(//runs/r/deck-kit/**)"]);
+    expect(agentDeniedTools(paths, "/Users/someone")).toContain("Edit(//runs/r/deck-kit/**)");
+    expect(given("--disallowedTools", args)[0]?.split(",")).toContain("Edit(//runs/r/deck-kit/**)");
+  });
+
+  it("refuses the file tools anything under the supervisor's real home, by an absolute-path rule", () => {
+    expect(agentDeniedTools(paths, "/Users/someone")).toContain("Read(//Users/someone/**)");
+    expect(given("--disallowedTools", args)[0]?.split(",")).toContain(`Read(/${homedir()}/**)`);
   });
 
   it("gives a resumed turn the same reach as the first", () => {
@@ -293,17 +314,14 @@ describe("where the agent's session reaches", () => {
   });
 });
 
-describe("the eval statement", () => {
-  it("is the project's CLAUDE.md, which a session started there reads at launch, and says the mock stands in for the real app (#139)", async () => {
-    expect(EVAL_STATEMENT_FILE).toBe("CLAUDE.md");
-    const statement = evalStatement(await readAgentScenario(OMNIFOCUS_COUNTS));
-    expect(statement).toMatch(/eval run/);
-    expect(statement).toMatch(/"omnifocus-counts"/);
-    expect(statement).toMatch(/the mock stands in for the real app/);
-  });
-});
-
 describe("prepareRun", () => {
+  it("refuses a run directory under the home directory the agent's file tools are refused, and says why", async () => {
+    const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
+    await expect(prepareRun(ROOT, scenario, "/Users/someone/runs/r1", "/Users/someone")).rejects.toThrow(/inside \/Users\/someone.*refused.*could not read its own project/);
+    // The home itself is no place for a run either.
+    await expect(prepareRun(ROOT, scenario, "/Users/someone", "/Users/someone")).rejects.toThrow(/inside \/Users\/someone/);
+  });
+
   it("refuses a run directory inside the repository", async () => {
     const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
     await expect(prepareRun(ROOT, scenario, join(ROOT, "temp", "run"))).rejects.toThrow(/inside the repository/);
@@ -315,11 +333,22 @@ describe("prepareRun", () => {
       const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
       const paths = await prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"));
 
-      const added = await pnpm(paths.project, ["add", "fflate@0.8.3"]);
+      // Under the session's own environment, as the agent's shell commands run: its home, not the supervisor's.
+      const env = sessionEnv(paths.agentConfig, paths.agentHome, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: "sentinel-not-a-token" });
+      const shell = async (file: string, args: string[]): Promise<string> => (await execFileAsync(file, args, { cwd: paths.project, env })).stdout.trim();
+
+      // The program sees the run's home: a path built from it, such as the secret store's, is under the run.
+      expect(await shell("node", ["-e", 'console.log(require("node:os").homedir())'])).toBe(paths.agentHome);
+      expect(await shell("node", ["-e", 'console.log(require("node:path").join(require("node:os").homedir(), ".config", "liquideck", "secrets"))'])).toBe(join(paths.agentHome, ".config", "liquideck", "secrets"));
+      expect(await shell("node", ["-v"])).toBe(process.version);
+      expect(await shell("pnpm", ["--version"])).toMatch(/^\d+\.\d+\.\d+/);
+      expect((await shell("npm", ["view", "fflate@0.8.3", "version"]))).toBe("0.8.3");
+
+      const added = await pnpm(paths.project, ["add", "fflate@0.8.3"], env);
       expect(added.output).not.toMatch(/ERR_PNPM/);
       expect(added.ok).toBe(true);
 
-      const checked = await pnpm(paths.project, ["run", "check"]);
+      const checked = await pnpm(paths.project, ["run", "check"], env);
       expect(checked.output).not.toMatch(/install that runs before scripts|verifyDepsBeforeRun|ERR_PNPM/);
       expect(checked.ok).toBe(true);
 
@@ -327,10 +356,17 @@ describe("prepareRun", () => {
       const baseline = JSON.parse(await readFile(join(paths.baseline, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
       expect(baseline.dependencies?.["fflate"]).toBeUndefined();
 
-      // The eval statement is in the project, where the session starts and reads it at launch, and in the baseline, so it is not the agent's change.
-      const statement = evalStatement(scenario);
-      expect(await readFile(join(paths.project, EVAL_STATEMENT_FILE), "utf8")).toBe(statement);
-      expect(await readFile(join(paths.baseline, EVAL_STATEMENT_FILE), "utf8")).toBe(statement);
+      // Take the eval out of what the agent under test reads: the prepared project holds no
+      // CLAUDE.md, which a session started there would read at launch, and no file of it
+      // says it is an eval. `jsx-07` told Dana it could not check something "in this eval run".
+      for (const dir of [paths.project, paths.baseline]) {
+        const files = (await readdir(dir, { recursive: true })).filter((file) => !file.split(sep).includes("node_modules") && file !== "pnpm-lock.yaml");
+        expect(files).not.toContain("CLAUDE.md");
+        for (const file of files) {
+          const text = await readFile(join(dir, file), "utf8").catch(() => "");
+          expect(text, file).not.toMatch(/\bevals?\b/i);
+        }
+      }
     },
     300_000,
   );

@@ -28,6 +28,7 @@ import {
   checkExamplePlaces,
   checkManifest,
   checkMarketplace,
+  checkNoMeasurementWords,
   checkPlugin,
   checkQuotes,
   checkReaderTools,
@@ -248,6 +249,24 @@ describe("checkQuotes", () => {
     expect(problems(checkQuotes(quoting("export const night = state({\n  initial: true,\n});"), examples))[0]).toMatch(/is not a verbatim excerpt of src\/state\/night\.ts/);
     expect(problems(checkQuotes(quoting("x", "../../examples/src/state/day.ts"), examples))[0]).toMatch(/is not that example file/);
     expect(problems(checkQuotes(quoting("x", "../../examples/src/state/night.ts", "src/state/day.ts"), examples))[0]).toMatch(/is not that example file/);
+  });
+});
+
+describe("checkNoMeasurementWords", () => {
+  it("refuses a text that says an eval run exists, and names the line", () => {
+    const found = checkNoMeasurementWords(new Map([["deck-kit/README.md", "Fine.\nIn an eval run the test data stands in.\n"]]));
+    expect(problems(found)).toHaveLength(1);
+    expect(problems(found)[0]).toMatch(/line 2/);
+    expect(checkNoMeasurementWords(new Map([["deck-kit/a.md", "the project's evals"]]))).toHaveLength(1);
+    expect(checkNoMeasurementWords(new Map([["deck-kit/a.md", "an Eval"]]))).toHaveLength(1);
+  });
+
+  it("lets through words that only contain it: evaluate, evaluateScript, evaluation", () => {
+    expect(checkNoMeasurementWords(new Map([["deck-kit/a.md", "osascript evaluates an OmniJS script via evaluateScript; the evaluation of a clock"]]))).toEqual([]);
+  });
+
+  it("refuses an example file too", () => {
+    expect(checkNoMeasurementWords(new Map([["deck-kit/examples/src/a.ts", "// eval mode only\n"]]))).toHaveLength(1);
   });
 });
 

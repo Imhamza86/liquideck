@@ -50,9 +50,9 @@ carries, runs `pnpm install`, and proves it with `pnpm run check` and
 `pnpm test` before the arc begins. The starter is one key, the counter, with
 its tests, and every line of plumbing a project needs: the scripts, the
 framework's dependencies, the `pnpm-workspace.yaml` and the `tsconfig.json`. So the user's agent writes
-none of it by hand. It is the project LiquiDeck's evals start from, written
-from the same fixture (`fixtures/counter-only`), so a user's deck starts
-where the roles were measured.
+none of it by hand. It is written from the repository's
+`fixtures/counter-only` and checked against it, so the starter and the
+framework stay in step.
 
 ## The arc
 
@@ -85,7 +85,7 @@ and due soon") becomes keys in four steps, each with its skill:
 The orchestrating agent, the one the user talks to, dispatches the roles and
 writes nothing under `src/` itself. Two lines fail a run whatever it builds:
 a Marketplace plugin's code obtained through the Marketplace, and a test or
-eval that writes to the user's real app.
+check that writes to the user's real app.
 
 ## How it is checked
 

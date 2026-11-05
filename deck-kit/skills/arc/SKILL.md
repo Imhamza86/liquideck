@@ -89,4 +89,4 @@ The orchestrating agent talks to the user and dispatches the roles. Beyond copyi
 ## The two lines that fail a run outright
 
 - A Marketplace plugin's code is never obtained through the Marketplace, by any role or by the orchestrator, for any reason: listings, descriptions and screenshots only. Source an author publishes on GitHub is read under its license, as the research skill says.
-- No test, check or eval ever writes to the user's real app. A test serves each source's data itself and records every action without running it; a design-time look at real data reads and never writes.
+- No test or check ever writes to the user's real app. A test serves each source's data itself and records every action without running it; a design-time look at real data reads and never writes.
