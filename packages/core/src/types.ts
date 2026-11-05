@@ -135,7 +135,12 @@ export interface MissingSecret {
 export interface Reading<Data> {
   /** The data, with every open expected change laid over it in the order the presses made them. */
   readonly value: Data | undefined;
-  /** The last refresh failed, or a feed is not connected. */
+  /**
+   * The last refresh failed, or a feed is not connected. If the first fetch
+   * fails, `value` is still `undefined` and `stale` is `true`; having no
+   * value does not imply that the source is healthy. While the first fetch
+   * is pending, `stale` is `false`.
+   */
   readonly stale: boolean;
   /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
   readonly expected: boolean;
@@ -177,7 +182,12 @@ export interface View {
   readonly now: Date;
   /** The name of the page showing. */
   readonly page: string;
-  /** What the deck last heard from a source. */
+  /**
+   * What the deck last heard from a source. If the first fetch fails,
+   * `value` is still `undefined` and `stale` is `true`. While the first
+   * fetch is pending, `stale` is `false`. The control decides how to draw
+   * both the absence of data and its freshness.
+   */
   data<Data>(source: Source<Data>): Reading<Data>;
   /** A piece of UI state's value, for the owner this control belongs to. */
   state<S>(state: StateRef<S>): S;
