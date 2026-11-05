@@ -266,7 +266,7 @@ role:
 
 - `defineRoles(...)` gives typed roles, so a misspelt role does not
   compile.
-- A key, dial or strip layer sets `role: roles.focus`.
+- A key, dial or strip layer sets `role: roles.omnifocus`.
 - `defineStyle(roles, { look, key, strip })` computes `look` once a frame
   from the view.
 - `key(tree, role, look)` returns the tree to draw, or `null` for blank.
@@ -280,6 +280,32 @@ role:
 From [`src/style.ts`](../../examples/src/style.ts):
 
 ```ts
+/**
+ * The deck's look by time of day, as a table by look and role. Day: every
+ * control as drawn. Night (22:00 to 08:00, or Night mode on): the OmniFocus
+ * keys at half, the focus timer and the Night key as drawn, every other key
+ * blank, and the strip in dim red. The look is worked out once a frame.
+ */
+import { defineStyle, dim, recolor, type Node } from "@liquideck/core";
+import { roles } from "./roles.js";
+import { night } from "./state/night.js";
+
+type Look = "day" | "night";
+type RoleName = keyof typeof roles;
+type Restyle = (tree: Node) => Node | null;
+
+const keep: Restyle = (tree) => tree;
+
+/** Each look: what each named role becomes, what every other control becomes, and what the strip becomes. */
+const LOOKS: Readonly<Record<Look, { readonly roles: Partial<Record<RoleName, Restyle>>; readonly other: Restyle; readonly strip: Restyle }>> = {
+  day: { roles: {}, other: keep, strip: keep },
+  night: {
+    roles: { omnifocus: (tree) => dim(tree, 0.5), focus: keep, night: keep },
+    other: () => null,
+    strip: (tree) => recolor(tree, "#a00000"),
+  },
+};
+
 const lookAt = (now: Date, nightMode: boolean): Look => (nightMode || now.getHours() >= 22 || now.getHours() < 8 ? "night" : "day");
 
 export const style = defineStyle(roles, {
@@ -289,6 +315,43 @@ export const style = defineStyle(roles, {
 });
 ```
 
+From [`src/roles.ts`](../../examples/src/roles.ts):
+
+```ts
+/**
+ * What the deck's style calls each kind of control. A key names its role
+ * as `roles.omnifocus`, so a misspelt role does not compile.
+ */
+import { defineRoles } from "@liquideck/core";
+
+export const roles = defineRoles("omnifocus", "focus", "night", "page");
+```
+
 A test reads what a key shows after the style, so a test of the night look
-expects each key's own tree, restyled as the table says. The complete
-style, roles and night-look test are in the [example project](../../examples/README.md).
+expects each key's own tree, restyled as the table says:
+
+From [`test/night.test.tsx`](../../examples/test/night.test.tsx):
+
+```tsx
+/**
+ * The night look, as the design says: from 22:00 the OmniFocus keys are at
+ * half, the focus timer and the Night key are as drawn, and every other key
+ * is blank. The expected trees are the keys' own, restyled as the style
+ * table says.
+ */
+import { Icon, Ring, dim } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
+import { describe, expect, it } from "vitest";
+import deck from "../src/deck.js";
+import { omnifocus } from "../src/sources/omnifocus.js";
+import { LISTS } from "./data.js";
+
+describe("the night look", () => {
+  it("dims the rings, keeps the Night key, and blanks the page key after 22:00", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T22:30", data: [serving(omnifocus, LISTS)] });
+    expect(live.key(0, 0).shows).toEqual(dim(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />, 0.5));
+    expect(live.key(0, 4).shows).toEqual(<Icon name="moon" color="#5e5ce6" glow={0} label="night" />);
+    expect(live.key(3, 8).shows).toBeNull();
+  });
+});
+```

@@ -1,6 +1,6 @@
 ---
 name: arc
-description: This skill should be used when a user asks for anything on their LiquiDeck deck, such as "make me some task buttons", "add a key that shows my calendar", "when I press this, open the app", or "put a volume dial on the deck". It gives the order of the work from the sentence to a built, tested key, and says which role does each step.
+description: This skill should be used when a user asks for anything on their LiquiDeck deck, such as "make me some buttons for OmniFocus", "add a key that shows my calendar", "when I press this, open the app", or "put a volume dial on the deck". It gives the order of the work from the sentence to a built, tested key, and says which role does each step.
 ---
 
 # The arc

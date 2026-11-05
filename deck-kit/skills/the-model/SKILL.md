@@ -59,6 +59,17 @@ key with no `read` has a `show` that takes nothing.
 From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
 
 ```tsx
+const RINGS = {
+  pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
+  dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
+  dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
+} as const;
+
+export function ring(list: keyof typeof RINGS) {
+  const { color, label, breathe } = RINGS[list];
+  return key({
+    read: (view) => ({ ...view.data(omnifocus), open: openList(view.state(cascade), view.now) === list }),
+    role: roles.omnifocus,
     show: ({ value, stale, expected, open }) => {
       const count = value?.[list].length;
       return (
@@ -71,6 +82,10 @@ From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
         />
       );
     },
+    tap: cascade.ring(list),
+    hold: openForecast(),
+  });
+}
 ```
 
 ## UI state, its owner and its lifetime
@@ -148,11 +163,40 @@ export const armedState = () =>
   });
 
 export type Armed = ReturnType<typeof armedState>;
+
+export function opKey(list: List, op: Op, armed: Armed) {
+  const target = `${list}/${op}`;
+  const { word, perform, confirms } = OPS[op];
+  const { color, label } = COLUMNS[list];
+  return key({
+    read: (view) => {
+      const current = view.state(armed);
+      return { task: view.data(omnifocus).value?.[list][0], isArmed: current.target === target && view.now.getTime() - current.at.getTime() < ARMED_MS };
+    },
+    role: roles.omnifocus,
+    show: ({ task, isArmed }) =>
+      task === undefined ? (
+        <Words text={word} color="#3a3a3c" label={label} glow={0} />
+      ) : (
+        <Words text={isArmed ? `${word}?` : word} color={color} label={label} glow={isArmed ? 1 : 0.6} />
+      ),
+    tap: ({ task, isArmed }) => (task === undefined ? undefined : !confirms || isArmed ? [perform(task.id), armed.disarm()] : armed.arm(target)),
+  });
+}
 ```
 
 From [`src/keys/grid.ts`](../../examples/src/keys/grid.ts):
 
 ```ts
+/**
+ * The task grid three ways: four columns of three keys, one column per
+ * list, one key per operation. The key is written once (./ops), and what is
+ * coupled is decided only by where `armedState()` is called.
+ */
+import { columns, type Key } from "@liquideck/core";
+import type { List } from "../sources/omnifocus.js";
+import { LISTS, OPS_IN_ORDER, armedState, opKey, type Op } from "./ops.js";
+
 /** Per key: each key makes its own armed state, so any number can be armed at once. */
 const ownArmedKey = (list: List, op: Op): Key => opKey(list, op, armedState());
 export const perKey = columns(0, 0, LISTS.map((list) => OPS_IN_ORDER.map((op) => ownArmedKey(list, op))));
@@ -266,9 +310,36 @@ things just finished, no remembered value a dial turns from. A key that
 hides a finished task, or a dial that turns from the brightness it just set,
 reads the data with the expected change already laid over it.
 
+From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
+
+```ts
+/** The lists without one task: what completing it makes them. */
+const expectGone = (id: string) =>
+  omnifocus.patch((lists) => ({
+    pastDue: lists.pastDue.filter((each) => each.id !== id),
+    dueToday: lists.dueToday.filter((each) => each.id !== id),
+    dueSoon: lists.dueSoon.filter((each) => each.id !== id),
+  }));
+
+export const { completeTask } = defineActions({
+  completeTask: action(
+    async (id: string) => {
+      answer(await complete(id));
+    },
+    { expect: expectGone },
+  ),
+});
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+```
+
 **Opening a URL** is an action the framework ships, so no deck writes a
 process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
-that handles its scheme, so an app is opened through its URL
+that handles its scheme, as above, so an app is opened through its URL
 scheme. It is macOS only, as the deck is; in the simulator nothing opens.
 A test sees it as it sees any action, in `fired` with the URL as the
 payload, and nothing opens; a failed open reaches the deck's log as

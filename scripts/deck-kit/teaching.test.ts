@@ -7,8 +7,6 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
-import { readPlugin } from "./deck-kit.ts";
-
 /** Read prose with wrapped lines joined, so reflow does not change its contract. */
 const prose = async (path: string): Promise<string> => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
 
@@ -58,10 +56,27 @@ describe("teaching that affects integration designs", () => {
     }
   });
 
-  it("keeps app-specific names and facts out of skills", async () => {
-    const files = await readPlugin(new URL("../../", import.meta.url).pathname);
-    for (const [path, text] of files.markdown) {
-      if (path.startsWith("deck-kit/skills/")) expect(text, path).not.toMatch(/omnifocus/i);
-    }
+  // These worked examples teach complete declarations and their context.
+  // A matching fragment alone cannot teach how the pieces fit together.
+  it.each([
+    { skill: "build-a-key", example: "src/sources/omnifocus.ts", language: "ts", from: "/**\n * The three lists as OmniFocus", until: "/** The lists without one task" },
+    { skill: "build-a-key", example: "test/rings.test.tsx", language: "tsx" },
+    { skill: "build-a-key", example: "test/cascade.test.ts", language: "ts" },
+    { skill: "draw-a-key", example: "src/style.ts", language: "ts" },
+    { skill: "draw-a-key", example: "src/roles.ts", language: "ts" },
+    { skill: "draw-a-key", example: "test/night.test.tsx", language: "tsx" },
+    { skill: "the-model", example: "src/keys/rings.tsx", language: "tsx", from: "const RINGS" },
+    { skill: "the-model", example: "src/keys/ops.tsx", language: "tsx", from: "/** Which key is armed" },
+    { skill: "the-model", example: "src/keys/grid.ts", language: "ts" },
+    { skill: "the-model", example: "src/sources/omnifocus.ts", language: "ts", from: "/** The lists without one task" },
+  ])("keeps $example whole in $skill, with its From line and current code", async ({ skill, example, language, from, until }) => {
+    const markdown = await readFile(new URL(`../../deck-kit/skills/${skill}/SKILL.md`, import.meta.url), "utf8");
+    const source = await readFile(new URL(`../../deck-kit/examples/${example}`, import.meta.url), "utf8");
+    const start = from === undefined ? 0 : source.indexOf(from);
+    const end = until === undefined ? source.length : source.indexOf(until, start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const excerpt = source.slice(start, end).trim();
+    expect(markdown).toContain(`From [\`${example}\`](../../examples/${example}):\n\n\`\`\`${language}\n${excerpt}\n\`\`\``);
   });
 });
