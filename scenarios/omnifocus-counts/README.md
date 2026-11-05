@@ -302,3 +302,40 @@ there itself. Three changes, before the next baseline.
 Runs before and after may differ in cost, because of the home, and in what a
 role manages to read, because of the deny rule. The scoring, the sentences
 and Dana's words are unchanged.
+
+### 2026-11-04 (third): a run's code runs only in a sandbox, the agent's commands and the scorer's alike
+
+A run's code, the agent's scripts and the deck it leaves, ran on the
+supervisor's Mac with the supervisor's files, network and environment. Now
+neither does, before the next baseline.
+
+- **The agent's shell commands run in Claude Code's sandbox**
+  (`scripts/evals/session-sandbox.ts`, passed by `turn.ts`). A command and
+  everything it starts is refused reads of the real home and the temporary
+  roots outside what the run works with, writes outside the project, the
+  run's home and its own temporary root, every host but the npm registry,
+  every local port and Apple Events, and is given no credential. The
+  session has its own short temporary root under `/tmp` (`agentTmp`), and
+  loads only the run's settings and no MCP server from its project.
+  `pnpm install`, `pnpm add`, `pnpm run check`, `pnpm test`, `npm view` and
+  `pnpm run build:deck` work as before and take as long. `pnpm dev` fails,
+  since the simulator's local port is refused; none of `jsx-01` to `jsx-09`
+  ran it. A run whose agent reads, connects or writes outside the run from
+  a script is now refused where it was reported only by `reach`, and an
+  agent that tries `pnpm dev` sees it fail.
+- **The scorer runs a run's code only in a sealed child**
+  (`scripts/evals/sealed-runner.ts`). Loading the deck, the truth's taps
+  and serves, and the `tests` check's `tsc` and `vitest` run in a child
+  under `sandbox-exec`, which the scorer reads data back from. The verdicts
+  are unchanged: `jsx-04` to `jsx-09`, judged in process and sealed, give
+  equal checks and equal observations, and score in the same time. `jsx-01`
+  to `jsx-03` could not be judged either way, since their run directories
+  no longer hold a complete install. A deck that breaks the child's
+  protocol now fails `keys`. A bundling error names the project's files
+  from the project, where before it named them from wherever the scorer ran.
+- **The reader is refused the supervisor's real home**
+  (`readerDeniedTools`), as the agent's file tools are.
+
+Runs after this change may differ from runs before it only where an agent
+tried to reach outside its run from a script, or ran `pnpm dev`. The
+scoring, the sentences and Dana's words are unchanged.
