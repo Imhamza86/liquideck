@@ -476,3 +476,25 @@ This changes no grade and no score. Comparability is unaffected: old
 results still show the exact words they were graded against and keep
 their original grades. The sixth entry's comparability boundary remains
 as documented.
+
+### 2026-11-05: an installed deck's change ends with push
+
+Agents now read the final delivery step in deck-kit's designer role and
+`tell-the-user` skill, with the assignment carried through `arc` and the
+plugin README. After green checks and tests, the designer pushes an
+installed deck and hands the orchestrator the exit code and message. Only
+exit 0 confirms the change on the device; exit 1 hands the user the reason
+and reinstall command, and exit 2 leaves it unconfirmed without a retry
+loop or an attempt to start the app. Installation is established from the
+project's shell status or the user's confirmation; without either the
+agent asks. Before the first install, the user still gets the install step.
+
+The starter and `fixtures/counter-only` both gain `push:deck` beside
+`build:deck` and README guidance for that distinction; `start-a-project`
+names the new script. The fixture remains the source of the generated
+starter. A scenario run never installs the deck and has no shell, so the
+taught installed-deck step does not apply to it.
+
+Runs before and after this change are not directly comparable on how a
+change is finished. The runner, rubric and persona are unchanged. No paid
+agent sessions were run; past results remain as recorded.
