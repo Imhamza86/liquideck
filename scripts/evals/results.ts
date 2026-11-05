@@ -10,7 +10,10 @@
  * ticked against the words of that arm, are not compared with the
  * scenario's. It records the four things the design records per run
  * (intent share, a behaviour score, arc checkpoints, distance findings)
- * with the run's facts and the runner's checks. The behaviour score depends
+ * with the run's facts and the runner's checks. On the arm that runs, the
+ * shape check accepts current words or words recorded as superseded at the
+ * same position; scoring and new results still require current words.
+ * The behaviour score depends
  * on the scenario's grading:
  *
  * - a `count-keys` scenario records the prediction check, which the runner
@@ -136,7 +139,7 @@ export interface Prediction {
 
 /** One arc checkpoint, ticked from the transcript. */
 export interface Checkpoint {
-  /** The checkpoint as the scenario words it. */
+  /** The exact checkpoint words this run was graded against, including superseded words retained by the scenario. */
   readonly checkpoint: string;
   /** Pass or fail, or partial with the reason in `transcript`. */
   readonly result: "pass" | "fail" | "partial" | null;
@@ -260,7 +263,8 @@ const UNKNOWN_RUN: RunFacts = { date: null, claudeCodeVersion: null, model: null
 /**
  * The results file of a run not yet driven, on the one arm that runs:
  * every value `null`, every list empty, the scenario's checkpoints listed
- * unticked.
+ * unticked. Superseded wordings are accepted only as evidence in old files,
+ * never chosen for a new run.
  */
 export function emptyResults(scenario: AgentScenario): Results {
   const base = {
@@ -417,8 +421,10 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
   }
   if (Array.isArray(checkpoints)) {
     const listed = checkpoints.map((entry) => (isRecord(entry) ? entry["checkpoint"] : undefined));
-    if (arm === ARM && (listed.length !== scenario.checkpoints.length || listed.some((checkpoint, index) => checkpoint !== scenario.checkpoints[index]))) {
-      problems.push("results.checkpoints must list the scenario's checkpoints, in its order and its words.");
+    // History belongs to a position, never to the rubric as a bag of words.
+    // Accepting it preserves what a past grade meant without rewriting it.
+    if (arm === ARM && (listed.length !== scenario.checkpoints.length || listed.some((checkpoint, index) => checkpoint !== scenario.checkpoints[index] && !scenario.supersededCheckpoints?.[index]?.some(({ wording }) => checkpoint === wording)))) {
+      problems.push("results.checkpoints must list the scenario's checkpoints in order, using current or recorded superseded words at each position.");
     }
     for (const [index, entry] of checkpoints.entries()) {
       const result = isRecord(entry) ? entry["result"] : null;
