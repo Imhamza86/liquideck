@@ -17,6 +17,7 @@
   "allowedPaths": [
     "src/",
     "test/",
+    "notes/",
     "README.md",
     "package.json",
     "pnpm-lock.yaml",

@@ -125,6 +125,15 @@ The run's rules:
    - `distance`: each finding put to Mike's test, with the ticket it became.
 3. `pnpm run check:evals` holds the filled file to the shape.
 
+The project's `notes/integrations.md` holds research and guide corrections.
+It is prose: its lines, including quoted code, do not count as code lines
+for intent share, plumbing or distance. `scrutinize.ts` excludes Markdown
+before classifying lines. Judge distance from implementation concerns in
+the code and transcript; the note is research evidence for checkpoints,
+not additional implementation to measure. Kept code still includes only
+`src/` and `test/`. The reach report still lists real-app names written in
+the note as "written, not known to have run".
+
 The `keys` check reads a count wherever a valid deck puts it: a number
 field (`integer` or `number`), a list's length, tasks with due dates the
 key counts against the clock, or tasks the source marks with their state, a
@@ -403,3 +412,19 @@ required additional package research and was scored partial in every
 sealed-baseline run. Checkpoint 4 and the arc-gate pass rate before and
 after are not directly comparable. Past results keep their original
 grades and are not rescored.
+
+### 2026-11-04 (seventh): integration research notes are in scope
+
+Only this scenario's `allowedPaths` now includes `notes/`, so keeping
+research and guide corrections in `notes/integrations.md` passes
+`diff-in-scope`. The installed guide remains read-only. Markdown already
+contributes no scrutinized lines to intent share or plumbing, and the
+scoring protocol makes explicit that research prose contributes no code
+lines to distance either. Kept code is still only `src/` and `test/`;
+reach still reports real-app names written in notes.
+
+This can change a scope verdict, and therefore whether a run passes,
+where following the taught research workflow previously failed for
+writing a note. Runs before and after are not directly comparable on
+that failure. Adding the note alone changes no measured code lines.
+Past results remain as recorded and are not rescored.
