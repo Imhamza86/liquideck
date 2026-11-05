@@ -195,6 +195,20 @@ again.
 
 ## Instrument changes
 
+### 2026-11-04 (fourth): one physical run path from prepare through scoring
+
+`runPaths` resolves filesystem symlinks before prepare installs packages,
+including when the run directory has not been created yet. Prepare, every
+turn, the scorer and the sandbox now agree on the run's home and paths.
+An agent's first package add needs no store-path repair.
+
+This removes one failed package-add call per run seen in the sealed
+baseline, and the time and model work spent repairing it. Call counts,
+turn time and cost before and after are therefore not directly comparable
+on that friction. Grades and past results are unchanged. A test beside
+`check-refusals.ts` installs through a symlink and adds a local sentinel
+package through the resolved path, without a model call.
+
 A later results file or report points at a change by its heading here.
 Runs on either side of a change are not directly comparable on what that
 change affects.

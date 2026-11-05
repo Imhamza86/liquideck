@@ -19,7 +19,7 @@
  * (see `session-sandbox.ts`); a session whose sandbox cannot start exits
  * before the turn.
  */
-import { appendFile, mkdir, realpath } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -38,8 +38,7 @@ function definedOnly(fields: Record<string, string | undefined>): Record<string,
 const root = new URL("../../", import.meta.url).pathname;
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { sentence: { type: "string" } } });
 const [dir, said] = positionals;
-// Named as the operating system resolves it, as the session's permission rules must name it (agentAllowedTools).
-const paths = dir === undefined ? undefined : runPaths(await realpath(dir).catch(() => dir));
+const paths = dir === undefined ? undefined : runPaths(dir);
 const record = paths === undefined ? undefined : await readRunRecord(paths);
 const scenario = record === undefined ? undefined : await readAgentScenario(join(root, "scenarios", record.scenario));
 const line = values.sentence === undefined ? said : scenario?.sentences[Number(values.sentence) - 1];

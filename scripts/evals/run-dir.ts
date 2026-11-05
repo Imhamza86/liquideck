@@ -46,9 +46,10 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
@@ -119,8 +120,30 @@ function sessionTmpRoot(dir: string): string {
   return join("/tmp", `ldk-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`);
 }
 
-/** The places inside the run directory at `dir`, and the session's temporary root that belongs to it. */
+/**
+ * A physical absolute path, including a not-yet-created suffix. Prepare
+ * needs the identity before creating the run: resolving the closest existing
+ * ancestor keeps symlinks out of HOME and pnpm's persisted store path.
+ * Only absence permits walking upward; a permission error must propagate.
+ */
+function physicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(path) === path) {
+      throw error;
+    }
+    return join(physicalPath(dirname(path)), basename(path));
+  }
+}
+
+/**
+ * The run's physical identity and the paths derived from it. Prepare,
+ * every turn and the scorer use this same spelling, whether callers supply
+ * a relative path or a symlink. The run need not exist yet.
+ */
 export function runPaths(dir: string): RunPaths {
+  dir = physicalPath(resolve(dir));
   return {
     dir,
     framework: join(dir, "framework"),
@@ -359,12 +382,12 @@ async function copyProject(from: string, to: string): Promise<void> {
  */
 export async function prepareRun(root: string, scenario: AgentScenario, dir: string, realHome: string = homedir()): Promise<RunPaths> {
   const { fixture } = scenario;
-  const paths = runPaths(resolve(dir));
-  const fromRoot = relative(root, paths.dir);
+  const paths = runPaths(dir);
+  const fromRoot = relative(physicalPath(resolve(root)), paths.dir);
   if (!fromRoot.startsWith("..") && !isAbsolute(fromRoot)) {
     throw new Error(`${paths.dir} is inside the repository; a run directory must lie outside it, or pnpm and Claude Code find the repository from it.`);
   }
-  const fromHome = relative(realHome, paths.dir);
+  const fromHome = relative(physicalPath(resolve(realHome)), paths.dir);
   if (!fromHome.startsWith("..") && !isAbsolute(fromHome)) {
     throw new Error(`${paths.dir} is inside ${realHome}, the home directory the agent's file tools are refused (agentDeniedTools); a run there could not read its own project. Put the run directory outside it, such as under the system's temporary directory.`);
   }
