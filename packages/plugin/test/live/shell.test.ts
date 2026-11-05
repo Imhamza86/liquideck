@@ -138,7 +138,7 @@ it.each([
   await until(() => { expect(image(p.app, slot)).toContain(">1<"); });
 }, 30_000);
 
-it("terminates a leaked timer before acknowledging the replacement", async () => {
+it("terminates a leaked timer during owned retirement before processing the next push", async () => {
   const p = await project();
   const sentinel = join(p.root, "ticks");
   const original = await readFile(p.deckModule, "utf8");
@@ -147,6 +147,14 @@ it("terminates a leaked timer before acknowledging the replacement", async () =>
   await until(async () => { expect((await readFile(sentinel, "utf8")).length).toBeGreaterThan(2); });
   await writeFile(p.deckModule, original);
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
+  // The acknowledgement commits before retirement finishes. A subsequent
+  // unchanged push crosses the serialized retirement barrier without replacing
+  // the accepted worker or redrawing its slots.
+  const accepted = await readCurrent(p.options.folder);
+  const images = p.app.imageCommands.length;
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
+  expect(await readCurrent(p.options.folder)).toBe(accepted);
+  expect(p.app.imageCommands).toHaveLength(images);
   const stopped = await readFile(sentinel, "utf8");
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(await readFile(sentinel, "utf8")).toBe(stopped);

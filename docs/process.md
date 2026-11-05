@@ -142,9 +142,18 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   counts as an answer.
 
 A replacement starts with initial UI state and fetches its sources again.
-The shell stops the old deck, aborting its runs and closing feeds, then
-terminates its worker, including leaked timers. A write already sent to the
-world may still finish there; it returns as source data.
+The shell validates the actual slots through mount, replay, image acknowledgements
+and status preparation. Before a successful acknowledgement commits the replacement,
+a refusal restores the previous worker with its state and images. The old surface
+is detached from inputs and outputs once the new replay starts.
+
+The successful mounted-and-replayed acknowledgement is the commit point. The shell
+immediately starts bounded retirement of the detached old worker: stop the deck,
+abort its runs, close feeds and terminate the worker, including leaked timers.
+The serialized lifecycle and shutdown own that cleanup; errors are reported.
+A later invalid slot is a fault of the accepted generation and cannot resurrect
+the retired deck. A write already sent to the world may still finish there;
+it returns as source data.
 
 Only `pack` writes an installable; a refused `push` uses that pack step.
 Packing and pushing do not install anything or drive the Stream Deck app.

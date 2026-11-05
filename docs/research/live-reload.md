@@ -17,8 +17,10 @@ project last built.
   *deck build* (core, the surface and the user's deck, bundled together) goes
   into a new folder under the project's `dist/live/` on every build.
 - **One worker thread per deck build.** The shell starts a new build in a fresh
-  `worker_threads` worker, replays the visible slots to it, then stops and
-  terminates the old one. The app sees no event: no restart, dialog or focus change.
+  `worker_threads` worker and replays the visible slots to it. The successful
+  acknowledgement commits the replacement; bounded retirement of the detached
+  old worker starts immediately afterward and stays owned by lifecycle/shutdown.
+  The app sees no event: no restart, dialog or focus change.
 - **`liquideck-plugin push <deck-module>`** writes the build and waits for the
   shell to say it took it. It exits 0 only when the new deck is on the device.
 - **Use accepted route C. Refuse a build whose profile no longer matches**
@@ -145,8 +147,10 @@ For both B1 and B2:
   into the installed shell. The plugin process must be able to read and watch the
   project folder; under `~/Documents` or `~/Desktop` macOS privacy controls may
   stop it: **unknown** (U3).
-- **UI state and runs.** The shell stops the old deck, which aborts its open runs
-  with "The deck stopped." and closes its feeds, then terminates the worker. The
+- **UI state and runs.** After the successful mounted-and-replayed acknowledgement
+  commits the replacement, the shell immediately starts bounded, owned retirement:
+  stop the old deck, abort its open runs with "The deck stopped.", close its feeds
+  and terminate the worker. The
   new deck starts with initial UI state and fetches its sources again, as a
   reinstall does today. A run that already reached the world may still complete
   there, and the new deck shows it when the source reports; pending writes are
@@ -171,8 +175,13 @@ settings contract: old name-based shells and profiles require a reinstall,
 never aliases or translation. The new surface refuses missing, name-based,
 fractional, negative and out-of-range indices, logs the reinstall requirement,
 and routes no drawing or input to those slots. The shell checks cached slot
-indices before accepting or acknowledging a build too, so a new protocol
-identity cannot silently validate an old name-based profile. Spare pages to
+indices through asynchronous mount, replay, SDK acknowledgements and status
+preparation, so a new protocol identity cannot silently validate an old name-based
+profile. It buffers prospective output, repeats replay for valid cache changes,
+and couples the last validity check with atomic running-status publication. Until
+that commit the old worker stays recoverable; refusal restores its state and
+images. Retirement starts immediately after commit, remains bounded and owned,
+and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages to
 absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.
 
@@ -243,8 +252,13 @@ visible key, and the old deck's images are still on the device.
   `startShell(app, options)`. It reads `bin/live.json` (`{ folder, profileKey }`,
   written by `pack`), watches the folder, remembers each visible slot's
   appearance, starts the build `current` names in a new worker and replays the
-  appearances to it, and only once that deck reports mounted stops and terminates
-  the old worker. It writes `status.json` and refuses as §3 says. Bundle it
+  appearances to it. It validates the changing cache through mount/replay and
+  real image acknowledgements, then atomically publishes the successful running
+  acknowledgement as its commit point. Before commit, refusal restores the old
+  worker's state and images; afterward, bounded retirement of that detached
+  worker is immediately initiated and owned by the serialized lifecycle and
+  shutdown. A later slot fault belongs to the accepted generation and cannot
+  restore the predecessor. It writes `status.json` and refuses as §3 says. Bundle it
   without core: the SDK and the relay are all it holds.
 - **Seam.** Add `alertSlot(slot)` to `StreamDeckApp`; `connectElgatoSdk` calls
   `showAlert()`, the emulated app records it. That changes stream-deck-app's

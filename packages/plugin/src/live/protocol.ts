@@ -7,7 +7,8 @@ import type { ConsoleLevel } from "../deck-console.js";
  * @internal
  */
 export type AppEvent = { [K in keyof AppListeners]: { readonly type: "event"; readonly method: K; readonly args: Parameters<AppListeners[K]> } }[keyof AppListeners];
-/** Commands require a reply so failed SDK writes reach the deck's log.
+/** Commands require a reply. Accepted workers receive SDK results; a prospective
+ * worker's reply confirms staging while activation owns any later SDK failure.
  *
  * @internal
  */

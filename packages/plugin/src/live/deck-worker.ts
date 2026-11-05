@@ -51,8 +51,10 @@ port.on("message", (message: ToWorker) => {
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     for (const appearance of message.appearances) listeners.slotAppeared(appearance);
-    // The surface draws on its next timer. Acknowledge only after those image
-    // commands have been answered, so push cannot succeed ahead of the redraw.
+    // The surface submits its frame on the next timer. This barrier confirms
+    // that the shell accepted those commands; a prospective generation may
+    // still be staged. The shell owns actual SDK acknowledgements and publishes
+    // running only after that output and the changing slot cache are validated.
     setTimeout(() => {
       void Promise.all([...pending.values()].map((entry) => entry.promise)).then(
         () => { send({ type: "replayed" }); },

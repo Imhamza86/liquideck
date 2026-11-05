@@ -489,6 +489,13 @@ count, device, profile name and incompatible shell protocol still require
 reinstall, including shells with the old name-based settings contract. Unused
 owned slices redraw blank. Worked teaching examples are unchanged.
 
+The software ordering is explicit: the successful mounted-and-replayed
+acknowledgement commits the replacement. Until publication, cache validation
+covers mount, replay and acknowledgement barriers, and refusal restores the old
+worker's state and images. Bounded, owned retirement starts immediately after
+commit; later slot faults cannot resurrect a retired generation. This clarifies
+the same reload contract and adds no comparability boundary or score change.
+
 Runs before and after are not directly comparable on reload/reinstall advice,
 reload workflow effort or same-count page and strip-control changes. The
 runner, measurement, rubric, persona and past scores are unchanged; no past
