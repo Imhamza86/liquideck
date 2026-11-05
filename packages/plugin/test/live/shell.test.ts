@@ -1,6 +1,6 @@
 /** Ticket 1 acceptance against an installed emulated profile; expectations come from the design, not recordings. */
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,7 +23,7 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
   await expect.poll(async () => { await assertion(); return true; }, { timeout: 15_000 }).toBe(true);
 }
 
-/** A project copied beside its original dependencies, with all writes inside the worktree. */
+/** A disposable sample project with its installed dependencies available from any temporary root. */
 async function project(beforeShell?: (path: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "live-project-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -34,7 +34,10 @@ async function project(beforeShell?: (path: string) => Promise<void>) {
   await writeFile(attention, (await readFile(attention, "utf8")).replace('<Breathe period={BREATH_MS}>', '<g>').replace('</Breathe>', '</g>'));
   const rings = join(root, "src/keys/rings.tsx");
   await writeFile(rings, (await readFile(rings, "utf8")).replace('breathe={count ? breathe : undefined}', 'breathe={undefined}'));
-  // Bundling resolves dependencies from this workspace; these are never a real user's files.
+  // The copy is a user project with installed dependencies, even when the host
+  // puts temporary directories outside the repository. Cleanup unlinks this
+  // directory entry and never follows it into the sample's dependencies.
+  await symlink(join(sample, "node_modules"), join(root, "node_modules"), "dir");
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "sample-deck", type: "module" }));
   const deckModule = join(root, "src/deck.ts");
   const outDir = join(root, "dist");
