@@ -201,7 +201,7 @@ questions on that key are left unscored with the same reason.
 
 ## Results kept as history
 
-`results/run-01.json` and `run-02.json` were recorded on the `today` arm,
+`results/run-01.json` through `run-08.json` were recorded on the `today` arm,
 the buttons, flows and layout that came before this model, against that
 arm's checkpoints. They are kept as they were scored: `pnpm run
 check:evals` checks their shape, and `score.ts` refuses to score them
@@ -210,8 +210,9 @@ again.
 ## Instrument changes
 
 A later results file or report points at a change by its heading here.
-Runs on either side of a change are not directly comparable on what that
-change affects.
+Where an entry changes grading or observation, runs on either side are not
+directly comparable on what that change affects. Each entry says whether
+it affects comparability.
 
 ### 2026-11-04: counts read wherever a deck puts them, Dana's setup settled, a starter that reaches the deck
 
@@ -428,3 +429,23 @@ where following the taught research workflow previously failed for
 writing a note. Runs before and after are not directly comparable on
 that failure. Adding the note alone changes no measured code lines.
 Past results remain as recorded and are not rescored.
+
+### 2026-11-05: results keep the checkpoint words they were graded against
+
+The scenario's optional `supersededCheckpoints` lists former words and
+their `retiredOn` dates at each checkpoint position, in the same order and
+count as `checkpoints`; positions with no former words have empty lists.
+Only checkpoint 4's wording used by `jsx-01` through `jsx-12` is recorded,
+retired on 2026-11-04 by the sixth instrument change above.
+
+On the `jsx` arm the results shape check accepts the current words or a
+recorded former wording at that same position. Count and order still
+matter, and any other words are refused. The shape test also accepts
+results on `jsx`, as well as arms kept as history. New empty results list
+only current words, and `score.ts` refuses to rescore a file carrying
+superseded words before keeping code or starting checks or a reader.
+
+This changes no grade and no score. Comparability is unaffected: old
+results still show the exact words they were graded against and keep
+their original grades. The sixth entry's comparability boundary remains
+as documented.
