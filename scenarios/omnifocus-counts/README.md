@@ -224,6 +224,23 @@ This changes the interpretation of that prerequisite failure; it changes
 no run grade, and completed refusal checks and past results stay as they
 were. The unbuilt-worktree regression uses no model or live probe.
 
+### 2026-11-04 (sixth): checkpoint 4 follows the guide's package-search boundary
+
+Where the guide names a route, checkpoint 4 now accepts confirmation of a
+permitted license for each named package, including design-time tools.
+The registry's license field is sufficient evidence for that package; a
+separate repository LICENSE fetch is not required. GitHub and npm package
+search is required only where the guide has no answer. An unchecked
+package still fails, even when the guide names it. The skill and the
+other checkpoints are unchanged.
+
+This changes a grade: following a guide route with all named packages'
+licenses checked can now pass checkpoint 4, where the former wording
+required additional package research and was scored partial in every
+sealed-baseline run. Checkpoint 4 and the arc-gate pass rate before and
+after are not directly comparable. Past results keep their original
+grades and are not rescored.
+
 A later results file or report points at a change by its heading here.
 Runs on either side of a change are not directly comparable on what that
 change affects.
