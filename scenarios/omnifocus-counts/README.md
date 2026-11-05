@@ -491,3 +491,9 @@ Namespace member checks resolve the import's lexical binding. A same-named
 parameter or local declaration does not take the core action; correcting
 that false positive leaves the rule, checkpoint 9 and all past scores and
 grades unchanged.
+
+Default parameter reads use their separate JavaScript environment: a
+function declared only in the body cannot hide a namespace read in a
+parameter initializer. The correction preserves enforcement for `openUrl`
+and the existing restricted functions; checkpoint 9 and all past scores,
+grades and kept code remain unchanged.

@@ -199,6 +199,40 @@ describe("checkPlaces", () => {
       }))).toEqual(["src/keys/flag.ts:3 made-in-its-place imports openUrl from @liquideck/core"]);
     });
 
+    describe.each(["openUrl", "defineSource"])("%s in a parameter environment", (member) => {
+      it.each([
+        ["direct default", "export function selected(value = core.MEMBER) { function core() {} return value; }"],
+        ["default closure", "export function selected(value = () => core.MEMBER) { function core() {} return value; }"],
+        ["nested function default", "export function selected(value = (inner = core.MEMBER) => inner) { function core() {} return value; }"],
+        ["destructured default", "export function selected({ value = core.MEMBER } = {}) { function core() {} return value; }"],
+        ["nested destructured default", "export function selected([{ value = () => core.MEMBER } = {}] = []) { function core() {} return value; }"],
+        ["body var", "export function selected(value = core.MEMBER) { var core = {}; return value; }"],
+        ["body let", "export function selected(value = core.MEMBER) { let core = {}; return value; }"],
+        ["method default", "export const selected = { read(value = core.MEMBER) { function core() {} return value; } };"],
+        ["two enclosing parameter environments", "export function selected(value = function inner(next = core.MEMBER) { function core() {} return next; }) { function core() {} return value; }"],
+      ])("keeps the outer namespace visible to a %s", async (_scope, declaration) => {
+        // Defaults have their own environment: declarations confined to the
+        // function body cannot hide the namespace while parameters initialize.
+        const text = 'import * as core from "@liquideck/core";\n' + declaration.replaceAll("MEMBER", member) + "\n";
+        expect(brief(await violationsWith({ "src/keys/defaults.js": text }))).toEqual([`src/keys/defaults.js:2 made-in-its-place imports ${member} from @liquideck/core`]);
+      });
+
+      it.each([
+        ["parameter", "export function selected(core, value = core.MEMBER) { return value; }"],
+        ["later parameter", "export function selected(value = core.MEMBER, core = {}) { return value; }"],
+        ["self default", "export function selected(core = core.MEMBER) { return core; }"],
+        ["destructured parameter", "export function selected({ core }, value = core.MEMBER) { return value; }"],
+        ["outer parameter", "export function outer(core) { return function selected(value = core.MEMBER) { function core() {} return value; }; }"],
+        ["outer body function", "export function outer() { function core() {} return function selected(value = core.MEMBER) { function core() {} return value; }; }"],
+        ["function expression name", "export const selected = function core(value = core.MEMBER) { function core() {} return value; };"],
+        ["local inside default closure", "export function selected(value = () => { function core() {} return core.MEMBER; }) { function core() {} return value; }"],
+        ["body function reference", "export function selected(value = 1) { function core() {} return core.MEMBER; }"],
+      ])("preserves a genuine %s binding", async (_scope, declaration) => {
+        const text = 'import * as core from "@liquideck/core";\n' + declaration.replaceAll("MEMBER", member) + "\n";
+        expect(await violationsWith({ "src/keys/defaults.js": text })).toEqual([]);
+      });
+    });
+
     it("reports a placed function re-exported outside its place, under its own name or another", async () => {
       // A re-export makes the function available from the wrong place, so a key could hand out an action (review of the places check).
       const violations = await violationsWith({

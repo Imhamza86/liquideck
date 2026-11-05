@@ -271,7 +271,8 @@ function scriptKind(ts: typeof TypeScript, file: string): TypeScript.ScriptKind 
  * libraries or project configuration. Only lexical identity is needed: a
  * namespace member belongs to its import binding, never to a same-named
  * parameter or local declaration, including before a hoisted declaration
- * or within a block's temporal dead zone. TypeScript owns those scope rules.
+ * or within a block's temporal dead zone. TypeScript supplies the symbols;
+ * namespaceBindingAt corrects its parameter/body boundary to match JavaScript.
  * The host exposes only this source; checking places does not type-check
  * user code or follow the package exports that this module imports.
  */
@@ -291,6 +292,37 @@ function moduleBindings(ts: typeof TypeScript, source: TypeScript.SourceFile): T
     getNewLine: () => "\n",
   };
   return ts.createProgram([source.fileName], { noLib: true, noResolve: true, allowJs: true }, host).getTypeChecker();
+}
+
+/**
+ * The value binding a namespace identifier reads. TypeScript can return a
+ * body function's symbol from a default parameter, although JavaScript's
+ * parameter environment cannot see declarations confined to that body.
+ * Discard only those body-only bindings and look outside the function,
+ * retaining a named function expression's own binding. Parameters, including
+ * later parameters and destructured bindings, still shadow outer names.
+ * Each enclosing parameter environment matters: a closure or nested default
+ * can cross several of these boundaries before reaching the namespace.
+ */
+function namespaceBindingAt(ts: typeof TypeScript, checker: TypeScript.TypeChecker, name: TypeScript.Identifier): TypeScript.Symbol | undefined {
+  let symbol = checker.getSymbolAtLocation(name);
+  for (let scope: TypeScript.Node = name.parent; !ts.isSourceFile(scope); scope = scope.parent) {
+    if (!ts.isParameter(scope)) continue;
+    const owner = scope.parent;
+    if (!ts.isFunctionLike(owner) || !("body" in owner) || owner.body === undefined) continue;
+    const body = owner.body;
+    const inBody = (declaration: TypeScript.Declaration): boolean => {
+      for (let parent: TypeScript.Node = declaration; !ts.isSourceFile(parent); parent = parent.parent) {
+        if (parent === body) return true;
+      }
+      return false;
+    };
+    if (symbol?.declarations === undefined || symbol.declarations.length === 0 || !symbol.declarations.every(inBody)) continue;
+    symbol = ts.isFunctionExpression(owner) && owner.name?.text === name.text
+      ? checker.getSymbolAtLocation(owner.name)
+      : checker.resolveName(name.text, owner.parent, ts.SymbolFlags.Value, false);
+  }
+  return symbol;
 }
 
 /** Parse one module and collect its imports, the values it imports from `@liquideck/core` and its calls to `fetch`. */
@@ -352,7 +384,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
         fetches.push(lineOf(node));
       }
     } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && checker !== undefined) {
-      const symbol = checker.getSymbolAtLocation(node.expression);
+      const symbol = namespaceBindingAt(ts, checker, node.expression);
       if (symbol !== undefined && namespaceSymbols.has(symbol)) {
         coreImports.push({ name: node.name.text, line: lineOf(node), how: "imports" });
       }

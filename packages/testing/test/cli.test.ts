@@ -57,6 +57,21 @@ describe("liquideck-testing places", () => {
     }
   });
 
+  it("rejects a core namespace member in a default parameter despite a same-named body function", async () => {
+    const project = await writeProject({
+      ...IN_PLACE,
+      "src/keys/defaults.js": 'import * as core from "@liquideck/core";\nexport function selected(launch = core.openUrl) { function core() {} return launch; }\n',
+    });
+    try {
+      const result = await places(project.dir);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("src/keys/defaults.js:2: imports openUrl from @liquideck/core (made-in-its-place)");
+      expect(result.stderr).toContain("src/sources/");
+    } finally {
+      await project.remove();
+    }
+  });
+
   it("names the file, the line, the rule and where the thing belongs, and exits 1, when an action is written in a key", async () => {
     const project = await writeProject({
       ...IN_PLACE,

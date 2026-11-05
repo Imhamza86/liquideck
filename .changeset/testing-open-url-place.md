@@ -9,3 +9,7 @@ Arbitrary URL strings and their construction are not judged.
 
 Namespace member checks distinguish the imported namespace from same-named
 parameters and local bindings, avoiding false violations for their properties.
+
+Default parameter initializers keep their separate JavaScript environment:
+function-body declarations cannot hide a namespace member read there,
+including existing restricted members such as `defineSource`.
