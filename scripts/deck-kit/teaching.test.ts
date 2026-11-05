@@ -147,10 +147,31 @@ describe("teaching that affects integration designs", () => {
     }
   });
 
+  it("permits a client-derived narrow answer while preserving arguments and real fetch assignability", async () => {
+    const text = await prose("deck-kit/skills/build-a-key/SKILL.md");
+    const curator = await prose("deck-kit/agents/curator.md");
+    expect(curator).toMatch(/client-derived.{0,120}(narrow|subset)/);
+    expect(curator).not.toContain("never a type of your own");
+    expect(text).toMatch(/narrow.{0,100}(input|answer).{0,180}Pick/);
+    expect(text).toMatch(/Parameters<typeof queryTasks>/);
+    expect(text).toMatch(/real call.{0,140}assignab/i);
+    expect(text).toMatch(/newly (read|consumed) field.{0,200}(explicit|deliberate)/);
+    expect(text).not.toContain("the call typed from the client (`query: typeof queryTasks`), never as a type of your own");
+  });
+
+  it("explains truthful date boundaries separately from client-derived fields", async () => {
+    const text = await prose("deck-kit/skills/build-a-key/SKILL.md");
+    expect(text).toMatch(/@macts\/omnifocus.{0,100}0\.2\.0.{0,150}Date.{0,150}(string|JSON)/);
+    expect(text).toMatch(/Pick.{0,200}(unaffected|other) fields/);
+    expect(text).toMatch(/date.{0,140}(comment|document)/);
+    expect(text).toMatch(/parseDate.{0,120}before.{0,60}(logic|count|filter)/);
+    expect(text).toMatch(/serving.{0,100}never runs the fetch/);
+  });
+
   // These worked examples teach complete declarations and their context.
   // A matching fragment alone cannot teach how the pieces fit together.
   it.each([
-    { skill: "build-a-key", example: "src/sources/omnifocus.ts", language: "ts", from: "/**\n * The three lists as OmniFocus", until: "/** The lists without one task" },
+    { skill: "build-a-key", example: "src/sources/omnifocus.ts", language: "ts", from: "/**\n * Only the task fields", until: "/** The lists without one task" },
     { skill: "build-a-key", example: "test/rings.test.tsx", language: "tsx" },
     { skill: "build-a-key", example: "test/cascade.test.ts", language: "ts" },
     { skill: "draw-a-key", example: "src/style.ts", language: "ts" },

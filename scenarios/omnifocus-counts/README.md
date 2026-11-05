@@ -523,3 +523,20 @@ taught installed-deck step does not apply to it.
 Runs before and after this change are not directly comparable on how a
 change is finished. The runner, rubric and persona are unchanged. No paid
 agent sessions were run; past results remain as recorded.
+
+### 2026-11-05: client-derived source logic inputs and explicit date boundaries
+
+Teach a source-local input seam derived from the client's types,
+preserving the real call's argument contract and checking its assignability
+at fetch wiring. Tests supply only consumed fields; date boundaries state
+published/wire differences explicitly and call `parseDate` before logic.
+Reconcile build-a-key's exact-call rule and update its OmniFocus worked
+source/test without losing task lists, inherited deadlines, complete-query
+checks, window boundaries or failure cases. Keep explicit source names and
+the local `started()` helper. No new public API or dependency; no rerun or
+rescoring, and no claim about intent share.
+
+This changes the source-logic and fixture guidance future agents read.
+Runs on either side receive different teaching about those plumbing
+causes; this entry makes no controlled before/after comparison and leaves
+all historical results, grades and scores as recorded.
