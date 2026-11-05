@@ -143,7 +143,7 @@ describe("the results file", () => {
     expect(resultsProblems({ ...empty, run }, scenario)).toEqual(["results.run.model is missing; write null until it is known."]);
     expect(resultsProblems({ ...empty, verdict: "good" }, scenario)).toEqual(["results.verdict is not a field of the results file."]);
     expect(resultsProblems({ ...empty, checkpoints: [...empty.checkpoints].reverse() }, scenario)).toEqual([
-      "results.checkpoints must list the scenario's checkpoints, in its order and its words.",
+      "results.checkpoints must list the scenario's checkpoints in order, using current or recorded superseded words at each position.",
     ]);
   });
 

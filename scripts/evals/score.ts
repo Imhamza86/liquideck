@@ -10,8 +10,10 @@
  * code the agent left, and outlives the run directory. Every check that runs
  * the project's code runs it sealed (see `sealed-runner.ts`); on a machine
  * where the seal cannot apply, it refuses to score. A run or a results
- * file on an arm of history (see `arms.ts`) is refused: it is kept as it
- * was recorded, never scored again.
+ * file on an arm of history (see `arms.ts`), or a results file with
+ * superseded checkpoint words, is refused: it is kept as it was recorded,
+ * never scored again. The shape check's acceptance of former words is
+ * solely for preserving past evidence, not for grading new work.
  *
  * - **count-keys**: observes every prediction question on the test deck,
  *   dispatches the reader once, or reads its answers from `--answers` in the
@@ -66,6 +68,11 @@ if (dir === undefined || resultsFile === undefined) {
   }
   if (results.arm !== ARM) {
     throw new Error(`${resultsFile} is of a run on the ${results.arm} arm, which is kept as history and not scored again.`);
+  }
+  // The runner preserves hand grades, so rescoring an old rubric would mix
+  // current mechanical scores with grades made under a different contract.
+  if (results.checkpoints.some((entry, index) => entry.checkpoint !== scenario.checkpoints[index])) {
+    throw new Error(`${resultsFile} uses superseded checkpoint words and cannot be scored again. Past results keep their original words and grades.`);
   }
 
   const keptCode = await keepCode(paths, resultsFile);
