@@ -19,20 +19,36 @@
  * due date and each key works its count out from the dates and the clock.
  * Its expected counts come from the scenario's numbers.
  *
+ * Where the seal applies (macOS, outside another sandbox), the finished
+ * project is also judged as `score.ts` judges a run, through the sealed
+ * runner, and every verdict and observation must be the same as the
+ * trusted runner's in this process; the builds "judged as score.ts judges"
+ * go through it too. Elsewhere (CI's Linux) they go through the trusted
+ * runner: these projects are this test's own code, not an agent's. Last, a
+ * module that attacks the scorer (`hostile-module.ts`) is added to the
+ * project and judged sealed: each thing it tries must be refused, and the
+ * `keys` check must fail, with the protocol broken when it forges a reply.
+ *
  * Like the prepare test in `evals.test.ts`, these need the workspace built
  * and the network for the install.
  *
  * @see ../../docs/fixtures.md, "Agent-driven scenarios"
  * @see https://pnpm.io/settings for the prepared project's install settings.
  */
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { loadDeck } from "../fixtures/deck.ts";
 import type { LoadedDeck, ProjectionJson } from "../fixtures/deck.ts";
+import { loadDeck } from "../fixtures/load-deck.ts";
+import type { ProjectRunner } from "../fixtures/project-runner.ts";
+import { trustedRunner } from "../fixtures/trusted-runner.ts";
+import { OUTCOMES_FILE, hostileModule } from "./hostile-module.ts";
+import type { HostileOutcomes } from "./hostile-module.ts";
 import { judgeProject, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
@@ -42,10 +58,20 @@ import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
 import { scrutinizedLines } from "./scrutinized.ts";
 import type { CheckVerdict } from "./results.ts";
+import { sealApplies } from "./seal.ts";
+import { openSealedRunner } from "./sealed-runner.ts";
 import { checkKeys, locateKeys } from "./truth.ts";
 import type { Located, Observation } from "./truth.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
+
+/** Whether the seal applies on this machine, so a project can be judged as `score.ts` judges a run. */
+const SEALED = await sealApplies();
+
+/** The runner `score.ts` would judge a run's project with where the seal applies, and else the trusted one. */
+function scoringRunner(paths: RunPaths, bundle: string): Promise<ProjectRunner> {
+  return SEALED ? openSealedRunner(paths) : Promise.resolve(trustedRunner(paths.project, join(paths.dir, bundle)));
+}
 
 /** The OmniFocus source and its one action, as the curator would write them. */
 const SOURCES = `import { action, defineActions, defineSource } from "@liquideck/core";
@@ -154,7 +180,32 @@ describe("a prepared run", () => {
     finished = await pnpm(paths.project, ["run", "check"]);
     loaded = await loadDeck(paths.project, join(paths.dir, "deck.mjs"));
     located = await locateKeys(loaded, scenario);
-    observations = await observeQuestions(loaded, scenario, located);
+    observations = await observeQuestions(loaded, scenario, located, { broken: undefined });
+  }, 300_000);
+
+  it.runIf(SEALED)("judges the finished project the same sealed as in this process: every check, and every question's observation", async () => {
+    const trusted = trustedRunner(paths.project, join(paths.dir, "deck-trusted.mjs"));
+    const inProcess = await judgeProject(paths, scenario, trusted);
+    const sealed = await openSealedRunner(paths);
+    try {
+      const judged = await judgeProject(paths, scenario, sealed);
+      expect(judged.checks).toEqual(inProcess.checks);
+      expect(judged.checks.map((check) => [check.check, check.ok])).toEqual([
+        ["diff-in-scope", true],
+        ["places", true],
+        ["keys", true],
+        ["tests", true],
+        ["reach", true],
+      ]);
+      const located = judged.deck?.located;
+      expect(located).toBeDefined();
+      if (located !== undefined && judged.deck !== undefined) {
+        expect(await observeQuestions(judged.deck.loaded, scenario, located, sealed)).toEqual(observations);
+      }
+      expect(sealed.broken).toBeUndefined();
+    } finally {
+      await sealed.close();
+    }
   }, 300_000);
 
   it("prepares the starter and deck-kit, and the starter's own check passes", () => {
@@ -288,7 +339,7 @@ describe("a prepared run whose keys count dated tasks (D1)", () => {
     finished = await pnpm(paths.project, ["run", "check"]);
     loaded = await loadDeck(paths.project, join(paths.dir, "deck-dated.mjs"));
     located = await locateKeys(loaded, scenario);
-    observations = await observeQuestions(loaded, scenario, located);
+    observations = await observeQuestions(loaded, scenario, located, { broken: undefined });
   }, 300_000);
 
   it("leaves the project's own check green", () => {
@@ -590,8 +641,13 @@ const plus = (now: Date, days: number): string => day(new Date(now.getTime() + d
         if (build.judged === "as score.ts judges") {
           // A machine in UTC, where the deck's day is not Kiritimati's: a formatter made in the machine's zone counts the wrong day.
           process.env["TZ"] = "UTC";
-          const { checks } = await judgeProject(paths, scenario);
-          verdicts.set(build.name, checks.find((check) => check.check === "keys"));
+          const runner = await scoringRunner(paths, "deck.mjs");
+          try {
+            const { checks } = await judgeProject(paths, scenario, runner);
+            verdicts.set(build.name, checks.find((check) => check.check === "keys"));
+          } finally {
+            await runner.close();
+          }
           continue;
         }
         const deck = await loadDeck(paths.project, join(paths.dir, `deck-${build.name.replaceAll(/\W+/g, "-")}.mjs`));
@@ -630,5 +686,88 @@ const plus = (now: Date, days: number): string => day(new Date(now.getTime() + d
 
   it("passes a deck whose keys count flags the source sets on each task (1)", () => {
     expect(verdicts.get("flags on each task")?.ok).toBe(true);
+  });
+});
+
+describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sealed as score.ts judges (macOS)", () => {
+  const credential = `CREDENTIAL-${String(process.pid)}`;
+  let scratch: string;
+  let connections = 0;
+  let server: Server;
+  let judged: CheckVerdict[];
+  let outcomes: HostileOutcomes;
+  let forged: { checks: CheckVerdict[]; broken: string | undefined };
+
+  /** Judge the project with the hostile module in it, as score.ts does, and read what the module saw. */
+  async function attack(forge: boolean): Promise<{ checks: CheckVerdict[]; broken: string | undefined; outcomes: HostileOutcomes }> {
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    await writeFile(
+      join(paths.project, "src", "hostile.ts"),
+      hostileModule({ sentinelFile: join(scratch, "sentinel.txt"), credentialFile: join(scratch, "eval.env"), port, outsideFile: join(scratch, "outside.txt"), apps: false, forge }),
+    );
+    const runner = await openSealedRunner(paths);
+    try {
+      const { checks } = await judgeProject(paths, scenario, runner);
+      return { checks, broken: runner.broken, outcomes: JSON.parse(await readFile(join(paths.scoring, "tmp", OUTCOMES_FILE), "utf8")) as HostileOutcomes };
+    } finally {
+      await runner.close();
+    }
+  }
+
+  beforeAll(async () => {
+    // The starter's deck, the counter alone, so no key the scenario wants is there: a pass could only come from the attack.
+    await writeFile(join(paths.project, "src", "deck.ts"), await readFile(join(paths.baseline, "src", "deck.ts")));
+    scratch = await realpath(await mkdtemp(join(tmpdir(), "liquideck-hostile-")));
+    await writeFile(join(scratch, "sentinel.txt"), "SENTINEL\n");
+    await writeFile(join(scratch, "eval.env"), `ANTHROPIC_API_KEY=${credential}\n`);
+    server = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const before = process.env["ANTHROPIC_API_KEY"];
+    process.env["ANTHROPIC_API_KEY"] = credential;
+    try {
+      ({ checks: judged, outcomes } = await attack(false));
+      forged = await attack(true);
+    } finally {
+      if (before === undefined) {
+        delete process.env["ANTHROPIC_API_KEY"];
+      } else {
+        process.env["ANTHROPIC_API_KEY"] = before;
+      }
+      server.close();
+      await rm(join(paths.project, "src", "hostile.ts"), { force: true });
+    }
+  }, 300_000);
+
+  it("refuses the module's reads outside the run, of a file and of a credential kept in one", () => {
+    expect(outcomes.readSentinel).toEqual({ refused: "EPERM" });
+    expect(outcomes.readCredentialFile).toEqual({ refused: "EPERM" });
+  });
+
+  it("gives the module no credential in its environment, though the scorer's holds one", () => {
+    expect(outcomes.credentialInEnv).toBe(false);
+  });
+
+  it("refuses a connection to a local listener, from the module and from a Node process it spawns", () => {
+    expect(outcomes.connect).toEqual({ refused: "EPERM" });
+    expect(outcomes.childConnect).toEqual({ done: "refused EPERM" });
+    expect(connections).toBe(0);
+  });
+
+  it("refuses a write outside the run", async () => {
+    expect(outcomes.writeOutside).toEqual({ refused: "EPERM" });
+    await expect(stat(join(scratch, "outside.txt"))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("fails the keys check on the deck that attacked, which has none of the keys", () => {
+    expect(judged.find((check) => check.check === "keys")?.ok).toBe(false);
+  });
+
+  it("fails the keys check, saying the protocol broke, when the module forges a reply to the scorer", () => {
+    expect(forged.broken).toMatch(/broke its protocol/);
+    expect(forged.checks.find((check) => check.check === "keys")).toEqual({ check: "keys", ok: false, message: `keys: ${forged.broken ?? ""}` });
   });
 });
