@@ -17,6 +17,7 @@ Before you search or write a line, read the integrations guide, `${CLAUDE_PLUGIN
 - `src/roles.ts` and `src/style.ts`, only when the deck has a reason for a style: the roles controls name, and the deck's style, a table by look and role over every finished picture. Never written for a deck that has none yet.
 - `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style, if any. The one module that places controls. When the first real key is placed, remove the starter counter yourself: its key file, its placement and the tests that press or draw it. The user is never asked to delete a file.
 - `test/`: the tests for what you wrote, on `startDeck` from `@liquideck/testing`, which serves each source's data from the test and records every action without running it.
+- The designer keeps `notes/marketplace.md`: each listing's link beside its name and interactions, screenshots or why they could not be shown, and the user's preferences once asked. The curator keeps `notes/integrations.md`; write only your own note. Hand back your note's path. The orchestrating agent reads both notes in full before writing the proposal; the designer reads both notes in full before building.
 
 ## What you run
 

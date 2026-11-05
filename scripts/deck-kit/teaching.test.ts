@@ -37,6 +37,7 @@ describe("teaching that affects integration designs", () => {
   it("makes the proposal carry Marketplace findings, unavailable images and the preference question", async () => {
     const proposal = await prose("deck-kit/skills/before-any-code/SKILL.md");
     expect(proposal).toMatch(/Marketplace.{0,180}listing.{0,180}interaction/);
+    expect(proposal).toMatch(/name and link the listings/);
     expect(proposal).toMatch(/screenshots.{0,200}(cannot|could not).{0,80}shown/);
     expect(proposal).toMatch(/Which (parts|features).{0,80}like\?/);
   });
@@ -47,6 +48,49 @@ describe("teaching that affects integration designs", () => {
       expect(text, path).toContain("notes/integrations.md");
       expect(text, path).toMatch(/read-only/);
     }
+  });
+
+  it.each(["deck-kit/agents/curator.md", "deck-kit/agents/designer.md", "deck-kit/skills/research-before-proposing/SKILL.md", "deck-kit/skills/arc/SKILL.md", "deck-kit/integrations/README.md"])("preserves separate research files and requires both handoff reads in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/curator.{0,100}notes\/integrations\.md/);
+    expect(text).toMatch(/designer.{0,100}notes\/marketplace\.md/);
+    expect(text).toMatch(/(write|writing|writes) only (your|their|its) own note/);
+    expect(text).toMatch(/orchestrating agent reads both.{0,80}before.{0,60}proposal/);
+    expect(text).toMatch(/designer reads both.{0,80}before building/);
+  });
+
+  it.each(["deck-kit/agents/designer.md", "deck-kit/skills/research-before-proposing/SKILL.md"])("keeps each listing's link beside its name and interactions in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/notes\/marketplace\.md.{0,150}each listing.{0,80}link.{0,50}beside.{0,40}name.{0,40}interactions/);
+  });
+
+  it.each(["deck-kit/agents/curator.md", "deck-kit/skills/research-before-proposing/SKILL.md"])("requires a licence check for notes, setup tools and unchosen packages in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/note counts as naming.{0,100}setup tool.{0,100}unchosen/i);
+    expect(text).toMatch(/check.{0,60}license.{0,60}or leave.{0,30}out/i);
+  });
+
+  it("requires the user handoff to install the CLI and app server before service or key commands", async () => {
+    const guide = await prose("deck-kit/integrations/omnifocus.md");
+    const setup = guide.slice(guide.indexOf("**Setting it up**"), guide.indexOf("**The client**"));
+    expect(setup).toMatch(/handoff.{0,100}commands.{0,40}in order/i);
+    expect(setup).toMatch(/CLI.{0,80}before the first `macts` command/);
+    expect(setup).toMatch(/OmniFocus server.{0,80}before.{0,80}service.{0,80}key/);
+  });
+
+  it.each(["deck-kit/integrations/omnifocus.md", "deck-kit/skills/build-a-key/SKILL.md"])("limits URL-opening promises at the design choice in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/openUrl.{0,80}cannot observe.{0,100}app.{0,80}opened.{0,60}item/);
+    expect(text).toMatch(/(never|no|not).{0,60}automatic fallback/i);
+    expect(text).toMatch(/(separate|manual).{0,40}gesture/);
+  });
+
+  it("keeps one-task opening in package route order even when counts and perspectives use other routes", async () => {
+    const guide = await prose("deck-kit/integrations/omnifocus.md");
+    const jobs = guide.slice(guide.indexOf("## Which route suits which job"));
+    expect(jobs).toMatch(/Opening one task.{0,120}route 1.{0,100}no.{0,80}opening operation/);
+    expect(jobs).toMatch(/Opening one task.{0,220}route 2.{0,60}openItem/);
+    expect(jobs).toMatch(/Opening one task.{0,350}route 3.{0,100}(reason|missing operation)/i);
   });
 
   it("teaches first-fetch failure beside view.data in both authoring skills and the public contract", async () => {

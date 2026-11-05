@@ -69,6 +69,9 @@ this form, every file of which type-checks.
   `encodeURIComponent` around each value from data. Encoding leaves `.` and
   `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
   `omnifocus:///`), so refuse a value that can be one of them.
+  `openUrl` cannot observe whether the target app opened the intended item
+  after macOS accepts the URL. Never promise an automatic fallback for that
+  failure; offer a separate gesture for a manual fallback.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
