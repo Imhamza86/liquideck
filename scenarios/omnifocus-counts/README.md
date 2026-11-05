@@ -428,3 +428,30 @@ where following the taught research workflow previously failed for
 writing a note. Runs before and after are not directly comparable on
 that failure. Adding the note alone changes no measured code lines.
 Past results remain as recorded and are not rescored.
+
+### 2026-11-05: source-owned opening, evidence for app matching and current research notes
+
+Deck-kit's teaching now states app-action ownership where the designer
+writes keys: URL schemes, paths and parameters stay beside the source,
+including calls to the framework's built-in opening action. Keys import
+named helpers from that source. The model states the same rule.
+
+A fixed threshold or window is described as the deck's own choice. A claim
+of matching an app's default, setting, view or badge requires evidence that
+establishes that match; using a native field or status alone does not do so.
+Research, proposals and the final handoff retain an explicit "I haven't
+checked" when that evidence is absent.
+
+The key-writing step now carries `missingSecret` through to the picture
+and requires a test of the name to store, before data and with data served.
+The account example keeps its worked design and now names the missing
+secret, with regression tests. All other worked examples are retained.
+The designer and the research skill name WebFetch for reading the
+Marketplace product gateway. After a preference answer, the orchestrating
+agent relays it to the designer, who updates the Marketplace note before
+design or building continues.
+
+Runs before and after this change are not directly comparable on action
+placement, app-matching claims, missing-secret display or the research
+workflow. The runner, rubric and persona are unchanged; past results stay
+as recorded and are not rescored.
