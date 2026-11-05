@@ -1,10 +1,10 @@
 /**
  * The LiquiDeck Stream Deck plugin.
  *
- * This is the only package allowed to import the Elgato SDK. It adapts core's
- * frames and control inputs to the real device, and it packs a
- * user project's JSX deck into the plugin and profile the Stream Deck app
- * installs.
+ * This is the only package allowed to import the Elgato SDK. Its stable shell relays
+ * frames and control inputs between the SDK and a worker per deck build.
+ * The command packs the shell and profile once, and pushes rebuilt decks
+ * from the project's live folder after that.
  *
  * It is not a library. User projects reach it through the `liquideck-plugin`
  * command only, and the Stream Deck app runs its bundled entry point. The

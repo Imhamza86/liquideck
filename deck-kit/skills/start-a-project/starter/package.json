@@ -11,7 +11,8 @@
     "check:places": "liquideck-testing places",
     "test": "vitest run",
     "dev": "liquideck-simulator src/deck.ts",
-    "build:deck": "liquideck-plugin pack src/deck.ts"
+    "build:deck": "liquideck-plugin pack src/deck.ts",
+    "push:deck": "liquideck-plugin push src/deck.ts"
   },
   "dependencies": {
     "@liquideck/core": "^0.0.0"

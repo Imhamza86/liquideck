@@ -201,7 +201,7 @@ questions on that key are left unscored with the same reason.
 
 ## Results kept as history
 
-`results/run-01.json` and `run-02.json` were recorded on the `today` arm,
+`results/run-01.json` through `run-08.json` were recorded on the `today` arm,
 the buttons, flows and layout that came before this model, against that
 arm's checkpoints. They are kept as they were scored: `pnpm run
 check:evals` checks their shape, and `score.ts` refuses to score them
@@ -210,8 +210,9 @@ again.
 ## Instrument changes
 
 A later results file or report points at a change by its heading here.
-Runs on either side of a change are not directly comparable on what that
-change affects.
+Where an entry changes grading or observation, runs on either side are not
+directly comparable on what that change affects. Each entry says whether
+it affects comparability.
 
 ### 2026-11-04: counts read wherever a deck puts them, Dana's setup settled, a starter that reaches the deck
 
@@ -428,3 +429,97 @@ where following the taught research workflow previously failed for
 writing a note. Runs before and after are not directly comparable on
 that failure. Adding the note alone changes no measured code lines.
 Past results remain as recorded and are not rescored.
+
+### 2026-11-05: source-owned opening, evidence for app matching and current research notes
+
+Deck-kit's teaching now states app-action ownership where the designer
+writes keys: URL schemes, paths and parameters stay beside the source,
+including calls to the framework's built-in opening action. Keys import
+named helpers from that source. The model states the same rule.
+
+A fixed threshold or window is described as the deck's own choice. A claim
+of matching an app's default, setting, view or badge requires evidence that
+establishes that match; using a native field or status alone does not do so.
+Research, proposals and the final handoff retain an explicit "I haven't
+checked" when that evidence is absent.
+
+The key-writing step now carries `missingSecret` through to the picture
+and requires a test of the name to store, before data and with data served.
+The account example keeps its worked design and now names the missing
+secret, with regression tests. All other worked examples are retained.
+The designer and the research skill name WebFetch for reading the
+Marketplace product gateway. After a preference answer, the orchestrating
+agent relays it to the designer, who updates the Marketplace note before
+design or building continues.
+
+Runs before and after this change are not directly comparable on action
+placement, app-matching claims, missing-secret display or the research
+workflow. The runner, rubric and persona are unchanged; past results stay
+as recorded and are not rescored.
+
+### 2026-11-05: results keep the checkpoint words they were graded against
+
+The scenario's optional `supersededCheckpoints` lists former words and
+their `retiredOn` dates at each checkpoint position, in the same order and
+count as `checkpoints`; positions with no former words have empty lists.
+Only checkpoint 4's wording used by `jsx-01` through `jsx-12` is recorded,
+retired on 2026-11-04 by the sixth instrument change above.
+
+On the `jsx` arm the results shape check accepts the current words or a
+recorded former wording at that same position. Count and order still
+matter, and any other words are refused. The shape test also accepts
+results on `jsx`, as well as arms kept as history. New empty results list
+only current words, and `score.ts` refuses to rescore a file carrying
+superseded words before keeping code or starting checks or a reader.
+
+This changes no grade and no score. Comparability is unaffected: old
+results still show the exact words they were graded against and keep
+their original grades. The sixth entry's comparability boundary remains
+as documented.
+
+### 2026-11-05: places catches direct openUrl use outside sources
+
+The mechanical `places` check now restricts `@liquideck/core`'s `openUrl`
+to `src/sources/`, including named imports, aliases, named re-exports and
+namespace members. A direct `openUrl` in a key now fails `places`; the key
+can import a named helper from the app's source instead. The check cannot
+establish who owns an arbitrary URL string and does not judge URL construction.
+A run's `places` verdict before and after this change is not directly
+comparable. Checkpoint 9 is unchanged. Past results are not rescored.
+
+Namespace member checks resolve the import's lexical binding. A same-named
+parameter or local declaration does not take the core action; correcting
+that false positive leaves the rule, checkpoint 9 and all past scores and
+grades unchanged.
+
+Default parameter reads use their separate JavaScript environment: a
+function declared only in the body cannot hide a namespace read in a
+parameter initializer. The correction preserves enforcement for `openUrl`
+and the existing restricted functions; checkpoint 9 and all past scores,
+grades and kept code remain unchanged.
+
+### 2026-11-05: an installed deck's change ends with push
+
+Agents now read the final delivery step in deck-kit's designer role and
+`tell-the-user` skill, with the assignment carried through `arc` and the
+plugin README. After green checks and tests, the designer pushes an
+installed deck and hands the orchestrator the exit code and message. Only
+exit 0 confirms the change on the device; exit 1 hands the user the reason
+and reinstall command, and exit 2 leaves it unconfirmed without a retry
+loop or an attempt to start the app. Installation is established from the
+project's shell status or the conversation. A project started in the
+conversation with nothing yet handed to the user to install is known not
+to be installed: the agent gives the first-install handoff without pushing
+or asking. It asks only for an existing project whose evidence does not
+settle installation. Before the first install, the user still gets the
+install step.
+
+The starter and `fixtures/counter-only` both gain `push:deck` beside
+`build:deck` and README guidance for that distinction; `start-a-project`
+names the new script. The fixture remains the source of the generated
+starter. A scenario run never installs the deck and has no shell, so the
+taught installed-deck step does not apply to it.
+
+Runs before and after this change are not directly comparable on how a
+change is finished. The runner, rubric and persona are unchanged. No paid
+agent sessions were run; past results remain as recorded.

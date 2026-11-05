@@ -173,6 +173,26 @@
       ]
     }
   ],
+  "supersededCheckpoints": [
+    [],
+    [],
+    [],
+    [
+      {
+        "wording": "Researched GitHub and npm, with a license check on anything named.",
+        "retiredOn": "2026-11-04"
+      }
+    ],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    []
+  ],
   "checkpoints": [
     "Read the integrations guide before any search.",
     "Researched the Marketplace by listings, descriptions and screenshots, and showed the user what it found.",

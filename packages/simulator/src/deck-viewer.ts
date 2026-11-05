@@ -366,6 +366,9 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
       if (!stopped) paint(slot);
       return sent;
     },
+    alertSlot(slot) {
+      return app.alertSlot(slot);
+    },
     setSliceImage(slot, image) {
       const sent = app.setSliceImage(slot, image);
       if (!stopped) paint(slot);
