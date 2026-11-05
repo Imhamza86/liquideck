@@ -487,6 +487,7 @@ export interface MountedDeck {
     keyDown(row: number, column: number): void;
     keyUp(row: number, column: number): void;
     nextDue(): Date | undefined;
+    readonly openRuns: number;
     readonly page: string;
     pageShown(name: string): void;
     replugged(): void;
