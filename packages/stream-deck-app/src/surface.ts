@@ -25,14 +25,17 @@
  * frame tick while a tree moves, else when the deck says something next
  * falls due. Each frame holds only the controls whose image changed, and
  * each is sent once, so a still deck sends nothing and the app's image
- * queue never backs up. What the deck refuses at a press is logged and the
- * plugin goes on; a surface on the device has no author to throw to.
+ * queue never backs up. Keys and physical slice clears share that budget:
+ * another frame waits for the previous frame's capacity to drain, coalescing
+ * changes against the current bindings before drawing. What the deck refuses
+ * at a press is logged and the plugin goes on; a surface on the device has no
+ * author to throw to.
  *
  * An app takes one set of listeners for its life, so it hosts one deck.
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { hostTimer, type SetTimer } from "./timer.js";
@@ -156,6 +159,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const devices = new Map<string, DevicePage>();
   let cancel: (() => void) | undefined;
   let stopped = false;
+  /** A complete physical frame consumes the shared image budget before another frame can start. */
+  let nextDrawAt = 0;
 
   const running = mountDeck(deck, {
     at: new Date(now()),
@@ -174,11 +179,17 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   /** An empty physical slice has an opaque black picture, sized from the device rather than a key. */
   const blankSliceImage = svgDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="${String(sliceWidth)}" height="${String(sliceHeight)}" viewBox="0 0 ${String(sliceWidth)} ${String(sliceHeight)}"><rect width="100%" height="100%" fill="#000000"/></svg>`);
 
-  /** Draw a frame after `ms`, unless one is already due sooner. */
+  /**
+   * Coalesce changes until the next frame fits the shared image budget. Drawing
+   * is deferred as a whole, so a page or slot invalidated during that wait can
+   * never leak an obsolete picture from a separate per-image queue.
+   */
   function schedule(ms: number): void {
     if (stopped) return;
     cancel?.();
-    cancel = setTimer(draw, ms);
+    // Native timers truncate fractional delays; round budget debt upward so
+    // successive small frames cannot transmit faster than the shared rate.
+    cancel = setTimer(draw, Math.max(ms, Math.ceil(nextDrawAt - now())));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -193,16 +204,23 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     sync();
     showOnDevices();
     const frame = running.frame();
+    let sentImages = 0;
     for (const { control, image } of frame.changed) {
       const slot = slots.get(controlId(control));
       if (slot === undefined) continue;
+      sentImages += 1;
       const sent = control.kind === "key" ? app.setKeyImage(slot, image) : app.setSliceImage(slot, image);
       sent.catch((error: unknown) => { options.log(`Failed to set the image of ${controlId(control)}`, error); });
     }
     for (const slot of blankSlices) {
+      sentImages += 1;
       app.setSliceImage(slot, blankSliceImage).catch((error: unknown) => { options.log("Failed to clear an unused physical slice", error); });
     }
     blankSlices.clear();
+    // Blank physical slices cost the same queue capacity as the key pictures.
+    // Core still decides which pictures change; the surface paces their actual
+    // transmission, including physical slots with no corresponding core frame.
+    nextDrawAt = now() + sentImages * 1_000 / IMAGES_PER_SECOND;
     const next = frame.moving ? now() + FRAME_MS : running.nextDue()?.getTime();
     if (next !== undefined) schedule(Math.max(0, next - now()));
   }
@@ -254,9 +272,22 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     schedule(0);
   }
 
+  /** Revoke the slot's previous binding and any not-yet-drawn physical blank. */
+  function forget(slot: string): void {
+    const control = controls.get(slot);
+    controls.delete(slot);
+    blankSlices.delete(slot);
+    if (control === undefined || slots.get(controlId(control)) !== slot) return;
+    slots.delete(controlId(control));
+    running.disappeared(control);
+  }
+
   const listeners: AppListeners = {
     slotAppeared(appearance) {
       if (stopped) return;
+      // A new appearance replaces the entire prior binding, including when
+      // its untrusted settings or coordinates make the replacement invalid.
+      forget(appearance.slot);
       const index = appearance.pageIndex;
       const page = index !== undefined && Number.isInteger(index) && index >= 0 ? pages[index] : undefined;
       if (page === undefined) {
@@ -275,12 +306,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     },
     slotDisappeared(slot) {
       if (stopped) return;
-      const control = controls.get(slot);
-      controls.delete(slot);
-      blankSlices.delete(slot);
-      if (control === undefined) return;
-      if (slots.get(controlId(control)) === slot) slots.delete(controlId(control));
-      running.disappeared(control);
+      forget(slot);
     },
     keyDown(slot) {
       const control = controls.get(slot);

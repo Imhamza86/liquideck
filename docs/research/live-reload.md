@@ -163,6 +163,8 @@ dial whenever the device has dials, even with no dial or strip layer. Zero-dial
 devices get no dial placements. Core omits slice frames when there are no strip
 controls, so the surface clears those owned slices to blank on appearance and
 replay; adding the first or removing the last strip control redraws the same slots.
+These clears and key frames share the existing image budget. A delayed frame
+uses the current page and slot bindings, discarding obsolete pending drawing.
 Write the page's zero-based **index** into each action's `pageIndex` setting,
 mapped to a logical name by the running deck. Renames and reorders at unchanged
 page count reload. A reorder retains the physical page index, so the logical
@@ -174,7 +176,8 @@ shell protocol needs a reinstall. Protocol identity includes the installed
 settings contract: old name-based shells and profiles require a reinstall,
 never aliases or translation. The new surface refuses missing, name-based,
 fractional, negative and out-of-range indices, logs the reinstall requirement,
-and routes no drawing or input to those slots. The shell checks cached slot
+and routes no drawing or input to those slots. Invalid reappearances also revoke
+any previous binding and pending slice clear for that id. The shell checks cached slot
 indices through asynchronous mount, replay, SDK acknowledgements and status
 preparation, so a new protocol identity cannot silently validate an old name-based
 profile. It buffers prospective output and awaits a finite initial replay's SDK
@@ -184,7 +187,10 @@ replay; pending navigation survives retries until the actual physical page
 request is sent. The shell couples the last validity check with atomic
 running-status publication. Until
 that commit the old worker stays recoverable; refusal restores its state and
-images. Retirement starts immediately after commit, remains bounded and owned,
+images. Worker failure or shutdown also releases actual SDK replay waits; late
+SDK settlements remain owned without authority to acknowledge or replace a
+later generation. A fresh pointer-change outcome answers its matching push
+notification rather than attempting a failed candidate again. Retirement starts immediately after commit, remains bounded and owned,
 and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages to
 absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.

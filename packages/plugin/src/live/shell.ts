@@ -56,6 +56,10 @@ class DeckWorker {
   private readonly barriers = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
   private failure: Error | undefined;
   private stopping = false;
+  /** Actual SDK acknowledgements remain cancellable after their worker-port staging replies. */
+  private readonly lifecycle = new AbortController();
+  /** Late SDK failures remain owned and reported even after their generation has lost authority. */
+  private readonly log: (line: string) => void;
   /** A bounded caller may time out, but ownership of the native termination promise is never discarded. */
   private termination: Promise<number> | undefined;
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
@@ -63,6 +67,7 @@ class DeckWorker {
 
   constructor(path: string, options: ShellOptions, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
+    this.log = options.log;
     this.worker = new Worker(path, options.env === undefined ? {} : { env: options.env });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
@@ -90,6 +95,7 @@ class DeckWorker {
   private fail(error: Error): void {
     if (this.failure !== undefined) return;
     this.failure = error;
+    this.lifecycle.abort(error);
     for (const barrier of this.barriers.values()) barrier.reject(error);
     if (!this.stopping) this.failed(error, this);
   }
@@ -107,9 +113,46 @@ class DeckWorker {
     await done;
   }
 
+  /**
+   * Await an actual SDK acknowledgement within this generation's lifecycle.
+   * Cancellation releases activation, never the already-issued SDK operation:
+   * its settlement stays owned, and only a still-waiting caller can advance.
+   */
+  async output(send: () => Promise<void>, shutdown: AbortSignal): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let finished = false;
+      const end = (error?: Error): void => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        this.lifecycle.signal.removeEventListener("abort", failed);
+        shutdown.removeEventListener("abort", cancelled);
+        if (error === undefined) resolve();
+        else reject(error);
+      };
+      const failed = (): void => { end(this.failure ?? new Error("The deck worker stopped before its image acknowledgement.")); };
+      const cancelled = (): void => { end(new Error("The shell stopped before the deck's image acknowledgement.")); };
+      const timer = setTimeout(() => { end(new Error("The app did not acknowledge the deck's replay output within 10 seconds.")); }, 10_000);
+      this.lifecycle.signal.addEventListener("abort", failed, { once: true });
+      shutdown.addEventListener("abort", cancelled, { once: true });
+      if (this.lifecycle.signal.aborted) failed();
+      if (shutdown.aborted) cancelled();
+      void Promise.resolve().then(() => {
+        return finished ? undefined : send();
+      }).then(
+        () => { end(); },
+        (error: unknown) => {
+          if (finished) this.log(`A detached replay output failed: ${String(error)}`);
+          else end(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+  }
+
   /** Give abort-aware code a stop signal, then reclaim everything it leaked. */
   async stop(): Promise<void> {
     this.stopping = true;
+    this.lifecycle.abort(new Error("The deck worker stopped."));
     try {
       const stopped = this.wait("stopped", 250);
       this.send({ type: "stop" });
@@ -155,15 +198,22 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let activeId: string | undefined;
   let missingImage: string | undefined;
   let stopped = false;
+  /** Shutdown cancels a released SDK wait before joining the serialized lifecycle. */
+  const shutdown = new AbortController();
+  /** A refused candidate must restore predecessor images before its refusal, including during shutdown. */
+  let restoring: DeckWorker | undefined;
   const isStopped = (): boolean => stopped;
   let observedCurrent: string | undefined;
   let observedRequest = "";
+  /** Only a fresh outcome published by this shell can satisfy a matching pointer/request pair. */
+  let answer: { readonly id: string; readonly at: string } | undefined;
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   /** An SDK event belongs only to the attached surface; appearances also form the next build's replay. */
   const forward = (event: AppEvent): void => {
+    if (stopped) return;
     const pending = preparing;
     if (pending?.worker !== undefined && pending.worker === active && (event.method === "slotAppeared" || event.method === "slotDisappeared")) pending.rollback.push(event);
     active?.send(event);
@@ -210,7 +260,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       source.send({ type: "reply", id: message.id });
       return;
     }
-    const sent = source === active && !stopped ? command(app, message) : Promise.resolve();
+    const sent = source === active && (!stopped || source === restoring) ? command(app, message) : Promise.resolve();
     void sent.then(
       () => { source.send({ type: "reply", id: message.id }); },
       (error: unknown) => { source.send({ type: "reply", id: message.id, error: String(error) }); },
@@ -219,7 +269,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
 
   /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
   async function refusalStatus(id: string, reason: string): Promise<void> {
-    await writeJson(join(options.folder, "status.json"), { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at: new Date().toISOString() });
+    const at = new Date().toISOString();
+    await writeJson(join(options.folder, "status.json"), { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at });
+    answer = { id, at };
   }
 
   /**
@@ -233,13 +285,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const destination = join(options.folder, "status.json");
     const temporary = `${destination}.${randomUUID()}.tmp`;
     let published = false;
+    const at = new Date().toISOString();
     try {
-      await writeFile(temporary, `${JSON.stringify({ id, state: "running", protocol: PROTOCOL, profileKey: options.profileKey, at: new Date().toISOString() }, null, 2)}\n`);
+      await writeFile(temporary, `${JSON.stringify({ id, state: "running", protocol: PROTOCOL, profileKey: options.profileKey, at }, null, 2)}\n`);
       validateAppearances();
       if (isStopped() || active !== worker || !worker.healthy) throw new Error("The deck worker stopped before acknowledgement.");
       if (appearanceVersion !== version) return false;
       renameSync(temporary, destination);
       published = true;
+      answer = { id, at };
       commit();
       return true;
     } finally {
@@ -396,7 +450,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           validateAppearances();
           if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) continue;
           stage.exposed = true;
-          await command(app, output);
+          await candidate.output(() => command(app, output), shutdown.signal);
           validateAppearances();
         }
         if (version !== appearanceVersion) continue;
@@ -426,7 +480,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         await candidate?.stop();
         if (active !== undefined) {
           for (const event of stage.rollback) active.send(event);
-          if (stage.exposed) await active.replay([...appearances.values()]);
+          if (stage.exposed) {
+            restoring = active;
+            try { await active.replay([...appearances.values()]); }
+            finally { restoring = undefined; }
+          }
         }
         if (previousId !== undefined && await readCurrent(options.folder) === id) {
           await writeCurrent(options.folder, previousId);
@@ -457,7 +515,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await reportProfileFault();
     const current = await readCurrent(options.folder);
     if (current === undefined) { await missing(); return; }
+    let selected: string | undefined;
     if (current !== observedCurrent) {
+      selected = current;
       observedCurrent = current;
       await activate(current);
       await reportFailure();
@@ -466,8 +526,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const request = await readJson<PushRequest>(join(options.folder, "request.json"));
     if (request !== undefined && `${request.id}:${request.at}` !== observedRequest) {
       observedRequest = `${request.id}:${request.at}`;
-      await activate(buildId(request.id));
-      await reportFailure();
+      const requested = buildId(request.id);
+      // Push selects current and then publishes its request. If that same
+      // scan already answered freshly, retrying a failed candidate here would
+      // paint it again after the CLI received its refusal and old-deck restore.
+      // An unchanged/newer request still needs its own fresh acknowledgement.
+      if (selected !== requested || answer?.id !== requested || answer.at < request.at) {
+        await activate(requested);
+        await reportFailure();
+      }
     }
   }
 
@@ -505,6 +572,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   return {
     async stop() {
       stopped = true;
+      shutdown.abort();
       if (retry !== undefined) clearTimeout(retry);
       retry = undefined;
       watcher?.close();

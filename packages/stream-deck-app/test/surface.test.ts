@@ -28,6 +28,8 @@ import {
   INSTALLED_MS,
   SWITCH_DELAY_MS,
   profileLayout,
+  type AppListeners,
+  type SlotAppearance,
   type EmulatedStreamDeckApp,
   type StreamDeckApp,
   type SwipeDirection,
@@ -94,7 +96,9 @@ function host(deck: Deck, setup: HostSetup = {}) {
     setTimer: time.setTimer,
   });
   app.install();
-  time.advance(INSTALLED_MS);
+  // Start ordinary behavior checks after the initial physical frame has had
+  // one budget beat to drain. Burst behavior has its own default-FIFO test.
+  time.advance(INSTALLED_MS + BEAT_MS);
   return { time, app, hosted, logged, fired };
 }
 
@@ -143,10 +147,10 @@ describe("slots", () => {
     const { time, app } = host(oneKey(key({ show: () => label("home") })));
     const first = app.slotAt(KEY_0_0);
     app.swipe("next");
-    time.flush();
+    time.advance(BEAT_MS);
     const away = app.slotAt(KEY_0_0);
     app.swipe("previous");
-    time.flush();
+    time.advance(BEAT_MS);
     const again = app.slotAt(KEY_0_0);
     // The emulation reports an image for a slot that is not visible, so no image went to a hidden one.
     expect(app.imageCommands.filter((call) => [first, away, again].includes(call.slot)).map((call) => call.slot)).toEqual([first, away, again]);
@@ -298,12 +302,12 @@ describe("frames", () => {
   it("keep every key moving within the app's image queue: 36 moving keys over a second never wait longer than the emulation allows", () => {
     const everywhere = Array.from({ length: 4 }, (_, row) => Array.from({ length: 9 }, (__, column) => at(row, column, key({ show: () => turning(`${String(row)},${String(column)}`) })))).flat();
     const { time, app } = host(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", everywhere)] }), { maxBacklogMs: BEAT_MS });
+    const before = app.imageCommands.length;
     time.advance(1_000);
-    // Over the budget at the frame rate, so keys draw on the beat: 8 a second,
-    // plus the first frame. Six unused physical slices are cleared only once.
-    const keys = app.imageCommands.filter(command => command.kind === "key");
-    expect(keys.length).toBeLessThanOrEqual(36 * 9);
-    expect(keys.length).toBeGreaterThanOrEqual(36 * 8);
+    // After install has drained, motion keeps its existing eight frames per
+    // second. The one-time physical blanks must not take away that cadence.
+    const keys = app.imageCommands.slice(before).filter(command => command.kind === "key");
+    expect(keys).toHaveLength(36 * 8);
     expect(app.imageCommands.filter(command => command.kind === "slice")).toHaveLength(6);
     expect(36 * 8).toBeLessThan(IMAGES_PER_SECOND);
   });
@@ -525,4 +529,77 @@ it.each([undefined, -1, 0.5, 9, "home"])("refuses a slot without a valid install
   expect(app.imageCommands).toEqual([]);
   expect(app.pageRequests).toEqual([]);
   expect(logged.some(line => /page index.*reinstall/.test(line))).toBe(true);
+});
+
+
+it("shares the default whole-deck image budget with unused slices across a quick page flip, keeps blanks visible and input usable", () => {
+  const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+  const counter = () => key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() });
+  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, counter())]), page("away", [at(0, 0, counter())])] });
+  // Use the ordinary app seam's default throwing FIFO limit, never a relaxed
+  // threshold. Both clocks share the same fixed moment and timed swipe.
+  const time = fakeTime();
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, collapseInstallWait: true });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, setTimer: time.setTimer });
+  try {
+    app.install();
+    time.flush();
+    time.advance(20);
+    app.swipe("next");
+    time.flush();
+    // Supersede two deferred pages before the budget permits another draw.
+    // The default emulator also rejects any image addressed to a hidden slot.
+    time.advance(20); app.swipe("previous"); time.flush();
+    time.advance(20); app.swipe("next"); time.flush();
+    time.advance(BEAT_MS);
+    expect(hosted.deck.page).toBe("away");
+    expect(app.imageCommands.filter(call => call.kind === "slice")).toHaveLength(12);
+    for (const dial of [1, 2, 3, 4, 5, 6] as const) {
+      const image = app.imageAt(app.slotAt({ kind: "slice", dial }));
+      expect(Buffer.from(image?.split(",")[1] ?? "", "base64").toString()).toContain('fill="#000000"');
+    }
+    app.tap({ row: 0, column: 0 });
+    time.advance(BEAT_MS);
+    expect(hosted.deck.key(0, 0).texts).toEqual(["1"]);
+    expect(app.pageRequests).toEqual([]);
+  } finally { hosted.stop(); }
+});
+
+it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued blank when that same id reappears with invalid index %j", pageIndex => {
+  const time = fakeTime();
+  const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }))])] });
+  const images: string[] = [];
+  const logged: string[] = [];
+  let events: AppListeners | undefined;
+  const app: StreamDeckApp = {
+    listen(next) { events = next; },
+    setKeyImage(slot) { images.push(slot); return Promise.resolve(); },
+    setSliceImage(slot) { images.push(slot); return Promise.resolve(); },
+    showDevicePage() { throw new Error("No navigation expected"); },
+    alertSlot() { return Promise.resolve(); },
+  };
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, setTimer: time.setTimer });
+  if (events === undefined) throw new Error("Surface must listen");
+  const valid: SlotAppearance = { slot: "key", kind: "key", deviceId: "device", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
+  events.slotAppeared(valid);
+  time.flush();
+  expect(images).toEqual(["key"]);
+  // Malformed wire values are intentionally outside the typed SDK contract.
+  events.slotAppeared({ ...valid, pageIndex } as unknown as SlotAppearance);
+  events.slotAppeared({ ...valid, slot: "slice", kind: "dial" });
+  events.slotAppeared({ ...valid, slot: "slice", kind: "dial", pageIndex } as unknown as SlotAppearance);
+  events.keyDown("key"); events.keyUp("key");
+  time.advance(BEAT_MS);
+  expect(hosted.deck.key(0, 0).texts).toEqual(["0"]);
+  expect(images).toEqual(["key"]);
+  events.deviceConnected();
+  time.advance(BEAT_MS);
+  expect(images).toEqual(["key"]);
+  expect(logged.some(line => /page index.*reinstall/.test(line))).toBe(true);
+  // A corrected reappearance binds again, without requiring a new slot id.
+  events.slotAppeared(valid); time.advance(BEAT_MS);
+  events.keyDown("key"); events.keyUp("key"); time.advance(BEAT_MS);
+  expect(hosted.deck.key(0, 0).texts).toEqual(["1"]);
+  hosted.stop();
 });

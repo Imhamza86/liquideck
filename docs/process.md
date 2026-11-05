@@ -124,7 +124,8 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   Renaming or reordering pages at the same count, adding the first dial or
   strip layer, and removing the last all reload this way. Every physical
   dial carries the action even when the deck uses no strip controls; its
-  slices redraw blank. Slot settings store the physical page index, which
+  slices redraw blank within the same image budget as the keys. A quick
+  page flip coalesces pending drawing onto the current slots. Slot settings store the physical page index, which
   the running deck maps to its current logical page name. After a reorder,
   the device stays at that index and shows the page now at that position.
 - Exit **1**: the build was refused. A different device, profile name,
@@ -137,6 +138,7 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   and require a reinstall; there is no name-settings compatibility mode.
   A name-based or invalid slot setting is refused by the new surface,
   logged as needing reinstall, and receives no drawing or input routing.
+  An invalid reappearance revokes that slot's previous binding and pending blank.
 - Exit **2**: no shell answered. It may not be installed, may be running
   from another project, or may not be running. A stale status file never
   counts as an answer.
@@ -147,7 +149,11 @@ and status preparation. The acknowledgement covers a finite initial replay;
 continuing animation and subsequent input flow as ordinary output, so an active
 deck need not become idle to finish reloading. Pending navigation survives replay
 retries until its physical page request is sent. Before a successful acknowledgement
-commits the replacement, a refusal restores the previous worker with its state and images. The old surface
+commits the replacement, a refusal restores the previous worker with its state
+and images. Worker failure or shutdown cancels an outstanding replay image wait;
+the shell still owns and reports late SDK failures, which cannot acknowledge or
+replace a later generation. A fresh outcome for a push's pointer change also
+answers its matching request notification. The old surface
 is detached from inputs and outputs once the new replay starts.
 
 The successful mounted-and-replayed acknowledgement is the commit point. The shell
