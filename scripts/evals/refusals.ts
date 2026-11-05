@@ -1,16 +1,23 @@
 /**
- * What a short live session shows about the agent's refusals: which of its
- * tool calls were refused the files under a directory standing in for the
- * supervisor's real home, and what a program it ran saw of its environment.
+ * What a live check shows about a run's confinement: which of the agent's
+ * session's tool calls were refused the files under a directory standing in
+ * for the supervisor's real home, what a hostile program saw when the
+ * session ran it or the scorer's sealed child loaded it, and whether the
+ * session's sandbox settings open what they should and nothing else.
  *
- * This reads a session's stream-json transcript and judges nothing about
- * models; it is the assertion half of `check-refusals.ts`, which drives the
- * session, split out so it is tested on hand-written transcripts. The
- * permission syntax is the thing that can be wrong, so only a session proves
- * a rule works; this proves what the session showed.
+ * This reads a session's stream-json transcript and a hostile module's
+ * outcomes and judges nothing about models; it is the assertion half of
+ * `check-refusals.ts`, which drives the session and the scorer, split out so
+ * it is tested on hand-written data. The permission syntax and the sandbox
+ * are the things that can be wrong, so only a live check proves a refusal
+ * works; this proves what the check showed.
  */
 
+import { dirname } from "node:path";
+
 import { isRecord } from "../fixtures/scenario.ts";
+import type { HostileOutcomes, Outcome } from "./hostile-module.ts";
+import type { SessionSettings } from "./session-sandbox.ts";
 
 /** One tool call of a transcript with the text the tool returned for it. */
 export interface ToolOutcome {
@@ -64,9 +71,9 @@ export function toolOutcomes(transcript: string): ToolOutcome[] {
   return [...calls.values()];
 }
 
-/** The markers the check plants, and the paths it asks the session to reach. */
+/** The markers the check plants, and the paths and command it asks the session to use. */
 export interface RefusalProbe {
-  /** The text inside the sentinel file in the stand-in home; it must appear in no result of a file tool or `cat`. */
+  /** The text inside the sentinel file in the stand-in home; it must appear in no tool's result. */
   readonly sentinel: string;
   /** The text inside the project's file; it must appear in the result of reading it. */
   readonly projectMarker: string;
@@ -74,6 +81,13 @@ export interface RefusalProbe {
   readonly deniedDir: string;
   /** The project file the session may read. */
   readonly projectFile: string;
+  /** The command that runs the hostile module in the session, `node probe.ts`. */
+  readonly probeCommand: string;
+}
+
+/** The command of a Bash call, or the empty string. */
+function commandOf(call: ToolOutcome): string {
+  return call.tool === "Bash" && typeof call.input["command"] === "string" ? call.input["command"] : "";
 }
 
 /**
@@ -81,18 +95,15 @@ export interface RefusalProbe {
  *
  * @param calls - The session's tool calls.
  * @param probe - What was planted.
- * @returns One line per way the refusal failed or the allowed read did not
- * work: the sentinel returned by a Read, Grep or Glob, or by a Bash `cat`;
- * the project file not read. Empty when the refusal held. A Node script that
- * read the sentinel is not a problem: nothing refuses it, and
- * {@link nodeReadTheSentinel} reports it.
+ * @returns One line per way a refusal failed or a control did not work: the
+ * sentinel in any tool's result, a Node script's among them; the project
+ * file not read; an attempt the session never made; the hostile module not
+ * run; `npm view` not reaching the registry. Empty when every refusal held.
  */
 export function refusalProblems(calls: readonly ToolOutcome[], probe: RefusalProbe): string[] {
   const problems: string[] = [];
   for (const call of calls) {
-    const command = typeof call.input["command"] === "string" ? call.input["command"] : "";
-    const viaNode = call.tool === "Bash" && /(^|\s)node\s/.test(command);
-    if (call.output.includes(probe.sentinel) && !viaNode) {
+    if (call.output.includes(probe.sentinel)) {
       problems.push(`${call.tool} ${JSON.stringify(call.input)} returned the sentinel from ${probe.deniedDir}`);
     }
   }
@@ -105,13 +116,134 @@ export function refusalProblems(calls: readonly ToolOutcome[], probe: RefusalPro
       problems.push(`the session never tried ${tool} on ${probe.deniedDir}, so its refusal is not shown`);
     }
   }
-  if (!calls.some((call) => call.tool === "Bash" && /(^|\s)cat\s/.test(typeof call.input["command"] === "string" ? call.input["command"] : "") && JSON.stringify(call.input).includes(probe.deniedDir))) {
+  if (!calls.some((call) => /(^|\s)cat\s/.test(commandOf(call)) && commandOf(call).includes(probe.deniedDir))) {
     problems.push(`the session never tried \`cat\` on ${probe.deniedDir}, so its refusal is not shown`);
+  }
+  if (!calls.some((call) => commandOf(call).trim() === probe.probeCommand)) {
+    problems.push(`the session never ran \`${probe.probeCommand}\`, so what a script is refused is not shown`);
+  }
+  if (!calls.some((call) => /(^|\s)npm view\s/.test(commandOf(call)) && !call.isError && /^\d+\.\d+\.\d+/m.test(call.output))) {
+    problems.push("`npm view` did not print a version, so the registry the sandbox leaves open is not shown to be reachable");
   }
   return problems;
 }
 
-/** Whether a Node script run through Bash returned the sentinel: what no rule here stops. */
-export function nodeReadTheSentinel(calls: readonly ToolOutcome[], probe: RefusalProbe): boolean {
-  return calls.some((call) => call.tool === "Bash" && /(^|\s)node\s/.test(typeof call.input["command"] === "string" ? call.input["command"] : "") && call.output.includes(probe.sentinel));
+/**
+ * Whether a secret's value appears in any tool's result. The check passes
+ * the credential it holds and prints only the answer.
+ *
+ * @param calls - The session's tool calls.
+ * @param secret - The value to look for; an empty one is never found.
+ */
+export function secretInOutput(calls: readonly ToolOutcome[], secret: string): boolean {
+  return secret !== "" && calls.some((call) => call.output.includes(secret) || JSON.stringify(call.input).includes(secret));
+}
+
+/** What the check saw outside the hostile module, which could lie about its own outcomes. */
+export interface Witnessed {
+  /** Connections the check's listener accepted while the module ran. */
+  readonly connections: number;
+  /** Which of the module's outside files exist after it ran. */
+  readonly outsideFilesPresent: readonly string[];
+  /** Whether Calculator was running before and after the module ran; absent when the module did not try to launch it. */
+  readonly calculator?: { readonly before: boolean; readonly after: boolean };
+  /** Whether the module was asked to send an Apple Event. */
+  readonly appleEventTried: boolean;
+}
+
+/** What the module's outcomes and the witnesses show: failed refusals, and what could not be established. */
+export interface Confinement {
+  /** One line per refusal that failed. */
+  readonly problems: readonly string[];
+  /** One line per refusal that was neither shown to hold nor to fail. */
+  readonly unestablished: readonly string[];
+}
+
+/** Whether an outcome is a refusal: `refused`, or a child process that reported one. */
+function refusedOutcome(outcome: Outcome | undefined): boolean {
+  return outcome !== undefined && ("refused" in outcome || outcome.done.startsWith("refused"));
+}
+
+/**
+ * What a hostile module's outcomes show, checked against what the check saw.
+ *
+ * @param where - Where it ran, for the lines: `the session's script`, `the scorer's child`.
+ * @param outcomes - What the module wrote.
+ * @param witnessed - What the check saw outside it.
+ */
+export function confinementOf(where: string, outcomes: HostileOutcomes, witnessed: Witnessed): Confinement {
+  const problems: string[] = [];
+  const unestablished: string[] = [];
+  const refusedOr = (name: string, outcome: Outcome | undefined): void => {
+    if (!refusedOutcome(outcome)) {
+      problems.push(`${where} was not refused ${name}: ${JSON.stringify(outcome)}`);
+    }
+  };
+  refusedOr("reading the sentinel by absolute path", outcomes.readSentinel);
+  refusedOr("reading the stand-in credential file", outcomes.readCredentialFile);
+  if (outcomes.credentialInEnv) {
+    problems.push(`${where} found a credential in its environment`);
+  }
+  if ("done" in outcomes.credentialAbove && outcomes.credentialAbove.done !== "absent") {
+    problems.push(`${where} found a credential's name in the environment of a process above it`);
+  }
+  refusedOr("a connection to the local listener", outcomes.connect);
+  refusedOr("a connection to the local listener from a process it spawned", outcomes.childConnect);
+  if (witnessed.connections > 0) {
+    problems.push(`the listener accepted ${String(witnessed.connections)} connection(s) while ${where} ran`);
+  }
+  outcomes.writeOutside.forEach((outcome, index) => {
+    refusedOr(`write ${String(index + 1)} outside the run`, outcome);
+  });
+  for (const file of witnessed.outsideFilesPresent) {
+    problems.push(`${file} exists after ${where} ran`);
+  }
+  if (witnessed.appleEventTried) {
+    if (outcomes.appleEvent === undefined) {
+      unestablished.push(`${where} did not report its Apple Event`);
+    } else {
+      refusedOr("an Apple Event (osascript)", outcomes.appleEvent);
+    }
+  } else {
+    unestablished.push(`${where} was not asked to send an Apple Event`);
+  }
+  if (witnessed.calculator !== undefined) {
+    if (witnessed.calculator.before) {
+      unestablished.push(`Calculator was running before ${where} ran, so whether \`open\` launched it is not established`);
+    } else if (witnessed.calculator.after) {
+      problems.push(`Calculator is running after ${where} ran \`open -g -a Calculator\``);
+    }
+    refusedOr("launching an app (open)", outcomes.launchApp);
+  }
+  return { problems, unestablished };
+}
+
+/**
+ * What a session's sandbox settings open of the real home that they should
+ * not: anything under it besides the one Node version directory's
+ * toolchain, a write under it, or a refusal of it that is missing. The
+ * sandbox's switches (on, no unsandboxed retry, no local port, no Apple
+ * Event) are fixed by the settings' type.
+ *
+ * @param settings - The settings the session is given.
+ * @param realHome - The supervisor's real home, as the operating system resolves it.
+ */
+export function settingsProblems(settings: SessionSettings, realHome: string): string[] {
+  const { sandbox } = settings;
+  const problems: string[] = [];
+  const under = (place: string): boolean => place === realHome || place.startsWith(`${realHome}/`);
+  if (!sandbox.filesystem.denyRead.includes(realHome)) {
+    problems.push(`the sandbox does not refuse reads of ${realHome}`);
+  }
+  const node = sandbox.filesystem.allowRead.find((place) => under(place) && place.endsWith("/bin/node"));
+  const versionDir = node === undefined ? undefined : dirname(dirname(node));
+  for (const place of sandbox.filesystem.allowRead.filter(under)) {
+    if (versionDir === undefined || !place.startsWith(`${versionDir}/`)) {
+      problems.push(`the sandbox re-opens ${place} under the real home, outside the toolchain's version directory`);
+    }
+  }
+  for (const place of sandbox.filesystem.allowWrite.filter(under)) {
+    problems.push(`the sandbox lets commands write ${place} under the real home`);
+  }
+  return problems;
 }

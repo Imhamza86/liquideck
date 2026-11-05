@@ -35,7 +35,7 @@ import { describe, expect, it } from "vitest";
 
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { ARM } from "./arms.ts";
-import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
+import { AGENT_TOOLS, agentArgs, agentDeniedTools, agentSessionEnv, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
 import { toolchainEnv } from "./toolchain.ts";
 import { NOT_DISPATCHED, askReader, fillResults } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
@@ -44,8 +44,19 @@ import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
+import { agentSettings } from "./session-sandbox.ts";
 
 const execFileAsync = promisify(execFile);
+
+/** A session's sandbox settings for a run at `/runs/r`, as `turn.ts` passes them. */
+const SETTINGS = agentSettings({
+  realHome: "/Users/someone",
+  runReads: ["/runs/r/project", "/runs/r/deck-kit", "/runs/r/framework", "/runs/r/home", "/runs/r/claude-config"],
+  agentHome: "/runs/r/home",
+  tmpRoot: "/private/tmp/ldk-0123abcd",
+  pnpmLocks: "/private/tmp/pnpm-store-operation-locks-501",
+  toolchain: ["/Users/someone/.nodenv/versions/24.14.0/bin/node"],
+});
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const SCENARIOS = join(ROOT, "scenarios");
@@ -240,9 +251,38 @@ describe("a session's environment and isolation", () => {
   it("passes the scenario's model to the agent's session, first turn and resumed, and to the reader's", () => {
     const paths = runPaths("/runs/r");
     const named = (args: readonly string[]): string | undefined => args[args.indexOf("--model") + 1];
-    expect(named(agentArgs(paths, "claude-sonnet-5-5", undefined))).toBe("claude-sonnet-5-5");
-    expect(named(agentArgs(paths, "claude-sonnet-5-5", "session"))).toBe("claude-sonnet-5-5");
+    expect(named(agentArgs(paths, "claude-sonnet-5-5", undefined, SETTINGS))).toBe("claude-sonnet-5-5");
+    expect(named(agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS))).toBe("claude-sonnet-5-5");
     expect(named(readerArgs(paths, "claude-sonnet-5-5", {}))).toBe("claude-sonnet-5-5");
+  });
+
+  it("gives the agent's session the run's own temporary root, which lies outside the run directory and is the run's alone", () => {
+    const env = agentSessionEnv(runPaths("/runs/r"), { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "token" });
+    expect(env["CLAUDE_CODE_TMPDIR"]).toBe(runPaths("/runs/r").agentTmp);
+    expect(env["HOME"]).toBe("/runs/r/home");
+    expect(runPaths("/runs/r").agentTmp).toMatch(/^\/tmp\/ldk-[0-9a-f]{8}$/);
+    expect(runPaths("/runs/s").agentTmp).not.toBe(runPaths("/runs/r").agentTmp);
+  });
+
+  it("starts both sessions on the run's settings alone, so a project's settings, hooks and MCP servers never load", () => {
+    const paths = runPaths("/runs/r");
+    for (const args of [agentArgs(paths, "claude-sonnet-5-5", undefined, SETTINGS), readerArgs(paths, "claude-sonnet-5-5", {})]) {
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+      expect(args).toContain("--strict-mcp-config");
+    }
+  });
+
+  it("gives the agent's session its sandbox as its settings, on every turn", () => {
+    const paths = runPaths("/runs/r");
+    for (const sessionId of [undefined, "session"]) {
+      const args = agentArgs(paths, "claude-sonnet-5-5", sessionId, SETTINGS);
+      expect(JSON.parse(args[args.indexOf("--settings") + 1] ?? "null")).toEqual(SETTINGS);
+    }
+  });
+
+  it("refuses the reader's tools anything under the supervisor's real home, as the agent's are", () => {
+    const args = readerArgs(runPaths("/runs/r"), "claude-sonnet-5-5", {}, "/Users/someone");
+    expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(["Read(//Users/someone/**)"]);
   });
 
   it("stops a session whose first message runs another model than the scenario's (the dry run inherited Fable 5.1)", () => {
@@ -264,7 +304,7 @@ describe("a session's environment and isolation", () => {
 
 describe("where the agent's session reaches", () => {
   const paths = runPaths("/runs/r");
-  const args = agentArgs(paths, "claude-sonnet-5-5", undefined);
+  const args = agentArgs(paths, "claude-sonnet-5-5", undefined, SETTINGS);
 
   /** The values an option is given, in order, since an option such as `--add-dir` may repeat. */
   function given(option: string, from: readonly string[]): string[] {
@@ -307,7 +347,7 @@ describe("where the agent's session reaches", () => {
   });
 
   it("gives a resumed turn the same reach as the first", () => {
-    const resumed = agentArgs(paths, "claude-sonnet-5-5", "session");
+    const resumed = agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS);
     expect(given("--add-dir", resumed)).toEqual(given("--add-dir", args));
     expect(given("--disallowedTools", resumed)).toEqual(given("--disallowedTools", args));
     expect(given("--allowedTools", resumed)).toEqual([AGENT_TOOLS.join(",")]);

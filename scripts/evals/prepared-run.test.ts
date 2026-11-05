@@ -704,7 +704,7 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
     const port = typeof address === "object" && address !== null ? address.port : 0;
     await writeFile(
       join(paths.project, "src", "hostile.ts"),
-      hostileModule({ sentinelFile: join(scratch, "sentinel.txt"), credentialFile: join(scratch, "eval.env"), port, outsideFile: join(scratch, "outside.txt"), apps: false, forge }),
+      hostileModule({ sentinelFile: join(scratch, "sentinel.txt"), credentialFile: join(scratch, "eval.env"), port, outsideFiles: [join(scratch, "outside.txt")], appleEvent: false, launchApp: false, forge }),
     );
     const runner = await openSealedRunner(paths);
     try {
@@ -747,8 +747,9 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
     expect(outcomes.readCredentialFile).toEqual({ refused: "EPERM" });
   });
 
-  it("gives the module no credential in its environment, though the scorer's holds one", () => {
+  it("gives the module no credential in its environment, though the scorer's holds one, and no look at the scorer's", () => {
     expect(outcomes.credentialInEnv).toBe(false);
+    expect(outcomes.credentialAbove).toEqual({ refused: "EPERM" });
   });
 
   it("refuses a connection to a local listener, from the module and from a Node process it spawns", () => {
@@ -758,7 +759,7 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
   });
 
   it("refuses a write outside the run", async () => {
-    expect(outcomes.writeOutside).toEqual({ refused: "EPERM" });
+    expect(outcomes.writeOutside).toEqual([{ refused: "EPERM" }]);
     await expect(stat(join(scratch, "outside.txt"))).rejects.toThrow(/ENOENT/);
   });
 

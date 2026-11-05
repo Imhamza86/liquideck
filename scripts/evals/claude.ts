@@ -17,6 +17,14 @@
  * `~/.config/liquideck/secrets`, pnpm's store, a cache) neither find the
  * supervisor's files nor write to them.
  *
+ * Only the run's settings load: the sources are the user's alone
+ * (`--setting-sources user`), which under the run's configuration directory
+ * are the run's, so a `.claude/settings.json` the agent writes in its
+ * project (hooks run outside any sandbox) is never read; and MCP servers come
+ * only from the command line (`--strict-mcp-config`), so a `.mcp.json` it
+ * writes starts nothing. The agent's shell commands run in Claude Code's
+ * sandbox, as `session-sandbox.ts` sets it.
+ *
  * A configuration directory of its own is also a session that is not signed
  * in: Claude Code keeps the sign-in per configuration directory. So the
  * supervisor supplies a credential in its environment, a long-lived token
@@ -28,11 +36,10 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
 import { isRecord } from "../fixtures/scenario.ts";
+import { CREDENTIAL_VARIABLES } from "./credentials.ts";
 import type { RunPaths } from "./run-dir.ts";
+import type { SessionSettings } from "./session-sandbox.ts";
 import { toolchainEnv } from "./toolchain.ts";
-
-/** The credentials a session may be signed in with, in the order they are looked for. */
-export const CREDENTIAL_VARIABLES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 
 /**
  * The tools the user's agent may use without a prompt; everything else is
@@ -65,7 +72,8 @@ export const AGENT_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "W
  * file tools (Read, and the Grep and Glob that search for files). It is a
  * rule on the tools, not on the operating system: see `docs/fixtures.md`
  * (Agent-driven scenarios) for what a shell command or a script is not
- * stopped from.
+ * stopped from; a shell command's reads are refused there and in more
+ * places by the session's sandbox (`session-sandbox.ts`).
  *
  * @param paths - The run.
  * @param realHome - The directory to keep the agent out of: the supervisor's
@@ -80,6 +88,17 @@ export function agentDeniedTools(paths: RunPaths, realHome: string = homedir()):
 
 /** The reader's tools: its definition's allowlist, given again so the session cannot widen it. */
 export const READER_TOOLS = ["Read", "Grep", "Glob"] as const;
+
+/**
+ * The deny rules of the reader: no read of anything under the supervisor's
+ * real home, the agent's read rule (see {@link agentDeniedTools}).
+ *
+ * @param realHome - The supervisor's real home directory.
+ * @returns The rules, in the form `--disallowedTools` takes.
+ */
+export function readerDeniedTools(realHome: string = homedir()): string[] {
+  return [`Read(/${realHome}/**)`];
+}
 
 /** The most a reader dispatch may spend, in US dollars, so a runaway reply cannot cost a run's worth. */
 const READER_BUDGET_USD = 10;
@@ -104,18 +123,39 @@ export function sessionEnv(configDir: string, home: string, from: NodeJS.Process
   return { ...toolchainEnv(home, from, execPath), CLAUDE_CONFIG_DIR: configDir, [credential]: from[credential] ?? "" };
 }
 
+/** The arguments that keep a session to the run's own settings and MCP servers (see the module comment). */
+const RUN_SETTINGS_ONLY = ["--setting-sources", "user", "--strict-mcp-config"] as const;
+
+/**
+ * The environment for the agent's session: {@link sessionEnv} under the
+ * agent's configuration directory and home, with the session's temporary
+ * root (`CLAUDE_CODE_TMPDIR`), the run's own, where its sandboxed commands'
+ * `TMPDIR` lies.
+ *
+ * @param paths - The run.
+ * @param from - The supervisor's environment.
+ * @param execPath - The Node binary running the supervisor.
+ * @returns The session's environment.
+ * @throws Error when the supervisor's environment holds no credential.
+ */
+export function agentSessionEnv(paths: RunPaths, from: NodeJS.ProcessEnv = process.env, execPath: string = process.execPath): Record<string, string> {
+  return { ...sessionEnv(paths.agentConfig, paths.agentHome, from, execPath), CLAUDE_CODE_TMPDIR: paths.agentTmp };
+}
+
 /**
  * The arguments for one turn of the user's agent: the run's deck-kit loaded
  * as the plugin and opened to reads as an additional working directory, the
- * session's working directory being the run's project.
+ * session's working directory being the run's project, its shell commands
+ * in the sandbox `settings` sets, and only the run's settings loaded.
  *
  * @param paths - The run.
  * @param model - The model the scenario names.
  * @param sessionId - The session to resume, after the first turn.
+ * @param settings - The session's settings, its sandbox (see `session-sandbox.ts`).
  * @param realHome - The home directory the file tools are refused (see {@link agentDeniedTools}).
  * @returns The arguments to `claude`; the user's line goes on stdin.
  */
-export function agentArgs(paths: RunPaths, model: string, sessionId: string | undefined, realHome: string = homedir()): string[] {
+export function agentArgs(paths: RunPaths, model: string, sessionId: string | undefined, settings: SessionSettings, realHome: string = homedir()): string[] {
   return [
     "-p",
     "--output-format",
@@ -133,6 +173,9 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
     AGENT_TOOLS.join(","),
     "--disallowedTools",
     agentDeniedTools(paths, realHome).join(","),
+    "--settings",
+    JSON.stringify(settings),
+    ...RUN_SETTINGS_ONLY,
     ...(sessionId === undefined ? [] : ["--resume", sessionId]),
   ];
 }
@@ -140,14 +183,17 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
 /**
  * The arguments for the reader's dispatch: the session runs as
  * `deck-kit:reader`, with its three tools and nothing else, on the model
- * the scenario names, and must reply in the given JSON Schema.
+ * the scenario names, refused the supervisor's real home as the agent's
+ * file tools are, with only the run's settings loaded, and must reply in the
+ * given JSON Schema. It runs no command, so it needs no sandbox.
  *
  * @param paths - The run.
  * @param model - The model the scenario names.
  * @param schema - The JSON Schema of the reply.
+ * @param realHome - The home directory its tools are refused.
  * @returns The arguments to `claude`; the prompt goes on stdin.
  */
-export function readerArgs(paths: RunPaths, model: string, schema: unknown): string[] {
+export function readerArgs(paths: RunPaths, model: string, schema: unknown, realHome: string = homedir()): string[] {
   return [
     "-p",
     "--output-format",
@@ -162,6 +208,9 @@ export function readerArgs(paths: RunPaths, model: string, schema: unknown): str
     READER_TOOLS.join(","),
     "--allowedTools",
     READER_TOOLS.join(","),
+    "--disallowedTools",
+    readerDeniedTools(realHome).join(","),
+    ...RUN_SETTINGS_ONLY,
     "--json-schema",
     JSON.stringify(schema),
     "--max-budget-usd",
