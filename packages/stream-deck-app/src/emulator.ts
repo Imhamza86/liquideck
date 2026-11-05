@@ -259,6 +259,18 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   readonly imageCommands: readonly ImageCommand[];
   /** Every page request the app acted on, oldest first. */
   readonly pageRequests: readonly PageRequest[];
+  /** Alert commands sent over visible keys, oldest first; alerts preserve the cached image. */
+  readonly alerts: readonly {
+    /** The visible key's opaque slot id, preserved exactly as it appeared. */
+    readonly slot: string;
+  }[];
+  /**
+   * The profile layout cached at install, or `undefined` before install.
+   * Deck code replacements cannot refresh it; only installing a profile can.
+   */
+  readonly installedProfile: ProfileLayout | undefined;
+  /** App lifecycle operations, oldest first; a deck swap adds no operation. */
+  readonly lifecycle: readonly ("install" | "restart")[];
 
   /**
    * The page of the deck's profile the device shows, or `undefined` while it
@@ -374,6 +386,9 @@ export interface EmulatedAppInternals extends EmulatedStreamDeckApp {
   /** How many page requests the app has acted on that have not yet flipped the device. */
   pendingSwitches(): number;
 
+  /** Replay the visible slots as a plugin restart does, retaining the app's cached profile and ids. */
+  restartPlugin(): void;
+
   /**
    * The user places the plugin's action by hand on a key of another device,
    * which the app then reports as a slot with no page.
@@ -450,6 +465,13 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
   const imageCommands: ImageCommand[] = [];
   const pageRequests: PageRequest[] = [];
+  const alerts: { readonly slot: string }[] = [];
+  const lifecycle: ("install" | "restart")[] = [];
+  // Snapshot the installed layout so edits to the caller's value cannot refresh the app's profile cache.
+  const cachedProfile: ProfileLayout = {
+    device,
+    pages: options.profile.pages.map((page) => ({ name: page.name, keys: page.keys.map((key) => ({ ...key })), dials: [...page.dials] })),
+  };
   /** The ids of the devices a slot has appeared on, which are the devices the app has reported. */
   const reported = new Set<string>();
   /** Every slot the app shows, by id. */
@@ -580,6 +602,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     pages: pages.map((page) => page.name),
     imageCommands,
     pageRequests,
+    alerts,
+    lifecycle,
+    get installedProfile() { return installed ? cachedProfile : undefined; },
 
     listen(next) {
       if (listeners !== undefined) {
@@ -590,6 +615,15 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
     setKeyImage(slot, image) {
       return take("key", slot, image);
+    },
+
+    alertSlot(slot) {
+      if (visible.get(slot) !== "key") {
+        violation(`An alert for ${slot}, which is not a visible key.`);
+        return Promise.resolve();
+      }
+      alerts.push({ slot });
+      return Promise.resolve();
     },
 
     setSliceImage(slot, image) {
@@ -627,6 +661,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       requireListeners();
       if (installed) throw new Error("The plugin is already installed.");
       installed = true;
+      lifecycle.push("install");
       const collapse = options.collapseInstallWait === true;
       setTimer(() => {
         requireListeners().deviceConnected();
@@ -691,6 +726,19 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
   const internals: EmulatedAppInternals = {
     ...app,
+    get installedProfile() { return app.installedProfile; },
+
+    restartPlugin() {
+      if (!installed) throw new Error("The plugin is not installed.");
+      lifecycle.push("restart");
+      requireListeners().deviceConnected();
+      const page = shown === undefined ? undefined : pages[shown];
+      if (page !== undefined) {
+        for (const slot of [...page.keys, ...page.dials]) {
+          requireListeners().slotAppeared({ slot: slotOf(slot.kind, slot.coordinates), kind: slot.kind, coordinates: slot.coordinates, deviceId: DEVICE_ID, page: slot.page });
+        }
+      }
+    },
 
     pendingSwitches() {
       return pending.size;

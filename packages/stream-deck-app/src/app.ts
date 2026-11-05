@@ -177,6 +177,15 @@ export interface StreamDeckApp {
   setKeyImage(slot: string, image: string): Promise<void>;
 
   /**
+   * Flash the app's alert over a visible key, preserving its last image.
+   *
+   * @param slot - The id of a visible key's slot; dials cannot show alerts.
+   * @returns Resolves when the alert command is sent. Rejects when the slot
+   * is not a visible key; the emulated app reports a violation instead.
+   */
+  alertSlot(slot: string): Promise<void>;
+
+  /**
    * Show an image on the touch-strip slice above a dial.
    *
    * The slice is drawn as one full-slice pixmap; the image fills it border

@@ -36,6 +36,9 @@ export interface EmulatedAppOptions {
 
 // @public
 export interface EmulatedStreamDeckApp extends StreamDeckApp {
+    readonly alerts: readonly {
+        readonly slot: string;
+    }[];
     readonly device: DeviceFacts;
     readonly deviceId: string;
     dialDown(dial: DialNumber): void;
@@ -43,8 +46,10 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
     imageAt(slot: string): string | undefined;
     readonly imageCommands: readonly ImageCommand[];
     install(): void;
+    readonly installedProfile: ProfileLayout | undefined;
     keyDown(key: SlotCoordinates): void;
     keyUp(key: SlotCoordinates): void;
+    readonly lifecycle: readonly ("install" | "restart")[];
     readonly pageRequests: readonly PageRequest[];
     readonly pages: readonly string[];
     replug(): void;
@@ -140,6 +145,7 @@ export type SlotKind = "key" | "dial";
 
 // @public
 export interface StreamDeckApp {
+    alertSlot(slot: string): Promise<void>;
     listen(listeners: AppListeners): void;
     setKeyImage(slot: string, image: string): Promise<void>;
     setSliceImage(slot: string, image: string): Promise<void>;
