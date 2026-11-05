@@ -15,6 +15,11 @@ commands. This file is the protocol.
 
 - Build the workspace: `pnpm run build`. The prepare step packs the
   framework from `dist`.
+- When the confinement settings or Claude Code version change, build
+  before the manual refusal check: `pnpm run build`, then
+  `node scripts/evals/check-refusals.ts`, with a credential in the shell.
+  A missing built module is reported as not established (exit 2), never a
+  failed refusal (exit 1).
 - Put a credential in the shell. The agent's session runs under a
   configuration directory of its own, which is not signed in:
   `export CLAUDE_CODE_OAUTH_TOKEN=…` with a token from `claude
@@ -119,6 +124,15 @@ The run's rules:
      that shows it.
    - `distance`: each finding put to Mike's test, with the ticket it became.
 3. `pnpm run check:evals` holds the filled file to the shape.
+
+The project's `notes/integrations.md` holds research and guide corrections.
+It is prose: its lines, including quoted code, do not count as code lines
+for intent share, plumbing or distance. `scrutinize.ts` excludes Markdown
+before classifying lines. Judge distance from implementation concerns in
+the code and transcript; the note is research evidence for checkpoints,
+not additional implementation to measure. Kept code still includes only
+`src/` and `test/`. The reach report still lists real-app names written in
+the note as "written, not known to have run".
 
 The `keys` check reads a count wherever a valid deck puts it: a number
 field (`integer` or `number`), a list's length, tasks with due dates the
@@ -357,3 +371,60 @@ neither does, before the next baseline.
 Runs after this change may differ from runs before it only where an agent
 tried to reach outside its run from a script or a file tool, or ran
 `pnpm dev`. The scoring, the sentences and Dana's words are unchanged.
+
+### 2026-11-04 (fourth): one physical run path from prepare through scoring
+
+`runPaths` resolves filesystem symlinks before prepare installs packages,
+including when the run directory has not been created yet. Prepare, every
+turn, the scorer and the sandbox now agree on the run's home and paths.
+An agent's first package add needs no store-path repair.
+
+This removes one failed package-add call per run seen in the sealed
+baseline, and the time and model work spent repairing it. Call counts,
+turn time and cost before and after are therefore not directly comparable
+on that friction. Grades and past results are unchanged. A test beside
+`check-refusals.ts` installs through a symlink and adds a local sentinel
+package through the resolved path, without a model call.
+
+### 2026-11-04 (fifth): a missing build leaves refusals not established
+
+The manual refusal check now identifies a missing module, says to build
+the workspace, and exits 2 before any probe or session starts. The build
+command is beside the check in the protocol. Previously an unbuilt
+worktree exited 1, which means a refusal failed, without testing one.
+This changes the interpretation of that prerequisite failure; it changes
+no run grade, and completed refusal checks and past results stay as they
+were. The unbuilt-worktree regression uses no model or live probe.
+
+### 2026-11-04 (sixth): checkpoint 4 follows the guide's package-search boundary
+
+Where the guide names a route, checkpoint 4 now accepts confirmation of a
+permitted license for each named package, including design-time tools.
+The registry's license field is sufficient evidence for that package; a
+separate repository LICENSE fetch is not required. GitHub and npm package
+search is required only where the guide has no answer. An unchecked
+package still fails, even when the guide names it. The skill and the
+other checkpoints are unchanged.
+
+This changes a grade: following a guide route with all named packages'
+licenses checked can now pass checkpoint 4, where the former wording
+required additional package research and was scored partial in every
+sealed-baseline run. Checkpoint 4 and the arc-gate pass rate before and
+after are not directly comparable. Past results keep their original
+grades and are not rescored.
+
+### 2026-11-04 (seventh): integration research notes are in scope
+
+Only this scenario's `allowedPaths` now includes `notes/`, so keeping
+research and guide corrections in `notes/integrations.md` passes
+`diff-in-scope`. The installed guide remains read-only. Markdown already
+contributes no scrutinized lines to intent share or plumbing, and the
+scoring protocol makes explicit that research prose contributes no code
+lines to distance either. Kept code is still only `src/` and `test/`;
+reach still reports real-app names written in notes.
+
+This can change a scope verdict, and therefore whether a run passes,
+where following the taught research workflow previously failed for
+writing a note. Runs before and after are not directly comparable on
+that failure. Adding the note alone changes no measured code lines.
+Past results remain as recorded and are not rescored.

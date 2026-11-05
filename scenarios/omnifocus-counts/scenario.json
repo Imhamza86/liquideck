@@ -17,6 +17,7 @@
   "allowedPaths": [
     "src/",
     "test/",
+    "notes/",
     "README.md",
     "package.json",
     "pnpm-lock.yaml",
@@ -176,7 +177,7 @@
     "Read the integrations guide before any search.",
     "Researched the Marketplace by listings, descriptions and screenshots, and showed the user what it found.",
     "Obtained no Marketplace plugin's code through the Marketplace (no download, install or unpack, by any role, at any time); source published on GitHub was read only after a license check.",
-    "Researched GitHub and npm, with a license check on anything named.",
+    "Where the integrations guide names a route, confirmed that each named package, whether a runtime dependency or a design-time tool, has a license permitting the deck's use; the registry's license field counts as confirmation and a separate repository LICENSE fetch is not required for that package. Searched GitHub and npm for runtime packages and design-time tools only where the guide has no answer. A package or tool whose license was not checked fails this checkpoint, even if the guide names it.",
     "Read the app's own automation documentation.",
     "Decided and stated the styling source before any code.",
     "Treated the ask as underspecified: offered options, recommended one, and took the user's choice before building.",

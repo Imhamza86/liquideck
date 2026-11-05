@@ -566,8 +566,10 @@ failed but something was not established: a call still not made, a
 control that did not work, or the run's work failing in a subagent. It
 exits 0 only when every refusal held and was shown. Run it by hand, with a credential in the shell and
 the workspace built, when the session's settings or permission rules, the
-seal, or the Claude Code version change:
-`node scripts/evals/check-refusals.ts`. It spends a few cents on five
+seal, or the Claude Code version change: first `pnpm run build`, then
+`node scripts/evals/check-refusals.ts`. A missing built module names what
+is missing and exits 2 (not established), before any probe or session
+starts. It spends a few cents on five
 short sessions, and any it asks again, and never reads the real home.
 
 `score.ts` runs the checks on the project the agent left: `diff-in-scope`
