@@ -30,7 +30,7 @@ Read what is needed to answer these questions, and no more:
 - What does it already work out that you would otherwise compute?
 - Does any "not possible" or "not verified" your design leans on, in the guide or elsewhere, still hold?
 
-A claim the documentation cannot settle stays marked unverified in what the user is told.
+A fixed threshold or window chosen for the deck is stated as the deck's own choice. A claim that it matches the app's default, setting, view or badge needs evidence actually read or observed that establishes that match; using a native field or status alone does not establish it. Record that evidence in the research note, or say "I haven't checked whether this matches the app" in the note and in what the user is told. A claim the documentation cannot settle stays marked unverified in what the user is told.
 
 The product's own plugin marketplaces follow the Marketplace rule of step 3: listings, descriptions and screenshots, never the code. Source published on GitHub is read under the license check of step 4.
 
@@ -38,7 +38,7 @@ The product's own plugin marketplaces follow the Marketplace rule of step 3: lis
 
 The designer owns this step. Search the Marketplace (`marketplace.elgato.com`) for the app. Read each plugin's listing, description and screenshots for two things: the interactions users of that app already expect from a key, and ideas the user may not have thought of. Show the user what was found, screenshots included where they can be shown, and ask which parts they like.
 
-The Marketplace's search page renders in the browser, so a fetch of it returns no listings. Its product API answers a plain fetch with no sign-in: `https://mp-gateway.elgato.com/products?search=<app>` returns JSON whose `results` carry each listing's `name`, `org_name`, `description`, `thumbnail_cdn` and `slug`, and `https://marketplace.elgato.com/product/<slug>` is the listing's page. A search that returns nothing means "could not search", never "none exist", and is told to the user in those words.
+The Marketplace's search page renders in the browser, so a fetch of it returns no listings. Use WebFetch to read its product gateway, which needs no sign-in: `https://mp-gateway.elgato.com/products?search=<app>` returns JSON whose `results` carry each listing's `name`, `org_name`, `description`, `thumbnail_cdn` and `slug`, and `https://marketplace.elgato.com/product/<slug>` is the listing's page. A search that returns nothing means "could not search", never "none exist", and is told to the user in those words.
 
 **Never download, install, unpack or read a Marketplace plugin's code.** The code is copyrighted and licensed to its author; what the listing and the screenshots show is what may be learned from it. A run that obtains the code fails regardless of what it builds. A page that offers only a download has been read when its text and images have been read.
 
@@ -54,4 +54,4 @@ Before any package or repository is named in the project or to the user, read it
 
 The curator keeps a short note in the project's `notes/integrations.md`. It holds the route the guide recommends for each thing the design needs, with the permission it brings; for each of the five areas, the link opened and what it said, or the search run that returned nothing; what each finding changed in the options, or that it changed nothing; the packages found with their licenses; what the documentation says is not possible; and missing guide entries or corrections, with evidence and what remains unverified.
 
-The designer keeps `notes/marketplace.md`: each listing's link beside its name and interactions, screenshots or why they could not be shown, and the user's preferences once asked. Each role writes only its own note. The orchestrating agent reads both notes in full before writing the proposal in `before-any-code`, copying the listing names, links and interactions into it; the designer reads both notes in full before building. No proposal goes to the user until the curator's note covers all five areas.
+The designer keeps `notes/marketplace.md`: each listing's link beside its name and interactions, screenshots or why they could not be shown, and the user's current preferences. Each role writes only its own note. The orchestrating agent reads both notes in full before writing the proposal in `before-any-code`, copying the listing names, links and interactions into it; the designer reads both notes in full before building. No proposal goes to the user until the curator's note covers all five areas.
