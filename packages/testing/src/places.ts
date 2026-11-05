@@ -56,8 +56,8 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   imports nothing from `src/keys/`, `src/state/`, `src/roles.ts`,
  *   `src/style.ts` or `src/deck.ts`, not even a type.
  * - `made-in-its-place`: these functions of `@liquideck/core` are taken
- *   only where what they make lives: `defineSource`, `defineFeed`,
- *   `defineActions` and `action` in `src/sources/`; `key`, `dial`,
+ *   only where their responsibility lives: `defineSource`, `defineFeed`,
+ *   `defineActions`, `action` and `openUrl` in `src/sources/`; `key`, `dial`,
  *   `stripLayer` and `container` in `src/keys/`; `state` in `src/state/`
  *   or `src/keys/`; `defineRoles` in `src/roles.ts`; `defineStyle` in
  *   `src/style.ts`; `defineDeck` and `page` in `src/deck.ts`. Every other
@@ -66,7 +66,9 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   under its own name or another), by a named re-export
  *   (`export { action } from "@liquideck/core"`), and read by name from a
  *   namespace import (`import * as core from "@liquideck/core"`, then
- *   `core.action`). A type-only import or re-export takes no value and is
+ *   `core.action`), only when that namespace identifier resolves to the
+ *   import's binding; a same-named parameter or local binding is not the
+ *   import. A type-only import or re-export takes no value and is
  *   not judged. The check sees no other form, so, for example, these pass:
  *   `export * from "@liquideck/core"` or
  *   `export * as core from "@liquideck/core"`; a function destructured from
@@ -74,7 +76,8 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   (`core["action"]`) or through another name for the namespace
  *   (`const c = core; c.action`); a dynamic `import("@liquideck/core")` or
  *   `require`; and the package reached through another module that
- *   re-exports it.
+ *   re-exports it. The check cannot establish which app owns an arbitrary
+ *   URL string, so it does not judge URL construction or string contents.
  * - `only-sources-and-actions-reach-the-world`: outside `src/sources/`,
  *   which holds the sources and their actions, no module imports
  *   `child_process`, `http`, `https` or `http2` (with or without the
@@ -173,6 +176,11 @@ const PLACED_FUNCTIONS: readonly { readonly names: readonly string[]; readonly p
     remedy: "Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.",
   },
   {
+    names: ["openUrl"],
+    places: ["src/sources/"],
+    remedy: "App URL actions are written beside the source for that app, in src/sources/; a key imports a named helper and returns its action from a press.",
+  },
+  {
     names: ["key", "dial", "stripLayer", "container"],
     places: ["src/keys/"],
     remedy: "Keys, dials, the strip layer and containers are written in src/keys/, one design per file; src/deck.ts places them.",
@@ -258,6 +266,65 @@ function scriptKind(ts: typeof TypeScript, file: string): TypeScript.ScriptKind 
   return ts.ScriptKind.TS;
 }
 
+/**
+ * Bind names within one parsed module, without resolving imports or loading
+ * libraries or project configuration. Only lexical identity is needed: a
+ * namespace member belongs to its import binding, never to a same-named
+ * parameter or local declaration, including before a hoisted declaration
+ * or within a block's temporal dead zone. TypeScript supplies the symbols;
+ * namespaceBindingAt corrects its parameter/body boundary to match JavaScript.
+ * The host exposes only this source; checking places does not type-check
+ * user code or follow the package exports that this module imports.
+ */
+function moduleBindings(ts: typeof TypeScript, source: TypeScript.SourceFile): TypeScript.TypeChecker {
+  const host: TypeScript.CompilerHost = {
+    getSourceFile: (file) => file === source.fileName ? source : undefined,
+    getDefaultLibFileName: () => "",
+    writeFile: () => {
+      // Binding is read-only; this host has no emitted output to persist.
+    },
+    getCurrentDirectory: () => "",
+    getDirectories: () => [],
+    fileExists: (file) => file === source.fileName,
+    readFile: () => undefined,
+    getCanonicalFileName: (file) => file,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+  };
+  return ts.createProgram([source.fileName], { noLib: true, noResolve: true, allowJs: true }, host).getTypeChecker();
+}
+
+/**
+ * The value binding a namespace identifier reads. TypeScript can return a
+ * body function's symbol from a default parameter, although JavaScript's
+ * parameter environment cannot see declarations confined to that body.
+ * Discard only those body-only bindings and look outside the function,
+ * retaining a named function expression's own binding. Parameters, including
+ * later parameters and destructured bindings, still shadow outer names.
+ * Each enclosing parameter environment matters: a closure or nested default
+ * can cross several of these boundaries before reaching the namespace.
+ */
+function namespaceBindingAt(ts: typeof TypeScript, checker: TypeScript.TypeChecker, name: TypeScript.Identifier): TypeScript.Symbol | undefined {
+  let symbol = checker.getSymbolAtLocation(name);
+  for (let scope: TypeScript.Node = name.parent; !ts.isSourceFile(scope); scope = scope.parent) {
+    if (!ts.isParameter(scope)) continue;
+    const owner = scope.parent;
+    if (!ts.isFunctionLike(owner) || !("body" in owner) || owner.body === undefined) continue;
+    const body = owner.body;
+    const inBody = (declaration: TypeScript.Declaration): boolean => {
+      for (let parent: TypeScript.Node = declaration; !ts.isSourceFile(parent); parent = parent.parent) {
+        if (parent === body) return true;
+      }
+      return false;
+    };
+    if (symbol?.declarations === undefined || symbol.declarations.length === 0 || !symbol.declarations.every(inBody)) continue;
+    symbol = ts.isFunctionExpression(owner) && owner.name?.text === name.text
+      ? checker.getSymbolAtLocation(owner.name)
+      : checker.resolveName(name.text, owner.parent, ts.SymbolFlags.Value, false);
+  }
+  return symbol;
+}
+
 /** Parse one module and collect its imports, the values it imports from `@liquideck/core` and its calls to `fetch`. */
 function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFacts {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
@@ -265,7 +332,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
   const imports: ModuleImport[] = [];
   const coreImports: CoreImport[] = [];
   const fetches: number[] = [];
-  const coreNamespaces = new Set<string>();
+  const coreNamespaces: TypeScript.Identifier[] = [];
 
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === CORE) {
@@ -273,7 +340,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       const bindings = clause?.namedBindings;
       if (clause === undefined || clause.phaseModifier === ts.SyntaxKind.TypeKeyword || bindings === undefined) continue;
       if (ts.isNamespaceImport(bindings)) {
-        coreNamespaces.add(bindings.name.text);
+        coreNamespaces.push(bindings.name);
       } else {
         for (const element of bindings.elements) {
           if (!element.isTypeOnly) coreImports.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element), how: "imports" });
@@ -287,6 +354,11 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       }
     }
   }
+
+  // Keep alias symbols intact: resolving an import's target would lose the
+  // local binding identity and require loading code outside this module.
+  const checker = coreNamespaces.length === 0 ? undefined : moduleBindings(ts, source);
+  const namespaceSymbols = new Set(coreNamespaces.map((name) => checker?.getSymbolAtLocation(name)).filter((symbol) => symbol !== undefined));
 
   const visit = (node: TypeScript.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -311,8 +383,11 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       } else if (ts.isIdentifier(node.expression) && node.expression.text === "fetch") {
         fetches.push(lineOf(node));
       }
-    } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && coreNamespaces.has(node.expression.text)) {
-      coreImports.push({ name: node.name.text, line: lineOf(node), how: "imports" });
+    } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && checker !== undefined) {
+      const symbol = namespaceBindingAt(ts, checker, node.expression);
+      if (symbol !== undefined && namespaceSymbols.has(symbol)) {
+        coreImports.push({ name: node.name.text, line: lineOf(node), how: "imports" });
+      }
     }
     ts.forEachChild(node, visit);
   };

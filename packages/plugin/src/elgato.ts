@@ -35,6 +35,7 @@ export const PAGE_SETTING = "page";
  */
 interface ImageTarget {
   setImage(image: string): Promise<void>;
+  showAlert(): Promise<void>;
 }
 
 /**
@@ -170,6 +171,11 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: s
         throw new Error(`No visible key has the slot id ${slot}.`);
       }
       await key.setImage(image);
+    },
+    async alertSlot(slot) {
+      const key = keys.get(slot);
+      if (key === undefined) throw new Error(`No visible key has the slot id ${slot}.`);
+      await key.showAlert();
     },
     async setSliceImage(slot, image) {
       const dial = dials.get(slot);

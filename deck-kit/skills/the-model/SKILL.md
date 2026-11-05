@@ -341,6 +341,10 @@ export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURICo
 process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
 that handles its scheme, as above, so an app is opened through its URL
 scheme. It is macOS only, as the deck is; in the simulator nothing opens.
+The curator calls `openUrl` in `src/sources/` and exports a named action
+helper that keys import. An app's URL scheme, paths and parameters are app
+knowledge: never import or call `openUrl` or construct an app URL in
+`src/keys/`, even when opening is the key's only job.
 A test sees it as it sees any action, in `fired` with the URL as the
 payload, and nothing opens; a failed open reaches the deck's log as
 `openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is

@@ -1,6 +1,6 @@
 ---
 name: tell-the-user
-description: This skill should be used when a LiquiDeck build is finished and the user is about to be told the result: after `pnpm run check` and `pnpm test` are green on a new key, dial or source, or when a design turned out not to be possible. It gives the three things the user is told and the order to tell them in.
+description: This skill should be used when a LiquiDeck build is finished and the user is about to be told the result: after `pnpm run check` and `pnpm test` are green on a new key, dial or source, or when a design turned out not to be possible. It gives the final push for an installed deck, the three things the user is told and the order to tell them in.
 ---
 
 # What the user is told at the end
@@ -10,6 +10,22 @@ The user does not read the code. They are told three things, in this order, in p
 ## 1. What was built
 
 Each key or dial by where it sits and what it does: what it shows, what a tap does, what a hold does, what it looks like when the data is stale or missing. Say what was chosen from the options and why, in a sentence. Say how to see it and how to put it on the deck, as the project's README says.
+
+Once `pnpm run check` and `pnpm test` are green, the designer runs `pnpm run push:deck` as the last step of a change to an installed deck. It runs `liquideck-plugin push src/deck.ts` in the starter, builds the deck and waits up to ten seconds for the shell to answer. The designer hands back its exit code and message; the orchestrating agent reports that outcome here, with what was built.
+
+First establish whether this project's deck has been installed. The shell writes `dist/live/status.json` (under the project's configured output folder when it uses another); it records that a shell answered for this project. Or the user has confirmed installing this project's deck. `build:deck`, a packed `.streamDeckPlugin` file, and `dist/live/current` are not installation evidence: packing and pushing can write builds without an install. A stale status file never proves the deck is running now; only a fresh successful push does. A project you started in this conversation, where nothing has been handed to the user to install, isn't installed: do not push and do not ask; give the first-install handoff. Only for an existing project, if neither a shell status nor the user's confirmation settles it, ask the user whether this project's deck is installed rather than guessing or using push to find out.
+
+Before the first install, do not push. Keep the existing handoff: give the user the `build:deck` step and the printed `open` command when they want the deck on hardware, as the README says. An agent never installs a deck itself, runs that `open` command, or confirms an install in the app.
+
+Report what the command says:
+
+- Exit **0**: the deck is running. Only this outcome lets you say the change is on the device.
+- Exit **1**: the change needs a reinstall, for example because it adds a page; a broken module or refused mount can also be refused. The old deck keeps running. Pass the printed reason and the exact `open` command to the user, because only the user can confirm the install. Do not say the change is on the device.
+- Exit **2**: no shell answered. Say the deck isn't confirmed running and name the likely causes the command prints: the plugin may not be installed, may belong to another project, or may not be running. Never report success, retry in a loop, or try to start anything yourself.
+
+If the command fails before giving one of these outcomes, report the failure and leave the change unconfirmed on the device.
+
+Name a fixed threshold or window as the deck's own choice, with its exact boundaries. A claim that the result matches the app's default, setting, view or badge needs evidence in the research note that establishes that match, including when the deck uses native fields or statuses; without it, say "I haven't checked whether this matches the app."
 
 ## 2. What it will ask the user to allow
 

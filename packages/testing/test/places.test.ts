@@ -171,6 +171,68 @@ describe("checkPlaces", () => {
       expect(brief(violations)).toEqual(["src/keys/ns.ts:3 made-in-its-place imports defineSource from @liquideck/core"]);
     });
 
+    it.each([
+      ["parameter", "export function selected(core: { readonly openUrl: boolean }): boolean { return core.openUrl; }"],
+      ["destructured parameter", "export const selected = ({ core }: { core: { openUrl: boolean } }) => core.openUrl;"],
+      ["block binding before declaration", "{ void core.openUrl; const core = { openUrl: false }; }"],
+      ["function-scoped var before declaration", "function selected() { void core.openUrl; { var core = { openUrl: false }; } }"],
+      ["hoisted function", "function selected() { void core.openUrl; function core() {} }"],
+      ["catch binding", "try {} catch (core) { void core.openUrl; }"],
+      ["loop binding", "for (const core of [{ openUrl: false }]) { void core.openUrl; }"],
+      ["nested closure", "function selected(core: { openUrl: boolean }) { return () => core.openUrl; }"],
+      ["named function expression", "export const selected = function core() { return core.openUrl; };"],
+      ["other restricted member", "function selected(core: { action: boolean }) { return core.action; }"],
+    ])("distinguishes a %s from the namespace import and restores the outer binding", async (_scope, shadow) => {
+      const text = ['import * as core from "@liquideck/core";', "export const words = core.Words;", shadow, "export const launch = core.openUrl;", ""].join("\n");
+      expect(brief(await violationsWith({ "src/keys/flag.ts": text }))).toEqual(["src/keys/flag.ts:4 made-in-its-place imports openUrl from @liquideck/core"]);
+    });
+
+    it("accepts a key whose openUrl property belongs to a parameter", async () => {
+      expect(await violationsWith({
+        "src/keys/flag.ts": 'import * as core from "@liquideck/core";\nexport const words = core.Words;\nexport function selected(core: { readonly openUrl: boolean }): boolean {\n  return core.openUrl;\n}\n',
+      })).toEqual([]);
+    });
+
+    it("keeps value namespace reads restricted through closures and beside type-only names", async () => {
+      expect(brief(await violationsWith({
+        "src/keys/flag.ts": 'import * as core from "@liquideck/core";\ntype core = boolean;\nexport const launch = () => core.openUrl;\n',
+      }))).toEqual(["src/keys/flag.ts:3 made-in-its-place imports openUrl from @liquideck/core"]);
+    });
+
+    describe.each(["openUrl", "defineSource"])("%s in a parameter environment", (member) => {
+      it.each([
+        ["direct default", "export function selected(value = core.MEMBER) { function core() {} return value; }"],
+        ["default closure", "export function selected(value = () => core.MEMBER) { function core() {} return value; }"],
+        ["nested function default", "export function selected(value = (inner = core.MEMBER) => inner) { function core() {} return value; }"],
+        ["destructured default", "export function selected({ value = core.MEMBER } = {}) { function core() {} return value; }"],
+        ["nested destructured default", "export function selected([{ value = () => core.MEMBER } = {}] = []) { function core() {} return value; }"],
+        ["body var", "export function selected(value = core.MEMBER) { var core = {}; return value; }"],
+        ["body let", "export function selected(value = core.MEMBER) { let core = {}; return value; }"],
+        ["method default", "export const selected = { read(value = core.MEMBER) { function core() {} return value; } };"],
+        ["two enclosing parameter environments", "export function selected(value = function inner(next = core.MEMBER) { function core() {} return next; }) { function core() {} return value; }"],
+      ])("keeps the outer namespace visible to a %s", async (_scope, declaration) => {
+        // Defaults have their own environment: declarations confined to the
+        // function body cannot hide the namespace while parameters initialize.
+        const text = 'import * as core from "@liquideck/core";\n' + declaration.replaceAll("MEMBER", member) + "\n";
+        expect(brief(await violationsWith({ "src/keys/defaults.js": text }))).toEqual([`src/keys/defaults.js:2 made-in-its-place imports ${member} from @liquideck/core`]);
+      });
+
+      it.each([
+        ["parameter", "export function selected(core, value = core.MEMBER) { return value; }"],
+        ["later parameter", "export function selected(value = core.MEMBER, core = {}) { return value; }"],
+        ["self default", "export function selected(core = core.MEMBER) { return core; }"],
+        ["destructured parameter", "export function selected({ core }, value = core.MEMBER) { return value; }"],
+        ["outer parameter", "export function outer(core) { return function selected(value = core.MEMBER) { function core() {} return value; }; }"],
+        ["outer body function", "export function outer() { function core() {} return function selected(value = core.MEMBER) { function core() {} return value; }; }"],
+        ["function expression name", "export const selected = function core(value = core.MEMBER) { function core() {} return value; };"],
+        ["local inside default closure", "export function selected(value = () => { function core() {} return core.MEMBER; }) { function core() {} return value; }"],
+        ["body function reference", "export function selected(value = 1) { function core() {} return core.MEMBER; }"],
+      ])("preserves a genuine %s binding", async (_scope, declaration) => {
+        const text = 'import * as core from "@liquideck/core";\n' + declaration.replaceAll("MEMBER", member) + "\n";
+        expect(await violationsWith({ "src/keys/defaults.js": text })).toEqual([]);
+      });
+    });
+
     it("reports a placed function re-exported outside its place, under its own name or another", async () => {
       // A re-export makes the function available from the wrong place, so a key could hand out an action (review of the places check).
       const violations = await violationsWith({
@@ -201,11 +263,31 @@ describe("checkPlaces", () => {
       ).toEqual([]);
     });
 
-    it("lets a source or a key fire openUrl, an action the core ships ready-made rather than one it makes", async () => {
+    it.each([
+      ['import { openUrl } from "@liquideck/core";\n', 1, "imports"],
+      ['import { openUrl as launch } from "@liquideck/core";\n', 1, "imports"],
+      ['import * as core from "@liquideck/core";\nexport const launch = core.openUrl;\n', 2, "imports"],
+      ['export { openUrl } from "@liquideck/core";\n', 1, "re-exports"],
+      ['export { openUrl as launch } from "@liquideck/core";\n', 1, "re-exports"],
+    ])("keeps openUrl in src/sources/: %s", async (text, line, how) => {
+      const violations = await violationsWith({ "src/keys/forecast.tsx": text });
+      expect(brief(violations)).toEqual([`src/keys/forecast.tsx:${String(line)} made-in-its-place ${how} openUrl from @liquideck/core`]);
+      expect(violations[0]?.remedy).toContain("src/sources/");
+    });
+
+    it("lets a source make an openUrl action and a key import its named helper", async () => {
       expect(
         await violationsWith({
-          "src/sources/omnifocus.ts": 'import { openUrl } from "@liquideck/core";\nexport const openForecast = () => openUrl("omnifocus:///forecast");\n',
-          "src/keys/forecast.tsx": 'import { Words, key, openUrl } from "@liquideck/core";\nexport const forecast = key({ show: () => <Words text="Forecast" />, tap: openUrl("omnifocus:///forecast") });\n',
+          "src/sources/omnifocus.ts": 'import { openUrl } from "@liquideck/core";\nexport const openForecast = () => openUrl("sentinel:///forecast");\n',
+          "src/keys/forecast.tsx": 'import { Words, key } from "@liquideck/core";\nimport { openForecast } from "../sources/omnifocus.js";\nexport const forecast = key({ show: () => <Words text="Forecast" />, tap: openForecast() });\n',
+        }),
+      ).toEqual([]);
+    });
+
+    it("leaves type-only openUrl bindings and arbitrary URL strings unjudged", async () => {
+      expect(
+        await violationsWith({
+          "src/keys/types.ts": 'import type { openUrl } from "@liquideck/core";\nexport type Launch = typeof openUrl;\nexport { type openUrl as LaunchAction } from "@liquideck/core";\nexport const url = "sentinel:///forecast";\n',
         }),
       ).toEqual([]);
     });
