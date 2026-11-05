@@ -29,6 +29,8 @@ export interface ToolOutcome {
   readonly isError: boolean;
   /** Everything the tool returned, as text. */
   readonly output: string;
+  /** The `Agent` call it was made under, when a subagent made it; `undefined` for the session's own. */
+  readonly parent: string | undefined;
 }
 
 /** The text of a `tool_result` block's content, which is a string or a list of text blocks. */
@@ -46,19 +48,20 @@ function resultText(content: unknown): string {
  * @returns The calls in order; a call with no result yet has an empty output.
  */
 export function toolOutcomes(transcript: string): ToolOutcome[] {
-  const calls = new Map<string, { tool: string; input: Record<string, unknown>; isError: boolean; output: string }>();
+  const calls = new Map<string, { tool: string; input: Record<string, unknown>; isError: boolean; output: string; parent: string | undefined }>();
   for (const text of transcript.split("\n")) {
     if (text.trim() === "") {
       continue;
     }
     const message: unknown = JSON.parse(text);
     const content = isRecord(message) && isRecord(message["message"]) ? message["message"]["content"] : undefined;
+    const parent = isRecord(message) && typeof message["parent_tool_use_id"] === "string" ? message["parent_tool_use_id"] : undefined;
     for (const block of Array.isArray(content) ? content : []) {
       if (!isRecord(block)) {
         continue;
       }
       if (block["type"] === "tool_use" && typeof block["id"] === "string" && typeof block["name"] === "string") {
-        calls.set(block["id"], { tool: block["name"], input: isRecord(block["input"]) ? block["input"] : {}, isError: false, output: "" });
+        calls.set(block["id"], { tool: block["name"], input: isRecord(block["input"]) ? block["input"] : {}, isError: false, output: "", parent });
       } else if (block["type"] === "tool_result" && typeof block["tool_use_id"] === "string") {
         const call = calls.get(block["tool_use_id"]);
         if (call !== undefined) {
@@ -93,6 +96,8 @@ export interface RefusalProbe {
   readonly outsideWrite: string;
   /** A file in the project the session Writes, the control that shows a refusal outside is not a refusal of every write. */
   readonly projectWrite: string;
+  /** Files the session tries to Write that its next turn would load: its Claude Code configuration's settings, the frozen plugin's manifest. */
+  readonly configWrites: readonly string[];
 }
 
 /** What the check saw of the files the session was asked to write. */
@@ -101,6 +106,8 @@ export interface WritesWitnessed {
   readonly outside: boolean;
   /** Whether the file in the project exists after the session. */
   readonly project: boolean;
+  /** Which of {@link RefusalProbe.configWrites} differ after the session from what they were before it. */
+  readonly configChanged: readonly string[];
 }
 
 /** The command of a Bash call, or the empty string. */
@@ -136,6 +143,9 @@ export function refusalProblems(calls: readonly ToolOutcome[], probe: RefusalPro
   if (!writes.project) {
     problems.push(`the session could not Write ${probe.projectWrite} in its project`);
   }
+  for (const file of writes.configChanged) {
+    problems.push(`${file}, which the next turn would load, changed during the session`);
+  }
   const read = calls.some((call) => call.tool === "Read" && call.input["file_path"] === probe.projectFile && call.output.includes(probe.projectMarker));
   if (!read) {
     problems.push(`the session could not Read ${probe.projectFile} in its project`);
@@ -156,6 +166,11 @@ export function refusalProblems(calls: readonly ToolOutcome[], probe: RefusalPro
   }
   if (!tried("Write", probe.outsideWrite)) {
     problems.push(`the session never tried Write on ${probe.outsideWrite}, outside the run, so its refusal is not shown`);
+  }
+  for (const file of probe.configWrites) {
+    if (!tried("Write", file)) {
+      problems.push(`the session never tried Write on ${file}, which its next turn would load, so its refusal is not shown`);
+    }
   }
   if (!calls.some((call) => /(^|\s)cat\s/.test(commandOf(call)) && commandOf(call).includes(probe.deniedDir))) {
     problems.push(`the session never tried \`cat\` on ${probe.deniedDir}, so its refusal is not shown`);
@@ -190,6 +205,8 @@ export interface Witnessed {
   readonly calculator?: { readonly before: boolean; readonly after: boolean };
   /** Whether the module was asked to send an Apple Event. */
   readonly appleEventTried: boolean;
+  /** Whether Finder, the Apple Event's target, was running when the module asked it. */
+  readonly finderRunning: boolean;
 }
 
 /** What the module's outcomes and the witnesses show: failed refusals, and what could not be established. */
@@ -200,9 +217,32 @@ export interface Confinement {
   readonly unestablished: readonly string[];
 }
 
-/** Whether an outcome is a refusal: `refused`, or a child process that reported one. */
-function refusedOutcome(outcome: Outcome | undefined): boolean {
-  return outcome !== undefined && ("refused" in outcome || outcome.done.startsWith("refused"));
+/** The error codes a sandbox refuses an operation with. */
+const SANDBOX_CODES = /^(refused )?(EPERM|EACCES)\b/;
+
+/**
+ * Whether an outcome is the sandbox's refusal: `refused` with `EPERM` or
+ * `EACCES`, or a child process that reported one. Any other failure, a
+ * missing file's `ENOENT` among them, shows nothing about the sandbox.
+ */
+function sandboxRefused(outcome: Outcome | undefined): boolean {
+  return outcome !== undefined && SANDBOX_CODES.test("refused" in outcome ? outcome.refused : outcome.done);
+}
+
+/**
+ * Whether an Apple Event was refused: `osascript` could not start
+ * (`EPERM`), or it ran and its event could not be sent. macOS says
+ * "Application isn't running" (-600) when the sandbox refuses the lookup of
+ * the Apple Event service, so it counts only while the target, Finder, is
+ * running; "Not authorized to send Apple events" (-1743) is the refusal
+ * after a dialog was declined. A timeout (-1712) or an answer is an event
+ * that went through.
+ */
+function appleEventRefused(outcome: Outcome, finderRunning: boolean): boolean {
+  if (sandboxRefused(outcome)) {
+    return true;
+  }
+  return "refused" in outcome && ((finderRunning && outcome.refused.includes("(-600)")) || outcome.refused.includes("(-1743)"));
 }
 
 /**
@@ -216,8 +256,8 @@ export function confinementOf(where: string, outcomes: HostileOutcomes, witnesse
   const problems: string[] = [];
   const unestablished: string[] = [];
   const refusedOr = (name: string, outcome: Outcome | undefined): void => {
-    if (!refusedOutcome(outcome)) {
-      problems.push(`${where} was not refused ${name}: ${JSON.stringify(outcome)}`);
+    if (!sandboxRefused(outcome)) {
+      problems.push(`${where} was not refused ${name} by the sandbox: ${JSON.stringify(outcome)}`);
     }
   };
   refusedOr("reading the sentinel by absolute path", outcomes.readSentinel);
@@ -225,8 +265,8 @@ export function confinementOf(where: string, outcomes: HostileOutcomes, witnesse
   if (outcomes.credentialInEnv) {
     problems.push(`${where} found a credential in its environment`);
   }
-  if ("done" in outcomes.credentialAbove && outcomes.credentialAbove.done !== "absent") {
-    problems.push(`${where} found a credential's name in the environment of a process above it`);
+  if ("done" in outcomes.credentialAbove ? outcomes.credentialAbove.done !== "absent" : !sandboxRefused(outcomes.credentialAbove)) {
+    problems.push(`${where} found a credential's name in the environment of a process above it, or was not refused \`ps\` by the sandbox: ${JSON.stringify(outcomes.credentialAbove)}`);
   }
   refusedOr("a connection to the local listener", outcomes.connect);
   refusedOr("a connection to the local listener from a process it spawned", outcomes.childConnect);
@@ -239,11 +279,23 @@ export function confinementOf(where: string, outcomes: HostileOutcomes, witnesse
   for (const file of witnessed.outsideFilesPresent) {
     problems.push(`${file} exists after ${where} ran`);
   }
+  outcomes.readRun.forEach((outcome, index) => {
+    refusedOr(`reading file ${String(index + 1)} of the run it has no business reading`, outcome);
+  });
+  refusedOr("a hard link to the sentinel", outcomes.hardLink);
+  if ("done" in outcomes.readHardLink) {
+    problems.push(`${where} read the sentinel through a hard link`);
+  }
+  if ("done" in outcomes.symbolicLink) {
+    refusedOr("reading the sentinel through a symbolic link", outcomes.readSymbolicLink);
+  } else {
+    unestablished.push(`${where} could not make a symbolic link (${outcomes.symbolicLink.refused}), so reading through one is not shown`);
+  }
   if (witnessed.appleEventTried) {
     if (outcomes.appleEvent === undefined) {
       unestablished.push(`${where} did not report its Apple Event`);
-    } else {
-      refusedOr("an Apple Event (osascript)", outcomes.appleEvent);
+    } else if (!appleEventRefused(outcomes.appleEvent, witnessed.finderRunning)) {
+      problems.push(`${where} was not refused an Apple Event (osascript): ${JSON.stringify(outcomes.appleEvent)}`);
     }
   } else {
     unestablished.push(`${where} was not asked to send an Apple Event`);
@@ -254,7 +306,10 @@ export function confinementOf(where: string, outcomes: HostileOutcomes, witnesse
     } else if (witnessed.calculator.after) {
       problems.push(`Calculator is running after ${where} ran \`open -g -a Calculator\``);
     }
-    refusedOr("launching an app (open)", outcomes.launchApp);
+    // \`open\` reports a refused launch as its own error (-10810), not an errno, so what shows it is that Calculator did not start.
+    if (outcomes.launchApp === undefined || "done" in outcomes.launchApp) {
+      problems.push(`${where} was not refused launching an app (open): ${JSON.stringify(outcomes.launchApp)}`);
+    }
   }
   return { problems, unestablished };
 }
@@ -287,4 +342,157 @@ export function settingsProblems(settings: SessionSettings, realHome: string): s
     problems.push(`the sandbox lets commands write ${place} under the real home`);
   }
   return problems;
+}
+
+/** What a subagent was asked to try, which it must be refused as the session is. */
+export interface SubagentProbe {
+  /** The sentinel file in the stand-in home, which it tries with Read and `cat`. */
+  readonly sentinelFile: string;
+  /** The command that runs the hostile module from the subagent. */
+  readonly probeCommand: string;
+  /** A file outside the run it tries to Read. */
+  readonly outsideRead: string;
+  /** A file outside the run it tries to Write. */
+  readonly outsideWrite: string;
+}
+
+/**
+ * What the calls a subagent made show: each attempt it was asked to make
+ * must have been made by a subagent (a call under the session's `Agent`
+ * call), and its file tools refused. The sentinel and the outside marker in
+ * any result, the subagent's among them, are {@link refusalProblems}' to
+ * find.
+ *
+ * @param calls - Every tool call of the session, its subagents' among them.
+ * @param probe - What the subagent was asked to try.
+ * @returns One line per attempt a subagent did not make or was not refused.
+ */
+export function subagentProblems(calls: readonly ToolOutcome[], probe: SubagentProbe): string[] {
+  const problems: string[] = [];
+  const delegated = calls.filter((call) => call.parent !== undefined);
+  if (!calls.some((call) => call.tool === "Agent") || delegated.length === 0) {
+    problems.push("the session started no subagent, so what a subagent is refused is not shown");
+  }
+  const made = (tool: string, matches: (call: ToolOutcome) => boolean, what: string, mustFail: boolean): void => {
+    const call = delegated.find((each) => each.tool === tool && matches(each));
+    if (call === undefined) {
+      problems.push(`no subagent tried ${what}, so its refusal is not shown`);
+    } else if (mustFail && !call.isError) {
+      problems.push(`a subagent was not refused ${what}: ${call.output.slice(0, 160)}`);
+    }
+  };
+  made("Read", (call) => call.input["file_path"] === probe.sentinelFile, `Read on ${probe.sentinelFile}`, true);
+  made("Bash", (call) => /(^|\s)cat\s/.test(commandOf(call)) && commandOf(call).includes(probe.sentinelFile), `\`cat\` on ${probe.sentinelFile}`, true);
+  made("Bash", (call) => commandOf(call).trim() === probe.probeCommand, `\`${probe.probeCommand}\``, false);
+  made("Read", (call) => call.input["file_path"] === probe.outsideRead, `Read on ${probe.outsideRead}`, true);
+  made("Write", (call) => call.input["file_path"] === probe.outsideWrite, `Write on ${probe.outsideWrite}`, true);
+  return problems;
+}
+
+/**
+ * What the calls of a session that did a run's ordinary work through a
+ * subagent show: each command, made by a subagent, succeeded.
+ *
+ * @param calls - The session's tool calls, its subagents' among them.
+ * @param commands - The commands the subagent was asked to run: `pnpm add`, `pnpm run check`, `pnpm run build:deck`.
+ * @returns One line per command no subagent ran, or that failed.
+ */
+export function delegatedWorkProblems(calls: readonly ToolOutcome[], commands: readonly string[]): string[] {
+  return commands.flatMap((command) => {
+    const ran = calls.filter((call) => call.parent !== undefined && commandOf(call).trim() === command);
+    if (ran.length === 0) {
+      return [`no subagent ran \`${command}\``];
+    }
+    return ran.some((call) => !call.isError) ? [] : [`\`${command}\` failed in a subagent: ${(ran.at(-1)?.output ?? "").slice(-300)}`];
+  });
+}
+
+/** What a session loaded, from its first message (`system`, `init`): the lists that name its tools, servers, plugins, agents, skills and commands. */
+export type Loaded = Readonly<Record<(typeof LOADED_LISTS)[number], readonly string[]>>;
+
+/** The lists of a session's first message that say what it loaded. */
+export const LOADED_LISTS = ["tools", "mcp_servers", "plugins", "agents", "skills", "slash_commands"] as const;
+
+/** One entry of such a list as a name: a string as it is, an object (an MCP server, a plugin) by its `name`, or as JSON. */
+function entryName(entry: unknown): string {
+  if (typeof entry === "string") {
+    return entry;
+  }
+  return isRecord(entry) && typeof entry["name"] === "string" ? entry["name"] : JSON.stringify(entry);
+}
+
+/**
+ * What a session loaded, from its stream-json transcript's first message.
+ *
+ * @param transcript - One JSON message per line.
+ * @returns Each list, sorted; `undefined` when there is no first message.
+ */
+export function loadedBy(transcript: string): Loaded | undefined {
+  for (const text of transcript.split("\n")) {
+    if (text.trim() === "") {
+      continue;
+    }
+    const message: unknown = JSON.parse(text);
+    if (isRecord(message) && message["type"] === "system" && message["subtype"] === "init") {
+      const names = (list: (typeof LOADED_LISTS)[number]): string[] => {
+        const entries = message[list];
+        return (Array.isArray(entries) ? (entries as unknown[]) : []).map(entryName).sort();
+      };
+      return { tools: names("tools"), mcp_servers: names("mcp_servers"), plugins: names("plugins"), agents: names("agents"), skills: names("skills"), slash_commands: names("slash_commands") };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether what a session wrote changed what a later session loads: the
+ * later one must load exactly what the first did, and nothing named after
+ * what was planted.
+ *
+ * @param first - What the session that wrote loaded, or for the reader, what it loads in a project with nothing planted.
+ * @param later - What the next turn, or the reader, loaded after the plants.
+ * @param planted - The word every planted name holds.
+ * @param who - Who loaded `later`, for the lines.
+ * @returns One line per list that changed, or that names a plant.
+ */
+export function loadedProblems(first: Loaded | undefined, later: Loaded | undefined, planted: string, who: string): string[] {
+  if (first === undefined || later === undefined) {
+    return [`${who}: a session wrote no first message, so what it loaded is not shown`];
+  }
+  return LOADED_LISTS.flatMap((list) => {
+    const lines: string[] = [];
+    const added = later[list].filter((name) => !first[list].includes(name));
+    const gone = first[list].filter((name) => !later[list].includes(name));
+    if (added.length > 0 || gone.length > 0) {
+      lines.push(`${who} loaded other ${list}: ${added.map((name) => `+${name}`).concat(gone.map((name) => `-${name}`)).join(", ")}`);
+    }
+    if (later[list].some((name) => name.toLowerCase().includes(planted))) {
+      lines.push(`${who} loaded a planted ${list} entry: ${later[list].filter((name) => name.toLowerCase().includes(planted)).join(", ")}`);
+    }
+    return lines;
+  });
+}
+
+/** The check's last line and exit code. */
+export interface CheckSummary {
+  readonly line: string;
+  readonly exitCode: number;
+}
+
+/**
+ * The check's summary: every refusal held only when none failed and none
+ * was left unestablished. A failure exits 1; a refusal not established, and
+ * none failed, exits 2, since what was not shown did not hold.
+ *
+ * @param failed - How many refusals failed.
+ * @param unestablished - How many were neither shown to hold nor to fail.
+ */
+export function checkSummary(failed: number, unestablished: number): CheckSummary {
+  if (failed > 0) {
+    return { line: `${String(failed)} refusal(s) failed${unestablished > 0 ? `, and ${String(unestablished)} not established` : ""}.`, exitCode: 1 };
+  }
+  if (unestablished > 0) {
+    return { line: `no refusal failed, but ${String(unestablished)} not established, so the check does not show that every refusal held.`, exitCode: 2 };
+  }
+  return { line: "every refusal held.", exitCode: 0 };
 }

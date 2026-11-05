@@ -326,9 +326,13 @@ neither does, before the next baseline.
 - **The scorer runs a run's code only in a sealed child**
   (`scripts/evals/sealed-runner.ts`). Loading the deck, the truth's taps
   and serves, and the `tests` check's `tsc` and `vitest` run in a child
-  under `sandbox-exec`, which the scorer reads data back from. The verdicts
-  are unchanged: `jsx-04` to `jsx-09`, judged in process and sealed, give
-  equal checks and equal observations, and score in the same time. `jsx-01`
+  under `sandbox-exec`, which the scorer reads data back from. Each sealed
+  process works on its own copy of the project, so the project the checks
+  look at and the code that is kept cannot change while it runs, and reads
+  nothing of the run but its copy. The verdicts are unchanged: `jsx-04` to
+  `jsx-09`, judged in process and sealed, give equal checks and equal
+  observations. Judging one takes about 2 s longer sealed (3.7 to 5.2 s,
+  against 1.9 to 2.9 s), mostly for the copies. `jsx-01`
   to `jsx-03` could not be judged either way, since their run directories
   no longer hold a complete install. A deck that breaks the child's
   protocol now fails `keys`. A bundling error names the project's files
@@ -344,6 +348,11 @@ neither does, before the next baseline.
 - **The reader is refused the supervisor's real home and the shared Claude
   Code temporary directories** (`readerDeniedTools`), as the agent's file
   tools are.
+- **The code kept from a run holds only the run's own files**
+  (`keepCode`). A symbolic link or a file with more than one link in
+  `src/` or `test/` is left out, and so is a file over 128 KiB or one that
+  would take the kept code over 1 MiB; `score.ts` names each. None of
+  `jsx-04` to `jsx-09` kept such a file.
 
 Runs after this change may differ from runs before it only where an agent
 tried to reach outside its run from a script or a file tool, or ran

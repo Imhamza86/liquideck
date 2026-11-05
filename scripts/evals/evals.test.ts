@@ -363,6 +363,28 @@ describe("where the agent's session reaches", () => {
     expect(given("--disallowedTools", args)[0]?.split(",")).toContain(`Read(/${homedir()}/**)`);
   });
 
+  it("leaves nothing a session can write that its next turn or the reader loads: their configuration and the plugin lie outside every place it writes, and both load only those (seal review 6)", () => {
+    const reader = readerArgs(paths, "claude-sonnet-5-5", {});
+    // A shell command writes where the sandbox allows and in its working directory, the project; the file tools write in the project, and are denied deck-kit.
+    const writes = [...SETTINGS.sandbox.filesystem.allowWrite, paths.project];
+    const loaded = [paths.agentConfig, paths.readerConfig, paths.reader, paths.deckKit];
+    const within = (inner: string, outer: string): boolean => {
+      const inside = relative(outer, inner);
+      return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside));
+    };
+    expect(writes.flatMap((place) => loaded.filter((each) => within(each, place) || within(place, each)).map((each) => `${place} holds or lies in ${each}`))).toEqual([]);
+    expect(agentDeniedTools(paths, "/Users/someone")).toContain(`Edit(/${paths.deckKit}/**)`);
+    for (const each of [args, agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS), reader]) {
+      // Only the configuration directory's settings: none from the project's `.claude/` or the home's, and no MCP server but those named on the command line, which is none.
+      expect(given("--setting-sources", each)).toEqual(["user"]);
+      expect(each).toContain("--strict-mcp-config");
+      expect(given("--mcp-config", each)).toEqual([]);
+      expect(given("--plugin-dir", each)).toEqual([paths.deckKit]);
+    }
+    expect(agentSessionEnv(paths, { PATH: "/usr/bin", ANTHROPIC_API_KEY: "key" })["CLAUDE_CONFIG_DIR"]).toBe(paths.agentConfig);
+    expect(sessionEnv(paths.readerConfig, paths.readerHome, { PATH: "/usr/bin", ANTHROPIC_API_KEY: "key" })["CLAUDE_CONFIG_DIR"]).toBe(paths.readerConfig);
+  });
+
   it("gives a resumed turn the same reach as the first", () => {
     const resumed = agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS);
     expect(given("--add-dir", resumed)).toEqual(given("--add-dir", args));
