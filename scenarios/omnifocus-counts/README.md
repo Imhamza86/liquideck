@@ -455,3 +455,13 @@ Runs before and after this change are not directly comparable on action
 placement, app-matching claims, missing-secret display or the research
 workflow. The runner, rubric and persona are unchanged; past results stay
 as recorded and are not rescored.
+
+### 2026-11-05: places catches direct openUrl use outside sources
+
+The mechanical `places` check now restricts `@liquideck/core`'s `openUrl`
+to `src/sources/`, including named imports, aliases, named re-exports and
+namespace members. A direct `openUrl` in a key now fails `places`; the key
+can import a named helper from the app's source instead. The check cannot
+establish who owns an arbitrary URL string and does not judge URL construction.
+A run's `places` verdict before and after this change is not directly
+comparable. Checkpoint 9 is unchanged. Past results are not rescored.

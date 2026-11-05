@@ -201,11 +201,31 @@ describe("checkPlaces", () => {
       ).toEqual([]);
     });
 
-    it("lets a source or a key fire openUrl, an action the core ships ready-made rather than one it makes", async () => {
+    it.each([
+      ['import { openUrl } from "@liquideck/core";\n', 1, "imports"],
+      ['import { openUrl as launch } from "@liquideck/core";\n', 1, "imports"],
+      ['import * as core from "@liquideck/core";\nexport const launch = core.openUrl;\n', 2, "imports"],
+      ['export { openUrl } from "@liquideck/core";\n', 1, "re-exports"],
+      ['export { openUrl as launch } from "@liquideck/core";\n', 1, "re-exports"],
+    ])("keeps openUrl in src/sources/: %s", async (text, line, how) => {
+      const violations = await violationsWith({ "src/keys/forecast.tsx": text });
+      expect(brief(violations)).toEqual([`src/keys/forecast.tsx:${String(line)} made-in-its-place ${how} openUrl from @liquideck/core`]);
+      expect(violations[0]?.remedy).toContain("src/sources/");
+    });
+
+    it("lets a source make an openUrl action and a key import its named helper", async () => {
       expect(
         await violationsWith({
-          "src/sources/omnifocus.ts": 'import { openUrl } from "@liquideck/core";\nexport const openForecast = () => openUrl("omnifocus:///forecast");\n',
-          "src/keys/forecast.tsx": 'import { Words, key, openUrl } from "@liquideck/core";\nexport const forecast = key({ show: () => <Words text="Forecast" />, tap: openUrl("omnifocus:///forecast") });\n',
+          "src/sources/omnifocus.ts": 'import { openUrl } from "@liquideck/core";\nexport const openForecast = () => openUrl("sentinel:///forecast");\n',
+          "src/keys/forecast.tsx": 'import { Words, key } from "@liquideck/core";\nimport { openForecast } from "../sources/omnifocus.js";\nexport const forecast = key({ show: () => <Words text="Forecast" />, tap: openForecast() });\n',
+        }),
+      ).toEqual([]);
+    });
+
+    it("leaves type-only openUrl bindings and arbitrary URL strings unjudged", async () => {
+      expect(
+        await violationsWith({
+          "src/keys/types.ts": 'import type { openUrl } from "@liquideck/core";\nexport type Launch = typeof openUrl;\nexport { type openUrl as LaunchAction } from "@liquideck/core";\nexport const url = "sentinel:///forecast";\n',
         }),
       ).toEqual([]);
     });

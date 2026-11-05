@@ -56,8 +56,8 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   imports nothing from `src/keys/`, `src/state/`, `src/roles.ts`,
  *   `src/style.ts` or `src/deck.ts`, not even a type.
  * - `made-in-its-place`: these functions of `@liquideck/core` are taken
- *   only where what they make lives: `defineSource`, `defineFeed`,
- *   `defineActions` and `action` in `src/sources/`; `key`, `dial`,
+ *   only where their responsibility lives: `defineSource`, `defineFeed`,
+ *   `defineActions`, `action` and `openUrl` in `src/sources/`; `key`, `dial`,
  *   `stripLayer` and `container` in `src/keys/`; `state` in `src/state/`
  *   or `src/keys/`; `defineRoles` in `src/roles.ts`; `defineStyle` in
  *   `src/style.ts`; `defineDeck` and `page` in `src/deck.ts`. Every other
@@ -74,7 +74,8 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   (`core["action"]`) or through another name for the namespace
  *   (`const c = core; c.action`); a dynamic `import("@liquideck/core")` or
  *   `require`; and the package reached through another module that
- *   re-exports it.
+ *   re-exports it. The check cannot establish which app owns an arbitrary
+ *   URL string, so it does not judge URL construction or string contents.
  * - `only-sources-and-actions-reach-the-world`: outside `src/sources/`,
  *   which holds the sources and their actions, no module imports
  *   `child_process`, `http`, `https` or `http2` (with or without the
@@ -171,6 +172,11 @@ const PLACED_FUNCTIONS: readonly { readonly names: readonly string[]; readonly p
     names: ["defineActions", "action"],
     places: ["src/sources/"],
     remedy: "Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.",
+  },
+  {
+    names: ["openUrl"],
+    places: ["src/sources/"],
+    remedy: "App URL actions are written beside the source for that app, in src/sources/; a key imports a named helper and returns its action from a press.",
   },
   {
     names: ["key", "dial", "stripLayer", "container"],

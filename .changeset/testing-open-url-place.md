@@ -1,0 +1,8 @@
+---
+"@liquideck/testing": patch
+---
+
+Restrict `@liquideck/core`'s `openUrl` to `src/sources/` in the places check,
+including named imports, aliases, named re-exports and namespace members.
+Keys import a named helper from the app's source to fire its URL action.
+Arbitrary URL strings and their construction are not judged.
