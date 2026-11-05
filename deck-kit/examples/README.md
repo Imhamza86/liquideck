@@ -20,6 +20,7 @@ What it shows, and which skill explains it:
 | `src/keys/cascade.tsx` | a container keyed by its item, owning its state | `the-model` |
 | `src/keys/ops.tsx`, `src/keys/grid.ts` | coupling decided by where state is made | `the-model` |
 | `src/keys/focus.tsx`, `src/keys/meter.tsx` | a key and a dial reading the same data; a component of SVG | `draw-a-key` |
+| `test/focus.test.ts` | a picture of the deck's own, asserted through its projection | `build-a-key` |
 | `src/keys/toast.tsx` | a strip layer with declared motion | `draw-a-key` |
 | `src/keys/night.tsx`, `src/keys/pages.tsx` | a key sending a message; a key placed on two pages | `build-a-key` |
 | `src/roles.ts`, `src/style.ts` | the deck style, a table by look and role | `draw-a-key` |

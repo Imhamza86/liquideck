@@ -394,10 +394,9 @@ describe("a project started from the starter, outside this repository", () => {
   it("is where an eval run of the starter's fixture starts: the prepared project is the starter and what the eval adds", async () => {
     const starter = await readProjectFiles(join(ROOT, STARTER_DIR));
     const prepared = new Map(await readProjectFiles(evalProject));
-    // The eval adds its statement, the lockfile of its install, and its tarballs in place of the registry above the starter's own settings.
-    for (const added of ["CLAUDE.md", "pnpm-lock.yaml"]) {
-      expect(prepared.delete(added), added).toBe(true);
-    }
+    // The eval adds the lockfile of its install, and its tarballs in place of the registry above the starter's own settings; no instruction file of its own, which would tell the agent it is measured.
+    expect(prepared.has("CLAUDE.md")).toBe(false);
+    expect(prepared.delete("pnpm-lock.yaml")).toBe(true);
     const own = starter.get("pnpm-workspace.yaml")?.toString("utf8") ?? "";
     const workspace = prepared.get("pnpm-workspace.yaml")?.toString("utf8") ?? "";
     expect(own).toContain("allowBuilds:");

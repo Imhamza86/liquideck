@@ -41,6 +41,10 @@ declare module "@ofocus/sdk" {
     | { kind: "ids"; ids: string[] };
 
   export interface TaskQueryOptions {
+    all?: boolean | undefined;
+    fields?: string[] | undefined;
+    effectivelyCompleted?: boolean | undefined;
+    effectivelyDropped?: boolean | undefined;
     limit?: number | undefined;
     notCompleted?: boolean | undefined;
     notDropped?: boolean | undefined;

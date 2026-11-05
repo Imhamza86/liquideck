@@ -23,7 +23,10 @@ The elements are `g`, `rect`, `circle`, `ellipse`, `line`, `path`, `polygon`,
 `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop` and
 `clipPath`. They share paint (`fill`, `stroke`, `strokeWidth`,
 `strokeLinecap`, `strokeDasharray`), `opacity`, a static `transform` and a
-`clipPath`. Colours are hex. There is no canvas: anything the parts do not
+`clipPath`. Colours are hex. A face component types a colour it takes as
+`Color` (`#${string}`) from `@liquideck/core`, or as `Paint` when it may
+also be `"none"` or a gradient. A plain `string` is refused by `fill` and
+`stroke`, so a props type that says `string` does not compile. There is no canvas: anything the parts do not
 draw is drawn as shapes, and even a game is many small positioned shapes.
 
 ## The parts
@@ -40,15 +43,21 @@ deck style relies on:
 - `Animate` and `Breathe`: motion (below).
 
 A picture the parts do not draw is a component of your own, written once
-and drawn by every control that needs it:
+and drawn by every control that needs it. Draw it on the key's black, with
+no background rectangle of its own, and paint first what is in the
+picture's colour: the deck style's `recolor` repaints every paint but
+black, and a test reads the picture's main colour as its first paint that
+is not black, so a tinted or grey background would be both. Draw it dimmed
+with an `opacity` on a group around it, so a test reads it as dimmed. A
+test asserts its look through its projection (`build-a-key`, step 6):
 
 From [`src/keys/meter.tsx`](../../examples/src/keys/meter.tsx):
 
 ```tsx
-export function Meter({ share, color, text }: { readonly share: number; readonly color: Color; readonly text: string }) {
+export function Meter({ share, color, text, lit }: { readonly share: number; readonly color: Color; readonly text: string; readonly lit: boolean }) {
   return (
-    <g>
-      <path d={arc(1)} stroke="#3a3a3c" strokeWidth={10} strokeLinecap="round" fill="none" />
+    <g opacity={lit ? 1 : DIM}>
+      <path d={arc(1)} stroke={color} opacity={TRACK} strokeWidth={10} strokeLinecap="round" fill="none" />
       {share > 0 && <path d={arc(Math.min(share, 1))} stroke={color} strokeWidth={10} strokeLinecap="round" fill="none" />}
       <text x={100} y={96} textAnchor="middle" fontSize={18} fill="#ffffff">
         {text}

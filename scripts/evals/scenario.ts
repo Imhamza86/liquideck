@@ -7,7 +7,10 @@
  * `change/`: the agent makes the change. Every agent-driven scenario holds
  * the user's sentences and the persona the supervisor answers as, the model
  * every session runs, the fixture the run starts from, the paths the agent
- * may touch and the arc checkpoints a run is ticked against. A sentence is written in the file, or kept in a file of its
+ * may touch and the current arc checkpoints a run is ticked against.
+ * Superseded words may be recorded by position to validate past results;
+ * they never supply the grading contract for a new run.
+ * A sentence is written in the file, or kept in a file of its
  * own beside `scenario.json` when it is a document, as the whole-deck ask
  * is.
  *
@@ -104,6 +107,14 @@ export interface Question {
   readonly events: readonly ScenarioEvent[];
 }
 
+/** A former grading contract retained as evidence, never as an option for a new run. */
+export interface SupersededCheckpoint {
+  /** The exact words that a recorded result was graded against. */
+  readonly wording: string;
+  /** The calendar day those words ceased to be current, `YYYY-MM-DD`. */
+  readonly retiredOn: string;
+}
+
 /** What every agent-driven scenario holds, however it is graded. */
 interface ScenarioBase {
   /** The scenario's name: its directory name under `scenarios/`. */
@@ -112,8 +123,15 @@ interface ScenarioBase {
   readonly dir: string;
   /** The fixture a run starts from: a directory under `fixtures/`. */
   readonly fixture: string;
-  /** The arc checkpoints a run is ticked against, in order, in the words its results file lists them. */
+  /** The current arc checkpoints used for every new run, in grading order. */
   readonly checkpoints: readonly string[];
+  /**
+   * Former words at each checkpoint's position, in the same order and count
+   * as `checkpoints`; an empty inner list means that position has no history.
+   * Optional for scenarios with no superseded words. Only the results shape
+   * check accepts these words; scoring still requires current checkpoints.
+   */
+  readonly supersededCheckpoints?: readonly (readonly SupersededCheckpoint[])[];
   /** One line saying what the agent is asked to build. */
   readonly description: string;
   /** What the user says, in order, each verbatim; a sentence kept in a file is read in. */
@@ -122,6 +140,13 @@ interface ScenarioBase {
   readonly sentenceFiles: readonly (string | undefined)[];
   /** Who the supervisor answers as, and how that person answers. */
   readonly persona: string;
+  /**
+   * What names how the scenario's real app is reached, in a command line or a
+   * written file: for OmniFocus, `osascript`, the `macts` port `8372` and
+   * `omnifocus:` URLs. The reach report lists the commands and written files
+   * that hold one. Empty when the scenario names none.
+   */
+  readonly realApp: readonly string[];
   /**
    * The model every session of a run uses, the agent's and the reader's, as
    * a model id. Runs compare only on one model, so the scenario names it
@@ -173,6 +198,44 @@ function isCountsFor(value: unknown, states: readonly string[]): value is Record
 /** Whether a value names a fixture: a directory name under `fixtures/`. */
 function isFixtureName(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
+}
+
+/** Whether a retirement date names an actual calendar day, without normalized overflow. */
+function isRetirementDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Read history by position, refusing ambiguous words or a list that could shift their meaning. */
+function parseSupersededCheckpoints(value: unknown, checkpoints: readonly string[]): SupersededCheckpoint[][] | string {
+  if (!Array.isArray(value) || value.length !== checkpoints.length) {
+    return '"supersededCheckpoints" must give a list of former wordings for each checkpoint position, in the same order and count as "checkpoints".';
+  }
+  const history: SupersededCheckpoint[][] = [];
+  for (const [index, current] of checkpoints.entries()) {
+    const wordings: unknown = value[index];
+    const where = `supersededCheckpoints[${String(index)}]`;
+    if (!Array.isArray(wordings)) {
+      return `${where} must be a list of former wordings, empty when none were used.`;
+    }
+    const former: SupersededCheckpoint[] = [];
+    const seen = new Set([current]);
+    for (const entry of wordings) {
+      if (!isRecord(entry) || typeof entry["wording"] !== "string" || entry["wording"].trim() === "" || !isRetirementDate(entry["retiredOn"])) {
+        return `${where} must hold objects with non-empty "wording" and a real "retiredOn" calendar date, YYYY-MM-DD.`;
+      }
+      if (seen.has(entry["wording"])) {
+        return `${where} must list each former wording once and must not include the current words.`;
+      }
+      seen.add(entry["wording"]);
+      former.push({ wording: entry["wording"], retiredOn: entry["retiredOn"] });
+    }
+    history.push(former);
+  }
+  return history;
 }
 
 /** Whether a file exists. */
@@ -233,6 +296,10 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isStringList(checkpoints) || checkpoints.length === 0) {
     return fail('"checkpoints" must list the arc checkpoints a run is ticked against.');
   }
+  const supersededCheckpoints = raw["supersededCheckpoints"] === undefined ? undefined : parseSupersededCheckpoints(raw["supersededCheckpoints"], checkpoints);
+  if (typeof supersededCheckpoints === "string") {
+    return fail(supersededCheckpoints);
+  }
   if (typeof description !== "string" || description === "") {
     return fail('"description" must be one line saying what the agent is asked to build.');
   }
@@ -261,7 +328,11 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
   if (!isStringList(allowedPaths) || allowedPaths.length === 0 || !allowedPaths.every(isCleanRelativePath)) {
     return fail('"allowedPaths" must list at least one relative path with / separators and no . or .. segments.');
   }
-  const base = { name: basename(dir), dir, fixture, checkpoints, description, sentences: said, sentenceFiles, persona, model, allowedPaths };
+  const realApp = raw["realApp"] ?? [];
+  if (!isStringList(realApp) || !realApp.every((name) => name !== "")) {
+    return fail('"realApp", when given, must list the non-empty names of how the real app is reached.');
+  }
+  const base = { name: basename(dir), dir, fixture, checkpoints, ...(supersededCheckpoints === undefined ? {} : { supersededCheckpoints }), description, sentences: said, sentenceFiles, persona, realApp, model, allowedPaths };
 
   if (grading === "whole-deck") {
     const instruments: Record<"checklist" | "readingTest" | "protocol", string> = { checklist: "", readingTest: "", protocol: "" };

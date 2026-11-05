@@ -23,14 +23,14 @@
  * reads the sources and nothing else.
  */
 
-import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { isDeepStrictEqual, promisify } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 
 import { checkPlaces, formatPlaceViolation } from "@liquideck/testing";
 
 import { DECK_AT, PAGE, firedJson, projectionJson } from "./deck.ts";
 import type { LoadedDeck, RuntimeTestDeck } from "./deck.ts";
+import type { ProjectRunner } from "./project-runner.ts";
 import { isAllowedPath, slotName } from "./scenario.ts";
 import type { ExpectedKey, ExpectedShow, ScenarioEvent } from "./scenario.ts";
 import type { ChangedPaths } from "./workdir.ts";
@@ -54,27 +54,6 @@ export interface CheckResult {
    * expected and what was found.
    */
   readonly message: string;
-}
-
-const run = promisify(execFile);
-
-/**
- * Run a command inside the work copy and capture its output.
- *
- * The environment is passed through except for Vitest's own variables, so a
- * nested test run never mistakes itself for a worker of the outer one.
- *
- * @returns `ok` and the combined output.
- */
-async function runInWorkdir(workdir: string, args: readonly string[]): Promise<{ ok: boolean; output: string }> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")));
-  try {
-    const { stdout, stderr } = await run(process.execPath, [...args], { cwd: workdir, env, maxBuffer: 64 * 1024 * 1024 });
-    return { ok: true, output: stdout + stderr };
-  } catch (error: unknown) {
-    const failed = error as { stdout?: string; stderr?: string; message?: string };
-    return { ok: false, output: (failed.stdout ?? "") + (failed.stderr ?? "") || (failed.message ?? String(error)) };
-  }
 }
 
 /** The last lines of a command's output, for a failure message. */
@@ -239,19 +218,22 @@ export async function checkKeys(loaded: LoadedDeck, keys: readonly ExpectedKey[]
  * Check that the project type-checks and its tests pass.
  *
  * Runs the project's `tsc -p tsconfig.json` and `vitest run`, the same
- * commands its `check:types` and `test` scripts run, inside the work copy.
+ * commands its `check:types` and `test` scripts run, inside the project. Both
+ * come from the project's own `node_modules`, so both are the project's code,
+ * and both run through the runner (see `./project-runner.ts`).
  *
- * @param workdir - The work copy, after the change.
+ * @param runner - Runs the project's code.
  * @returns The verdict, with the tail of the failing tool's output.
  */
-export async function checkTests(workdir: string): Promise<CheckResult> {
+export async function checkTests(runner: ProjectRunner): Promise<CheckResult> {
+  const workdir = runner.project;
   const tsc = join(workdir, "node_modules", "typescript", "bin", "tsc");
-  const typed = await runInWorkdir(workdir, [tsc, "-p", "tsconfig.json"]);
+  const typed = await runner.node([tsc, "-p", "tsconfig.json"]);
   if (!typed.ok) {
     return { check: "tests", ok: false, message: `tests: tsc -p tsconfig.json failed:\n${tail(typed.output)}` };
   }
   const vitest = join(workdir, "node_modules", "vitest", "vitest.mjs");
-  const tested = await runInWorkdir(workdir, [vitest, "run"]);
+  const tested = await runner.node([vitest, "run"]);
   if (!tested.ok) {
     return { check: "tests", ok: false, message: `tests: vitest run failed:\n${tail(tested.output)}` };
   }

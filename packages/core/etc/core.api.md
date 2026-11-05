@@ -529,6 +529,9 @@ export function page(name: string, placed: readonly Placement[]): Page;
 export type Paint = Color | "none" | `url(#${string})`;
 
 // @public
+export function parseDate(value: unknown): Date | undefined;
+
+// @public
 export interface Placement {
     readonly kind: "placement";
 }
@@ -735,6 +738,7 @@ export interface TreeProjection {
     readonly color: Color | undefined;
     readonly glow: number;
     readonly moves: TreeMotion | undefined;
+    readonly textOpacity: number | undefined;
     readonly texts: readonly string[];
 }
 

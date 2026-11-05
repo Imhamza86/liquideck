@@ -2,14 +2,22 @@
 
 Read this before you search. It says, for a scriptable Mac app, which route
 to take to its data and its actions, in what order, what the user will be
-asked to allow on each route, and what no route can do. Search (GitHub, npm,
-the app's own automation documentation) covers only what this guide does
-not: the packages that matter most for this problem rank far below unrelated
-results in search, which is why the guide exists.
+asked to allow on each route, and what no route can do. It settles which
+package to use, so search for packages (GitHub, npm) only where it has no
+answer: the packages that matter most for this problem rank far below
+unrelated results in search, which is why the guide exists. It does not
+settle what the software can do. An entry records what its author needed on
+the day it was written, so the research skill's five areas are explored
+either way.
 
 The guide is for the agents in deck-kit. The designer reads it when a user
-asks for a key that shows or acts on an app; the curator owns it and adds an
-entry when a deck needs an app it does not cover.
+asks for a key that shows or acts on an app. The installed guide is
+read-only: the curator keeps missing entries and corrections in the deck
+project's `notes/integrations.md`, with evidence and what remains unverified.
+The designer keeps `notes/marketplace.md`. Each writes only their own note.
+The orchestrating agent reads both notes in full before writing the proposal;
+the designer reads both notes in full before building, so findings remain
+available for the rest of the session.
 
 ## The order for a scriptable Mac app
 
@@ -36,8 +44,8 @@ for any later one in the project.
    routes could not do. Unscoped, untyped, and invisible to anything that
    audits what the deck may do.
 
-The route an entry recommends for each thing the scenario needs is in that
-entry; the order above is the rule the entry applies.
+Each entry says which route suits which job; the order above is the rule it
+applies.
 
 ## Design time versus runtime
 
@@ -52,7 +60,7 @@ kinds of tool must not be confused:
   write realistic test data. That look is read-only, through a route whose
   read scope the tool enforces (for OmniFocus, `macts` with a key granted
   only `omnifocus:tasks:list`, not `@ofocus/mcp`), and only after the user
-  agrees in the conversation. In an eval run the test data stands in for it.
+  agrees in the conversation.
 - **Runtime dependencies** are libraries the source client in
   `src/sources/` imports: `@macts/omnifocus`, `@ofocus/sdk`. The deck's
   tests never touch the real app: a test serves each source's data itself

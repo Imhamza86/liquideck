@@ -1,7 +1,7 @@
 /**
  * The focus timer's key and dial 6: two views of one timer. The timer is
  * data (../sources/focus.ts), so the two cannot disagree. The look is a
- * table by status, one ring, and a ternary for the text.
+ * table by status, one ring or one meter, and a ternary for the text.
  */
 import { Ring, dial, key, type Press, type View } from "@liquideck/core";
 import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus } from "../sources/focus.js";
@@ -49,9 +49,10 @@ export const focusKey = key({
 export const focusDial = dial({
   read: readFocus,
   role: roles.focus,
-  show: ({ status, left, lengthMs }) => (
-    <Meter share={status === "stopped" ? 0 : 1 - left / lengthMs} color={STATUS[status].color} text={status === "done" ? "done" : `${STATUS[status].label} ${mmss(left)}`} />
-  ),
+  show: ({ status, left, lengthMs }) => {
+    const { color, label, lit } = STATUS[status];
+    return <Meter share={status === "stopped" ? 0 : 1 - left / lengthMs} color={color} text={status === "done" ? "done" : `${label} ${mmss(left)}`} lit={lit} />;
+  },
   turn: (ticks, { status }) => (status === "stopped" ? focusLength.lengthen(ticks) : undefined),
   press: startPause,
   hold: resetFocus(),

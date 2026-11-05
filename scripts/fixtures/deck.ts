@@ -6,22 +6,21 @@
  * and starts the deck headless with the project's own `startDeck` (from
  * `@liquideck/testing`), so the framework that runs is the one the
  * project installed. The test deck serves data only when told to, records
- * every action and runs none, so nothing real is touched.
+ * every action and runs none, so nothing real is touched. This module is the
+ * shape of what is loaded ({@link LoadedDeck}) and how a look and an action
+ * are written as JSON; loading is `./load-deck.ts`'s, since loading runs the
+ * project's code in the process that loads it.
  *
  * What a key shows is a drawing tree, too detailed to compare whole, so a
- * runner compares it through the drawing side's projection (`projectTree`):
- * its texts, its main colour, its glow and whether it moves, written as
- * plain JSON ({@link ProjectionJson}).
+ * runner compares it through the drawing side's projection (`projectTree`),
+ * the one a project's own tests assert through: its texts, its main colour,
+ * its glow and whether it moves, written as plain JSON
+ * ({@link ProjectionJson}). The projection's `textOpacity` is left out, because
+ * neither a reader's prediction nor a scenario's expected look states it.
  *
  * The recorded scenarios (`./checks.ts`) and the evals (`../evals/`) both
  * drive a deck through this module.
  */
-import { readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
-
-import { build } from "esbuild";
-
 import { isRecord } from "./scenario.ts";
 
 /** The local time every runner starts a deck at, as the project's own tests start theirs: a Monday morning. */
@@ -98,75 +97,12 @@ export function isRuntimeSource(value: unknown): value is RuntimeSource {
   return typeof name === "string" && typeof patch === "function" && typeof shape === "object" && shape !== null && !Array.isArray(shape);
 }
 
-/** Every module file under a directory, `.ts` and `.tsx`, declarations and tests left out. */
-async function moduleFiles(dir: string): Promise<string[]> {
-  const entries = await readdir(dir, { withFileTypes: true, recursive: true });
-  return entries
-    .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.d\.ts$|\.test\.tsx?$/.test(entry.name))
-    .map((entry) => join(entry.parentPath, entry.name))
-    .sort();
-}
-
-/**
- * Bundle and import a user project: its deck, every module under `src/`,
- * and its own test deck and projection.
- *
- * The entry is written as text and resolved from the project, so the
- * framework comes from the project's `node_modules`, and esbuild reads the
- * project's `tsconfig.json`, so JSX goes through the project's own
- * `jsxImportSource`. The bundle is imported with a fresh query string, so a
- * re-run in the same process never sees a cached module.
- *
- * @param project - The project, with `src/deck.ts` or `src/deck.tsx`.
- * @param bundleFile - Where to write the bundle.
- * @returns The deck, the sources and the runtime.
- * @throws Error when bundling fails, there is no deck module, or the bundle
- * lacks what the harness needs.
- */
-export async function loadDeck(project: string, bundleFile: string): Promise<LoadedDeck> {
-  const files = await moduleFiles(join(project, "src"));
-  const deckFile = files.find((file) => /^src\/deck\.tsx?$/.test(relative(project, file)));
-  if (deckFile === undefined) {
-    throw new Error("the project has no src/deck.ts or src/deck.tsx to default-export its deck.");
-  }
-  const specifier = (file: string): string => JSON.stringify(`./${relative(project, file)}`);
-  const contents = [
-    `export { default as deck } from ${specifier(deckFile)};`,
-    `export { startDeck } from "@liquideck/testing";`,
-    `export { projectTree } from "@liquideck/core";`,
-    ...files.map((file, index) => `import * as m${String(index)} from ${specifier(file)};`),
-    `export const modules = [${files.map((_, index) => `m${String(index)}`).join(", ")}];`,
-  ].join("\n");
-  await build({
-    stdin: { contents, resolveDir: project, sourcefile: "eval-entry.ts", loader: "ts" },
-    tsconfig: join(project, "tsconfig.json"),
-    outfile: bundleFile,
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    logLevel: "silent",
-  });
-  const url = pathToFileURL(bundleFile);
-  url.searchParams.set("t", String(Date.now()) + String(Math.random()));
-  const loaded = (await import(url.href)) as Record<string, unknown>;
-  const { deck, startDeck, projectTree, modules } = loaded;
-  if (deck === undefined) {
-    throw new Error(`${relative(project, deckFile)} has no default export, so there is no deck to mount.`);
-  }
-  if (typeof startDeck !== "function" || typeof projectTree !== "function" || !Array.isArray(modules)) {
-    throw new Error("the project's @liquideck/testing and @liquideck/core do not export startDeck and projectTree.");
-  }
-  const exported: unknown[] = (modules as unknown[]).flatMap((module) => (typeof module === "object" && module !== null ? (Object.values(module) as unknown[]) : []));
-  const sources = [...new Set(exported.filter(isRuntimeSource))];
-  return { deck, sources, startDeck: startDeck as LoadedDeck["startDeck"], projectTree: projectTree as LoadedDeck["projectTree"] };
-}
-
 // ---------------------------------------------------------------- the projection, as JSON
 
 /**
- * A key's look as the reader predicts it and the runner compares it: the
- * drawing side's projection (`projectTree`) written as plain JSON.
+ * A key's look as the reader predicts it and the runner compares it: four
+ * fields of the drawing side's projection (`projectTree`) written as plain
+ * JSON. Its `textOpacity` is not among them.
  *
  * - `texts`: the text of every `text` element, in document order.
  * - `color`: the first paint that is not black, `none` or a gradient, or

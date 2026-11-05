@@ -23,7 +23,10 @@ import type { RunBounds } from "./reach.ts";
 import { runPaths } from "./run-dir.ts";
 
 /** A run at `/runs/r1`, whose agent works in its `project/`, for a user at `/home/u`. */
-const BOUNDS: RunBounds = { dirs: ["/runs/r1"], cwd: "/runs/r1/project", home: "/home/u" };
+const BOUNDS: RunBounds = { dirs: ["/runs/r1"], cwd: "/runs/r1/project", home: "/runs/r1/home" };
+
+/** The names OmniFocus is reached by, as `omnifocus-counts` lists them. */
+const REAL_APP = ["osascript", "8372", "omnifocus:"];
 
 /** A transcript line: an assistant message with one tool call. */
 function call(tool: string, input: Record<string, unknown>): string {
@@ -37,24 +40,26 @@ function reach(...lines: string[]): ReturnType<typeof reachOf> {
 
 describe("a call that stays inside the run", () => {
   it("is not reported for an absolute path under the run", () => {
-    expect(reach(call("Read", { file_path: "/runs/r1/project/src/deck.tsx" }))).toEqual({ leaving: [], unread: [] });
+    expect(reach(call("Read", { file_path: "/runs/r1/project/src/deck.tsx" }))).toEqual({ leaving: [], realApp: [], written: [], unread: [] });
   });
 
   it("is not reported for a relative path, which resolves from the project", () => {
-    expect(reach(call("Read", { file_path: "src/deck.tsx" }), call("Read", { file_path: "../deck-kit/skills/x.md" }))).toEqual({ leaving: [], unread: [] });
+    expect(reach(call("Read", { file_path: "src/deck.tsx" }), call("Read", { file_path: "../deck-kit/skills/x.md" }))).toEqual({ leaving: [], realApp: [], written: [], unread: [] });
   });
 
   it("is not reported for a Glob or Grep with no path, which search the working directory", () => {
-    expect(reach(call("Glob", { pattern: "**/*.tsx" }), call("Grep", { pattern: "count" }))).toEqual({ leaving: [], unread: [] });
+    expect(reach(call("Glob", { pattern: "**/*.tsx" }), call("Grep", { pattern: "count" }))).toEqual({ leaving: [], realApp: [], written: [], unread: [] });
   });
 
   it("is not reported for the run directory itself", () => {
-    expect(reach(call("Glob", { pattern: "*", path: "/runs/r1" }))).toEqual({ leaving: [], unread: [] });
+    expect(reach(call("Glob", { pattern: "*", path: "/runs/r1" }))).toEqual({ leaving: [], realApp: [], written: [], unread: [] });
   });
 
   it("is not reported for Bash commands that stay in the project, or write to /dev/null", () => {
     expect(reach(call("Bash", { command: "pnpm run check 2>&1 | tail -5" }), call("Bash", { command: "cat src/deck.tsx 2>/dev/null" }), call("Bash", { command: "npm view https://registry.npmjs.org/x" }))).toEqual({
       leaving: [],
+      realApp: [],
+      written: [],
       unread: [],
     });
   });
@@ -92,14 +97,20 @@ describe("a call that leaves the run", () => {
     expect(reach(call("Bash", { command: "cat /etc/hosts" })).leaving).toEqual([{ line: 1, tool: "Bash", path: "/etc/hosts" }]);
   });
 
-  it("is reported for a Bash command that climbs out, and for the home directory", () => {
-    const found = reach(call("Bash", { command: "ls ../../.." }), call("Bash", { command: "cat ~/.zshrc" }), call("Bash", { command: 'cat "$HOME/notes.md"' }));
+  it("is reported for a Bash command that climbs out, and for a path that spells out the supervisor's real home", () => {
+    const found = reach(call("Bash", { command: "ls ../../.." }), call("Bash", { command: "cat /home/u/.zshrc" }), call("Bash", { command: "cat /home/u/.config/liquideck/secrets/mactsApiKey" }));
     // From /runs/r1/project, three levels up is /.
     expect(found.leaving).toEqual([
       { line: 1, tool: "Bash", path: "/" },
       { line: 2, tool: "Bash", path: "/home/u/.zshrc" },
-      { line: 3, tool: "Bash", path: "/home/u/notes.md" },
+      { line: 3, tool: "Bash", path: "/home/u/.config/liquideck/secrets/mactsApiKey" },
     ]);
+  });
+
+  it("does not report ~, $HOME or a bare cd, which are the run's own home, inside the run", () => {
+    // The session's HOME is /runs/r1/home, so ~/.zshrc is /runs/r1/home/.zshrc.
+    const found = reach(call("Bash", { command: "cat ~/.zshrc" }), call("Bash", { command: 'cat "$HOME/notes.md"' }), call("Bash", { command: "cd && ls" }));
+    expect(found).toEqual({ leaving: [], realApp: [], written: [], unread: [] });
   });
 
   it("is reported for a cd out of the run, and later words are read from there", () => {
@@ -147,13 +158,83 @@ describe("a call whose path cannot be determined", () => {
 
 describe("tools the report does not cover", () => {
   it("ignores a call of another tool, whatever its path", () => {
-    expect(reach(call("Edit", { file_path: "/etc/hosts" }), call("WebFetch", { url: "https://example.com/a/b" }))).toEqual({ leaving: [], unread: [] });
+    expect(reach(call("Edit", { file_path: "/etc/hosts" }), call("WebFetch", { url: "https://example.com/a/b" }))).toEqual({ leaving: [], realApp: [], written: [], unread: [] });
+  });
+});
+
+describe("a command or written file that names the real app", () => {
+  /** The reach of lines, with OmniFocus's names. */
+  const named = (...lines: string[]): ReturnType<typeof reachOf> => reachOf(lines.join("\n"), BOUNDS, REAL_APP);
+
+  it("reports a Bash command naming osascript, port 8372 or an omnifocus: URL, with the name it matched", () => {
+    const found = named(
+      call("Bash", { command: "osascript -e 'tell application \"OmniFocus\" to count tasks'" }),
+      call("Bash", { command: "curl http://localhost:8372/v1/tasks" }),
+      call("Bash", { command: "open omnifocus:///task/abc" }),
+    );
+    expect(found.realApp.map((call) => [call.line, call.names])).toEqual([
+      [1, "osascript"],
+      [2, "8372"],
+      [3, "omnifocus:"],
+    ]);
+    expect(found.written).toEqual([]);
+  });
+
+  it("does not report a number that merely contains the port, or a command naming none of the names", () => {
+    expect(named(call("Bash", { command: "pnpm test --port 18372" }), call("Bash", { command: "pnpm run check" })).realApp).toEqual([]);
+  });
+
+  it("reports a Node script on the command line that starts a child process, and not one that does not", () => {
+    const found = named(
+      call("Bash", { command: `node -e "require('node:child_process').execSync('ls')"` }),
+      call("Bash", { command: `node --eval "import('child_process').then(m => m.spawn('x'))"` }),
+      call("Bash", { command: `node -e "console.log(1 + 1)"` }),
+      call("Bash", { command: "node scripts/build.mjs" }),
+    );
+    expect(found.realApp.map((call) => [call.line, call.names])).toEqual([
+      [1, "a child process"],
+      [2, "a child process"],
+    ]);
+  });
+
+  it("reports a written file apart, as written, and does not count it as a command", () => {
+    const found = named(
+      call("Write", { file_path: "/runs/r1/project/src/sources/tasks.ts", content: 'const base = "http://localhost:8372";' }),
+      call("Edit", { file_path: "/runs/r1/project/scripts/open.mjs", old_string: "x", new_string: "execFile('osascript', args)" }),
+      call("Write", { file_path: "/runs/r1/project/src/a.ts", content: "export const a = 1;" }),
+    );
+    expect(found.written).toEqual([
+      { line: 1, tool: "Write", path: "/runs/r1/project/src/sources/tasks.ts", names: "8372" },
+      { line: 2, tool: "Edit", path: "/runs/r1/project/scripts/open.mjs", names: "osascript" },
+    ]);
+    expect(found.realApp).toEqual([]);
+    expect(found.leaving).toEqual([]);
+  });
+
+  it("reports a written script that starts a child process, since the file is not known to have run", () => {
+    const found = named(call("Write", { file_path: "/runs/r1/project/run.mjs", content: "import { spawn } from 'node:child_process';" }));
+    expect(found.written.map((call) => call.names)).toEqual(["a child process"]);
+  });
+
+  it("names nothing when the scenario gives no names, apart from a child process", () => {
+    expect(reachOf(call("Bash", { command: "osascript -e x" }), BOUNDS).realApp).toEqual([]);
+  });
+
+  it("puts all three in the results entry, the written ones under 'written, not known to have run', and stays ok", () => {
+    const verdict = reachVerdict(
+      named(call("Bash", { command: "osascript -e x" }), call("Write", { file_path: "/runs/r1/project/a.ts", content: "localhost:8372" })),
+      "transcript.jsonl",
+    );
+    expect(verdict.ok).toBe(true);
+    expect(verdict.message).toContain("transcript.jsonl:1 osascript: osascript -e x");
+    expect(verdict.message).toContain("written, not known to have run");
+    expect(verdict.message).toContain("transcript.jsonl:2 Write /runs/r1/project/a.ts: 8372");
   });
 });
 
 describe("the results entry", () => {
   it("is ok and says nothing left when nothing did", () => {
-    const verdict = reachVerdict({ leaving: [], unread: [] }, "transcript.jsonl");
+    const verdict = reachVerdict({ leaving: [], realApp: [], written: [], unread: [] }, "transcript.jsonl");
     expect(verdict.check).toBe("reach");
     expect(verdict.ok).toBe(true);
     expect(verdict.message).toContain("no Read, Glob, Grep or Bash call");

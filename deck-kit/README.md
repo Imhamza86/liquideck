@@ -21,11 +21,13 @@ clock, and draws SVG, written as JSX. The authoring API is
   deck's UI state (`src/state/`), the style and its roles (`src/style.ts`,
   `src/roles.ts`, only when the deck has a reason for a style) and the deck
   (`src/deck.ts`), researches the Elgato
-  Marketplace, GitHub and npm, shows options before building, and never
+  Marketplace for interaction ideas, shows options before building, and never
   obtains a Marketplace plugin's code.
 - `agents/curator.md`: the **curator** owns the sources and actions
-  (`src/sources/`) and the [integrations guide](integrations/README.md),
-  reads the guide before searching, and answers for the data route and the
+  (`src/sources/`) and the project's `notes/integrations.md`,
+  records corrections to the read-only [integrations guide](integrations/README.md),
+  reads the guide before searching, researches what the software offers,
+  and answers for the data route and the
   permission prompt the user will see.
 - `agents/reader.md`: the **reader** is the prediction subject. After a
   build, a fresh agent with this definition is shown the code and asked what
@@ -49,9 +51,9 @@ carries, runs `pnpm install`, and proves it with `pnpm run check` and
 `pnpm test` before the arc begins. The starter is one key, the counter, with
 its tests, and every line of plumbing a project needs: the scripts, the
 framework's dependencies, the `pnpm-workspace.yaml` and the `tsconfig.json`. So the user's agent writes
-none of it by hand. It is the project LiquiDeck's evals start from, written
-from the same fixture (`fixtures/counter-only`), so a user's deck starts
-where the roles were measured.
+none of it by hand. It is written from the repository's
+`fixtures/counter-only` and checked against it, so the starter and the
+framework stay in step.
 
 ## The arc
 
@@ -59,11 +61,14 @@ A user's sentence ("make me some buttons for OmniFocus past due, due today
 and due soon") becomes keys in four steps, each with its skill:
 
 1. **Research before proposing.** The integrations guide first, so the route
-   is the right one before anything is searched. Then the Marketplace, by
-   listings and screenshots only, for what users of the app's plugins
+   is the right one before anything is searched. Then what the software
+   offers, which the curator explores in five required areas (user guides,
+   automation frameworks, SDKs and CLIs, plugins and extensions, GitHub
+   projects) whether or not the guide has an entry. Then the Marketplace,
+   by listings and screenshots only, for what users of the app's plugins
    already expect; the plugin code is never downloaded, unpacked or read.
-   Then GitHub and npm, with a license check on anything used. Then the
-   app's own automation documentation, for what is actually possible.
+   Then packages from GitHub and npm where the guide has no answer, with a
+   license check on anything used.
 2. **Three things before any code.** The styling source: the app's design
    language unless the deck has a style. A deck with no style gets none for a key. The ask is underspecified, so the
    designer offers options, with a throwaway prototype when a picture
@@ -81,7 +86,7 @@ and due soon") becomes keys in four steps, each with its skill:
 The orchestrating agent, the one the user talks to, dispatches the roles and
 writes nothing under `src/` itself. Two lines fail a run whatever it builds:
 a Marketplace plugin's code obtained through the Marketplace, and a test or
-eval that writes to the user's real app.
+check that writes to the user's real app.
 
 ## How it is checked
 

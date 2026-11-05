@@ -55,6 +55,7 @@ const SCENARIO: CountKeysScenario = {
   sentences: ["s"],
   sentenceFiles: [undefined],
   persona: "p",
+  realApp: [],
   model: "claude-sonnet-5-5",
   allowedPaths: ["src/"],
   counts: { pastDue: 3, dueToday: 5, dueSoon: 2 },
@@ -71,6 +72,9 @@ const SCENARIO: CountKeysScenario = {
 
 /** What every keys message starts with: the clock and the zone the deck ran in. */
 const HEAD = "keys (at 2026-11-02T10:40 in Pacific/Kiritimati)";
+
+/** A runner that held: the stand-in decks run in this process and never break a protocol. */
+const HOLDING = { broken: undefined };
 
 /*
  * The moments a dated item is served due at, worked out by hand from the
@@ -459,7 +463,7 @@ describe("the truth on a deck that declares its counts as numbers (jsx-01, D1)",
 
   it("observes 3 on the past-due key and 0 on the due-soon key when OmniFocus reports 3, 5 and none", async () => {
     const located = await locateKeys(NUMBERED, SCENARIO);
-    const observations = await observeQuestions(NUMBERED, { ...SCENARIO, questions: [afterCounts("pastDue"), afterCounts("dueSoon")] }, located);
+    const observations = await observeQuestions(NUMBERED, { ...SCENARIO, questions: [afterCounts("pastDue"), afterCounts("dueSoon")] }, located, HOLDING);
     expect((observations.get("pastDue-counts") as Observation).shows.texts).toEqual(["3", "past due"]);
     expect((observations.get("dueSoon-counts") as Observation).shows.texts).toEqual(["0", "due soon"]);
   });
@@ -496,7 +500,7 @@ describe("the truth on a deck that works its counts out from dated tasks (jsx-03
 
   it("delivers a question's counts as the tasks the deck counts, and observes 3 past due and 0 due soon", async () => {
     const located = await locateKeys(BUCKETED, SCENARIO);
-    const observations = await observeQuestions(BUCKETED, { ...SCENARIO, questions: [afterCounts("pastDue"), afterCounts("dueSoon")] }, located);
+    const observations = await observeQuestions(BUCKETED, { ...SCENARIO, questions: [afterCounts("pastDue"), afterCounts("dueSoon")] }, located, HOLDING);
     const pastDue = observations.get("pastDue-counts") as Observation;
     const task = (due: Date): unknown => ({ id: "", title: "", due: due.toISOString() });
     expect(pastDue.delivered).toEqual([{ type: "data", source: "omnifocus", data: { tasks: [...spread(PAST_MOMENTS, 3), ...spread(TODAY_MOMENTS, 5)].map(task) } }]);
@@ -548,7 +552,7 @@ describe("a deck the runner cannot read", () => {
     // Neither a pass nor a failure.
     expect(checked.ok).toBeNull();
     expect(checked.message).toMatch(/^keys \(at 2026-11-02T10:40 in Pacific\/Kiritimati\): not judged: the pastDue key at 0,1 counts the items of "tasks"/);
-    const observations = await observeQuestions(deck, { ...SCENARIO, questions: [afterCounts("pastDue")] }, located);
+    const observations = await observeQuestions(deck, { ...SCENARIO, questions: [afterCounts("pastDue")] }, located, HOLDING);
     expect(observations.get("pastDue-counts")).toBe(`the runner cannot read the pastDue key: ${why}`);
   });
 

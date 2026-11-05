@@ -1,13 +1,8 @@
 /**
- * The pack step, run for real against the whole-deck fixture, which is
- * written in JSX: it writes one installable `.streamDeckPlugin` whose folder
- * holds the manifest, the images it names, the plugin's runtime and the
- * deck bundled beside it sharing one copy of core, and the deck's
- * `.streamDeckProfile` with one page per page of the deck, which the
- * manifest declares so that it installs with the plugin and the plugin can
- * switch its pages (`findings/08-device-checks.md`). Needs the workspace
- * built first, like every test that resolves a workspace package through
- * `dist`.
+ * Packing the whole-deck JSX fixture writes one installable shell and its
+ * declared profile. Core and the deck stay together in the project's live
+ * build, outside the installable. Assertions describe those boundaries and
+ * the profile's slots, rather than snapshots of a generated archive.
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/manifest
  * @see https://docs.elgato.com/streamdeck/sdk/guides/profiles
@@ -47,13 +42,13 @@ describe("packDeck", () => {
     expect((await readdir(outDir)).filter((name) => name.endsWith(".streamDeckProfile"))).toEqual([]);
   });
 
-  it("zips the .sdPlugin folder as the root entry, with every file the manifest names, the runtime, the deck and the chunks they share", async () => {
+  it("zips the shell, its project configuration and every file the manifest names", async () => {
     const files = Object.keys(unzipSync(new Uint8Array(await readFile(result.pluginFile)))).sort();
     const fixed = [
       "com.liquideck.plugin.sdPlugin/manifest.json",
       "com.liquideck.plugin.sdPlugin/bin/package.json",
       "com.liquideck.plugin.sdPlugin/bin/plugin.js",
-      "com.liquideck.plugin.sdPlugin/bin/deck.js",
+      "com.liquideck.plugin.sdPlugin/bin/live.json",
       "com.liquideck.plugin.sdPlugin/imgs/plugin.png",
       "com.liquideck.plugin.sdPlugin/imgs/plugin@2x.png",
       "com.liquideck.plugin.sdPlugin/imgs/category.svg",
@@ -62,21 +57,20 @@ describe("packDeck", () => {
       "com.liquideck.plugin.sdPlugin/profiles/Whole deck.streamDeckProfile",
     ];
     for (const file of fixed) expect(files).toContain(file);
-    const chunks = files.filter((file) => !fixed.includes(file));
-    expect(chunks.length).toBeGreaterThan(0);
-    expect(chunks.every((file) => /^com\.liquideck\.plugin\.sdPlugin\/bin\/chunk-[A-Z0-9]+\.js$/.test(file))).toBe(true);
+    expect(files).toEqual(fixed.sort());
     expect(files).not.toContain("com.liquideck.plugin.sdPlugin/bin/describe.js");
   });
 
-  it("bundles core once, shared by the runtime and the deck", async () => {
+  it("keeps core and the deck out of the installed shell", async () => {
     const zipped = unzipSync(new Uint8Array(await readFile(result.pluginFile)));
     const text = (path: string) => strFromU8(zipped[`com.liquideck.plugin.sdPlugin/bin/${path}`] ?? new Uint8Array(), true);
-    // `defineDeck` keeps the decks it made; it is defined in exactly one file of the bundle.
+    // The installed shell owns only the SDK relay, so it must not carry core.
     const holders = Object.keys(zipped)
       .filter((path) => path.endsWith(".js"))
       .filter((path) => strFromU8(zipped[path] ?? new Uint8Array(), true).includes("function defineDeck("));
-    expect(holders).toHaveLength(1);
-    expect(text("plugin.js")).toContain("./deck.js");
+    expect(holders).toHaveLength(0);
+    expect(text("plugin.js")).not.toContain("function mountDeck(");
+    expect(text("plugin.js")).toContain("./live.json");
   });
 
   it("has the runtime read the declared profile from the manifest beside bin/, which the app switches by", async () => {

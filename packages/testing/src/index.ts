@@ -4,7 +4,10 @@
  * Start the whole deck headless at a fixed local time with the data each
  * source serves, press controls by where they sit, and read what they show
  * and what fired. A control shows a tree after the deck's style, with its
- * animations as declared (not evaluated), and the text in it, in order.
+ * animations as declared (not evaluated), and the text in it, in order. A
+ * test compares a picture drawn by the parts with the part's own tree,
+ * whole, and passes a picture the parts do not draw to `projectTree` from
+ * `@liquideck/core`, which reduces it to its projection.
  *
  * The test deck drives the same running deck a device does, through the
  * same contract (`mountDeck` from `@liquideck/core`): a tap is the key
@@ -282,8 +285,9 @@ export interface StartDeckOptions {
   /**
    * The names of the secrets the user has not stored. The deck meets each
    * as it would on the device: a source or feed that declares one fails to
-   * fetch or connect, whatever it was served, and reads stale with the
-   * secret on its reading's `missingSecret`; a run of an action whose group
+   * fetch or connect, whatever it was served, so the data served for it
+   * never reaches a key: its reading has no `value` and is stale, with the
+   * secret on its `missingSecret`; a run of an action whose group
    * declares one is fired and fails at once. Left out, every secret counts
    * as stored. A name that nothing in the deck declares is ignored without
    * a word, so a misspelt name changes nothing; check that the key shows
