@@ -519,6 +519,16 @@ standalone reparse omitted. Other set-aside rules, prediction teaching,
 observation and comparison remain unchanged. Past results, grades, scores
 and kept code remain as recorded, with no historical rescore.
 
+The import set-aside also covers actual static imports owned by ambient
+module or namespace bodies, including import-equals declarations. Traversal
+follows the full syntax tree while retaining original offsets and lines;
+import-looking JSX or template content remains customization. Across this
+correction, intent/plumbing counts, their denominator and intent shares
+are not directly comparable for diffs containing nested imports that the
+earlier top-level-only scan left scrutinized. Other line rules, reader
+teaching, observation and comparison are unchanged. No past result, grade,
+score or kept code is altered or rescored.
+
 ### 2026-11-05: places catches direct openUrl use outside sources
 
 The mechanical `places` check now restricts `@liquideck/core`'s `openUrl`

@@ -102,7 +102,9 @@ function lineSetAside(line: string): string | undefined {
 /**
  * Mask complete static import declarations, preserving line breaks and
  * offsets. The whole file supplies context even when a diff adds only an
- * import member. Parsing syntax executes and resolves nothing; dynamic
+ * import member. Imports inside ambient module or namespace bodies belong
+ * to the same set-aside contract as top-level imports. Parsing syntax
+ * executes and resolves nothing; dynamic
  * imports and customization beside a static import remain available for
  * scrutiny. Comments outside the declaration retain the usual line rules.
  */
@@ -110,13 +112,17 @@ function withoutImports(file: string, text: string): string {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
   const parts: string[] = [];
   let end = 0;
-  for (const statement of source.statements) {
-    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) {
-      const start = statement.getStart(source);
-      parts.push(text.slice(end, start), text.slice(start, statement.end).replace(/[^\r\n]/g, " "));
-      end = statement.end;
+  /** Visit actual import nodes in source order, without treating embedded text as declarations. */
+  function maskImports(node: ts.Node): void {
+    if (ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node)) {
+      const start = node.getStart(source);
+      parts.push(text.slice(end, start), text.slice(start, node.end).replace(/[^\r\n]/g, " "));
+      end = node.end;
+      return;
     }
+    ts.forEachChild(node, maskImports);
   }
+  maskImports(source);
   parts.push(text.slice(end));
   return parts.join("");
 }

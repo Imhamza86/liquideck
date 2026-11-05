@@ -100,6 +100,89 @@ describe("the set-aside rules", () => {
 });
 
 describe("scrutinizedLines", () => {
+  it("sets aside a real static import owned by an ambient module in a declaration file", async () => {
+    const text = [
+      'declare module "sentinel-types" { export interface Route { readonly color: string } }',
+      'declare module "sentinel-api" {',
+      '  import { Route } from "sentinel-types";',
+      '  export interface Picture { route: Route }',
+      "}",
+      "",
+    ].join("\n");
+    expect(await importChange(undefined, text, "types.d.ts")).toEqual([
+      { location: "types.d.ts:1", line: 'declare module "sentinel-types" { export interface Route { readonly color: string } }' },
+      { location: "types.d.ts:2", line: 'declare module "sentinel-api" {' },
+      { location: "types.d.ts:4", line: '  export interface Picture { route: Route }' },
+    ]);
+  });
+
+  it.each(["\n", "\r\n"])("excludes multiple ambient imports in full, keeping adjacent declarations with %j line endings", async (eol) => {
+    const ending = eol === "\r\n" ? "\r" : "";
+    const text = [
+      'declare module "sentinel-types" { export interface Route { color: string } export interface Palette { color: string } }',
+      'declare module "sentinel-api" {',
+      "  import {",
+      "    Route,",
+      '  } from "sentinel-types"; const tint = "#ff3b30";',
+      '  import type { Palette } from "sentinel-types";',
+      "  export interface Picture { route: Route; palette: Palette; tint: typeof tint }",
+      "}",
+      "",
+    ].join(eol);
+    expect(await importChange(undefined, text, "types.d.ts")).toEqual([
+      { location: "types.d.ts:1", line: `declare module "sentinel-types" { export interface Route { color: string } export interface Palette { color: string } }${ending}` },
+      { location: "types.d.ts:2", line: `declare module "sentinel-api" {${ending}` },
+      { location: "types.d.ts:5", line: `  } from "sentinel-types"; const tint = "#ff3b30";${ending}` },
+      { location: "types.d.ts:7", line: `  export interface Picture { route: Route; palette: Palette; tint: typeof tint }${ending}` },
+    ]);
+  });
+
+  it.each(["\n", "\r\n"])("excludes an added ambient import member when its opening is outside the diff with %j line endings", async (eol) => {
+    const ending = eol === "\r\n" ? "\r" : "";
+    const declarations = 'declare module "sentinel-types" { export interface Route { color: string } export interface Palette { color: string } }';
+    const before = [declarations, 'declare module "sentinel-api" {', "  import {", "    Route,", '  } from "sentinel-types";', "  export interface Picture { route: Route }", "}", ""].join(eol);
+    const after = [declarations, 'declare module "sentinel-api" {', "  import {", "    Route,", "    Palette,", '  } from "sentinel-types";', "  export interface Picture { route: Route; palette: Palette }", "}", ""].join(eol);
+    expect(await importChange(before, after, "types.d.ts")).toEqual([
+      { location: "types.d.ts:7", line: `  export interface Picture { route: Route; palette: Palette }${ending}` },
+    ]);
+  });
+
+  it("keeps import-equals set aside at top level and inside an ambient module", async () => {
+    expect(await importChange(undefined, 'declare namespace Shapes { export interface Route { color: string } }\nimport Route = Shapes.Route;\nexport interface Picture { route: Route }\n')).toEqual([
+      { location: "key.ts:1", line: "declare namespace Shapes { export interface Route { color: string } }" },
+      { location: "key.ts:3", line: "export interface Picture { route: Route }" },
+    ]);
+    const text = [
+      'declare module "sentinel-types" { export interface Route { color: string } }',
+      'declare module "sentinel-api" {',
+      '  import Types = require("sentinel-types");',
+      "  export interface Picture { route: Types.Route }",
+      "}",
+      "",
+    ].join("\n");
+    expect(await importChange(undefined, text, "types.d.ts")).toEqual([
+      { location: "types.d.ts:1", line: 'declare module "sentinel-types" { export interface Route { color: string } }' },
+      { location: "types.d.ts:2", line: 'declare module "sentinel-api" {' },
+      { location: "types.d.ts:4", line: "  export interface Picture { route: Types.Route }" },
+    ]);
+  });
+
+  it("sets aside an import-equals alias owned by an ambient namespace", async () => {
+    const text = [
+      "declare namespace Host {",
+      "  namespace Shapes { export interface Route { color: string } }",
+      "  import Route = Shapes.Route;",
+      "  export interface Picture { route: Route }",
+      "}",
+      "",
+    ].join("\n");
+    expect(await importChange(undefined, text, "types.d.ts")).toEqual([
+      { location: "types.d.ts:1", line: "declare namespace Host {" },
+      { location: "types.d.ts:2", line: "  namespace Shapes { export interface Route { color: string } }" },
+      { location: "types.d.ts:4", line: "  export interface Picture { route: Route }" },
+    ]);
+  });
+
   it.each(["tsx", "jsx"])("retains import-looking JSX customization in a complete .%s file", async (extension) => {
     const file = `key.${extension}`;
     const lines = [
