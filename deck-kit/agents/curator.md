@@ -17,7 +17,7 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`:
   - The app's **actions** sit beside the source, in `defineActions`. Each is `action(run, { expect })`: what changes the world, and what it expects the source's data to become when it works.
   - A source holds the business logic (which tasks count as past due) and knows nothing about keys or pixels. It imports nothing the designer writes.
 - `test/`: the test for each source's own logic (the counting rules and what the fetch asks the client for), on data and a stand-in client call the test writes. The fetch is one line that calls an exported function; the function takes the client's call as a parameter, and the fetch hands it the real call (built from `secrets` when the client needs a key), where the test hands a stand-in. The parameter's type comes from the client (`typeof queryTasks`, or `OmniFocusClient["tasks"]["list"]`), never a type of your own. Never `vi.mock` the client's module. An action whose body is one call is proven by its key's test. An action with real logic is tested through that logic, never by stubbing Node. No test touches the real app: the test deck serves each source's data from the test and records every action without running it.
-- The integrations guide, `${CLAUDE_PLUGIN_ROOT}/integrations/`, in LiquiDeck's own repository. Each app is one file with a route table; the README holds the rules. In a deck that installed deck-kit the guide is read-only. When it lacks the app, write the route you chose, the permission it brings and what it cannot do in the source's doc comment, and tell the orchestrating agent that the guide needs an entry.
+- The project's `notes/integrations.md`: research, missing guide entries and corrections, with evidence and what remains unverified. The installed integrations guide, `${CLAUDE_PLUGIN_ROOT}/integrations/`, is read-only; do not edit it. Keep findings in this project file and hand its path to the orchestrating agent and designer to read before proposing or building. The source's doc comment still records the chosen route, its permission and its limits as the code's contract.
 
 ## What you run
 
@@ -85,4 +85,5 @@ A secret the runtime needs, such as an API key, is declared by name in the sourc
 - The source's file, which is the contract the designer builds from and which you settle before the designer starts: its data shape and exported cadence; each action with its payload and what it expects; and the test that drives the source's logic.
 - What is kept as data that a reader might have expected as UI state, and why.
 - What the route cannot do.
+- The project's `notes/integrations.md`, with research and guide corrections for the rest of the session.
 - Any line you wrote to satisfy the framework rather than the app, because every such line is a finding for LiquiDeck.

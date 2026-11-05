@@ -86,20 +86,28 @@ From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
  * what they make of the answer, with no module mocked.
  */
 export async function listsAt(now: Date, query: typeof queryTasks) {
-  /** The tasks a query matches, open ones only. */
-  const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
-    const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
-    if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-    return result.items.map((each) => ({ id: each.id, title: each.name, due: parseDate(each.dueDate) }));
-  };
+  // The SDK's own-date predicates would discard inherited deadlines before
+  // projection. Select the effective field and request the complete list.
+  const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));
+  if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
+  if (result.hasMore) throw new Error("OmniFocus returned an incomplete task list");
   const today = days(now);
   const soon = days(now, 1, 3);
-  const [pastDue, dueToday, dueSoon] = await Promise.all([
-    tasksDue({ dueBefore: now.toISOString() }),
-    tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
-    tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
-  ]);
-  return { pastDue, dueToday, dueSoon };
+  /** One dated task, with the client's string converted at the source boundary. */
+  type DatedTask = { id: string; title: string; due: Date };
+  const lists: Record<List, DatedTask[]> = { pastDue: [], dueToday: [], dueSoon: [] };
+  for (const each of result.items) {
+    // 0.8.0 projects this field but its OFTask type omits it. Refuse an
+    // absent projection rather than treating every task as having no date.
+    if (!("effectiveDueDate" in each)) throw new Error("OmniFocus did not return effectiveDueDate");
+    const due = parseDate(each.effectiveDueDate);
+    if (due === undefined) continue;
+    const item = { id: each.id, title: each.name, due };
+    if (due < now) lists.pastDue.push(item);
+    else if (within(due, today)) lists.dueToday.push(item);
+    else if (within(due, soon)) lists.dueSoon.push(item);
+  }
+  return lists;
 }
 
 /** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
@@ -159,7 +167,10 @@ hold, down, up })`:
 
 - `read` takes from the view what the key needs: `view.data(source)`,
   `view.state(state)`, `view.now`, `view.page`. Return one value, the whole of
-  what `show` and the presses need. Write it first.
+  what `show` and the presses need. Write it first. If the first fetch fails,
+  `view.data(source).value` is still `undefined` and `stale` is `true`:
+  draw the missing value and the stale mark together. While the first
+  fetch is pending, `stale` is `false`.
 - `show` draws from that value alone, as `draw-a-key` says, with the look as
   a table when it depends on a status.
 - `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and

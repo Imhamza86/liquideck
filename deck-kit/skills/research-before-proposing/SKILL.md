@@ -9,7 +9,7 @@ Research comes before the first proposal, in this order. The guide comes first b
 
 ## 1. The integrations guide
 
-Read `${CLAUDE_PLUGIN_ROOT}/integrations/README.md`, then the app's entry under the same directory if there is one. It says, for a scriptable Mac app, which route to take to its data and actions, in what order, what the user will be asked to allow, and what no route can do. The curator reads it; the designer reads it too, so that no option shown to the user depends on a route that does not exist. When the guide has no entry for the app, continue, and the curator writes down what the entry should say.
+Read `${CLAUDE_PLUGIN_ROOT}/integrations/README.md`, then the app's entry under the same directory if there is one. It says, for a scriptable Mac app, which route to take to its data and actions, in what order, what the user will be asked to allow, and what no route can do. The curator reads it; the designer reads it too, so that no option shown to the user depends on a route that does not exist. The installed guide is read-only. When it has no entry or needs a correction, continue and record the finding in the project's `notes/integrations.md`.
 
 ## 2. What the software offers
 
@@ -52,4 +52,4 @@ Before any package or repository is named in the project or to the user, read it
 
 ## What research produces
 
-A short note, kept for the proposal. It holds the route the guide recommends for each thing the design needs, with the permission it brings; for each of the five areas, the link opened and what it said, or the search run that returned nothing; what each finding changed in the options, or that it changed nothing; the interactions the Marketplace showed and which the user liked; the packages found with their licenses; and what the documentation says is not possible. The proposal in `before-any-code` is written from it, and is not ready to go to the user until the note covers all five areas.
+A short note in the project's `notes/integrations.md`, read by the orchestrating agent and designer before proposing or building. It holds the route the guide recommends for each thing the design needs, with the permission it brings; for each of the five areas, the link opened and what it said, or the search run that returned nothing; what each finding changed in the options, or that it changed nothing; the interactions the Marketplace showed, screenshots or why they could not be shown, and the user's preferences once asked; the packages found with their licenses; what the documentation says is not possible; and missing guide entries or corrections, with evidence and what remains unverified. The proposal in `before-any-code` is written from it, and is not ready to go to the user until the note covers all five areas.

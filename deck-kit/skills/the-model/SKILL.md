@@ -28,7 +28,10 @@ The view has three things in it:
 
 - **Data**, `view.data(source)`: what the world says, as a reading.
   - `value` is undefined before the first report.
-  - `stale` is true when the last refresh failed. The last data is kept.
+  - `stale` is true when the last refresh failed. If the first fetch fails,
+    `value` is still `undefined` and `stale` is `true`: a key can have no
+    value and be stale. While the first fetch is pending, `stale` is
+    `false`. After a successful report, a failed refresh keeps the last data.
   - `expected` is true while an action's expected change is laid over the
     data (below).
   - `missingSecret` is set while the source is stale because a secret it
