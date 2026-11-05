@@ -179,6 +179,10 @@ hold, down, up })`:
   `view.data(source).value` is still `undefined` and `stale` is `true`:
   draw the missing value and the stale mark together. While the first
   fetch is pending, `stale` is `false`.
+- **Missing secrets.** If the source declares secrets, carry
+  `missingSecret` from the reading into what `show` receives. When set,
+  draw its name and what to store, ahead of a generic stale or offline
+  mark. The name is safe to show; the secret's value is never shown.
 - `show` draws from that value alone, as `draw-a-key` says, with the look as
   a table when it depends on a status.
 - `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and
@@ -329,6 +333,10 @@ data, with data, when the source fails and goes stale, what a press fires,
 what an expected change shows at once and what a refusal puts back. Expected
 values come from the design, never from running the code and copying what
 came out.
+
+For a source that declares secrets, also start with `missingSecrets: [name]`
+and assert that the key names what to store, before any data and with data
+served; see [the account test](../../examples/test/account.test.tsx).
 
 From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
 
