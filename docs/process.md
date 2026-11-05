@@ -73,7 +73,8 @@ previous), use the `‹` `›` buttons or the ← → keys, or press a key that 
 a page. Every swipe wraps. The page marked between the arrows is the one the
 device shows. A banner above the device shows anything the real app would get
 wrong silently, such as images sent faster than it draws them. `build:deck` packs that same module into `examples/sample-deck/dist/`,
-producing one `.streamDeckPlugin`. The plugin carries the deck's profile, with
+producing one `.streamDeckPlugin` and the project's `dist/live/` deck build.
+The plugin carries the deck's profile, with
 one page per page of the deck, and its manifest declares it. Packing does not
 install the plugin or contact the device.
 
@@ -100,16 +101,50 @@ save the returned SVG. An optional fixed `Date` evaluates its animations.
 
 ### On hardware
 
-- **After a profile changes, unlink and link again.** The Stream Deck app reads
-  a plugin's declared profiles only when the plugin is linked or installed.
-  After a change to the deck's pages or the profile's name, a dev build needs
-  `streamdeck unlink` and then `streamdeck link`, or a reinstall.
-  `streamdeck restart` reloads the code but not the profiles, and a switch to a
-  profile the app has not read again does nothing.
-- **Uninstalling leaves the profiles behind.** Removing the plugin, with
-  `streamdeck unlink` or in the app, keeps every profile it installed. Their
-  keys show "?" until the plugin is installed again; delete them in the app by
-  hand.
+Install once when the user asks to put the deck on hardware: run
+`liquideck-plugin pack src/deck.ts` and the printed `open` command, then
+confirm the install in the Stream Deck app. The installable contains the SDK
+shell and the profile; the deck code lives in the project's `dist/live/`.
+Keep that project folder in place. The shell runs JavaScript built there
+without a click, with the same trust as the project's code.
+
+After a change, run:
+
+```bash
+liquideck-plugin push src/deck.ts
+```
+
+`push` builds the deck and waits up to ten seconds for the installed shell
+to acknowledge it. `--out <dir>` uses another output folder; `--timeout <s>`
+changes the wait. The sample project's script is `pnpm run push:deck`.
+
+- Exit **0**: the shell mounted the build and replayed its visible slots.
+  Their ids and the device's page stay the same, and the app needs no
+  restart or install. Pushing identical code leaves the running deck alone.
+- Exit **1**: the build was refused. A different device, profile name, page
+  names or order, first dial or strip layer, removal of the last dial or
+  strip layer, or worker protocol needs a reinstall. The old deck keeps
+  running, its visible keys alert, and the command names the refusal and
+  prints the newly packed installable's `open` command. A broken module or
+  refused mount also leaves the old deck running.
+- Exit **2**: no shell answered. It may not be installed, may be running
+  from another project, or may not be running. A stale status file never
+  counts as an answer.
+
+A replacement starts with initial UI state and fetches its sources again.
+The shell stops the old deck, aborting its runs and closing feeds, then
+terminates its worker, including leaked timers. A write already sent to the
+world may still finish there; it returns as source data.
+
+Only `pack` writes an installable; a refused `push` uses that pack step.
+Packing and pushing do not install anything or drive the Stream Deck app.
+Uninstalling still leaves the profile behind with missing-action keys.
+
+These outcomes are tested on the emulated app. Project-folder access under
+macOS privacy controls, app-launched folder watching, physical redraw
+latency, alerts over images, update-install prompts and profile replacement,
+and the page shown after an update still need the hardware observations in
+[the live-reload design, section 5](research/live-reload.md#5-what-can-be-proved-without-hardware-and-what-cant).
 
 ## Changing a public API
 
