@@ -59,10 +59,14 @@ export interface SlotAppearance {
    */
   readonly coordinates: SlotCoordinates | undefined;
   /**
-   * The nonnegative integer physical page index from the installed action settings.
-   * The running deck maps this index to its current logical page name.
-   * Undefined for an action placed by hand or a name-based profile from an
-   * older shell; the surface refuses those slots and asks for a reinstall.
+   * The installed action's zero-based physical page position. The SDK
+   * adapter reports `undefined` for missing, legacy name-based or malformed
+   * settings. The running deck maps this index to its current logical page name.
+   *
+   * The surface accepts only integer indices in the current deck's page
+   * range (0 through `pages.length - 1`). For `undefined` or any invalid
+   * index it logs a reinstall requirement and routes neither drawing nor
+   * input for that slot.
    */
   readonly pageIndex: number | undefined;
 }
