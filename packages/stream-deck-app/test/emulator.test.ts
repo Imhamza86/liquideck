@@ -393,15 +393,16 @@ it("records alerts over visible keys without changing the installed profile cach
   expect(app.alerts).toEqual([{ slot }]);
   expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
   expect(app.installedProfile).toEqual(profile);
-  expect(app.lifecycle).toEqual(["install"]);
+  expect(app.pluginOperations).toEqual(["install"]);
 });
 
-it("keeps the installed profile cache and slot ids across a plugin restart", () => {
+it("plugin operations must name installs and restarts without retaining the lifecycle alias", () => {
   const { app, events } = installed();
   const profile = app.installedProfile;
   const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
   app.restartPlugin();
-  expect(app.lifecycle).toEqual(["install", "restart"]);
+  expect(app.pluginOperations).toEqual(["install", "restart"]);
+  expect("lifecycle" in app).toBe(false);
   expect(app.installedProfile).toBe(profile);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(events).toContain("appear key 0,0 work");

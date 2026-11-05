@@ -49,9 +49,9 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
     readonly installedProfile: ProfileLayout | undefined;
     keyDown(key: SlotCoordinates): void;
     keyUp(key: SlotCoordinates): void;
-    readonly lifecycle: readonly ("install" | "restart")[];
     readonly pageRequests: readonly PageRequest[];
     readonly pages: readonly string[];
+    readonly pluginOperations: readonly ("install" | "restart")[];
     replug(): void;
     shownPage(): string | undefined;
     slotAt(control: Control): string;

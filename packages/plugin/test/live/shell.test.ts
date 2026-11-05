@@ -75,7 +75,7 @@ it("pushes a changed sample label without an install, restart, page request or s
   expect(p.app.imageCommands.length - before).toBe(42);
   expect(p.app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(p.app.shownPage()).toBe("Home");
-  expect(p.app.lifecycle).toEqual(["install"]);
+  expect(p.app.pluginOperations).toEqual(["install"]);
   expect(p.app.installedProfile).toEqual(cache);
   expect(p.app.pageRequests).toEqual([]);
   const count = p.app.imageCommands.length;
@@ -94,7 +94,7 @@ it("refuses an added page on both sides, prints the reinstall command and leaves
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
   expect(p.app.imageCommands).toEqual(before);
   expect(p.app.alerts.map((alert) => alert.slot).sort()).toEqual(before.filter((command) => command.kind === "key").map((command) => command.slot).sort());
-  expect(p.app.lifecycle).toEqual(["install"]);
+  expect(p.app.pluginOperations).toEqual(["install"]);
   expect(p.app.pageRequests).toEqual([]);
 }, 30_000);
 

@@ -269,8 +269,8 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
    * Deck code replacements cannot refresh it; only installing a profile can.
    */
   readonly installedProfile: ProfileLayout | undefined;
-  /** App lifecycle operations, oldest first; a deck swap adds no operation. */
-  readonly lifecycle: readonly ("install" | "restart")[];
+  /** Plugin installs and restarts, oldest first; a deck replacement records neither. */
+  readonly pluginOperations: readonly ("install" | "restart")[];
 
   /**
    * The page of the deck's profile the device shows, or `undefined` while it
@@ -466,7 +466,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   const imageCommands: ImageCommand[] = [];
   const pageRequests: PageRequest[] = [];
   const alerts: { readonly slot: string }[] = [];
-  const lifecycle: ("install" | "restart")[] = [];
+  const pluginOperations: ("install" | "restart")[] = [];
   // Snapshot the installed layout so edits to the caller's value cannot refresh the app's profile cache.
   const cachedProfile: ProfileLayout = {
     device,
@@ -603,7 +603,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     imageCommands,
     pageRequests,
     alerts,
-    lifecycle,
+    pluginOperations,
     get installedProfile() { return installed ? cachedProfile : undefined; },
 
     listen(next) {
@@ -661,7 +661,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       requireListeners();
       if (installed) throw new Error("The plugin is already installed.");
       installed = true;
-      lifecycle.push("install");
+      pluginOperations.push("install");
       const collapse = options.collapseInstallWait === true;
       setTimer(() => {
         requireListeners().deviceConnected();
@@ -730,7 +730,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
     restartPlugin() {
       if (!installed) throw new Error("The plugin is not installed.");
-      lifecycle.push("restart");
+      pluginOperations.push("restart");
       requireListeners().deviceConnected();
       const page = shown === undefined ? undefined : pages[shown];
       if (page !== undefined) {
