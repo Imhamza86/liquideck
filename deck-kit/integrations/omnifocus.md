@@ -235,27 +235,23 @@ A source hands a key a due date as a `Date`, or `undefined` for a task with
 none (`"due?": "date"` in the shape). What each client returns, as its
 published package says:
 
-- **`@macts/omnifocus` 0.2.0.** Its typings disagree: the `Task`
-  interface types `dueDate` and `effectiveDueDate` as `Date`, the exported
-  `TaskSchema` types them as strings, and neither has a task with none. The
-  client's code settles it (read in the published package on 2026-11-03):
-  it returns the server's `response.json()` and converts nothing, so a
-  `Date` never arrives. What arrives is JSON: an ISO 8601 string for a task
-  with a due date, and `null` or no field at all for one without (the
-  server's script reads a task's properties, where OmniFocus's
-  `missing value` is `null`, and leaves out a property it could not read;
-  which of the two a real OmniFocus sends was not verified, and the line
-  below takes either).
-  Read the field as `unknown`, so the `Date` the interface promises cannot
-  hide the string, and convert only a string:
-  `const raw: unknown = task.effectiveDueDate;` then
-  `typeof raw === "string" ? new Date(raw) : undefined`. A string that is
-  not a date, the empty string among them, becomes an invalid `Date`. In a
-  `"date"` field of the shape the deck refuses it, so the key shows stale;
-  but a count made in the fetch would silently leave that task out, since
-  it is in no `days` span and not before now, so the fetch throws on it
-  (`Number.isNaN(due.getTime())`) and the key shows stale instead of a
-  wrong count. No design-time look at real tasks is needed for this.
+- **`@macts/omnifocus` 0.2.0 (checked 2026-11-04).** In the
+  [published package](https://registry.npmjs.org/@macts/omnifocus/-/omnifocus-0.2.0.tgz),
+  `dist/index.d.ts` declares `Task.effectiveDueDate: Date` but
+  `TaskSchema.effectiveDueDate` as a string. The shipped source map's
+  `src/client.ts`, `HttpClient.rpc`, returns the JSON response's `result`
+  without parsing dates. The field therefore holds JSON: an ISO string
+  when dated, not a `Date`; accept `null` or an absent field as no date.
+  The absent-date form was not checked against a live app.
+  Read it in three statements:
+  `const raw: unknown = task.effectiveDueDate;`
+  `const due = typeof raw === "string" ? new Date(raw) : undefined;`
+  `if (due !== undefined && Number.isNaN(due.getTime())) throw new Error("Invalid due date");`
+  The `"due?": "date"` shape validates a `Date`; it does not parse strings.
+  An invalid date in a date field of the shape makes the key show stale.
+  Keep the invalid-date check before counting or filtering, where a bad
+  date could otherwise silently disappear instead of failing the refresh.
+  No design-time look at real tasks is needed for this.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
   `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A

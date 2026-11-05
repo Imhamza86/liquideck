@@ -117,8 +117,10 @@ test deck serves each source's data instead of running it. So the fetch is one
 line, `fetch: () => listsAt(new Date(), queryTasks)`, and the logic is the
 exported function it calls. That function takes the clock and the client's call
 as parameters, the call typed from the client (`query: typeof queryTasks`),
-never as a type of your own. A client built from a secret changes only the
-fetch, which builds the client there from `secrets` and hands over its call. `test/<app>.test.ts`
+never as a type of your own. A client built from `secrets` is built inside `fetch`, which hands its call
+to the logic function; no factory takes the key. A deck test uses
+`serving(source, data)`, which never runs the fetch; see [the source](../../examples/src/sources/account.ts)
+and [its test](../../examples/test/account.test.tsx). `test/<app>.test.ts`
 hands the function the date and a stand-in for the call, written in the test
 and typed with the client's own exported types (a `Pick` of its `Task` for
 what the logic reads), never a restated interface. It checks what the function
