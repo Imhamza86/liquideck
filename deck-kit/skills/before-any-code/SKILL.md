@@ -5,7 +5,7 @@ description: This skill should be used after research and before the first file 
 
 # Three things before any code
 
-Each is said to the user, plainly, and the user's answer is taken before a file is written. Code written before these three are settled is written twice. A proposal is not ready to go to the user until the research note covers all five areas of `research-before-proposing` step 2; a guide entry for the app does not excuse any of them.
+Each is said to the user, plainly, and the user's answer is taken before a file is written. Code written before these three are settled is written twice. Before writing the proposal, the orchestrating agent reads the project's `notes/integrations.md` and `notes/marketplace.md` in full. A proposal is not ready to go to the user until the curator's note covers all five areas of `research-before-proposing` step 2; a guide entry for the app does not excuse any of them.
 
 ## 1. The styling source
 

@@ -12,10 +12,12 @@ either way.
 
 The guide is for the agents in deck-kit. The designer reads it when a user
 asks for a key that shows or acts on an app. The installed guide is
-read-only: the curator records missing entries and corrections in the deck
+read-only: the curator keeps missing entries and corrections in the deck
 project's `notes/integrations.md`, with evidence and what remains unverified.
-The orchestrating agent and designer read that file before proposing or
-building, so findings remain available for the rest of the session.
+The designer keeps `notes/marketplace.md`. Each writes only their own note.
+The orchestrating agent reads both notes in full before writing the proposal;
+the designer reads both notes in full before building, so findings remain
+available for the rest of the session.
 
 ## The order for a scriptable Mac app
 

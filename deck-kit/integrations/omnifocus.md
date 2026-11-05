@@ -58,6 +58,10 @@ every call carries an API key and is checked against the key's grants.
 
 **Setting it up** (the user, once, at design time):
 
+The user handoff includes these commands in order: install the CLI before
+the first `macts` command, then install the OmniFocus server before starting
+the service or creating a key.
+
 ```bash
 npm install -g @macts/cli
 macts mcp install omnifocus          # installs @macts/omnifocus-server for the server to load
@@ -257,8 +261,10 @@ scheme, named in the source with this paragraph as its reason:
 
 `openUrl` hands the URL to `/usr/bin/open`, which goes through Launch
 Services, not an Apple event, so no Automation prompt is expected for it;
-that was not verified here. Anything
-beyond opening a URL on this route is `osascript` from the project, which
+that was not verified here. `openUrl` cannot observe whether the app opened
+the intended item after macOS accepts the URL. Never promise an automatic
+fallback for that failure; offer a separate gesture for a manual fallback.
+Anything beyond opening a URL on this route is `osascript` from the project, which
 is the whole-app Automation grant of route 2 without its types or its
 error shape.
 
@@ -316,6 +322,9 @@ published package says:
   The lack of an existing server is setup to explain, not a missing
   operation or a reason to recommend the whole-app grant.
 - **Opening on a state:** route 3's URL scheme, with the reason above.
+- **Opening one task:** route 1 has no task-opening operation; use route 2's
+  `openItem(id)`. Route 3 still needs a missing-operation reason; the reason
+  for opening a perspective does not apply to opening a task.
 - **Completing a task,** when a cascade is built: route 2's `completeTask`,
   or route 1's `markComplete` once its target form has been verified at
   design time.
