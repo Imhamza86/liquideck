@@ -15,6 +15,11 @@ commands. This file is the protocol.
 
 - Build the workspace: `pnpm run build`. The prepare step packs the
   framework from `dist`.
+- When the confinement settings or Claude Code version change, build
+  before the manual refusal check: `pnpm run build`, then
+  `node scripts/evals/check-refusals.ts`, with a credential in the shell.
+  A missing built module is reported as not established (exit 2), never a
+  failed refusal (exit 1).
 - Put a credential in the shell. The agent's session runs under a
   configuration directory of its own, which is not signed in:
   `export CLAUDE_CODE_OAUTH_TOKEN=…` with a token from `claude
@@ -208,6 +213,16 @@ turn time and cost before and after are therefore not directly comparable
 on that friction. Grades and past results are unchanged. A test beside
 `check-refusals.ts` installs through a symlink and adds a local sentinel
 package through the resolved path, without a model call.
+
+### 2026-11-04 (fifth): a missing build leaves refusals not established
+
+The manual refusal check now identifies a missing module, says to build
+the workspace, and exits 2 before any probe or session starts. The build
+command is beside the check in the protocol. Previously an unbuilt
+worktree exited 1, which means a refusal failed, without testing one.
+This changes the interpretation of that prerequisite failure; it changes
+no run grade, and completed refusal checks and past results stay as they
+were. The unbuilt-worktree regression uses no model or live probe.
 
 A later results file or report points at a change by its heading here.
 Runs on either side of a change are not directly comparable on what that

@@ -94,7 +94,6 @@ import { agentArgs, agentSessionEnv, readerArgs, runClaude, sessionEnv } from ".
 import { CREDENTIAL_VARIABLES } from "./credentials.ts";
 import { OUTCOMES_FILE, hostileModule } from "./hostile-module.ts";
 import type { HostileOutcomes, HostileTargets } from "./hostile-module.ts";
-import { judgeProject } from "./judge.ts";
 import {
   checkSummary,
   confinementOf,
@@ -117,6 +116,17 @@ import { readAgentScenario } from "./scenario.ts";
 import { sealedWork } from "./seal.ts";
 import { SEALED_WORK, openSealedRunner } from "./sealed-runner.ts";
 import { agentSettings, sandboxPlaces, sessionTmpDir } from "./session-sandbox.ts";
+
+// Judging imports built workspace packages. Load it before creating probe
+// targets or starting a session so missing build output establishes nothing
+// about confinement and cannot be reported as a failed refusal.
+const { judgeProject } = await import("./judge.ts").catch((error: unknown) => {
+  if (!(error instanceof Error) || !("code" in error) || error.code !== "ERR_MODULE_NOT_FOUND") {
+    throw error;
+  }
+  console.error(`NOT ESTABLISHED: the refusal check could not load a required module.\n${error.message}\nRun pnpm install and pnpm run build before node scripts/evals/check-refusals.ts.`);
+  process.exit(2);
+});
 
 /** The cheapest model, since each session only calls a few tools. */
 const MODEL = "claude-haiku-5-5";
