@@ -5,7 +5,7 @@
  * carry the plugin's action is the profile layout's to decide
  * (`profileLayout` in `@liquideck/stream-deck-app`, which the emulated app
  * shows too); this module writes that layout in the app's file format. Each
- * action carries its page's name in its settings, which is how the running
+ * action carries its physical page index in its settings, which is how the running
  * plugin learns which page the device flipped to. The pack ships the profile inside the plugin and the
  * manifest declares it, so it installs with the plugin, the app moves the
  * deck onto it, and the plugin can switch the deck between its pages; every
@@ -119,13 +119,13 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
   const defaultPageId = uuid();
 
   /** One placement of the plugin's action, as the page manifest lists it, carrying the page it is on. */
-  const action = (page: string): Record<string, unknown> => ({
+  const action = (pageIndex: number): Record<string, unknown> => ({
     ActionID: uuid().toLowerCase(),
     LinkedTitle: true,
     Name: options.plugin.actionName,
     Plugin: { Name: options.plugin.name, UUID: options.plugin.uuid, Version: options.plugin.version },
     Resources: null,
-    Settings: { [PAGE_SETTING]: page },
+    Settings: { [PAGE_SETTING]: pageIndex },
     State: 0,
     States: [KEY_STATE],
     UUID: options.plugin.actionUuid,
@@ -162,9 +162,9 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
   ]);
   layout.pages.forEach((profilePage, index) => {
     const keys: Record<string, unknown> = {};
-    for (const { row, column } of profilePage.keys) keys[`${String(column)},${String(row)}`] = action(profilePage.name);
+    for (const { row, column } of profilePage.keys) keys[`${String(column)},${String(row)}`] = action(profilePage.index);
     const encoders: Record<string, unknown> = {};
-    for (const dial of profilePage.dials) encoders[`${String(dial - 1)},0`] = action(profilePage.name);
+    for (const dial of profilePage.dials) encoders[`${String(dial - 1)},0`] = action(profilePage.index);
     files.set(
       `${profileDir}/Profiles/${(pageIds[index] ?? "").toUpperCase()}/manifest.json`,
       page([

@@ -21,9 +21,11 @@ project last built.
   terminates the old one. The app sees no event: no restart, dialog or focus change.
 - **`liquideck-plugin push <deck-module>`** writes the build and waits for the
   shell to say it took it. It exits 0 only when the new deck is on the device.
-- **Refuse a build whose profile no longer matches** (a page added, removed or
-  renamed, or the first dial). The shell keeps the old deck and flashes the SDK's
-  alert on its keys; `push` exits non-zero, names the change, packs the
+- **Use accepted route C. Refuse a build whose profile no longer matches**
+  (a page added or removed, a different device or profile name, or an
+  incompatible shell protocol). Same-count page renames/reorders and adding
+  the first or removing the last dial/strip layer reload. The shell keeps the
+  old deck and flashes the SDK's alert on its keys; `push` exits non-zero, names the change, packs the
   installable and prints its `open`. No change can leave a deck silently stale.
 
 Only the official SDK and Node built-ins; no new package, no developer mode. The
@@ -50,8 +52,13 @@ state; for a page change nobody can yet say whether it works at all.
 
 ### What the profile depends on
 
+The following describes the ticket 1 profile contract used to compare routes
+A and B. Accepted route C below replaces its name and dial-use dependencies
+with physical page count; only count, device and profile name remain in the
+profile key, with protocol identity checked separately.
+
 A route avoids a reinstall only for changes that leave the installed profile
-correct. `profileLayout` (`packages/stream-deck-app/src/profile-layout.ts`) puts
+correct. Before route C, `profileLayout` (`packages/stream-deck-app/src/profile-layout.ts`) puts
 the plugin's one action on **every key of every page**, and on every dial when
 the deck uses any dial or a strip layer, and writes each page's **name** into the
 action's settings. So the profile depends on four things only: the device type,
@@ -147,13 +154,26 @@ For both B1 and B2:
 
 ### Route C: B2, plus a profile key that changes less
 
-Two of B2's reinstall triggers can go later without touching the deck model.
-Place the action on every dial whenever the device has dials (the deck already
-draws blank cells), so the first dial stops changing the key. Write the page's
-**index** into the action's settings instead of its name, mapped to a name by the
-running deck, so renames and reorders stop changing it. Then only a page added or
-removed, a new device, a new profile name or a new shell (a LiquiDeck upgrade)
-needs a reinstall. Spare pages to absorb the page count were rejected: swipes
+**Accepted for ticket 2 on 2026-11-05.** Place the action on every physical
+dial whenever the device has dials, even with no dial or strip layer. Zero-dial
+devices get no dial placements. Core omits slice frames when there are no strip
+controls, so the surface clears those owned slices to blank on appearance and
+replay; adding the first or removing the last strip control redraws the same slots.
+Write the page's zero-based **index** into each action's `pageIndex` setting,
+mapped to a logical name by the running deck. Renames and reorders at unchanged
+page count reload. A reorder retains the physical page index, so the logical
+page now at that position is drawn and receives input. Swipe navigation and
+deck-side navigation use that same mapping in opposite directions.
+
+Only a page added or removed, a new device, a new profile name or an incompatible
+shell protocol needs a reinstall. Protocol identity includes the installed
+settings contract: old name-based shells and profiles require a reinstall,
+never aliases or translation. The new surface refuses missing, name-based,
+fractional, negative and out-of-range indices, logs the reinstall requirement,
+and routes no drawing or input to those slots. The shell checks cached slot
+indices before accepting or acknowledging a build too, so a new protocol
+identity cannot silently validate an old name-based profile. Spare pages to
+absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.
 
 ### Other routes considered
@@ -168,13 +188,14 @@ wrap through every page of a profile (finding 08), onto blank pages.
 
 ## 3. Changes that still need a reinstall, and how each side is told
 
-A reinstall is needed when the profile key changes (the "Yes" rows), or when the
-deck build speaks another protocol than the shell (a LiquiDeck upgrade that
-changed the shell's half of the seam).
+Under route C a reinstall is needed when physical page count, device or profile
+name changes, or when the deck build speaks another protocol than the shell
+(a LiquiDeck upgrade that changed the shell's half of the seam, including
+installed slot settings).
 
 - **The agent.** `push` compares the build's profile key and protocol with what
   the running shell reported (§4). On a mismatch it writes nothing to `current`,
-  names the change ("this change adds the page "tasks"; the deck needs a
+  names the change ("this change adds profile pages; the deck needs a
   reinstall"), packs the installable, prints its `open` and exits 1.
 - **The deck.** The shell checks too, so a build that skipped `push` is caught.
   It keeps the old deck running, calls the SDK's `showAlert()` on every visible
@@ -269,7 +290,9 @@ ticket 1, because the command has to exist first.
 
 **Later tickets:**
 
-2. Make the profile key change less (route C): every dial, and pages by index.
+2. Make the profile key change less (accepted route C): every physical dial,
+   pages by index, and compatibility by page count. The section 4 ticket 1
+   names/order/dial-use refusals are superseded by this contract.
 3. Let the old deck's open runs settle, for a bounded time, before stopping it.
    This needs core to report its open runs.
 4. The deep-link trigger, only if U4 fails.
@@ -288,6 +311,20 @@ The emulated app must grow a **profile cache** (the profile key it installed,
 refreshed by neither a deck swap nor a restart, as finding 08 saw for restarts)
 and record **alerts** like any other command. Once U1 is settled, it should play
 an update install as observed, the way it plays the first install today.
+
+**Ticket 2 hardware-dependency audit (2026-11-05).** The route C change is
+software mapping and layout. `deck-profile.ts` writes existing JSON settings;
+`elgato.ts` reads those settings and already sends `switchToProfile` a physical
+index. Findings 05 and 08 establish profile settings being returned and index
+switching; the installed SDK event path forwards `payload.settings`. No new SDK
+operation, install/update behavior, watch trigger or alert behavior is required.
+The installed SDK's `ActionEvent` constructor assigns `source.payload`
+unchanged; its profile service sends the supplied numeric index as `page`.
+Tests cover numeric settings decoding, emitted JSON, the cached installed
+layout, index-to-current-name replay at a nonfirst page, navigation, blank-slice
+redraw and refusal. These are software evidence, not new hardware observations.
+No hardware-only dependency was identified. U1–U7 remain unverified by this
+work, including any unknown not enumerated separately in the inherited table.
 
 **Learned only on hardware.** The smallest check for each unknown. Mike can do
 them in one sitting of about 15 minutes, in this order, on a build of ticket 1

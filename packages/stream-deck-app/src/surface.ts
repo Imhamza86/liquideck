@@ -11,7 +11,8 @@
  * means the same here as in a test. A device connecting is a replug.
  *
  * The deck's page and the device's page are kept in step both ways. A
- * slot's settings name the deck page the profile placed it on, so the first
+ * slot's settings identify the physical page by index, which this deck maps
+ * to its current logical page name. The first
  * slot of a page to appear tells the deck the device flipped. When the deck
  * moves to a page for any other reason (a press that shows a page, say),
  * the surface asks each device to show that page of the profile, and the
@@ -31,7 +32,7 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, controlId, describeDeck, mountDeck, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
+import { FRAME_MS, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { hostTimer, type SetTimer } from "./timer.js";
@@ -163,7 +164,15 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     changed: () => { schedule(0); },
   });
   /** The deck's pages in order: a page's place here is its place in the profile. */
-  const pages = describeDeck(deck).pages;
+  const description = describeDeck(deck);
+  const pages = description.pages;
+  /** Core omits slice frames when no strip control exists; the profile still owns those physical slices. */
+  const drawsStrip = description.stripLayer || description.dials.length > 0;
+  /** Newly visible owned slices must clear the app's cached image once, even with no logical control. */
+  const blankSlices = new Set<string>();
+  const { sliceWidth, sliceHeight } = description.device.strip;
+  /** An empty physical slice has an opaque black picture, sized from the device rather than a key. */
+  const blankSliceImage = svgDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="${String(sliceWidth)}" height="${String(sliceHeight)}" viewBox="0 0 ${String(sliceWidth)} ${String(sliceHeight)}"><rect width="100%" height="100%" fill="#000000"/></svg>`);
 
   /** Draw a frame after `ms`, unless one is already due sooner. */
   function schedule(ms: number): void {
@@ -190,6 +199,10 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       const sent = control.kind === "key" ? app.setKeyImage(slot, image) : app.setSliceImage(slot, image);
       sent.catch((error: unknown) => { options.log(`Failed to set the image of ${controlId(control)}`, error); });
     }
+    for (const slot of blankSlices) {
+      app.setSliceImage(slot, blankSliceImage).catch((error: unknown) => { options.log("Failed to clear an unused physical slice", error); });
+    }
+    blankSlices.clear();
     const next = frame.moving ? now() + FRAME_MS : running.nextDue()?.getTime();
     if (next !== undefined) schedule(Math.max(0, next - now()));
   }
@@ -244,19 +257,27 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const listeners: AppListeners = {
     slotAppeared(appearance) {
       if (stopped) return;
+      const index = appearance.pageIndex;
+      const page = index !== undefined && Number.isInteger(index) && index >= 0 ? pages[index] : undefined;
+      if (page === undefined) {
+        options.log("The slot has no valid physical page index; the deck needs a reinstall.");
+        return;
+      }
       const control = controlOf(appearance);
       if (control === undefined) return;
       controls.set(appearance.slot, control);
       slots.set(controlId(control), appearance.slot);
       running.appeared(control);
-      input(`Showing the page ${JSON.stringify(appearance.page ?? "")}`, () => {
-        if (appearance.page !== undefined) deviceShows(appearance.deviceId, appearance.page);
+      if (!drawsStrip && control.kind === "slice") blankSlices.add(appearance.slot);
+      input(`Showing the page ${JSON.stringify(page)}`, () => {
+        deviceShows(appearance.deviceId, page);
       });
     },
     slotDisappeared(slot) {
       if (stopped) return;
       const control = controls.get(slot);
       controls.delete(slot);
+      blankSlices.delete(slot);
       if (control === undefined) return;
       if (slots.get(controlId(control)) === slot) slots.delete(controlId(control));
       running.disappeared(control);
@@ -286,7 +307,10 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       if (control?.kind === "slice") input("A touch on the strip", () => { running.touch(control.dial); });
     },
     deviceConnected() {
-      input("A device connecting", () => { running.replugged(); });
+      input("A device connecting", () => {
+        running.replugged();
+        if (!drawsStrip) for (const [slot, control] of controls) if (control.kind === "slice") blankSlices.add(slot);
+      });
     },
   };
 

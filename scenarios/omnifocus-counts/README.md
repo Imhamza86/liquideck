@@ -476,3 +476,21 @@ This changes no grade and no score. Comparability is unaffected: old
 results still show the exact words they were graded against and keep
 their original grades. The sixth entry's comparability boundary remains
 as documented.
+
+
+### 2026-11-05: route C reloads page renames, reorders and first/last strip controls
+
+The process guide and live-reload research now describe the accepted physical
+profile contract: every physical dial always carries the action, slot settings
+identify pages by zero-based physical index, and the running deck supplies the
+current logical page name. A same-count rename or reorder, adding the first
+dial/strip layer, or removing the last reloads without reinstall. Physical page
+count, device, profile name and incompatible shell protocol still require
+reinstall, including shells with the old name-based settings contract. Unused
+owned slices redraw blank. Worked teaching examples are unchanged.
+
+Runs before and after are not directly comparable on reload/reinstall advice,
+reload workflow effort or same-count page and strip-control changes. The
+runner, measurement, rubric, persona and past scores are unchanged; no past
+result is rescored. This is software-only evidence. Hardware unknowns U1–U7
+remain unverified.

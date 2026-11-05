@@ -12,7 +12,9 @@
  * slots appear and disappear:
  *
  * - **What it shows** is the deck's profile layout: the slots
- *   {@link profileLayout} places, carrying their page's name.
+ *   {@link profileLayout} places, carrying their physical page index.
+ *   The settings value is a software contract; this adds no new hardware
+ *   timing or install observation.
  * - **Install.** The profile is declared as the pack declares it
  *   ({@link OBSERVED_DECLARATION}): it installs with the plugin, and the app
  *   moves the device onto it. The app reports the device connected 207 ms
@@ -253,8 +255,8 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   readonly device: DeviceFacts;
   /** The app's id for the emulated device, which its slots appear with. */
   readonly deviceId: string;
-  /** The profile's pages, by name, in the profile's order. */
-  readonly pages: readonly string[];
+  /** The installed profile's zero-based physical page indices, in profile order; logical names belong to the running deck. */
+  readonly pages: readonly number[];
   /** Every image command the surface has sent that the app took, oldest first. */
   readonly imageCommands: readonly ImageCommand[];
   /** Every page request the app acted on, oldest first. */
@@ -273,10 +275,12 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   readonly pluginOperations: readonly ("install" | "restart")[];
 
   /**
-   * The page of the deck's profile the device shows, or `undefined` while it
-   * shows none of them: before the install moves it there.
+   * Read which physical page of the installed profile the device shows.
+   *
+   * @returns Its zero-based index, or `undefined` before install moves the
+   * device onto the profile. Logical page names belong to the running deck.
    */
-  shownPage(): string | undefined;
+  shownPage(): number | undefined;
 
   /**
    * The user clicks Install on the packed plugin. The surface must be
@@ -398,11 +402,11 @@ export interface EmulatedAppInternals extends EmulatedStreamDeckApp {
   placeOnAnotherDevice(key: SlotCoordinates): void;
 }
 
-/** One slot of a profile page: where it is, and the page name its settings carry. */
+/** One slot of a profile page: where it is, and the physical page index its settings carry. */
 interface PageSlot {
   readonly kind: SlotKind;
   readonly coordinates: SlotCoordinates;
-  readonly page: string;
+  readonly pageIndex: number;
 }
 
 /** The time the app's queue spends on one image, in ms: the deck's image budget, `IMAGES_PER_SECOND`, as a service time. */
@@ -458,9 +462,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       throw new Error(message);
     });
   const pages = options.profile.pages.map((page) => ({
-    name: page.name,
-    keys: page.keys.map((coordinates): PageSlot => ({ kind: "key", coordinates, page: page.name })),
-    dials: page.dials.map((dial): PageSlot => ({ kind: "dial", coordinates: dialAt(dial), page: page.name })),
+    index: page.index,
+    keys: page.keys.map((coordinates): PageSlot => ({ kind: "key", coordinates, pageIndex: page.index })),
+    dials: page.dials.map((dial): PageSlot => ({ kind: "dial", coordinates: dialAt(dial), pageIndex: page.index })),
   }));
 
   const imageCommands: ImageCommand[] = [];
@@ -470,7 +474,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   // Snapshot the installed layout so edits to the caller's value cannot refresh the app's profile cache.
   const cachedProfile: ProfileLayout = {
     device,
-    pages: options.profile.pages.map((page) => ({ name: page.name, keys: page.keys.map((key) => ({ ...key })), dials: [...page.dials] })),
+    pages: options.profile.pages.map((page) => ({ index: page.index, keys: page.keys.map((key) => ({ ...key })), dials: [...page.dials] })),
   };
   /** The ids of the devices a slot has appeared on, which are the devices the app has reported. */
   const reported = new Set<string>();
@@ -550,7 +554,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     visible.set(id, slot.kind);
     onPage.set(slotName(slot.kind, slot.coordinates), id);
     reported.add(DEVICE_ID);
-    requireListeners().slotAppeared({ slot: id, kind: slot.kind, deviceId: DEVICE_ID, coordinates: slot.coordinates, page: slot.page });
+    requireListeners().slotAppeared({ slot: id, kind: slot.kind, deviceId: DEVICE_ID, coordinates: slot.coordinates, pageIndex: slot.pageIndex });
   }
 
   function disappear(name: string, slot: string): void {
@@ -599,7 +603,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   const app: EmulatedStreamDeckApp = {
     device,
     deviceId: DEVICE_ID,
-    pages: pages.map((page) => page.name),
+    pages: pages.map((page) => page.index),
     imageCommands,
     pageRequests,
     alerts,
@@ -654,7 +658,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     },
 
     shownPage() {
-      return shown === undefined ? undefined : pages[shown]?.name;
+      return shown === undefined ? undefined : pages[shown]?.index;
     },
 
     install() {
@@ -735,7 +739,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       const page = shown === undefined ? undefined : pages[shown];
       if (page !== undefined) {
         for (const slot of [...page.keys, ...page.dials]) {
-          requireListeners().slotAppeared({ slot: slotOf(slot.kind, slot.coordinates), kind: slot.kind, coordinates: slot.coordinates, deviceId: DEVICE_ID, page: slot.page });
+          requireListeners().slotAppeared({ slot: slotOf(slot.kind, slot.coordinates), kind: slot.kind, coordinates: slot.coordinates, deviceId: DEVICE_ID, pageIndex: slot.pageIndex });
         }
       }
     },
@@ -748,7 +752,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       const slot = newSlot();
       visible.set(slot, "key");
       reported.add(OTHER_DEVICE_ID);
-      requireListeners().slotAppeared({ slot, kind: "key", deviceId: OTHER_DEVICE_ID, coordinates: key, page: undefined });
+      requireListeners().slotAppeared({ slot, kind: "key", deviceId: OTHER_DEVICE_ID, coordinates: key, pageIndex: undefined });
     },
   };
   return { app, internals };

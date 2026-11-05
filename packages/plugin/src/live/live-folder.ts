@@ -7,23 +7,22 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** The shell/worker wire contract; changing it requires a shell reinstall.
+/** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
+ * Name-based shells refuse index-based builds before comparing their profile keys.
  *
  * @internal
  */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
-/** The installed profile's dependencies: page settings use names, and only decks using the strip place dial actions.
+/** The installed profile's fixed layout: physical page count and device, independent of logical page names or dial/strip use.
  *
  * @internal
  */
 export interface ProfileKey {
   /** The SDK device type the profile targets. */
   readonly deviceType: number;
-  /** Page settings carry these names in this order. */
-  readonly pages: readonly string[];
-  /** Whether every page places the action on the device's dials. */
-  readonly dials: boolean;
+  /** The positive integer number of physical pages; each slot carries its zero-based page index. */
+  readonly pageCount: number;
   /** The profile name the manifest declares. */
   readonly name: string;
 }
@@ -193,11 +192,8 @@ export async function pruneBuilds(folder: string, current: string, previous?: st
 export function profileDifference(installed: ProfileKey, candidate: ProfileKey): string | undefined {
   if (installed.deviceType !== candidate.deviceType) return "this change targets another device";
   if (installed.name !== candidate.name) return "this change changes the profile name";
-  const added = candidate.pages.find((page) => !installed.pages.includes(page));
-  if (added !== undefined) return `this change adds the page ${JSON.stringify(added)}`;
-  const removed = installed.pages.find((page) => !candidate.pages.includes(page));
-  if (removed !== undefined) return `this change removes the page ${JSON.stringify(removed)}`;
-  if (installed.pages.some((page, index) => candidate.pages[index] !== page) || installed.pages.length !== candidate.pages.length) return "this change changes the page order";
-  if (installed.dials !== candidate.dials) return candidate.dials ? "this change adds the first dial or strip layer" : "this change removes the last dial or strip layer";
+  if (!Number.isInteger(installed.pageCount) || installed.pageCount < 1 || !Number.isInteger(candidate.pageCount) || candidate.pageCount < 1) return "this profile has no valid physical page count; reinstall the index-based profile";
+  if (candidate.pageCount > installed.pageCount) return "this change adds profile pages";
+  if (candidate.pageCount < installed.pageCount) return "this change removes profile pages";
   return undefined;
 }

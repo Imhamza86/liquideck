@@ -217,6 +217,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (info.protocol !== PROTOCOL) throw new Error("This build uses another protocol; the deck needs a reinstall.");
       const difference = profileDifference(options.profileKey, info.profileKey);
       if (difference !== undefined) throw new Error(`${difference}; the deck needs a reinstall.`);
+      // The profile cache is authoritative too: a new shell identity alone
+      // cannot make old name-settings slots safe to replay or acknowledge.
+      for (const appearance of appearances.values()) {
+        const index = appearance.pageIndex;
+        if (index === undefined || !Number.isInteger(index) || index < 0 || index >= options.profileKey.pageCount) {
+          throw new Error("The installed slot has no valid physical page index; the deck needs a reinstall.");
+        }
+      }
       if (id === activeId && active?.healthy === true) { await status(id, "running"); return; }
       candidate = new DeckWorker(join(options.folder, id, "worker.js"), options, take, workerFailed);
       await candidate.mounted;

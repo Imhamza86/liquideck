@@ -50,10 +50,10 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
     keyDown(key: SlotCoordinates): void;
     keyUp(key: SlotCoordinates): void;
     readonly pageRequests: readonly PageRequest[];
-    readonly pages: readonly string[];
+    readonly pages: readonly number[];
     readonly pluginOperations: readonly ("install" | "restart")[];
     replug(): void;
-    shownPage(): string | undefined;
+    shownPage(): number | undefined;
     slotAt(control: Control): string;
     swipe(direction: SwipeDirection): void;
     tap(key: SlotCoordinates, heldMs?: number): void;
@@ -118,8 +118,8 @@ export function profileLayout(deck: DeckDescription): ProfileLayout;
 // @public
 export interface ProfilePage {
     readonly dials: readonly DialNumber[];
+    readonly index: number;
     readonly keys: readonly SlotCoordinates[];
-    readonly name: string;
 }
 
 // @public
@@ -130,7 +130,7 @@ export interface SlotAppearance {
     readonly coordinates: SlotCoordinates | undefined;
     readonly deviceId: string;
     readonly kind: SlotKind;
-    readonly page: string | undefined;
+    readonly pageIndex: number | undefined;
     readonly slot: string;
 }
 

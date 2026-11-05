@@ -121,12 +121,22 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
 - Exit **0**: the shell mounted the build and replayed its visible slots.
   Their ids and the device's page stay the same, and the app needs no
   restart or install. Pushing identical code leaves the running deck alone.
-- Exit **1**: the build was refused. A different device, profile name, page
-  names or order, first dial or strip layer, removal of the last dial or
-  strip layer, or worker protocol needs a reinstall. The old deck keeps
+  Renaming or reordering pages at the same count, adding the first dial or
+  strip layer, and removing the last all reload this way. Every physical
+  dial carries the action even when the deck uses no strip controls; its
+  slices redraw blank. Slot settings store the physical page index, which
+  the running deck maps to its current logical page name. After a reorder,
+  the device stays at that index and shows the page now at that position.
+- Exit **1**: the build was refused. A different device, profile name,
+  added or removed physical page, or incompatible shell/worker protocol
+  needs a reinstall. The old deck keeps
   running, its visible keys alert, and the command names the refusal and
   prints the newly packed installable's `open` command. A broken module or
-  refused mount also leaves the old deck running.
+  refused mount also leaves the old deck running. Shells installed with
+  the former name-based page settings use a different protocol identity
+  and require a reinstall; there is no name-settings compatibility mode.
+  A name-based or invalid slot setting is refused by the new surface,
+  logged as needing reinstall, and receives no drawing or input routing.
 - Exit **2**: no shell answered. It may not be installed, may be running
   from another project, or may not be running. A stale status file never
   counts as an answer.

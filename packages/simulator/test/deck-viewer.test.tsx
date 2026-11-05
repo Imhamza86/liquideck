@@ -432,7 +432,7 @@ describe("the deck viewer", () => {
     expect(textOn(keyAt(0, 0))).toBe("on b");
   });
 
-  it("does nothing on a one-page deck with no dials when it is swiped or a knob is used, as the device does", () => {
+  it("keeps unused physical dials blank on a one-page deck when swiped or pressed", () => {
     const { doc, time, arrow, knob, slice, drag, devicePage, logged, press } = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("only", [at(0, 0, counterKey())])] }));
     arrow("next").fire("click");
     doc.press({ key: "ArrowLeft" });
@@ -442,7 +442,8 @@ describe("the deck viewer", () => {
     knob(1).fire("wheel", { deltaY: 1 });
     time.advance(1_000);
     expect(devicePage()).toBe("only");
-    expect(slice(1).style["backgroundImage"]).toBeUndefined();
+    expect(slice(1).style["backgroundImage"]).toBeDefined();
+    expect(textOn(slice(1))).toBe("");
     expect(logged).toEqual([]);
   });
 
