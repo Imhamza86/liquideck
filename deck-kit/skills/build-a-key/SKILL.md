@@ -69,6 +69,9 @@ this form, every file of which type-checks.
   `encodeURIComponent` around each value from data. Encoding leaves `.` and
   `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
   `omnifocus:///`), so refuse a value that can be one of them.
+  `openUrl` cannot observe whether the target app opened the intended item
+  after macOS accepts the URL. Never promise an automatic fallback for that
+  failure; offer a separate gesture for a manual fallback.
 - **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
   the source or once on the action group, and handed to the fetch or the
   run as `secrets.mactsApiKey`. The source reads no file and no variable for
@@ -86,20 +89,28 @@ From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
  * what they make of the answer, with no module mocked.
  */
 export async function listsAt(now: Date, query: typeof queryTasks) {
-  /** The tasks a query matches, open ones only. */
-  const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
-    const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
-    if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-    return result.items.map((each) => ({ id: each.id, title: each.name, due: parseDate(each.dueDate) }));
-  };
+  // The SDK's own-date predicates would discard inherited deadlines before
+  // projection. Select the effective field and request the complete list.
+  const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));
+  if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
+  if (result.hasMore) throw new Error("OmniFocus returned an incomplete task list");
   const today = days(now);
   const soon = days(now, 1, 3);
-  const [pastDue, dueToday, dueSoon] = await Promise.all([
-    tasksDue({ dueBefore: now.toISOString() }),
-    tasksDue({ dueAfter: now.toISOString(), dueBefore: today.end.toISOString() }),
-    tasksDue({ dueAfter: soon.start.toISOString(), dueBefore: soon.end.toISOString() }),
-  ]);
-  return { pastDue, dueToday, dueSoon };
+  /** One dated task, with the client's string converted at the source boundary. */
+  type DatedTask = { id: string; title: string; due: Date };
+  const lists: Record<List, DatedTask[]> = { pastDue: [], dueToday: [], dueSoon: [] };
+  for (const each of result.items) {
+    // 0.8.0 projects this field but its OFTask type omits it. Refuse an
+    // absent projection rather than treating every task as having no date.
+    if (!("effectiveDueDate" in each)) throw new Error("OmniFocus did not return effectiveDueDate");
+    const due = parseDate(each.effectiveDueDate);
+    if (due === undefined) continue;
+    const item = { id: each.id, title: each.name, due };
+    if (due < now) lists.pastDue.push(item);
+    else if (within(due, today)) lists.dueToday.push(item);
+    else if (within(due, soon)) lists.dueSoon.push(item);
+  }
+  return lists;
 }
 
 /** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
@@ -157,9 +168,21 @@ value is an `expires`.
 `src/keys/<design>.tsx`, one design per file. `key({ read, role, show, tap,
 hold, down, up })`:
 
+- **App actions belong to the source.** Import named action helpers from
+  `src/sources/`; never import or call `openUrl` or construct an app URL in
+  `src/keys/`. URL schemes, paths and parameters are app knowledge, even
+  when the action is built in and opening is the key's only job. If the
+  helper is missing, ask the orchestrating agent for the curator to add it.
 - `read` takes from the view what the key needs: `view.data(source)`,
   `view.state(state)`, `view.now`, `view.page`. Return one value, the whole of
-  what `show` and the presses need. Write it first.
+  what `show` and the presses need. Write it first. If the first fetch fails,
+  `view.data(source).value` is still `undefined` and `stale` is `true`:
+  draw the missing value and the stale mark together. While the first
+  fetch is pending, `stale` is `false`.
+- **Missing secrets.** If the source declares secrets, carry
+  `missingSecret` from the reading into what `show` receives. When set,
+  draw its name and what to store, ahead of a generic stale or offline
+  mark. The name is safe to show; the secret's value is never shown.
 - `show` draws from that value alone, as `draw-a-key` says, with the look as
   a table when it depends on a status.
 - `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and
@@ -310,6 +333,10 @@ data, with data, when the source fails and goes stale, what a press fires,
 what an expected change shows at once and what a refusal puts back. Expected
 values come from the design, never from running the code and copying what
 came out.
+
+For a source that declares secrets, also start with `missingSecrets: [name]`
+and assert that the key names what to store, before any data and with data
+served; see [the account test](../../examples/test/account.test.tsx).
 
 From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
 

@@ -94,7 +94,7 @@ describe("the arm a results file names", () => {
     const empty = emptyResults(scenario);
     expect(empty.arm).toBe("jsx");
     expect(resultsProblems(empty, scenario)).toEqual([]);
-    expect(resultsProblems({ ...empty, checkpoints: empty.checkpoints.slice(1) }, scenario)).toEqual(["results.checkpoints must list the scenario's checkpoints, in its order and its words."]);
+    expect(resultsProblems({ ...empty, checkpoints: empty.checkpoints.slice(1) }, scenario)).toEqual(["results.checkpoints must list the scenario's checkpoints in order, using current or recorded superseded words at each position."]);
   });
 
   it("checks a file of a run on an arm of history for shape only, since its checkpoints were that arm's", async () => {

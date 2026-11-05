@@ -58,6 +58,10 @@ every call carries an API key and is checked against the key's grants.
 
 **Setting it up** (the user, once, at design time):
 
+The user handoff includes these commands in order: install the CLI before
+the first `macts` command, then install the OmniFocus server before starting
+the service or creating a key.
+
 ```bash
 npm install -g @macts/cli
 macts mcp install omnifocus          # installs @macts/omnifocus-server for the server to load
@@ -92,7 +96,9 @@ every other app's client. Its resources are `tasks`, `inboxtasks`,
 
 **For the counts.** `tasks.list()` returns every task, each with `completed`,
 `dropped`, `effectivelyCompleted`, `effectivelyDropped`, `dueDate` and
-`effectiveDueDate`. There is no filter and no count operation on this
+`effectiveDueDate`. Use `effectiveDueDate`: it includes a deadline inherited
+from a project or parent task; `dueDate` is only the task's own deadline.
+There is no filter and no count operation on this
 route, so the source client fetches the whole list on every refresh and
 counts in the project:
 
@@ -158,8 +164,36 @@ the published 0.8.0 typings, read on 2026-11-04, though its README shows
 only a `dueBefore` example), a `status`
 of `active`, `completed`, `dropped` or `deferred`, and `count: true`,
 which returns only the number of matching tasks. Each count is one call
-that moves one integer, and the filter runs inside OmniFocus.
-`queryForecast({ days })` is the same window as the Forecast perspective.
+that moves one integer, and the filter runs inside OmniFocus. These
+predicates do **not** count inherited deadlines correctly in 0.8.0:
+`hasDue` and `dueBefore` (also `dueAfter`, `dueOn` and `dueWithin`) test
+`t.dueDate`, not `t.effectiveDueDate`. A task with no own deadline but a
+deadline inherited from its project is dropped before the deck sees it.
+Reading an effective date later cannot recover a task the query discarded.
+
+For effective dates on this route, request `effectiveDueDate` explicitly
+in `fields`, together with the other fields the design reads, omit the
+own-date predicates, and count from that field in the source. The default
+projection includes `dueDate`, not `effectiveDueDate`. The 0.8.0 `OFTask`
+type also omits `effectiveDueDate`, so check that the selected field is
+present rather than silently treating an absent projection as no deadline.
+Alternatively,
+`evaluateScript` can read each task's `effectiveDueDate` inside OmniJS and
+filter there. Route 1's `tasks.list()` already exposes `effectiveDueDate`;
+use route 1 for a fixed window when it covers the design.
+
+Lists default to **100 items**. For counting all matching tasks in the
+source, use `all: true` or read every page; never count only the first page.
+Reject an incomplete list (`hasMore: true`) rather than showing a partial
+count. `count: true` counts all matches without that page cap, but retains
+the same own-date predicate problem.
+
+Established by code reading of the installed 0.8.0 package on 2026-11-04,
+not by a query against a real OmniFocus: `dist/query/predicates.js` uses
+the own date, `dist/query/fields.js` exposes the effective field, and
+`dist/commands/tasks.js` with `dist/query/index.js` sets the page limit
+and filters before projection. Effective-date behavior in a real app
+remains unverified here.
 
 **OmniFocus's own Due Soon setting.** Omni Automation's settings page
 (<https://omni-automation.com/omnifocus/settings.html>, fetched on
@@ -214,9 +248,12 @@ scheme, named in the source with this paragraph as its reason:
 - `omnifocus:///forecast` opens Forecast, which shows past due and due
   today together, on the Mac.
 - `omnifocus:///perspective/<name>` opens a custom perspective by name
-  (spaces as `%20`); custom perspectives need OmniFocus Pro. A deck that
-  wants "past due only" or "due soon only" asks the user for, or proposes,
-  a perspective per state.
+  (spaces as `%20`); custom perspectives need OmniFocus Pro. Before
+  proposing an opening action, ask whether the custom perspectives for
+  each state already exist and what their exact names are. Having Pro
+  does not mean those perspectives exist. Offer Forecast as the fallback
+  if they do not; creating perspectives is separate setup the user must
+  agree to, never an assumed prerequisite.
 - `omnifocus:///past`, `omnifocus:///today` and `omnifocus:///soon` are
   documented for iOS only; do not rely on them on the Mac.
 - `omnifocus:///task/<id>` opens one task; `@ofocus/sdk`'s `openItem`
@@ -224,8 +261,10 @@ scheme, named in the source with this paragraph as its reason:
 
 `openUrl` hands the URL to `/usr/bin/open`, which goes through Launch
 Services, not an Apple event, so no Automation prompt is expected for it;
-that was not verified here. Anything
-beyond opening a URL on this route is `osascript` from the project, which
+that was not verified here. `openUrl` cannot observe whether the app opened
+the intended item after macOS accepts the URL. Never promise an automatic
+fallback for that failure; offer a separate gesture for a manual fallback.
+Anything beyond opening a URL on this route is `osascript` from the project, which
 is the whole-app Automation grant of route 2 without its types or its
 error shape.
 
@@ -259,9 +298,12 @@ published package says:
   Call `parseDate` before counting or filtering, where a bad date could
   otherwise silently disappear instead of failing the refresh.
   No design-time look at real tasks is needed for this.
-- **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
-  format stated. The fetch writes
-  `due: parseDate(task.dueDate)`. An unreadable string fails the refresh,
+- **`@ofocus/sdk` 0.8.0.** The default `OFTask.dueDate` is the task's
+  own date, `string | null`. For inherited deadlines use the explicitly
+  selected `effectiveDueDate` described in route 2, then
+  `due: parseDate(task.effectiveDueDate)`. Its field projection serializes
+  a present date with `toISOString()` and otherwise returns `null` (code
+  reading, not a real-app check). An unreadable string fails the refresh,
   so the key shows stale rather than a wrong date.
 
 ## Not possible on any route
@@ -273,10 +315,16 @@ published package says:
 
 ## Which route suits which job
 
-- **Counts:** route 1 with a key scoped to `omnifocus:tasks:list`, the count
-  computed in the source client; or route 2 when the user will not run a
-  server, one `count: true` query per state.
+- **Counts for a fixed window:** take route 1 with a key scoped to
+  `omnifocus:tasks:list`, and count `effectiveDueDate` in the source client.
+  Recommend route 2 only for a needed operation route 1 does not expose,
+  such as the setting-following design above, and name that operation.
+  The lack of an existing server is setup to explain, not a missing
+  operation or a reason to recommend the whole-app grant.
 - **Opening on a state:** route 3's URL scheme, with the reason above.
+- **Opening one task:** route 1 has no task-opening operation; use route 2's
+  `openItem(id)`. Route 3 still needs a missing-operation reason; the reason
+  for opening a perspective does not apply to opening a task.
 - **Completing a task,** when a cascade is built: route 2's `completeTask`,
   or route 1's `markComplete` once its target form has been verified at
   design time.

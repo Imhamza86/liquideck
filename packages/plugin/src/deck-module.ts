@@ -1,11 +1,8 @@
 /**
- * Loading the user project's deck at runtime.
- *
- * The pack step bundles the user project's deck module into `deck.js`
- * beside the plugin's own script, so the running plugin finds its deck by
- * position, not by path or configuration. That file is the one piece of the
- * installed plugin that came from the user, so what it exports is checked
- * before it is trusted as a `Deck`.
+ * The worker loads its bundled deck by position. It shares the bundle's one
+ * core with the surface, so core can read the identity-backed deck marker.
+ * The shape check gives malformed default exports a clear refusal before
+ * hostDeck validates the complete mounted contract.
  */
 
 import type { Deck } from "@liquideck/core";

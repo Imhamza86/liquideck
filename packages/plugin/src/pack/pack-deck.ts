@@ -1,30 +1,19 @@
 /**
- * The pack step: a user project's deck turned into the one file that puts
- * it on a Stream Deck.
- *
- * `packDeck` stages the `.sdPlugin` folder, bundles the plugin's runtime
- * and the user's deck module into it, writes the deck's profile into it
- * with one page per page of the deck, writes the manifest that declares that
- * profile, and zips the folder as the `.streamDeckPlugin`. Installing the
- * plugin installs the profile with it. The profile ships inside the plugin
- * because the plugin can switch the device's pages only in a profile its
- * manifest declares (`findings/08-device-checks.md`). The deck is bundled
- * into the plugin because the app runs the plugin from its own copy of the
- * folder with no access to the user project's sources or `node_modules`.
- *
- * The runtime and the deck are bundled in one esbuild build with code
- * splitting, so they share one copy of `@liquideck/core`: a deck is a
- * marker whose spec core keeps by identity, so a second copy of core could
- * not read it. For the same reason the deck is described for the profile
- * by a third entry bundled with them, which the pack imports and then
- * removes; the pack's own copy of core could not describe it either.
+ * Pack the stable SDK shell and the deck's installed profile, and publish the
+ * first immutable live build beside them. The shell embeds the absolute live
+ * folder; all future code replacements stay in that project, never in the
+ * app's installed copy. An explicit pack selects its first build; a refused
+ * push only prepares the installable, leaving selection to the new shell.
  */
 
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { DeckDescription } from "@liquideck/core";
-import { build, type Plugin } from "esbuild";
+import { build } from "esbuild";
+
+import { buildDeck, type DeckBuild } from "../live/build-deck.js";
+import { writeCurrent, writeJson } from "../live/live-folder.js";
 
 import { KEY_ACTION_NAME, KEY_ACTION_UUID, PLUGIN_NAME, PLUGIN_UUID, buildManifest, profilePath } from "../manifest.js";
 import { generateDeckProfile } from "../deck-profile.js";
@@ -68,49 +57,8 @@ export interface PackDeckResult {
   readonly deck: DeckDescription;
 }
 
-/** The compiled runtime entry beside this module's compiled form. */
+/** The compiled shell entry, bundled independently of core and the deck. */
 const RUNTIME_ENTRY = fileURLToPath(new URL("../plugin.js", import.meta.url));
-
-/** The bundled deck's file name, which `plugin.js` imports by position. */
-const DECK_FILE = "deck.js";
-
-/** The describing entry's file name, removed once read. */
-const DESCRIBE_FILE = "describe.js";
-
-/** The describing entry's module name inside the build; {@link describing} gives it its contents. */
-const DESCRIBE_MODULE = "liquideck:describe";
-
-/**
- * The esbuild plugin that resolves every import of `@liquideck/core` from
- * the deck module's directory, the runtime's own included, so the bundle
- * holds one copy of core however the user project's and the plugin's
- * `node_modules` are laid out.
- */
-function oneCore(deckDir: string): Plugin {
-  return {
-    name: "one-core",
-    setup(pluginBuild) {
-      pluginBuild.onResolve({ filter: /^@liquideck\/core(\/.*)?$/ }, (args) =>
-        args.resolveDir === deckDir ? undefined : pluginBuild.resolve(args.path, { resolveDir: deckDir, kind: args.kind }),
-      );
-    },
-  };
-}
-
-/** The esbuild plugin that supplies the describing entry: the deck and `describeDeck` from the one bundled core, exported as plain data. */
-function describing(deckModule: string): Plugin {
-  return {
-    name: "describe-entry",
-    setup(pluginBuild) {
-      pluginBuild.onResolve({ filter: /^liquideck:describe$/ }, () => ({ path: DESCRIBE_MODULE, namespace: "describe" }));
-      pluginBuild.onLoad({ filter: /.*/, namespace: "describe" }, () => ({
-        contents: `import deck from ${JSON.stringify(deckModule)};\nimport { describeDeck } from "@liquideck/core";\nexport default describeDeck(deck);\n`,
-        resolveDir: dirname(deckModule),
-        loader: "js",
-      }));
-    },
-  };
-}
 
 /**
  * Pack a deck into an installable plugin that carries its profile.
@@ -120,38 +68,36 @@ function describing(deckModule: string): Plugin {
  * @throws Error when the module's default export is not a deck made by `defineDeck`.
  */
 export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult> {
+  const live = await buildDeck(options);
+  const result = await packInstallable(options, live);
+  // An explicit pack selects this build; an earlier push request must not
+  // be replayed by the newly installed shell after that selection.
+  await rm(join(live.folder, "request.json"), { force: true });
+  await writeCurrent(live.folder, live.id);
+  return result;
+}
+
+/**
+ * Assemble an installable for a complete build without selecting it. Push
+ * uses this after a refusal: only the newly installed shell may select a
+ * build incompatible with the shell still running.
+ *
+ * @param options - The output directory, profile name and optional manifest build number.
+ * @param live - The complete immutable build whose profile is packed.
+ * @returns The staged shell, installable and profile description.
+ * @internal
+ */
+export async function packInstallable(options: PackDeckOptions, live: DeckBuild): Promise<PackDeckResult> {
   const stage = await stagePlugin(options.outDir, options.build ?? Math.floor(Date.now() / 1000));
   const bin = join(stage.dir, "bin");
 
-  const deckDir = dirname(options.deckModule);
+  const deck = live.deck;
+  await writeJson(join(bin, "live.json"), { folder: live.folder, profileKey: live.profileKey });
   await build({
-    entryPoints: [
-      { in: RUNTIME_ENTRY, out: "plugin" },
-      { in: options.deckModule, out: "deck" },
-      { in: DESCRIBE_MODULE, out: "describe" },
-    ],
-    outdir: bin,
-    bundle: true,
-    splitting: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    jsx: "automatic",
-    jsxImportSource: "@liquideck/core",
-    banner: { js: REQUIRE_SHIM },
-    legalComments: "none",
-    logLevel: "silent",
-    plugins: [oneCore(deckDir), describing(options.deckModule)],
+    entryPoints: [RUNTIME_ENTRY], outfile: join(bin, "plugin.js"),
+    bundle: true, platform: "node", format: "esm", target: "node24",
+    banner: { js: REQUIRE_SHIM }, legalComments: "none", logLevel: "silent",
   });
-
-  const described: unknown = await import(pathToFileURL(join(bin, DESCRIBE_FILE)).href);
-  const deck: unknown = typeof described === "object" && described !== null && "default" in described ? described.default : undefined;
-  if (!isDescription(deck)) {
-    throw new Error(`${options.deckModule} does not default-export a deck made by defineDeck.`);
-  }
-  await rm(join(bin, DESCRIBE_FILE));
-  // The bundled deck is imported by position: `plugin.js` loads `./deck.js` beside itself.
-  await readFile(join(bin, DECK_FILE));
 
   const profile = profilePath(safeFileName(options.profileName));
   await writeFile(
@@ -166,9 +112,4 @@ export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult
   const pluginFile = await zipStage(stage, options.outDir);
 
   return { stageDir: stage.dir, pluginFile, profilePath: profile, deck };
-}
-
-/** Whether the describing entry's export is a deck's description: `describeDeck` throws for anything but a deck, so the shape is the proof. */
-function isDescription(value: unknown): value is DeckDescription {
-  return typeof value === "object" && value !== null && Array.isArray((value as { readonly pages?: unknown }).pages) && "device" in value;
 }

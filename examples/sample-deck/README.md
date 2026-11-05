@@ -104,3 +104,7 @@ the framework packages first, or with `pnpm test` here after a build.
 `pnpm run check` here type-checks the project and checks that every module
 is in its place and no import crosses a rule between places (`pnpm run
 check:places`, which runs `liquideck-testing places`).
+
+After installing the packed plugin once, run `pnpm run push:deck` to put a
+changed deck on it without reinstalling; a profile change prints the
+installable to open instead.

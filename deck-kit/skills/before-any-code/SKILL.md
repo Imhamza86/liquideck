@@ -5,7 +5,7 @@ description: This skill should be used after research and before the first file 
 
 # Three things before any code
 
-Each is said to the user, plainly, and the user's answer is taken before a file is written. Code written before these three are settled is written twice. A proposal is not ready to go to the user until the research note covers all five areas of `research-before-proposing` step 2; a guide entry for the app does not excuse any of them.
+Each is said to the user, plainly, and the user's answer is taken before a file is written. Code written before these three are settled is written twice. Before writing the proposal, the orchestrating agent reads the project's `notes/integrations.md` and `notes/marketplace.md` in full. A proposal is not ready to go to the user until the curator's note covers all five areas of `research-before-proposing` step 2; a guide entry for the app does not excuse any of them.
 
 ## 1. The styling source
 
@@ -13,7 +13,13 @@ Say which design language the keys will follow. The rule: match the app the keys
 
 ## 2. The ask is underspecified
 
+The orchestrating agent carries the Marketplace research into the proposal: name and link the listings found, say which interactions they offer, and show their screenshots where possible. Say which screenshots cannot be shown and why, including when the search itself could not be completed. Ask the user, "Which features do you like?" A role's "findings are in" is not the handoff; the user must receive the findings and that question before choosing a design.
+
+After each user answer about Marketplace features, the orchestrating agent relays it to the designer, who updates the preferences section of `notes/marketplace.md` before design or building continues.
+
 The user may not know what a deck can do, so the sentence they said is the start of the design, not its specification. Offer two or three options that differ in something the user would care about: what a press does, whether a key expands into more keys, what is shown when there is nothing to show, and which keys move together (whether a mode or a choice is one key's own, shared by a group, or the whole deck's). Before recommending one, ask for the facts it depends on: a feature of the user's plan, something they must already have made or installed. An option that needs a fact nobody asked about is not yet an option. When the user answers a fact an option rests on against it, drop the option or re-offer it changed; never build it anyway. When research finds that the software has its own setting or definition for something the deck would otherwise decide, "follow the software's own setting" is an option: offer it, marked unverified if it is, and do not fold it into a fixed default. If a different data route is what reaches it, the option says so. Then say which one is recommended and why. When words will not decide it, build a throwaway prototype on the test deck and show the user a picture of each option: serialize the test key's finished `shows` tree with `keySvg` from `@liquideck/core`, save the SVG, and display it with the host's image viewer or a browser screenshot. Supply a fixed moment to preview motion, and show more than one moment when motion is the choice. Describe what a press does alongside the picture. Then throw the prototype away: nothing from it is kept, and the design is built from the user's choice. Do not build the literal sentence and ask afterwards.
+
+State a fixed threshold or window as the deck's own choice, with its exact boundaries. Only say it matches the app's default, setting, view or badge when evidence in the research note establishes that match; otherwise tell the user "I haven't checked whether this matches the app." Choosing a native field or status does not itself verify that correspondence.
 
 The complete throwaway prototype is [`examples/test/preview.tsx`](../../examples/test/preview.tsx); run it with the project's JSX tooling. It runs no actions and fetches nothing. Its output is `proposal.svg`. The preview uses the same serializer as the device.
 
