@@ -477,6 +477,69 @@ results still show the exact words they were graded against and keep
 their original grades. The sixth entry's comparability boundary remains
 as documented.
 
+### 2026-11-05: places catches direct openUrl use outside sources
+
+The mechanical `places` check now restricts `@liquideck/core`'s `openUrl`
+to `src/sources/`, including named imports, aliases, named re-exports and
+namespace members. A direct `openUrl` in a key now fails `places`; the key
+can import a named helper from the app's source instead. The check cannot
+establish who owns an arbitrary URL string and does not judge URL construction.
+A run's `places` verdict before and after this change is not directly
+comparable. Checkpoint 9 is unchanged. Past results are not rescored.
+
+Namespace member checks resolve the import's lexical binding. A same-named
+parameter or local declaration does not take the core action; correcting
+that false positive leaves the rule, checkpoint 9 and all past scores and
+grades unchanged.
+
+Default parameter reads use their separate JavaScript environment: a
+function declared only in the body cannot hide a namespace read in a
+parameter initializer. The correction preserves enforcement for `openUrl`
+and the existing restricted functions; checkpoint 9 and all past scores,
+grades and kept code remain unchanged.
+
+### 2026-11-05: an installed deck's change ends with push
+
+Agents now read the final delivery step in deck-kit's designer role and
+`tell-the-user` skill, with the assignment carried through `arc` and the
+plugin README. After green checks and tests, the designer pushes an
+installed deck and hands the orchestrator the exit code and message. Only
+exit 0 confirms the change on the device; exit 1 hands the user the reason
+and reinstall command, and exit 2 leaves it unconfirmed without a retry
+loop or an attempt to start the app. Installation is established from the
+project's shell status or the conversation. A project started in the
+conversation with nothing yet handed to the user to install is known not
+to be installed: the agent gives the first-install handoff without pushing
+or asking. It asks only for an existing project whose evidence does not
+settle installation. Before the first install, the user still gets the
+install step.
+
+The starter and `fixtures/counter-only` both gain `push:deck` beside
+`build:deck` and README guidance for that distinction; `start-a-project`
+names the new script. The fixture remains the source of the generated
+starter. A scenario run never installs the deck and has no shell, so the
+taught installed-deck step does not apply to it.
+
+Runs before and after this change are not directly comparable on how a
+change is finished. The runner, rubric and persona are unchanged. No paid
+agent sessions were run; past results remain as recorded.
+
+### 2026-11-05: client-derived source logic inputs and explicit date boundaries
+
+Teach a source-local input seam derived from the client's types,
+preserving the real call's argument contract and checking its assignability
+at fetch wiring. Tests supply only consumed fields; date boundaries state
+published/wire differences explicitly and call `parseDate` before logic.
+Reconcile build-a-key's exact-call rule and update its OmniFocus worked
+source/test without losing task lists, inherited deadlines, complete-query
+checks, window boundaries or failure cases. Keep explicit source names and
+the local `started()` helper. No new public API or dependency; no rerun or
+rescoring, and no claim about intent share.
+
+This changes the source-logic and fixture guidance future agents read.
+Runs on either side receive different teaching about those plumbing
+causes; this entry makes no controlled before/after comparison and leaves
+all historical results, grades and scores as recorded.
 
 ### 2026-11-05: route C reloads page renames, reorders and first/last strip controls
 

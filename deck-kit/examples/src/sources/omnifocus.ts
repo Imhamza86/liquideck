@@ -17,7 +17,7 @@
  * them hides the task at once, and shows it again if OmniFocus refuses.
  */
 import { action, days, defineActions, defineSource, openUrl, parseDate, within } from "@liquideck/core";
-import { completeTask as complete, queryTasks, type CliOutput } from "@ofocus/sdk";
+import { completeTask as complete, queryTasks, type CliOutput, type OFTask, type QueryResult } from "@ofocus/sdk";
 
 /** The lists, by the name a ring, a column and the cascade use. A deck whose keys never pick a list by name declares no such type. */
 export type List = "pastDue" | "dueToday" | "dueSoon";
@@ -35,6 +35,23 @@ function answer<T>(output: CliOutput<T>): T {
 export const OMNIFOCUS_CADENCE_MS = 30_000;
 
 /**
+ * Only the task fields this source consumes. The client's id and name stay
+ * derived, so changing either contract breaks the source or its fixtures.
+ * 0.8.0 omits the projected effective date from OFTask: the wire is an ISO
+ * string or null, and parseDate also accepts an already parsed Date. An
+ * absent projection is representable here so the source can reject it;
+ * a present undefined means no deadline, just like null.
+ */
+export type TaskInput = Pick<OFTask, "id" | "name"> & { effectiveDueDate?: Date | string | null | undefined };
+
+/**
+ * The client's arguments and result envelope, with only its task payload
+ * narrowed. The real call must remain assignable at the fetch below; test
+ * answers need no unused OFTask fields and cannot hide a changed argument.
+ */
+type Query = (...args: Parameters<typeof queryTasks>) => Promise<CliOutput<QueryResult<TaskInput>>>;
+
+/**
  * The three lists as OmniFocus holds them at `now`. The fetch is this
  * function and one call of it, so the logic is a function a test can call.
  * `query` is the client's call, taken as a parameter with no default: the
@@ -42,7 +59,7 @@ export const OMNIFOCUS_CADENCE_MS = 30_000;
  * key), and a test hands a stand-in and checks what the lists ask for and
  * what they make of the answer, with no module mocked.
  */
-export async function listsAt(now: Date, query: typeof queryTasks) {
+export async function listsAt(now: Date, query: Query) {
   // The SDK's own-date predicates would discard inherited deadlines before
   // projection. Select the effective field and request the complete list.
   const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));

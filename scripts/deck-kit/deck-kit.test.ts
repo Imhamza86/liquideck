@@ -154,7 +154,7 @@ describe("checkRoleTools", () => {
   const curator = ROLES[1];
   const fields = (tools: string): ReadonlyMap<string, string> => new Map([["tools", tools]]);
   const CURATOR_TOOLS = "Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, Bash(pnpm add:*), Bash(npm view:*), Bash(pnpm run check), Bash(pnpm test)";
-  const DESIGNER_TOOLS = "Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, Bash(pnpm run check), Bash(pnpm test), Bash(rm src/keys/counter.tsx), Bash(rm test/counter.test.tsx)";
+  const DESIGNER_TOOLS = "Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, Bash(pnpm run check), Bash(pnpm test), Bash(pnpm run push:deck), Bash(rm src/keys/counter.tsx), Bash(rm test/counter.test.tsx)";
 
   it("accepts the grants the arc asks of each role", () => {
     if (designer === undefined || curator === undefined) return;
@@ -175,11 +175,12 @@ describe("checkRoleTools", () => {
     ]);
   });
 
-  it("refuses a designer that cannot research or remove the starter counter", () => {
+  it("refuses a designer that cannot research, push the finished change or remove the starter counter", () => {
     if (designer === undefined) return;
     expect(problems(checkRoleTools(designer, "f", fields("Read, Write, Edit, Grep, Glob, Bash(pnpm run check), Bash(pnpm test)")))).toEqual([
       "the designer must have `WebFetch`; the arc asks it for work it could not do without it",
       "the designer must have `WebSearch`; the arc asks it for work it could not do without it",
+      "the designer must have `Bash(pnpm run push:deck)`; the arc asks it for work it could not do without it",
       "the designer must have `Bash(rm src/keys/counter.tsx)`; the arc asks it for work it could not do without it",
       "the designer must have `Bash(rm test/counter.test.tsx)`; the arc asks it for work it could not do without it",
     ]);
