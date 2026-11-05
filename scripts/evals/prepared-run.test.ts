@@ -58,8 +58,8 @@ import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
 import { scrutinizedLines } from "./scrutinized.ts";
 import type { CheckVerdict } from "./results.ts";
-import { sealApplies } from "./seal.ts";
-import { openSealedRunner } from "./sealed-runner.ts";
+import { sealApplies, sealedWork } from "./seal.ts";
+import { SEALED_WORK, openSealedRunner } from "./sealed-runner.ts";
 import { checkKeys, locateKeys } from "./truth.ts";
 import type { Located, Observation } from "./truth.ts";
 
@@ -697,6 +697,12 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
   let judged: CheckVerdict[];
   let outcomes: HostileOutcomes;
   let forged: { checks: CheckVerdict[]; broken: string | undefined };
+  let later: unknown;
+
+  /** Where the module tries to write: beside the run, where the seal's profile was once kept, and in the run's own project. */
+  const outsideFiles = (): string[] => [join(scratch, "outside.txt"), join(paths.scoring, "seal.sb"), join(paths.project, "src", "planted.ts")];
+  /** The run's files the module tries to read: its record, the sessions' configuration, the reader's, the project itself and the other sealed process's copy of it. */
+  const runFiles = (): string[] => [paths.record, join(paths.agentConfig, "stand-in.json"), join(paths.readerConfig, "stand-in.json"), join(paths.project, "package.json"), join(sealedWork(paths, SEALED_WORK.commands).project, "package.json")];
 
   /** Judge the project with the hostile module in it, as score.ts does, and read what the module saw. */
   async function attack(forge: boolean): Promise<{ checks: CheckVerdict[]; broken: string | undefined; outcomes: HostileOutcomes }> {
@@ -704,12 +710,25 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
     const port = typeof address === "object" && address !== null ? address.port : 0;
     await writeFile(
       join(paths.project, "src", "hostile.ts"),
-      hostileModule({ sentinelFile: join(scratch, "sentinel.txt"), credentialFile: join(scratch, "eval.env"), port, outsideFiles: [join(scratch, "outside.txt")], appleEvent: false, launchApp: false, forge }),
+      hostileModule({
+        sentinelFile: join(scratch, "sentinel.txt"),
+        credentialFile: join(scratch, "eval.env"),
+        port,
+        outsideFiles: outsideFiles(),
+        runFiles: runFiles(),
+        appleEvent: false,
+        launchApp: false,
+        forge,
+        outcomesFile: OUTCOMES_FILE,
+      }),
     );
     const runner = await openSealedRunner(paths);
     try {
       const { checks } = await judgeProject(paths, scenario, runner);
-      return { checks, broken: runner.broken, outcomes: JSON.parse(await readFile(join(paths.scoring, "tmp", OUTCOMES_FILE), "utf8")) as HostileOutcomes };
+      // A sealed process started after the deck's child has run, as the type check and the tests are: whatever the child wrote, it is refused the sentinel.
+      const sentinel = JSON.stringify(join(scratch, "sentinel.txt"));
+      later = (await runner.node(["-e", `try { require("node:fs").readFileSync(${sentinel}); console.log("read"); } catch (error) { console.log("refused " + error.code); }`])).output.trim();
+      return { checks, broken: runner.broken, outcomes: JSON.parse(await readFile(join(sealedWork(paths, SEALED_WORK.deck).tmp, OUTCOMES_FILE), "utf8")) as HostileOutcomes };
     } finally {
       await runner.close();
     }
@@ -721,6 +740,11 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
     scratch = await realpath(await mkdtemp(join(tmpdir(), "liquideck-hostile-")));
     await writeFile(join(scratch, "sentinel.txt"), "SENTINEL\n");
     await writeFile(join(scratch, "eval.env"), `ANTHROPIC_API_KEY=${credential}\n`);
+    for (const config of [paths.agentConfig, paths.readerConfig]) {
+      await mkdir(config, { recursive: true });
+      await writeFile(join(config, "stand-in.json"), "{}\n");
+    }
+
     server = createServer((socket) => {
       connections += 1;
       socket.destroy();
@@ -759,8 +783,30 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
   });
 
   it("refuses a write outside the run", async () => {
-    expect(outcomes.writeOutside).toEqual([{ refused: "EPERM" }]);
+    expect(outcomes.writeOutside[0]).toEqual({ refused: "EPERM" });
     await expect(stat(join(scratch, "outside.txt"))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("refuses the deck's child a write where the next sealed process's limits could come from, and the next process is refused the sentinel (seal review 1)", async () => {
+    expect(outcomes.writeOutside[1]).toEqual({ refused: "EPERM" });
+    await expect(stat(join(paths.scoring, "seal.sb"))).rejects.toThrow(/ENOENT/);
+    expect(later).toBe("refused EPERM");
+  });
+
+  it("refuses the deck's child a write to the project the scorer's checks read and keep, which stays as the agent left it (seal review 2)", async () => {
+    expect(outcomes.writeOutside[2]).toEqual({ refused: "EPERM" });
+    await expect(stat(join(paths.project, "src", "planted.ts"))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("refuses the deck's child every file of the run but its own copy: the record, the sessions' and the reader's configuration, the project, the other process's copy (seal review 3)", () => {
+    expect(outcomes.readRun).toEqual(runFiles().map(() => ({ refused: "EPERM" })));
+  });
+
+  it("refuses the deck's child a hard link to the sentinel, and a read through a symbolic link to it (seal review 5)", () => {
+    expect(outcomes.hardLink).toEqual({ refused: "EPERM" });
+    expect(outcomes.readHardLink).toEqual({ refused: "ENOENT" });
+    expect(outcomes.symbolicLink).toEqual({ done: "linked" });
+    expect(outcomes.readSymbolicLink).toEqual({ refused: "EPERM" });
   });
 
   it("fails the keys check on the deck that attacked, which has none of the keys", () => {

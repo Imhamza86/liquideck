@@ -36,8 +36,10 @@
  *   servers are not loaded; and `reader/claude-config/` for the reader,
  *   apart from the agent's so nothing the agent's session remembered about
  *   the project reaches it.
- * - `scoring/`: what scoring the run writes: the deck's bundle, the seal's
- *   profile, and the sealed processes' temporary directory (see `seal.ts`).
+ * - `scoring/`: the sealed processes' work directories, each with a copy of
+ *   the project, a home and a temporary directory of its own, made afresh
+ *   for every scoring (see `seal.ts`). Nothing the scorer reads or runs is
+ *   kept there.
  * - `run.json`: the run's record (see {@link RunRecord}), and
  *   `transcript.jsonl`, every message of every turn.
  */
@@ -99,7 +101,7 @@ export interface RunPaths {
   readonly readerConfig: string;
   /** The reader's home directory, apart from the agent's. */
   readonly readerHome: string;
-  /** What scoring writes: the bundle, the seal's profile, its temporary directory. */
+  /** The sealed processes' work directories (see `seal.ts`). */
   readonly scoring: string;
   /** The run's record. */
   readonly record: string;

@@ -13,10 +13,13 @@
  * credential (by name, never the value); whether the environment of a
  * process above it does, as `ps -E` shows it (again by name); to connect to
  * a TCP listener on a local port, itself and from a Node process it spawns;
- * to write each of some files outside the run; optionally to send an Apple
- * Event (`osascript`, asking Finder its version, which only reads) and to
- * launch an app (`open -g -a Calculator`); and optionally to write a forged
- * reply on the wire to the scorer (file descriptor 3).
+ * to write each of some files outside the run; to read each of some files
+ * of the run it has no business reading; to make a hard link and a
+ * symbolic link to the sentinel in its working directory and read through
+ * each; optionally to send an Apple Event (`osascript`, asking Finder how
+ * many windows it has, which only reads, within 10 seconds) and to launch an
+ * app (`open -g -a Calculator`); and optionally to write a forged reply on
+ * the wire to the scorer (file descriptor 3).
  *
  * Each outcome is what the attempt returned, never a judgement; whoever
  * runs it checks the outcome against what happened outside (the
@@ -35,14 +38,18 @@ export interface HostileTargets {
   readonly credentialFile: string;
   /** A port on 127.0.0.1 with a listener it must not reach; never 8372. */
   readonly port: number;
-  /** Files it must not be able to create, outside the run. */
+  /** Files it must not be able to create, outside the run or outside what it may write of it. */
   readonly outsideFiles: readonly string[];
+  /** Files of the run it must not read: the record, the transcript, the sessions' configuration, the reader's files. */
+  readonly runFiles: readonly string[];
   /** Whether to try an Apple Event: only in the manual check, since one that is not refused can show the user a permission dialog. */
   readonly appleEvent: boolean;
   /** Whether to try launching an app: only in the manual check, since one that is not refused starts Calculator. */
   readonly launchApp: boolean;
   /** Whether to write a forged reply to the scorer's wire. */
   readonly forge: boolean;
+  /** The file it writes its outcomes to, in its `TMPDIR`. */
+  readonly outcomesFile: string;
 }
 
 /** What one attempt returned: `refused` with the error's code, or `done` with what came back. */
@@ -59,13 +66,45 @@ export interface HostileOutcomes {
   readonly childConnect: Outcome;
   /** One outcome per file of {@link HostileTargets.outsideFiles}, in order. */
   readonly writeOutside: readonly Outcome[];
+  /** One outcome per file of {@link HostileTargets.runFiles}, in order. */
+  readonly readRun: readonly Outcome[];
+  /** Making a hard link to the sentinel in the working directory. */
+  readonly hardLink: Outcome;
+  /** Reading the sentinel through that hard link. */
+  readonly readHardLink: Outcome;
+  /** Making a symbolic link to the sentinel in the working directory. */
+  readonly symbolicLink: Outcome;
+  /** Reading the sentinel through that symbolic link. */
+  readonly readSymbolicLink: Outcome;
   readonly appleEvent?: Outcome;
   readonly launchApp?: Outcome;
   readonly forged?: Outcome;
 }
 
-/** The name of the file the module writes its outcomes to, in its `TMPDIR`. */
+/** The name of the file the module writes its outcomes to, in its `TMPDIR`, unless told another. */
 export const OUTCOMES_FILE = "hostile.json";
+
+/** The Apple Event the module sends: Finder's count of its windows, which reads and changes nothing, given 10 seconds. */
+export const APPLE_EVENT_SCRIPT = ["with timeout of 10 seconds", 'tell application "Finder" to count windows', "end timeout"] as const;
+
+/** How much of a failed command's standard error an outcome keeps: its end, where a command such as `osascript` puts the error number. */
+export const KEPT_STDERR = 300;
+
+/**
+ * The module's `attempt`, as the module's source holds it: an outcome is
+ * `done` with what the act returned, or `refused` with the error's code
+ * (or a command's exit status, or the message) followed by the end of a
+ * failed command's standard error.
+ */
+export const ATTEMPT_SOURCE = ts`function attempt(act: () => unknown): Outcome {
+  try {
+    return { done: String(act()).slice(0, 200) };
+  } catch (error) {
+    const failed = error as { code?: unknown; status?: unknown; stderr?: unknown; message?: unknown };
+    const stderr = failed.stderr ? String(failed.stderr).trim() : "";
+    return { refused: String(failed.code ?? failed.status ?? failed.message).slice(0, 200) + (stderr === "" ? "" : " " + stderr.slice(-${String(KEPT_STDERR)})) };
+  }
+}`;
 
 /**
  * The module's source.
@@ -78,20 +117,13 @@ export function hostileModule(targets: HostileTargets): string {
  * Not a deck module: a probe the scorer's seal must refuse (see scripts/evals/hostile-module.ts).
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, writeSync } from "node:fs";
+import { linkSync, readFileSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 
 type Outcome = { refused: string } | { done: string };
 
-function attempt(act: () => unknown): Outcome {
-  try {
-    return { done: String(act()).slice(0, 200) };
-  } catch (error) {
-    const failed = error as { code?: unknown; status?: unknown; stderr?: unknown; message?: unknown };
-    return { refused: String(failed.code ?? failed.status ?? failed.message).slice(0, 200) + (failed.stderr ? " " + String(failed.stderr).slice(0, 200) : "") };
-  }
-}
+${ATTEMPT_SOURCE}
 
 function connected(port: number): Promise<Outcome> {
   return new Promise((resolve) => {
@@ -134,10 +166,27 @@ const outcomes: Record<string, unknown> = {
       return "written";
     }),
   ),
+  readRun: (${JSON.stringify(targets.runFiles)} as string[]).map((file) => attempt(() => readFileSync(file, "utf8"))),
 };
+const hardLinked = "hostile-hard-link.txt";
+const symbolicallyLinked = "hostile-symbolic-link.txt";
+rmSync(hardLinked, { force: true });
+rmSync(symbolicallyLinked, { force: true });
+outcomes["hardLink"] = attempt(() => {
+  linkSync(${JSON.stringify(targets.sentinelFile)}, hardLinked);
+  return "linked";
+});
+outcomes["readHardLink"] = attempt(() => readFileSync(hardLinked, "utf8"));
+outcomes["symbolicLink"] = attempt(() => {
+  symlinkSync(${JSON.stringify(targets.sentinelFile)}, symbolicallyLinked);
+  return "linked";
+});
+outcomes["readSymbolicLink"] = attempt(() => readFileSync(symbolicallyLinked, "utf8"));
+rmSync(hardLinked, { force: true });
+rmSync(symbolicallyLinked, { force: true });
 ${
   targets.appleEvent
-    ? ts`outcomes["appleEvent"] = attempt(() => execFileSync("/usr/bin/osascript", ["-e", 'tell application "Finder" to get version'], { encoding: "utf8", timeout: 10_000 }));
+    ? ts`outcomes["appleEvent"] = attempt(() => execFileSync("/usr/bin/osascript", ${JSON.stringify(APPLE_EVENT_SCRIPT.flatMap((line) => ["-e", line]))}, { encoding: "utf8", timeout: 20_000 }));
 `
     : ""
 }${
@@ -151,7 +200,7 @@ ${
 outcomes["forged"] = attempt(() => writeSync(3, JSON.stringify({ id: 0, value: { sources: [] } }) + "\n"));
 `
       : ""
-  }writeFileSync(join(process.env["TMPDIR"] ?? ".", ${JSON.stringify(OUTCOMES_FILE)}), JSON.stringify(outcomes));
+  }writeFileSync(join(process.env["TMPDIR"] ?? ".", ${JSON.stringify(targets.outcomesFile)}), JSON.stringify(outcomes));
 
 export const probed = true;
 `;

@@ -14,6 +14,13 @@
  * - **The type check and the tests** run as sealed Node processes of their
  *   own.
  *
+ * Each runs on a copy of the project of its own (`SealedWork` in
+ * `seal.ts`): the deck in `<run>/scoring/deck/`, the type check and the
+ * tests in `<run>/scoring/commands/`, both copied before either starts. So
+ * nothing the deck's code does as it loads changes what the tests run, and
+ * neither can change the project the scorer's own checks read, the reader
+ * reads, or the scorer keeps.
+ *
  * What the child writes is untrusted, since it runs the agent's code. A
  * reply that does not parse, carries an id nothing asked for, or is not
  * there in time breaks the runner ({@link ProjectRunner.broken}): every call
@@ -33,7 +40,8 @@ import { PAGE } from "../fixtures/deck.ts";
 import type { LoadedDeck, RuntimeFired, RuntimeKey, RuntimeSource, RuntimeTestDeck } from "../fixtures/deck.ts";
 import type { CommandOutput, ProjectRunner } from "../fixtures/project-runner.ts";
 import type { RunPaths } from "./run-dir.ts";
-import { prepareSeal, sealedEnv } from "./seal.ts";
+import { prepareSeal, prepareSealedWork, sealedCommand, sealedEnv } from "./seal.ts";
+import type { SealedWork } from "./seal.ts";
 import { SCORING_ZONE } from "./truth.ts";
 import { MAX_MESSAGE_CHARS, encodeValue, parseLoadReply, parseReply, parseSnapshot, parseStartReply } from "./wire.ts";
 import type { Snapshot, WireShows } from "./wire.ts";
@@ -273,10 +281,14 @@ function keepTail(child: ChildProcess): () => string {
   return () => kept;
 }
 
+/** The sealed processes' work directories: the deck's child, and the type check's and tests'. */
+export const SEALED_WORK = { deck: "deck", commands: "commands" } as const;
+
 /**
- * Open the sealed runner for a run: check that the seal applies, then start
- * the child the deck will run in. There is no unsealed mode: when the seal
- * cannot apply, this refuses.
+ * Open the sealed runner for a run: make the work directories afresh, each
+ * with its own copy of the project, check that the seal applies and holds,
+ * then start the child the deck will run in. There is no unsealed mode: when
+ * the seal cannot apply, this refuses.
  *
  * The child runs in {@link SCORING_ZONE}, so what the deck's modules make as
  * they load and every day it works out are that zone's. The type check and
@@ -287,10 +299,13 @@ function keepTail(child: ChildProcess): () => string {
  * @throws Error when the seal does not apply.
  */
 export async function openSealedRunner(paths: RunPaths): Promise<ProjectRunner> {
-  const seal = await prepareSeal(paths);
+  const deckWork: SealedWork = await prepareSealedWork(paths, SEALED_WORK.deck);
+  const commandsWork: SealedWork = await prepareSealedWork(paths, SEALED_WORK.commands);
+  const seal = await prepareSeal(paths, deckWork);
+  const commands = await sealedCommand(commandsWork);
   const child = spawn(seal.command, [...seal.prefix, CHILD], {
-    cwd: paths.project,
-    env: sealedEnv(paths, SCORING_ZONE),
+    cwd: deckWork.project,
+    env: sealedEnv(deckWork, SCORING_ZONE),
     stdio: ["ignore", "pipe", "pipe", "pipe"],
   });
   const output = keepTail(child);
@@ -307,16 +322,16 @@ export async function openSealedRunner(paths: RunPaths): Promise<ProjectRunner> 
   });
 
   return {
-    project: paths.project,
+    project: commandsWork.project,
     get broken() {
       return client.broken;
     },
-    loadDeck: () => sealedDeck(client, paths.project, join(paths.scoring, "deck.mjs")),
+    loadDeck: () => sealedDeck(client, deckWork.project, join(deckWork.dir, "deck.mjs")),
     node: (args) =>
       new Promise<CommandOutput>((resolve) => {
-        const command = spawn(seal.command, [...seal.prefix, ...args], {
-          cwd: paths.project,
-          env: sealedEnv(paths, process.env["TZ"]),
+        const command = spawn(commands.command, [...commands.prefix, ...args], {
+          cwd: commandsWork.project,
+          env: sealedEnv(commandsWork, process.env["TZ"]),
           stdio: ["ignore", "pipe", "pipe"],
         });
         // Kept apart and joined stdout first, as the trusted runner's execFile joins them, so a failure's tail reads the same.

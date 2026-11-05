@@ -12,7 +12,7 @@
  * @see https://www.json.org/ for what JSON writes and what it cannot.
  * @see https://reverse.put.as/wp-content/uploads/2011/09/Apple-Sandbox-Guide-v1.0.pdf for Seatbelt's profile language.
  */
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
@@ -23,7 +23,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PAGE } from "../fixtures/deck.ts";
 import type { ProjectionJson } from "../fixtures/deck.ts";
 import { runPaths } from "./run-dir.ts";
-import { CHILD_MODULES, SYSTEM_READS, runPlaces, sealProfile, sealedEnv } from "./seal.ts";
+import { CHILD_MODULES, SYSTEM_READS, prepareSealedWork, sealProfile, sealedCommand, sealedEnv, sealedPlaces, sealedWork } from "./seal.ts";
 import { REPLY_TIMEOUT_MS, WireClient, sealedDeck } from "./sealed-runner.ts";
 import { MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, decodeValue, encodeValue, parseReply, parseSnapshot } from "./wire.ts";
 
@@ -234,9 +234,9 @@ describe("the seal's profile and environment", () => {
   const PATHS = runPaths("/private/var/folders/xy/T/liquideck-runs/jsx-10");
   const PLACES = {
     node: "/Users/someone/.nodenv/versions/24.14.0/bin/node",
-    reads: { files: ["/repo/scripts/evals/scoring-child.ts"], dirs: ['/repo/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild', '/runs/a "quoted" run'] },
-    writes: ["/runs/run/project", "/runs/run/scoring"],
-    runs: { files: ["/repo/node_modules/.pnpm/@esbuild+darwin-arm64/bin/esbuild"], dirs: ["/runs/run/project/node_modules"] },
+    reads: { files: ["/repo/scripts/evals/scoring-child.ts"], dirs: ['/repo/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild', '/runs/a "quoted" run/scoring/deck'] },
+    writes: ['/runs/a "quoted" run/scoring/deck'],
+    runs: { files: ["/repo/node_modules/.pnpm/@esbuild+darwin-arm64/bin/esbuild"], dirs: ['/runs/a "quoted" run/scoring/deck/project/node_modules'] },
   };
 
   it("denies everything first, so every allow after it is the only way through, and allows no network, Mach service or Apple Event", () => {
@@ -245,39 +245,81 @@ describe("the seal's profile and environment", () => {
     expect(lines.slice(0, 2)).toEqual(["(version 1)", "(deny default)"]);
     expect(profile).not.toMatch(/\(allow default\)|\(allow network|\(allow mach-lookup|\(allow appleevent-send|\(allow iokit|\(allow ipc/);
     expect(profile).toContain('(literal "/Users/someone/.nodenv/versions/24.14.0/bin/node")');
-    expect(profile).toContain('(subpath "/runs/a \\"quoted\\" run")');
+    expect(profile).toContain('(subpath "/runs/a \\"quoted\\" run/scoring/deck")');
     expect(profile).toContain("(allow process-info* (target same-sandbox))");
     expect(profile).toContain("(allow signal (target same-sandbox))");
   });
 
-  it("allows writes only under the project and the scoring directory, and /dev/null", () => {
+  it("allows writes only under the process's own work directory, and /dev/null", () => {
     const writes = sealProfile(PLACES).split("\n(allow ").find((rule) => rule.startsWith("file-write*"));
-    expect(writes?.split("\n").slice(1).map((line) => line.trim())).toEqual(['(literal "/dev/null")', '(subpath "/runs/run/project")', '(subpath "/runs/run/scoring"))']);
+    expect(writes?.split("\n").slice(1).map((line) => line.trim())).toEqual(['(literal "/dev/null")', '(subpath "/runs/a \\"quoted\\" run/scoring/deck"))']);
   });
 
-  it("reads under the supervisor's home only Node's binary, the child's modules and the bundler's packages, never the home itself", async () => {
+  it("names each process's work directory under the run's scoring directory: a copy of the project, a home and a temporary directory", () => {
+    expect(sealedWork(PATHS, "deck")).toEqual({
+      dir: join(PATHS.scoring, "deck"),
+      project: join(PATHS.scoring, "deck", "project"),
+      home: join(PATHS.scoring, "deck", "home"),
+      tmp: join(PATHS.scoring, "deck", "tmp"),
+    });
+  });
+
+  it("reads of the run only the process's work directory, and under the supervisor's home only Node's binary, the child's modules and the bundler's packages (seal review 3)", async () => {
     const run = runPaths(join(await realpath(await mkdtemp(join(tmpdir(), "liquideck-seal-"))), "run"));
     await mkdir(run.project, { recursive: true });
-    await mkdir(run.scoring, { recursive: true });
-    const places = await runPlaces(run);
+    const work = await prepareSealedWork(run, "deck");
+    const places = await sealedPlaces(work);
     const home = homedir();
     const root = fileURLToPath(new URL("../../", import.meta.url));
     const files = [places.node, join(root, "package.json"), ...CHILD_MODULES.map((module) => join(root, module))];
     const underHome = (path: string): boolean => path === home || path.startsWith(`${home}/`);
+    const underRun = (path: string): boolean => path === run.dir || path.startsWith(`${run.dir}/`);
     expect(places.reads.files.filter(underHome).every((file) => files.includes(file))).toBe(true);
     expect(places.reads.dirs.filter(underHome).map((dir) => dir.replace(root, "<repo>/"))).toEqual([
       expect.stringMatching(/^<repo>\/node_modules\/\.pnpm\/esbuild@[^/]+\/node_modules\/esbuild$/),
       expect.stringMatching(/^<repo>\/node_modules\/\.pnpm\/@esbuild\+[^/]+@[^/]+\/node_modules\/@esbuild\/[^/]+$/),
     ]);
+    expect([...places.reads.files, ...places.reads.dirs].filter(underRun)).toEqual([work.dir]);
     expect(places.node).toMatch(/\/bin\/node$/);
     expect([...SYSTEM_READS.files, ...SYSTEM_READS.dirs].some(underHome)).toBe(false);
-    expect(places.writes).toEqual([run.project, run.scoring]);
+    expect(places.writes).toEqual([work.dir]);
+    expect(places.runs.dirs).toEqual([join(work.project, "node_modules")]);
   });
 
-  it("gives a sealed process the run's home, a temporary directory inside the run, and no credential", () => {
-    const env = sealedEnv(PATHS, "Pacific/Kiritimati", { HOME: "/Users/someone", CLAUDE_CODE_OAUTH_TOKEN: "token", ANTHROPIC_API_KEY: "key", LANG: "en_GB.UTF-8", PATH: "/opt/bin" });
-    expect(env["HOME"]).toBe(PATHS.agentHome);
-    expect(env["TMPDIR"]).toBe(join(PATHS.scoring, "tmp"));
+  it("passes the profile on the command line, never as a file a sealed process could write (seal review 1)", async () => {
+    const run = runPaths(join(await realpath(await mkdtemp(join(tmpdir(), "liquideck-seal-"))), "run"));
+    await mkdir(run.project, { recursive: true });
+    const work = await prepareSealedWork(run, "deck");
+    const { command, prefix } = await sealedCommand(work);
+    expect(command).toBe("/usr/bin/sandbox-exec");
+    expect(prefix[0]).toBe("-p");
+    expect(prefix[1]).toBe(sealProfile(await sealedPlaces(work)));
+    expect(prefix).not.toContain("-f");
+    expect(prefix[2]).toBe(await realpath(process.execPath));
+  });
+
+  it("copies the project into a fresh work directory, keeping a link as a link and leaving out what an earlier scoring left", async () => {
+    const run = runPaths(join(await realpath(await mkdtemp(join(tmpdir(), "liquideck-seal-"))), "run"));
+    await mkdir(join(run.project, "src"), { recursive: true });
+    await writeFile(join(run.project, "src", "deck.ts"), "export {};\n");
+    await symlink("/stand-in/outside", join(run.project, "src", "out.ts"));
+    const stale = sealedWork(run, "deck");
+    await mkdir(stale.project, { recursive: true });
+    await writeFile(join(stale.project, "left-by-a-sealed-process.ts"), "x\n");
+    const work = await prepareSealedWork(run, "deck");
+    expect(await readFile(join(work.project, "src", "deck.ts"), "utf8")).toBe("export {};\n");
+    expect((await lstat(join(work.project, "src", "out.ts"))).isSymbolicLink()).toBe(true);
+    expect(await readlink(join(work.project, "src", "out.ts"))).toBe("/stand-in/outside");
+    await expect(lstat(join(work.project, "left-by-a-sealed-process.ts"))).rejects.toThrow(/ENOENT/);
+    expect((await lstat(work.home)).isDirectory()).toBe(true);
+    expect((await lstat(work.tmp)).isDirectory()).toBe(true);
+  });
+
+  it("gives a sealed process its work directory's home and temporary directory, and no credential", () => {
+    const work = sealedWork(PATHS, "commands");
+    const env = sealedEnv(work, "Pacific/Kiritimati", { HOME: "/Users/someone", CLAUDE_CODE_OAUTH_TOKEN: "token", ANTHROPIC_API_KEY: "key", LANG: "en_GB.UTF-8", PATH: "/opt/bin" });
+    expect(env["HOME"]).toBe(work.home);
+    expect(env["TMPDIR"]).toBe(work.tmp);
     expect(env["TZ"]).toBe("Pacific/Kiritimati");
     expect(env["LANG"]).toBe("en_GB.UTF-8");
     expect(Object.keys(env).sort()).toEqual(["HOME", "LANG", "PATH", "TMPDIR", "TZ"]);
