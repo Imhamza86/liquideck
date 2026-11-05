@@ -476,3 +476,34 @@ This changes no grade and no score. Comparability is unaffected: old
 results still show the exact words they were graded against and keep
 their original grades. The sixth entry's comparability boundary remains
 as documented.
+
+### 2026-11-05: reader action semantics and complete import set-asides
+
+The count-key reader prompt now explicitly describes the built-in
+`openUrl` as an action recorded in `fired`, including an inline value or a
+callback returning it, with no `expect`, data change or picture change.
+A hold without its own handler fires the tap action. Actions are read
+from the press, never inferred from a source's name. This addresses the
+`jsx-08` reader answers for `past-due-hold` and `due-today-tap`: both omit
+the action although their archived observations correctly record it.
+The test-deck recorder, observation logic and comparison rules are unchanged.
+
+The scrutinizer now uses complete static import syntax from the project's
+file to set aside every import line, including members in a multiline
+import and members added by a diff that omits the import's opening.
+Customization sharing an import line and dynamic import expressions remain
+scrutinized under the other existing rules. Syntax is parsed without
+executing code or resolving imports, using the existing TypeScript
+dependency. File locations and original line text are preserved.
+
+The comparability boundaries are separate. Prediction results before and
+after this reader-prompt change are not directly comparable on action
+recognition, because the reader now receives explicit built-in-action
+teaching. Offline contract tests and test-deck integration establish the
+instruction and recorded behavior; they do not establish how a future
+reader will answer. Intent and plumbing line counts, their denominator
+and intent shares are not directly comparable across this change when
+the diff contains multiline imports, import-adjacent customization or
+dynamic imports affected by the old line rule. Other set-aside and manual
+classification rules are unchanged. This entry changes no past result,
+grade, score or kept code, and no historical run is rescored.

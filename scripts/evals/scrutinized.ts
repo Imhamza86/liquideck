@@ -5,7 +5,8 @@
  * diff an agent left line by line. Lines nobody would stop on in a review
  * are set aside; every remaining line is then classed by hand as intent or
  * plumbing. Setting aside is mechanical, so it is done here, the same way on
- * every run, those kept as history included, and the judge classes only what is left.
+ * every new run, and the judge classes only what is left. Historical
+ * results retain the rules and counts used when they were recorded.
  *
  * The rules are the study's (`measure/scrutinized.py` in the paradigm
  * study, with the openings it set aside by hand): blank lines, comments,
@@ -40,6 +41,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
+import ts from "typescript";
+
 import { changedPaths } from "../fixtures/workdir.ts";
 
 const run = promisify(execFile);
@@ -50,11 +53,10 @@ interface Rule {
   readonly pattern: RegExp;
 }
 
-/** Every set-aside rule, in the order a line is tried against them. */
+/** Line-local set-aside rules; complete static imports are handled by syntax. */
 export const SET_ASIDE: readonly Rule[] = [
   { what: "blank", pattern: /^\s*$/ },
   { what: "comment", pattern: /^\s*(\/\/|\/\*|\*)/ },
-  { what: "import", pattern: /^\s*import\b/ },
   { what: "re-export", pattern: /^\s*export\s*(\*|\{.*\})\s*(from\b.*)?;?\s*$/ },
   { what: "declaration", pattern: /^\s*(export\s+)?(const|let)\s+[\w{}\s,[\]]+(:\s*[^=]+)?=\s*[\w.]+\(\{\s*$/ },
   { what: "declaration", pattern: /^\s*(export\s+)?(default\s+)?(async\s+)?function\b.*\{\s*$/ },
@@ -74,12 +76,38 @@ export const SET_ASIDE: readonly Rule[] = [
 ];
 
 /**
- * Why a line is set aside, or `undefined` when it is scrutinized.
+ * Why a line is set aside, or `undefined` when it is scrutinized. For a
+ * file's diff, multiline imports are masked in full before this is called.
  *
  * @param line - One line of source, without its line break.
  */
 export function setAside(line: string): string | undefined {
+  if (/^\s*import\b/.test(line) && withoutImports("line.ts", line).trim() === "") {
+    return "import";
+  }
   return SET_ASIDE.find((rule) => rule.pattern.test(line))?.what;
+}
+
+/**
+ * Mask complete static import declarations, preserving line breaks and
+ * offsets. The whole file supplies context even when a diff adds only an
+ * import member. Parsing syntax executes and resolves nothing; dynamic
+ * imports and customization beside a static import remain available for
+ * scrutiny. Comments outside the declaration retain the usual line rules.
+ */
+function withoutImports(file: string, text: string): string {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const parts: string[] = [];
+  let end = 0;
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) {
+      const start = statement.getStart(source);
+      parts.push(text.slice(end, start), text.slice(start, statement.end).replace(/[^\r\n]/g, " "));
+      end = statement.end;
+    }
+  }
+  parts.push(text.slice(end));
+  return parts.join("");
 }
 
 /** A scrutinized line: where it is, and what it says. */
@@ -137,8 +165,7 @@ const CODE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
  *
  * @returns Each added line with its number in the project's file.
  */
-async function addedLines(baseline: string | undefined, project: string): Promise<{ number: number; line: string }[]> {
-  const text = await readFile(project, "utf8");
+async function addedLines(baseline: string | undefined, project: string, text: string): Promise<{ number: number; line: string }[]> {
   const lines = text.split("\n");
   if (text.endsWith("\n")) {
     lines.pop();
@@ -173,8 +200,11 @@ export async function scrutinizedLines(baselineDir: string, projectDir: string):
     .sort((a, b) => a.path.localeCompare(b.path));
   const result: ScrutinizedLine[] = [];
   for (const { path, isNew } of files) {
-    for (const { number, line } of await addedLines(isNew ? undefined : join(baselineDir, path), join(projectDir, path))) {
-      if (setAside(line) === undefined) {
+    const project = join(projectDir, path);
+    const text = await readFile(project, "utf8");
+    const remaining = withoutImports(path, text).split("\n");
+    for (const { number, line } of await addedLines(isNew ? undefined : join(baselineDir, path), project, text)) {
+      if (setAside(remaining[number - 1] ?? line) === undefined) {
         result.push({ location: `${path}:${String(number)}`, line });
       }
     }

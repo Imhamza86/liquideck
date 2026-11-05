@@ -14,13 +14,36 @@
  * @see https://git-scm.com/docs/git#_environment_variables for `GIT_CONFIG_GLOBAL`, `GIT_DIR` and `GIT_EXTERNAL_DIFF`.
  * @see https://git-scm.com/docs/git-diff for `--no-index`, `--no-ext-diff` and `--no-textconv`.
  */
-import { chmod, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scrutinizedLines, setAside } from "./scrutinized.ts";
+import type { ScrutinizedLine } from "./scrutinized.ts";
+
+/** Synthetic import fixtures stay in the checkout; only their own directories are removed. */
+const temporary: string[] = [];
+
+/** Scrutinize synthetic source without resolving or executing any of its imports. */
+async function importChange(before: string | undefined, after: string): Promise<ScrutinizedLine[]> {
+  const parent = new URL("../../temp/", import.meta.url).pathname;
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, "scrutinized-import-"));
+  temporary.push(root);
+  const baseline = join(root, "baseline");
+  const project = join(root, "project");
+  await mkdir(baseline);
+  await mkdir(project);
+  if (before !== undefined) await writeFile(join(baseline, "key.ts"), before);
+  await writeFile(join(project, "key.ts"), after);
+  return scrutinizedLines(baseline, project);
+}
+
+afterEach(async () => {
+  for (const dir of temporary.splice(0)) await rm(dir, { recursive: true, force: true });
+});
 
 describe("the set-aside rules", () => {
   it.each([
@@ -77,6 +100,37 @@ describe("the set-aside rules", () => {
 });
 
 describe("scrutinizedLines", () => {
+  it.each([
+    ['import {', '  Ring,', '  key as countKey,', '} from "@liquideck/core";'],
+    ['import type {', '  Color,', '  Key,', '} from "@liquideck/core";'],
+    ['import defaultKey, {', '  Ring,', '} from "./key.js";'],
+    ['import', '  "./setup.js";'],
+    ['import data from "./colors.json" with {', '  type: "json",', '};'],
+  ])("sets aside an entire static import, retaining the customization after %j", async (...imports) => {
+    const customization = 'const color = "#ff3b30";';
+    expect(await importChange(undefined, [...imports, customization, ""].join("\n"))).toEqual([
+      { location: `key.ts:${String(imports.length + 1)}`, line: customization },
+    ]);
+  });
+
+  it("sets aside added members of an existing import even when the diff omits its opening", async () => {
+    expect(await importChange(
+      'import {\n  Ring,\n} from "@liquideck/core";\n',
+      'import {\n  Ring,\n  key,\n} from "@liquideck/core";\nconst label = "past due";\n',
+    )).toEqual([
+      { location: "key.ts:5", line: 'const label = "past due";' },
+    ]);
+  });
+
+  it("retains customization sharing an import line and dynamic imports that choose a data route", async () => {
+    const lines = [
+      'import { Ring } from "@liquideck/core"; const color = "#ff3b30";',
+      'import("./chosen-route.js");',
+      'const caption = "import { Ring } from core";',
+    ];
+    expect(await importChange(undefined, [...lines, ""].join("\n"))).toEqual(lines.map((line, index) => ({ location: `key.ts:${String(index + 1)}`, line })));
+  });
+
   it("reads only the lines the agent added to code files, numbered in the project's file", async () => {
     const root = await mkdtemp(join(tmpdir(), "liquideck-scrutinized-"));
     const baseline = join(root, "baseline");
