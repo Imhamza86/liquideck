@@ -8,8 +8,8 @@
  */
 import { Icon, Lines } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { govee, setPower } from "../src/shared/sources/govee.js";
-import { GOVEE_NORMAL } from "../src/shared/test-data.js";
+import { govee, setPower } from "../src/sources/govee.js";
+import { GOVEE_NORMAL } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 
@@ -34,6 +34,16 @@ describe("the Govee lights", () => {
     await live.key(3, 7).tap();
     await live.serve(govee, { lights: GOVEE_NORMAL.lights.map((light) => (light.id === "desk" ? { ...light, on: false } : light)) });
     expect(live.key(3, 7).shows).toEqual(deskOff);
+  });
+
+  it("says which secret to store on a light's key while the Govee API key is missing, and toggles nothing", async () => {
+    // As `StartDeckOptions.missingSecrets` shows it.
+    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(govee, GOVEE_NORMAL)], missingSecrets: ["goveeApiKey"] });
+    expect(live.key(3, 7).texts).toEqual(["◉", "store goveeApiKey"]);
+    expect(live.key(3, 7).shows).toEqual(<Icon name="bulb" color="#8e8e93" glow={0} label="store goveeApiKey" mark="◉" />);
+
+    await live.key(3, 7).tap();
+    expect(live.fired).toEqual([]);
   });
 
   it("steps the desk bar's warmth on dial 3, and is back on brightness 10 s after the last touch", async () => {

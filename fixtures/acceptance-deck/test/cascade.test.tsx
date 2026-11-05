@@ -9,8 +9,8 @@
  */
 import { Words } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { completeTask, omnifocus } from "../src/shared/sources/omnifocus.js";
-import { OMNIFOCUS_NORMAL } from "../src/shared/test-data.js";
+import { completeTask, omnifocus } from "../src/sources/omnifocus.js";
+import { OMNIFOCUS_NORMAL } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 

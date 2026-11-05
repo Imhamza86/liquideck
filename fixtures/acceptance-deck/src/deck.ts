@@ -4,9 +4,7 @@
  * covers the launchers while it shows.
  */
 import { STREAM_DECK_PLUS_XL, across, at, defineDeck, page } from "@liquideck/core";
-import { isWeekend } from "./shared/domain.js";
-import { LIGHTS } from "./shared/sources/govee.js";
-import { perColumn } from "./grid/per-column.js";
+import { perColumn } from "./keys/grid/per-column.js";
 import { allClaude, sessionKey } from "./keys/claude.js";
 import { focusDial, focusKey } from "./keys/focus.js";
 import { gaugeDial } from "./keys/gauge.js";
@@ -16,7 +14,13 @@ import { cascadeRow, quickEntryKey, ring } from "./keys/omnifocus.js";
 import { toHome, toTasks, toWork } from "./keys/pages.js";
 import { clockKey, nightKey } from "./keys/time.js";
 import { toast } from "./keys/toast.js";
+import { LIGHTS } from "./sources/govee.js";
 import { style } from "./style.js";
+
+/** Saturday and Sunday start on Home. */
+function isWeekend(now: Date): boolean {
+  return now.getDay() === 0 || now.getDay() === 6;
+}
 
 const work = page("work", [
   across(0, 0, [sessionKey(0), sessionKey(1), sessionKey(2), sessionKey(3), allClaude(), ring("pastDue"), ring("dueToday"), ring("dueSoon"), quickEntryKey]),

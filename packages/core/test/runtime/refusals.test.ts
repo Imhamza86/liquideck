@@ -10,11 +10,11 @@
  * container over keys), places off the grid, two pages with one name, and
  * a page that is shown but does not exist.
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 3
+ * @see docs/research/paradigm-simplification.md, section 2, decision 3
  */
 import { describe, expect, it } from "vitest";
 
-import { STREAM_DECK_PLUS_XL, across, at, container, defineDeck, defineRoles, defineStyle, defineFeed, defineSource, dial, key, mountDeck, page, showPage, state, type Do, type View } from "../../src/index.js";
+import { STREAM_DECK_PLUS_XL, action, across, at, container, defineActions, defineDeck, defineRoles, defineStyle, defineFeed, defineSource, dial, key, mountDeck, openUrl, page, showPage, state, type Do, type View } from "../../src/index.js";
 import { MONDAY, label, onePage, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
@@ -212,5 +212,60 @@ describe("what the layout refuses", () => {
   it("refuses a page the device shows that the deck lacks", () => {
     const running = mount(onePage());
     expect(() => { running.pageShown("nowhere"); }).toThrow('The device shows the page "nowhere", but no page has that name.');
+  });
+});
+
+describe("two different actions with one name", () => {
+  // Bug (#195): `fired`, `failRun` and the log tell actions apart by name, so two actions named
+  // alike on one deck could not be told apart and `failRun` could fail the wrong one.
+  const ownOpenUrl = () => defineActions({ openUrl: action<string>(() => undefined) }).openUrl;
+  const refusal = (first: string, second: string) =>
+    `${first} fires an action named "openUrl", and ${second} fires a different action with that name.`;
+
+  it("are refused when the deck mounts if both are fired by presses that are values", () => {
+    const own = ownOpenUrl();
+    const deck = onePage(at(0, 0, key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })), at(0, 1, key({ show: () => label("b"), tap: own("x") })));
+    expect(() => mount(deck)).toThrow(refusal("The key at p 0,0", "the key at p 0,1"));
+    expect(() => mount(deck)).toThrow("give one of them another name where it is made with defineActions");
+  });
+
+  it("are refused at the first press that fires the second, if its press is a function", () => {
+    const own = ownOpenUrl();
+    const running = mount(
+      onePage(at(0, 0, key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })), at(0, 1, key({ show: () => label("b"), tap: (): Do => own("x") }))),
+    );
+    tap(running, 0, 0);
+    expect(() => { tap(running, 0, 1); }).toThrow(refusal("The key at p 0,0", "the key at p 0,1"));
+  });
+
+  it("refuse a press whole: none of its effects happen", () => {
+    const own = ownOpenUrl();
+    const recording = recordingWorld();
+    const running = mountDeck(
+      onePage(at(0, 0, key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })), at(0, 1, key({ show: () => label("b"), tap: (): Do[] => [openApp("x"), own("y")] }))),
+      { at: MONDAY, world: recording.world },
+    );
+    tap(running, 0, 0);
+    expect(() => { tap(running, 0, 1); }).toThrow("different action with that name");
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["openUrl"]);
+  });
+
+  it("allow the same action fired from two places, as a value and as a function", () => {
+    const recording = recordingWorld();
+    const running = mountDeck(
+      onePage(at(0, 0, key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })), at(0, 1, key({ show: () => label("b"), tap: (): Do => openUrl("omnifocus:///inbox") }))),
+      { at: MONDAY, world: recording.world },
+    );
+    tap(running, 0, 0);
+    tap(running, 0, 1);
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["openUrl", "openUrl"]);
+  });
+
+  it("allow a deck's own openUrl when the built-in is not used", () => {
+    const own = ownOpenUrl();
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(at(0, 0, key({ show: () => label("a"), tap: own("x") }))), { at: MONDAY, world: recording.world });
+    tap(running, 0, 0);
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["openUrl"]);
   });
 });

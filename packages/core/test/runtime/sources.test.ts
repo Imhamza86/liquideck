@@ -10,7 +10,7 @@
  * stale while not connected, and connected again after 1 s, doubling to
  * 60 s while it fails.
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 3, question 5
+ * @see docs/research/paradigm-simplification.md, section 3, question 5
  */
 import { describe, expect, it } from "vitest";
 
@@ -25,6 +25,30 @@ const liveDeck = (control: Parameters<typeof oneKey>[0], secrets: Readonly<Recor
   mountDeck(oneKey(control), { at: MONDAY, world: liveWorld({ secrets: storeWith(secrets) }), log: () => undefined });
 
 describe("a polled source", () => {
+  it("has no value while the first fetch is pending, becomes stale if it fails, and clears stale on its first report", async () => {
+    let rejectFirst: (error: Error) => void = () => undefined;
+    let first = true;
+    const source = defineSource({
+      name: "first report",
+      cadenceMs: 1_000,
+      shape: { n: "integer" },
+      fetch: () => {
+        if (!first) return Promise.resolve({ n: 1 });
+        first = false;
+        return new Promise<{ n: number }>((_resolve, reject) => { rejectFirst = reject; });
+      },
+    });
+    const running = liveDeck(reading((view) => view.data(source)));
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(["undefined"]);
+    rejectFirst(new Error("source unavailable"));
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(["undefined stale"]);
+    running.advanceTo(later(1_000));
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(['{"n":1}']);
+  });
+
   it("is fetched when the deck mounts, then on its cadence, with its secrets", async () => {
     const asked: string[] = [];
     let count = 0;

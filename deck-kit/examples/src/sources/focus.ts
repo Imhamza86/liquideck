@@ -39,7 +39,10 @@ async function writeRecord(next: FocusRecord): Promise<void> {
   await writeFile(RECORD, JSON.stringify(next));
 }
 
-export const focus = defineSource({ name: "focus", cadenceMs: 5_000, shape: record, fetch: readRecord });
+/** How often the deck reads the record. The source and every test that waits for a read use this one number. */
+export const FOCUS_CADENCE_MS = 5_000;
+
+export const focus = defineSource({ name: "focus", cadenceMs: FOCUS_CADENCE_MS, shape: record, fetch: readRecord });
 
 /** What the timer is doing at a moment. Done lasts 30 s after the end. */
 export type FocusStatus = "stopped" | "running" | "paused" | "done";

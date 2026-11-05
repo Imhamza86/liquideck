@@ -6,7 +6,7 @@
  * fails or is superseded. A run is held only while it is open or lays an
  * expected change over the data (architecture review, finding 4).
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decisions 4 and 6, and section 3, question 8
+ * @see docs/research/paradigm-simplification.md, section 2, decisions 4 and 6, and section 3, question 8
  */
 import { describe, expect, it } from "vitest";
 
@@ -87,6 +87,35 @@ describe("a run", () => {
     exactly.running.advanceTo(later(1_010));
     await flush();
     expect(outcomes(exactly.watched)).toEqual(["wait:worked"]);
+  });
+
+  it("is given a date in its payload as the Date the press made, and so is its expect (#133)", async () => {
+    const until = new Date("2026-11-03T09:00");
+    const ran: unknown[] = [];
+    const expected: unknown[] = [];
+    const snoozed = defineSource({ name: "snoozed", shape: { "until?": "date" }, fetch: () => Promise.resolve({ until: undefined }) });
+    const { snooze } = defineActions({
+      snooze: action(
+        (payload: { readonly until: Date }) => {
+          ran.push(payload.until);
+        },
+        {
+          expect: (payload) => {
+            expected.push(payload.until);
+            return snoozed.patch(() => ({ until: payload.until }));
+          },
+        },
+      ),
+    });
+    const { running, watched } = live(snooze({ until }));
+    tap(running, 0, 0);
+    await flush();
+    expect(outcomes(watched)).toEqual(["snooze:worked"]);
+    // The very object the press made: a Date at the same moment, never the string JSON would make of it.
+    expect(ran).toEqual([until]);
+    expect(ran[0]).toBeInstanceOf(Date);
+    expect(expected).toEqual([until]);
+    expect(expected[0]).toBeInstanceOf(Date);
   });
 
   it("performs what it resolves to next, in order", async () => {

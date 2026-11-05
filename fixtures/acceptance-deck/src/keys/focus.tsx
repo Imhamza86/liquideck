@@ -1,11 +1,11 @@
 /**
  * The focus timer's key and dial 6: two views of one timer, which is data
- * (shared/sources/focus.ts), so they cannot disagree. The look is a table
+ * (sources/focus.ts), so they cannot disagree. The look is a table
  * by status, one ring, and a ternary for the glow.
  */
 import { Lines, Ring, dial, key, type Color, type Press, type View } from "@liquideck/core";
-import { PALETTE, mmss } from "../shared/domain.js";
-import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus, type FocusStatus } from "../shared/sources/focus.js";
+import { PALETTE, mmss } from "./look.js";
+import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus, type FocusStatus } from "../sources/focus.js";
 import { roles } from "../roles.js";
 import { focusLength } from "../state/focus-length.js";
 

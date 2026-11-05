@@ -6,18 +6,18 @@
  * are not a list: no data yet, zero, stale, an expected change not yet
  * reported.
  */
-import { Ring, key, type Color } from "@liquideck/core";
-import { omnifocus, openForecast, type List } from "../sources/omnifocus.js";
+import { Ring, key } from "@liquideck/core";
+import { omnifocus, openForecast } from "../sources/omnifocus.js";
 import { roles } from "../roles.js";
 import { cascade, openList } from "../state/cascade.js";
 
-const RINGS: Readonly<Record<List, { readonly color: Color; readonly label: string; readonly breathe: number | undefined }>> = {
+const RINGS = {
   pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
   dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
   dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
-};
+} as const;
 
-export function ring(list: List) {
+export function ring(list: keyof typeof RINGS) {
   const { color, label, breathe } = RINGS[list];
   return key({
     read: (view) => ({ ...view.data(omnifocus), open: openList(view.state(cascade), view.now) === list }),

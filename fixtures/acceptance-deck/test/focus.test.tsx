@@ -8,8 +8,8 @@
  */
 import { Lines, Ring } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { focus } from "../src/shared/sources/focus.js";
-import { FOCUS_STOPPED } from "../src/shared/test-data.js";
+import { focus } from "../src/sources/focus.js";
+import { FOCUS_STOPPED } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 

@@ -5,7 +5,7 @@
  * what it expects the light to become.
  */
 import { state, type Message } from "@liquideck/core";
-import type { LightId } from "../shared/sources/govee.js";
+import type { LightId } from "../sources/govee.js";
 
 export type GoveeMode = "bright" | "warm" | "hue";
 

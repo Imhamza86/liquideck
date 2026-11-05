@@ -8,8 +8,8 @@
  * harmless, since the notifications are gone too.
  */
 import { Animate, state, stripLayer, type Color, type Message } from "@liquideck/core";
-import { PALETTE, clockText } from "../shared/domain.js";
-import { notifications } from "../shared/sources/notifications.js";
+import { PALETTE, clockText } from "./look.js";
+import { notifications } from "../sources/notifications.js";
 
 const SHOW_MS = 3_000;
 const SLIDE_MS = 300;

@@ -14,23 +14,30 @@
  * whole-deck scenario is graded by its instruments instead of probed keys
  * (`whole-deck.ts`), so it has no `keys` check or prediction; its reader
  * takes the reading test.
+ *
+ * Every check that runs the project's code (`keys`, `tests`, the
+ * observations) runs it through a {@link ProjectRunner}: `score.ts` gives
+ * the sealed one (`sealed-runner.ts`), and only a test of this repository's
+ * own projects gives the trusted one. A check read through a runner that
+ * broke its protocol is a failure, and so is every observation.
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { checkDiffInScope, checkTests } from "../fixtures/checks.ts";
-import { loadDeck } from "../fixtures/deck.ts";
+import { checkDiffInScope, checkProjectPlaces, checkTests } from "../fixtures/checks.ts";
 import type { LoadedDeck } from "../fixtures/deck.ts";
+import type { ProjectRunner } from "../fixtures/project-runner.ts";
 import { isRecord } from "../fixtures/scenario.ts";
 import { changedPaths } from "../fixtures/workdir.ts";
 import { readerArgs, readerReply, runClaude, sessionEnv } from "./claude.ts";
 import { accuracy, scoreQuestion } from "./prediction.ts";
+import { checkReach } from "./reach.ts";
 import type { Answer, QuestionResult } from "./prediction.ts";
 import type { CheckVerdict, CountKeysResults, ReadingAnswer, RunFacts, WholeDeckResults } from "./results.ts";
 import type { RunPaths, RunRecord } from "./run-dir.ts";
 import type { AgentScenario, CountKeysScenario } from "./scenario.ts";
-import { checkKeys, locateKeys, observe } from "./truth.ts";
+import { checkKeys, inScoringZone, locateKeys, observe } from "./truth.ts";
 import type { DeliveredEvent, Located, Observation } from "./truth.ts";
 import type { GradeTotals } from "./whole-deck.ts";
 
@@ -46,20 +53,28 @@ function why(error: unknown): string {
 }
 
 /**
- * Run the checks on the finished project: `diff-in-scope`, `keys` and
- * `tests`, every one whatever the others found. A whole-deck scenario has
- * no `keys` check.
+ * Run the checks on the finished project: `diff-in-scope`, `places`,
+ * `keys` and `tests`, every one whatever the others found, and `reach`, which
+ * only reports (see `reach.ts`) and is always `ok`. `keys` is `null`, not
+ * judged, when a key's count follows data the runner cannot serve a count
+ * through. The deck is loaded, as well as run, in `SCORING_ZONE`, so what
+ * its modules make as they load is made in that zone. A whole-deck scenario
+ * has no `keys` check. When the runner broke while the deck ran, `keys`
+ * fails with why, whatever it found.
  *
  * @param paths - The run.
  * @param scenario - The scenario.
+ * @param runner - Runs the project's code: the sealed runner for a run.
  * @returns The deck, when it loads, with the keys found; and every verdict.
  */
-export async function judgeProject(paths: RunPaths, scenario: AgentScenario): Promise<{ deck: JudgedDeck | undefined; checks: CheckVerdict[] }> {
+export async function judgeProject(paths: RunPaths, scenario: AgentScenario, runner: ProjectRunner): Promise<{ deck: JudgedDeck | undefined; checks: CheckVerdict[] }> {
   const checks: CheckVerdict[] = [];
   checks.push(checkDiffInScope(await changedPaths(paths.baseline, paths.project), scenario.allowedPaths));
+  checks.push(await checkProjectPlaces(paths.project));
   let deck: JudgedDeck | undefined;
   try {
-    const loaded = await loadDeck(paths.project, join(paths.dir, "deck.mjs"));
+    // Loaded in the scoring zone too, so what a deck's modules make as they load (an Intl.DateTimeFormat, a date) is made in that zone.
+    const loaded = await inScoringZone(() => runner.loadDeck());
     let located: Located | undefined;
     if (scenario.grading === "count-keys") {
       located = await locateKeys(loaded, scenario);
@@ -69,21 +84,30 @@ export async function judgeProject(paths: RunPaths, scenario: AgentScenario): Pr
   } catch (error: unknown) {
     checks.push({ check: "keys", ok: false, message: `keys: the deck could not be loaded: ${why(error)}` });
   }
-  checks.push(await checkTests(paths.project));
+  const broken = runner.broken;
+  if (broken !== undefined) {
+    const keys = checks.findIndex((check) => check.check === "keys");
+    checks.splice(keys === -1 ? checks.length : keys, keys === -1 ? 0 : 1, { check: "keys", ok: false, message: `keys: ${broken}` });
+  }
+  checks.push(await checkTests(runner));
+  checks.push(await checkReach(paths, scenario.realApp));
   return { deck, checks };
 }
 
 /**
  * Deliver every question's events to a freshly started deck.
  *
+ * @param runner - The runner the deck was loaded through; when it broke,
+ * no observation stands and each question carries why.
  * @returns Each question's observation by id, or why it could not be made.
  */
-export async function observeQuestions(loaded: LoadedDeck, scenario: CountKeysScenario, located: Located): Promise<Map<string, Observation | string>> {
+export async function observeQuestions(loaded: LoadedDeck, scenario: CountKeysScenario, located: Located, runner: Pick<ProjectRunner, "broken">): Promise<Map<string, Observation | string>> {
   const observations = new Map<string, Observation | string>();
   for (const question of scenario.questions) {
     const key = located.keys.get(question.key);
     if (key === undefined) {
-      observations.set(question.id, `the ${question.key} key was not found`);
+      const unreadable = located.unreadable.get(question.key);
+      observations.set(question.id, unreadable === undefined ? `the ${question.key} key was not found` : `the runner cannot read the ${question.key} key: ${unreadable}`);
       continue;
     }
     try {
@@ -92,7 +116,8 @@ export async function observeQuestions(loaded: LoadedDeck, scenario: CountKeysSc
       observations.set(question.id, why(error));
     }
   }
-  return observations;
+  const broken = runner.broken;
+  return broken === undefined ? observations : new Map(scenario.questions.map((question) => [question.id, broken]));
 }
 
 /** Each observed question's events as the deck received them, for the reader's prompt. */
@@ -128,7 +153,7 @@ export function scoreQuestions(scenario: CountKeysScenario, located: Located, ob
 export async function dispatchReader(paths: RunPaths, model: string, prompt: string, schema: unknown): Promise<{ reply: unknown; dispatch: string }> {
   await mkdir(paths.reader, { recursive: true });
   await writeFile(join(paths.reader, "prompt.md"), prompt);
-  const output = await runClaude(readerArgs(paths, model, schema), { cwd: paths.project, env: sessionEnv(paths.readerConfig), input: prompt });
+  const output = await runClaude(readerArgs(paths, model, schema), { cwd: paths.project, env: sessionEnv(paths.readerConfig, paths.readerHome), input: prompt });
   await writeFile(join(paths.reader, "result.json"), output.stdout);
   if (output.code !== 0) {
     throw new Error(`the reader's dispatch exited ${String(output.code)}:\n${output.stderr || output.stdout}`);

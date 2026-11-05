@@ -123,7 +123,7 @@ const MAY_BE_MISSING = "?";
  * is given twice, once with the `?` and once without.
  */
 export function schemaFor(shape: DataShape): ObjectSchema {
-  const properties: Record<string, DataSchema> = {};
+  const properties = new Map<string, DataSchema>();
   const required: string[] = [];
   for (const [written, kind] of Object.entries(shape)) {
     const mayBeMissing = written.endsWith(MAY_BE_MISSING);
@@ -131,15 +131,17 @@ export function schemaFor(shape: DataShape): ObjectSchema {
     if (field === "") {
       throw new RangeError(`A data shape names a field ${JSON.stringify(written)}; a field needs a name before its "?".`);
     }
-    if (field in properties) {
+    if (properties.has(field)) {
       throw new RangeError(`A data shape names the field ${JSON.stringify(field)} twice, with and without "?"; name it once.`);
     }
-    properties[field] = schemaOfKind(kind);
+    properties.set(field, schemaOfKind(kind));
     if (!mayBeMissing) {
       required.push(field);
     }
   }
-  return { type: "object", properties, required, additionalProperties: false };
+  // fromEntries defines own properties, so a field named like an inherited
+  // name (`toString`, `__proto__`) is a field, not a prototype write.
+  return { type: "object", properties: Object.fromEntries(properties), required, additionalProperties: false };
 }
 
 /** Whether a field restricts a string to a declared set of values. */
@@ -202,17 +204,18 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
     }
     const record: Record<string, unknown> = { ...value };
     for (const [field, property] of Object.entries(schema.properties)) {
-      if (record[field] === undefined && !schema.required.includes(field)) {
+      const present = Object.hasOwn(record, field);
+      if (!schema.required.includes(field) && (!present || record[field] === undefined)) {
         continue;
       }
-      if (!(field in record)) {
+      if (!present) {
         violations.push(`${path}.${field}: missing`);
         continue;
       }
       collectViolations(property, record[field], `${path}.${field}`, violations);
     }
     for (const field of Object.keys(record)) {
-      if (!(field in schema.properties)) {
+      if (!Object.hasOwn(schema.properties, field)) {
         violations.push(`${path}.${field}: not in the schema`);
       }
     }

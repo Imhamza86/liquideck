@@ -143,6 +143,9 @@ export interface DataShape {
 }
 
 // @public
+export function days(moment: Date, first?: number, last?: number): Span;
+
+// @public
 export interface Deck {
     readonly kind: "deck";
 }
@@ -455,6 +458,18 @@ export type Messages<S, Handlers> = {
 };
 
 // @public
+export interface MissingSecret {
+    readonly howToStore: string;
+    readonly name: string;
+}
+
+// @public
+export class MissingSecretError extends Error {
+    constructor(declaredBy: string, missingSecret: MissingSecret);
+    readonly missingSecret: MissingSecret;
+}
+
+// @public
 export function mountDeck(deck: Deck, options: MountOptions): MountedDeck;
 
 // @public
@@ -500,6 +515,9 @@ export interface OneOf<Value extends string> {
 export function oneOf<const Values extends readonly [string, ...string[]]>(...values: Values): OneOf<Values[number]>;
 
 // @public
+export const openUrl: Action<string>;
+
+// @public
 export interface Page {
     readonly name: string;
 }
@@ -509,6 +527,9 @@ export function page(name: string, placed: readonly Placement[]): Page;
 
 // @public
 export type Paint = Color | "none" | `url(#${string})`;
+
+// @public
+export function parseDate(value: unknown): Date | undefined;
 
 // @public
 export interface Placement {
@@ -536,6 +557,7 @@ export function projectTree(tree: Node | null): TreeProjection;
 // @public
 export interface Reading<Data> {
     readonly expected: boolean;
+    readonly missingSecret: MissingSecret | undefined;
     readonly stale: boolean;
     readonly value: Data | undefined;
 }
@@ -619,6 +641,7 @@ export interface Source<Data> {
     readonly __data?: Data;
     readonly name: string;
     patch(change: (data: Data) => Data): ExpectedChange;
+    readonly secrets: readonly string[];
     readonly shape: DataShape;
 }
 
@@ -629,6 +652,12 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
     readonly name: string;
     readonly secrets?: readonly Secret[];
     readonly shape: Shape;
+}
+
+// @public
+export interface Span {
+    readonly end: Date;
+    readonly start: Date;
 }
 
 // @public
@@ -709,6 +738,7 @@ export interface TreeProjection {
     readonly color: Color | undefined;
     readonly glow: number;
     readonly moves: TreeMotion | undefined;
+    readonly textOpacity: number | undefined;
     readonly texts: readonly string[];
 }
 
@@ -719,6 +749,9 @@ export interface View {
     readonly page: string;
     state<S>(state: StateRef<S>): S;
 }
+
+// @public
+export function within(moment: Date | undefined, span: Span): boolean;
 
 // @public
 export function Words(props: {

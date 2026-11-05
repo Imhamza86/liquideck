@@ -3,6 +3,7 @@
  * sources and action groups declare. A leaf, so the live world and the
  * polled-source machinery it drives share one contract.
  */
+import type { MissingSecret } from "./types.js";
 
 /**
  * Where the live world reads the secrets a source or action group declares.
@@ -39,4 +40,41 @@ export interface SecretStore {
    * appends it to the failure for a missing secret.
    */
   howToStore(name: string): string;
+}
+
+/**
+ * Why a world could not fetch a source, connect a feed or perform a run: a
+ * secret it declares is not stored, or is stored empty.
+ *
+ * A world rejects with this, rather than a plain error, so the deck can
+ * tell a missing secret from any other failure and report which one on a
+ * source's or feed's reading. A run refused this way fails like any other:
+ * its expected change is dropped and the deck logs its message, since a
+ * run's refusal goes on no reading. Its message names the secret and says
+ * how to store it; like {@link MissingSecret}, it never holds a value.
+ *
+ * @public
+ */
+export class MissingSecretError extends Error {
+  /** The secret that is missing, and how a person stores it: the value a source's or feed's reading carries as its `missingSecret`. */
+  readonly missingSecret: MissingSecret;
+
+  /**
+   * Makes the refusal a world rejects with. Its message names `declaredBy`
+   * and the secret, then appends `missingSecret.howToStore`. The caller owes a
+   * sentence that never contains a value: it goes on the source's or
+   * feed's reading, which a key may draw, and into the deck's log. The live
+   * world passes what {@link SecretStore.howToStore} returned for the name;
+   * a stand-in world, such as the test deck, passes its own.
+   *
+   * @param declaredBy - The name of the source or feed that declares the
+   * secret, or of the action whose group declares it, as the message names
+   * it.
+   * @param missingSecret - The secret's name, and how a person stores it.
+   */
+  constructor(declaredBy: string, missingSecret: MissingSecret) {
+    super(`${declaredBy} needs the secret ${JSON.stringify(missingSecret.name)}, which is not stored. ${missingSecret.howToStore}`);
+    this.name = "MissingSecretError";
+    this.missingSecret = { name: missingSecret.name, howToStore: missingSecret.howToStore };
+  }
 }

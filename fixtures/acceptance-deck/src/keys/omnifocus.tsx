@@ -11,8 +11,8 @@
  * open list and when it was touched are the deck's (../state/cascade.ts).
  */
 import { Ring, Words, container, key, state, type Color, type Do, type Message, type View } from "@liquideck/core";
-import { PALETTE, cut } from "../shared/domain.js";
-import { completeTask, deferToTomorrow, omnifocus, openInbox, openPerspective, openTask, quickEntry, type List } from "../shared/sources/omnifocus.js";
+import { PALETTE, cut } from "./look.js";
+import { completeTask, deferToTomorrow, omnifocus, openInbox, openPerspective, openTask, quickEntry, type List } from "../sources/omnifocus.js";
 import { roles } from "../roles.js";
 import { cascade, openList } from "../state/cascade.js";
 

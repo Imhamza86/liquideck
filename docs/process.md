@@ -19,7 +19,7 @@ each is a named step. The pieces:
 | `pnpm run check:lint` | ESLint, typescript-eslint strict type-checked, TSDoc syntax. |
 | `pnpm -r check:types` | `tsc --noEmit` per package over `src/` and `test/`. Tests are type-checked, not only stripped. |
 | `pnpm run check:types` | `tsc --noEmit` over the workspace scripts and configs. |
-| `pnpm run test` | Vitest, one project per package plus one for the workspace scripts. |
+| `pnpm run test` | Vitest, one project per package plus one for the workspace scripts. Needs no build first: it builds the packages itself when their output is missing or older than their source (see below). |
 | `pnpm run check:api-report` | API Extractor compares the public API with the committed `etc/*.api.md` report. |
 | `pnpm run check:declaration-rollup` | Packs each package and fails if the tarball carries any declaration file other than the rollup. |
 | `pnpm run check:depcruise` | dependency-cruiser enforces the dependency rules from the brief. |
@@ -27,16 +27,37 @@ each is a named step. The pieces:
 | `pnpm run check:publint` | publint, strict mode, on each package. |
 | `pnpm run check:attw` | Are The Types Wrong on each packed package, ESM-only profile. |
 | `pnpm run check:no-major-changeset` | No changeset declares a `major` release. |
-| `pnpm run check:fixtures` | Every recorded scenario under `scenarios/`: a fixture user project, a recorded change, three checks. `docs/fixtures.md` has the formats. |
+| `pnpm run check:fixtures` | Every recorded scenario under `scenarios/`: a fixture user project, a recorded change, four checks. `docs/fixtures.md` has the formats. |
 | `pnpm run check:evals` | Every agent-driven scenario under `scenarios/` reads, and every results file beside it has the fixed shape, empty or filled. Drives no agent. `docs/fixtures.md` has the formats and how a run is driven. |
 | `pnpm run check:integrations-guide` | Every route named in `deck-kit/integrations/` is installable: npm packages at the stated version or newer, `osascript` on the `PATH`; a route named in prose must be in a route table. Skips with a message when the registry is unreachable. |
 | `pnpm run check:deck-kit` | The `deck-kit/` plugin is structurally sound: manifest and marketplace entry valid and agreeing on the name, every agent and skill carrying the frontmatter the format needs, each role naming the places of a user project it owns and never touches as the model assigns them, the reader holding read tools only, every link in the plugin resolving, every passage a skill quotes matching the example project, and the example project type-checking. Runs `claude plugin validate --strict` when `claude` is present and says so when it is not. |
+| `pnpm run check:starter` | deck-kit's starter (`deck-kit/skills/start-a-project/starter/`) is what `fixtures/counter-only` makes standalone, with every framework dependency at the version its package declares. `pnpm run fix:starter` writes it; the release's `version-packages` runs that after `changeset version`, so the starter names the versions released. |
 | `pnpm run build:docs` | API Documenter writes the API docs to `docs/api/` (generated, not committed). |
+
+## Testing needs no build first
+
+On a fresh checkout, `pnpm test` at the root, or `pnpm test` in a package
+under `packages/`, passes straight after `pnpm install`. Some tests run a
+package as a consumer does, from its `exports` and `bin` at `dist/`: the
+command-line tools as subprocesses, the pack command, the simulator's page.
+Vitest's global setup (`scripts/vitest/ensure-built.ts`) runs `pnpm run build`
+before the tests when any package's `dist/` is missing or older than its
+source, so a test never runs against a stale build. A package's `test` script
+passes `--root ../.. --project <name>` so it runs the same root configuration.
+Runs that start together, such as `pnpm -r --filter "./packages/*" test`, take a lock
+for the build, so one builds and the others wait.
+
+The sample deck and the fixtures are user projects that a run copies out of
+the repository, so their own `test` script stays a plain `vitest run`; it
+imports the packages through `dist/`, so run it after `pnpm test` or
+`pnpm run build`, which also means a bare `pnpm -r test` is not a fresh-checkout
+command. Type checks (`pnpm -r check:types`) likewise read the
+packages' rolled-up declarations from `dist/` and need `pnpm run build`.
 
 ## Running a deck
 
-After `pnpm run build`, run the sample deck's tests, preview it in the browser,
-or pack its plugin:
+After `pnpm run build` (or a `pnpm test`), run the sample deck's tests,
+preview it in the browser, or pack its plugin:
 
 ```bash
 pnpm --filter sample-deck test
@@ -63,7 +84,8 @@ Use it to preview a deck without your own secrets, or to see its missing-secret
 state.
 
 A user project runs `liquideck-simulator src/deck.ts` for its browser preview
-and `liquideck-plugin pack src/deck.ts` to pack it. Install the generated plugin
+and `liquideck-plugin pack src/deck.ts` to pack it, as its `dev` and
+`build:deck` scripts; deck-kit's starter has both. Install the generated plugin
 in the Stream Deck app only when the user asks to put it on hardware. The pack
 command prints the plugin's path and the one `open` command that installs it.
 The profile installs with the plugin; there is no separate profile to open.

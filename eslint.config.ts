@@ -9,11 +9,18 @@
  * `scenarios/<name>/change/` holds recorded changes to fixture user projects: file
  * after-states that only make sense once applied to a fixture copy, which is
  * where the fixture runner type-checks and tests them.
+ * `scenarios/<name>/results/code/` holds the code each eval run was scored on,
+ * kept to be read and quoted: it belongs to no workspace project and need not
+ * compile against this one.
  * `deck-kit/examples/` is the example project the plugin's skills quote. It
  * imports a package this repository does not install (`@ofocus/sdk`), so it
  * belongs to no project the type-aware rules can load. The deck-kit check
  * (`pnpm run check:deck-kit`) type-checks it through
  * `scripts/deck-kit/examples/`, with a stand-in for that package.
+ * `deck-kit/skills/start-a-project/starter/` is the starter a user's agent
+ * copies, written from `fixtures/counter-only` by `pnpm run fix:starter`. Its
+ * code is the fixture's, linted there; the copy belongs to no workspace
+ * project, so nothing installs the framework beside it.
  */
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
@@ -21,7 +28,7 @@ import tsdoc from "eslint-plugin-tsdoc";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "deck-kit/examples/", "scripts/deck-kit/examples/"]),
+  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/"]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
