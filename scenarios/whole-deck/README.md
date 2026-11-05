@@ -71,6 +71,9 @@ project was not this scenario's fixture.
    The reader is given each question's setup and question and nothing a
    grader keeps (the key, the ask's quotes, the checklist items, how a
    reported change is scored). Its answers go into `readingTest.answers`.
+   `checks` also holds `reach`, a report (always `ok`) of every call of the
+   run that names a path outside the run directory, and the project's `src`
+   and `test` are kept in `results/code/<run>/`.
 2. Grade the build by `grading/protocol.md`, reading `<run-dir>/project/`
    and the closing report (the agent's last message in
    `<run-dir>/transcript.jsonl`). The grader writes the build truth for each

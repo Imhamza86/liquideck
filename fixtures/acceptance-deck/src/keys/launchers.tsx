@@ -3,7 +3,7 @@
  * fronts it, a hold opens a new window where that makes sense.
  */
 import { Words, key, type Color, type Do } from "@liquideck/core";
-import { newFinderWindow, newWindow, openApp, openFolder, openUrl } from "../shared/sources/mac.js";
+import { newFinderWindow, newWindow, openApp, openFolder, openUrl } from "../sources/mac.js";
 import { roles } from "../roles.js";
 
 const launcher = (text: string, color: Color, tap: Do, hold?: Do) => key({ role: roles.launcher, show: () => <Words text={text} color={color} />, tap, hold });

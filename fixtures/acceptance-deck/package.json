@@ -6,8 +6,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "check": "pnpm run check:types",
+    "check": "pnpm run check:types && pnpm run check:places",
     "check:types": "tsc -p tsconfig.json",
+    "check:places": "liquideck-testing places",
     "test": "vitest run"
   },
   "dependencies": {

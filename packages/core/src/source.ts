@@ -7,6 +7,14 @@
  * each its own. The runtime reaches a definition's fetch, cadence and
  * secrets through {@link sourceInternals}, which is not part of the
  * authoring API.
+ *
+ * The runtime knows a source by the object, never by its name. The name is
+ * a label for the person reading the log and the deck's refusals, and the
+ * author writes it. It is not inferred: the packed plugin is one bundle
+ * with no source maps, so neither the export's name nor the defining line
+ * reaches the running deck, and a source made in a function has no export.
+ * A default taken from the stack, as `state` takes one, would label the
+ * same source differently in a test and on the device.
  */
 import { checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
@@ -64,11 +72,12 @@ export function expectedChangeInternals(expected: ExpectedChange): ExpectedChang
   return found;
 }
 
-/** The authoring face of a source: its name, its shape and `patch`. */
-function sourceFace<Data>(name: string, shape: DataShape): Source<Data> {
+/** The authoring face of a source: its name, its shape, the names of its secrets and `patch`. */
+function sourceFace<Data>(name: string, shape: DataShape, secrets: readonly string[]): Source<Data> {
   const source: Source<Data> = {
     name,
     shape,
+    secrets: Object.freeze([...secrets]),
     patch(change) {
       const expected: ExpectedChange = Object.freeze({ source: name });
       expectedChanges.set(expected, { source: source, change: change as (data: unknown) => unknown });
@@ -198,7 +207,7 @@ export function defineSource<const Shape extends DataShape, const Secret extends
     ...(spec.secrets === undefined ? {} : { secrets: spec.secrets }),
     fetch: (context) => spec.fetch(context),
   });
-  const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape);
+  const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape, definition.secrets);
   sources.set(source, { kind: "polled", definition });
   return source;
 }
@@ -242,7 +251,7 @@ export function defineFeed<const Shape extends DataShape, const Secret extends s
     throw new RangeError(`Feed ${JSON.stringify(spec.name)} must keep at least one event; got ${String(spec.keep)}.`);
   }
   checkSecretNames(`Feed ${JSON.stringify(spec.name)}`, spec.secrets ?? []);
-  const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape) as Feed<DataOf<Shape>>;
+  const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape, spec.secrets ?? []) as Feed<DataOf<Shape>>;
   sources.set(source, {
     kind: "feed",
     keep: spec.keep,

@@ -8,27 +8,27 @@
  * Which key is armed is UI state the key is handed, not state it makes, so
  * the caller decides what is coupled (./grid.ts).
  */
-import { Words, key, state, type Color, type Do, type Message } from "@liquideck/core";
+import { Words, key, state, type Message } from "@liquideck/core";
 import { completeTask, omnifocus, openForecast, openTask, type List } from "../sources/omnifocus.js";
 import { roles } from "../roles.js";
 
 export const LISTS: readonly List[] = ["pastDue", "dueToday", "dueSoon"];
 
-const COLUMNS: Readonly<Record<List, { readonly color: Color; readonly label: string }>> = {
+const COLUMNS = {
   pastDue: { color: "#ff3b30", label: "past due" },
   dueToday: { color: "#ff9500", label: "today" },
   dueSoon: { color: "#ffcc00", label: "soon" },
-};
+} as const;
 
 export type Op = "done" | "open" | "forecast";
 
 export const OPS_IN_ORDER: readonly Op[] = ["done", "open", "forecast"];
 
-const OPS: Readonly<Record<Op, { readonly word: string; readonly perform: (id: string) => Do; readonly confirms: boolean }>> = {
+const OPS = {
   done: { word: "Done", perform: completeTask, confirms: true },
   open: { word: "Open", perform: openTask, confirms: false },
   forecast: { word: "Forecast", perform: () => openForecast(), confirms: false },
-};
+} as const;
 
 const ARMED_MS = 3_000;
 

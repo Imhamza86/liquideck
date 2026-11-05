@@ -3,9 +3,9 @@
  * and says whether something there wants Mike.
  */
 import { Breathe, Words, key, showPage } from "@liquideck/core";
-import { NEEDS_ME, PALETTE } from "../shared/domain.js";
-import { claude } from "../shared/sources/claude.js";
-import { govee } from "../shared/sources/govee.js";
+import { PALETTE } from "./look.js";
+import { NEEDS_ME, claude } from "../sources/claude.js";
+import { govee } from "../sources/govee.js";
 import { roles } from "../roles.js";
 
 export const toHome = key({

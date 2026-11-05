@@ -6,10 +6,11 @@
  *
  * The deck module is a path, relative to the current directory, of a module
  * whose default export is a deck made by `defineDeck`. The command writes
- * the installable `.streamDeckPlugin` and the `.streamDeckProfile` with one
- * page per page of the deck into the output directory (`dist` by default),
- * and prints the two `open` commands that install them. The profile is
- * named after the project's `package.json` unless `--name` says otherwise.
+ * the installable `.streamDeckPlugin` into the output directory (`dist` by
+ * default) and prints the one `open` command that installs it. The plugin
+ * carries the deck's profile, with one page per page of the deck, and the
+ * app installs the profile with the plugin. The profile is named after the
+ * project's `package.json` unless `--name` says otherwise.
  */
 
 import { readFile } from "node:fs/promises";
@@ -21,8 +22,8 @@ import { packDeck } from "./pack/pack-deck.js";
 const USAGE = [
   "Usage: liquideck-plugin pack <deck-module> [--out <dir>] [--name <profile>]",
   "  deck-module: a module whose default export is a deck made by defineDeck, e.g. src/deck.ts",
-  "  --out:    where to write the plugin and profile (default: dist)",
-  "  --name:   the profile's name (default: the name in package.json)",
+  "  --out:    where to write the plugin (default: dist)",
+  "  --name:   the name of the profile the plugin installs (default: the name in package.json)",
 ].join("\n");
 
 /** The `name` from the current directory's `package.json`, if there is one. */
@@ -57,8 +58,7 @@ const outDir = resolve(values.out);
 const result = await packDeck({ deckModule: modulePath, outDir, profileName });
 
 console.log(`Plugin:  ${result.pluginFile}`);
-console.log(`Profile: ${result.profileFile}`);
+console.log(`Profile: ${profileName} (installs with the plugin)`);
 console.log("");
 console.log("To put it on the deck:");
-console.log(`  open "${result.pluginFile}"     # then click Install`);
-console.log(`  open "${result.profileFile}"    # then click Install`);
+console.log(`  open "${result.pluginFile}"    # then click Install`);

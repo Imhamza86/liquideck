@@ -9,7 +9,7 @@
  * once because `completeTask` expects it gone, and comes back if OmniFocus
  * refuses; nothing here remembers it.
  */
-import { Words, container, key, state, type Color, type Do, type Message, type View } from "@liquideck/core";
+import { Words, container, days, key, state, within, type Color, type Do, type Message, type View } from "@liquideck/core";
 import { completeTask, omnifocus, openTask, type List } from "../sources/omnifocus.js";
 import { cascade, openList } from "../state/cascade.js";
 
@@ -22,6 +22,19 @@ const shownList = (view: View) => {
 };
 
 const word = (text: string, color: Color) => <Words text={text} color={color} glow={1} />;
+
+/** The deck's words are English, so its dates are too: the locale is named, never the default. */
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/** When a task is due, in a label's 11 characters, against the deck's clock: today, tomorrow, a weekday this week, else the date. */
+const dueLabel = (due: Date | undefined, now: Date): string => {
+  if (due === undefined) return "no date";
+  if (within(due, days(now))) return "today";
+  if (within(due, days(now, 1))) return "tomorrow";
+  if (within(due, days(now, 2, 6))) return WEEKDAY.format(due);
+  return MONTH_DAY.format(due);
+};
 
 /** A press in the cascade keeps it open another 20 s. */
 const touching = (...effects: readonly Do[]) => [...effects, cascade.touch()];
@@ -47,7 +60,7 @@ export const cascadeRow = container({
       }
       return tasks.slice(0, 9).map((each) =>
         key({
-          show: () => <Words text={each.title} label={each.due === undefined ? "no date" : each.due.toLocaleDateString()} />,
+          show: () => <Words text={each.title} label={dueLabel(each.due, view.now)} />,
           tap: touching(chosen.choose(each.id)),
         }),
       );

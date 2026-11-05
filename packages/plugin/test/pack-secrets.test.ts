@@ -49,7 +49,7 @@ describe("pack, with the secret a source declares stored", () => {
     const entries = await readdir(outDir, { recursive: true, withFileTypes: true });
     const files = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
     expect(files).toContain(result.pluginFile);
-    expect(files).toContain(result.profileFile);
+    expect(files).toContain(join(result.stageDir, `${result.profilePath}.streamDeckProfile`));
     for (const file of files) {
       expect((await readFile(file)).includes(SENTINEL), file).toBe(false);
     }

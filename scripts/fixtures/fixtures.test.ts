@@ -13,16 +13,16 @@
  * workspace built first, like every test that resolves a workspace package
  * through `dist`.
  *
- * @see ../../docs/fixtures.md for the scenario format and the three checks.
+ * @see ../../docs/fixtures.md for the scenario format and the four checks.
  */
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CHECK_NAMES, checkDiffInScope, checkKeys, looksAsExpected } from "./checks.ts";
-import { loadDeck } from "./deck.ts";
+import { loadDeck } from "./load-deck.ts";
 import type { LoadedDeck } from "./deck.ts";
 import { applyScenarioChange, formatReport, prepareScenarioWorkdir, runScenario, workdirFor } from "./run.ts";
 import { isAllowedPath, readScenario } from "./scenario.ts";
@@ -186,10 +186,68 @@ describe("work copies", () => {
     const workdir = join(dir, "work");
     await prepareWorkdir(fixture, workdir);
     expect(await changedPaths(fixture, workdir)).toEqual({ added: [], modified: [], deleted: [] });
-    expect((await lstat(join(workdir, "node_modules"))).isSymbolicLink()).toBe(true);
+    expect((await lstat(join(workdir, "node_modules"))).isDirectory()).toBe(true);
 
     await applyChange(workdir, change, ["src/old.ts"]);
     expect(await changedPaths(fixture, workdir)).toEqual({ added: ["src/new.ts"], modified: ["README.md"], deleted: ["src/old.ts"] });
+  });
+
+  /**
+   * A fixture with one installed package, `pkg`, and a work copy of it.
+   * Regression setup for #94: the copy's `node_modules` used to be one
+   * symlink to the fixture's, so anything a run wrote or deleted there
+   * reached the fixture's installs.
+   */
+  async function installedFixture(name: string): Promise<{ fixture: string; workdir: string }> {
+    const fixture = join(dir, `${name}-fixture`);
+    await mkdir(join(fixture, "src"), { recursive: true });
+    await mkdir(join(fixture, "node_modules", "pkg"), { recursive: true });
+    await writeFile(join(fixture, "node_modules", "pkg", "index.js"), "installed");
+    const workdir = join(dir, `${name}-work`);
+    await prepareWorkdir(fixture, workdir);
+    return { fixture, workdir };
+  }
+
+  it("resolves the fixture's installed packages from the copy (#94)", async () => {
+    const { workdir } = await installedFixture("resolve");
+    expect(await readFile(join(workdir, "node_modules", "pkg", "index.js"), "utf8")).toBe("installed");
+  });
+
+  it("keeps what a run writes into the copy's node_modules, such as a test runner's cache, out of the fixture's (#94)", async () => {
+    const { fixture, workdir } = await installedFixture("cache");
+    await mkdir(join(workdir, "node_modules", ".vite"), { recursive: true });
+    await writeFile(join(workdir, "node_modules", ".vite", "results.json"), "{}");
+    expect(await readdir(join(fixture, "node_modules"))).toEqual(["pkg"]);
+  });
+
+  it("does not link a cache the fixture already holds, so a later run cannot write through to it (#94)", async () => {
+    const fixture = join(dir, "stale-cache-fixture");
+    await mkdir(join(fixture, "node_modules", "pkg"), { recursive: true });
+    await mkdir(join(fixture, "node_modules", ".vite"), { recursive: true });
+    await mkdir(join(fixture, "node_modules", ".bin"), { recursive: true });
+    await writeFile(join(fixture, "node_modules", "pkg", "index.js"), "installed");
+    await writeFile(join(fixture, "node_modules", ".vite", "old.json"), "{}");
+    const workdir = join(dir, "stale-cache-work");
+    await prepareWorkdir(fixture, workdir);
+    expect((await readdir(join(workdir, "node_modules"))).sort()).toEqual([".bin", "pkg"]);
+    await mkdir(join(workdir, "node_modules", ".vite"), { recursive: true });
+    await writeFile(join(workdir, "node_modules", ".vite", "results.json"), "{}");
+    expect(await readdir(join(fixture, "node_modules", ".vite"))).toEqual(["old.json"]);
+  });
+
+  it("refuses a removal inside node_modules and leaves the installed file in place (#94)", async () => {
+    const { fixture, workdir } = await installedFixture("remove");
+    await expect(applyChange(workdir, join(dir, "no-overlay"), ["node_modules/pkg/index.js"])).rejects.toThrow(/may not touch node_modules/);
+    expect(await readFile(join(fixture, "node_modules", "pkg", "index.js"), "utf8")).toBe("installed");
+  });
+
+  it("refuses an overlay that carries node_modules files and leaves the fixture's installs as they were (#94)", async () => {
+    const { fixture, workdir } = await installedFixture("overlay");
+    const change = join(dir, "overlay-change");
+    await mkdir(join(change, "node_modules", "pkg"), { recursive: true });
+    await writeFile(join(change, "node_modules", "pkg", "index.js"), "tampered");
+    await expect(applyChange(workdir, change, [])).rejects.toThrow(/may not touch node_modules/);
+    expect(await readFile(join(fixture, "node_modules", "pkg", "index.js"), "utf8")).toBe("installed");
   });
 });
 
@@ -293,8 +351,8 @@ describe("runScenario", () => {
     return scenarioDir;
   }
 
-  it("lists the three checks in report order", () => {
-    expect(CHECK_NAMES).toEqual(["diff-in-scope", "keys", "tests"]);
+  it("lists the four checks in report order", () => {
+    expect(CHECK_NAMES).toEqual(["diff-in-scope", "places", "keys", "tests"]);
   });
 
   it("fails the diff-in-scope check, and only that one, when the recorded change touches a path the scenario does not allow", async () => {
@@ -302,6 +360,7 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", false],
+      ["places", true],
       ["keys", true],
       ["tests", true],
     ]);
@@ -326,11 +385,39 @@ describe("runScenario", () => {
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", true],
+      ["places", true],
       ["keys", false],
       ["tests", true],
     ]);
-    expect(report.results[1]?.message).toMatch(/^keys: slot 0,1 after event 1 \(\{"type":"tap"\}\) should show \{"texts":\["ON"\]\} but shows \{"texts":\["on"\]/);
+    expect(report.results[2]?.message).toMatch(/^keys: slot 0,1 after event 1 \(\{"type":"tap"\}\) should show \{"texts":\["ON"\]\} but shows \{"texts":\["on"\]/);
     expect(formatReport(report)).toContain("  FAIL  keys: slot 0,1");
+    await rm(report.workdir, { recursive: true, force: true });
+  }, 60_000);
+
+  it("fails the places check, and only that one, when the change writes an action in src/keys/", async () => {
+    const scenarioDir = await tampered("add-toggle-action-in-keys", (raw) => raw);
+    await writeFile(
+      join(scenarioDir, "change", "src", "keys", "launch.ts"),
+      'import { action, defineActions } from "@liquideck/core";\n\nexport const { launch } = defineActions({ launch: action(async () => {}) });\n',
+    );
+    const report = await runScenario(PATHS, scenarioDir, `-${String(process.pid)}`);
+    expect(report.ok).toBe(false);
+    expect(report.results.map((result) => [result.check, result.ok])).toEqual([
+      ["diff-in-scope", true],
+      ["places", false],
+      ["keys", true],
+      ["tests", true],
+    ]);
+    // Actions are the curator's, written beside their source in src/sources/ (deck-kit's the-model, "Actions, and what they expect").
+    const instead = "Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.";
+    expect(report.results[1]?.message).toBe(
+      [
+        "places: 2 violation(s):",
+        `src/keys/launch.ts:1: imports action from @liquideck/core (made-in-its-place). ${instead}`,
+        `src/keys/launch.ts:1: imports defineActions from @liquideck/core (made-in-its-place). ${instead}`,
+      ].join("\n"),
+    );
+    expect(formatReport(report)).toContain("  FAIL  places: 2 violation(s):");
     await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 

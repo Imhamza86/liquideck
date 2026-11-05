@@ -90,6 +90,35 @@ const EDIT_DIFF = `diff --git a/packages/core/etc/core.api.md b/packages/core/et
  export const STREAM_DECK_PLUS_XL = 13;
 `;
 
+/**
+ * A diff that adds one member to an interface whose declaration line is more
+ * than three lines above the hunk, so it is not in the hunk's context. git
+ * names the enclosing declaration only in the hunk header (its function
+ * context: the last unindented line before the hunk).
+ */
+const MEMBER_ADDED_DIFF = `diff --git a/packages/headless/etc/headless.api.md b/packages/headless/etc/headless.api.md
+index 1111111..2222222 100644
+--- a/packages/headless/etc/headless.api.md
++++ b/packages/headless/etc/headless.api.md
+@@ -30,6 +30,7 @@ export interface HeadlessDeck {
+     readonly b: number;
+     readonly c: number;
+     readonly d: number;
++    readonly source: string;
+     readonly e: number;
+     readonly f: number;
+     readonly g: number;
+@@ -60,6 +61,8 @@ export interface HeadlessSurface {
+     readonly h: number;
+     readonly i: number;
+     readonly j: number;
++    readonly rendered: string;
++
+ // @public
+ export interface Unrelated {
+     readonly k: number;
+`;
+
 describe("changedReports", () => {
   it("keeps committed API report paths and drops everything else", () => {
     expect(
@@ -140,6 +169,51 @@ describe("parseReportDiff", () => {
       { name: "KeyControl", change: "changed", line: 41 },
       { name: "Control", change: "removed" },
     ]);
+  });
+
+  // Regression for #160: a member added to an existing interface was missing
+  // from the changed-symbol list when the declaration was outside the hunk.
+  it("lists the interface that gains a member even when its declaration is outside the hunk (#160)", () => {
+    const [change] = parseReportDiff(MEMBER_ADDED_DIFF);
+    expect(change?.symbols.map((symbol) => [symbol.name, symbol.change])).toEqual([
+      ["HeadlessDeck", "changed"],
+      ["HeadlessSurface", "changed"],
+    ]);
+  });
+
+  it("lists the interface as changed when its declaration line is hunk context and a member is added (#160)", () => {
+    const diff = `--- a/packages/core/etc/core.api.md
++++ b/packages/core/etc/core.api.md
+@@ -10,3 +10,4 @@
+ export interface Thing {
+     a: string;
++    b: string;
+ }
+`;
+    const [change] = parseReportDiff(diff);
+    expect(change?.symbols).toEqual([{ name: "Thing", change: "changed", line: 10 }]);
+  });
+
+  // The shape issue #37 reported: one member's type changes and another is
+  // added in the same existing interface, declaration outside the hunk.
+  it("lists the interface once as changed when one member changes and another is added (#37)", () => {
+    const diff = `--- a/packages/simulator/etc/simulator.api.md
++++ b/packages/simulator/etc/simulator.api.md
+@@ -20,5 +20,6 @@ export interface Simulator {
+     close(): void;
+-    displayed(): Frame;
++    displayed(): readonly Frame[];
++    readonly isAnimating: boolean;
+     press(key: number): void;
+ }
+`;
+    const [change] = parseReportDiff(diff);
+    expect(change?.symbols.map((symbol) => [symbol.name, symbol.change])).toEqual([["Simulator", "changed"]]);
+  });
+
+  it("does not blame the hunk-header symbol for lines of the next declaration (#160)", () => {
+    const [change] = parseReportDiff(MEMBER_ADDED_DIFF);
+    expect(change?.symbols.map((symbol) => symbol.name)).not.toContain("Unrelated");
   });
 
   it("ignores files in the diff that are not API reports", () => {
@@ -216,9 +290,66 @@ describe("findSymbolSource", () => {
       ["packages/core/src/index.ts", "export { KeyControl } from './surface.js';"],
       ["packages/core/src/surface.ts", SOURCE],
     ]);
-    const found = findSymbolSources(sources, ["KeyControl", "Nowhere"]);
+    const found = findSymbolSources(sources, ["KeyControl", "Nowhere"], "packages/core/src/index.ts");
     expect(found.get("KeyControl")?.file).toBe("packages/core/src/surface.ts");
     expect(found.get("Nowhere")).toBeUndefined();
+  });
+});
+
+describe("findSymbolSources: the declaration the package exports", () => {
+  const ENTRY = "packages/core/src/index.ts";
+  const INTERNAL = "/** The internal client's source. Not public. */\nexport interface Source<Data> {";
+  const PUBLIC = "/** The public source. */\nexport interface Source<Data> {";
+
+  it("shows the doc of the declaration the entry re-exports when another file declares the same name first", () => {
+    // Regression: two files declare `Source`; the internal one is listed first
+    // and used to win. The entry re-exports the one in types.ts.
+    const sources = new Map([
+      [ENTRY, 'export type { Feed, Source } from "./types.js";\nexport type { FetchContext } from "./source-client.js";'],
+      ["packages/core/src/source-client.ts", INTERNAL],
+      ["packages/core/src/types.ts", PUBLIC],
+    ]);
+    const found = findSymbolSources(sources, ["Source"], ENTRY).get("Source");
+    expect(found?.file).toBe("packages/core/src/types.ts");
+    expect(found?.tsdoc).toBe("/** The public source. */");
+  });
+
+  it("follows a renaming re-export to the local declaration", () => {
+    const sources = new Map([
+      [ENTRY, 'export { Inner as Source } from "./types.js";'],
+      ["packages/core/src/a.ts", INTERNAL],
+      ["packages/core/src/types.ts", "/** Renamed. */\nexport interface Inner {"],
+    ]);
+    const found = findSymbolSources(sources, ["Source"], ENTRY).get("Source");
+    expect(found?.file).toBe("packages/core/src/types.ts");
+    expect(found?.tsdoc).toBe("/** Renamed. */");
+  });
+
+  it("follows a chain of re-exports and an export-star", () => {
+    const sources = new Map([
+      [ENTRY, 'export * from "./draw/index.js";'],
+      ["packages/core/src/other.ts", INTERNAL],
+      ["packages/core/src/draw/index.ts", 'export { Source } from "./deep.js";'],
+      ["packages/core/src/draw/deep.ts", PUBLIC],
+    ]);
+    expect(findSymbolSources(sources, ["Source"], ENTRY).get("Source")?.file).toBe("packages/core/src/draw/deep.ts");
+  });
+
+  it("finds a symbol the entry file declares itself", () => {
+    const sources = new Map([
+      [ENTRY, "/** Here. */\nexport const BEAT = 1;"],
+      ["packages/core/src/other.ts", "export const BEAT = 2;"],
+    ]);
+    expect(findSymbolSources(sources, ["BEAT"], ENTRY).get("BEAT")?.file).toBe(ENTRY);
+  });
+
+  it("does not take a re-export of a different name for the symbol", () => {
+    const sources = new Map([
+      [ENTRY, 'export type { Feed } from "./types.js";'],
+      ["packages/core/src/types.ts", "export interface Feed {\n}\nexport interface Source<Data> {"],
+    ]);
+    // Not exported by the entry, so it falls back to the declaring file.
+    expect(findSymbolSources(sources, ["Source"], ENTRY).get("Source")?.file).toBe("packages/core/src/types.ts");
   });
 });
 

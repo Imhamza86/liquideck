@@ -83,6 +83,17 @@ export function secretsRoute(store: SecretStore): (request: IncomingMessage, res
 }
 
 /**
+ * A store with nothing in it, for a run that must not touch the user's own:
+ * every secret reads as not stored, so a deck shows what it shows when a
+ * secret is missing. It reads no file and no environment, and its
+ * `howToStore` says why nothing is there rather than how to store it.
+ */
+export const noSecrets: SecretStore = {
+  read: () => Promise.resolve(undefined),
+  howToStore: () => "The simulator was started with --no-secrets, so no secret is stored for this run.",
+};
+
+/**
  * The page's half: a store that asks the dev server for each secret.
  *
  * @param ask - How the page makes a request; the browser's `fetch` unless

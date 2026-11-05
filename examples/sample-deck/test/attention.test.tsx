@@ -18,14 +18,17 @@ const ASKING = (
   </Breathe>
 );
 
+/** The deck on a weekday morning; the attention key reads no source. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40" });
+
 describe("the attention key", () => {
   it("breathes a red bell until it is acknowledged", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    const live = await started();
     expect(live.key(0, 2).shows).toEqual(ASKING);
   });
 
   it("rests as a grey bell after a tap, and asks again after the next, firing nothing", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    const live = await started();
     await live.key(0, 2).tap();
     expect(live.key(0, 2).shows).toEqual(<Icon name="bell" color="#8e8e93" glow={0} />);
     await live.key(0, 2).tap();

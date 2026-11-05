@@ -1,20 +1,20 @@
 /**
  * The focus timer's key and dial 6: two views of one timer. The timer is
  * data (../sources/focus.ts), so the two cannot disagree. The look is a
- * table by status, one ring, and a ternary for the text.
+ * table by status, one ring or one meter, and a ternary for the text.
  */
-import { Ring, dial, key, type Color, type Press, type View } from "@liquideck/core";
-import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus, type FocusStatus } from "../sources/focus.js";
+import { Ring, dial, key, type Press, type View } from "@liquideck/core";
+import { focus, focusStatus, leftMs, pauseFocus, resetFocus, startFocus } from "../sources/focus.js";
 import { roles } from "../roles.js";
 import { focusLength } from "../state/focus-length.js";
 import { Meter } from "./meter.js";
 
-const STATUS: Readonly<Record<FocusStatus, { readonly color: Color; readonly label: string; readonly lit: boolean; readonly breathe: number | undefined }>> = {
+const STATUS = {
   stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
   running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
   paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },
   done: { color: "#34c759", label: "focus", lit: true, breathe: 600 },
-};
+} as const;
 
 /** "25:00" for a length in milliseconds, rounded up to the second. */
 const mmss = (ms: number) => {
@@ -49,9 +49,10 @@ export const focusKey = key({
 export const focusDial = dial({
   read: readFocus,
   role: roles.focus,
-  show: ({ status, left, lengthMs }) => (
-    <Meter share={status === "stopped" ? 0 : 1 - left / lengthMs} color={STATUS[status].color} text={status === "done" ? "done" : `${STATUS[status].label} ${mmss(left)}`} />
-  ),
+  show: ({ status, left, lengthMs }) => {
+    const { color, label, lit } = STATUS[status];
+    return <Meter share={status === "stopped" ? 0 : 1 - left / lengthMs} color={color} text={status === "done" ? "done" : `${label} ${mmss(left)}`} lit={lit} />;
+  },
   turn: (ticks, { status }) => (status === "stopped" ? focusLength.lengthen(ticks) : undefined),
   press: startPause,
   hold: resetFocus(),

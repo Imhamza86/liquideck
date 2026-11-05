@@ -42,11 +42,11 @@ export type Roles<Name extends string> = { readonly [N in Name]: Role<N> };
  * @public
  */
 export function defineRoles<const Names extends readonly string[]>(...names: Names): Roles<Names[number]> {
-  const roles: Record<string, { readonly name: string }> = {};
+  const roles = new Map<string, { readonly name: string }>();
   for (const name of names) {
     if (name === "") throw new RangeError("A role needs a name.");
-    if (name in roles) throw new RangeError(`The role ${JSON.stringify(name)} is named twice.`);
-    roles[name] = Object.freeze({ name });
+    if (roles.has(name)) throw new RangeError(`The role ${JSON.stringify(name)} is named twice.`);
+    roles.set(name, Object.freeze({ name }));
   }
-  return Object.freeze(roles) as unknown as Roles<Names[number]>;
+  return Object.freeze(Object.fromEntries(roles)) as unknown as Roles<Names[number]>;
 }

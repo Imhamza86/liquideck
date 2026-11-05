@@ -1,25 +1,25 @@
 /**
  * OmniFocus: the tasks past due, due today and due soon, and what a key can
- * do to one. The lists come through `@ofocus/sdk` (route 2 of the
- * integrations guide, since the user runs no `macts` server); opening
- * Forecast or a task is an `open` of OmniFocus's URL scheme (route 3),
+ * do to one. This example uses `@ofocus/sdk` for its documented
+ * `completeTask` operation; route 1's completion target form is unverified
+ * in the integrations guide. Counts alone use route 1 when it covers the
+ * design. Opening Forecast or a task is `openUrl` on OmniFocus's URL scheme (route 3),
  * because neither package opens a perspective.
  *
  * Which tasks count as past due, due today and due soon is decided here and
- * nowhere else. Due soon is the three days after today: the route does not
- * expose OmniFocus's own Due Soon setting, so the window is the deck's.
+ * nowhere else. Due soon is a fixed window, the three days after today;
+ * it does not claim to follow OmniFocus's own Due Soon setting. Dates are
+ * effective dates, including inherited deadlines, and every matching task
+ * is requested before counting. These package contracts come from code
+ * reading, not a check against a real OmniFocus.
  *
  * Completing a task says what the lists become, so every key that reads
  * them hides the task at once, and shows it again if OmniFocus refuses.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { action, defineActions, defineSource } from "@liquideck/core";
-import { completeTask as complete, queryTasks, type CliOutput, type TaskQueryOptions } from "@ofocus/sdk";
+import { action, days, defineActions, defineSource, openUrl, parseDate, within } from "@liquideck/core";
+import { completeTask as complete, queryTasks, type CliOutput } from "@ofocus/sdk";
 
-const run = promisify(execFile);
-
-/** The lists, by the name a ring, a column and the cascade use. */
+/** The lists, by the name a ring, a column and the cascade use. A deck whose keys never pick a list by name declares no such type. */
 export type List = "pastDue" | "dueToday" | "dueSoon";
 
 /** A task as the deck reads it: its due date is missing when OmniFocus has none. */
@@ -31,37 +31,48 @@ function answer<T>(output: CliOutput<T>): T {
   return output.data;
 }
 
-/** The tasks a query matches, open ones only, oldest due first. */
-async function tasksDue(range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) {
-  const result = answer(await queryTasks({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
+/** How often the deck fetches the three lists. The source and every test that waits for a fetch read it here. */
+export const OMNIFOCUS_CADENCE_MS = 30_000;
+
+/**
+ * The three lists as OmniFocus holds them at `now`. The fetch is this
+ * function and one call of it, so the logic is a function a test can call.
+ * `query` is the client's call, taken as a parameter with no default: the
+ * fetch hands the real call (built from `secrets` when the client needs a
+ * key), and a test hands a stand-in and checks what the lists ask for and
+ * what they make of the answer, with no module mocked.
+ */
+export async function listsAt(now: Date, query: typeof queryTasks) {
+  // The SDK's own-date predicates would discard inherited deadlines before
+  // projection. Select the effective field and request the complete list.
+  const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));
   if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-  return result.items
-    .map((each) => ({ id: each.id, title: each.name, due: each.dueDate === null ? undefined : new Date(each.dueDate) }))
-    .toSorted((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
+  if (result.hasMore) throw new Error("OmniFocus returned an incomplete task list");
+  const today = days(now);
+  const soon = days(now, 1, 3);
+  /** One dated task, with the client's string converted at the source boundary. */
+  type DatedTask = { id: string; title: string; due: Date };
+  const lists: Record<List, DatedTask[]> = { pastDue: [], dueToday: [], dueSoon: [] };
+  for (const each of result.items) {
+    // 0.8.0 projects this field but its OFTask type omits it. Refuse an
+    // absent projection rather than treating every task as having no date.
+    if (!("effectiveDueDate" in each)) throw new Error("OmniFocus did not return effectiveDueDate");
+    const due = parseDate(each.effectiveDueDate);
+    if (due === undefined) continue;
+    const item = { id: each.id, title: each.name, due };
+    if (due < now) lists.pastDue.push(item);
+    else if (within(due, today)) lists.dueToday.push(item);
+    else if (within(due, soon)) lists.dueSoon.push(item);
+  }
+  return lists;
 }
 
-/** The start of the local day `days` after the one `now` falls in. */
-function dayStart(now: Date, days: number): string {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  day.setDate(day.getDate() + days);
-  return day.toISOString();
-}
-
-/** The three lists, fetched every 30 s. */
+/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
 export const omnifocus = defineSource({
   name: "omnifocus",
-  cadenceMs: 30_000,
+  cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
-  fetch: async () => {
-    const now = new Date();
-    const [pastDue, dueToday, dueSoon] = await Promise.all([
-      tasksDue({ dueBefore: now.toISOString() }),
-      tasksDue({ dueAfter: now.toISOString(), dueBefore: dayStart(now, 1) }),
-      tasksDue({ dueAfter: dayStart(now, 1), dueBefore: dayStart(now, 4) }),
-    ]);
-    return { pastDue, dueToday, dueSoon };
-  },
+  fetch: () => listsAt(new Date(), queryTasks),
 });
 
 /** The lists without one task: what completing it makes them. */
@@ -72,18 +83,17 @@ const expectGone = (id: string) =>
     dueSoon: lists.dueSoon.filter((each) => each.id !== id),
   }));
 
-export const { completeTask, openForecast, openTask } = defineActions({
+export const { completeTask } = defineActions({
   completeTask: action(
     async (id: string) => {
       answer(await complete(id));
     },
     { expect: expectGone },
   ),
-  /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
-  openForecast: action(async () => {
-    await run("open", ["omnifocus:///forecast"]);
-  }),
-  openTask: action(async (id: string) => {
-    await run("open", [`omnifocus:///task/${id}`]);
-  }),
 });
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);

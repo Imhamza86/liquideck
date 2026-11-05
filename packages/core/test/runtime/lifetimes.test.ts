@@ -11,7 +11,7 @@
  *   which reset it on every report whether or not the data changed, is
  *   gone (architecture review, finding 7).
  *
- * @see /Users/mnorth/Development/liquideck/.claude/worktrees/paradigm-inventory/scratch/paradigm-simplification.md, section 2, decision 2
+ * @see docs/research/paradigm-simplification.md, section 2, decision 2
  */
 import { describe, expect, it } from "vitest";
 

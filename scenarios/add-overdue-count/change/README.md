@@ -32,5 +32,12 @@ and asserts on what it shows. `test/overdue-count.test.tsx` serves the task
 counts, fails them and serves them again, and asserts on what the overdue
 key shows each time.
 
-`pnpm run check` type-checks the project and runs its tests. From the
-workspace root, `pnpm run check` builds the framework packages first.
+`pnpm run check` type-checks the project, checks that every module is in
+its place and no import crosses a rule between places (`pnpm run
+check:places`, which runs `liquideck-testing places`), and runs its tests.
+
+`pnpm run dev` opens the deck in the simulator, in the browser, with its
+sources live and reading their secrets from `~/.config/liquideck/secrets/`.
+`pnpm run build:deck` packs the deck, with its pages as a profile, into one
+`.streamDeckPlugin` file in `dist/`, and prints the `open` command that
+installs it. It installs nothing itself.

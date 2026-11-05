@@ -6,7 +6,9 @@
  * it does to the world. Neither knows anything about keys: the rings read
  * the counts and fire the action. Both are stand-ins until a client for the
  * real OmniFocus replaces them: the fetch answers with fixed counts, and
- * the open logs the state it was asked for.
+ * the open logs the state it was asked for. What a run writes to the
+ * console goes to the deck's log: the plugin's log on the device, the
+ * browser's console in the simulator.
  */
 import { action, defineActions, defineSource } from "@liquideck/core";
 

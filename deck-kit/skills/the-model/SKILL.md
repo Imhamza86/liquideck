@@ -28,16 +28,30 @@ The view has three things in it:
 
 - **Data**, `view.data(source)`: what the world says, as a reading.
   - `value` is undefined before the first report.
-  - `stale` is true when the last refresh failed. The last data is kept.
+  - `stale` is true when the last refresh failed. If the first fetch fails,
+    `value` is still `undefined` and `stale` is `true`: a key can have no
+    value and be stale. While the first fetch is pending, `stale` is
+    `false`. After a successful report, a failed refresh keeps the last data.
   - `expected` is true while an action's expected change is laid over the
     data (below).
+  - `missingSecret` is set while the source is stale because a secret it
+    declares is not stored: its `name` and the store's `howToStore`
+    sentence, never a value. A key that reads a source with secrets draws
+    the name where it would draw the stale mark, such as
+    ``label={missingSecret ? `store ${missingSecret.name}` : label}``, so a
+    person can tell a missing key from an app that stopped answering. A
+    test starts the deck with `missingSecrets: ["mactsApiKey"]` to see it.
   - Data comes back after a replug, fetched again, not held.
 - **UI state**, `view.state(state)`: anything else the deck must remember.
   Losing all of it on an unplug is acceptable. "Store" is not a word of the
   model: UI state is never business data.
 - **The clock**, `view.now`: the deck's one time, on the beat. A test moves
   it. A control whose `read` read `now` is drawn again each beat. One that
-  did not is drawn only when what it read changed.
+  did not is drawn only when what it read changed. Days are counted from it
+  with `days(now, first, last)`, local calendar days from the start of the
+  first to the end of the last, and `within(moment, span)`: no deck writes
+  its own day arithmetic, and a day that daylight saving makes 23 or 25
+  hours long comes out right.
 
 `read` is written first, because the rest of the key is typed from it. A
 key with no `read` has a `show` that takes nothing.
@@ -45,13 +59,13 @@ key with no `read` has a `show` that takes nothing.
 From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
 
 ```tsx
-const RINGS: Readonly<Record<List, { readonly color: Color; readonly label: string; readonly breathe: number | undefined }>> = {
+const RINGS = {
   pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
   dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
   dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
-};
+} as const;
 
-export function ring(list: List) {
+export function ring(list: keyof typeof RINGS) {
   const { color, label, breathe } = RINGS[list];
   return key({
     read: (view) => ({ ...view.data(omnifocus), open: openList(view.state(cascade), view.now) === list }),
@@ -255,7 +269,7 @@ export const cascadeRow = container({
       }
       return tasks.slice(0, 9).map((each) =>
         key({
-          show: () => <Words text={each.title} label={each.due === undefined ? "no date" : each.due.toLocaleDateString()} />,
+          show: () => <Words text={each.title} label={dueLabel(each.due, view.now)} />,
           tap: touching(chosen.choose(each.id)),
         }),
       );
@@ -273,6 +287,9 @@ they change, with `defineActions`, which names each by its key.
 - `run(payload, context)` changes the world. Its context has the group's
   `secrets`, the clock's `now`, an abort `signal`, and `after(ms)`.
 - It rejects when it fails, and catches nothing to hide a failure.
+- What it writes to the console goes to the deck's log, with the deck's
+  own failures: the plugin's log on the device, the browser's console in
+  the simulator. Write what helps debug the run; never a secret's value.
 - What it resolves to is performed next, in order. That is how an action
   chains one from another group.
 - A group's options are given once: `secrets` for every action in it, and
@@ -304,22 +321,32 @@ const expectGone = (id: string) =>
     dueSoon: lists.dueSoon.filter((each) => each.id !== id),
   }));
 
-export const { completeTask, openForecast, openTask } = defineActions({
+export const { completeTask } = defineActions({
   completeTask: action(
     async (id: string) => {
       answer(await complete(id));
     },
     { expect: expectGone },
   ),
-  /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
-  openForecast: action(async () => {
-    await run("open", ["omnifocus:///forecast"]);
-  }),
-  openTask: action(async (id: string) => {
-    await run("open", [`omnifocus:///task/${id}`]);
-  }),
 });
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
 ```
+
+**Opening a URL** is an action the framework ships, so no deck writes a
+process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
+that handles its scheme, as above, so an app is opened through its URL
+scheme. It is macOS only, as the deck is; in the simulator nothing opens.
+A test sees it as it sees any action, in `fired` with the URL as the
+payload, and nothing opens; a failed open reaches the deck's log as
+`openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is
+not a URL with a scheme, or a `file:` URL, so a test catches it. A deck's own action is never named `openUrl`, since a
+test tells actions apart by name. Which gesture opens an app is in
+`build-a-key`, step 3.
 
 ## The rule: what must be undone lives in the world
 
@@ -435,5 +462,10 @@ The layer rule:
 - A source imports nothing from a key, the deck's state, the style or the
   deck.
 - A key may import the source and action definitions it reads and fires.
-- UI state that is a key's own is made in its factory, not in `src/state/`.
+- UI state that only one control reads is made beside it in `src/keys/`
+  (in its factory, its `content`, or at its file's module scope for a value
+  the whole deck has once), not in `src/state/`. `state(...)` is allowed in
+  both places, and the check does not count readers.
 - Only `src/deck.ts` places controls.
+
+`pnpm run check` holds a project to these places (`build-a-key`, step 7).

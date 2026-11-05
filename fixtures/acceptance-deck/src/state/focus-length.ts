@@ -1,7 +1,7 @@
 /**
  * The focus timer's length before it starts, set on dial 6: 5 to 90
  * minutes in steps of 5. The only part of the timer that is UI state; the
- * running timer is data (shared/sources/focus.ts).
+ * running timer is data (sources/focus.ts).
  */
 import { state, type Message } from "@liquideck/core";
 

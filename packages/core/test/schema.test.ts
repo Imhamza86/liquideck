@@ -9,10 +9,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { schemaViolations } from "../src/schema.js";
+import { schemaFor, schemaViolations } from "../src/schema.js";
 import { oneOf } from "../src/shape.js";
 import { compileSource } from "../src/source-client.js";
 import type { DataSchema } from "../src/schema.js";
+import type { DataShape } from "../src/shape.js";
 
 /** A schema with every scalar kind and one nested object. */
 const everyKind: DataSchema = {
@@ -195,5 +196,54 @@ describe("schemaViolations", () => {
     expect(schemaViolations(schema, Number.NaN)).toEqual(["$: expected a number, got NaN"]);
     expect(schemaViolations(schema, Number.POSITIVE_INFINITY)).toEqual(["$: expected a number, got Infinity"]);
     expect(schemaViolations(schema, 1.5)).toEqual([]);
+  });
+});
+
+/**
+ * Names every object inherits (`Object.prototype`): a shape may use any of
+ * them as a field, since a field's name is the author's, not the language's.
+ */
+const INHERITED_NAMES = ["toString", "constructor", "valueOf", "hasOwnProperty"] as const;
+
+/** A shape of one string field with the given name. */
+const shapeOf = (name: string): DataShape => Object.fromEntries([[name, "string"]]);
+
+describe("fields named like an inherited property (#159: defineSource read inherited names)", () => {
+  it("compiles a shape with fields named toString and constructor", () => {
+    const schema = schemaFor(Object.fromEntries([["toString", "string"], ["constructor", "integer"], ["valueOf?", "boolean"]]));
+    expect(Object.keys(schema.properties)).toEqual(["toString", "constructor", "valueOf"]);
+    expect(schema.required).toEqual(["toString", "constructor"]);
+  });
+
+  it("still refuses a field named twice, with and without the ?", () => {
+    expect(() => schemaFor({ ...shapeOf("toString"), "toString?": "string" })).toThrow(RangeError);
+  });
+
+  it("compiles a source whose shape names such fields", () => {
+    const source = compileSource({ name: "odd", shape: { toString: "string", constructor: "integer" }, fetch: () => Promise.resolve({ toString: "a", constructor: 1 }) });
+    expect(Object.keys(source.schema.properties)).toEqual(["toString", "constructor"]);
+  });
+
+  it.each(INHERITED_NAMES)("reports a missing required field named %s", (name) => {
+    const schema = schemaFor(shapeOf(name));
+    expect(schemaViolations(schema, {})).toEqual([`$.${name}: missing`]);
+  });
+
+  it.each(INHERITED_NAMES)("accepts a value that supplies a field named %s", (name) => {
+    const schema = schemaFor(shapeOf(name));
+    expect(schemaViolations(schema, { [name]: "here" })).toEqual([]);
+  });
+
+  it.each(INHERITED_NAMES)("reports an own field named %s that the schema does not list", (name) => {
+    const schema = schemaFor({ other: "string" });
+    expect(schemaViolations(schema, { other: "x", [name]: 1 })).toEqual([`$.${name}: not in the schema`]);
+  });
+
+  it.each(INHERITED_NAMES)("accepts an absent optional field named %s, and one present as undefined", (name) => {
+    const schema = schemaFor(shapeOf(`${name}?`));
+    expect(schemaViolations(schema, {})).toEqual([]);
+    expect(schemaViolations(schema, { [name]: undefined })).toEqual([]);
+    expect(schemaViolations(schema, { [name]: "here" })).toEqual([]);
+    expect(schemaViolations(schema, { [name]: 1 })).toEqual([`$.${name}: expected a string, got 1`]);
   });
 });

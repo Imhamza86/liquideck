@@ -1,6 +1,6 @@
 ---
 name: draw-a-key
-description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, and the deck's look by time of day or mode. It gives the drawing tree, the parts, declared animation, lookup tables for looks, and the deck style by role.
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
 ---
 
 # Draw a key
@@ -23,7 +23,10 @@ The elements are `g`, `rect`, `circle`, `ellipse`, `line`, `path`, `polygon`,
 `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop` and
 `clipPath`. They share paint (`fill`, `stroke`, `strokeWidth`,
 `strokeLinecap`, `strokeDasharray`), `opacity`, a static `transform` and a
-`clipPath`. Colours are hex. There is no canvas: anything the parts do not
+`clipPath`. Colours are hex. A face component types a colour it takes as
+`Color` (`#${string}`) from `@liquideck/core`, or as `Paint` when it may
+also be `"none"` or a gradient. A plain `string` is refused by `fill` and
+`stroke`, so a props type that says `string` does not compile. There is no canvas: anything the parts do not
 draw is drawn as shapes, and even a game is many small positioned shapes.
 
 ## The parts
@@ -40,15 +43,21 @@ deck style relies on:
 - `Animate` and `Breathe`: motion (below).
 
 A picture the parts do not draw is a component of your own, written once
-and drawn by every control that needs it:
+and drawn by every control that needs it. Draw it on the key's black, with
+no background rectangle of its own, and paint first what is in the
+picture's colour: the deck style's `recolor` repaints every paint but
+black, and a test reads the picture's main colour as its first paint that
+is not black, so a tinted or grey background would be both. Draw it dimmed
+with an `opacity` on a group around it, so a test reads it as dimmed. A
+test asserts its look through its projection (`build-a-key`, step 6):
 
 From [`src/keys/meter.tsx`](../../examples/src/keys/meter.tsx):
 
 ```tsx
-export function Meter({ share, color, text }: { readonly share: number; readonly color: Color; readonly text: string }) {
+export function Meter({ share, color, text, lit }: { readonly share: number; readonly color: Color; readonly text: string; readonly lit: boolean }) {
   return (
-    <g>
-      <path d={arc(1)} stroke="#3a3a3c" strokeWidth={10} strokeLinecap="round" fill="none" />
+    <g opacity={lit ? 1 : DIM}>
+      <path d={arc(1)} stroke={color} opacity={TRACK} strokeWidth={10} strokeLinecap="round" fill="none" />
       {share > 0 && <path d={arc(Math.min(share, 1))} stroke={color} strokeWidth={10} strokeLinecap="round" fill="none" />}
       <text x={100} y={96} textAnchor="middle" fontSize={18} fill="#ffffff">
         {text}
@@ -65,19 +74,24 @@ export function Meter({ share, color, text }: { readonly share: number; readonly
 > keep conditionals for values that are not a status, such as a zero count
 > or a stale mark.
 
-The table is a `Record` keyed by the status, so a status the table misses
-does not compile. With a status read from the world as `oneOf(...)`, the
-table needs no cast:
+Write the table as its rows and end it with `as const`. Give it no type:
+TypeScript infers one from the rows, and `as const` keeps each colour a
+`Color` rather than a `string`. There is no union of the statuses and no
+row type to declare. The lookup still checks the table: a status the table
+misses does not compile where the key looks it up, and a field the key
+reads must be in every row, so a row with nothing to say for it writes
+`undefined`. With a status read from the world as `oneOf(...)`, the lookup
+needs no cast:
 
 From [`src/keys/focus.tsx`](../../examples/src/keys/focus.tsx):
 
 ```tsx
-const STATUS: Readonly<Record<FocusStatus, { readonly color: Color; readonly label: string; readonly lit: boolean; readonly breathe: number | undefined }>> = {
+const STATUS = {
   stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
   running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
   paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },
   done: { color: "#34c759", label: "focus", lit: true, breathe: 600 },
-};
+} as const;
 
 /** "25:00" for a length in milliseconds, rounded up to the second. */
 const mmss = (ms: number) => {
@@ -112,6 +126,84 @@ export const focusKey = key({
 
 Keys that differ only by which list, light or app they show are one factory
 with one table, not one file each. A change to the look is then one edit.
+The table names the keys: the factory takes `keyof typeof` the table, so the
+names are written once, as the table's rows. A name the table lacks does not
+compile where `src/deck.ts` calls the factory, and a name the source lacks
+does not compile where the key reads the source. `src/deck.ts` places each
+key by calling the factory with its name, never by mapping over the table,
+so the deck says which key sits where:
+
+From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
+
+```tsx
+const RINGS = {
+  pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
+  dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
+  dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
+} as const;
+
+export function ring(list: keyof typeof RINGS) {
+  const { color, label, breathe } = RINGS[list];
+```
+
+From [`src/deck.ts`](../../examples/src/deck.ts):
+
+```ts
+  across(0, 0, [ring("pastDue"), ring("dueToday"), ring("dueSoon"), focusKey, nightKey]),
+```
+
+When a union of the names already exists because more than one file uses
+them, such as the lists a source, a state and a column share, the factory
+takes that union and the table is still written without a type. A table
+whose rows hold functions that take arguments is the one that has a type,
+so the functions' parameters are typed from it: the deck style below.
+
+## A date on a key
+
+A date on a key is written the same way on the device, in the simulator and
+in a test, so a reader of the code can say what the key shows:
+
+- **Against the deck's clock.** Read `view.now` and compare with `days` and
+  `within` from `@liquideck/core`: `within(due, days(now))` is today,
+  `days(now, 1)` tomorrow, `days(now, 2, 6)` the rest of the week. They read
+  no clock of their own, so a test that starts the deck at a time fixes the
+  label. Never `new Date()` in a key, and no hand-written day arithmetic.
+- **In the local zone.** `days`, `Intl.DateTimeFormat` with no `timeZone`,
+  and a test deck's `at` are all the zone of the process running the deck:
+  the user's Mac on the device. Never write a moment with `toISOString()`
+  or in UTC on a key.
+- **In a named locale.** Never call `toLocaleDateString()`,
+  `toLocaleTimeString()` or `Intl.DateTimeFormat` without a locale. Node
+  takes its default from `LANG`, which the plugin's environment lacks, so on
+  the device the default is `en-US` whatever the Mac's region, while a test
+  run in a terminal writes the developer's. Name the locale of the deck's
+  words once (`"en-US"` for a deck labelled in English) and use it for
+  every date.
+- **Short enough to fit.** A label is one line (a `Ring`'s takes a second
+  only after a `\n`): it holds 11 characters at its full size, shrinks to
+  fit up to 20, and is then cut with `…`. `Words` text at its normal size
+  holds 6 characters a line before it shrinks. Prefer the
+  word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
+  the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only
+  when the design asks for it, the year only when it is not this year, and
+  never seconds.
+
+From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
+
+```tsx
+/** The deck's words are English, so its dates are too: the locale is named, never the default. */
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/** When a task is due, in a label's 11 characters, against the deck's clock: today, tomorrow, a weekday this week, else the date. */
+const dueLabel = (due: Date | undefined, now: Date): string => {
+  if (due === undefined) return "no date";
+  if (within(due, days(now))) return "today";
+  if (within(due, days(now, 1))) return "tomorrow";
+  if (within(due, days(now, 2, 6))) return WEEKDAY.format(due);
+  return MONTH_DAY.format(due);
+};
+```
 
 ## Motion is declared
 
@@ -163,6 +255,10 @@ export const toast = stripLayer({
 ```
 
 ## The deck style, by role
+
+A deck has a style only when it has a reason (`arc`, "The starter and the
+style"): a look that changes the whole deck, or a second control to restyle
+with the first. Without one, a key draws its own picture and names no role.
 
 The deck's look, by time of day or by a mode, is not written in any key. A
 key names its role, and the style restyles every finished picture by its

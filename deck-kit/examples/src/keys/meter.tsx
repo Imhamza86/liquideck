@@ -1,10 +1,21 @@
 /**
- * A half-circle meter for a strip slice, 200 × 100: the track, the share
- * done as an arc in a colour over it, and a line of text beneath. A
- * component: props in, a tree out, so the focus dial and any other slice
- * can draw one.
+ * A half-circle meter for a strip slice, 200 × 100: a faint track and the
+ * share done as an arc over it, both in the meter's colour, and a line of
+ * text beneath, all drawn dim while the meter is not lit. A component:
+ * props in, a tree out, so the focus dial and any other slice can draw one.
+ *
+ * It draws on the slice's black, with no background of its own, so its
+ * colour is the first paint in its tree: the deck style's `recolor`
+ * repaints every paint but black, and a test reads the meter's colour from
+ * its projection.
  */
 import type { Color } from "@liquideck/core";
+
+/** How bright an unlit meter is drawn, as the opacity of all of it: a ring's at a glow of 0. */
+const DIM = 0.45;
+
+/** How faint the track is beside the arc, as its opacity. */
+const TRACK = 0.25;
 
 /** The point on the meter's arc a share of the way round, from the left. */
 const point = (share: number) => {
@@ -14,10 +25,10 @@ const point = (share: number) => {
 
 const arc = (share: number) => `M 40 76 A 60 60 0 0 1 ${point(share)}`;
 
-export function Meter({ share, color, text }: { readonly share: number; readonly color: Color; readonly text: string }) {
+export function Meter({ share, color, text, lit }: { readonly share: number; readonly color: Color; readonly text: string; readonly lit: boolean }) {
   return (
-    <g>
-      <path d={arc(1)} stroke="#3a3a3c" strokeWidth={10} strokeLinecap="round" fill="none" />
+    <g opacity={lit ? 1 : DIM}>
+      <path d={arc(1)} stroke={color} opacity={TRACK} strokeWidth={10} strokeLinecap="round" fill="none" />
       {share > 0 && <path d={arc(Math.min(share, 1))} stroke={color} strokeWidth={10} strokeLinecap="round" fill="none" />}
       <text x={100} y={96} textAnchor="middle" fontSize={18} fill="#ffffff">
         {text}

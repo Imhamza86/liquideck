@@ -60,8 +60,13 @@ export interface RunFacts {
 export interface CheckVerdict {
   /** The check's name. */
   readonly check: string;
-  /** Whether it passed. */
-  readonly ok: boolean;
+  /**
+   * Whether it passed: `true` or `false`, or `null` when the check could not
+   * read the project well enough to judge it (the `keys` check, on a deck
+   * whose counts are in data the runner cannot serve), which is neither a
+   * pass nor a failure. The message says why.
+   */
+  readonly ok: boolean | null;
   /** What it found, starting with its name. */
   readonly message: string;
 }

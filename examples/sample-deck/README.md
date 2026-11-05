@@ -36,7 +36,8 @@ The sources and actions:
 - `src/sources/omnifocus.ts`: how many OmniFocus tasks are past due, due
   today and due soon, and `openOmniFocus`, which opens OmniFocus on one of
   those states. Both are stand-ins: the fetch answers 3, 0 and 7, and the
-  open logs the state it was asked for.
+  open logs the state it was asked for with `console.log`, which reaches
+  the plugin's log on the device.
 - `src/sources/tasks.ts`: the open tasks, each an id and a title, and
   `completeTask`, which expects the task gone from the list, so every key
   that reads the list drops it at once and brings it back if the completion
@@ -100,3 +101,6 @@ and fetches nothing, so no test touches anything real.
 
 Run the tests from the workspace root with `pnpm run check`, which builds
 the framework packages first, or with `pnpm test` here after a build.
+`pnpm run check` here type-checks the project and checks that every module
+is in its place and no import crosses a rule between places (`pnpm run
+check:places`, which runs `liquideck-testing places`).

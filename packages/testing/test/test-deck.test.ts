@@ -304,3 +304,101 @@ describe("a replug", () => {
     expect(live.key(0, 1).texts).toEqual(["1"]);
   });
 });
+
+describe("what the deck logged (#132)", () => {
+  it("keeps each line the deck logged, in order: a source's failure once per reason, a failed run, and a recovery", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    expect(live.logged).toEqual([]);
+
+    await live.serve(counts, { overdue: "many" as unknown as number });
+    await live.advance(30_000);
+    await live.advance(30_000);
+    await live.key(0, 0).tap();
+    await live.failRun(complete, "the app refused");
+    await live.serve(counts, { overdue: 1 });
+    await live.advance(30_000);
+
+    expect(live.logged).toHaveLength(3);
+    expect(live.logged[0]).toMatch(/^counts: fetched data outside its shape: .*overdue/);
+    expect(live.logged.slice(1)).toEqual(["complete failed: the app refused", "counts: recovered"]);
+  });
+});
+
+describe("a missing secret (#122)", () => {
+  /** Tasks fetched with an API key. */
+  const keyed = defineSource({ name: "keyed", secrets: ["tasksApiKey"], shape: { overdue: "integer" }, fetch: () => Promise.resolve({ overdue: 0 }) });
+  /** Pushes received with a token. */
+  const tokened = defineFeed({ name: "tokened", secrets: ["pushToken"], shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+  const { call } = defineActions({ secrets: ["tasksApiKey"] }, { call: action(() => undefined) });
+
+  /** How a key shows a reading: the secret it is missing, or the data. */
+  const shown = (reading: Reading<unknown>): string => (reading.missingSecret === undefined ? (reading.stale ? "stale" : "fresh") : `store ${reading.missingSecret.name}`);
+  const keyedDeck = () =>
+    defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [
+        page("first", [
+          at(0, 0, key({ read: (view) => view.data(keyed), show: (reading) => label(shown(reading)), tap: call() })),
+          at(0, 1, key({ read: (view) => view.data(tokened), show: (reading) => label(shown(reading)) })),
+          at(0, 2, key({ read: (view) => view.data(counts), show: (reading) => label(shown(reading)) })),
+        ]),
+      ],
+    });
+
+  it("fails what declares a missing secret, whatever it was served, and puts the secret on its reading", async () => {
+    const live = await startDeck(keyedDeck(), { at: AT, data: [serving(keyed, { overdue: 2 }), serving(counts, { overdue: 1 })], missingSecrets: ["tasksApiKey", "pushToken"] });
+
+    expect(live.key(0, 0).texts).toEqual(["store tasksApiKey"]);
+    expect(live.key(0, 1).texts).toEqual(["store pushToken"]);
+    expect(live.key(0, 2).texts).toEqual(["fresh"]);
+    expect(live.logged).toContain('keyed: keyed needs the secret "tasksApiKey", which is not stored. The test deck was started with it in missingSecrets.');
+  });
+
+  it("never delivers the data a source with a missing secret was served: its reading has no value and is stale", async () => {
+    const readings: Reading<unknown>[] = [];
+    const reads = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("first", [at(0, 0, key({ read: (view) => view.data(keyed), show: (reading) => { readings.push(reading); return label("x"); } }))])],
+    });
+    const live = await startDeck(reads, { at: AT, data: [serving(keyed, { overdue: 2 })], missingSecrets: ["tasksApiKey"] });
+    expect(live.key(0, 0).texts).toEqual(["x"]); // drawing the key is what reads the source
+
+    expect(readings.every((reading) => reading.value === undefined)).toBe(true);
+    expect(readings.at(-1)?.stale).toBe(true);
+  });
+
+  it("fires a run whose group declares a missing secret, and fails it at once", async () => {
+    const live = await startDeck(keyedDeck(), { at: AT, missingSecrets: ["tasksApiKey"] });
+    await live.key(0, 0).tap();
+
+    expect(live.fired).toEqual([{ action: "call" }]);
+    expect(live.logged).toContain('call failed: call needs the secret "tasksApiKey", which is not stored. The test deck was started with it in missingSecrets.');
+    await expect(live.failRun(call, "again")).rejects.toThrow(/call/);
+  });
+
+  it("counts every secret as stored when none is named missing", async () => {
+    const live = await startDeck(keyedDeck(), { at: AT, data: [serving(keyed, { overdue: 2 })] });
+    expect(live.key(0, 0).texts).toEqual(["fresh"]);
+    expect(live.key(0, 1).texts).toEqual(["fresh"]);
+  });
+});
+
+describe("logged, read as a copy", () => {
+  it("gives each read its own list, so a test holding one does not see it change", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    const before = live.logged;
+    await live.fail(counts, "not running");
+    await live.advance(30_000);
+    expect(before).toEqual([]);
+    expect(live.logged).toEqual(["counts: not running"]);
+  });
+});
+
+describe("several missing secrets", () => {
+  it("names the first a source declares, whatever order missingSecrets lists them in", async () => {
+    const twoKeys = defineSource({ name: "twoKeys", secrets: ["accountId", "apiKey"], shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const shows = key({ read: (view) => view.data(twoKeys), show: (reading) => label(reading.missingSecret?.name ?? "none") });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, shows)])] }), { at: AT, missingSecrets: ["apiKey", "accountId"] });
+    expect(live.key(0, 0).texts).toEqual(["accountId"]);
+  });
+});

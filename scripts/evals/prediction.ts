@@ -23,6 +23,7 @@ import { isRecord } from "../fixtures/scenario.ts";
 import type { CountKeysScenario, Question } from "./scenario.ts";
 import { DECK_AT } from "../fixtures/deck.ts";
 import type { ProjectionJson, RuntimeFired } from "../fixtures/deck.ts";
+import { SCORING_ZONE, deckInstant } from "./truth.ts";
 import type { DeliveredEvent, Located, Observation } from "./truth.ts";
 
 /** Identity tag for the Markdown the reader is given, for editors and linters. */
@@ -210,14 +211,14 @@ export function readerPrompt(scenario: CountKeysScenario, located: Located, deli
   });
   return md`You are the reader for this LiquiDeck project, the project in your working directory. Answer from the code alone.
 
-For each question below, the whole deck is started fresh from \`src/deck.ts\` on its test deck at ${DECK_AT} local time, on the page it starts on, with no source having reported yet. Then the listed events happen, in order. Predict:
+For each question below, the whole deck is started fresh from \`src/deck.ts\` on its test deck at ${DECK_AT} local time in the time zone ${SCORING_ZONE}, on the page it starts on, with no source having reported yet. Then the listed events happen, in order. Predict:
 
 - \`shows\`: what that key shows after the last event (with no events, what it shows when the deck starts), described by four things, after the deck's style has been applied:
   - \`texts\`: a list with one string per \`text\` element in its tree that has any words, in document order; only within one element are its own strings and its \`tspan\`s joined, by single spaces. Two elements are two entries: a count drawn over a label is \`["3", "PAST DUE"]\`, never \`["3 PAST DUE"]\`;
   - \`color\`: the first paint in document order (a gradient stop's colour, then a fill, then a stroke) that is not black, \`"none"\` or a gradient, as hex; \`null\` when there is none;
   - \`glow\`: the opacity of the key's halo (the shape filled with a radial gradient, which \`Ring\`, \`Icon\` and \`Words\` draw for \`glow\`) times its ancestors' opacities, to two decimal places; 0 when there is no halo;
   - \`moves\`: \`null\` when the tree has no animation; else the outermost animation's \`period\` and \`duration\` in ms and \`start\` as an ISO date, each \`null\` when not declared.
-- \`fired\`: every action fired during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`, or \`{ "action": "<name>" }\` with no \`payload\` field for an action that takes none; an empty list when none fires.
+- \`fired\`: every action fired during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`, or \`{ "action": "<name>" }\` with no \`payload\` field for an action that takes none; an empty list when none fires. Write a date in a payload as \`{ "$date": "<its ISO string in UTC>" }\`; here ${DECK_AT} local time in ${SCORING_ZONE} is ${deckInstant().toISOString()}.
 - \`where\`: the file and line you read it from.
 
 Questions:

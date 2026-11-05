@@ -2,9 +2,7 @@
 
 A LiquiDeck user project: the folder a user's agent owns. It holds one key,
 the counter, written against `@liquideck/core` with its pictures in
-JSX, and proven on the test deck from `@liquideck/testing`. It is the
-project every eval run starts from, and the fixture the recorded scenarios
-change.
+JSX, and proven on the test deck from `@liquideck/testing`.
 
 `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource":
 "@liquideck/core"`, so a file that draws ends in `.tsx`.
@@ -27,5 +25,12 @@ change.
 `test/counter.test.tsx` starts the deck on the test deck, taps the counter
 and asserts on what it shows.
 
-`pnpm run check` type-checks the project and runs its tests. From the
-workspace root, `pnpm run check` builds the framework packages first.
+`pnpm run check` type-checks the project, checks that every module is in
+its place and no import crosses a rule between places (`pnpm run
+check:places`, which runs `liquideck-testing places`), and runs its tests.
+
+`pnpm run dev` opens the deck in the simulator, in the browser, with its
+sources live and reading their secrets from `~/.config/liquideck/secrets/`.
+`pnpm run build:deck` packs the deck, with its pages as a profile, into one
+`.streamDeckPlugin` file in `dist/`, and prints the `open` command that
+installs it. It installs nothing itself.

@@ -24,8 +24,9 @@
  * - **The clock.** One `now` for the whole deck, read on the beat (the beat
  *   the clock is in). Expiries, `after`s, polls and reconnections happen
  *   on the way when the clock is advanced; `nextDue` says when the next is.
- * - **Data.** What each source last reported, whether it is stale, and the
- *   expected changes laid over it. An expected change lasts from the press
+ * - **Data.** What each source last reported, whether it is stale (and
+ *   which secret is missing, when that is why), and the expected changes
+ *   laid over it. An expected change lasts from the press
  *   until the first report *fetched after* its run finished, and is dropped
  *   at once if the run fails or is superseded in an exclusive group.
  * - **UI state.** One value per state definition (each definition belongs
@@ -54,10 +55,11 @@ import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { schemaFor, schemaViolations } from "./schema.js";
+import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type FeedInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
-import type { Do, Effects, Feed, Reading, Source, StateRef, View } from "./types.js";
+import type { Do, Effects, Feed, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
 
 /**
@@ -73,7 +75,21 @@ export interface MountOptions {
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
-  /** Where the deck logs a failed run or refresh, and an event outside its shape, one line each. Left out, the console's error stream. */
+  /**
+   * Where the deck logs, one whole line each, in one of four forms:
+   *
+   * - a polled source's failed fetch or a feed's failed connection, once per
+   *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
+   *   said, or `fetched data outside its shape: <violations>` when the world
+   *   answered data outside it;
+   * - a failing source's recovery: `<source>: recovered`;
+   * - an event outside a feed's shape, dropped:
+   *   `<feed>: an event outside its shape was dropped: <violations>`;
+   * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
+   *   rejection said.
+   *
+   * Left out, the console's error stream.
+   */
   readonly log?: (line: string) => void;
   /**
    * Called when the deck changed on its own, between the surface's calls: a
@@ -91,7 +107,12 @@ export interface MountOptions {
  * @public
  */
 export interface ShownControl {
-  /** Its tree after the style, with animations as declared; `null` is blank. */
+  /**
+   * Its tree after the style, with animations as declared; `null` is blank.
+   * A test compares a picture drawn by the parts with the part's own tree,
+   * whole, and passes a picture the parts do not draw to
+   * {@link projectTree}, which reduces it to a {@link TreeProjection}.
+   */
   readonly shows: Node | null;
   /** The words in its tree, in drawing order; empty for a blank control. */
   readonly texts: readonly string[];
@@ -225,7 +246,15 @@ export interface MountedDeck {
 
 // ================================================================ internals
 
-/** How many controls may move and still be drawn on every frame. */
+/**
+ * How many controls may move and still be drawn on every frame. Past it the
+ * moving trees are drawn on the beat instead. The device check measured the
+ * rule: with 36 keys, or 42 controls, moving at 16 frames a second ("over
+ * cap → beat") the deck sent 288 and 336 images a second, kept every control
+ * moving at about 12 a second, and left no backlog (drain 267 to 302 ms
+ * against about 180 to 270 ms for one key). See
+ * `findings/08-device-checks.md`, check 2.
+ */
 const MOVING_PER_FRAME = Math.floor(IMAGES_PER_SECOND / (1000 / FRAME_MS));
 
 /** What a read touched, with the versions it saw. */
@@ -250,6 +279,18 @@ interface SourceState {
   readonly source: Source<unknown>;
   value: unknown;
   stale: boolean;
+  /**
+   * The reason the source's last failure was logged, while it is failing;
+   * `undefined` once it has recovered. A failure is logged only when it
+   * differs from this, so an outage reads as one line, not one per attempt.
+   */
+  failure: string | undefined;
+  /**
+   * The secret the world said it could not fetch or connect without, at
+   * the last failure; `undefined` after any other failure and once data
+   * arrives. A reading reports it only while the source is stale.
+   */
+  missingSecret: MissingSecret | undefined;
   version: number;
   /** For a feed: the next event's number. */
   seq: number;
@@ -338,6 +379,16 @@ interface Rendered {
 const PRESS_REFUSAL = (first: string, second: string, why: string) =>
   `The key at ${first} is also at ${second}, and ${why}, which the two would share. Call its factory once for each place, or make the state outside and pass it to each.`;
 
+/**
+ * The refusal of two different actions with one name. The deck tells actions
+ * apart by name (`fired`, `failRun` and its log all do), so two with one name
+ * could not be told apart; `first` and `second` say where each is fired.
+ */
+const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
+  `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
+    name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
+  }`;
+
 /** Whether effects are a list rather than one `Do`. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
 
@@ -412,8 +463,10 @@ export function heldRuns(deck: MountedDeck): number {
  * one a control reads while the first frame draws, later for one read only
  * after other data arrived), a page that `start` or a
  * press value names but no page has, a key placed twice whose presses
- * change UI state or are functions, and UI state made while the first frame
- * draws.
+ * change UI state or are functions, two different actions with one name
+ * (refused at mount among the presses that are values, and at the first
+ * press that fires the second among those that are functions), and UI
+ * state made while the first frame draws.
  *
  * @public
  */
@@ -556,6 +609,22 @@ class Running {
     return names;
   }
 
+  /** The action each name stands for, and where it was first seen fired. */
+  private readonly actionsByName = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+
+  /**
+   * Record that `effect` fires its action, if it is one, under that action's
+   * name. A name stands for one action: a different action with the same name
+   * is refused, whereas the same action again is fine.
+   */
+  private claimActionName(effect: Do, where: string): void {
+    const target = doTarget(effect);
+    if (target.kind !== "action") return;
+    const known = this.actionsByName.get(target.name);
+    if (known === undefined) this.actionsByName.set(target.name, { target, where });
+    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
+  }
+
   private refuseUnknownPage(name: string, who: string): void {
     if (!this.pageNames.has(name)) {
       throw new Error(`${who} shows the page ${JSON.stringify(name)}, but no page has that name. The pages are ${[...this.pageNames].map((each) => JSON.stringify(each)).join(", ")}.`);
@@ -575,6 +644,7 @@ class Running {
       for (const press of presses) {
         if (press === undefined) continue;
         for (const effect of valueEffects(press)) {
+          this.claimActionName(effect, `${who.charAt(0).toLowerCase()}${who.slice(1)}`);
           const target = doTarget(effect);
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
@@ -710,7 +780,7 @@ class Running {
     const overlays = this.overlays.get(state.source) ?? [];
     let value = state.value;
     if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
-    return { value, stale: state.stale, expected: overlays.length > 0 };
+    return { value, stale: state.stale, expected: overlays.length > 0, missingSecret: state.stale ? state.missingSecret : undefined };
   }
 
   /**
@@ -733,6 +803,8 @@ class Running {
         source,
         value: undefined,
         stale: false,
+        failure: undefined,
+        missingSecret: undefined,
         version: 0,
         seq: 1,
         everConnected: false,
@@ -809,6 +881,7 @@ class Running {
     }
     state.value = value;
     state.stale = false;
+    state.missingSecret = undefined;
     this.bumpSource(state);
   }
 
@@ -859,7 +932,10 @@ class Running {
    * Fetch a polled source once through the world. The next fetch is due one
    * cadence after this one answers, so a slow fetch is never doubled. Data
    * outside the source's shape is a failed fetch: the source keeps its last
-   * data, marked stale, and the log says what was outside.
+   * data, marked stale, and the log says what was outside. A failure is
+   * logged once, again only when its reason changes, and a recovery is logged
+   * once. A fetch the world refused for a missing secret puts that secret on
+   * the source's reading.
    */
   private poll(state: SourceState): void {
     const internals = sourceInternals(state.source);
@@ -867,10 +943,11 @@ class Running {
     state.nextPollAt = undefined;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string) => {
+    const failed = (why: string, missingSecret?: MissingSecret) => {
       state.stale = true;
+      state.missingSecret = missingSecret;
       this.bumpSource(state);
-      this.log(`${state.source.name}: ${why}`);
+      this.logFailure(state, why);
     };
     this.world.fetch(state.source).then(
       (data) => {
@@ -878,30 +955,56 @@ class Running {
         state.nextPollAt = this.clock + cadence;
         const violations = schemaViolations(schemaFor(state.source.shape), data);
         if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
-        else this.takeReport(state, data, startedAt);
+        else {
+          this.logRecovery(state);
+          this.takeReport(state, data, startedAt);
+        }
         this.changed();
       },
       (error: unknown) => {
         if (this.stopped) return;
         state.nextPollAt = this.clock + cadence;
-        failed(error instanceof Error ? error.message : String(error));
+        failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         this.changed();
       },
     );
   }
 
-  /** Connect a feed through the world, and connect again when the connection ends or fails. */
+  /** Log a source's failure unless the log already says the source is failing for this same reason. */
+  private logFailure(state: SourceState, why: string): void {
+    if (state.failure === why) return;
+    state.failure = why;
+    this.log(`${state.source.name}: ${why}`);
+  }
+
+  /**
+   * Log, once, that a failing source is working again: a polled source's
+   * fetch gave data in its shape, a feed delivered an event. Nothing is
+   * logged for a source that was not failing.
+   */
+  private logRecovery(state: SourceState): void {
+    if (state.failure === undefined) return;
+    state.failure = undefined;
+    this.log(`${state.source.name}: recovered`);
+  }
+
+  /**
+   * Connect a feed through the world, and connect again when the connection
+   * ends or fails. A connection the world refused for a missing secret puts
+   * that secret on the feed's reading.
+   */
   private connect(state: SourceState): void {
     state.nextConnectAt = undefined;
     const controller = new AbortController();
     state.connection = controller;
     this.markConnected(state);
-    const again = (failed: boolean, why?: string) => {
+    const again = (failed: boolean, why?: string, missingSecret?: MissingSecret) => {
       if (this.stopped || state.connection !== controller) return;
       state.connection = undefined;
       state.stale = true;
+      state.missingSecret = missingSecret;
       this.bumpSource(state);
-      if (why !== undefined) this.log(`${state.source.name}: ${why}`);
+      if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
       this.changed();
@@ -911,6 +1014,7 @@ class Running {
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
+            this.logRecovery(state);
             this.receive(state, event);
             this.changed();
           }
@@ -919,7 +1023,7 @@ class Running {
       })
       .then(
         () => { again(false); },
-        (error: unknown) => { again(true, error instanceof Error ? error.message : String(error)); },
+        (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
       );
   }
 
@@ -1015,7 +1119,15 @@ class Running {
         (next) => {
           if (run.status !== "open" || this.stopped) return;
           this.finishRun(run);
-          for (const effect of effectsOf(next)) this.performEffect(effect);
+          const chained = effectsOf(next);
+          try {
+            for (const effect of chained) this.claimActionName(effect, `the run of ${run.action}`);
+          } catch (error) {
+            this.log(error instanceof Error ? error.message : String(error));
+            this.changed();
+            return;
+          }
+          for (const effect of chained) this.performEffect(effect);
           this.changed();
         },
         (error: unknown) => {
@@ -1054,6 +1166,8 @@ class Running {
       const it = read === undefined ? (undefined as It) : read(view);
       return effectsOf(typeof press === "function" ? press(it, view) : press);
     });
+    // All are checked before any is performed, so a refused press does nothing.
+    for (const effect of effects) this.claimActionName(effect, what);
     for (const effect of effects) this.performEffect(effect);
   }
 
@@ -1410,4 +1524,9 @@ class Running {
 /** An action's expected changes, as a list. */
 function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P[] {
   return patches === undefined ? [] : Array.isArray(patches) ? (patches as readonly P[]) : [patches as P];
+}
+
+/** The secret a world's rejection says was missing, or `undefined` for any other failure. */
+function missingSecretOf(error: unknown): MissingSecret | undefined {
+  return error instanceof MissingSecretError ? error.missingSecret : undefined;
 }

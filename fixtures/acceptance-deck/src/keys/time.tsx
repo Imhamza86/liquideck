@@ -2,8 +2,8 @@
  * The keys about time: the clock and Night mode.
  */
 import { Icon, Words, key } from "@liquideck/core";
-import { PALETTE, clockText, dateText } from "../shared/domain.js";
-import { openApp } from "../shared/sources/mac.js";
+import { PALETTE, clockText, dateText } from "./look.js";
+import { openApp } from "../sources/mac.js";
 import { roles } from "../roles.js";
 import { night } from "../state/night.js";
 

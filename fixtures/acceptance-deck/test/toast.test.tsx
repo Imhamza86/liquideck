@@ -8,9 +8,9 @@
  */
 import { Lines } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { focus } from "../src/shared/sources/focus.js";
-import { notifications } from "../src/shared/sources/notifications.js";
-import { BUILD_DONE, FOCUS_STOPPED, PAGED } from "../src/shared/test-data.js";
+import { focus } from "../src/sources/focus.js";
+import { notifications } from "../src/sources/notifications.js";
+import { BUILD_DONE, FOCUS_STOPPED, PAGED } from "./data.js";
 import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
 

@@ -35,7 +35,12 @@ export const BEAT_MS = 125;
  * `IMAGES_PER_SECOND / 16` moving trees are drawn a frame, and beyond that
  * they move on the beat instead. The Phase 1 animation finding saw all 36
  * keys keep up only at about 15 frames a second, so 16 is a rate for the
- * few keys that move, not for the whole deck.
+ * few keys that move, not for the whole deck. The device check
+ * (`findings/08-device-checks.md`, check 2) kept this rate on a Stream Deck
+ * + XL with 33 keys, or 27 keys and 6 slices, moving: 521 to 524 images a
+ * second with no backlog, every control seen changing about 18 times a
+ * second. With all 42 controls moving, realistic images at 20 frames a second and up built a
+ * backlog, so the rate is not raised.
  *
  * @public
  */

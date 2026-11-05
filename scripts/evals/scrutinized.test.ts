@@ -11,12 +11,14 @@
  *
  * @see ../../docs/legibility-phase.md, "Measurement": what is set aside.
  * @see https://www.typescriptlang.org/docs/handbook/jsx.html for the JSX forms.
+ * @see https://git-scm.com/docs/git#_environment_variables for `GIT_CONFIG_GLOBAL`, `GIT_DIR` and `GIT_EXTERNAL_DIFF`.
+ * @see https://git-scm.com/docs/git-diff for `--no-index`, `--no-ext-diff` and `--no-textconv`.
  */
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scrutinizedLines, setAside } from "./scrutinized.ts";
 
@@ -109,5 +111,38 @@ describe("scrutinizedLines", () => {
       { location: "src/keys/past-due.tsx:6", line: '      color="#ff3b30"' },
       { location: "src/keys/past-due.tsx:7", line: '      text={count === undefined ? "…" : String(count)}' },
     ]);
+  });
+});
+
+describe("the diff scrutinizedLines reads, outside any seal", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("follows none of the scorer's git configuration or environment: an external diff driver it names never runs (seal review 4)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "liquideck-scrutinized-"));
+    const baseline = join(root, "baseline");
+    const project = join(root, "project");
+    for (const dir of [baseline, project]) {
+      await mkdir(join(dir, "src"), { recursive: true });
+    }
+    await writeFile(join(baseline, "src", "deck.ts"), "const a = 1;\n");
+    await writeFile(join(project, "src", "deck.ts"), "const a = 1;\nconst b = 2;\n");
+    // A driver that, were it run, would leave a mark and print no diff, so no line would be read as added.
+    const marker = join(root, "driver-ran");
+    const driver = join(root, "driver.sh");
+    await writeFile(driver, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+    await chmod(driver, 0o755);
+    const config = join(root, "gitconfig");
+    await writeFile(config, `[diff]\n\texternal = ${driver}\n`);
+    const repository = join(root, "repository.git");
+    await mkdir(repository);
+    await writeFile(join(repository, "config"), `[core]\n\trepositoryformatversion = 0\n[diff]\n\texternal = ${driver}\n`);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+    vi.stubEnv("GIT_DIR", repository);
+    vi.stubEnv("GIT_EXTERNAL_DIFF", driver);
+
+    expect(await scrutinizedLines(baseline, project)).toEqual([{ location: "src/deck.ts:2", line: "const b = 2;" }]);
+    await expect(stat(marker)).rejects.toThrow(/ENOENT/);
   });
 });

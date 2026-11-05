@@ -2,32 +2,70 @@
 /**
  * The `liquideck-simulator` command: serve the simulator for a user project.
  *
- * Usage: `liquideck-simulator <deck-module>`, where the argument is the
- * path, relative to the current directory, of a module whose default export
- * is a `Deck`, from `defineDeck`. The command starts the dev server for that module with
- * the user's own secret store (see `dev-server.ts`) and opens the browser.
+ * Usage: `liquideck-simulator [--no-secrets] <deck-module>`, where the
+ * argument is the path, relative to the current directory, of a module whose
+ * default export is a `Deck`, from `defineDeck`. The command starts the dev
+ * server for that module and opens the browser. The deck's sources read
+ * their secrets from the user's own secret store (see `dev-server.ts`),
+ * unless `--no-secrets` is given: then the store is empty, the user's is
+ * never opened, and every secret reads as not stored.
+ *
+ * Exits 0 after `--help`; 2 for a usage mistake. Otherwise it runs until
+ * stopped.
  */
 
 import { resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { userSecrets } from "@liquideck/secrets";
 
+import { noSecrets } from "./dev-secrets.js";
 import { startDevServer } from "./dev-server.js";
 
-/**
- * The deck module path from the command line, or `undefined` when the
- * command was called without one.
- */
-function deckModuleFromArgs(args: readonly string[]): string | undefined {
-  const [first] = args;
-  return first === undefined || first.startsWith("-") ? undefined : resolve(first);
-}
+/** What `--help` prints, and what a usage mistake is followed by. */
+const USAGE = `Usage: liquideck-simulator [--no-secrets] <deck-module>
 
-const deckModule = deckModuleFromArgs(process.argv.slice(2));
-if (deckModule === undefined) {
-  console.error("Usage: liquideck-simulator <deck-module>");
-  console.error("  deck-module: a module whose default export is a Deck, e.g. src/deck.ts");
+Serve a deck in the browser simulator and open it.
+
+Arguments:
+  deck-module    a module whose default export is a Deck, e.g. src/deck.ts
+
+Options:
+  --no-secrets   run with an empty secret store: the deck's sources read no
+                 secret, so it shows what it shows when one is missing, and
+                 your own store (~/.config/liquideck/secrets) is never opened
+  -h, --help     show this help`;
+
+/** Print a usage mistake and the usage, and exit with the usage-mistake status. */
+function misuse(message: string): never {
+  console.error(`${message}\n\n${USAGE}`);
   process.exit(2);
 }
 
-const server = await startDevServer({ deckModule, secretStore: userSecrets, open: true });
+let parsed;
+try {
+  parsed = parseArgs({
+    args: process.argv.slice(2),
+    allowPositionals: true,
+    options: {
+      "no-secrets": { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+} catch (error: unknown) {
+  misuse(error instanceof Error ? error.message : String(error));
+}
+
+if (parsed.values.help === true) {
+  console.log(USAGE);
+  process.exit(0);
+}
+const [deckPath, ...extra] = parsed.positionals;
+if (deckPath === undefined) misuse("No deck module was given.");
+if (extra.length > 0) misuse(`Expected one deck module, got ${String(parsed.positionals.length)}.`);
+
+const server = await startDevServer({
+  deckModule: resolve(deckPath),
+  secretStore: parsed.values["no-secrets"] === true ? noSecrets : userSecrets,
+  open: true,
+});
 server.printUrls();

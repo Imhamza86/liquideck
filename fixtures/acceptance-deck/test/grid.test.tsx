@@ -1,5 +1,5 @@
 /**
- * Four columns of three, written three ways (deck/src/grid/): the same
+ * Four columns of three, written three ways (src/keys/grid/): the same
  * keys, with the armed state made per key, per column, or once for the
  * deck. The expected looks are from the case as Mike gave it; what differs
  * between the three is only which keys disarm which.
@@ -8,12 +8,12 @@
  */
 import { STREAM_DECK_PLUS_XL, Words, defineDeck, page, type Placement } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { omnifocus } from "../src/shared/sources/omnifocus.js";
-import { OMNIFOCUS_NORMAL } from "../src/shared/test-data.js";
+import { omnifocus } from "../src/sources/omnifocus.js";
+import { OMNIFOCUS_NORMAL } from "./data.js";
 import { describe, expect, it } from "vitest";
-import { deckWide } from "../src/grid/deck-wide.js";
-import { perColumn } from "../src/grid/per-column.js";
-import { perKey } from "../src/grid/per-key.js";
+import { deckWide } from "../src/keys/grid/deck-wide.js";
+import { perColumn } from "../src/keys/grid/per-column.js";
+import { perKey } from "../src/keys/grid/per-key.js";
 
 const start = (grid: Placement) =>
   startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("tasks", [grid])] }), { at: "2026-11-02T10:40", data: [serving(omnifocus, OMNIFOCUS_NORMAL)] });

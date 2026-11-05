@@ -1,5 +1,5 @@
 /**
- * The three checks a scenario runs on a changed work copy.
+ * The four checks a scenario runs on a changed work copy.
  *
  * Each check judges one thing and returns a {@link CheckResult} whose message
  * starts with the check's name, so a report says which check failed without
@@ -7,6 +7,9 @@
  * earlier one failed, so a report (and an eval) sees every verdict.
  *
  * - `diff-in-scope`: every path the change touched is allowed by the scenario.
+ * - `places`: every module under `src/` is in its place and no import
+ *   crosses a rule between places, by the framework's own check
+ *   (`checkPlaces` from `@liquideck/testing`).
  * - `keys`: the deck, started headless on the project's own test deck, has
  *   exactly the expected keys on the page it starts on, and each shows and
  *   fires what the scenario expects after the given events.
@@ -16,21 +19,24 @@
  * projection, field by field, and only the fields the scenario states; the
  * actions fired are compared as the test deck records them, as JSON; the
  * deck starts at a fixed time and is served only the data the scenario
- * gives; the diff is computed before anything is built.
+ * gives; the diff is computed before anything is built; the places check
+ * reads the sources and nothing else.
  */
 
-import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { isDeepStrictEqual, promisify } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 
-import { DECK_AT, PAGE, asJson, projectionJson } from "./deck.ts";
+import { checkPlaces, formatPlaceViolation } from "@liquideck/testing";
+
+import { DECK_AT, PAGE, firedJson, projectionJson } from "./deck.ts";
 import type { LoadedDeck, RuntimeTestDeck } from "./deck.ts";
+import type { ProjectRunner } from "./project-runner.ts";
 import { isAllowedPath, slotName } from "./scenario.ts";
 import type { ExpectedKey, ExpectedShow, ScenarioEvent } from "./scenario.ts";
 import type { ChangedPaths } from "./workdir.ts";
 
 /** The names of the checks, in the order a report lists them. */
-export const CHECK_NAMES = ["diff-in-scope", "keys", "tests"] as const;
+export const CHECK_NAMES = ["diff-in-scope", "places", "keys", "tests"] as const;
 
 /** One of the checks. */
 export type CheckName = (typeof CHECK_NAMES)[number];
@@ -48,27 +54,6 @@ export interface CheckResult {
    * expected and what was found.
    */
   readonly message: string;
-}
-
-const run = promisify(execFile);
-
-/**
- * Run a command inside the work copy and capture its output.
- *
- * The environment is passed through except for Vitest's own variables, so a
- * nested test run never mistakes itself for a worker of the outer one.
- *
- * @returns `ok` and the combined output.
- */
-async function runInWorkdir(workdir: string, args: readonly string[]): Promise<{ ok: boolean; output: string }> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")));
-  try {
-    const { stdout, stderr } = await run(process.execPath, [...args], { cwd: workdir, env, maxBuffer: 64 * 1024 * 1024 });
-    return { ok: true, output: stdout + stderr };
-  } catch (error: unknown) {
-    const failed = error as { stdout?: string; stderr?: string; message?: string };
-    return { ok: false, output: (failed.stdout ?? "") + (failed.stderr ?? "") || (failed.message ?? String(error)) };
-  }
 }
 
 /** The last lines of a command's output, for a failure message. */
@@ -103,6 +88,31 @@ export function checkDiffInScope(changes: ChangedPaths, allowedPaths: readonly s
     ok: true,
     message: `diff-in-scope: ${String(touched.length)} file(s) changed, all within the allowed paths${summary.length > 0 ? ` (${summary.join("; ")})` : ""}.`,
   };
+}
+
+/**
+ * Check that the project keeps to its places.
+ *
+ * Runs the framework's own check (`checkPlaces` from `@liquideck/testing`,
+ * the same check the project's `check:places` script runs) on the work
+ * copy's `src/`. A failure's message is one `places: N violation(s):` line
+ * followed by one line per violation, formatted by `formatPlaceViolation`:
+ * the file and line, what was found, the rule and where the thing belongs.
+ *
+ * @param workdir - The work copy, after the change.
+ * @returns The verdict.
+ */
+export async function checkProjectPlaces(workdir: string): Promise<CheckResult> {
+  let violations;
+  try {
+    violations = await checkPlaces(workdir);
+  } catch (error: unknown) {
+    return { check: "places", ok: false, message: `places: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (violations.length > 0) {
+    return { check: "places", ok: false, message: `places: ${String(violations.length)} violation(s):\n${violations.map(formatPlaceViolation).join("\n")}` };
+  }
+  return { check: "places", ok: true, message: "places: every module under src/ is in its place and no import crosses a rule between places." };
 }
 
 /**
@@ -196,8 +206,8 @@ export async function checkKeys(loaded: LoadedDeck, keys: readonly ExpectedKey[]
         return fail(`slot ${slotName(key.slot)} ${when} should show ${JSON.stringify(want)} but shows ${JSON.stringify(look)}.`);
       }
     }
-    const fired = live.fired.map(asJson);
-    if (!isDeepStrictEqual(fired, asJson(key.fired))) {
+    const fired = live.fired.map(firedJson);
+    if (!isDeepStrictEqual(fired, key.fired.map(firedJson))) {
       return fail(`slot ${slotName(key.slot)} should fire ${JSON.stringify(key.fired)} over its events but fired ${JSON.stringify(fired)}.`);
     }
   }
@@ -208,19 +218,22 @@ export async function checkKeys(loaded: LoadedDeck, keys: readonly ExpectedKey[]
  * Check that the project type-checks and its tests pass.
  *
  * Runs the project's `tsc -p tsconfig.json` and `vitest run`, the same
- * commands its `check:types` and `test` scripts run, inside the work copy.
+ * commands its `check:types` and `test` scripts run, inside the project. Both
+ * come from the project's own `node_modules`, so both are the project's code,
+ * and both run through the runner (see `./project-runner.ts`).
  *
- * @param workdir - The work copy, after the change.
+ * @param runner - Runs the project's code.
  * @returns The verdict, with the tail of the failing tool's output.
  */
-export async function checkTests(workdir: string): Promise<CheckResult> {
+export async function checkTests(runner: ProjectRunner): Promise<CheckResult> {
+  const workdir = runner.project;
   const tsc = join(workdir, "node_modules", "typescript", "bin", "tsc");
-  const typed = await runInWorkdir(workdir, [tsc, "-p", "tsconfig.json"]);
+  const typed = await runner.node([tsc, "-p", "tsconfig.json"]);
   if (!typed.ok) {
     return { check: "tests", ok: false, message: `tests: tsc -p tsconfig.json failed:\n${tail(typed.output)}` };
   }
   const vitest = join(workdir, "node_modules", "vitest", "vitest.mjs");
-  const tested = await runInWorkdir(workdir, [vitest, "run"]);
+  const tested = await runner.node([vitest, "run"]);
   if (!tested.ok) {
     return { check: "tests", ok: false, message: `tests: vitest run failed:\n${tail(tested.output)}` };
   }

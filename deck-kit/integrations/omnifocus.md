@@ -5,12 +5,12 @@ routes as published on 2026-11-01 and against the design in
 `docs/legibility-phase.md`. Where a claim could not be checked without a
 running OmniFocus or a plugged-in deck it says so.
 
-## What the scenario needs
+## What this entry covers
 
 1. **Three counts**: tasks past due, due today, due soon.
-2. **Open OmniFocus on one of those states**, from a hold on the key that
+2. **Opening OmniFocus on one of those states**, from a hold on the key that
    shows it.
-3. **Complete a task** by its id, for the cascade that shows one key per
+3. **Completing a task** by its id, for a cascade that shows one key per
    task.
 
 ## Route table
@@ -58,6 +58,10 @@ every call carries an API key and is checked against the key's grants.
 
 **Setting it up** (the user, once, at design time):
 
+The user handoff includes these commands in order: install the CLI before
+the first `macts` command, then install the OmniFocus server before starting
+the service or creating a key.
+
 ```bash
 npm install -g @macts/cli
 macts mcp install omnifocus          # installs @macts/omnifocus-server for the server to load
@@ -70,12 +74,17 @@ last command in their own terminal, copies the key, and stores it in the
 secret store with `pbpaste | pnpm exec liquideck-secrets set mactsApiKey`
 in the deck's project (see the README). The source declares
 `secrets: ["mactsApiKey"]` and constructs the client with
-`apiKey: secrets.mactsApiKey`. The client's default base URL is
-`http://localhost:8372`; the `--port` flag of `macts --serve` and
-`macts service install` changes it, and the CLI's documentation shows a
-different port in its examples, so confirm the port the server listens on
-(the server has a `GET /health` endpoint) and pass `baseUrl` when it
-differs.
+`apiKey: secrets.mactsApiKey`. The port is 8372 unless the user chose
+another: the client's default base URL is `http://localhost:8372`, and the
+published 0.2.0 `macts --serve` and `macts service install` listen on 8372
+when given no `--port` (read in the published code on 2026-11-03: the
+client's `baseUrl` option is documented in its typings as defaulting to that
+URL, and the server's own default is the constant `DEFAULT_PORT = 8372`; the launchd
+agent passes `--port` only when `service install` was given one). The
+CLI's README says `--port` defaults to 3000 and uses 3000 and 8080 in its
+examples; that is wrong for 0.2.0, so do not pass `baseUrl` for it. Pass
+`baseUrl` only when the user started the server with `--port`; the server's
+`GET /health` endpoint confirms the port.
 
 **The client** is `OmniFocusClient` from `@macts/omnifocus`, constructed
 with `{ apiKey, baseUrl? }`; `@macts/sdk` re-exports the same class beside
@@ -87,17 +96,25 @@ every other app's client. Its resources are `tasks`, `inboxtasks`,
 
 **For the counts.** `tasks.list()` returns every task, each with `completed`,
 `dropped`, `effectivelyCompleted`, `effectivelyDropped`, `dueDate` and
-`effectiveDueDate`. There is no filter and no count operation on this
+`effectiveDueDate`. Use `effectiveDueDate`: it includes a deadline inherited
+from a project or parent task; `dueDate` is only the task's own deadline.
+There is no filter and no count operation on this
 route, so the source client fetches the whole list on every refresh and
 counts in the project:
 
 - past due: `effectiveDueDate` before now, not effectively completed or
   dropped;
-- due today: `effectiveDueDate` within the current calendar day;
-- due soon: `effectiveDueDate` within a window the deck chooses. OmniFocus
-  has its own Due Soon setting (Settings › Dates & Times); this route does
-  not expose it, so the window is written in the source client and said
-  to the user.
+- due today: `effectiveDueDate` within the current calendar day,
+  `within(due, days(now))` with `days` and `within` from LiquiDeck's core;
+- due soon: `effectiveDueDate` within a window the deck chooses, such as
+  the three days after today, `within(due, days(now, 1, 3))`. OmniFocus
+  has its own Due Soon setting (Settings › Dates & Times). The published
+  `@macts/omnifocus` 0.2.0 typings have no operation that reads a setting
+  or runs a script (read on 2026-11-04), so this route does not expose it
+  as far as the typings show; the server package was not read, so whether
+  the server can is unverified. Route 2 may reach it (below). Unless the
+  user follows that setting, the window is written in the source client
+  and said to the user.
 
 Cost to state plainly: one request per refresh carrying every task in the
 database, at the source's cadence (30 s unless the client says otherwise).
@@ -112,7 +129,7 @@ time; the `ofocus` route below is verified by its own documentation.
 
 **For opening the app on a state: not possible on this route.** No
 operation activates OmniFocus, opens a perspective or opens an item.
-Opening is route 3 for this scenario, with that reason.
+Opening on a state is route 3, with that reason.
 
 **Permissions the user sees.** The scope of the key when they create it,
 and macOS's Automation prompt for the server process the first time it
@@ -142,15 +159,55 @@ JSON it returns. OmniFocus must be running; otherwise the call fails with
 the error code `OMNIFOCUS_NOT_RUNNING`.
 
 **For the counts.** `queryTasks(options)` takes due-date predicates
-(`dueBefore`, `dueAfter`, `dueOn`, `dueWithin` such as `"2d"`), a `status`
+(`dueBefore`, `dueAfter`, `dueOn`, `dueWithin` such as `"2d"`; these are in
+the published 0.8.0 typings, read on 2026-11-04, though its README shows
+only a `dueBefore` example), a `status`
 of `active`, `completed`, `dropped` or `deferred`, and `count: true`,
 which returns only the number of matching tasks. Each count is one call
-that moves one integer, and the filter runs inside OmniFocus. The same
-Due Soon caveat as route 1: the deck chooses the window. OmniJS itself has
-`Task.Status.DueSoon` and `Task.Status.Overdue`, reachable through this
-package's `evaluateScript` or `runOmniJS`; whether `DueSoon` follows the
-user's setting is not stated in Omni's documentation and was not verified.
-`queryForecast({ days })` is the same window as the Forecast perspective.
+that moves one integer, and the filter runs inside OmniFocus. These
+predicates do **not** count inherited deadlines correctly in 0.8.0:
+`hasDue` and `dueBefore` (also `dueAfter`, `dueOn` and `dueWithin`) test
+`t.dueDate`, not `t.effectiveDueDate`. A task with no own deadline but a
+deadline inherited from its project is dropped before the deck sees it.
+Reading an effective date later cannot recover a task the query discarded.
+
+For effective dates on this route, request `effectiveDueDate` explicitly
+in `fields`, together with the other fields the design reads, omit the
+own-date predicates, and count from that field in the source. The default
+projection includes `dueDate`, not `effectiveDueDate`. The 0.8.0 `OFTask`
+type also omits `effectiveDueDate`, so check that the selected field is
+present rather than silently treating an absent projection as no deadline.
+Alternatively,
+`evaluateScript` can read each task's `effectiveDueDate` inside OmniJS and
+filter there. Route 1's `tasks.list()` already exposes `effectiveDueDate`;
+use route 1 for a fixed window when it covers the design.
+
+Lists default to **100 items**. For counting all matching tasks in the
+source, use `all: true` or read every page; never count only the first page.
+Reject an incomplete list (`hasMore: true`) rather than showing a partial
+count. `count: true` counts all matches without that page cap, but retains
+the same own-date predicate problem.
+
+Established by code reading of the installed 0.8.0 package on 2026-11-04,
+not by a query against a real OmniFocus: `dist/query/predicates.js` uses
+the own date, `dist/query/fields.js` exposes the effective field, and
+`dist/commands/tasks.js` with `dist/query/index.js` sets the page limit
+and filters before projection. Effective-date behavior in a real app
+remains unverified here.
+
+**OmniFocus's own Due Soon setting.** Omni Automation's settings page
+(<https://omni-automation.com/omnifocus/settings.html>, fetched on
+2026-11-04) lists `DueSoonInterval` and `DueSoonGranularity` among
+"the resulting keys in OmniFocus 4.3", and shows a script reading
+`DueSoonGranularity` with `settings.integerForKey` (default 1). It states
+no unit or meaning for either key and shows no example for
+`DueSoonInterval`. So a script looks able to read the setting, and this
+package's `evaluateScript` (inline OmniJS, result `unknown`) looks able to
+run it. Not verified: that a script reads either key in OmniFocus 4, the
+unit of each, and whether `Task.Status.DueSoon` (which OmniJS has, beside
+`Task.Status.Overdue`) follows the setting; the page does not mention it.
+A deck that follows the user's setting needs this route, and says that the
+unit is unverified. Otherwise the deck chooses the window.
 
 **For completing a task.** `completeTask(taskId)` returns the task's id,
 name and `completed`.
@@ -184,24 +241,30 @@ allows; that is route 1's scoped key.
 
 ## Route 3: hand-written, for opening on a state
 
-Neither package opens OmniFocus on a perspective, so the open action in
-this scenario is an `open` of OmniFocus's URL scheme, written in the
-project with this paragraph as its reason:
+Neither package opens OmniFocus on a perspective, so opening on a state
+is `openUrl`, the framework's own action, on OmniFocus's URL
+scheme, named in the source with this paragraph as its reason:
 
 - `omnifocus:///forecast` opens Forecast, which shows past due and due
   today together, on the Mac.
 - `omnifocus:///perspective/<name>` opens a custom perspective by name
-  (spaces as `%20`); custom perspectives need OmniFocus Pro. A deck that
-  wants "past due only" or "due soon only" asks the user for, or proposes,
-  a perspective per state.
+  (spaces as `%20`); custom perspectives need OmniFocus Pro. Before
+  proposing an opening action, ask whether the custom perspectives for
+  each state already exist and what their exact names are. Having Pro
+  does not mean those perspectives exist. Offer Forecast as the fallback
+  if they do not; creating perspectives is separate setup the user must
+  agree to, never an assumed prerequisite.
 - `omnifocus:///past`, `omnifocus:///today` and `omnifocus:///soon` are
   documented for iOS only; do not rely on them on the Mac.
 - `omnifocus:///task/<id>` opens one task; `@ofocus/sdk`'s `openItem`
   wraps this.
 
-An `open` of a URL goes through Launch Services, not an Apple event, so no
-Automation prompt is expected for it; that was not verified here. Anything
-beyond opening a URL on this route is `osascript` from the project, which
+`openUrl` hands the URL to `/usr/bin/open`, which goes through Launch
+Services, not an Apple event, so no Automation prompt is expected for it;
+that was not verified here. `openUrl` cannot observe whether the app opened
+the intended item after macOS accepts the URL. Never promise an automatic
+fallback for that failure; offer a separate gesture for a manual fallback.
+Anything beyond opening a URL on this route is `osascript` from the project, which
 is the whole-app Automation grant of route 2 without its types or its
 error shape.
 
@@ -209,38 +272,62 @@ error shape.
 
 A source hands a key a due date as a `Date`, or `undefined` for a task with
 none (`"due?": "date"` in the shape). What each client returns, as its
-published typings say:
+published package says:
 
-- **`@macts/omnifocus` 0.2.0.** The typings do not settle it. Its `Task`
-  interface types `dueDate` and `effectiveDueDate` as `Date`, with no
-  `null`. Its exported `TaskSchema` types the same fields as strings. The
-  two contradict each other, and neither describes a task with no due
-  date. Check one task with a due date and one without at design time,
-  through route 1's scoped key and after the user agrees; in an eval run
-  the test data stands in for that read and the typings are all there is.
-  Write what was seen beside the line that converts it.
-- **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
-  format stated. The fetch writes
-  `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
-  string that is not a date becomes an invalid `Date`, which the framework
-  refuses, so the key shows stale rather than a wrong date.
+- **`@macts/omnifocus` 0.2.0 (checked 2026-11-04).** In the
+  [published package](https://registry.npmjs.org/@macts/omnifocus/-/omnifocus-0.2.0.tgz),
+  `dist/index.d.ts` declares `Task.effectiveDueDate: Date` but
+  `TaskSchema.effectiveDueDate` as a string. The shipped source map's
+  `src/client.ts`, `HttpClient.rpc`, returns the JSON response's `result`
+  without parsing dates. The field therefore holds JSON: an ISO string
+  when dated, not a `Date`; accept `null` or an absent field as no date.
+  The absent-date form was not checked against a live app.
+  Read it with `parseDate` from `@liquideck/core`:
+  `const due = parseDate(task.effectiveDueDate);`
+  Only `null` and absent fields return `undefined`. A valid `Date` is
+  returned as is; an invalid `Date` throws. Strings must be ISO calendar
+  dates (`YYYY-MM-DD`) or date-times (`YYYY-MM-DDTHH:mm`, optionally with
+  seconds, fractional seconds, and `Z` or a `+HH:mm` / `-HH:mm` offset).
+  Empty strings, legacy date-like prose and impossible dates throw
+  `RangeError`; other types throw `TypeError`. A date-only string means
+  local midnight of that calendar day, so it lands in the same day as
+  `days()` even west of UTC. A date-time without an offset also means
+  local time; an offset or `Z` fixes the instant.
+  The `"due?": "date"` shape validates a `Date`; it does not parse strings.
+  An invalid date in a date field of the shape makes the key show stale.
+  Call `parseDate` before counting or filtering, where a bad date could
+  otherwise silently disappear instead of failing the refresh.
+  No design-time look at real tasks is needed for this.
+- **`@ofocus/sdk` 0.8.0.** The default `OFTask.dueDate` is the task's
+  own date, `string | null`. For inherited deadlines use the explicitly
+  selected `effectiveDueDate` described in route 2, then
+  `due: parseDate(task.effectiveDueDate)`. Its field projection serializes
+  a present date with `toISOString()` and otherwise returns `null` (code
+  reading, not a real-app check). An unreadable string fails the refresh,
+  so the key shows stale rather than a wrong date.
 
 ## Not possible on any route
 
-- Reading the user's Due Soon setting is unverified on every route; the
-  deck states its own window.
 - Opening Forecast filtered to one state on the Mac. Forecast shows past
   due and today together; one state per key needs a custom perspective.
 - Being told when a task changes. Every route polls.
 - Anything while OmniFocus is not running.
 
-## Recommendation for the scenario
+## Which route suits which job
 
-Counts through route 1 with a key scoped to `omnifocus:tasks:list`, the
-count computed in the source client; or route 2 when the user will not run
-a server, one `count: true` query per state. Opening on a state through
-route 3's URL scheme, with the reason above. Completing a task, when the
-cascade is built, through route 2's `completeTask`, or route 1's
-`markComplete` once its target form has been verified at design time.
+- **Counts for a fixed window:** take route 1 with a key scoped to
+  `omnifocus:tasks:list`, and count `effectiveDueDate` in the source client.
+  Recommend route 2 only for a needed operation route 1 does not expose,
+  such as the setting-following design above, and name that operation.
+  The lack of an existing server is setup to explain, not a missing
+  operation or a reason to recommend the whole-app grant.
+- **Opening on a state:** route 3's URL scheme, with the reason above.
+- **Opening one task:** route 1 has no task-opening operation; use route 2's
+  `openItem(id)`. Route 3 still needs a missing-operation reason; the reason
+  for opening a perspective does not apply to opening a task.
+- **Completing a task,** when a cascade is built: route 2's `completeTask`,
+  or route 1's `markComplete` once its target form has been verified at
+  design time.
+
 Whichever is chosen, the source client's test drives its counting on data
 the test writes; no test touches the user's OmniFocus.
