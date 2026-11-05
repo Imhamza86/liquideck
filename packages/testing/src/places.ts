@@ -279,7 +279,9 @@ function moduleBindings(ts: typeof TypeScript, source: TypeScript.SourceFile): T
   const host: TypeScript.CompilerHost = {
     getSourceFile: (file) => file === source.fileName ? source : undefined,
     getDefaultLibFileName: () => "",
-    writeFile: () => {},
+    writeFile: () => {
+      // Binding is read-only; this host has no emitted output to persist.
+    },
     getCurrentDirectory: () => "",
     getDirectories: () => [],
     fileExists: (file) => file === source.fileName,
