@@ -15,17 +15,20 @@
  * credential (see `claude.ts`). On the first message the session is checked
  * for anything loaded besides deck-kit and Claude Code's own, and for a model
  * other than the scenario's; if either is found, the turn is stopped before
- * the agent does any work.
+ * the agent does any work. Its shell commands run in Claude Code's sandbox
+ * (see `session-sandbox.ts`); a session whose sandbox cannot start exits
+ * before the turn.
  */
-import { appendFile } from "node:fs/promises";
+import { appendFile, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
-import { agentArgs, runClaude, sessionEnv, sessionProblems } from "./claude.ts";
+import { agentArgs, agentSessionEnv, runClaude, sessionProblems } from "./claude.ts";
 import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
 import type { TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
+import { agentSettings, sandboxPlaces } from "./session-sandbox.ts";
 
 /** The fields of a record that hold a value, so an unknown fact stays absent rather than `undefined`. */
 function definedOnly(fields: Record<string, string | undefined>): Record<string, string> {
@@ -35,7 +38,8 @@ function definedOnly(fields: Record<string, string | undefined>): Record<string,
 const root = new URL("../../", import.meta.url).pathname;
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { sentence: { type: "string" } } });
 const [dir, said] = positionals;
-const paths = dir === undefined ? undefined : runPaths(dir);
+// Named as the operating system resolves it, as the session's permission rules must name it (agentAllowedTools).
+const paths = dir === undefined ? undefined : runPaths(await realpath(dir).catch(() => dir));
 const record = paths === undefined ? undefined : await readRunRecord(paths);
 const scenario = record === undefined ? undefined : await readAgentScenario(join(root, "scenarios", record.scenario));
 const line = values.sentence === undefined ? said : scenario?.sentences[Number(values.sentence) - 1];
@@ -47,9 +51,12 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
   const { model } = scenario;
   const startedAt = new Date();
   const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown> } = { problems: [] };
-  const output = await runClaude(agentArgs(paths, model, record.sessionId), {
+  // The temporary root is under /tmp, which the system may have emptied since the run was prepared.
+  await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
+  const settings = agentSettings(await sandboxPlaces(paths));
+  const output = await runClaude(agentArgs(paths, model, record.sessionId, settings), {
     cwd: paths.project,
-    env: sessionEnv(paths.agentConfig, paths.agentHome),
+    env: agentSessionEnv(paths),
     input: line,
     onLine: (text) => {
       const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);

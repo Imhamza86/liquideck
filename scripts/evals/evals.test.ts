@@ -35,7 +35,7 @@ import { describe, expect, it } from "vitest";
 
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { ARM } from "./arms.ts";
-import { AGENT_TOOLS, agentArgs, agentDeniedTools, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
+import { AGENT_TOOLS, agentArgs, agentDeniedTools, agentSessionEnv, isolationProblems, readerArgs, readerReply, sessionEnv, sessionProblems } from "./claude.ts";
 import { toolchainEnv } from "./toolchain.ts";
 import { NOT_DISPATCHED, askReader, fillResults } from "./judge.ts";
 import { emptyResults, resultsProblems } from "./results.ts";
@@ -44,8 +44,19 @@ import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
+import { agentSettings } from "./session-sandbox.ts";
 
 const execFileAsync = promisify(execFile);
+
+/** A session's sandbox settings for a run at `/runs/r`, as `turn.ts` passes them. */
+const SETTINGS = agentSettings({
+  realHome: "/Users/someone",
+  runReads: ["/runs/r/project", "/runs/r/deck-kit", "/runs/r/framework", "/runs/r/home", "/runs/r/claude-config"],
+  agentHome: "/runs/r/home",
+  tmpRoot: "/private/tmp/ldk-0123abcd",
+  pnpmLocks: "/private/tmp/pnpm-store-operation-locks-501",
+  toolchain: ["/Users/someone/.nodenv/versions/24.14.0/bin/node"],
+});
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const SCENARIOS = join(ROOT, "scenarios");
@@ -240,9 +251,38 @@ describe("a session's environment and isolation", () => {
   it("passes the scenario's model to the agent's session, first turn and resumed, and to the reader's", () => {
     const paths = runPaths("/runs/r");
     const named = (args: readonly string[]): string | undefined => args[args.indexOf("--model") + 1];
-    expect(named(agentArgs(paths, "claude-sonnet-5-5", undefined))).toBe("claude-sonnet-5-5");
-    expect(named(agentArgs(paths, "claude-sonnet-5-5", "session"))).toBe("claude-sonnet-5-5");
+    expect(named(agentArgs(paths, "claude-sonnet-5-5", undefined, SETTINGS))).toBe("claude-sonnet-5-5");
+    expect(named(agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS))).toBe("claude-sonnet-5-5");
     expect(named(readerArgs(paths, "claude-sonnet-5-5", {}))).toBe("claude-sonnet-5-5");
+  });
+
+  it("gives the agent's session the run's own temporary root, which lies outside the run directory and is the run's alone", () => {
+    const env = agentSessionEnv(runPaths("/runs/r"), { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "token" });
+    expect(env["CLAUDE_CODE_TMPDIR"]).toBe(runPaths("/runs/r").agentTmp);
+    expect(env["HOME"]).toBe("/runs/r/home");
+    expect(runPaths("/runs/r").agentTmp).toMatch(/^\/tmp\/ldk-[0-9a-f]{8}$/);
+    expect(runPaths("/runs/s").agentTmp).not.toBe(runPaths("/runs/r").agentTmp);
+  });
+
+  it("starts both sessions on the run's settings alone, so a project's settings, hooks and MCP servers never load", () => {
+    const paths = runPaths("/runs/r");
+    for (const args of [agentArgs(paths, "claude-sonnet-5-5", undefined, SETTINGS), readerArgs(paths, "claude-sonnet-5-5", {})]) {
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+      expect(args).toContain("--strict-mcp-config");
+    }
+  });
+
+  it("gives the agent's session its sandbox as its settings, on every turn", () => {
+    const paths = runPaths("/runs/r");
+    for (const sessionId of [undefined, "session"]) {
+      const args = agentArgs(paths, "claude-sonnet-5-5", sessionId, SETTINGS);
+      expect(JSON.parse(args[args.indexOf("--settings") + 1] ?? "null")).toEqual(SETTINGS);
+    }
+  });
+
+  it("refuses the reader's tools anything under the supervisor's real home and the temporary directories every session shares, as the agent's are", () => {
+    const args = readerArgs(runPaths("/runs/r"), "claude-sonnet-5-5", {}, "/Users/someone");
+    expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(["Read(//Users/someone/**)", "Read(//private/tmp/claude-*/**)"]);
   });
 
   it("stops a session whose first message runs another model than the scenario's (the dry run inherited Fable 5.1)", () => {
@@ -264,7 +304,7 @@ describe("a session's environment and isolation", () => {
 
 describe("where the agent's session reaches", () => {
   const paths = runPaths("/runs/r");
-  const args = agentArgs(paths, "claude-sonnet-5-5", undefined);
+  const args = agentArgs(paths, "claude-sonnet-5-5", undefined, SETTINGS);
 
   /** The values an option is given, in order, since an option such as `--add-dir` may repeat. */
   function given(option: string, from: readonly string[]): string[] {
@@ -277,7 +317,8 @@ describe("where the agent's session reaches", () => {
    * additional directories" without one: the working directory is the run's
    * project, where `turn.ts` starts the session, and `--add-dir` names the
    * additional directories. Anywhere else the read waits on a prompt nobody
-   * answers, so it is refused.
+   * answers, so it is refused, as long as no allow rule names a file tool
+   * bare (see the next test).
    */
   function readableWithoutPrompt(file: string): boolean {
     return [paths.project, ...given("--add-dir", args)].some((dir) => {
@@ -296,21 +337,60 @@ describe("where the agent's session reaches", () => {
     expect(readableWithoutPrompt("/Users/someone/.claude/settings.json")).toBe(false);
   });
 
+  it("names no reading or writing file tool in its allow rules, which would let it read and write outside the working directories (a live session read and wrote under /private/tmp so)", () => {
+    const allowed = given("--allowedTools", args)[0]?.split(",") ?? [];
+    expect(allowed.filter((rule) => /^(Read|Edit|Write)\b/.test(rule))).toEqual([]);
+  });
+
+  it("allows Glob and Grep only inside the project and deck-kit, since bare they searched other runs and the run's own private files in a live session", () => {
+    const allowed = given("--allowedTools", args)[0]?.split(",") ?? [];
+    expect(allowed.filter((rule) => /^(Glob|Grep)\b/.test(rule))).toEqual(["Glob(//runs/r/project/**)", "Grep(//runs/r/project/**)", "Glob(//runs/r/deck-kit/**)", "Grep(//runs/r/deck-kit/**)"]);
+  });
+
+  it("refuses the file tools, and the reader's, the temporary directories every Claude Code session shares, where the supervisor's sessions keep their files", () => {
+    expect(given("--disallowedTools", args)[0]?.split(",")).toContain("Read(//private/tmp/claude-*/**)");
+    expect(given("--disallowedTools", readerArgs(paths, "claude-sonnet-5-5", {}))[0]?.split(",")).toContain("Read(//private/tmp/claude-*/**)");
+  });
+
   it("keeps the frozen deck-kit frozen: an edit under it is denied by an absolute-path rule", () => {
     expect(agentDeniedTools(paths, "/Users/someone")).toContain("Edit(//runs/r/deck-kit/**)");
     expect(given("--disallowedTools", args)[0]?.split(",")).toContain("Edit(//runs/r/deck-kit/**)");
   });
 
-  it("refuses the file tools anything under the supervisor's real home, by an absolute-path rule", () => {
+  it("refuses the file tools any read or edit under the supervisor's real home, by absolute-path rules", () => {
     expect(agentDeniedTools(paths, "/Users/someone")).toContain("Read(//Users/someone/**)");
+    expect(agentDeniedTools(paths, "/Users/someone")).toContain("Edit(//Users/someone/**)");
     expect(given("--disallowedTools", args)[0]?.split(",")).toContain(`Read(/${homedir()}/**)`);
   });
 
+  it("leaves nothing a session can write that its next turn or the reader loads: their configuration and the plugin lie outside every place it writes, and both load only those (seal review 6)", () => {
+    const reader = readerArgs(paths, "claude-sonnet-5-5", {});
+    // A shell command writes where the sandbox allows and in its working directory, the project; the file tools write in the project, and are denied deck-kit.
+    const writes = [...SETTINGS.sandbox.filesystem.allowWrite, paths.project];
+    const loaded = [paths.agentConfig, paths.readerConfig, paths.reader, paths.deckKit];
+    const within = (inner: string, outer: string): boolean => {
+      const inside = relative(outer, inner);
+      return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside));
+    };
+    expect(writes.flatMap((place) => loaded.filter((each) => within(each, place) || within(place, each)).map((each) => `${place} holds or lies in ${each}`))).toEqual([]);
+    expect(agentDeniedTools(paths, "/Users/someone")).toContain(`Edit(/${paths.deckKit}/**)`);
+    for (const each of [args, agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS), reader]) {
+      // Only the configuration directory's settings: none from the project's `.claude/` or the home's, and no MCP server but those named on the command line, which is none.
+      expect(given("--setting-sources", each)).toEqual(["user"]);
+      expect(each).toContain("--strict-mcp-config");
+      expect(given("--mcp-config", each)).toEqual([]);
+      expect(given("--plugin-dir", each)).toEqual([paths.deckKit]);
+    }
+    expect(agentSessionEnv(paths, { PATH: "/usr/bin", ANTHROPIC_API_KEY: "key" })["CLAUDE_CONFIG_DIR"]).toBe(paths.agentConfig);
+    expect(sessionEnv(paths.readerConfig, paths.readerHome, { PATH: "/usr/bin", ANTHROPIC_API_KEY: "key" })["CLAUDE_CONFIG_DIR"]).toBe(paths.readerConfig);
+  });
+
   it("gives a resumed turn the same reach as the first", () => {
-    const resumed = agentArgs(paths, "claude-sonnet-5-5", "session");
+    const resumed = agentArgs(paths, "claude-sonnet-5-5", "session", SETTINGS);
     expect(given("--add-dir", resumed)).toEqual(given("--add-dir", args));
     expect(given("--disallowedTools", resumed)).toEqual(given("--disallowedTools", args));
-    expect(given("--allowedTools", resumed)).toEqual([AGENT_TOOLS.join(",")]);
+    expect(given("--allowedTools", resumed)).toEqual(given("--allowedTools", args));
+    expect(given("--allowedTools", resumed)[0]?.startsWith(AGENT_TOOLS.join(","))).toBe(true);
   });
 });
 

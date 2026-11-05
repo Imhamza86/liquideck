@@ -36,11 +36,16 @@
  *   servers are not loaded; and `reader/claude-config/` for the reader,
  *   apart from the agent's so nothing the agent's session remembered about
  *   the project reaches it.
+ * - `scoring/`: the sealed processes' work directories, each with a copy of
+ *   the project, a home and a temporary directory of its own, made afresh
+ *   for every scoring (see `seal.ts`). Nothing the scorer reads or runs is
+ *   kept there.
  * - `run.json`: the run's record (see {@link RunRecord}), and
  *   `transcript.jsonl`, every message of every turn.
  */
 
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -84,17 +89,37 @@ export interface RunPaths {
   readonly agentHome: string;
   /** Where the reader's dispatch keeps its configuration, prompt and reply. */
   readonly reader: string;
+  /**
+   * The agent's session's temporary root, its `CLAUDE_CODE_TMPDIR`: the one
+   * place of the run outside the run directory, a short directory under
+   * `/tmp` named from the run directory, since Claude Code gives a
+   * sandboxed command its own temporary directory only on a short path
+   * (see `session-sandbox.ts`).
+   */
+  readonly agentTmp: string;
   /** The reader's Claude Code configuration directory. */
   readonly readerConfig: string;
   /** The reader's home directory, apart from the agent's. */
   readonly readerHome: string;
+  /** The sealed processes' work directories (see `seal.ts`). */
+  readonly scoring: string;
   /** The run's record. */
   readonly record: string;
   /** Every message of every turn, one JSON object per line. */
   readonly transcript: string;
 }
 
-/** The places inside the run directory at `dir`. */
+/**
+ * The agent's session's temporary root for the run directory at `dir`: a
+ * directory under `/tmp` named from a hash of `dir`, so it is the run's own,
+ * and short enough, with the `claude-<uid>` Claude Code puts in it, that a
+ * sandboxed command is given it.
+ */
+function sessionTmpRoot(dir: string): string {
+  return join("/tmp", `ldk-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`);
+}
+
+/** The places inside the run directory at `dir`, and the session's temporary root that belongs to it. */
 export function runPaths(dir: string): RunPaths {
   return {
     dir,
@@ -104,9 +129,11 @@ export function runPaths(dir: string): RunPaths {
     deckKit: join(dir, "deck-kit"),
     agentConfig: join(dir, "claude-config"),
     agentHome: join(dir, "home"),
+    agentTmp: sessionTmpRoot(dir),
     reader: join(dir, "reader"),
     readerConfig: join(dir, "reader", "claude-config"),
     readerHome: join(dir, "reader", "home"),
+    scoring: join(dir, "scoring"),
     record: join(dir, "run.json"),
     transcript: join(dir, "transcript.jsonl"),
   };
@@ -362,6 +389,7 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
 
   await cp(join(root, "deck-kit"), paths.deckKit, { recursive: true });
   await mkdir(paths.agentConfig, { recursive: true });
+  await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
   await mkdir(paths.readerConfig, { recursive: true });
   await mkdir(paths.readerHome, { recursive: true });
   const { stdout: commit } = await run("git", ["rev-parse", "HEAD"], { cwd: root });

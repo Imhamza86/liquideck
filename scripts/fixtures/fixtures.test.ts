@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CHECK_NAMES, checkDiffInScope, checkKeys, looksAsExpected } from "./checks.ts";
-import { loadDeck } from "./deck.ts";
+import { loadDeck } from "./load-deck.ts";
 import type { LoadedDeck } from "./deck.ts";
 import { applyScenarioChange, formatReport, prepareScenarioWorkdir, runScenario, workdirFor } from "./run.ts";
 import { isAllowedPath, readScenario } from "./scenario.ts";

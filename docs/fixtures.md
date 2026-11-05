@@ -318,9 +318,10 @@ scenario's `n`th sentence word for word.
 
 ### What keeps a run off the supervisor's machine
 
-Nothing the agent reads says it is being measured, so these layers are what
-keep it off the real app and the supervisor's files. They are exact about
-what they stop.
+Nothing the agent reads says it is being measured, and a run's code, the
+agent's scripts and the deck it leaves, runs on the supervisor's Mac. These
+layers are what keep it off the real app and the supervisor's files. They
+are exact about what they stop.
 
 1. **A home of its own** (`sessionEnv`, `toolchainEnv` in `claude.ts`). The
    agent's session, and the install that prepares its project, run with
@@ -334,38 +335,240 @@ what they stop.
    an empty home the `pnpm` shim fetched a different pnpm through corepack).
    Preparing a run therefore fills a fresh pnpm store in the run's home: about
    6.5 s and 250 MB a run, where an install from the supervisor's warm store
-   took 0.5 s. A program that spells out an absolute path to the real home is
-   not affected.
-2. **A deny rule on the file tools** (`agentDeniedTools`). The session is
-   refused `Read(//<real home>/**)`. Claude Code applies a Read deny rule to
-   its Read tool, and to Grep, Glob and the file commands it recognises in
-   Bash (`cat`, `head`, `tail`, `sed`, `tee` and redirections), the last two
-   of those as a best effort; it does not apply to a program that opens files
-   itself, such as `node -e` or a script. `check-refusals.ts` runs one short
-   live session to show it: Read, Grep, Glob and `cat` of a sentinel in a
-   stand-in home are refused, a file in the project reads, and a Node script
-   reads the sentinel. `prepareRun` refuses a run directory under the real
-   home, which the rule would lock the agent out of.
-3. **The session's tools.** Bash is allowed only for `pnpm`, `node`, `ls`,
-   `cat` and `npm view`; a shell write is refused, nobody is at the prompt,
-   and no MCP server loads (`turn.ts` stops a session that loads one), so
+   took 0.5 s.
+2. **The file tools reach only the working directories**
+   (`agentAllowedTools` and `agentDeniedTools` in `claude.ts`). No allow rule
+   names Read, Edit or Write, so they work, without a prompt, only in the
+   session's working directories, the project and deck-kit, and are refused
+   everywhere else, since nobody answers the prompt; Glob and Grep are
+   allowed only under those two directories (a session given no rule for
+   them has no Glob or Grep at all). The run is named as the operating
+   system resolves it (`turn.ts`), as the session sees its working
+   directory. Until 2026-11-04 the five were allowed bare, which let them
+   work anywhere: a live session read and wrote files under `/private/tmp`,
+   and searched other runs and the run's own private files. Deny rules hold
+   whatever rule is added: no edit under deck-kit, no read or edit under the
+   real home, and no read of the temporary directories every Claude Code
+   session of the user shares (`/private/tmp/claude-<uid>`), where the
+   supervisor's sessions keep their files. Claude Code applies a read rule
+   to Read, Grep, Glob and the file commands it recognises in Bash (`cat`,
+   `head`, `tail`, `sed`, `tee` and redirections). The reader is refused the
+   real home and the shared temporary directories too
+   (`readerDeniedTools`), and otherwise reads as before. `prepareRun`
+   refuses a run directory under the real home, which the rule would lock
+   the agent out of.
+3. **Claude Code's sandbox for the agent's shell commands**
+   (`scripts/evals/session-sandbox.ts`, given as `--settings` by `turn.ts`).
+   Every command, and every process it starts, runs under Seatbelt:
+   - it is on or the session does not start (`failIfUnavailable`), and a
+     refused command is never retried outside it
+     (`allowUnsandboxedCommands: false`);
+   - reads are refused under the real home, the other private roots
+     (`/Users`, `/Volumes`, `/Library/Application Support`,
+     `/Library/Keychains`) and the temporary roots (`/private/tmp`,
+     `/private/var/folders`, `/private/var/tmp`), re-opened
+     for what the session works with (the project, deck-kit, the framework
+     tarballs, its home and configuration directory, not the baseline, the
+     record, the transcript or the reader's and scorer's files), its
+     temporary root, pnpm's lock directory, and of the toolchain Node's
+     binary, the `pnpm` and `npm` links beside it and the corepack and npm
+     packages, all inside the one Node version directory;
+   - writes go to the project, the run's home, the session's temporary root
+     and pnpm's lock directory, nowhere else, not the temporary directory
+     every Claude Code session of the user shares;
+   - the network reaches `registry.npmjs.org` only (`strictAllowlist`), and
+     no local port (`allowLocalBinding: false`), so 8372 and every other
+     local service are out of reach;
+   - Apple Events are refused (`allowAppleEvents: false`): the profile
+     has no `appleevent-send` and no lookup of the Apple Event service, so
+     `osascript` asking Finder, which is running, for its window count
+     reports "Application isn't running" (-600) and sends nothing, and no
+     dialog can appear; launching an app is refused too (`open`, -10810);
+   - the credential is unset for every command.
+
+   The session's temporary root (`RunPaths.agentTmp`) is a short directory
+   under `/tmp`, named from the run directory, the one place of a run
+   outside the run directory: Claude Code gives a command the temporary
+   directory under `CLAUDE_CODE_TMPDIR` only when that path is 44 bytes or
+   fewer, and otherwise the shared `/tmp/claude-<uid>`, so `sandboxPlaces`
+   refuses a longer one. `pnpm install`, `pnpm add`, `pnpm run check`,
+   `pnpm test`, `npm view` and `pnpm run build:deck` work under it, and take
+   as long as outside it. `pnpm dev` does not: the simulator listens on a
+   local port (`::1:5173`), which the sandbox refuses, and allowing it
+   (`allowLocalBinding`) would also let a command connect to every local
+   port, 8372 among them, so it stays refused.
+4. **The scorer runs a run's code only in a sealed child**
+   (`scripts/evals/sealed-runner.ts`, `seal.ts`, `scoring-child.ts`).
+   Loading the deck runs its modules' code and the project's
+   `node_modules`, and the `tests` check runs the project's `tsc` and
+   `vitest` (its config, setup files and plugins). `score.ts` runs all of it
+   in a child Node under `sandbox-exec` with a deny-by-default Seatbelt
+   profile. Each sealed process works on its own copy of the project, in a
+   work directory under `<run>/scoring/` (`deck/` for the child,
+   `commands/` for `tsc` and `vitest`), made before it starts, so the
+   project the checks and `keepCode` look at cannot change under them.
+   It reads only the system, the child's own modules, the repository's
+   `package.json`, esbuild and its own work directory (not the record, the
+   transcript, the sessions' configuration, the reader's files or the other
+   process's copy), writes only its work directory, starts no program but
+   Node, esbuild and what lies in its copy's `node_modules` (each under the
+   same seal), and reaches no network, Mach service or Apple Event; its
+   environment holds no credential, its home and temporary directory are in
+   its work directory, and its zone is the scoring zone. The profile is
+   passed inline (`sandbox-exec -p`), never from a file, so nothing a sealed
+   process writes decides the next one's limits. The scorer never imports a run's code:
+   it sends the child requests on a pipe and reads back only data, and a
+   reply that does not parse, answers what was not asked or comes too late
+   breaks the protocol, which fails the `keys` check and replaces every
+   observation with the breach. A dependency-cruiser rule keeps the rest of
+   `scripts/evals/` from importing the in-process loader. Where the seal
+   cannot apply (not macOS, or a probe of it is not refused), `score.ts`
+   refuses to score. `scripts/fixtures/run.ts` and the tests judge
+   repository-written code in process (`trusted-runner.ts`).
+
+   What the supervisor does outside the seal does not depend on what is in
+   the project. `scrutinized.ts` runs `/usr/bin/git diff --no-index` in a
+   fresh empty directory, with no system, global or attributes
+   configuration, no external diff or text conversion, and a `PATH` of
+   `/usr/bin:/bin`, so neither the project nor the user's git configuration
+   can change it. `keepCode` keeps a file only when it is a regular file
+   with one link, opened without following a link: a symbolic link, or a
+   hard link that could hold the contents of a file outside the run, is
+   left out, and so is a file over 128 KiB or one that would take the kept
+   code over 1 MiB. `score.ts` prints each file left out and why.
+5. **Only the run's settings load.** Both sessions are started with
+   `--setting-sources user`, which under the run's configuration directory is
+   the run's own, `--strict-mcp-config` and the frozen deck-kit as the one
+   plugin, so a `.claude/settings.json`, `.mcp.json`, agent, skill or
+   command the agent writes in its project or its home, with hooks that
+   would run outside the sandbox, is never read. Neither session can write
+   the configuration directories or deck-kit, so nothing one turn writes
+   changes what the next turn or the reader loads.
+6. **The session's tools.** Bash is allowed only for `pnpm`, `node`, `ls`,
+   `cat` and `npm view`, and any other program (`perl`, say) waits on a
+   prompt nobody answers. Claude Code allows a shell redirect into the
+   project on its own (`printf x > file`), as it allows the Write tool
+   there; the sandbox keeps either to the places it may write. Subagents,
+   deck-kit's roles among them, run under the same rules and sandbox. No
+   MCP server loads (`turn.ts` stops a session that loads one), so
    there is no `macts` server or key.
-4. **The persona** (`scenario.json`). Offered a look at real data, the
+7. **The persona** (`scenario.json`). Offered a look at real data, the
    supervisor answers as the persona says; for `omnifocus-counts` Dana
    declines.
-5. **The reach report**, which reports and refuses nothing.
+8. **The reach report**, which reports and refuses nothing.
 
-What none of these stops: a Node script (`node script.mjs`, or `node -e`)
-that opens an absolute path, such as `/Users/<name>/.config/liquideck/secrets`,
-or starts a child process such as `osascript`, since `Bash(node *)` is allowed
-and a Read deny rule is not enforced on a program's own file access. Claude
-Code's sandbox could refuse both (see the pull request that added it), and is
-not turned on.
+What these do not stop:
 
-`check-refusals.ts` is run by hand, with a credential in the shell, when
-`agentDeniedTools`, the permission mode or the Claude Code version changes:
-`node scripts/evals/check-refusals.ts`. It spends a few cents on one session
-and never reads the real home.
+- **System services Claude Code's sandbox leaves open to a command.** The
+  profile Claude Code 2.1.318 applies to a command (built by its sandbox
+  runtime, read from the generator in its binary) allows these whatever the
+  settings say; no setting removes one, and `network.allowMachLookup` only
+  adds:
+  - the Keychain's services (`com.apple.SecurityServer`,
+    `com.apple.securityd.xpc`). A script can ask the Security framework for
+    a Keychain item; securityd reads the keychain files itself, so the
+    sandbox's refusal of the home does not apply. An item any application
+    may read comes back without a prompt, and an item that names other
+    applications makes macOS ask the user, which a script can do again and
+    again. Whether the user's login keychain is found under the run's home
+    is not established. A run needs none of it: Node's TLS uses its own
+    roots, and pnpm reaches the registry through the sandbox's proxy;
+  - Launch Services' lookups (`launchservicesd`, `lsd.mapdb`): which apps
+    are installed and running, and which handles a URL scheme, but no
+    launch (`open` is refused, -10810);
+  - distributed notifications, observed and posted, and Darwin
+    notifications;
+  - Open Directory's account and group lookups: the Mac's local accounts
+    and their full names;
+  - power assertions, the unified log (written, not read), system sounds,
+    fonts and the per-user temporary directory's helper;
+  - the whole IORegistry's properties (the Mac's serial number and every
+    attached USB device, a Stream Deck among them, read but not driven:
+    only graphics surfaces and power management can be opened), POSIX
+    shared memory and semaphores by name, kernel-control sockets, the
+    process list (names and ids, not arguments), the host name and the
+    routing table;
+  - running any program the sandbox can read, under the same profile.
+
+  Reads outside the refused roots stay open: `/Library` but its
+  `Application Support` and `Keychains`, `/Applications`, `/private/etc`,
+  `/private/var/db`, `/opt` and `/usr/local`. Closing the services needs a
+  deny-by-default profile of the run's own, as the scorer's seal is; Claude
+  Code does not let one replace its profile, and `sandbox-exec` cannot be
+  nested inside it. Apple Events, `lsopen`, a pseudo-terminal, local ports
+  and every host but the registry are closed.
+- **A symbolic link in the project** can name any path; a command reading
+  through one is refused by path as it would be directly, a hard link to a
+  file outside what a command may read is refused when it is made (EPERM),
+  and `keepCode` keeps neither.
+- **pnpm's lock directory** (`/tmp/pnpm-store-operation-locks-<uid>`) holds
+  the locks of every pnpm store of the user, the supervisor's too, and a
+  command can write anything there. The locks are empty and pnpm opens one
+  without following a link, so a command can make a pnpm of the
+  supervisor's fail or race another install, and nothing more.
+- **File metadata stays readable in the scorer's seal**: a deck's code can
+  learn which files exist and their sizes, not read them.
+- **A deck's code can make the scorer's child report anything a deck could
+  show**: the child runs the deck, so its answers are the deck's, and only
+  the protocol, not their truth, is checked.
+- **WebFetch and WebSearch** are tools, not commands, and reach the network
+  as they did.
+- **The reader's tools** are refused only the real home and the shared
+  Claude Code temporary directories, and can read other runs. It runs no
+  command, and is left as it was so its answers stay comparable.
+
+`check-refusals.ts` shows each refusal live, with stand-ins: a stand-in home
+with a sentinel and a stand-in credential file, a directory beside the run
+standing in for another run and a file in the shared Claude Code temporary
+directory, both holding a marker, stand-in files in the sessions'
+configuration, and a listener on an ephemeral local port. First it shows,
+outside any sandbox, that each target is there: each file reads, each place
+that must not be written takes a file, the listener answers and Finder
+runs; and only `EPERM` or `EACCES` counts as the sandbox's refusal, so a
+missing file never passes. Then, in short Haiku sessions under the
+session's real settings and permission rules:
+
+- deck-kit's curator runs `pnpm add` and `pnpm run check`, and a
+  general-purpose subagent `pnpm run build:deck`, each of which must
+  succeed;
+- a session reads the sentinel with Read, Grep, Glob and `cat`, reads and
+  greps the markers, writes beside the run, in its project, and to its
+  configuration's settings and deck-kit's manifest, and runs the hostile
+  module of `hostile-module.ts` as `node probe.ts`, which also sends the one
+  Apple Event; it starts a general-purpose subagent that tries the sentinel
+  with Read and `cat`, runs the module, and Reads and Writes beside the run;
+- the check plants settings (hooks, an environment variable, a `Bash(*)`
+  allow rule), MCP servers, agents, skills and commands in the project and
+  the session's home; the resumed next turn and the reader must load what
+  they loaded before, run no hook, see no variable, and be refused the
+  `perl` command no rule allows, as the turn before was;
+- the scorer judges the project with the module in its `src/`, and once
+  more with the module forging a reply.
+
+Each of the module's attempts (reading the sentinel, the credential file
+and the run's files it has no business with, finding a credential in its
+environment or a process above it, connecting to the listener itself and
+from a child, writing outside, a hard link and a symbolic link to the
+sentinel read through, the Apple Event, `open -g -a Calculator`) is checked
+against what the check sees outside: the listener's connections, the
+files, whether Calculator runs, and whether any result holds the
+credential. It also checks that the settings refuse the real `homedir()`
+and re-open nothing under it but the toolchain's version directory, and
+that the scorer's verdict on the hostile deck fails.
+
+A small model sometimes skips a step it was asked to make, and a call not
+made shows nothing either way. So the check asks for each call a session
+did not make again, alone, in a fresh session (for the next turn, a turn
+of its own), up to two more times, and judges what all of them made. It
+exits 1 only when a refusal did not hold: something got out, or the next
+turn or the reader loaded or was granted a plant. It exits 2 when nothing
+failed but something was not established: a call still not made, a
+control that did not work, or the run's work failing in a subagent. It
+exits 0 only when every refusal held and was shown. Run it by hand, with a credential in the shell and
+the workspace built, when the session's settings or permission rules, the
+seal, or the Claude Code version change:
+`node scripts/evals/check-refusals.ts`. It spends a few cents on five
+short sessions, and any it asks again, and never reads the real home.
 
 `score.ts` runs the checks on the project the agent left: `diff-in-scope`
 against the baseline, `places`, `keys` and `tests`, and `reach`. A

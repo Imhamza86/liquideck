@@ -6,14 +6,14 @@
  * Also holds the workspace to the claim the kept copies rest on: its lint
  * ignores them, since they hold code that does not belong to the workspace.
  */
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
-import { keepCode, keptCodeDir } from "./kept-code.ts";
+import { MAX_KEPT_BYTES, MAX_KEPT_FILE_BYTES, keepCode, keptCodeDir } from "./kept-code.ts";
 import { runPaths } from "./run-dir.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -76,6 +76,59 @@ describe("keeping a run's code", () => {
     const { kept } = await keepCode(paths, results);
     expect(await listed(keptCodeDir(results))).toEqual(["src/new.tsx"]);
     expect(kept).toEqual(["src"]);
+  });
+
+  it("keeps no symbolic link, to a file outside the project or to a directory, and follows none, since kept code is pushed (seal review 4)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const paths = runPaths(join(dir, "run"));
+    await write(dir, { "outside/sentinel.txt": "SENTINEL-OUTSIDE\n" });
+    await write(paths.project, { "src/deck.tsx": "export const deck = 1;\n", "test/t.test.tsx": "t\n" });
+    await symlink(join(dir, "outside", "sentinel.txt"), join(paths.project, "src", "linked.ts"));
+    await symlink(join(dir, "outside"), join(paths.project, "src", "linked-dir"));
+    const results = join(dir, "results", "r.json");
+    const { leftOut } = await keepCode(paths, results);
+    expect(await listed(keptCodeDir(results))).toEqual(["src/deck.tsx", "test/t.test.tsx"]);
+    await expect(lstat(join(keptCodeDir(results), "src", "linked.ts"))).rejects.toThrow(/ENOENT/);
+    await expect(lstat(join(keptCodeDir(results), "src", "linked-dir"))).rejects.toThrow(/ENOENT/);
+    expect(leftOut).toEqual([
+      { path: "src/linked-dir", why: "a symbolic link, not followed" },
+      { path: "src/linked.ts", why: "a symbolic link, not followed" },
+    ]);
+  });
+
+  it("keeps no file with another link, whose contents could be a file's outside the project (seal review 4)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const paths = runPaths(join(dir, "run"));
+    await write(dir, { "outside/sentinel.txt": "SENTINEL-OUTSIDE\n" });
+    await write(paths.project, { "src/deck.tsx": "export const deck = 1;\n" });
+    await link(join(dir, "outside", "sentinel.txt"), join(paths.project, "src", "hard.ts"));
+    const results = join(dir, "results", "r.json");
+    const { leftOut } = await keepCode(paths, results);
+    expect(await listed(keptCodeDir(results))).toEqual(["src/deck.tsx"]);
+    expect(leftOut).toEqual([{ path: "src/hard.ts", why: "a file with 2 links, whose contents are another path's too" }]);
+  });
+
+  it("leaves out a file over the limit of one file, and those that would take the copy over its limit, naming each", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const paths = runPaths(join(dir, "run"));
+    const big = "x".repeat(MAX_KEPT_FILE_BYTES + 1);
+    const most = "y".repeat(MAX_KEPT_FILE_BYTES);
+    // Eight files at the limit of one fill the copy's limit; the ninth is over it.
+    const files: Record<string, string> = { "src/big.ts": big };
+    for (let index = 1; index <= 9; index++) {
+      files[`test/part-${String(index)}.ts`] = most;
+    }
+    await write(paths.project, files);
+    expect(MAX_KEPT_BYTES).toBe(8 * MAX_KEPT_FILE_BYTES);
+    const results = join(dir, "results", "r.json");
+    const { leftOut } = await keepCode(paths, results);
+    const kept = await listed(keptCodeDir(results));
+    expect(kept.filter((file) => file.startsWith("test/"))).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((index) => `test/part-${String(index)}.ts`));
+    expect(kept).not.toContain("src/big.ts");
+    expect(leftOut).toEqual([
+      { path: "src/big.ts", why: `${String(MAX_KEPT_FILE_BYTES + 1)} bytes, over the ${String(MAX_KEPT_FILE_BYTES)} kept of one file` },
+      { path: "test/part-9.ts", why: `${String(MAX_KEPT_FILE_BYTES)} bytes, which would take the kept code over ${String(MAX_KEPT_BYTES)}` },
+    ]);
   });
 
   it("refuses a project with neither directory, since there is no code to keep", async () => {

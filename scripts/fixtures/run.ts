@@ -12,9 +12,9 @@ import { join } from "node:path";
 
 import { checkDiffInScope, checkKeys, checkProjectPlaces, checkTests } from "./checks.ts";
 import type { CheckResult } from "./checks.ts";
-import { loadDeck } from "./deck.ts";
 import { CHANGE_DIR, readScenario } from "./scenario.ts";
 import type { Scenario } from "./scenario.ts";
+import { trustedRunner } from "./trusted-runner.ts";
 import { applyChange, changedPaths, prepareWorkdir } from "./workdir.ts";
 
 /** Where the workspace keeps its fixtures, scenarios and work copies. */
@@ -75,14 +75,16 @@ export async function runChecks(paths: WorkspacePaths, scenario: Scenario, workd
   results.push(checkDiffInScope(await changedPaths(fixtureDir, workdir), scenario.allowedPaths));
   results.push(await checkProjectPlaces(workdir));
 
+  // A scenario's work copy is this repository's fixture with its recorded change, so it runs as trusted code.
+  const runner = trustedRunner(workdir, `${workdir}.deck.mjs`);
   try {
-    const loaded = await loadDeck(workdir, `${workdir}.deck.mjs`);
+    const loaded = await runner.loadDeck();
     results.push(await checkKeys(loaded, scenario.keys));
   } catch (error: unknown) {
     results.push({ check: "keys", ok: false, message: `keys: the deck could not be loaded: ${error instanceof Error ? error.message : String(error)}` });
   }
 
-  results.push(await checkTests(workdir));
+  results.push(await checkTests(runner));
   return results;
 }
 

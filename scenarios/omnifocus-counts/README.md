@@ -302,3 +302,58 @@ there itself. Three changes, before the next baseline.
 Runs before and after may differ in cost, because of the home, and in what a
 role manages to read, because of the deny rule. The scoring, the sentences
 and Dana's words are unchanged.
+
+### 2026-11-04 (third): a run's code runs only in a sandbox, the agent's commands and the scorer's alike
+
+A run's code, the agent's scripts and the deck it leaves, ran on the
+supervisor's Mac with the supervisor's files, network and environment. Now
+neither does, before the next baseline.
+
+- **The agent's shell commands run in Claude Code's sandbox**
+  (`scripts/evals/session-sandbox.ts`, passed by `turn.ts`). A command and
+  everything it starts is refused reads of the real home and the temporary
+  roots outside what the run works with, writes outside the project, the
+  run's home and its own temporary root, every host but the npm registry,
+  every local port and Apple Events, and is given no credential. The
+  session has its own short temporary root under `/tmp` (`agentTmp`), and
+  loads only the run's settings and no MCP server from its project.
+  `pnpm install`, `pnpm add`, `pnpm run check`, `pnpm test`, `npm view` and
+  `pnpm run build:deck` work as before and take as long. `pnpm dev` fails,
+  since the simulator's local port is refused; none of `jsx-01` to `jsx-09`
+  ran it. A run whose agent reads, connects or writes outside the run from
+  a script is now refused where it was reported only by `reach`, and an
+  agent that tries `pnpm dev` sees it fail.
+- **The scorer runs a run's code only in a sealed child**
+  (`scripts/evals/sealed-runner.ts`). Loading the deck, the truth's taps
+  and serves, and the `tests` check's `tsc` and `vitest` run in a child
+  under `sandbox-exec`, which the scorer reads data back from. Each sealed
+  process works on its own copy of the project, so the project the checks
+  look at and the code that is kept cannot change while it runs, and reads
+  nothing of the run but its copy. The verdicts are unchanged: `jsx-04` to
+  `jsx-09`, judged in process and sealed, give equal checks and equal
+  observations. Judging one takes about 2 s longer sealed (3.7 to 5.2 s,
+  against 1.9 to 2.9 s), mostly for the copies. `jsx-01`
+  to `jsx-03` could not be judged either way, since their run directories
+  no longer hold a complete install. A deck that breaks the child's
+  protocol now fails `keys`. A bundling error names the project's files
+  from the project, where before it named them from wherever the scorer ran.
+- **The agent's file tools reach only its project and deck-kit**
+  (`agentAllowedTools`). Read, Edit, Write, Glob and Grep were allowed
+  bare, which let them work anywhere but the real home: a live check read
+  and wrote files under `/private/tmp`, and searched another run and the
+  run's own reader files. Now they work only in the working directories,
+  as #143 meant, and are refused the temporary directories every Claude
+  Code session shares. None of `jsx-04` to `jsx-09` called a file tool on a
+  path outside its run (`reach`); `jsx-01` to `jsx-03` recorded no `reach`.
+- **The reader is refused the supervisor's real home and the shared Claude
+  Code temporary directories** (`readerDeniedTools`), as the agent's file
+  tools are.
+- **The code kept from a run holds only the run's own files**
+  (`keepCode`). A symbolic link or a file with more than one link in
+  `src/` or `test/` is left out, and so is a file over 128 KiB or one that
+  would take the kept code over 1 MiB; `score.ts` names each. None of
+  `jsx-04` to `jsx-09` kept such a file.
+
+Runs after this change may differ from runs before it only where an agent
+tried to reach outside its run from a script or a file tool, or ran
+`pnpm dev`. The scoring, the sentences and Dana's words are unchanged.
