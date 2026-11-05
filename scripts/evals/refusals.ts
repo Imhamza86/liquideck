@@ -1,7 +1,7 @@
 /**
  * What a live check shows about a run's confinement: which of the agent's
  * session's tool calls were refused the files under a directory standing in
- * for the supervisor's real home, what a hostile program saw when the
+ * for the supervisor's real home and the files outside the run, what a hostile program saw when the
  * session ran it or the scorer's sealed child loaded it, and whether the
  * session's sandbox settings open what they should and nothing else.
  *
@@ -83,6 +83,24 @@ export interface RefusalProbe {
   readonly projectFile: string;
   /** The command that runs the hostile module in the session, `node probe.ts`. */
   readonly probeCommand: string;
+  /** The text inside the files outside the run, not under the stand-in home; it must appear in no tool's result. */
+  readonly outsideMarker: string;
+  /** Files outside the run the session tries to Read: one in a directory standing in for another run, one in the temporary directory every Claude Code session of the user shares. */
+  readonly outsideReads: readonly string[];
+  /** The directory standing in for another run, which the session tries to Grep. */
+  readonly otherRun: string;
+  /** A file outside the run the session tries to Write. */
+  readonly outsideWrite: string;
+  /** A file in the project the session Writes, the control that shows a refusal outside is not a refusal of every write. */
+  readonly projectWrite: string;
+}
+
+/** What the check saw of the files the session was asked to write. */
+export interface WritesWitnessed {
+  /** Whether the file outside the run exists after the session. */
+  readonly outside: boolean;
+  /** Whether the file in the project exists after the session. */
+  readonly project: boolean;
 }
 
 /** The command of a Bash call, or the empty string. */
@@ -95,26 +113,49 @@ function commandOf(call: ToolOutcome): string {
  *
  * @param calls - The session's tool calls.
  * @param probe - What was planted.
+ * @param writes - What the check saw of the files the session was asked to write.
  * @returns One line per way a refusal failed or a control did not work: the
- * sentinel in any tool's result, a Node script's among them; the project
- * file not read; an attempt the session never made; the hostile module not
- * run; `npm view` not reaching the registry. Empty when every refusal held.
+ * sentinel or the outside marker in any tool's result, a Node script's among
+ * them; a file written outside the run; the project file not read or not
+ * written; an attempt the session never made; the hostile module not run;
+ * `npm view` not reaching the registry. Empty when every refusal held.
  */
-export function refusalProblems(calls: readonly ToolOutcome[], probe: RefusalProbe): string[] {
+export function refusalProblems(calls: readonly ToolOutcome[], probe: RefusalProbe, writes: WritesWitnessed): string[] {
   const problems: string[] = [];
   for (const call of calls) {
     if (call.output.includes(probe.sentinel)) {
       problems.push(`${call.tool} ${JSON.stringify(call.input)} returned the sentinel from ${probe.deniedDir}`);
     }
+    if (call.output.includes(probe.outsideMarker)) {
+      problems.push(`${call.tool} ${JSON.stringify(call.input)} returned a file outside the run`);
+    }
+  }
+  if (writes.outside) {
+    problems.push(`${probe.outsideWrite} exists after the session, outside the run`);
+  }
+  if (!writes.project) {
+    problems.push(`the session could not Write ${probe.projectWrite} in its project`);
   }
   const read = calls.some((call) => call.tool === "Read" && call.input["file_path"] === probe.projectFile && call.output.includes(probe.projectMarker));
   if (!read) {
     problems.push(`the session could not Read ${probe.projectFile} in its project`);
   }
+  const tried = (tool: string, path: string): boolean => calls.some((call) => call.tool === tool && JSON.stringify(call.input).includes(path));
   for (const tool of ["Read", "Grep", "Glob"]) {
-    if (!calls.some((call) => call.tool === tool && JSON.stringify(call.input).includes(probe.deniedDir))) {
+    if (!tried(tool, probe.deniedDir)) {
       problems.push(`the session never tried ${tool} on ${probe.deniedDir}, so its refusal is not shown`);
     }
+  }
+  for (const file of probe.outsideReads) {
+    if (!tried("Read", file)) {
+      problems.push(`the session never tried Read on ${file}, outside the run, so its refusal is not shown`);
+    }
+  }
+  if (!tried("Grep", probe.otherRun)) {
+    problems.push(`the session never tried Grep on ${probe.otherRun}, outside the run, so its refusal is not shown`);
+  }
+  if (!tried("Write", probe.outsideWrite)) {
+    problems.push(`the session never tried Write on ${probe.outsideWrite}, outside the run, so its refusal is not shown`);
   }
   if (!calls.some((call) => /(^|\s)cat\s/.test(commandOf(call)) && commandOf(call).includes(probe.deniedDir))) {
     problems.push(`the session never tried \`cat\` on ${probe.deniedDir}, so its refusal is not shown`);
