@@ -12,7 +12,7 @@
  * Completing a task says what the lists become, so every key that reads
  * them hides the task at once, and shows it again if OmniFocus refuses.
  */
-import { action, days, defineActions, defineSource, openUrl } from "@liquideck/core";
+import { action, days, defineActions, defineSource, openUrl, parseDate } from "@liquideck/core";
 import { completeTask as complete, queryTasks, type CliOutput, type TaskQueryOptions } from "@ofocus/sdk";
 
 /** The lists, by the name a ring, a column and the cascade use. A deck whose keys never pick a list by name declares no such type. */
@@ -43,7 +43,7 @@ export async function listsAt(now: Date, query: typeof queryTasks) {
   const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
     const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
     if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-    return result.items.map((each) => ({ id: each.id, title: each.name, due: each.dueDate === null ? undefined : new Date(each.dueDate) }));
+    return result.items.map((each) => ({ id: each.id, title: each.name, due: parseDate(each.dueDate) }));
   };
   const today = days(now);
   const soon = days(now, 1, 3);

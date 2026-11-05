@@ -47,8 +47,12 @@ this form, every file of which type-checks.
   - A field that may be missing ends in `?`, and the fetch says `undefined`
     for it, never `null`.
   - A closed set of strings is `oneOf(...)`.
-  - The fetch converts a client's other forms (an ISO string, `null`) only
-    where its published type says they arrive.
+  - Parse a client's date string with `parseDate(value)` from
+    `@liquideck/core`, before counting or filtering. Only `null` and
+    `undefined` mean no date. A valid `Date` is returned as is; invalid
+    dates, non-ISO strings and other types throw so the refresh fails.
+    Date-only strings mean local midnight of that calendar day;
+    date-times without an offset also mean local time.
   - The deck refuses data outside the shape.
 - **The logic.** Business logic lives here: which tasks count as past due
   belongs to the source, not to a key.
@@ -86,7 +90,7 @@ export async function listsAt(now: Date, query: typeof queryTasks) {
   const tasksDue = async (range: Pick<TaskQueryOptions, "dueBefore" | "dueAfter">) => {
     const result = answer(await query({ ...range, notCompleted: true, notDropped: true, limit: 100 }));
     if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
-    return result.items.map((each) => ({ id: each.id, title: each.name, due: each.dueDate === null ? undefined : new Date(each.dueDate) }));
+    return result.items.map((each) => ({ id: each.id, title: each.name, due: parseDate(each.dueDate) }));
   };
   const today = days(now);
   const soon = days(now, 1, 3);

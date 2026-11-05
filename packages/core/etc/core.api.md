@@ -529,6 +529,9 @@ export function page(name: string, placed: readonly Placement[]): Page;
 export type Paint = Color | "none" | `url(#${string})`;
 
 // @public
+export function parseDate(value: unknown): Date | undefined;
+
+// @public
 export interface Placement {
     readonly kind: "placement";
 }

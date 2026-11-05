@@ -243,20 +243,26 @@ published package says:
   without parsing dates. The field therefore holds JSON: an ISO string
   when dated, not a `Date`; accept `null` or an absent field as no date.
   The absent-date form was not checked against a live app.
-  Read it in three statements:
-  `const raw: unknown = task.effectiveDueDate;`
-  `const due = typeof raw === "string" ? new Date(raw) : undefined;`
-  `if (due !== undefined && Number.isNaN(due.getTime())) throw new Error("Invalid due date");`
+  Read it with `parseDate` from `@liquideck/core`:
+  `const due = parseDate(task.effectiveDueDate);`
+  Only `null` and absent fields return `undefined`. A valid `Date` is
+  returned as is; an invalid `Date` throws. Strings must be ISO calendar
+  dates (`YYYY-MM-DD`) or date-times (`YYYY-MM-DDTHH:mm`, optionally with
+  seconds, fractional seconds, and `Z` or a `+HH:mm` / `-HH:mm` offset).
+  Empty strings, legacy date-like prose and impossible dates throw
+  `RangeError`; other types throw `TypeError`. A date-only string means
+  local midnight of that calendar day, so it lands in the same day as
+  `days()` even west of UTC. A date-time without an offset also means
+  local time; an offset or `Z` fixes the instant.
   The `"due?": "date"` shape validates a `Date`; it does not parse strings.
   An invalid date in a date field of the shape makes the key show stale.
-  Keep the invalid-date check before counting or filtering, where a bad
-  date could otherwise silently disappear instead of failing the refresh.
+  Call `parseDate` before counting or filtering, where a bad date could
+  otherwise silently disappear instead of failing the refresh.
   No design-time look at real tasks is needed for this.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
-  `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
-  string that is not a date becomes an invalid `Date`, which the framework
-  refuses, so the key shows stale rather than a wrong date.
+  `due: parseDate(task.dueDate)`. An unreadable string fails the refresh,
+  so the key shows stale rather than a wrong date.
 
 ## Not possible on any route
 
