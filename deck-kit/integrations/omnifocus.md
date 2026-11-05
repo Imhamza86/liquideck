@@ -243,20 +243,22 @@ published package says:
   without parsing dates. The field therefore holds JSON: an ISO string
   when dated, not a `Date`; accept `null` or an absent field as no date.
   The absent-date form was not checked against a live app.
-  Read it in three statements:
-  `const raw: unknown = task.effectiveDueDate;`
-  `const due = typeof raw === "string" ? new Date(raw) : undefined;`
-  `if (due !== undefined && Number.isNaN(due.getTime())) throw new Error("Invalid due date");`
+  Read it with `parseDate` from `@liquideck/core`:
+  `const due = parseDate(task.effectiveDueDate);`
+  It parses strings, returns `undefined` for non-strings (including `null`
+  and absent fields), and throws `RangeError` for unreadable strings,
+  including an empty string. Parsing follows JavaScript's `Date` rules:
+  a date-only string means midnight UTC, a date-time without an offset
+  means local time, and an offset or `Z` fixes the instant.
   The `"due?": "date"` shape validates a `Date`; it does not parse strings.
   An invalid date in a date field of the shape makes the key show stale.
-  Keep the invalid-date check before counting or filtering, where a bad
-  date could otherwise silently disappear instead of failing the refresh.
+  Call `parseDate` before counting or filtering, where a bad date could
+  otherwise silently disappear instead of failing the refresh.
   No design-time look at real tasks is needed for this.
 - **`@ofocus/sdk` 0.8.0.** `OFTask.dueDate` is `string | null`, with no
   format stated. The fetch writes
-  `due: task.dueDate === null ? undefined : new Date(task.dueDate)`. A
-  string that is not a date becomes an invalid `Date`, which the framework
-  refuses, so the key shows stale rather than a wrong date.
+  `due: parseDate(task.dueDate)`. An unreadable string fails the refresh,
+  so the key shows stale rather than a wrong date.
 
 ## Not possible on any route
 
