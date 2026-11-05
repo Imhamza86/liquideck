@@ -171,6 +171,34 @@ describe("checkPlaces", () => {
       expect(brief(violations)).toEqual(["src/keys/ns.ts:3 made-in-its-place imports defineSource from @liquideck/core"]);
     });
 
+    it.each([
+      ["parameter", "export function selected(core: { readonly openUrl: boolean }): boolean { return core.openUrl; }"],
+      ["destructured parameter", "export const selected = ({ core }: { core: { openUrl: boolean } }) => core.openUrl;"],
+      ["block binding before declaration", "{ void core.openUrl; const core = { openUrl: false }; }"],
+      ["function-scoped var before declaration", "function selected() { void core.openUrl; { var core = { openUrl: false }; } }"],
+      ["hoisted function", "function selected() { void core.openUrl; function core() {} }"],
+      ["catch binding", "try {} catch (core) { void core.openUrl; }"],
+      ["loop binding", "for (const core of [{ openUrl: false }]) { void core.openUrl; }"],
+      ["nested closure", "function selected(core: { openUrl: boolean }) { return () => core.openUrl; }"],
+      ["named function expression", "export const selected = function core() { return core.openUrl; };"],
+      ["other restricted member", "function selected(core: { action: boolean }) { return core.action; }"],
+    ])("distinguishes a %s from the namespace import and restores the outer binding", async (_scope, shadow) => {
+      const text = ['import * as core from "@liquideck/core";', "export const words = core.Words;", shadow, "export const launch = core.openUrl;", ""].join("\n");
+      expect(brief(await violationsWith({ "src/keys/flag.ts": text }))).toEqual(["src/keys/flag.ts:4 made-in-its-place imports openUrl from @liquideck/core"]);
+    });
+
+    it("accepts a key whose openUrl property belongs to a parameter", async () => {
+      expect(await violationsWith({
+        "src/keys/flag.ts": 'import * as core from "@liquideck/core";\nexport const words = core.Words;\nexport function selected(core: { readonly openUrl: boolean }): boolean {\n  return core.openUrl;\n}\n',
+      })).toEqual([]);
+    });
+
+    it("keeps value namespace reads restricted through closures and beside type-only names", async () => {
+      expect(brief(await violationsWith({
+        "src/keys/flag.ts": 'import * as core from "@liquideck/core";\ntype core = boolean;\nexport const launch = () => core.openUrl;\n',
+      }))).toEqual(["src/keys/flag.ts:3 made-in-its-place imports openUrl from @liquideck/core"]);
+    });
+
     it("reports a placed function re-exported outside its place, under its own name or another", async () => {
       // A re-export makes the function available from the wrong place, so a key could hand out an action (review of the places check).
       const violations = await violationsWith({

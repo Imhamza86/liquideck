@@ -66,7 +66,9 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   under its own name or another), by a named re-export
  *   (`export { action } from "@liquideck/core"`), and read by name from a
  *   namespace import (`import * as core from "@liquideck/core"`, then
- *   `core.action`). A type-only import or re-export takes no value and is
+ *   `core.action`), only when that namespace identifier resolves to the
+ *   import's binding; a same-named parameter or local binding is not the
+ *   import. A type-only import or re-export takes no value and is
  *   not judged. The check sees no other form, so, for example, these pass:
  *   `export * from "@liquideck/core"` or
  *   `export * as core from "@liquideck/core"`; a function destructured from
@@ -264,6 +266,31 @@ function scriptKind(ts: typeof TypeScript, file: string): TypeScript.ScriptKind 
   return ts.ScriptKind.TS;
 }
 
+/**
+ * Bind names within one parsed module, without resolving imports or loading
+ * libraries or project configuration. Only lexical identity is needed: a
+ * namespace member belongs to its import binding, never to a same-named
+ * parameter or local declaration, including before a hoisted declaration
+ * or within a block's temporal dead zone. TypeScript owns those scope rules.
+ * The host exposes only this source; checking places does not type-check
+ * user code or follow the package exports that this module imports.
+ */
+function moduleBindings(ts: typeof TypeScript, source: TypeScript.SourceFile): TypeScript.TypeChecker {
+  const host: TypeScript.CompilerHost = {
+    getSourceFile: (file) => file === source.fileName ? source : undefined,
+    getDefaultLibFileName: () => "",
+    writeFile: () => {},
+    getCurrentDirectory: () => "",
+    getDirectories: () => [],
+    fileExists: (file) => file === source.fileName,
+    readFile: () => undefined,
+    getCanonicalFileName: (file) => file,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+  };
+  return ts.createProgram([source.fileName], { noLib: true, noResolve: true, allowJs: true }, host).getTypeChecker();
+}
+
 /** Parse one module and collect its imports, the values it imports from `@liquideck/core` and its calls to `fetch`. */
 function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFacts {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
@@ -271,7 +298,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
   const imports: ModuleImport[] = [];
   const coreImports: CoreImport[] = [];
   const fetches: number[] = [];
-  const coreNamespaces = new Set<string>();
+  const coreNamespaces: TypeScript.Identifier[] = [];
 
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === CORE) {
@@ -279,7 +306,7 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       const bindings = clause?.namedBindings;
       if (clause === undefined || clause.phaseModifier === ts.SyntaxKind.TypeKeyword || bindings === undefined) continue;
       if (ts.isNamespaceImport(bindings)) {
-        coreNamespaces.add(bindings.name.text);
+        coreNamespaces.push(bindings.name);
       } else {
         for (const element of bindings.elements) {
           if (!element.isTypeOnly) coreImports.push({ name: (element.propertyName ?? element.name).text, line: lineOf(element), how: "imports" });
@@ -293,6 +320,11 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       }
     }
   }
+
+  // Keep alias symbols intact: resolving an import's target would lose the
+  // local binding identity and require loading code outside this module.
+  const checker = coreNamespaces.length === 0 ? undefined : moduleBindings(ts, source);
+  const namespaceSymbols = new Set(coreNamespaces.map((name) => checker?.getSymbolAtLocation(name)).filter((symbol) => symbol !== undefined));
 
   const visit = (node: TypeScript.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -317,8 +349,11 @@ function readFacts(ts: typeof TypeScript, file: string, text: string): ModuleFac
       } else if (ts.isIdentifier(node.expression) && node.expression.text === "fetch") {
         fetches.push(lineOf(node));
       }
-    } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && coreNamespaces.has(node.expression.text)) {
-      coreImports.push({ name: node.name.text, line: lineOf(node), how: "imports" });
+    } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && checker !== undefined) {
+      const symbol = checker.getSymbolAtLocation(node.expression);
+      if (symbol !== undefined && namespaceSymbols.has(symbol)) {
+        coreImports.push({ name: node.name.text, line: lineOf(node), how: "imports" });
+      }
     }
     ts.forEachChild(node, visit);
   };

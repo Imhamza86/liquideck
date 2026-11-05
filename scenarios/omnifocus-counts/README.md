@@ -486,3 +486,8 @@ can import a named helper from the app's source instead. The check cannot
 establish who owns an arbitrary URL string and does not judge URL construction.
 A run's `places` verdict before and after this change is not directly
 comparable. Checkpoint 9 is unchanged. Past results are not rescored.
+
+Namespace member checks resolve the import's lexical binding. A same-named
+parameter or local declaration does not take the core action; correcting
+that false positive leaves the rule, checkpoint 9 and all past scores and
+grades unchanged.
