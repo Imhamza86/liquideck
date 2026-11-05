@@ -1,8 +1,8 @@
 /**
  * The dev server keeps a secret's value off the network and off the disk.
- * Started as the `liquideck-simulator` command starts it, for a layout in a
+ * Started as the `liquideck-simulator` command starts it, for a deck in a
  * temporary project and with a store written for the test, it listens on
- * the loopback interface only. The page, its bootstrap and the layout are
+ * the loopback interface only. The page, its bootstrap and the deck are
  * served and the page's request for the secret is answered, and then
  * neither anything the server served but that answer nor any file it
  * wrote holds the value: not under the temporary project, the page's
@@ -65,16 +65,16 @@ function getAs(address: AddressInfo, path: string, headers: Readonly<Record<stri
 describe("the dev server", () => {
   it("listens on loopback only and writes no secret's value into anything it serves or stores", async () => {
     const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
-    const layoutModule = join(project, "layout.ts");
-    await writeFile(layoutModule, "export default { device: 13, keys: [] };\n");
-    const server = await startDevServer({ layoutModule, secretStore: store, open: false, port: 0 });
+    const deckModule = join(project, "deck.ts");
+    await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+    const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
     const served: string[] = [];
     try {
       const address = server.httpServer?.address() as AddressInfo;
       expect(["127.0.0.1", "::1"]).toContain(address.address);
       const origin = `http://localhost:${String(address.port)}`;
 
-      for (const path of ["/", "/main.js", "/@id/liquideck:layout"]) {
+      for (const path of ["/", "/main.js", "/@id/liquideck:deck"]) {
         const response = await fetch(`${origin}${path}`);
         expect(response.status, path).toBe(200);
         served.push(await response.text());
@@ -99,9 +99,9 @@ describe("the dev server", () => {
 
   it("refuses a request for a secret from a page on another host name, though the browser marks it same-origin", async () => {
     const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
-    const layoutModule = join(project, "layout.ts");
-    await writeFile(layoutModule, "export default { device: 13, keys: [] };\n");
-    const server = await startDevServer({ layoutModule, secretStore: store, open: false, port: 0 });
+    const deckModule = join(project, "deck.ts");
+    await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+    const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
     try {
       const address = server.httpServer?.address() as AddressInfo;
       const port = String(address.port);

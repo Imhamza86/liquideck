@@ -1,0 +1,471 @@
+---
+name: the-model
+description: This skill should be used before writing or reading the code of a LiquiDeck deck built on `@liquideck/core`. Typical triggers are a key that must remember something, a press that changes the world, a timer or a mode, two keys that should or should not move together, and a question about what a key will show after an interaction. It gives the model's three things (data, UI state and the clock) and the rules that follow from them.
+---
+
+# Data, UI state and the clock
+
+A deck is pages of keys, six dials and a strip. A key reads what it needs
+(data from sources, the deck's UI state, and the clock) and draws a picture
+from it. A press returns things to do: actions, which change the world, and
+messages, which change UI state. Data is what the world says. It can be
+stale, and when an action changes it the deck shows the change it expects
+until the world reports. UI state is anything else the deck must remember.
+It is owned by whatever made it: the deck, a key's factory, or a container
+that appears over part of a page. A picture is SVG, written as JSX,
+and motion is declared in it and timed by the deck's one clock. The deck's
+style restyles every finished picture by the key's role.
+
+Everything below is in the declaration files `@liquideck/core` ships,
+with a doc comment on every symbol. Read them; this skill says which rule
+each part serves.
+
+## The three things a key reads
+
+A control's `read` is handed the view and returns what its `show` needs.
+`show` is then a pure function of that value, and the presses get it too.
+The view has three things in it:
+
+- **Data**, `view.data(source)`: what the world says, as a reading.
+  - `value` is undefined before the first report.
+  - `stale` is true when the last refresh failed. If the first fetch fails,
+    `value` is still `undefined` and `stale` is `true`: a key can have no
+    value and be stale. While the first fetch is pending, `stale` is
+    `false`. After a successful report, a failed refresh keeps the last data.
+  - `expected` is true while an action's expected change is laid over the
+    data (below).
+  - `missingSecret` is set while the source is stale because a secret it
+    declares is not stored: its `name` and the store's `howToStore`
+    sentence, never a value. A key that reads a source with secrets draws
+    the name where it would draw the stale mark, such as
+    ``label={missingSecret ? `store ${missingSecret.name}` : label}``, so a
+    person can tell a missing key from an app that stopped answering. A
+    test starts the deck with `missingSecrets: ["mactsApiKey"]` to see it.
+  - Data comes back after a replug, fetched again, not held.
+- **UI state**, `view.state(state)`: anything else the deck must remember.
+  Losing all of it on an unplug is acceptable. "Store" is not a word of the
+  model: UI state is never business data.
+- **The clock**, `view.now`: the deck's one time, on the beat. A test moves
+  it. A control whose `read` read `now` is drawn again each beat. One that
+  did not is drawn only when what it read changed. Days are counted from it
+  with `days(now, first, last)`, local calendar days from the start of the
+  first to the end of the last, and `within(moment, span)`: no deck writes
+  its own day arithmetic, and a day that daylight saving makes 23 or 25
+  hours long comes out right.
+
+`read` is written first, because the rest of the key is typed from it. A
+key with no `read` has a `show` that takes nothing.
+
+From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
+
+```tsx
+const RINGS = {
+  pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
+  dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
+  dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
+} as const;
+
+export function ring(list: keyof typeof RINGS) {
+  const { color, label, breathe } = RINGS[list];
+  return key({
+    read: (view) => ({ ...view.data(omnifocus), open: openList(view.state(cascade), view.now) === list }),
+    role: roles.omnifocus,
+    show: ({ value, stale, expected, open }) => {
+      const count = value?.[list].length;
+      return (
+        <Ring
+          color={color}
+          text={count === undefined ? "…" : String(count)}
+          label={stale ? `${label} (stale)` : expected ? `${label} …` : label}
+          glow={count || open ? 1 : 0}
+          breathe={count ? breathe : undefined}
+        />
+      );
+    },
+    tap: cascade.ring(list),
+    hold: openForecast(),
+  });
+}
+```
+
+## UI state, its owner and its lifetime
+
+`state({ initial, on, expires? })` makes a definition. Its value
+lives in the running deck, once per owner. Each handler in `on` is pure:
+the state and a message, `{ now, payload }`, in; the new state out. A handler
+cannot fire an action, so UI state can never owe the world anything.
+`night.toggle()` makes the message; a press returns it.
+
+From [`src/state/night.ts`](../../examples/src/state/night.ts):
+
+```ts
+/**
+ * Night mode: on from a tap until the next tap or 08:00. It is UI state:
+ * it changes nothing in the world, so losing it on an unplug costs only a
+ * tap. It is the deck's, made at module scope, because the style and the
+ * Night key both read it.
+ */
+import { state } from "@liquideck/core";
+
+/** 08:00 on the morning after `now`, or on the same morning before 08:00. */
+function nextMorning(now: Date): Date {
+  const morning = new Date(now);
+  morning.setHours(8, 0, 0, 0);
+  if (morning.getTime() <= now.getTime()) morning.setDate(morning.getDate() + 1);
+  return morning;
+}
+
+export const night = state({
+  initial: { on: false, until: undefined as Date | undefined },
+  on: {
+    toggle: (current, { now }) => (current.on ? { on: false, until: undefined } : { on: true, until: nextMorning(now) }),
+  },
+  expires: (current) => current.until,
+});
+```
+
+**The owner is where `state(...)` is called.**
+
+- At module scope, the owner is the deck. `src/state/` holds the deck's UI
+  state: what more than one control reads, such as Night mode, which the
+  style and the Night key both read.
+- In a factory, the owner is whatever the factory's result is part of. Each
+  call makes its own.
+- In a container's `content`, the owner is the container. `content` runs
+  each time the container shows, so its state is fresh each time and is
+  dropped when it closes.
+
+**A value lasts** until a message changes it, until it expires (`expires`
+returns the moment it goes back to `initial`), or until its owner closes.
+Use `expires` for a moment that really ends a value, such as Night mode at
+08:00. New data never resets UI state. A change the deck made to the world
+is not UI state at all: that is an expected change.
+
+## Coupling is where state is made
+
+Two controls share state only when they are handed the same state. The way
+to give a key state of its own is a **higher-order key**: a factory that
+calls `state(...)` itself and returns the key. The way to make keys share
+is to make one state and pass it to each. The key is written once, and what
+is coupled is decided by where one line sits:
+
+From [`src/keys/ops.tsx`](../../examples/src/keys/ops.tsx):
+
+```tsx
+/** Which key is armed, and since when: one value, owned wherever this is called. */
+export const armedState = () =>
+  state({
+    initial: { target: "", at: new Date(0) },
+    on: {
+      arm: (_, { now, payload: target }: Message<string>) => ({ target, at: now }),
+      disarm: () => ({ target: "", at: new Date(0) }),
+    },
+  });
+
+export type Armed = ReturnType<typeof armedState>;
+
+export function opKey(list: List, op: Op, armed: Armed) {
+  const target = `${list}/${op}`;
+  const { word, perform, confirms } = OPS[op];
+  const { color, label } = COLUMNS[list];
+  return key({
+    read: (view) => {
+      const current = view.state(armed);
+      return { task: view.data(omnifocus).value?.[list][0], isArmed: current.target === target && view.now.getTime() - current.at.getTime() < ARMED_MS };
+    },
+    role: roles.omnifocus,
+    show: ({ task, isArmed }) =>
+      task === undefined ? (
+        <Words text={word} color="#3a3a3c" label={label} glow={0} />
+      ) : (
+        <Words text={isArmed ? `${word}?` : word} color={color} label={label} glow={isArmed ? 1 : 0.6} />
+      ),
+    tap: ({ task, isArmed }) => (task === undefined ? undefined : !confirms || isArmed ? [perform(task.id), armed.disarm()] : armed.arm(target)),
+  });
+}
+```
+
+From [`src/keys/grid.ts`](../../examples/src/keys/grid.ts):
+
+```ts
+/**
+ * The task grid three ways: four columns of three keys, one column per
+ * list, one key per operation. The key is written once (./ops), and what is
+ * coupled is decided only by where `armedState()` is called.
+ */
+import { columns, type Key } from "@liquideck/core";
+import type { List } from "../sources/omnifocus.js";
+import { LISTS, OPS_IN_ORDER, armedState, opKey, type Op } from "./ops.js";
+
+/** Per key: each key makes its own armed state, so any number can be armed at once. */
+const ownArmedKey = (list: List, op: Op): Key => opKey(list, op, armedState());
+export const perKey = columns(0, 0, LISTS.map((list) => OPS_IN_ORDER.map((op) => ownArmedKey(list, op))));
+
+/** Per column: a column's three keys share one state, so arming one disarms the others in its column. */
+const column = (list: List) => {
+  const armed = armedState();
+  return OPS_IN_ORDER.map((op) => opKey(list, op, armed));
+};
+export const perColumn = columns(0, 0, LISTS.map(column));
+
+/** Deck-wide: one state for the whole grid, so at most one key is armed. */
+const armed = armedState();
+export const deckWide = columns(0, 0, LISTS.map((list) => OPS_IN_ORDER.map((op) => opKey(list, op, armed))));
+```
+
+Before you write a key with state, say which of these the design means: its
+own, shared by a group, or the deck's. Then put the `state(...)` call there.
+
+**The two refusals.** The deck refuses two mistakes when it starts, each
+with an error that names the fix:
+
+- *State made while drawing.* `state(...)` called inside `read`, `show`, a press or a container's
+  `shows` would make a new value every frame. The error reads: "state(...) was made while drawing the key
+  at p 0,0, so it would be new every frame. Make it in the key's factory, a
+  container's content, or at module scope."
+- *One stateful key placed twice.* One key object at two places, whose
+  presses send a message to UI state, would make the two share that state
+  by accident. It is refused when the deck starts if the presses are values,
+  and otherwise at the first press that sends a message. The error reads:
+  "The key at p 0,0 is also at p 0,1, and its presses change UI state, which
+  the two would share. Call its factory once for each place, or make the
+  state outside and pass it to each."
+
+A key placed twice that only fires actions is fine. A page key or a launcher
+can sit on every page.
+
+## Containers
+
+A container is keys that appear over part of a page while `shows` returns
+an item, covering what is placed beneath. Two placements may not overlap,
+except a container over keys. A container has an identity, the object
+placed with `at(...)`, so its UI state survives redraws. It is keyed by its
+item: when `shows` returns a different string or number, it closes and
+shows again, fresh. `content(item)` returns its keys in reading order, or a
+function of the view for keys that follow the data. Keys may be made in
+that function; state may not.
+
+From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
+
+```tsx
+export const cascadeRow = container({
+  area: { rows: 1, columns: 9 },
+  shows: shownList,
+  content: (list) => {
+    const chosen = state({
+      initial: undefined as string | undefined,
+      on: { choose: (_, { payload: id }: Message<string>) => id, back: () => undefined },
+    });
+    return (view) => {
+      const tasks = tasksIn(view, list);
+      const task = tasks.find((each) => each.id === view.state(chosen));
+      if (task !== undefined) {
+        return [
+          key({ show: () => <Words text={task.title} /> }),
+          key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
+          key({ show: () => word("Open", "#8e8e93"), tap: [openTask(task.id), cascade.close()] }),
+          key({ show: () => word("Back", "#8e8e93"), tap: touching(chosen.back()) }),
+        ];
+      }
+      return tasks.slice(0, 9).map((each) =>
+        key({
+          show: () => <Words text={each.title} label={dueLabel(each.due, view.now)} />,
+          tap: touching(chosen.choose(each.id)),
+        }),
+      );
+    };
+  },
+});
+```
+
+## Actions, and what they expect
+
+An action changes the world. The curator writes actions beside the source
+they change, with `defineActions`, which names each by its key.
+`action(run, options)` makes one:
+
+- `run(payload, context)` changes the world. Its context has the group's
+  `secrets`, the clock's `now`, an abort `signal`, and `after(ms)`.
+- It rejects when it fails, and catches nothing to hide a failure.
+- What it writes to the console goes to the deck's log, with the deck's
+  own failures: the plugin's log on the device, the browser's console in
+  the simulator. Write what helps debug the run; never a secret's value.
+- What it resolves to is performed next, in order. That is how an action
+  chains one from another group.
+- A group's options are given once: `secrets` for every action in it, and
+  `exclusive: true`, under which a run of any action in the group aborts the
+  run before it.
+
+**Expected changes.** An action that changes data a source reads says what
+it expects the data to become: `action(run, { expect: (payload) =>
+source.patch((data) => …) })`. The deck lays the change over the source's
+data from the press until the first report fetched after the action
+finished, so every key that reads the data shows it at once. If the action
+fails, the change is dropped and the keys go back to what the world said.
+While it is laid over the data the reading's `expected` is true. Several
+overlays on one source apply in order, and a failure drops only that run's.
+
+A pending write is never UI state. There is no "optimistic" flag, no list of
+things just finished, no remembered value a dial turns from. A key that
+hides a finished task, or a dial that turns from the brightness it just set,
+reads the data with the expected change already laid over it.
+
+From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
+
+```ts
+/** The lists without one task: what completing it makes them. */
+const expectGone = (id: string) =>
+  omnifocus.patch((lists) => ({
+    pastDue: lists.pastDue.filter((each) => each.id !== id),
+    dueToday: lists.dueToday.filter((each) => each.id !== id),
+    dueSoon: lists.dueSoon.filter((each) => each.id !== id),
+  }));
+
+export const { completeTask } = defineActions({
+  completeTask: action(
+    async (id: string) => {
+      answer(await complete(id));
+    },
+    { expect: expectGone },
+  ),
+});
+
+/** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
+export const openForecast = () => openUrl("omnifocus:///forecast");
+
+/** One task, by the id OmniFocus gave it. */
+export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+```
+
+**Opening a URL** is an action the framework ships, so no deck writes a
+process for it: `openUrl(url)` makes a `Do` that opens the URL in the app
+that handles its scheme, as above, so an app is opened through its URL
+scheme. It is macOS only, as the deck is; in the simulator nothing opens.
+A test sees it as it sees any action, in `fired` with the URL as the
+payload, and nothing opens; a failed open reaches the deck's log as
+`openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is
+not a URL with a scheme, or a `file:` URL, so a test catches it. A deck's own action is never named `openUrl`, since a
+test tells actions apart by name. Which gesture opens an app is in
+`build-a-key`, step 3.
+
+## The rule: what must be undone lives in the world
+
+> Anything that changes the world and must later be undone lives in the
+> world as data; UI state never owes the world anything.
+
+A timer that must end, a Focus mode that must be turned off, a keep-awake,
+a lights-off time: each is written to the world by an action and read back
+by a source. The deck's UI state holds none of them, so an unplug, a replug
+or a crash leaves nothing owed. Two controls that show the same thing read
+the same data and cannot disagree. Apply it before writing state. Ask:
+*if the deck is unplugged now, does the world need something undone?* If
+yes, it is data.
+
+From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
+
+```ts
+/** The chime, in a group of its own, so the timer's group can chain it. */
+export const { chime } = defineActions({
+  chime: action(async () => {
+    await run("afplay", ["/System/Library/Sounds/Glass.aiff"]);
+  }),
+});
+
+export const { startFocus, pauseFocus, resetFocus } = defineActions(
+  { exclusive: true },
+  {
+    /** Start, or resume, until `endsAt`; at the end, chime. */
+    startFocus: action(
+      async ({ endsAt }: { readonly endsAt: Date }, { now, after }) => {
+        await writeRecord({ endsAt, pausedLeftMs: undefined });
+        await after(endsAt.getTime() - now.getTime());
+        return chime();
+      },
+      { expect: ({ endsAt }) => expectRecord({ endsAt, pausedLeftMs: undefined }) },
+    ),
+    pauseFocus: action((left: number) => writeRecord({ endsAt: undefined, pausedLeftMs: left }), {
+      expect: (left) => expectRecord({ endsAt: undefined, pausedLeftMs: left }),
+    }),
+    resetFocus: action(() => writeRecord({ endsAt: undefined, pausedLeftMs: undefined }), {
+      expect: () => expectRecord({ endsAt: undefined, pausedLeftMs: undefined }),
+    }),
+  },
+);
+```
+
+What may stay UI state is what costs nothing to lose: a mode the deck is
+in, which key is armed, which list is open, a length chosen before a start.
+
+## The beat
+
+The clock has one time base and two rates:
+
+- **The beat**, `BEAT_MS`, 125 ms, is when things happen. These all snap to
+  it: `view.now`, a message's `now`, an expiry, an action's `after(ms)`, an
+  event's arrival and an animation's start. Things started close together
+  are visibly in step.
+- **The frame tick**, `FRAME_MS`, 15 frames a second, is how motion is drawn
+  between beats. Only controls whose picture holds a moving `animate` node
+  are drawn on it. A picture is sent to the device only when it changed.
+
+Exact timing is the explicit opt-out: `exact(moment)` for an expiry or an
+animation's start, `after(ms, { exact: true })` in an action. `after` exists
+only in actions. UI state has no timer and no scheduled message.
+
+**A revert after idle is derived.** "Back to the first gauge 20 s after the
+last turn" or "the cascade closes 20 s after the last tap" is written as
+`now - touchedAt < limit`, in a helper the view and the handlers share. The
+press that keeps it fresh sends a `touch` message. Nothing has to wake.
+
+From [`src/state/cascade.ts`](../../examples/src/state/cascade.ts):
+
+```ts
+/** The open list: open until 20 s pass with no tap in the cascade. */
+export const openList = (cascade: Cascade, now: Date): List | undefined =>
+  now.getTime() - cascade.touchedAt.getTime() < 20_000 ? cascade.list : undefined;
+
+export const cascade = state({
+  initial: closed,
+  on: {
+    /** A ring tapped: open its list, or close it when it is the one open. */
+    ring: (current, { now, payload: list }: Message<List>) => (openList(current, now) === list ? closed : { list, touchedAt: now }),
+    touch: (current, { now }) => ({ ...current, touchedAt: now }),
+    close: () => closed,
+  },
+});
+```
+
+## Sources
+
+The curator's. A source is `defineSource({ name, shape, cadenceMs, secrets,
+fetch })` for data the deck polls, or `defineFeed({ name, shape,
+keep, secrets, connect })` for data pushed to it. A feed's data is
+the last `keep` events, oldest first, each stamped with `at` and `seq`. It
+is `undefined` before the first connection and `[]` when connected with
+nothing yet. It is stale while not connected, and it is empty again after a
+replug, because it has no past to fetch. A shape names each field's kind;
+`oneOf(...)` is a closed set of strings, so a status read from the world is
+typed as its values and a table keyed by it needs no cast.
+
+## Where each thing lives in the project
+
+| Place | What | Whose |
+| --- | --- | --- |
+| `src/sources/` | sources, feeds and the actions that change what they read | the curator's |
+| `src/state/` | the deck's own UI state, read by more than one control | the designer's |
+| `src/keys/` | keys, dials, the strip layer, containers, and the components they draw with | the designer's |
+| `src/roles.ts`, `src/style.ts` | the roles and the deck's style | the designer's |
+| `src/deck.ts` | pages, placements, dials, the strip and the deck | the designer's |
+| `test/` | each role's tests, for what it wrote | both |
+
+The layer rule:
+- A source imports nothing from a key, the deck's state, the style or the
+  deck.
+- A key may import the source and action definitions it reads and fires.
+- UI state that only one control reads is made beside it in `src/keys/`
+  (in its factory, its `content`, or at its file's module scope for a value
+  the whole deck has once), not in `src/state/`. `state(...)` is allowed in
+  both places, and the check does not count readers.
+- Only `src/deck.ts` places controls.
+
+`pnpm run check` holds a project to these places (`build-a-key`, step 7).

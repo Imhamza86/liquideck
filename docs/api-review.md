@@ -32,7 +32,7 @@ node scripts/api-review/material.ts --pr <n>
 prints `api-review: #<n> changes no API report; nothing to review.` when no
 report changed, and otherwise one Markdown document: the exported symbols each
 report change touches with their line numbers at the head commit, the report
-diff, each changed symbol's TSDoc as written in source at head, the pull
+diff, each changed symbol's TSDoc as written in source at head (the declaration the package's `src/index.ts` exports, followed through its re-exports, not a same-named internal one), the pull
 request description, the ticket it closes, and every package's full report at
 head. `scripts/api-review/api-review.ts` is the parsing, with its tests beside
 it; `material.ts` only talks to `gh` and `git`.
@@ -73,15 +73,17 @@ so the gate is the same one.
 Only the public API: the symbols the report diff touches, their shapes, names
 and TSDoc. Four questions, each strict:
 
-1. **Naming.** The brief's vocabulary (button, input event, render
-   description, effect, frame, surface, key, dial, touch strip, slice, slot,
-   layout, device facts, scheduler) and the patterns the existing API set:
-   `defineX` authors data, `createX` mounts a live instance, `readonly`
-   interfaces for data, discriminated unions on `type` with `<Kind>Event` and
-   `<Kind>Description` members, `row` and `column` zero-indexed from the top
-   left, sizes in device pixels, methods in the domain's voice. A synonym for
-   a word the brief already fixed, or an Elgato SDK name for a concept the
-   brief names differently, is a finding.
+1. **Naming.** The brief's vocabulary (data, source, action, UI state,
+   message, the clock, beat, view, key, dial, container, touch strip, slice,
+   page, picture, part, role, style, surface, slot, device facts, scheduler)
+   and the patterns the existing API set: `defineX` declares a deck's data
+   and wiring, a lower-case factory (`key`, `dial`, `state`) makes a control
+   or a piece of UI state, a capitalised part (`Ring`, `Words`) is drawn in
+   JSX, `readonly` interfaces for data, `row` and `column` zero-indexed from
+   the top left, sizes in device pixels, methods in the domain's voice. A
+   synonym for a word the brief already fixed, or an Elgato SDK name for a
+   concept the brief names differently, is a finding. "Store" is not a word
+   of the model.
 2. **TSDoc.** Every exported symbol and every member has a doc comment that
    says what the type cannot: meaning in the deck's terms, units and ranges,
    invariants and what happens on misuse (`@throws`), defaults for optionals,

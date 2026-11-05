@@ -212,9 +212,6 @@ importers:
       '@liquideck/core':
         specifier: workspace:^
         version: link:packages/core
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:packages/layers
       '@liquideck/simulator':
         specifier: workspace:^
         version: link:packages/simulator
@@ -273,9 +270,6 @@ importers:
         specifier: workspace:^
         version: link:../../packages/core
     devDependencies:
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:../../packages/layers
       '@liquideck/plugin':
         specifier: workspace:^
         version: link:../../packages/plugin
@@ -285,6 +279,28 @@ importers:
       '@liquideck/testing':
         specifier: workspace:^
         version: link:../../packages/testing
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.0.5
+        version: 5.0.5(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  fixtures/acceptance-deck:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../../packages/core
+    devDependencies:
+      '@liquideck/testing':
+        specifier: workspace:^
+        version: link:../../packages/testing
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -298,9 +314,6 @@ importers:
         specifier: workspace:^
         version: link:../../packages/core
     devDependencies:
-      '@liquideck/layers':
-        specifier: workspace:^
-        version: link:../../packages/layers
       '@liquideck/plugin':
         specifier: workspace:^
         version: link:../../packages/plugin
@@ -322,12 +335,6 @@ importers:
 
   packages/core: {}
 
-  packages/layers:
-    dependencies:
-      dependency-cruiser:
-        specifier: 18.7.0
-        version: 18.7.0
-
   packages/plugin:
     dependencies:
       '@elgato/streamdeck':
@@ -339,6 +346,9 @@ importers:
       '@liquideck/secrets':
         specifier: workspace:^
         version: link:../secrets
+      '@liquideck/stream-deck-app':
+        specifier: workspace:^
+        version: link:../stream-deck-app
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -360,9 +370,18 @@ importers:
       '@liquideck/secrets':
         specifier: workspace:^
         version: link:../secrets
+      '@liquideck/stream-deck-app':
+        specifier: workspace:^
+        version: link:../stream-deck-app
       vite:
         specifier: 8.3.5
         version: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+
+  packages/stream-deck-app:
+    dependencies:
+      '@liquideck/core':
+        specifier: workspace:^
+        version: link:../core
 
   packages/testing:
     dependencies:
@@ -370,9 +389,9 @@ importers:
         specifier: workspace:^
         version: link:../core
     devDependencies:
-      '@liquideck/simulator':
-        specifier: workspace:^
-        version: link:../simulator
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
 packages:
 

@@ -1,0 +1,123 @@
+/**
+ * Tree transforms for the deck's style: a finished tree in another colour,
+ * its white in another colour, or dimmed.
+ *
+ * The style applies to the tree a control finished drawing, never to its
+ * props, so it needs only the paint conventions the parts follow (./parts.ts):
+ * colour lives in `fill`, `stroke` and gradient `stopColor`, black is the
+ * background and never a part's colour, and `none` and `url(#...)` paint
+ * through other nodes. Each transform is pure and returns a new tree.
+ */
+import type { Child, Color, Node, Paint } from "./tree.js";
+
+/** The paint attributes a node may carry, which the colour transforms rewrite. */
+const PAINT_ATTRIBUTES = ["fill", "stroke", "stopColor"] as const;
+
+/**
+ * Whether a paint is a colour: not `none`, not a gradient reference.
+ *
+ * @param paint - A paint attribute's value.
+ * @returns True for a hex colour.
+ */
+function isColor(paint: unknown): paint is Color {
+  return typeof paint === "string" && paint.startsWith("#");
+}
+
+/**
+ * Whether a colour is black, written short or long, with or without a full alpha.
+ *
+ * @param color - A hex colour.
+ * @returns True for black.
+ */
+export function isBlack(color: Color): boolean {
+  return ["#000", "#000000", "#000f", "#000000ff"].includes(color.toLowerCase());
+}
+
+/**
+ * Whether a colour is white, written short or long, with or without a full alpha.
+ *
+ * @param color - A hex colour.
+ * @returns True for white.
+ */
+function isWhite(color: Color): boolean {
+  return ["#fff", "#ffffff", "#ffff", "#ffffffff"].includes(color.toLowerCase());
+}
+
+/**
+ * A tree with every colour paint for which `replace` gives a new colour replaced by it.
+ *
+ * @param tree - The finished tree.
+ * @param replace - The new colour for a paint, or `undefined` to keep it.
+ * @returns The new tree.
+ */
+function repaint(tree: Node, replace: (color: Color) => Color | undefined): Node {
+  const node: Record<string, unknown> = { ...tree };
+  for (const attribute of PAINT_ATTRIBUTES) {
+    const paint: unknown = node[attribute];
+    if (isColor(paint)) {
+      const next = replace(paint);
+      if (next !== undefined) node[attribute] = next satisfies Paint;
+    }
+  }
+  if (tree.children !== undefined) node["children"] = tree.children.map((child: Child) => (typeof child === "string" ? child : repaint(child, replace)));
+  return node as unknown as Node;
+}
+
+/**
+ * A finished tree in another colour: every colour paint but black becomes
+ * `color`; `none` and gradient references stay, and the gradients' stops
+ * are recoloured with the rest.
+ *
+ * @example
+ * ```ts
+ * recolor(Words({ text: "19:15", label: "Mon 2 Nov", size: "large" }), "#a00000");
+ * ```
+ *
+ * @param tree - The finished tree.
+ * @param color - The colour to paint it in.
+ * @returns The recoloured tree.
+ *
+ * @public
+ */
+export function recolor(tree: Node, color: Color): Node {
+  return repaint(tree, (paint) => (isBlack(paint) ? undefined : color));
+}
+
+/**
+ * A finished tree with its white paint in another colour: white text and
+ * shapes become `color`, every other colour stays.
+ *
+ * @param tree - The finished tree.
+ * @param color - The colour white becomes.
+ * @returns The restyled tree.
+ *
+ * @public
+ */
+export function recolorWhite(tree: Node, color: Color): Node {
+  return repaint(tree, (paint) => (isWhite(paint) ? color : undefined));
+}
+
+/**
+ * A finished tree at a share of its opacity: its root's opacity multiplied
+ * by `factor`. An `animate` root, which has no static opacity, is wrapped in
+ * a `g` at `factor`.
+ *
+ * @example
+ * ```ts
+ * dim(Icon({ name: "bulb", color: "#ffe4ce", glow: 0.8, label: "desk" }), 0.5);
+ * ```
+ *
+ * @param tree - The finished tree.
+ * @param factor - The share of its opacity to keep, 0–1.
+ * @returns The dimmed tree.
+ *
+ * @public
+ */
+export function dim(tree: Node, factor: number): Node {
+  if (!OPAQUE_TAGS.has(tree.type)) return { type: "g", opacity: factor, children: [tree] };
+  const opacity = Math.round(("opacity" in tree && typeof tree.opacity === "number" ? tree.opacity : 1) * factor * 1000) / 1000;
+  return { ...tree, opacity } as Node;
+}
+
+/** The tags that take an opacity; an `animate` node and the gradient and clip definitions do not. */
+const OPAQUE_TAGS: ReadonlySet<Node["type"]> = new Set(["g", "rect", "circle", "ellipse", "line", "path", "polygon", "text", "tspan"]);

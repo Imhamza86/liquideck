@@ -1,0 +1,441 @@
+/**
+ * Polled sources on the live world. This module compiles a polled source's
+ * shape, checks each fetch's result, reads only declared secrets and scrubs
+ * those values from failures before logging or delivering them. It owns no
+ * deck state or scheduling: the runtime chooses when the live world fetches.
+ */
+
+import { schemaFor, schemaViolations } from "./schema.js";
+import type { ObjectSchema } from "./schema.js";
+import type { SecretStore } from "./secret-store.js";
+import type { DataOf, DataShape } from "./shape.js";
+import type { MissingSecret } from "./types.js";
+
+/**
+ * What a polled source's fetch is given: what it needs from outside that it
+ * must not read for itself.
+ *
+ * @typeParam Secret - The names of the secrets the source declares.
+ *
+ * @public
+ */
+export interface FetchContext<Secret extends string> {
+  /**
+   * The value of every secret the source declares, by name, read from the
+   * surface's secret store for this fetch: `secrets.mactsApiKey`. Has a
+   * value for every name the source declares and no other; no value is
+   * empty, because the fetch does not run while a secret is missing or
+   * stored empty. Empty for a source that declares none.
+   */
+  readonly secrets: Readonly<Record<Secret, string>>;
+}
+
+/**
+ * What {@link compileSource} takes of a polled source: the parts of
+ * `SourceSpec`, which documents each of them.
+ *
+ * @typeParam Shape - The shape of the data, inferred from `shape`.
+ * @typeParam Secret - The names of the secrets the source declares.
+ */
+export interface PolledSpec<Shape extends DataShape, Secret extends string = never> {
+  readonly name: string;
+  readonly shape: Shape;
+  readonly cadenceMs?: number;
+  readonly secrets?: readonly Secret[];
+  fetch(context: FetchContext<Secret>): Promise<DataOf<Shape>>;
+}
+
+/**
+ * A polled source as the live world mounts it: what {@link compileSource}
+ * makes of a spec.
+ *
+ * The shape has been compiled into the published {@link SourceDefinition.schema};
+ * the name and fetch are the author's. A definition holds no live data.
+ * Each live world mounts its own {@link Source}, so subscribers and fetch
+ * outcomes are never shared between running decks.
+ *
+ * @typeParam Data - The type of the data a fetch delivers.
+ */
+export interface SourceDefinition<Data> {
+  /** The source's name, for logs and failure messages. */
+  readonly name: string;
+
+  /**
+   * The JSON Schema of the data: a closed object requiring every field of
+   * the source's shape but those marked as possibly missing.
+   */
+  readonly schema: ObjectSchema;
+
+  /** How often the deck fetches, in ms: the spec's `cadenceMs`, or {@link DEFAULT_CADENCE_MS} when it named none. */
+  readonly cadenceMs: number;
+
+  /**
+   * The names of the secrets the source declares, in the order declared,
+   * each 1 to 64 letters and digits starting with a letter and none twice;
+   * empty when it needs none.
+   */
+  readonly secrets: readonly string[];
+
+  /**
+   * The spec's fetch, exactly as written. Callers other than
+   * {@link createSource} should prefer a live source's `refresh`, which
+   * reads the secrets and adds the error shape and the logging.
+   *
+   * @param context - The secrets the source declares, by name. Must hold a
+   * value for every name in {@link SourceDefinition.secrets}: the fetch
+   * reads each as present, and the type here cannot check it.
+   * @returns The data for one fetch.
+   */
+  fetch(context: FetchContext<string>): Promise<Data>;
+}
+
+/**
+ * Check the secret names a source or feed declares.
+ *
+ * @param who - What declares them, as its error names it: `Source "tasks"`.
+ * @param secrets - The declared names.
+ * @throws RangeError for a name that is not 1 to 64 letters and digits
+ * starting with a letter, or that is declared twice.
+ */
+export function checkSecretNames(who: string, secrets: readonly string[]): void {
+  for (const [index, name] of secrets.entries()) {
+    if (!SECRET_NAME.test(name)) {
+      throw new RangeError(`${who} declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "mactsApiKey".`);
+    }
+    if (secrets.indexOf(name) !== index) {
+      throw new RangeError(`${who} declares the secret ${JSON.stringify(name)} twice.`);
+    }
+  }
+}
+
+/**
+ * Compile a polled source's spec into the definition the live world mounts.
+ *
+ * The shape is compiled into the schema each fetch's result is checked
+ * against, and the cadence is settled.
+ *
+ * @param spec - The source's name, shape, fetch, secrets and cadence.
+ * @returns The definition, ready for {@link createSource}.
+ * @throws RangeError when `cadenceMs` is given and is not a positive number,
+ * or a secret's name is malformed or named twice, or the shape names a
+ * field only `?` or names one field twice, with and without its `?`.
+ */
+export function compileSource<const Shape extends DataShape, const Secret extends string = never>(
+  spec: PolledSpec<Shape, Secret>,
+): SourceDefinition<DataOf<Shape>> {
+  const cadenceMs = spec.cadenceMs ?? DEFAULT_CADENCE_MS;
+  if (!(cadenceMs > 0)) {
+    throw new RangeError(`Source ${JSON.stringify(spec.name)} needs a positive number of ms as its cadence; got ${String(spec.cadenceMs)}.`);
+  }
+  const secrets: readonly string[] = spec.secrets ?? [];
+  checkSecretNames(`Source ${JSON.stringify(spec.name)}`, secrets);
+  return {
+    name: spec.name,
+    schema: schemaFor(spec.shape),
+    cadenceMs,
+    secrets,
+    fetch: (context) => spec.fetch(context),
+  };
+}
+
+/**
+ * What a secret's name may be: letters and digits, starting with a letter,
+ * at most 64 of them. Such a name reads as a property in a fetch
+ * (`secrets.mactsApiKey`) and is safe for any store to keep it under, as a
+ * file name or a key, unchanged.
+ */
+const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+
+/**
+ * How often the deck fetches a polled source that named no cadence: every
+ * thirty seconds.
+ *
+ * Chosen for the data a deck key usually shows, counts and states from apps
+ * on the same machine, which a person reads at a glance and does not expect
+ * to move by the second; a fetch that often costs nothing noticeable. A
+ * source whose data warrants another rate names its own `cadenceMs`.
+ */
+export const DEFAULT_CADENCE_MS = 30_000;
+
+/**
+ * One delivery of data from a source.
+ *
+ * @typeParam Data - The type of the data, as the source's shape describes it.
+ */
+export interface DataEvent<Data> {
+  /** Discriminates a data event from a failure. */
+  readonly type: "data";
+  /** The data, conforming to the source's schema. */
+  readonly data: Data;
+}
+
+/**
+ * The one error shape: a refresh that produced no data.
+ *
+ * A failure is a value, not an exception. It reaches subscribers the same way
+ * data does, so whatever is downstream can show that its last data is stale
+ * rather than crash or show a zero it never received. The event is plain
+ * JSON-serialisable data, so a scenario can record one; the thrown value
+ * itself goes to the log, not here.
+ */
+export interface FailureEvent {
+  /** Discriminates a failure from a data event. */
+  readonly type: "failure";
+  /** Why there is no data, for a log or a person: the error's own message. */
+  readonly message: string;
+  /**
+   * The secret the fetch could not run without, when that is why: one the
+   * source declares that is not stored, or is stored empty. Absent for any
+   * other failure, a store that could not be read among them.
+   */
+  readonly missingSecret?: MissingSecret;
+}
+
+/**
+ * Everything a source emits: data, or a failure. Every refresh produces
+ * exactly one of these.
+ *
+ * @typeParam Data - The type of the data, as the source's shape describes it.
+ */
+export type SourceEvent<Data> = DataEvent<Data> | FailureEvent;
+
+/**
+ * One line of a source's log: which source, what it emitted, and for a
+ * failure, what was thrown or which violations were found.
+ *
+ * The event is the same value subscribers received, so the log and the deck
+ * never disagree about what happened.
+ */
+export interface SourceLogEntry {
+  /** The name of the source. */
+  readonly source: string;
+  /** The event the refresh produced. */
+  readonly event: SourceEvent<unknown>;
+  /**
+   * For a failure, the reason as the runtime saw it: the value the fetch
+   * threw, or the list of schema violations in the data. Absent for data.
+   */
+  readonly cause?: unknown;
+}
+
+/**
+ * Where a source's log lines go. The default writes to the console.
+ */
+export type SourceLog = (entry: SourceLogEntry) => void;
+
+/**
+ * Choices for mounting a source.
+ */
+export interface SourceOptions {
+  /**
+   * Where log lines go. Defaults to the console: data at debug level, a
+   * failure with its cause at error level.
+   */
+  readonly log?: SourceLog;
+
+  /**
+   * Where the secrets the source declares are read, on every refresh, so a
+   * secret stored while the deck runs is used from the next one. Defaults
+   * to a store holding nothing, so a source that declares secrets fails
+   * every refresh until a surface hands in a store.
+   */
+  readonly secretStore?: SecretStore;
+}
+
+/**
+ * A live source: one mounted polled source, delivering events to its subscribers.
+ *
+ * This is the whole of what anything downstream of a source may hold, and the
+ * live world requests a refresh when the runtime schedules one. The live
+ * source owns delivery and validation; it never chooses when a refresh is due.
+ *
+ * @typeParam Data - The type of the data, as the source's shape describes it.
+ */
+export interface Source<Data> {
+  /** The source's name. */
+  readonly name: string;
+
+  /** The source's published JSON Schema. */
+  readonly schema: ObjectSchema;
+
+  /** How often the deck refreshes this source, in ms; the definition's. */
+  readonly cadenceMs: number;
+
+  /**
+   * Hear every event the source emits from now on.
+   *
+   * @param listener - Called once per refresh with the event it produced.
+   * @returns A function that stops the listener hearing further events.
+   */
+  subscribe(listener: (event: SourceEvent<Data>) => void): () => void;
+
+  /**
+   * Fetch once and emit exactly one event: data when the fetch delivered data
+   * inside the schema, a failure otherwise. The event is logged, delivered to
+   * every subscriber, and returned. Never rejects on the fetch's account.
+   *
+   * @returns The event this refresh produced.
+   */
+  refresh(): Promise<SourceEvent<Data>>;
+}
+
+/**
+ * Mount a source definition as a live source.
+ *
+ * Each call is an independent instance with its own subscribers; mounting the
+ * same definition twice shares nothing but the definition.
+ *
+ * @param definition - The polled source to mount.
+ * @param options - Where the log goes and where the source's declared
+ * secrets are read; by default the console and a store that holds nothing.
+ * @returns A live source.
+ */
+export function createSource<Data>(definition: SourceDefinition<Data>, options: SourceOptions = {}): Source<Data> {
+  const log = options.log ?? logToConsole;
+  const store = options.secretStore ?? NO_SECRETS;
+  const listeners = new Set<(event: SourceEvent<Data>) => void>();
+
+  async function refresh(): Promise<SourceEvent<Data>> {
+    const outcome = await fetchOutcome(definition, store);
+    log(outcome.cause === undefined ? { source: definition.name, event: outcome.event } : { source: definition.name, ...outcome });
+    for (const listener of listeners) {
+      listener(outcome.event);
+    }
+    return outcome.event;
+  }
+
+  return {
+    name: definition.name,
+    schema: definition.schema,
+    cadenceMs: definition.cadenceMs,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    refresh,
+  };
+}
+
+/** What one fetch came to: the event to emit and, for a failure, why. */
+interface FetchOutcome<Data> {
+  readonly event: SourceEvent<Data>;
+  readonly cause?: unknown;
+}
+
+/** The store a source mounted without one reads: nothing is ever stored in it. */
+const NO_SECRETS: SecretStore = {
+  read: () => Promise.resolve(undefined),
+  howToStore: () => "This source was mounted with no secret store, so nothing can hand it one.",
+};
+
+/**
+ * Run the definition's fetch and turn whatever happens into one event. A secret
+ * the source declares that is not stored, or a store that cannot be read,
+ * becomes a failure naming the secret, and the fetch does not run. A throw,
+ * synchronous or rejected, becomes a failure with the error's message; data
+ * outside the schema becomes a failure quoting the violations. Every value
+ * a secret has is scrubbed from what a failure says and from its cause.
+ */
+async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore): Promise<FetchOutcome<Data>> {
+  const secrets: Record<string, string> = {};
+  for (const name of definition.secrets) {
+    let value: string | undefined;
+    try {
+      value = await store.read(name);
+    } catch (error: unknown) {
+      return {
+        event: { type: "failure", message: `${definition.name} could not read the secret ${JSON.stringify(name)}: ${describeError(error)}` },
+        cause: error,
+      };
+    }
+    if (value === undefined || value === "") {
+      const howToStore = store.howToStore(name);
+      return {
+        event: {
+          type: "failure",
+          message: `${definition.name} needs the secret ${JSON.stringify(name)}, which is not stored. ${howToStore}`,
+          missingSecret: { name, howToStore },
+        },
+      };
+    }
+    secrets[name] = value;
+  }
+  const scrub = scrubberOf(secrets);
+
+  let data: Data;
+  try {
+    data = await definition.fetch({ secrets });
+  } catch (error: unknown) {
+    return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
+  }
+  const violations = schemaViolations(definition.schema, data);
+  if (violations.length > 0) {
+    return {
+      event: {
+        type: "failure",
+        message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
+      },
+      cause: scrub.cause(violations),
+    };
+  }
+  return { event: { type: "data", data } };
+}
+
+/**
+ * What keeps a fetch's secrets out of a failure: text with every value
+ * replaced by the secret's name, and a cause cut down to text.
+ */
+interface Scrubber {
+  /** The text with every secret's value replaced by `[secret <name>]`. */
+  text(text: string): string;
+  /** The cause as the log may hold it. */
+  cause(cause: unknown): unknown;
+}
+
+/**
+ * The scrubber for one fetch's secrets. With none it changes nothing. With
+ * secrets, a cause keeps only what can be scrubbed: an error becomes a
+ * plain error with its name, message, stack and cause scrubbed, and any
+ * other value its scrubbed text, since an error's other properties (an
+ * HTTP client's copy of the request headers, say) may hold a secret.
+ */
+function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
+  const entries = Object.entries(secrets);
+  if (entries.length === 0) {
+    return { text: (text) => text, cause: (cause) => cause };
+  }
+  function text(raw: string): string {
+    return entries.reduce((scrubbed, [name, value]) => scrubbed.replaceAll(value, `[secret ${name}]`), raw);
+  }
+  function cause(raw: unknown, depth = 0): unknown {
+    if (Array.isArray(raw)) {
+      return raw.map((item: unknown) => cause(item, depth + 1));
+    }
+    if (!(raw instanceof Error)) {
+      return text(String(raw));
+    }
+    const plain = new Error(text(raw.message), depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {});
+    plain.name = raw.name;
+    if (raw.stack !== undefined) {
+      plain.stack = text(raw.stack);
+    }
+    return plain;
+  }
+  return { text, cause: (raw) => cause(raw) };
+}
+
+/** A thrown value as a failure message: an Error's message, anything else as text. */
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The default log: data at debug level, failures with their cause at error level. */
+function logToConsole(entry: SourceLogEntry): void {
+  if (entry.event.type === "failure") {
+    console.error(`[liquideck] source ${entry.source} failed: ${entry.event.message}`, ...("cause" in entry ? [entry.cause] : []));
+  } else {
+    console.debug(`[liquideck] source ${entry.source} delivered data`);
+  }
+}

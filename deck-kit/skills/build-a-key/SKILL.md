@@ -1,91 +1,476 @@
 ---
 name: build-a-key
-description: This skill should be used when building an agreed design into a LiquiDeck user project: adding a key, a flow or a source, wiring a key to a source, or binding a press to an action. It gives the walk through the project's layers, in order, from the source to a green `pnpm run check`.
+description: This skill should be used when building an agreed design into a LiquiDeck user project on `@liquideck/core`: adding a key, a dial, a strip layer, a container, a page or a source, wiring a key to data, or making a press change the world. It gives the walk through the project's places, in order, from the source to a green `pnpm run check` and `pnpm test`.
 ---
 
 # Build a key
 
-A LiquiDeck user project has four places under `src/`, one per layer, and the walk goes through them in order. Each layer is written by the role that owns it and tested on its own; nothing is written outside these places, and `pnpm run check:layers` names any import that crosses a layer.
+A user project on `@liquideck/core` has its code in a few places under
+`src/`, each written by the role that owns it (`the-model` has the table).
+The walk goes through them in this order, because each step is typed by the
+one before. Nothing is written outside these places.
 
 ## 0. Learn the API from what ships
 
-The authoring API is documented in the declaration file `@liquideck/core` ships (`node_modules/@liquideck/core/dist/index.d.ts`), with a doc comment on every symbol; `@liquideck/testing` documents the headless surface and the mock the same way. Read the symbols the step needs before writing it, and read the project's existing files in the same layer for the house style. The project's `README.md` says what each layer is for and what is already there.
+The authoring API is the declaration files `@liquideck/core` ships, with
+a doc comment on every symbol. `@liquideck/testing` documents the test
+deck the same way. Read the symbols a step needs before writing it, and read
+the project's existing files in the same place for the house style. The
+project's `README.md` says what is already there. `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`
+gives the model and its rules, and `${CLAUDE_PLUGIN_ROOT}/skills/draw-a-key/SKILL.md`
+covers what a key draws. `${CLAUDE_PLUGIN_ROOT}/examples/` is a small deck in
+this form, every file of which type-checks.
 
-## 1. The source (the curator)
+## 1. The source and its actions (the curator)
 
-`src/sources/<app>.ts`: one client per app with `defineSource`: a name, the shape of its data (the fields the keys will show, with their kinds), a cadence and a fetch. Each action the app offers is a sink: a function exported beside the source in the same file, not a part of `defineSource`, which the layout binds to a key's action. A date is `"date"`, and the fetch returns a `Date`. A field that may be missing ends in `?`, and the fetch says `undefined` for it, never `null`. For a task row whose client types a due date `Date | null`, the shape is `{ tasks: [{ title: "string", "due?": "date" }] }` and the fetch maps each task to `{ title: task.name, due: task.dueDate ?? undefined }`. Convert a client's other forms (an ISO string, `null`) in the fetch only where its published type says they arrive. The framework refuses an invalid `Date` or a missing field the shape did not mark, as it refuses any data outside the shape. A secret the fetch needs, such as an API key, is declared by name, `secrets: ["mactsApiKey"]`, and handed to it, `fetch: ({ secrets }) => …secrets.mactsApiKey`; the client reads no file and no variable for it. Business logic lives here: which tasks count as past due is the client's, not a key's. A failed fetch rejects; the runtime marks the last data stale, so the client never catches its way to a zero. A sink returns its promise and leaves failure to the framework: `export const openOmniFocus = (url: string) => run("open", [url]);`, where `run` is `promisify(execFile)` from Node. A rejection or a throw is reported with the action's name and the key that fired it, so the sink never catches or logs its own failure. Nothing waits for a sink, and it feeds nothing back to the key. Test: `test/<app>.test.ts` drives the client's own logic (which tasks count as past due) on data the test writes, and leaves the shape to the framework: it does not test `mockSource`, the source's name or the mock's failure event. A sink whose body is one call is proven by its key's test in step 5; a sink with real logic is tested through that logic, never by stubbing Node. Nothing touches the real app.
+`src/sources/<app>.ts`, one file per app:
 
-## 2. A flow, if the key has a mode (the designer)
+- **The source.** `defineSource` with a name, the shape of its data (the
+  fields the keys will show, with their kinds), a cadence, and a fetch.
+  `defineFeed` is for data pushed rather than polled.
+- **The name.** The name is the word the plugin's log, the test deck's
+  `logged` and the deck's refusals use for the source: `omnifocus: OmniFocus
+  is not running`. Write it, usually the export's own word. The deck cannot
+  take it from the export, because the packed plugin is one bundle that
+  keeps no export names, and a source made in a function has no export.
+  It is a label, not behaviour: a test of the source doesn't assert the
+  name on its own, though a `logged` line a test checks contains it. The
+  deck's one rule for it is that two sources may not share one.
+- **The cadence.** An exported constant, `<APP>_CADENCE_MS`, that the
+  source's `cadenceMs` reads. It is the one place the number lives: a test
+  that waits for a fetch imports it, and nobody restates it.
+- **The shape.**
+  - A date is `"date"`, and the fetch returns a `Date`, never its string.
+  - Which day a date falls on is `within(due, days(now))` (today) or
+    `within(due, days(now, 1, 3))` (the three days after today), from
+    `@liquideck/core`, never hand-written day arithmetic.
+  - A field that may be missing ends in `?`, and the fetch says `undefined`
+    for it, never `null`.
+  - A closed set of strings is `oneOf(...)`.
+  - Parse a client's date string with `parseDate(value)` from
+    `@liquideck/core`, before counting or filtering. Only `null` and
+    `undefined` mean no date. A valid `Date` is returned as is; invalid
+    dates, non-ISO strings and other types throw so the refresh fails.
+    Date-only strings mean local midnight of that calendar day;
+    date-times without an offset also mean local time.
+  - The deck refuses data outside the shape.
+- **The logic.** Business logic lives here: which tasks count as past due
+  belongs to the source, not to a key.
+- **A failed fetch rejects.** The deck keeps the last data and marks it
+  stale, so the source never catches its way to a zero.
+- **The actions.** The source's actions sit beside it, in `defineActions`.
+  Each is `action(run, { expect })`, and `expect` says what the data becomes
+  when it works.
+- **Opening.** Opening a URL is an action `@liquideck/core` ships,
+  `openUrl(url)`, macOS only; an app is opened through its URL scheme.
+  Nobody writes a process for it, and no action of the deck's own is named
+  `openUrl`. The app's URL is the source's knowledge, so name it here,
+  `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
+  `encodeURIComponent` around each value from data. Encoding leaves `.` and
+  `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
+  `omnifocus:///`), so refuse a value that can be one of them.
+  `openUrl` cannot observe whether the target app opened the intended item
+  after macOS accepts the URL. Never promise an automatic fallback for that
+  failure; offer a separate gesture for a manual fallback.
+- **Secrets.** A secret is declared by name, `secrets: ["mactsApiKey"]` on
+  the source or once on the action group, and handed to the fetch or the
+  run as `secrets.mactsApiKey`. The source reads no file and no variable for
+  it.
 
-Only when something changes what an input does: a dial that adjusts one thing until pressed and then another, a key that expands into a row of keys and gives it back. `src/flows/<name>.ts` with `defineFlow`: a reducer, its children, the actions it fires by name and payload kind, and a pure `surface`. A value a key shows is not a flow; it is a button.
-
-## 3. The button (the designer)
-
-`src/buttons/<design>.ts`, one design per file, in one of three forms. Write what the design says and nothing else: the colour, the label, the text, what stale looks like, what a press fires. The button names no source and no sink.
-
-A key that shows its source's data and keeps nothing else, such as a count, uses `defineDataButton`. It has no initial state and no copying of data into state. `render` gets the last data, or `undefined` before the first, and writes what each looks like. `onPress` fires actions and returns nothing:
+From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
 
 ```ts
-export const pastDue = defineDataButton({
-  accepts: { pastDue: "integer" },
-  actions: { open: "string" },
-  onPress: (press, act) => { if (press.type === "hold") act.open("past due"); },
-  render: (counts, { stale }) => ({
-    type: "ring",
-    color: "#ff3b30",
-    text: counts ? String(counts.pastDue) : "…",
-    label: stale ? "past due (stale)" : "past due",
-    glow: counts?.pastDue ? 1 : 0,
-  }),
+/**
+ * The three lists as OmniFocus holds them at `now`. The fetch is this
+ * function and one call of it, so the logic is a function a test can call.
+ * `query` is the client's call, taken as a parameter with no default: the
+ * fetch hands the real call (built from `secrets` when the client needs a
+ * key), and a test hands a stand-in and checks what the lists ask for and
+ * what they make of the answer, with no module mocked.
+ */
+export async function listsAt(now: Date, query: typeof queryTasks) {
+  // The SDK's own-date predicates would discard inherited deadlines before
+  // projection. Select the effective field and request the complete list.
+  const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));
+  if (result.kind !== "list") throw new Error(`OmniFocus answered a ${result.kind}, not a list`);
+  if (result.hasMore) throw new Error("OmniFocus returned an incomplete task list");
+  const today = days(now);
+  const soon = days(now, 1, 3);
+  /** One dated task, with the client's string converted at the source boundary. */
+  type DatedTask = { id: string; title: string; due: Date };
+  const lists: Record<List, DatedTask[]> = { pastDue: [], dueToday: [], dueSoon: [] };
+  for (const each of result.items) {
+    // 0.8.0 projects this field but its OFTask type omits it. Refuse an
+    // absent projection rather than treating every task as having no date.
+    if (!("effectiveDueDate" in each)) throw new Error("OmniFocus did not return effectiveDueDate");
+    const due = parseDate(each.effectiveDueDate);
+    if (due === undefined) continue;
+    const item = { id: each.id, title: each.name, due };
+    if (due < now) lists.pastDue.push(item);
+    else if (within(due, today)) lists.dueToday.push(item);
+    else if (within(due, soon)) lists.dueSoon.push(item);
+  }
+  return lists;
+}
+
+/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
+export const omnifocus = defineSource({
+  name: "omnifocus",
+  cadenceMs: OMNIFOCUS_CADENCE_MS,
+  shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
+  fetch: () => listsAt(new Date(), queryTasks),
 });
 ```
 
-Keys that differ only in data, the field each shows and what is each one's own such as a colour and a label, use `defineDataButtonSet`, in one file named for the design. Each key is named by its field and written as its data; the look is written once and handed the field's value, the freshness and the key's own data:
+Before writing the actions, apply the rule from `the-model`: anything that
+must later be undone lives in the world as data. Write the record and the
+source that reads it back here, not as UI state in a key.
+
+Test the fetch through a function, never a module mock. A source's `fetch` is
+not reachable from a test: `defineSource` keeps it for the runtime, and the
+test deck serves each source's data instead of running it. So the fetch is one
+line, `fetch: () => listsAt(new Date(), queryTasks)`, and the logic is the
+exported function it calls. That function takes the clock and the client's call
+as parameters, the call typed from the client (`query: typeof queryTasks`),
+never as a type of your own. A client built from `secrets` is built inside `fetch`, which hands its call
+to the logic function; no factory takes the key. A deck test uses
+`serving(source, data)`, which never runs the fetch; see [the source](../../examples/src/sources/account.ts)
+and [its test](../../examples/test/account.test.tsx). `test/<app>.test.ts`
+hands the function the date and a stand-in for the call, written in the test
+and typed with the client's own exported types (a `Pick` of its `Task` for
+what the logic reads), never a restated interface. It checks what the function
+asked the client for (the windows of "past due" and "due soon") and what it
+made of the answer (a missing due date, a refusal that rejects). That is the
+one test that exercises the call into the client, and the one line of wiring
+left untested is the fetch. Do not `vi.mock` the client's module: it is seven
+lines of stub for a call the parameter already lets the test replace, and the
+mock hides a change in the client's own types that the stand-in, typed as the
+real call, catches. A source that only forwards the client's answer, with no
+logic of its own, has nothing to test and needs no function. A test never
+reaches the user's real app.
+
+## 2. The deck's UI state, if more than one control reads it (the designer)
+
+`src/state/<name>.ts`, made at module scope, so the owner is the deck. Only
+state that more than one control reads goes here. State that only one
+control reads stays beside it in `src/keys/`, never in `src/state/`: in that
+key's factory (step 3) when each placement keeps its own, in its `content`
+(step 4) when it is a container's, and at module scope in the control's own
+file when the deck has one value that only this control reads (`dismissed` in
+`src/keys/toast.tsx`). A second control that comes to read it moves it to
+`src/state/`. `liquideck-testing places` allows `state(...)` in both places
+and does not count readers, so this rule is the guide's. Each handler is pure. A revert after idle
+is derived from a `touchedAt`, as `the-model` says, and a moment that ends a
+value is an `expires`.
+
+## 3. The key (the designer)
+
+`src/keys/<design>.tsx`, one design per file. `key({ read, role, show, tap,
+hold, down, up })`:
+
+- `read` takes from the view what the key needs: `view.data(source)`,
+  `view.state(state)`, `view.now`, `view.page`. Return one value, the whole of
+  what `show` and the presses need. Write it first. If the first fetch fails,
+  `view.data(source).value` is still `undefined` and `stale` is `true`:
+  draw the missing value and the stale mark together. While the first
+  fetch is pending, `stale` is `false`.
+- `show` draws from that value alone, as `draw-a-key` says, with the look as
+  a table when it depends on a status.
+- `tap` and `hold` return effects. A release before `HOLD_MS` is a tap and
+  does `tap`; a release at or after it is a hold and does `hold`. A key with
+  no `hold` does its `tap` on a hold, so a key with only a `tap` runs it on a
+  hold too; to make a hold do nothing, give `hold: []`. A key with only a
+  `hold` does nothing on a tap. A press is an action (`openForecast()`), a
+  message (`cascade.ring(list)`), a list of them in order, or nothing. It
+  may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
+- **Which gesture opens an app.** A key that shows something opens its app
+  on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
+  in the cascade, and its hold opens OmniFocus. A key whose only job is to
+  open (the cascade's Open, a key that opens a web page) opens on a `tap`. Opening takes the
+  user away from the deck and to another window, so it goes on the
+  deliberate press unless opening is what the key is for.
+- `role` names the key's role for the deck's style. Leave it out when the
+  deck has no style (`arc` says when it should).
+
+A dial is `dial({ read, role, show, turn, press, hold, tap })`. `turn` is
+handed the ticks, and `step(value, ticks, range)` keeps a number within a
+range. `show` draws the dial's own 200 × 100 slice of the strip, and `tap` is a tap on it. A strip layer is
+`stripLayer({ read, show, tap })`. While `show` returns a tree, it covers
+the strip and takes every tap on it.
+
+A key that needs its own state is a factory that makes it, so each call is
+a key with its own. A key that shares state is handed it. Say which the
+design means before writing it (`the-model`, "Coupling is where state is
+made").
+
+## 4. A container, if keys appear over part of a page (the designer)
+
+`container({ area, shows, content })` in `src/keys/`: an area of rows and
+columns, the item it shows for (or `undefined` while closed), and the keys
+for an item. It is keyed by the item, and state made in `content` is its own.
+
+## 5. The deck (the designer)
+
+`src/deck.ts`, the default export:
+
+- `page(name, placements)` is a page.
+- `at(row, column, key)`, `across(row, column, keys)` and `columns(row,
+  column, keyColumns)` place controls, by row and column from 0.
+- `showPage(name)` is the effect that shows a page.
+- `defineDeck({ device, pages, start, dials: { 1: …, 6: … }, strip, style })`
+  is the deck. `style` is optional: leave it out until the deck has a reason
+  for one, and delete the starter counter when the first real key is placed
+  (`arc`, "The starter and the style").
+- The deck refuses at start a placement that overlaps another (except a
+  container over keys), a page name no page has, and the two refusals of
+  `the-model`.
+
+From [`src/deck.ts`](../../examples/src/deck.ts):
 
 ```ts
-export const { pastDue, dueToday, dueSoon } = defineDataButtonSet({
-  kind: "integer",
-  buttons: {
-    pastDue: { color: "#ff3b30", label: "past due" },
-    dueToday: { color: "#ff9500", label: "due today" },
-    dueSoon: { color: "#ffcc00", label: "due soon" },
-  },
-  actions: { openForecast: "none" },
-  onPress: (_press, act) => act.openForecast(),
-  render: (count, { stale }, { color, label }) => ({
-    type: "ring",
-    color: count ? color : "#8e8e93",
-    text: count === undefined ? "…" : String(count),
-    label: stale ? `${label} (stale)` : label,
-    glow: count ? 1 : 0,
-  }),
+/**
+ * The deck: Work and Tasks, dial 6 and the strip. Work has the three rings
+ * and the focus and Night keys on row 0, and the cascade over row 1 while a
+ * ring has it open; Tasks has the grid, one armed state per column.
+ */
+import { STREAM_DECK_PLUS_XL, across, at, defineDeck, page } from "@liquideck/core";
+import { cascadeRow } from "./keys/cascade.js";
+import { focusDial, focusKey } from "./keys/focus.js";
+import { perColumn } from "./keys/grid.js";
+import { nightKey } from "./keys/night.js";
+import { goTo } from "./keys/pages.js";
+import { ring } from "./keys/rings.js";
+import { toast } from "./keys/toast.js";
+import { style } from "./style.js";
+
+const work = page("work", [
+  across(0, 0, [ring("pastDue"), ring("dueToday"), ring("dueSoon"), focusKey, nightKey]),
+  at(1, 0, cascadeRow),
+  at(3, 8, goTo("tasks")),
+]);
+
+const tasks = page("tasks", [perColumn, at(3, 8, goTo("work"))]);
+
+export default defineDeck({
+  device: STREAM_DECK_PLUS_XL,
+  pages: [work, tasks],
+  dials: { 6: focusDial },
+  strip: toast,
+  style,
 });
 ```
 
-Each is placed in the layout on its own, with its own sinks. A press that fires with what is the key's own reads it from the third argument: `onPress: (_press, act, { label }) => act.open(label)`.
+## 6. Tests on the test deck (both roles, their own places)
 
-When a refresh fails the framework keeps the last data and hands `render` the `stale` flag; it draws no mark of its own, so the stale frame is whatever `render` writes for it, the last data still shown.
+`test/<design>.test.tsx` starts the whole deck headless with `startDeck(deck,
+{ at, data })`: at a fixed local time, with the data each source serves as
+`serving(source, data)`. `serving` types the data by the source's shape, so a wrong field is a
+compile error.
+- **One start, named once.** When most of a file's tests start the deck the
+  same way, write that start once at the top of the file:
+  `const started = () => startDeck(deck, { at, data })`, with a comment
+  saying the world it starts in ("the deck on a weekday morning, with
+  OmniFocus answering the test lists"). Each test then begins
+  `const live = await started();`. A test that starts differently (before
+  the first data, at night, with a secret missing) calls `startDeck` itself,
+  so the difference is in that test's own line. Keep `started` without
+  parameters: a parameter that changes some of the data has to decide what
+  happens to the rest, and that rule would then live in a helper the reader
+  must open. `@liquideck/testing` has no API for this on purpose. The line
+  is as short as one would be, and only the file can say what its tests
+  share.
+- **Reading a control.** `live.key(row, column)`, `live.dial(n)` and
+  `live.strip` read what a control shows now. `shows` is its tree after the
+  style. Animations are declared there, not evaluated. `texts` is the text
+  in it, in order.
+- **What a control looks like.** A picture drawn from the parts is compared
+  whole: `expect(live.key(0, 0).shows).toEqual(<Ring … />)`, the part's own
+  tree written from the design. A picture of the deck's own is compared
+  through its projection, `projectTree(shows)` from `@liquideck/core`,
+  which reduces the tree to what it means without its coordinates:
+  - `texts`: the words, in drawing order;
+  - `color`: the main colour, its first paint that is not black;
+  - `glow`: the halo's opacity, 0 without one;
+  - `textOpacity`: how dimmed it is, the opacity its first words are drawn
+    at, from 0 to 1, and `undefined` when it has none;
+  - `moves`: how its first animation is timed, `undefined` when still.
 
-An action that carries nothing is declared `"none"` and fired with no argument: `actions: { openForecast: "none" }` and `act.openForecast()`, bound at the layout to a sink that takes nothing. A test sees it fired as `{ action: "openForecast" }`, with no payload. Never invent a payload for it.
+  Use `toEqual` when the design says every field, and `toMatchObject` with
+  the fields it names. Never search a tree for a look: not
+  `JSON.stringify(shows)`, and not `keySvg(shows)` searched for an
+  attribute. A string search couples the test to how the picture is drawn,
+  passes on a paint the picture no longer shows, and cannot say which part
+  is dimmed.
+- **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
+  `press()` and `touch()`. `live.serve(source, data)` sets what a polled
+  source's fetches answer, and `live.fail(source, message)` makes them fail
+  until the next `serve`. The deck sees either at its next fetch, as it
+  would from the real source: one still open is answered at once (before
+  the source first answers), and otherwise the deck fetches again one
+  cadence later, so `live.advance(OMNIFOCUS_CADENCE_MS)`, the source's
+  exported cadence and never a number typed again, or now on `live.replug()`. `live.emit(feed, event)` delivers an
+  event to a feed, and `live.disconnect(feed)` drops its connection: the feed
+  is stale until the deck connects again a second later (`live.advance(1_000)`).
+- **The clock.** `live.advance(ms)` moves it. Expiries, `after`s, fetches
+  and reconnections happen on the way, on the beat.
+- **Actions.** Every action is recorded in `live.fired` and none runs, so
+  nothing real is touched. A recorded run stays open, with its expected
+  change laid over the data. `live.failRun(action, message)` fails the
+  oldest open run, and its change drops. The next `serve` of the source
+  settles it as worked, and the change comes off at the deck's next fetch.
 
-A key that shows a date gets a `Date`, and a field marked `?` arrives as `undefined` when the source has none, so `render` says what that looks like: `text: task.due ? task.due.toLocaleDateString() : "no date"`. The compiler refuses a render that reads such a field as always there.
+Assert what the design says, written by hand: the picture before the first
+data, with data, when the source fails and goes stale, what a press fires,
+what an expected change shows at once and what a refusal puts back. Expected
+values come from the design, never from running the code and copying what
+came out.
 
-A key that keeps state of its own (a toggle, a step it has reached) uses `defineButton`: its initial state, how an input event changes the state, its actions, and `render` from state and freshness to a frame.
+From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
 
-## 4. The layout entry (the designer)
+```tsx
+/**
+ * The rings, as the design says: each list's count in its colour, lit when
+ * there is a count and breathing for past due; "…" before OmniFocus first
+ * answers; the last counts marked stale when it stops answering; Forecast
+ * on a hold. Every expected tree is written from the design.
+ */
+import { Ring } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
+import { describe, expect, it } from "vitest";
+import deck from "../src/deck.js";
+import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
+import { LISTS } from "./data.js";
 
-`src/layout.ts`: the key's slot, its button, the source that feeds it (`source:`), and the sink each action reaches (`actions:`), bound to the client's action. A flow is placed on a dial, or on a home key with the region it may borrow. The compiler checks the source against what the button accepts and the sinks against the actions it declares, so a mismatch is an error on the layout line.
+/** The deck on a weekday morning, with OmniFocus answering the test lists. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
 
-## 5. Tests against the mock (both roles, their own layers)
+describe("the rings", () => {
+  it("shows each list's count in its colour", async () => {
+    const live = await started();
+    expect(live.key(0, 0).shows).toEqual(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />);
+    expect(live.key(0, 1).shows).toEqual(<Ring color="#ff9500" text="0" label="due today" glow={0} />);
+  });
 
-`test/<key>.test.ts` starts the whole layout on the headless deck with the data each source serves, `const deck = await startHeadlessDeck(layout, { data: [serving(omnifocus, { pastDue: 3, dueToday: 5, dueSoon: 7 })] })` from `@liquideck/testing`, and reads each key at once, naming the kind its button renders, `deck.key(pastDue).rendered("ring")`, with no helper and no wait. `serving` types the data by the source's shape, so a wrong field is a compile error. It asserts the render descriptions written by hand from the design: the frame before the first data (`createHeadlessDeck(layout)`, which starts nothing), the frame with data, the frame when the source fails and the data goes stale, what a hold fires. Expected values come from the design, never from running the code and copying what came out.
+  it("waits with … for the first data, and keeps the last counts, marked stale, when OmniFocus stops answering", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="…" label="due soon" glow={0} />);
 
-The mount stands in for everything on its own: every source becomes a quiet `mockSource`, and every sink a recorder that does nothing else, so a test writes no stand-ins by hand and nothing real runs. A source that fails before any data is `failing: [omnifocus]`; one that fails after it is `deck.source(omnifocus).fail("OmniFocus is not running")`, then `await deck.advance(omnifocus.cadenceMs)`. Name a key by its button, `deck.key(pastDue).fired`, and by its slot only when the layout places that button twice. To prove a press whose sink fails, name the sink in `failing: [openOmniFocus]`, `await deck.advance(0)`, and read `deck.key(pastDue).failed`; a recorder never fails otherwise. That is the whole test of a sink whose body is one call. A test reaches a real source or sink only by asking for it by name, `real: [openOmniFocus]`, and never for a real app. A real source that declares a secret is handed a stand-in value, or the one the test supplies, `secrets: { mactsApiKey: "test key" }`; the user's store is read only when handed in, `real: [source], secretStore: userSecrets` with `userSecrets` from `@liquideck/secrets`. On the simulator the same stand-ins come from `createStandIns(layout)`, spread into `createSimulator`.
+    await live.serve(omnifocus, LISTS);
+    await live.fail(omnifocus, "OmniFocus is not running");
+    // The deck sees the failure at its next fetch, one cadence later.
+    await live.advance(OMNIFOCUS_CADENCE_MS);
+    expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
+  });
 
-## 6. `pnpm run check` in the project
+  it("opens Forecast on a hold", async () => {
+    const live = await started();
+    await live.key(0, 0).hold();
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
+  });
+});
+```
 
-Types, the layer check and the tests, green, before anything is said to be done. A failure in `check:layers` is a file in the wrong layer or an import across one, and the fix is to move it, not to widen a rule.
+From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
+
+```ts
+  it("draws dial 6's meter in the timer's colour, dim until the timer runs", async () => {
+    const live = await started();
+    expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, textOpacity: 0.45, moves: undefined });
+
+    await live.key(0, 3).tap();
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["focus 25:00"], color: "#5e5ce6", textOpacity: 1 });
+
+    await live.dial(6).press();
+    expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", textOpacity: 0.45 });
+  });
+```
+
+From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
+
+```ts
+/**
+ * The cascade, as the design says: a tap on a ring lays its list over
+ * row 1; a tap on a task offers Done, Open and Back; Done hides the task at
+ * once, because `completeTask` expects it gone, and a refusal brings it
+ * back; Open opens the task in OmniFocus and closes the row. Twenty seconds
+ * with no tap closes the row.
+ */
+import { serving, startDeck } from "@liquideck/testing";
+import { describe, expect, it } from "vitest";
+import deck from "../src/deck.js";
+import { completeTask, omnifocus } from "../src/sources/omnifocus.js";
+import { LISTS } from "./data.js";
+
+/** The deck on a weekday morning, with OmniFocus answering the test lists. */
+const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+
+const words = (texts: readonly string[]) => texts.join(" ");
+
+describe("the cascade", () => {
+  it("hides a task at once on Done, and shows it again when OmniFocus refuses", async () => {
+    const live = await started();
+    await live.key(0, 0).tap();
+    expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
+
+    await live.key(1, 0).tap();
+    await live.key(1, 1).tap();
+    expect(live.fired).toEqual([{ action: "completeTask", payload: "a" }]);
+    expect(words(live.key(1, 0).texts)).toContain("Call the bank");
+    expect(words(live.key(0, 0).texts)).toContain("1");
+
+    await live.failRun(completeTask, "OmniFocus is not running");
+    expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
+  });
+
+  it("opens the task in OmniFocus on Open, and closes the row", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+    await live.key(0, 0).tap();
+    await live.key(1, 0).tap();
+    await live.key(1, 2).tap();
+    expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///task/a" }]);
+    expect(live.key(1, 0).shows).toBeNull();
+  });
+
+  it("closes 20 s after the last tap in it", async () => {
+    const live = await started();
+    await live.key(0, 0).tap();
+    await live.advance(20_000);
+    expect(live.key(1, 0).shows).toBeNull();
+  });
+});
+```
+
+## 7. `pnpm run check` and `pnpm test` in the project
+
+Types and places, then the tests, green, before anything is said to be done.
+`pnpm run check` runs the types and the places; `pnpm test` runs the tests, and
+the project's `check` does not. The
+places are checked by `liquideck-testing places`, from `@liquideck/testing`,
+which the project's `check:places` script runs:
+
+```bash
+pnpm run check
+pnpm test
+```
+
+It names each break with the file, the line, the rule and where the thing
+belongs, and it holds the project to these rules:
+- every module under `src/` is in one of the places;
+- a source imports no key, state, roles, style or deck, not even a type;
+- each part is made in its place: sources, feeds and actions in
+  `src/sources/`, controls in `src/keys/`, UI state in `src/state/` or, beside the
+  one control that reads it, in `src/keys/`, and the roles, the style, the
+  pages and the deck in their own files;
+- only a source or an action imports `child_process`, `http`, `https` or
+  `http2`, or calls `fetch`. A process or a request made through another
+  package passes the check, and still belongs in a source.
+
+Before you say you are done, also read your imports for what the check
+cannot see: a key imports only the sources and actions it reads and fires.
 
 ## Throughout
 
-Every line that exists to satisfy the framework rather than to express the design, and would read the same in any deck, is written as short as the API allows and listed in the report: those lines are LiquiDeck's findings, and the user is not told about them, the project is.
+Every line that exists to satisfy the framework rather than to express the
+design, and would read the same in any deck, is written as short as the API
+allows and listed in the report. Those lines are LiquiDeck's findings. The
+user is not told about them; the project is.

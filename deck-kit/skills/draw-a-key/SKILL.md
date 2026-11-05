@@ -1,0 +1,357 @@
+---
+name: draw-a-key
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
+---
+
+# Draw a key
+
+What a control draws is a tree of nodes. It is a curated subset of SVG, plus
+one framework node, `animate`, that the deck evaluates against its clock.
+Every control's `show` is a pure function of what `read` returned, so a
+picture depends only on the data, the UI state and the clock the control
+read. `null` is a blank key, or a strip layer that is not showing.
+
+A key draws into 144 × 144, a dial's slice of the strip into 200 × 100, and the
+strip layer into 1200 × 100, which the deck cuts into the six slices. Nothing
+may cross a slice boundary on the device.
+
+## The frame form
+
+Pictures are written as JSX. The project's `tsconfig.json` sets `"jsx": "react-jsx"` and `"jsxImportSource": "@liquideck/core"`, and a file that draws ends in `.tsx`. There is no React and no runtime dependency. `<rect width={10} height={10} />` is the node `{ type: "rect", width: 10, height: 10 }`, and `<Ring … />` is exactly `Ring({ … })`. Children are flattened, and the nothing a condition yields (`false`, `null`, `undefined`) is dropped, so `{count > 0 && <path … />}` draws the path only when there is a count. There are no hooks: a component is a function from props to a node.
+
+The elements are `g`, `rect`, `circle`, `ellipse`, `line`, `path`, `polygon`,
+`text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop` and
+`clipPath`. They share paint (`fill`, `stroke`, `strokeWidth`,
+`strokeLinecap`, `strokeDasharray`), `opacity`, a static `transform` and a
+`clipPath`. Colours are hex. A face component types a colour it takes as
+`Color` (`#${string}`) from `@liquideck/core`, or as `Paint` when it may
+also be `"none"` or a gradient. A plain `string` is refused by `fill` and
+`stroke`, so a props type that says `string` does not compile. There is no canvas: anything the parts do not
+draw is drawn as shapes, and even a game is many small positioned shapes.
+
+## The parts
+
+Draw with the framework's parts first. They follow the paint conventions the
+deck style relies on:
+
+- `Ring`: a ring in a colour with text inside and a label beneath. `glow` 0
+  is dim and 1 is lit; `breathe` is a period.
+- `Icon`: a named icon, with a label beneath and an optional mark above.
+- `Words`: text fitted to the key, wrapped to three lines at most, with an
+  optional label.
+- `Lines`: a strip slice's lines of text, with an optional tint and bar.
+- `Animate` and `Breathe`: motion (below).
+
+A picture the parts do not draw is a component of your own, written once
+and drawn by every control that needs it. Draw it on the key's black, with
+no background rectangle of its own, and paint first what is in the
+picture's colour: the deck style's `recolor` repaints every paint but
+black, and a test reads the picture's main colour as its first paint that
+is not black, so a tinted or grey background would be both. Draw it dimmed
+with an `opacity` on a group around it, so a test reads it as dimmed. A
+test asserts its look through its projection (`build-a-key`, step 6):
+
+From [`src/keys/meter.tsx`](../../examples/src/keys/meter.tsx):
+
+```tsx
+export function Meter({ share, color, text, lit }: { readonly share: number; readonly color: Color; readonly text: string; readonly lit: boolean }) {
+  return (
+    <g opacity={lit ? 1 : DIM}>
+      <path d={arc(1)} stroke={color} opacity={TRACK} strokeWidth={10} strokeLinecap="round" fill="none" />
+      {share > 0 && <path d={arc(Math.min(share, 1))} stroke={color} strokeWidth={10} strokeLinecap="round" fill="none" />}
+      <text x={100} y={96} textAnchor="middle" fontSize={18} fill="#ffffff">
+        {text}
+      </text>
+    </g>
+  );
+}
+```
+
+## A look that varies by a status is a table
+
+> When a key's look depends on a status, write a table from each status to
+> its look (colour, label, glow, motion) and draw one shape from the row;
+> keep conditionals for values that are not a status, such as a zero count
+> or a stale mark.
+
+Write the table as its rows and end it with `as const`. Give it no type:
+TypeScript infers one from the rows, and `as const` keeps each colour a
+`Color` rather than a `string`. There is no union of the statuses and no
+row type to declare. The lookup still checks the table: a status the table
+misses does not compile where the key looks it up, and a field the key
+reads must be in every row, so a row with nothing to say for it writes
+`undefined`. With a status read from the world as `oneOf(...)`, the lookup
+needs no cast:
+
+From [`src/keys/focus.tsx`](../../examples/src/keys/focus.tsx):
+
+```tsx
+const STATUS = {
+  stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
+  running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
+  paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },
+  done: { color: "#34c759", label: "focus", lit: true, breathe: 600 },
+} as const;
+
+/** "25:00" for a length in milliseconds, rounded up to the second. */
+const mmss = (ms: number) => {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+/** What both views read: the status, the time left and the length set, from the record, dial 6 and the clock. */
+const readFocus = (view: View) => {
+  const record = view.data(focus).value ?? { endsAt: undefined, pausedLeftMs: undefined };
+  const minutes = view.state(focusLength);
+  return { status: focusStatus(record, view.now), left: leftMs(record, minutes, view.now), lengthMs: minutes * 60_000 };
+};
+
+type Timer = ReturnType<typeof readFocus>;
+
+/** Start when stopped or done, pause when running, resume when paused. */
+const startPause: Press<Timer> = ({ status, left }, view) =>
+  status === "running" ? pauseFocus(left) : startFocus({ endsAt: new Date(view.now.getTime() + left) });
+
+export const focusKey = key({
+  read: readFocus,
+  role: roles.focus,
+  show: ({ status, left }) => {
+    const { color, label, lit, breathe } = STATUS[status];
+    return <Ring color={color} text={status === "done" ? "done" : mmss(left)} label={label} glow={lit ? 1 : 0} breathe={breathe} />;
+  },
+  tap: startPause,
+  hold: resetFocus(),
+});
+```
+
+Keys that differ only by which list, light or app they show are one factory
+with one table, not one file each. A change to the look is then one edit.
+The table names the keys: the factory takes `keyof typeof` the table, so the
+names are written once, as the table's rows. A name the table lacks does not
+compile where `src/deck.ts` calls the factory, and a name the source lacks
+does not compile where the key reads the source. `src/deck.ts` places each
+key by calling the factory with its name, never by mapping over the table,
+so the deck says which key sits where:
+
+From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
+
+```tsx
+const RINGS = {
+  pastDue: { color: "#ff3b30", label: "past due", breathe: 1200 },
+  dueToday: { color: "#ff9500", label: "due today", breathe: undefined },
+  dueSoon: { color: "#ffcc00", label: "due soon", breathe: undefined },
+} as const;
+
+export function ring(list: keyof typeof RINGS) {
+  const { color, label, breathe } = RINGS[list];
+```
+
+From [`src/deck.ts`](../../examples/src/deck.ts):
+
+```ts
+  across(0, 0, [ring("pastDue"), ring("dueToday"), ring("dueSoon"), focusKey, nightKey]),
+```
+
+When a union of the names already exists because more than one file uses
+them, such as the lists a source, a state and a column share, the factory
+takes that union and the table is still written without a type. A table
+whose rows hold functions that take arguments is the one that has a type,
+so the functions' parameters are typed from it: the deck style below.
+
+## A date on a key
+
+A date on a key is written the same way on the device, in the simulator and
+in a test, so a reader of the code can say what the key shows:
+
+- **Against the deck's clock.** Read `view.now` and compare with `days` and
+  `within` from `@liquideck/core`: `within(due, days(now))` is today,
+  `days(now, 1)` tomorrow, `days(now, 2, 6)` the rest of the week. They read
+  no clock of their own, so a test that starts the deck at a time fixes the
+  label. Never `new Date()` in a key, and no hand-written day arithmetic.
+- **In the local zone.** `days`, `Intl.DateTimeFormat` with no `timeZone`,
+  and a test deck's `at` are all the zone of the process running the deck:
+  the user's Mac on the device. Never write a moment with `toISOString()`
+  or in UTC on a key.
+- **In a named locale.** Never call `toLocaleDateString()`,
+  `toLocaleTimeString()` or `Intl.DateTimeFormat` without a locale. Node
+  takes its default from `LANG`, which the plugin's environment lacks, so on
+  the device the default is `en-US` whatever the Mac's region, while a test
+  run in a terminal writes the developer's. Name the locale of the deck's
+  words once (`"en-US"` for a deck labelled in English) and use it for
+  every date.
+- **Short enough to fit.** A label is one line (a `Ring`'s takes a second
+  only after a `\n`): it holds 11 characters at its full size, shrinks to
+  fit up to 20, and is then cut with `…`. `Words` text at its normal size
+  holds 6 characters a line before it shrinks. Prefer the
+  word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
+  the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only
+  when the design asks for it, the year only when it is not this year, and
+  never seconds.
+
+From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
+
+```tsx
+/** The deck's words are English, so its dates are too: the locale is named, never the default. */
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/** When a task is due, in a label's 11 characters, against the deck's clock: today, tomorrow, a weekday this week, else the date. */
+const dueLabel = (due: Date | undefined, now: Date): string => {
+  if (due === undefined) return "no date";
+  if (within(due, days(now))) return "today";
+  if (within(due, days(now, 1))) return "tomorrow";
+  if (within(due, days(now, 2, 6))) return WEEKDAY.format(due);
+  return MONTH_DAY.format(due);
+};
+```
+
+## Motion is declared
+
+An animation is a node in the tree, `animate` (`Animate` builds it), around
+the nodes it moves. It declares:
+
+- **what moves:** `rotate`, `translate`, `scale` or `opacity`, each between
+  two ends. A clip is a static `clipPath` on any element.
+- **when:** a `start`, and a `duration` for a one-shot or a `period` for one
+  that runs there and back. Then an `easing`.
+- **phase:** taken from the deck's clock, never from when the key was first
+  drawn. Two keys breathing at one period breathe together. A periodic
+  animation with no `start` runs from the clock's zero. A one-shot with no
+  `start` never starts.
+
+The `start` snaps to the beat unless it is `exact(...)`. Nesting animations
+is nesting nodes. A key does not tick its own animation and does not read
+`now` to move. It declares the motion, and the deck draws it on the frame
+tick while it moves. `Breathe` and `Ring`'s `breathe` are built on this.
+
+A picture that must change at a moment, such as a toast that leaves after
+3 s, reads `now` in `read` and draws the motion from the moment it computes.
+Reading `now` is what makes the control drawn again each beat:
+
+From [`src/keys/toast.tsx`](../../examples/src/keys/toast.tsx):
+
+```tsx
+export const toast = stripLayer({
+  read: (view) => ({ latest: view.data(notifications).value?.at(-1), dismissedUpTo: view.state(dismissed), now: view.now }),
+  show: ({ latest, dismissedUpTo, now }) => {
+    if (latest === undefined || latest.seq <= dismissedUpTo) return null;
+    const { background, stays } = LEVELS[latest.level];
+    const leaves = stays ? undefined : new Date(latest.at.getTime() + SHOW_MS);
+    if (leaves !== undefined && now.getTime() >= leaves.getTime() + SLIDE_MS) return null;
+    return (
+      <Animate translate={[[0, 0], [0, 100]]} start={leaves} duration={SLIDE_MS} easing="in">
+        <rect width={1200} height={100} fill={background} />
+        <text x={24} y={42} fontSize={30} fontWeight="bold" fill="#ffffff">
+          {latest.title}
+        </text>
+        <text x={24} y={80} fontSize={24} fill="#ffffff">
+          {latest.message}
+        </text>
+      </Animate>
+    );
+  },
+  tap: ({ latest }) => latest && dismissed.upTo(latest.seq),
+});
+```
+
+## The deck style, by role
+
+A deck has a style only when it has a reason (`arc`, "The starter and the
+style"): a look that changes the whole deck, or a second control to restyle
+with the first. Without one, a key draws its own picture and names no role.
+
+The deck's look, by time of day or by a mode, is not written in any key. A
+key names its role, and the style restyles every finished picture by its
+role:
+
+- `defineRoles(...)` gives typed roles, so a misspelt role does not
+  compile.
+- A key, dial or strip layer sets `role: roles.omnifocus`.
+- `defineStyle(roles, { look, key, strip })` computes `look` once a frame
+  from the view.
+- `key(tree, role, look)` returns the tree to draw, or `null` for blank.
+  `strip` does the same for the strip.
+- The style sees only the finished tree, never a key's props, so it couples
+  to no key's prop names. It changes a tree with `recolor` (every paint but
+  black and `none`), `recolorWhite` (white paint only) and `dim` (a share of
+  the opacity).
+- The style is itself a table by look and role.
+
+From [`src/style.ts`](../../examples/src/style.ts):
+
+```ts
+/**
+ * The deck's look by time of day, as a table by look and role. Day: every
+ * control as drawn. Night (22:00 to 08:00, or Night mode on): the OmniFocus
+ * keys at half, the focus timer and the Night key as drawn, every other key
+ * blank, and the strip in dim red. The look is worked out once a frame.
+ */
+import { defineStyle, dim, recolor, type Node } from "@liquideck/core";
+import { roles } from "./roles.js";
+import { night } from "./state/night.js";
+
+type Look = "day" | "night";
+type RoleName = keyof typeof roles;
+type Restyle = (tree: Node) => Node | null;
+
+const keep: Restyle = (tree) => tree;
+
+/** Each look: what each named role becomes, what every other control becomes, and what the strip becomes. */
+const LOOKS: Readonly<Record<Look, { readonly roles: Partial<Record<RoleName, Restyle>>; readonly other: Restyle; readonly strip: Restyle }>> = {
+  day: { roles: {}, other: keep, strip: keep },
+  night: {
+    roles: { omnifocus: (tree) => dim(tree, 0.5), focus: keep, night: keep },
+    other: () => null,
+    strip: (tree) => recolor(tree, "#a00000"),
+  },
+};
+
+const lookAt = (now: Date, nightMode: boolean): Look => (nightMode || now.getHours() >= 22 || now.getHours() < 8 ? "night" : "day");
+
+export const style = defineStyle(roles, {
+  look: (view) => LOOKS[lookAt(view.now, view.state(night).on)],
+  key: (tree, role, look) => ((role === undefined ? undefined : look.roles[role]) ?? look.other)(tree),
+  strip: (tree, _role, look) => look.strip(tree),
+});
+```
+
+From [`src/roles.ts`](../../examples/src/roles.ts):
+
+```ts
+/**
+ * What the deck's style calls each kind of control. A key names its role
+ * as `roles.omnifocus`, so a misspelt role does not compile.
+ */
+import { defineRoles } from "@liquideck/core";
+
+export const roles = defineRoles("omnifocus", "focus", "night", "page");
+```
+
+A test reads what a key shows after the style, so a test of the night look
+expects each key's own tree, restyled as the table says:
+
+From [`test/night.test.tsx`](../../examples/test/night.test.tsx):
+
+```tsx
+/**
+ * The night look, as the design says: from 22:00 the OmniFocus keys are at
+ * half, the focus timer and the Night key are as drawn, and every other key
+ * is blank. The expected trees are the keys' own, restyled as the style
+ * table says.
+ */
+import { Icon, Ring, dim } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
+import { describe, expect, it } from "vitest";
+import deck from "../src/deck.js";
+import { omnifocus } from "../src/sources/omnifocus.js";
+import { LISTS } from "./data.js";
+
+describe("the night look", () => {
+  it("dims the rings, keeps the Night key, and blanks the page key after 22:00", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T22:30", data: [serving(omnifocus, LISTS)] });
+    expect(live.key(0, 0).shows).toEqual(dim(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />, 0.5));
+    expect(live.key(0, 4).shows).toEqual(<Icon name="moon" color="#5e5ce6" glow={0} label="night" />);
+    expect(live.key(3, 8).shows).toBeNull();
+  });
+});
+```
