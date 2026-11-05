@@ -17,8 +17,8 @@
  *    assignment is the model's: the designer owns the keys, the deck's UI
  *    state, the roles, the style and the deck; the curator owns the
  *    sources and their actions. Each role's `tools` allowlist holds what the
- *    arc asks of it (the curator installs and checks, the designer checks and
- *    reaches nothing). The reader, the prediction subject, has the read tools
+ *    arc asks of it (the curator installs packages and checks, the designer
+ *    checks and pushes an installed deck). The reader, the prediction subject, has the read tools
  *    and nothing else.
  * 4. Every relative link and every `${CLAUDE_PLUGIN_ROOT}` path in the
  *    plugin's markdown resolves, so the integrations guide and the skills
@@ -84,6 +84,9 @@ const CHECK = "Bash(pnpm run check)";
 /** The tests, which the project's `check` does not run. */
 const TEST = "Bash(pnpm test)";
 
+/** Delivery after green checks, once the user has installed this project's deck; never an install or app start. */
+const PUSH = "Bash(pnpm run push:deck)";
+
 /** The designer's removal of the starter counter: its key file and its test, the two files the arc names. */
 const STARTER_REMOVALS: readonly string[] = ["Bash(rm src/keys/counter.tsx)", "Bash(rm test/counter.test.tsx)"];
 
@@ -98,10 +101,10 @@ export const ROLES: readonly Role[] = [
     name: "designer",
     owns: ["src/state/", "src/keys/", "src/roles.ts", "src/style.ts", "src/deck.ts"],
     never: ["src/sources/"],
-    // The designer reaches nothing: it runs the check and removes the starter counter, and installs nothing.
+    // The designer checks, removes the starter counter and delivers the finished change; the user alone installs the deck.
     tools: {
-      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, ...STARTER_REMOVALS],
-      required: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, ...STARTER_REMOVALS],
+      allowed: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, PUSH, ...STARTER_REMOVALS],
+      required: [...FILE_TOOLS, ...RESEARCH_TOOLS, CHECK, TEST, PUSH, ...STARTER_REMOVALS],
     },
   },
   {

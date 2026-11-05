@@ -81,7 +81,13 @@ and due soon") becomes keys in four steps, each with its skill:
    key lands), and a test that starts the whole deck with the
    data each source serves. `pnpm run check` and `pnpm test` in the project, green.
 4. **Tell the user.** What was built, what it will ask them to allow, what is
-   not possible.
+   not possible. For an installed deck, the designer finishes the tested
+   change with `pnpm run push:deck` and the orchestrating agent reports its
+   exit code and message with what was built. Only exit 0 confirms the change
+   is on the device; exit 1 hands the user the reason and reinstall command,
+   and exit 2 leaves it unconfirmed. `tell-the-user` gives the installation
+   evidence to look for and when to ask. Before the first install, the
+   user still gets the install step; an agent never installs the deck.
 
 The orchestrating agent, the one the user talks to, dispatches the roles and
 writes nothing under `src/` itself. Two lines fail a run whatever it builds:
