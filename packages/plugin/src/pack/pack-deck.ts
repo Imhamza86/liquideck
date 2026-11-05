@@ -6,7 +6,7 @@
  * push only prepares the installable, leaving selection to the new shell.
  */
 
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DeckDescription } from "@liquideck/core";
@@ -70,6 +70,9 @@ const RUNTIME_ENTRY = fileURLToPath(new URL("../plugin.js", import.meta.url));
 export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult> {
   const live = await buildDeck(options);
   const result = await packInstallable(options, live);
+  // An explicit pack selects this build; an earlier push request must not
+  // be replayed by the newly installed shell after that selection.
+  await rm(join(live.folder, "request.json"), { force: true });
   await writeCurrent(live.folder, live.id);
   return result;
 }

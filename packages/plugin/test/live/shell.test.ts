@@ -1,6 +1,6 @@
 /** Ticket 1 acceptance against an installed emulated profile; expectations come from the design, not recordings. */
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,7 +24,10 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
 }
 
 /** A disposable sample project with its installed dependencies available from any temporary root. */
-async function project(beforeShell?: (path: string) => Promise<void>) {
+async function project(beforeShell?: (path: string) => Promise<void>, setup: {
+  readonly prepare?: (root: string) => Promise<void>;
+  readonly log?: (line: string) => void;
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), "live-project-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await cp(join(sample, "src"), join(root, "src"), { recursive: true });
@@ -43,12 +46,13 @@ async function project(beforeShell?: (path: string) => Promise<void>) {
   const outDir = join(root, "dist");
   const home = join(root, "home");
   await mkdir(home);
+  await setup.prepare?.(root);
   const packed = await packDeck({ deckModule, outDir, profileName: "sample-deck" });
   const options = JSON.parse(await readFile(join(packed.stageDir, "bin/live.json"), "utf8")) as { folder: string; profileKey: ProfileKey };
   const initialId = await readCurrent(options.folder);
   if (initialId !== undefined) await beforeShell?.(join(options.folder, initialId, "worker.js"));
   const app = emulateStreamDeckApp({ profile: profileLayout(packed.deck), collapseInstallWait: true });
-  const shell = await startShell(app, { ...options, env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: () => undefined });
+  const shell = await startShell(app, { ...options, env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: setup.log ?? (() => undefined) });
   cleanup.push(() => shell.stop());
   app.install();
   await until(() => { expect(app.imageCommands.length).toBe(42); });
@@ -269,6 +273,8 @@ it("drops commands from a detached old worker, even those sent during stop", asy
   await writeFile(counter, (await readFile(counter, "utf8")).replace('String(taps)', '"Updated"'));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
   expect(p.app.pageRequests).toEqual([]);
+  expect(p.app.alerts).toEqual([]);
+  expect((await readStatus(p.options.folder))?.state).toBe("running");
 }, 30_000);
 
 it("shows the missing-project picture even when the folder was gone before startup", async () => {
@@ -281,4 +287,91 @@ it("shows the missing-project picture even when the folder was gone before start
   app.install();
   await until(() => { expect(app.imageCommands.length).toBe(36); });
   expect(image(app, app.slotAt({ kind: "key", row: 0, column: 0 })).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toContain("LiquiDeck can't find its deck at");
+}, 30_000);
+
+
+it("an attached worker crash must alert and an identical push must mount and redraw a fresh worker", async () => {
+  const logs: string[] = [];
+  const p = await project(undefined, {
+    log: (line) => { logs.push(line); },
+    async prepare(root) {
+      const deck = join(root, "src/deck.ts");
+      const trigger = join(root, "timer-trigger");
+      await writeFile(trigger, "calm");
+      const code = await readFile(deck, "utf8");
+      await writeFile(deck, `import { readFileSync } from "node:fs";
+        setInterval(() => {
+          if (readFileSync(${JSON.stringify(trigger)}, "utf8") === "crash") throw new Error("sentinel timer crash");
+        }, 10);\n${code}`);
+    },
+  });
+  const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
+  p.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(image(p.app, slot)).toContain(">1<"); });
+  await writeFile(join(p.root, "timer-trigger"), "crash");
+  await until(async () => {
+    expect(logs.some((line) => line.includes("sentinel timer crash"))).toBe(true);
+    expect(p.app.alerts).toHaveLength(36);
+    expect((await readStatus(p.options.folder))?.state).toBe("refused");
+  });
+  const before = p.app.imageCommands.length;
+  await writeFile(join(p.root, "timer-trigger"), "calm");
+  const result = await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 });
+  expect(result.code).toBe(0);
+  expect(await readCurrent(p.options.folder)).toBe(p.oldId);
+  expect((await readStatus(p.options.folder))?.state).toBe("running");
+  expect(p.app.imageCommands.length - before).toBe(42);
+  expect(image(p.app, slot)).toContain(">0<");
+  expect(p.app.alerts).toHaveLength(36);
+}, 30_000);
+
+it("a stale push request must not replace the newer build selected by pack", async () => {
+  const p = await project();
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace('String(taps)', '"Build A"'));
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
+  const pushedId = await readCurrent(p.options.folder);
+  await p.shell.stop();
+  await writeFile(counter, original.replace('String(taps)', '"Build B"'));
+  const packed = await packDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck" });
+  const selectedId = await readCurrent(p.options.folder);
+  expect(selectedId).not.toBe(pushedId);
+  const app = emulateStreamDeckApp({ profile: profileLayout(packed.deck), collapseInstallWait: true });
+  const shell = await startShell(app, { ...p.options, env: { HOME: p.home }, log: () => undefined });
+  cleanup.push(() => shell.stop());
+  app.install();
+  await until(() => { expect(app.imageCommands.length).toBe(42); });
+  expect(await readCurrent(p.options.folder)).toBe(selectedId);
+  expect((await readStatus(p.options.folder))?.id).toBe(selectedId);
+  expect(image(app, app.slotAt({ kind: "key", row: 0, column: 0 })).replace(/<[^>]*>/g, " ")).toMatch(/Build\s+B/);
+}, 30_000);
+
+
+it.each(["removed while running", "absent at startup"] as const)("a missing live folder %s must recover when restored", async (order) => {
+  const p = await project();
+  const parked = join(p.root, "parked-live");
+  let app = p.app;
+  if (order === "absent at startup") {
+    await p.shell.stop();
+    await rename(p.options.folder, parked);
+    app = emulateStreamDeckApp({ profile: profileLayout(p.packed.deck), collapseInstallWait: true });
+    const shell = await startShell(app, { ...p.options, env: { HOME: p.home }, log: () => undefined });
+    cleanup.push(() => shell.stop());
+    app.install();
+    await until(() => { expect(app.imageCommands).toHaveLength(36); });
+  } else {
+    await rename(p.options.folder, parked);
+  }
+  const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+  await until(() => { expect(image(app, slot).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toContain("LiquiDeck can't find its deck at"); });
+  const before = app.imageCommands.length;
+  await rename(parked, p.options.folder);
+  await until(() => { expect(image(app, slot)).toContain(">0<"); });
+  expect(app.imageCommands.length - before).toBe(42);
+  expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
+  expect(app.pageRequests).toEqual([]);
+  expect(app.alerts).toEqual([]);
+  expect(await readCurrent(p.options.folder)).toBe(p.oldId);
+  expect((await readStatus(p.options.folder))?.state).toBe("running");
 }, 30_000);

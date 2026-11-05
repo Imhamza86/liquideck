@@ -26,14 +26,21 @@ export interface ShellOptions {
   readonly env?: NodeJS.ProcessEnv;
 }
 
+/** Retry slowly while a project is missing or its directory watcher is unavailable. */
+const WATCH_RETRY_MS = 5_000;
+
 /** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
 class DeckWorker {
   readonly worker: Worker;
   readonly mounted: Promise<void>;
   private readonly barriers = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
   private failure: Error | undefined;
+  private stopping = false;
+  /** Notify the shell only for an unexpected first failure, never for its own stop. */
+  private readonly failed: (error: Error, source: DeckWorker) => void;
 
-  constructor(path: string, options: ShellOptions, take: (message: FromWorker, source: DeckWorker) => void) {
+  constructor(path: string, options: ShellOptions, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
+    this.failed = failed;
     this.worker = new Worker(path, options.env === undefined ? {} : { env: options.env });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
@@ -59,9 +66,14 @@ class DeckWorker {
 
   /** Lifecycle failure releases all waiters; worker failure never escapes into the SDK process. */
   private fail(error: Error): void {
+    if (this.failure !== undefined) return;
     this.failure = error;
     for (const barrier of this.barriers.values()) barrier.reject(error);
+    if (!this.stopping) this.failed(error, this);
   }
+
+  /** A stopped or failed generation can never be restored or acknowledged as running. */
+  get healthy(): boolean { return this.failure === undefined && !this.stopping; }
 
   /** Send only seam data, never an SDK object or a core marker. */
   send(message: ToWorker): void { this.worker.postMessage(message); }
@@ -75,6 +87,7 @@ class DeckWorker {
 
   /** Give abort-aware code a stop signal, then reclaim everything it leaked. */
   async stop(): Promise<void> {
+    this.stopping = true;
     try {
       const stopped = this.wait("stopped", 250);
       this.send({ type: "stop" });
@@ -97,6 +110,10 @@ class DeckWorker {
 export async function startShell(app: StreamDeckApp, options: ShellOptions): Promise<{ stop(): Promise<void> }> {
   const appearances = new Map<string, SlotAppearance>();
   let active: DeckWorker | undefined;
+  /** The generation whose replay finished; mounting failures still belong to activate's rollback. */
+  let accepted: DeckWorker | undefined;
+  /** Failure reporting shares the scan queue, so it cannot overwrite a newer push's acknowledgement. */
+  let failedGeneration: { readonly source: DeckWorker; readonly id: string; readonly reason: string } | undefined;
   let activeId: string | undefined;
   let missingImage: string | undefined;
   let stopped = false;
@@ -104,6 +121,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let observedCurrent: string | undefined;
   let observedRequest = "";
   let work = Promise.resolve();
+  let watcher: ReturnType<typeof watch> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   /** An SDK event belongs only to the attached surface; appearances also form the next build's replay. */
   const forward = (event: AppEvent): void => { active?.send(event); };
@@ -148,11 +167,36 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await status(id, "refused", reason);
   }
 
+  /** Detach a crashed accepted worker immediately, then report it before examining the next request. */
+  function workerFailed(error: Error, source: DeckWorker): void {
+    if (stopped || source !== active || source !== accepted || activeId === undefined) return;
+    failedGeneration = { source, id: activeId, reason: error.message };
+    active = undefined;
+    accepted = undefined;
+    activeId = undefined;
+    enqueue();
+  }
+
+  /** A worker's error and exit are one failure; even a still-open failed worker must be reclaimed. */
+  async function reportFailure(): Promise<void> {
+    const failed = failedGeneration;
+    if (failed === undefined) return;
+    failedGeneration = undefined;
+    try { await refuse(failed.id, failed.reason); }
+    finally { await failed.source.stop(); }
+  }
+
   /** A missing project is visible without core, including when the last deck's code is unavailable. */
   async function missing(): Promise<void> {
+    observedCurrent = undefined;
+    watcher?.close();
+    watcher = undefined;
+    retryWatcher();
     if (missingImage !== undefined) return;
     const old = active;
     active = undefined;
+    accepted = undefined;
+    activeId = undefined;
     await old?.stop();
     const lines = ["LiquiDeck can't find", "its deck at", ...(options.folder.match(/.{1,24}/g) ?? [])];
     const text = lines.map((line, index) => `<tspan x="4" y="${String(18 + index * 12)}">${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</tspan>`).join("");
@@ -173,22 +217,26 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (info.protocol !== PROTOCOL) throw new Error("This build uses another protocol; the deck needs a reinstall.");
       const difference = profileDifference(options.profileKey, info.profileKey);
       if (difference !== undefined) throw new Error(`${difference}; the deck needs a reinstall.`);
-      if (id === activeId && active !== undefined) { await status(id, "running"); return; }
-      candidate = new DeckWorker(join(options.folder, id, "worker.js"), options, take);
+      if (id === activeId && active?.healthy === true) { await status(id, "running"); return; }
+      candidate = new DeckWorker(join(options.folder, id, "worker.js"), options, take, workerFailed);
       await candidate.mounted;
       if (isStopped()) { await candidate.stop(); return; }
       active = candidate;
       missingImage = undefined;
       await candidate.replay([...appearances.values()]);
-      await previous?.stop();
+      accepted = candidate;
       activeId = id;
+      await previous?.stop();
+      if (active !== candidate) return;
       await writeCurrent(options.folder, id);
+      if (active !== candidate) return;
       observedCurrent = id;
       await status(id, "running");
       await pruneBuilds(options.folder, id, previousId);
     } catch (error) {
-      active = previous;
-      activeId = previousId;
+      active = previous?.healthy === true ? previous : undefined;
+      accepted = active;
+      activeId = active === undefined ? undefined : previousId;
       await candidate?.stop();
       if (previousId !== undefined && await readCurrent(options.folder) === id) {
         await writeCurrent(options.folder, previousId);
@@ -206,31 +254,59 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    */
   async function scan(): Promise<void> {
     if (stopped) return;
+    await reportFailure();
     const current = await readCurrent(options.folder);
     if (current === undefined) { await missing(); return; }
     if (current !== observedCurrent) {
       observedCurrent = current;
       await activate(current);
+      await reportFailure();
     }
     if (isStopped()) return;
     const request = await readJson<PushRequest>(join(options.folder, "request.json"));
     if (request !== undefined && `${request.id}:${request.at}` !== observedRequest) {
       observedRequest = `${request.id}:${request.at}`;
       await activate(buildId(request.id));
+      await reportFailure();
     }
   }
 
   const enqueue = (): void => { work = work.then(scan).catch((error: unknown) => { options.log(String(error)); }); };
-  let watcher: ReturnType<typeof watch> | undefined;
-  try {
-    watcher = watch(options.folder, enqueue);
-    watcher.on("error", (error) => { options.log(String(error)); enqueue(); });
-  } catch { /* Startup without the project is rendered by the first scan. */ }
+  /** A watcher belongs to one directory identity; a restored path needs a new watcher. */
+  function watchFolder(): void {
+    if (stopped) return;
+    watcher?.close();
+    watcher = undefined;
+    try {
+      watcher = watch(options.folder, enqueue);
+      watcher.on("error", (error) => {
+        options.log(String(error));
+        watcher?.close();
+        watcher = undefined;
+        retryWatcher();
+        enqueue();
+      });
+    } catch { retryWatcher(); }
+  }
+
+  /** Keep one retry alive while missing; a successful scan leaves it unscheduled. */
+  function retryWatcher(): void {
+    if (stopped || retry !== undefined) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      watchFolder();
+      enqueue();
+    }, WATCH_RETRY_MS);
+  }
+
+  watchFolder();
   enqueue();
   await work;
   return {
     async stop() {
       stopped = true;
+      if (retry !== undefined) clearTimeout(retry);
+      retry = undefined;
       watcher?.close();
       await work;
       const old = active;
