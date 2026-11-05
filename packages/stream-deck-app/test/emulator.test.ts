@@ -382,3 +382,27 @@ describe("what it shows", () => {
     expect(app.pages).toEqual(["work", "home", "tasks"]);
   });
 });
+
+it("records alerts over visible keys without changing the installed profile cache or images", async () => {
+  const { app } = installed();
+  const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+  const profile = app.installedProfile;
+  await app.setKeyImage(slot, GOOD_IMAGE);
+  await app.alertSlot(slot);
+  app.replug();
+  expect(app.alerts).toEqual([{ slot }]);
+  expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
+  expect(app.installedProfile).toEqual(profile);
+  expect(app.lifecycle).toEqual(["install"]);
+});
+
+it("keeps the installed profile cache and slot ids across a plugin restart", () => {
+  const { app, events } = installed();
+  const profile = app.installedProfile;
+  const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+  app.restartPlugin();
+  expect(app.lifecycle).toEqual(["install", "restart"]);
+  expect(app.installedProfile).toBe(profile);
+  expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
+  expect(events).toContain("appear key 0,0 work");
+});
