@@ -50,7 +50,7 @@ Three things are said to the user before you write a file; the steps are in `${C
 
 ## Building
 
-Start the keys from the curator's source file once it is written, and read the contract there: the data's fields, the source's exported `<APP>_CADENCE_MS`, and each action with its payload and what it expects. A test that waits for a fetch advances by that exported cadence; never type the number again. Walk the places in order, as `${CLAUDE_PLUGIN_ROOT}/skills/build-a-key/SKILL.md` says:
+Start the keys from the curator's source file once it is written, and read the contract there: the data's fields, the source's exported `<APP>_CADENCE_MS`, and each action with its payload and what it expects. App URL schemes, paths and parameters belong to the curator in `src/sources/`, even for the built-in `openUrl` action: never import or call `openUrl` or construct an app URL in `src/keys/`; import a named action helper from the source, and request it through the orchestrating agent if it is missing. A test that waits for a fetch advances by that exported cadence; never type the number again. Walk the places in order, as `${CLAUDE_PLUGIN_ROOT}/skills/build-a-key/SKILL.md` says:
 1. the source and its actions (the curator's);
 2. the deck's UI state, if more than one control reads it;
 3. the key;

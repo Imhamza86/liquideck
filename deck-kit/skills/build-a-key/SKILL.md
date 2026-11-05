@@ -168,6 +168,11 @@ value is an `expires`.
 `src/keys/<design>.tsx`, one design per file. `key({ read, role, show, tap,
 hold, down, up })`:
 
+- **App actions belong to the source.** Import named action helpers from
+  `src/sources/`; never import or call `openUrl` or construct an app URL in
+  `src/keys/`. URL schemes, paths and parameters are app knowledge, even
+  when the action is built in and opening is the key's only job. If the
+  helper is missing, ask the orchestrating agent for the curator to add it.
 - `read` takes from the view what the key needs: `view.data(source)`,
   `view.state(state)`, `view.now`, `view.page`. Return one value, the whole of
   what `show` and the presses need. Write it first. If the first fetch fails,
