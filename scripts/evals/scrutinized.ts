@@ -76,8 +76,10 @@ export const SET_ASIDE: readonly Rule[] = [
 ];
 
 /**
- * Why a line is set aside, or `undefined` when it is scrutinized. For a
- * file's diff, multiline imports are masked in full before this is called.
+ * Why a standalone line is set aside, or `undefined` when it is scrutinized.
+ * An isolated line has no surrounding source context, so its static import
+ * syntax is read as TypeScript. Whole-file selection instead determines
+ * imports from the file's syntax and applies only the line-local rules.
  *
  * @param line - One line of source, without its line break.
  */
@@ -85,6 +87,15 @@ export function setAside(line: string): string | undefined {
   if (/^\s*import\b/.test(line) && withoutImports("line.ts", line).trim() === "") {
     return "import";
   }
+  return lineSetAside(line);
+}
+
+/**
+ * Classify only what the line-local rules can decide. Once whole-file
+ * parsing has masked actual imports, remaining import-looking text may
+ * belong to JSX or a template and must not be parsed as a declaration.
+ */
+function lineSetAside(line: string): string | undefined {
   return SET_ASIDE.find((rule) => rule.pattern.test(line))?.what;
 }
 
@@ -204,7 +215,7 @@ export async function scrutinizedLines(baselineDir: string, projectDir: string):
     const text = await readFile(project, "utf8");
     const remaining = withoutImports(path, text).split("\n");
     for (const { number, line } of await addedLines(isNew ? undefined : join(baselineDir, path), project, text)) {
-      if (setAside(remaining[number - 1] ?? line) === undefined) {
+      if (lineSetAside(remaining[number - 1] ?? line) === undefined) {
         result.push({ location: `${path}:${String(number)}`, line });
       }
     }

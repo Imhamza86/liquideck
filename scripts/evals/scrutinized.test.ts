@@ -27,7 +27,7 @@ import type { ScrutinizedLine } from "./scrutinized.ts";
 const temporary: string[] = [];
 
 /** Scrutinize synthetic source without resolving or executing any of its imports. */
-async function importChange(before: string | undefined, after: string): Promise<ScrutinizedLine[]> {
+async function importChange(before: string | undefined, after: string, file = "key.ts"): Promise<ScrutinizedLine[]> {
   const parent = new URL("../../temp/", import.meta.url).pathname;
   await mkdir(parent, { recursive: true });
   const root = await mkdtemp(join(parent, "scrutinized-import-"));
@@ -36,8 +36,8 @@ async function importChange(before: string | undefined, after: string): Promise<
   const project = join(root, "project");
   await mkdir(baseline);
   await mkdir(project);
-  if (before !== undefined) await writeFile(join(baseline, "key.ts"), before);
-  await writeFile(join(project, "key.ts"), after);
+  if (before !== undefined) await writeFile(join(baseline, file), before);
+  await writeFile(join(project, file), after);
   return scrutinizedLines(baseline, project);
 }
 
@@ -100,6 +100,56 @@ describe("the set-aside rules", () => {
 });
 
 describe("scrutinizedLines", () => {
+  it.each(["tsx", "jsx"])("retains import-looking JSX customization in a complete .%s file", async (extension) => {
+    const file = `key.${extension}`;
+    const lines = [
+      "const picture = <text>",
+      'import { Ring } from "chosen-route";',
+      "</text>;",
+      'const label = "chosen";',
+    ];
+    // The surrounding JSX establishes line 2 as picture content, not a declaration.
+    expect(await importChange(undefined, [...lines, ""].join("\n"), file)).toEqual([
+      { location: `${file}:1`, line: lines[0] },
+      { location: `${file}:2`, line: lines[1] },
+      { location: `${file}:4`, line: lines[3] },
+    ]);
+  });
+
+  it.each(["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"])("uses full-file context for added import-looking template content in .%s", async (extension) => {
+    const file = `key.${extension}`;
+    const before = [
+      "import {",
+      "  base,",
+      '} from "unresolved-sentinel";',
+      "const caption = `",
+      "original caption",
+      "`;",
+      'const label = "chosen";',
+      "",
+    ].join("\r\n");
+    const after = [
+      "import {",
+      "  base,",
+      "  Ring,",
+      '} from "unresolved-sentinel";',
+      "const caption = `",
+      'import { Ring } from "chosen-route";',
+      "`;",
+      'const label = "chosen";',
+      'import("./chosen-runtime.js");',
+      'import "side-effect-sentinel"; const color = "#ff3b30";',
+      "",
+    ].join("\r\n");
+    // Actual static imports are excluded, including the member whose opening
+    // is absent from the diff. Template text and executable choices stay.
+    expect(await importChange(before, after, file)).toEqual([
+      { location: `${file}:6`, line: 'import { Ring } from "chosen-route";\r' },
+      { location: `${file}:9`, line: 'import("./chosen-runtime.js");\r' },
+      { location: `${file}:10`, line: 'import "side-effect-sentinel"; const color = "#ff3b30";\r' },
+    ]);
+  });
+
   it.each([
     ['import {', '  Ring,', '  key as countKey,', '} from "@liquideck/core";'],
     ['import type {', '  Color,', '  Key,', '} from "@liquideck/core";'],
