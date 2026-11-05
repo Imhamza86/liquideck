@@ -508,6 +508,17 @@ dynamic imports affected by the old line rule. Other set-aside and manual
 classification rules are unchanged. This entry changes no past result,
 grade, score or kept code, and no historical run is rescored.
 
+Full-file syntax also determines whether import-looking content is an
+import at all. After actual static imports are masked, remaining lines
+are checked only against the existing line-local rules; they are not
+reparsed as standalone TypeScript. This retains customization written
+as import-looking JSX text or template content. Across this correction,
+intent/plumbing counts, their denominator and intent shares are not
+directly comparable for diffs containing such content that the earlier
+standalone reparse omitted. Other set-aside rules, prediction teaching,
+observation and comparison remain unchanged. Past results, grades, scores
+and kept code remain as recorded, with no historical rescore.
+
 ### 2026-11-05: places catches direct openUrl use outside sources
 
 The mechanical `places` check now restricts `@liquideck/core`'s `openUrl`
