@@ -48,10 +48,11 @@ this form, every file of which type-checks.
     for it, never `null`.
   - A closed set of strings is `oneOf(...)`.
   - Parse a client's date string with `parseDate(value)` from
-    `@liquideck/core`, before counting or filtering. It returns a valid
-    `Date`, returns `undefined` for non-strings (including `null`), and
-    throws for unreadable strings so the refresh fails. Date-only strings
-    mean midnight UTC; date-times without an offset mean local time.
+    `@liquideck/core`, before counting or filtering. Only `null` and
+    `undefined` mean no date. A valid `Date` is returned as is; invalid
+    dates, non-ISO strings and other types throw so the refresh fails.
+    Date-only strings mean local midnight of that calendar day;
+    date-times without an offset also mean local time.
   - The deck refuses data outside the shape.
 - **The logic.** Business logic lives here: which tasks count as past due
   belongs to the source, not to a key.

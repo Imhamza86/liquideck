@@ -45,7 +45,7 @@ describe("the OmniFocus lists", () => {
     expect(pastDue.map((each) => each.due)).toEqual([undefined, new Date("2026-11-01T17:00:00.000Z")]);
   });
 
-  it.each(["", "not a date"])("reject an unreadable due date before returning lists: %s", async (dueDate) => {
+  it.each(["", "not a date", "task 12"])("reject an unreadable due date before returning lists: %s", async (dueDate) => {
     const client = answering([found("unreadable", dueDate)]);
     await expect(listsAt(NOW, client.query)).rejects.toThrow(RangeError);
   });

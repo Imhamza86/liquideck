@@ -9,7 +9,7 @@ import { defineSource, key, liveWorld, mountDeck, parseDate, within, days, type 
 import { MONDAY, flush, label, later, oneKey } from "./helpers.js";
 
 describe("a fetch that parses dates before counting", () => {
-  it("keeps the previous count stale on an unreadable date and recovers on a good answer", async () => {
+  it.each(["not a date", "task 12", 0, new Date(Number.NaN)])("keeps the previous count stale on a malformed date and recovers: %s", async (malformed) => {
     const cadenceMs = 1_000;
     let dates: readonly unknown[] = [MONDAY.toISOString(), null];
     const dueToday = defineSource({
@@ -27,12 +27,12 @@ describe("a fetch that parses dates before counting", () => {
       await flush();
       expect(running.key(0, 0).texts).toEqual(["1"]);
 
-      dates = ["not a date"];
+      dates = [malformed];
       running.advanceTo(later(cadenceMs));
       await flush();
       expect(running.key(0, 0).texts).toEqual(["1 (stale)"]);
 
-      dates = [MONDAY.toISOString(), MONDAY.toISOString()];
+      dates = [MONDAY, MONDAY];
       running.advanceTo(later(cadenceMs * 2));
       await flush();
       expect(running.key(0, 0).texts).toEqual(["2"]);

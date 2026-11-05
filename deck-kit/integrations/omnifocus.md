@@ -245,11 +245,15 @@ published package says:
   The absent-date form was not checked against a live app.
   Read it with `parseDate` from `@liquideck/core`:
   `const due = parseDate(task.effectiveDueDate);`
-  It parses strings, returns `undefined` for non-strings (including `null`
-  and absent fields), and throws `RangeError` for unreadable strings,
-  including an empty string. Parsing follows JavaScript's `Date` rules:
-  a date-only string means midnight UTC, a date-time without an offset
-  means local time, and an offset or `Z` fixes the instant.
+  Only `null` and absent fields return `undefined`. A valid `Date` is
+  returned as is; an invalid `Date` throws. Strings must be ISO calendar
+  dates (`YYYY-MM-DD`) or date-times (`YYYY-MM-DDTHH:mm`, optionally with
+  seconds, fractional seconds, and `Z` or a `+HH:mm` / `-HH:mm` offset).
+  Empty strings, legacy date-like prose and impossible dates throw
+  `RangeError`; other types throw `TypeError`. A date-only string means
+  local midnight of that calendar day, so it lands in the same day as
+  `days()` even west of UTC. A date-time without an offset also means
+  local time; an offset or `Z` fixes the instant.
   The `"due?": "date"` shape validates a `Date`; it does not parse strings.
   An invalid date in a date field of the shape makes the key show stale.
   Call `parseDate` before counting or filtering, where a bad date could
