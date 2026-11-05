@@ -258,10 +258,14 @@ deep-link fallback (tickets 2 to 4).
   and environment per finding 04.
 - `pnpm run check` and `pnpm run build:docs` exit 0.
 
-**Before merging, Mike accepts one widening:** the shell runs whatever JavaScript
+**A widening Mike accepted on 2026-11-05:** the shell runs whatever JavaScript
 appears in the project's `dist/live/`, with no click. It is the same user and the
 same trust as the project's code, which already runs in the plugin, but it is a
 deliberate change.
+
+**`push` is the last step of an agent's change once the deck is installed.** Mike
+settled this on 2026-11-05 too. Teaching it in deck-kit and the starter follows
+ticket 1, because the command has to exist first.
 
 **Later tickets:**
 
