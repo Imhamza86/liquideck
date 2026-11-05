@@ -51,10 +51,10 @@ port.on("message", (message: ToWorker) => {
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     for (const appearance of message.appearances) listeners.slotAppeared(appearance);
-    // The surface submits its frame on the next timer. This barrier confirms
-    // that the shell accepted those commands; a prospective generation may
-    // still be staged. The shell owns actual SDK acknowledgements and publishes
-    // running only after that output and the changing slot cache are validated.
+    // The surface submits its frame on the next timer. This finite barrier
+    // confirms that the shell accepted that replay's output, not that future
+    // animation has stopped. A prospective generation may still be staged;
+    // the shell owns the initial SDK acknowledgements and final cache checks.
     setTimeout(() => {
       void Promise.all([...pending.values()].map((entry) => entry.promise)).then(
         () => { send({ type: "replayed" }); },

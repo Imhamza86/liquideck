@@ -9,12 +9,19 @@ import { afterEach, expect, it, vi } from "vitest";
 import { readCurrent, readStatus } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 
-/** Delay only an explicitly selected metadata write, never SDK behavior or hardware timing. */
-const fileGate = vi.hoisted<{ beforeWrite: (path: unknown, data: unknown) => Promise<void> }>(() => ({ beforeWrite: () => Promise.resolve() }));
+/** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
+const fileGate = vi.hoisted<{
+  beforeWrite: (path: unknown, data: unknown) => Promise<void>;
+  beforeRead: (path: unknown) => Promise<void>;
+}>(() => ({ beforeWrite: () => Promise.resolve(), beforeRead: () => Promise.resolve() }));
 vi.mock("node:fs/promises", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    async readFile(...args: Parameters<typeof actual.readFile>) {
+      await fileGate.beforeRead(args[0]);
+      return actual.readFile(...args);
+    },
     async writeFile(...args: Parameters<typeof actual.writeFile>) {
       await fileGate.beforeWrite(args[0], args[1]);
       return actual.writeFile(...args);
@@ -25,18 +32,23 @@ vi.mock("node:fs/promises", async importOriginal => {
 const fixture = new URL("../../../../fixtures/counter-only", import.meta.url).pathname;
 const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { fileGate.beforeWrite = () => Promise.resolve(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => {
+  fileGate.beforeWrite = () => Promise.resolve();
+  fileGate.beforeRead = () => Promise.resolve();
+  for (const stop of cleanup.splice(0).reverse()) await stop();
+});
 
 /** Await an externally observable outcome, without assuming worker or filesystem timing. */
 async function until(assertion: () => void | Promise<void>): Promise<void> {
   await expect.poll(async () => { await assertion(); return true; }, { timeout: 15_000 }).toBe(true);
 }
 
-/** A manually released barrier makes the ordering independent of machine load. */
+/** Explicit completion or failure makes lifecycle and SDK ordering independent of machine load. */
 function barrier() {
   let release = (): void => { throw new Error("Barrier not initialized"); };
-  const ready = new Promise<void>(resolve => { release = resolve; });
-  return { ready, release };
+  let fail: (cause: Error) => void = () => { throw new Error("Barrier not initialized"); };
+  const ready = new Promise<void>((resolve, reject) => { release = resolve; fail = reject; });
+  return { ready, release, fail };
 }
 
 /** Run the consumed CLI with a sentinel home and no inherited credentials. */
@@ -53,13 +65,14 @@ function command(root: string, args: string[]): Promise<{ code: number | null; s
 }
 
 /** The recording seam has no SDK, hardware, app installation or source access. */
-async function installed(beforeShell?: (path: string, root: string) => Promise<void>) {
+async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "activation-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "home"));
   await cp(join(fixture, "src"), join(root, "src"), { recursive: true });
   await symlink(join(fixture, "node_modules"), join(root, "node_modules"), "dir");
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "Sentinel", type: "module" }));
+  await prepare?.(root);
   const module = join(root, "src/deck.ts");
   const out = join(root, "out");
   expect((await command(root, ["pack", module, "--out", out])).code).toBe(0);
@@ -69,16 +82,18 @@ async function installed(beforeShell?: (path: string, root: string) => Promise<v
   await beforeShell?.(join(config.folder, oldId, "worker.js"), root);
   const images: { slot: string; image: string }[] = [];
   const alerts: string[] = [];
+  const pageRequests: { deviceId: string; pageIndex: number }[] = [];
   const logs: string[] = [];
   let listeners: AppListeners | undefined;
   let onLog: (line: string) => void = () => undefined;
   let onAlert = (): Promise<void> => Promise.resolve();
   let onImage: (image: string) => Promise<void> = () => Promise.resolve();
+  let onPage: (deviceId: string, pageIndex: number) => Promise<void> = () => { throw new Error("Activation must not navigate the device."); };
   const app: StreamDeckApp = {
     listen(next) { listeners = next; },
     setKeyImage(slot, image) { images.push({ slot, image }); return onImage(image); },
     setSliceImage() { return Promise.resolve(); },
-    showDevicePage() { throw new Error("Activation must not navigate the device."); },
+    showDevicePage(deviceId, pageIndex) { pageRequests.push({ deviceId, pageIndex }); return onPage(deviceId, pageIndex); },
     alertSlot(slot) { alerts.push(slot); return onAlert(); },
   };
   const shell = await startShell(app, { ...config, env: { HOME: join(root, "home") }, log(line) { logs.push(line); onLog(line); } });
@@ -92,10 +107,11 @@ async function installed(beforeShell?: (path: string, root: string) => Promise<v
   events.keyUp(slot.slot);
   await until(() => { expect(svg(images.at(-1)?.image)).toContain(">1<"); });
   return {
-    root, module, out, config, oldId, images, alerts, logs, events, slot, shell,
+    root, module, out, config, oldId, images, alerts, pageRequests, logs, events, slot, shell,
     onLog(callback: (line: string) => void) { onLog = callback; },
     onAlert(callback: () => Promise<void>) { onAlert = callback; },
     onImage(callback: (image: string) => Promise<void>) { onImage = callback; },
+    onPage(callback: (deviceId: string, pageIndex: number) => Promise<void>) { onPage = callback; },
   };
 }
 
@@ -327,4 +343,153 @@ it("does not freshly acknowledge an unchanged worker if an invalid slot arrives 
   p.events.keyDown(p.slot.slot);
   p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+
+/** Prepare through the consumed CLI, retaining the same build identity that push will use. */
+async function preparedWorker(p: Awaited<ReturnType<typeof installed>>): Promise<string> {
+  const out = join(p.root, "observed-candidate");
+  expect((await command(p.root, ["pack", p.module, "--out", out])).code).toBe(0);
+  const id = await readCurrent(join(out, "live"));
+  if (id === undefined) throw new Error("Pack must select its build.");
+  const directory = join(p.config.folder, id);
+  await cp(join(out, "live", id), directory, { recursive: true });
+  return join(directory, "worker.js");
+}
+
+/** Observe real surface output after it has crossed the port; the observer never produces commands. */
+async function observeCommands(worker: string): Promise<void> {
+  await writeFile(worker, `
+    import { parentPort as observedPort } from 'node:worker_threads';
+    const observedPost = observedPort.postMessage.bind(observedPort);
+    observedPort.postMessage = message => {
+      observedPost(message);
+      if (message.type === 'command' && message.method === 'setKeyImage') observedPost({type:'log',level:'info',line:'FRAME_PRODUCED'});
+      if (message.type === 'command' && message.method === 'showDevicePage') observedPost({type:'log',level:'info',line:'NAVIGATION_STAGED'});
+    };
+    ${await readFile(worker, "utf8")}`);
+}
+
+it("commits a continuing animation after its finite initial SDK replay, and later push and shutdown progress with later frames still unacknowledged", async () => {
+  const p = await installed();
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const code = (await readFile(counter, "utf8"))
+    .replace("{ Words, key, state }", "{ Breathe, Words, key, state }")
+    .replace('<Words text={String(taps)} />', '<Breathe period={500}><Words text="ANIMATING" /></Breathe>');
+  await writeFile(counter, code);
+  await observeCommands(await preparedWorker(p));
+  let produced = 0;
+  p.onLog(line => { if (line.includes("FRAME_PRODUCED")) produced += 1; });
+  const acknowledgements: ReturnType<typeof barrier>[] = [];
+  let releasing = false;
+  cleanup.push(() => { releasing = true; for (const ack of acknowledgements) ack.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    if (!svg(image).includes("ANIMATING") || releasing) return Promise.resolve();
+    const ack = barrier();
+    acknowledgements.push(ack);
+    return ack.ready;
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await until(() => { expect(acknowledgements).toHaveLength(1); });
+  const firstFrame = produced;
+  await until(() => { expect(produced).toBeGreaterThan(firstFrame); });
+  // A fresh frame is already waiting while the initial SDK send is held.
+  // Progress must depend on that finite replay, not on the producer stopping.
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  acknowledgements[0]?.release();
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(acknowledgements.length).toBeGreaterThan(1); });
+  acknowledgements[1]?.fail(new Error("sentinel queued SDK refusal"));
+  await until(() => { expect(p.logs.some(line => line.includes("sentinel queued SDK refusal"))).toBe(true); });
+  expect((await readStatus(p.config.folder))?.state).toBe("running");
+  const ongoing = produced;
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  await until(() => { expect(produced).toBeGreaterThan(ongoing); });
+  // Neither later SDK acknowledgement nor manual suspension of the animation
+  // is necessary to process another request or reclaim the running worker.
+  await p.shell.stop();
+  expect(p.pageRequests).toEqual([]);
+}, 30_000);
+
+it.each(["current", "status"] as const)("navigation survives a press during %s preparation, follows its physical index and keeps later input/reload aligned", async gap => {
+  const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage } from '@liquideck/core';
+    import { counter } from './keys/counter.js';
+    const next = (target: string) => key({show:()=>({type:'text',x:30,y:40,children:['Navigate']}),tap:showPage(target)});
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[
+      page('Home',[at(0,0,counter()),at(0,1,next('Away'))]),
+      page('Away',[at(0,0,counter()),at(0,1,next('Home'))])
+    ]});`));
+  const navigation: SlotAppearance = { ...p.slot, slot: "navigation", coordinates: { row: 0, column: 1 } };
+  p.events.slotAppeared(navigation);
+  await until(() => { expect(p.images.some(output => output.slot === navigation.slot)).toBe(true); });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const code = await readFile(counter, "utf8");
+  await writeFile(counter, code.replace("String(taps)", '"C" + String(taps)'));
+  await observeCommands(await preparedWorker(p));
+  const preparing = barrier();
+  const releaseMetadata = barrier();
+  const stagedNavigation = barrier();
+  const releasePage = barrier();
+  cleanup.push(() => { releaseMetadata.release(); releasePage.release(); return Promise.resolve(); });
+  let candidateDrew = false;
+  let armed = true;
+  p.onImage(image => { if (svg(image).includes(">C0<")) candidateDrew = true; return Promise.resolve(); });
+  p.onLog(line => { if (line.includes("NAVIGATION_STAGED")) stagedNavigation.release(); });
+  p.onPage(() => releasePage.ready);
+  if (gap === "current") {
+    fileGate.beforeRead = path => {
+      if (!armed || !candidateDrew || String(path) !== join(p.config.folder, "current")) return Promise.resolve();
+      armed = false;
+      preparing.release();
+      return releaseMetadata.ready;
+    };
+  } else {
+    fileGate.beforeWrite = (path, data) => {
+      if (!armed || !String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+      const record = JSON.parse(data) as { state?: string; id?: string };
+      if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+      armed = false;
+      preparing.release();
+      return releaseMetadata.ready;
+    };
+  }
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await preparing.ready;
+  p.events.keyDown(navigation.slot);
+  p.events.keyUp(navigation.slot);
+  await stagedNavigation.ready;
+  expect(p.pageRequests).toEqual([]);
+  // Force a real cache-version retry as well as the metadata gap. The worker
+  // already remembers its asked-for page and cannot reconstruct this request.
+  p.events.slotAppeared({ ...p.slot, slot: "late-home-key", coordinates: { row: 0, column: 2 } });
+  releaseMetadata.release();
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotDisappeared(navigation.slot);
+  p.events.slotDisappeared("late-home-key");
+  const away = { ...p.slot, slot: "away-counter", pageIndex: 1 };
+  const back = { ...navigation, slot: "away-navigation", pageIndex: 1 };
+  p.events.slotAppeared(away);
+  p.events.slotAppeared(back);
+  releasePage.release();
+  expect((await pushed).code).toBe(0);
+  p.events.keyDown(away.slot);
+  p.events.keyUp(away.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === away.slot)?.image)).toContain(">C1<"); });
+  p.events.keyDown(back.slot);
+  p.events.keyUp(back.slot);
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1, 0]); });
+  p.events.slotDisappeared(away.slot);
+  p.events.slotDisappeared(back.slot);
+  const home = { ...p.slot, slot: "home-counter" };
+  p.events.slotAppeared(home);
+  p.events.slotAppeared({ ...navigation, slot: "home-navigation" });
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === home.slot)?.image)).toContain(">C0<"); });
+  await writeFile(counter, code.replace("String(taps)", '"D" + String(taps)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"])).code).toBe(0);
+  expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1, 0]);
+  p.events.keyDown(home.slot);
+  p.events.keyUp(home.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === home.slot)?.image)).toContain(">D1<"); });
 }, 30_000);

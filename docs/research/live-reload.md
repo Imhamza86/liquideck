@@ -177,8 +177,12 @@ fractional, negative and out-of-range indices, logs the reinstall requirement,
 and routes no drawing or input to those slots. The shell checks cached slot
 indices through asynchronous mount, replay, SDK acknowledgements and status
 preparation, so a new protocol identity cannot silently validate an old name-based
-profile. It buffers prospective output, repeats replay for valid cache changes,
-and couples the last validity check with atomic running-status publication. Until
+profile. It buffers prospective output and awaits a finite initial replay's SDK
+acknowledgements. Continuing animation belongs to ordinary output and cannot
+extend that initial barrier indefinitely. Valid cache changes require fresh
+replay; pending navigation survives retries until the actual physical page
+request is sent. The shell couples the last validity check with atomic
+running-status publication. Until
 that commit the old worker stays recoverable; refusal restores its state and
 images. Retirement starts immediately after commit, remains bounded and owned,
 and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages to

@@ -143,8 +143,11 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
 
 A replacement starts with initial UI state and fetches its sources again.
 The shell validates the actual slots through mount, replay, image acknowledgements
-and status preparation. Before a successful acknowledgement commits the replacement,
-a refusal restores the previous worker with its state and images. The old surface
+and status preparation. The acknowledgement covers a finite initial replay;
+continuing animation and subsequent input flow as ordinary output, so an active
+deck need not become idle to finish reloading. Pending navigation survives replay
+retries until its physical page request is sent. Before a successful acknowledgement
+commits the replacement, a refusal restores the previous worker with its state and images. The old surface
 is detached from inputs and outputs once the new replay starts.
 
 The successful mounted-and-replayed acknowledgement is the commit point. The shell

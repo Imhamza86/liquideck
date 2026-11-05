@@ -36,7 +36,7 @@ export interface ShellOptions {
 interface Preparation {
   /** Absent while metadata is checked or an unchanged generation is acknowledged. */
   worker: DeckWorker | undefined;
-  /** Only the latest picture or page request per target can belong to the final replay. */
+  /** Coalesced output per target. Replay replaces pictures, but an unsent navigation intent must survive retries. */
   readonly commands: Map<string, AppCommand>;
   /** Slot changes withheld from the old surface can be delivered if the candidate is refused. */
   readonly rollback: AppEvent[];
@@ -237,7 +237,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       await writeFile(temporary, `${JSON.stringify({ id, state: "running", protocol: PROTOCOL, profileKey: options.profileKey, at: new Date().toISOString() }, null, 2)}\n`);
       validateAppearances();
       if (isStopped() || active !== worker || !worker.healthy) throw new Error("The deck worker stopped before acknowledgement.");
-      if (appearanceVersion !== version || (preparing?.commands.size ?? 0) > 0) return false;
+      if (appearanceVersion !== version) return false;
       renameSync(temporary, destination);
       published = true;
       commit();
@@ -246,6 +246,25 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // A successful rename consumed the temporary path. Cleanup must not add
       // another asynchronous gap between publication and commit bookkeeping.
       if (!published) await rm(temporary, { force: true });
+    }
+  }
+
+  /**
+   * Output produced after the finite replay belongs to ordinary operation.
+   * Queue its SDK sends before later worker messages can overtake it; do not
+   * wait for a continuously changing picture stream to become quiescent.
+   * These commands were already accepted into staging, so the shell owns and
+   * reports any later SDK failure without undoing a committed generation.
+   */
+  function releasePreparedOutput(stage: Preparation, worker: DeckWorker): void {
+    const outputs = [...stage.commands.values()];
+    stage.commands.clear();
+    for (const output of outputs) {
+      void Promise.resolve().then(() => {
+        if (stopped || active !== worker) return;
+        if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) return;
+        return command(app, output);
+      }).catch((error: unknown) => { options.log(`Failed to send queued ${output.method}: ${String(error)}`); });
     }
   }
 
@@ -359,23 +378,26 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       while (!isCommitted()) {
         validateAppearances();
         const version = appearanceVersion;
-        stage.commands.clear();
+        // Pictures are reconstructed by this fresh replay. Navigation is an
+        // already-issued intent: DevicePage.asked suppresses reconstruction,
+        // so retain it until the actual SDK send consumes it.
+        for (const [target, output] of stage.commands) {
+          if (output.method === "setKeyImage" || output.method === "setSliceImage") stage.commands.delete(target);
+        }
         await candidate.replay([...appearances.values()]);
         validateAppearances();
         if (version !== appearanceVersion) continue;
-        // Replayed only means that the worker finished issuing commands. The
-        // real app's acknowledgements must finish too, with validation after
-        // every asynchronous send and a fresh replay for any cache change.
-        while (stage.commands.size > 0) {
-          const outputs = [...stage.commands.values()];
-          stage.commands.clear();
-          for (const output of outputs) {
-            validateAppearances();
-            if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) continue;
-            stage.exposed = true;
-            await command(app, output);
-            validateAppearances();
-          }
+        // The replay notification closes a finite initial batch. Await its
+        // real SDK acknowledgements, validating after each, while later frames
+        // remain ordinary buffered output rather than extending this barrier.
+        const outputs = [...stage.commands.values()];
+        stage.commands.clear();
+        for (const output of outputs) {
+          validateAppearances();
+          if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) continue;
+          stage.exposed = true;
+          await command(app, output);
+          validateAppearances();
         }
         if (version !== appearanceVersion) continue;
         await writeCurrent(options.folder, id);
@@ -389,6 +411,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           missingImage = undefined;
           preparing = undefined;
           committed = true;
+          releasePreparedOutput(stage, mounting);
         });
       }
     } catch (error) {
