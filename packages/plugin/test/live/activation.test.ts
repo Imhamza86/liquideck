@@ -173,7 +173,9 @@ it.each(["mounted", "replayed"] as const)("refuses an invalid appearance receive
   await alerted.ready;
   // The refusal must not be hidden behind an earlier fresh success record.
   expect((await readStatus(p.config.folder))?.id).not.toBe(candidateId);
-  expect(p.images).toEqual(before);
+  // A never-detached predecessor leaves pictures alone. After detachment,
+  // restoration redraws its current picture even without candidate exposure.
+  expect(p.images).toEqual(phase === "mounted" ? before : [...before, ...before.slice(-1)]);
   releaseAlerts.release();
   const result = await pushed;
   expect(result.code).toBe(1);
@@ -854,4 +856,226 @@ it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refus
   const stopping = p.shell.stop().then(() => { stopped = true; });
   await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
   await stopping;
+}, 30_000);
+
+/** A real 30-second source cadence remains live independently of input and replacement. */
+async function pollingCounter(root: string, deferred = false): Promise<void> {
+  await writeFile(join(root, "src/keys/counter.tsx"), `
+    import { Words, defineSource, key, state } from '@liquideck/core';
+    import { access } from 'node:fs/promises';
+    import { setTimeout as wait } from 'node:timers/promises';
+    const progress = defineSource({name:'progress',cadenceMs:30_000,shape:{n:'integer'},fetch:async()=>{
+      ${deferred ? `while (!(await access(${JSON.stringify(join(root, "source-ready"))}).then(()=>true,()=>false))) await wait(1);` : ""}
+      console.log('SOURCE_FETCHED');
+      return {n:${deferred ? "7" : "1"}};
+    }});
+    export function counter() {
+      const count=state({initial:0,on:{add:(n:number)=>n+1}});
+      return key({read:view=>view.state(count)+(view.data(progress).value?.n??1)-1,
+        show:n=><Words text={String(n)}/>,tap:count.add()});
+    }
+  `);
+}
+
+/** Observe a real future maintenance timer and output without changing either clock or producer. */
+async function observePolling(worker: string, label: string): Promise<void> {
+  await writeFile(worker, `
+    import { parentPort as pollPort } from 'node:worker_threads';
+    const pollPost=pollPort.postMessage.bind(pollPort);
+    const pollTimer=globalThis.setTimeout;
+    globalThis.setTimeout=(fire,ms,...args)=>{
+      const timer=pollTimer(fire,ms,...args);
+      if(ms>10_000 && ms<=30_000) pollPost({type:'log',level:'info',line:${JSON.stringify(`${label}_POLL_SCHEDULED`)}});
+      return timer;
+    };
+    pollPort.on('message',message=>{
+      if(message.type==='replay') setImmediate(()=>pollPost({type:'log',level:'info',line:'REPLAY_RECEIVED'}));
+    });
+    pollPort.postMessage=message=>{
+      pollPost(message);
+      if(message.type==='command' && message.method==='setKeyImage') {
+        const picture=Buffer.from(message.args[1].split(',')[1]??'','base64').toString('utf8');
+        if(picture.includes('>7<')) pollPost({type:'log',level:'info',line:'DETACHED_SEVEN_PRODUCED'});
+      }
+    };
+    ${await readFile(worker, "utf8")}`);
+}
+
+it("redraws current predecessor state after detached source completion even when the candidate exposed no SDK picture", async () => {
+  const p = await installed(worker => observePolling(worker, "OLD"), root => pollingCounter(root, true));
+  const before = [...p.images];
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(n)", '"CANDIDATE"'));
+  const gate = join(p.root, "release-candidate");
+  await holdWorker(await preparedWorker(p), "replayed", gate);
+  const held = barrier();
+  const progressed = barrier();
+  p.onLog(line => {
+    if (line.includes("LIFECYCLE_HELD")) held.release();
+    if (line.includes("DETACHED_SEVEN_PRODUCED")) progressed.release();
+  });
+  const previousStatus = await readStatus(p.config.folder);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await held.ready;
+  // The predecessor's real fetch completes and its surface caches the new
+  // picture while detached. The shell must discard that obsolete output.
+  await writeFile(join(p.root, "source-ready"), "ready");
+  await progressed.ready;
+  expect(p.images).toEqual(before);
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-candidate-slot", pageIndex: undefined });
+  await writeFile(gate, "release");
+  const result = await pushed;
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  const status = await readStatus(p.config.folder);
+  const diagnostics = JSON.stringify({ result, status, request, selected: await readCurrent(p.config.folder), pictures: p.images.map(output => svg(output.image)), logs: p.logs });
+  expect(result.code, diagnostics).toBe(1);
+  expect(await readCurrent(p.config.folder), diagnostics).toBe(p.oldId);
+  expect(status?.state, diagnostics).toBe("refused");
+  expect(status?.id, diagnostics).toBe(request.id);
+  expect(status?.at, diagnostics).not.toBe(previousStatus?.at);
+  expect(status !== undefined && status.at >= request.at, diagnostics).toBe(true);
+  expect(svg(p.images.at(-1)?.image), diagnostics).toContain(">7<");
+  expect(p.images.some(output => svg(output.image).includes("CANDIDATE"))).toBe(false);
+  p.events.slotDisappeared("invalid-candidate-slot");
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">8<"); });
+  await writeFile(counter, original.replace("String(n)", '"NEXT"+String(n)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const accepted = await readStatus(p.config.folder);
+  const settled = p.images.length;
+  p.events.keyDown("invalid-candidate-slot"); p.events.keyUp("invalid-candidate-slot");
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">NEXT7<"); });
+  expect(p.images.slice(settled).every(output => svg(output.image).includes("NEXT"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
+  await p.shell.stop();
+}, 30_000);
+
+it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay after pending SDK work, before a future source poll", async kind => {
+  const p = await installed(undefined, root => pollingCounter(root));
+  const workerPath = await preparedWorker(p);
+  await observePolling(workerPath, "RAW");
+  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") } });
+  cleanup.push(() => worker.terminate());
+  const mounted = barrier();
+  const checkpoint = barrier();
+  let maintenance = 0;
+  let fetched = 0;
+  let replayed = false;
+  let stopped = false;
+  const commands: { readonly id: number; readonly method: string }[] = [];
+  worker.on("message", (message: import("../../src/live/protocol.js").FromWorker) => {
+    if (message.type === "mounted") mounted.release();
+    if (message.type === "replayed") replayed = true;
+    if (message.type === "stopped") stopped = true;
+    if (message.type === "log" && message.line.includes("RAW_POLL_SCHEDULED")) maintenance += 1;
+    if (message.type === "log" && message.line.includes("SOURCE_FETCHED")) fetched += 1;
+    if (message.type === "log" && message.line.includes("REPLAY_RECEIVED")) checkpoint.release();
+    if (message.type === "command") commands.push(message);
+  });
+  await mounted.ready;
+  worker.postMessage({ type: "event", method: "slotAppeared", args: [p.slot] });
+  await until(() => { expect(commands).toHaveLength(1); expect(maintenance).toBeGreaterThan(0); });
+  const pending = commands[0];
+  if (pending === undefined) throw new Error("The real draw must issue its SDK command.");
+  expect(pending.method).toBe("setKeyImage");
+  worker.postMessage({ type: "event", method: "slotDisappeared", args: [p.slot.slot] });
+  worker.postMessage({ type: "replay", appearances: kind === "empty" ? [] : [{ ...p.slot, coordinates: undefined }] });
+  await checkpoint.ready;
+  expect(replayed).toBe(false);
+  worker.postMessage({ type: "reply", id: pending.id });
+  await expect.poll(() => replayed, { timeout: 1_000 }).toBe(true);
+  expect(fetched).toBe(1);
+  expect(commands).toHaveLength(1);
+  worker.postMessage({ type: "stop" });
+  await expect.poll(() => stopped, { timeout: 1_000 }).toBe(true);
+  await worker.terminate();
+  expect(worker.threadId).toBe(-1);
+}, 15_000);
+
+it("commits a healthy replacement with no current slots before its 30-second source poll", async () => {
+  const p = await installed(undefined, root => pollingCounter(root));
+  p.events.slotDisappeared(p.slot.slot);
+  const before = [...p.images];
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(n)", '"EMPTY"+String(n)'));
+  const worker = await preparedWorker(p);
+  await observePolling(worker, "CANDIDATE");
+  const gate = join(p.root, "release-empty-mount");
+  await holdWorker(worker, "mounted", gate);
+  const settled = barrier();
+  p.onLog(line => { if (line.includes("CANDIDATE_POLL_SCHEDULED")) settled.release(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await settled.ready;
+  await writeFile(gate, "release");
+  const result = await pushed;
+  const status = await readStatus(p.config.folder);
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  expect(result.code, JSON.stringify({ result, status, logs: p.logs })).toBe(0);
+  expect(status?.state).toBe("running");
+  expect(status?.id).toBe(await readCurrent(p.config.folder));
+  expect(status?.id).toBe(request.id);
+  expect(status !== undefined && status.at >= request.at).toBe(true);
+  expect(status?.id).not.toBe(p.oldId);
+  expect(p.images).toEqual(before);
+  p.events.slotAppeared(p.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">EMPTY0<"); });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">EMPTY1<"); });
+  await writeFile(counter, original.replace("String(n)", '"LATER"+String(n)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  await p.shell.stop();
+}, 30_000);
+
+it("finishes refusal restoration with no current slots before the predecessor's future poll", async () => {
+  const p = await installed(worker => observePolling(worker, "OLD"), root => pollingCounter(root));
+  await until(() => { expect(p.logs.some(line => line.includes("OLD_POLL_SCHEDULED"))).toBe(true); });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(n)", '"REFUSED"'));
+  const entered = barrier();
+  const failStatus = barrier();
+  cleanup.push(() => { failStatus.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = async (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return;
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return;
+    entered.release();
+    await failStatus.ready;
+    throw new Error("SENTINEL_EMPTY_RESTORATION_REFUSAL");
+  };
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await entered.ready;
+  expect(svg(p.images.at(-1)?.image)).toContain("REFUSED");
+  p.events.slotDisappeared(p.slot.slot);
+  const before = [...p.images];
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  failStatus.release();
+  const result = await pushed;
+  const status = await readStatus(p.config.folder);
+  const diagnostics = JSON.stringify({ result, status, selected: await readCurrent(p.config.folder), logs: p.logs });
+  expect(result.code, diagnostics).toBe(1);
+  expect(await readCurrent(p.config.folder), diagnostics).toBe(p.oldId);
+  expect(status?.id, diagnostics).toBe(request.id);
+  expect(status?.state, diagnostics).toBe("refused");
+  expect(status?.reason, diagnostics).toBe("SENTINEL_EMPTY_RESTORATION_REFUSAL");
+  expect(status !== undefined && status.at >= request.at, diagnostics).toBe(true);
+  expect(p.images).toEqual(before);
+  fileGate.beforeWrite = () => Promise.resolve();
+  p.events.slotAppeared(p.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">1<"); });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+  await writeFile(counter, original.replace("String(n)", '"RECOVERED"+String(n)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED0<");
+  const accepted = await readStatus(p.config.folder);
+  const beforeInput = p.images.length;
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED1<"); });
+  expect(p.images.slice(beforeInput).every(output => svg(output.image).includes("RECOVERED"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
+  await p.shell.stop();
 }, 30_000);

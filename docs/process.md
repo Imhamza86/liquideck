@@ -156,6 +156,13 @@ replace a later generation. A fresh outcome for a push's pointer change also
 answers its matching request notification. The old surface
 is detached from inputs and outputs once the new replay starts.
 
+Restoration replays any predecessor detached for replacement, even if the
+candidate released no SDK picture: a source or action can finish while detached
+and update a cached frame whose output never reached the device. A replay that
+schedules no draw waits only for its currently pending SDK commands, without
+waiting for a future source poll. A replay that schedules drawing still waits
+for that actual draw and its finite SDK acknowledgements, including budget delays.
+
 An SDK redraw rejection or restoration timeout cannot skip refusal bookkeeping:
 `current` still rolls back to the predecessor's build and a fresh refusal names
 the rejected candidate. The diagnostic retains both the original failure and the

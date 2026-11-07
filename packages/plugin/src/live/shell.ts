@@ -45,8 +45,6 @@ interface Preparation {
   readonly rollback: AppEvent[];
   /** Any invalid arrival before commitment requires refusal, even if that slot later disappears. */
   invalid: boolean;
-  /** Released SDK commands require the old deck to repaint on rollback. */
-  exposed: boolean;
 }
 
 /** Retry slowly while a project is missing or its directory watcher is unavailable. */
@@ -418,7 +416,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     let candidate: DeckWorker | undefined;
     const previous = active;
     const previousId = activeId;
-    const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false, exposed: false };
+    const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false };
+    /** A detached predecessor may cache progress whose dropped output must be reconstructed on restoration. */
+    let predecessorDetached = false;
     preparing = stage;
     let committed = false;
     const isCommitted = (): boolean => committed;
@@ -447,6 +447,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // The old surface stops receiving inputs and outputs at replay, but its
       // worker is kept alive until commitment so refusal can restore its state.
       active = candidate;
+      predecessorDetached = true;
       while (!isCommitted()) {
         validateAppearances();
         const version = appearanceVersion;
@@ -468,7 +469,6 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         for (const output of outputs) {
           validateAppearances();
           if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) continue;
-          stage.exposed = true;
           await replaying.output(() => transmit(output, replaying), shutdown.signal);
           validateAppearances();
         }
@@ -504,7 +504,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           const predecessor = active;
           try {
             for (const event of stage.rollback) predecessor.send(event);
-            if (stage.exposed) {
+            if (predecessorDetached) {
               restoring = predecessor;
               try { await predecessor.replay([...appearances.values()]); }
               finally { restoring = undefined; }

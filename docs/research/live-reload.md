@@ -206,6 +206,15 @@ not establish that old pixels or a healthy stateful worker returned; after SDK
 recovery, a later valid push can start fresh. Successful acknowledgement remains
 the irreversible commitment boundary.
 
+Every predecessor detached for replacement is replayed on restoration, even
+when the candidate released no SDK picture. Source and action progress continues
+while detached; the predecessor can cache a changed frame whose dropped output
+must be reconstructed before successful restoration is claimed. An empty or
+unpositioned replay that schedules no draw completes after currently pending
+SDK commands settle, without joining a future source poll. Replays that do
+schedule drawing still require the actual completed draw and its finite SDK
+acknowledgements, preserving image-budget delays and continuing animation.
+
 Worker frame pacing alone does not bound actual SDK transmission after an
 initial acknowledgement is delayed: a buffered frame could otherwise follow the
 remaining initial images in a burst. The fixed shell therefore shares the
