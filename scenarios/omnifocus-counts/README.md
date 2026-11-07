@@ -643,6 +643,39 @@ Pictures retain the exact slot appearance they addressed when the shell received
 
 Comparability: process/reload advice now makes staging-time picture authority and finite-batch admission independent of SDK acknowledgement latency explicit. Comparisons of transient pictures after slot reuse or reload completion with delayed SDK results must identify whether these corrections are present; a later correct picture alone is not proof that no obsolete picture was sent earlier. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
 
+### 2026-11-06: bounded settling for replaced action runs
+
+- 2026-11-06: Live reload gives a successfully replaced deck's already-open action
+  executions a fixed one-second opportunity to settle before stop/termination.
+  Core and its hosted surface expose only a read-only scalar `openRuns` count;
+  protocol 3 uses fresh correlated worker queries and requires reinstalling older
+  fixed shells. Process/design docs now describe the grace, its cleanup bounds,
+  idle no-wait behavior, refusal semantics and protocol boundary. No worked
+  example, authoring flow, scenario, reader prompt, result, kept code, grade or
+  score was changed. No subject or scoring reader was run. Archived results
+  retain the framework/instrument versions under which they were recorded;
+  installed-reload latency and cancellation observations from earlier protocols
+  are not direct measurements of protocol 3's bounded settling. No new hardware
+  behavior or equivalence between those observations is claimed.
+
+### 2026-11-06: publication-safe live-build cleanup
+
+2026-11-06: Live-build cleanup now requires acknowledged-generation eligibility
+and protects complete producer-owned publications through selection and
+acknowledgement, including before pointer/request visibility and during older
+storage-removal I/O. Cleanup claims an unowned obsolete instance before removing
+it, so a fresh publication of the same hash can proceed while old removal waits.
+Genuinely obsolete accepted builds are still reclaimed; unknown publications,
+staging and unrelated files are not inferred to be garbage. Process/research
+advice now distinguishes accepted history, producer ownership and owned removal.
+No public API, protocol-3 wire/reinstall semantics, authoring option, image
+budget or existing lifecycle deadline changed. No worked example, historical
+result, kept code, reader/rubric, grade or score changed or was rescored. Earlier
+1,472-test receipts describe the pre-repair f8d implementation and do not prove
+this publication/pruning safety property; later comparisons of repeated pushes
+during retirement must identify whether the repair is present. No new hardware
+observation or score/comparability equivalence is claimed.
+
 ### 2026-11-06: failed and missing-project workers retain termination ownership
 
 Failure and missing-project cleanup retain retirement ownership before clearing their surface references. A bounded native-termination join can time out while its memoized result remains unsettled, independently of thread exit. Later shutdown joins that same result and reports incomplete cleanup until settlement can be confirmed; it cannot silently drop the worker or invoke native termination again. Cleanup remains immediate, with the existing 250 ms stop-acknowledgement and ten-second native-join bounds and no additional action-run grace. Stamped appearance authority, finite paced SDK batches, current-state predecessor replay, no-draw completion, refusal diagnostics and generation ownership remain in force.

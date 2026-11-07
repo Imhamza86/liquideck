@@ -19,7 +19,9 @@ project last built.
 - **One worker thread per deck build.** The shell starts a new build in a fresh
   `worker_threads` worker and replays the visible slots to it. The successful
   acknowledgement commits the replacement; bounded retirement of the detached
-  old worker starts immediately afterward and stays owned by lifecycle/shutdown.
+  old worker starts immediately afterward, allowing its open action executions
+  up to one second to settle before stop and termination. Lifecycle/shutdown
+  retain ownership of cleanup.
   The app sees no event: no restart, dialog or focus change.
 - **`liquideck-plugin push <deck-module>`** writes the build and waits for the
   shell to say it took it. It exits 0 only when the new deck is on the device.
@@ -149,8 +151,11 @@ For both B1 and B2:
   stop it: **unknown** (U3).
 - **UI state and runs.** After the successful mounted-and-replayed acknowledgement
   commits the replacement, the shell immediately starts bounded, owned retirement:
-  stop the old deck, abort its open runs with "The deck stopped.", close its feeds
-  and terminate the worker. The
+  allow its already-open action executions up to one second to settle, then stop
+  the old deck, abort remaining runs with "The deck stopped.", close its feeds
+  and terminate the worker. An idle predecessor stops without an artificial grace
+  wait; source work, feeds, completed expectations and leaked timers are not open
+  actions. The new deck stays usable while its predecessor settles. The
   new deck starts with initial UI state and fetches its sources again, as a
   reinstall does today. A run that already reached the world may still complete
   there, and the new deck shows it when the source reports; pending writes are
@@ -190,7 +195,7 @@ that commit the old worker stays recoverable; refusal restores its state and
 images when its replay succeeds. Worker failure or shutdown also releases actual
 SDK replay waits; late SDK settlements remain owned without authority to acknowledge or replace a
 later generation. A fresh pointer-change outcome answers its matching push
-notification rather than attempting a failed candidate again. Retirement starts immediately after commit, remains bounded and owned,
+notification rather than attempting a failed candidate again. Retirement starts immediately after commit, with the one-second open-execution grace below, remains bounded and owned,
 and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages to
 absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.
@@ -308,7 +313,9 @@ visible key, and the old deck's images are still on the device.
   content hash, with `build.json` `{ protocol, profileKey }`. `current` names the
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
-  profileKey, at }`. Keep `current` and the build before it; prune the rest. An
+  profileKey, at }`. Retain the accepted current/previous pair. Only earlier
+  acknowledged builds with no producer or pending-selection ownership are
+  cleanup candidates; a directory's mere presence proves no obsolescence. An
   unchanged deck gets the same id, so pushing it again is a no-op.
 - **Deck build** (`packages/plugin/src/live/deck-worker.ts`, the worker entry):
   core, `hostDeck`, the live world, the user's secret store and the deck, in one
@@ -374,9 +381,75 @@ ticket 1, because the command has to exist first.
 2. Make the profile key change less (accepted route C): every physical dial,
    pages by index, and compatibility by page count. The section 4 ticket 1
    names/order/dial-use refusals are superseded by this contract.
-3. Let the old deck's open runs settle, for a bounded time, before stopping it.
-   This needs core to report its open runs.
+3. Let the old deck's open runs settle for up to one second before stopping it,
+   using core's scalar open-run report and fresh worker queries as below.
 4. The deep-link trigger, only if U4 fails.
+
+### Settling a detached predecessor
+
+After a successful acknowledgement commits the mounted and replayed successor,
+only that successor receives input or sends output to the device. The predecessor
+gets a fixed one-second opportunity for its already-open action executions to
+settle. Zero ends that opportunity immediately; a new report or serial successor
+does not restart the deadline. Refusal before commitment restores the previous
+deck's state and images without treating it as retired.
+
+`MountedDeck.openRuns` reports unsettled action executions, as the world reports
+their outcomes. `HostedDeck.openRuns` relays that same read-only scalar. It
+includes overlapping and serial executions, including aborted or superseded
+ones that have not settled; an abort signal alone is not an outcome. It excludes
+a completed execution whose optimistic expected change is still held for source
+confirmation, source fetches, feed connections and timers that outlive a run.
+No action, payload, secret or runtime object crosses the report boundary.
+
+Every retirement sample is a query ordered after previously forwarded input on
+the worker's port, with a correlation id echoed in the response. An earlier idle
+reply cannot settle the current query. Core registers a serial successor before
+the predecessor's settlement callback returns, so another message cannot observe
+a false idle interval. The shell never substitutes zero for an absent, malformed
+or stale report: the fixed grace still bounds an unresponsive worker.
+
+At zero or the grace deadline the shell stops the old deck and terminates its
+worker. Failure or shutdown cancels the grace immediately. The existing 250 ms
+stop-acknowledgement bound and ten-second native-termination join remain bounded
+and owned, including failed joins retained for shutdown. A leaked timer cannot
+extend the grace and is reclaimed by native worker termination. The replacement
+stays usable during this wait, and a later push crosses the serialized cleanup
+barrier.
+
+This wire and lifecycle agreement uses protocol 3. Earlier index-based shells
+as well as name-based shells require a reinstall; replacing a deck build cannot
+teach a fixed installed shell how to query or settle open runs. Both shell and
+push retain the established protocol-mismatch refusal, without compatibility
+aliases or a new authoring option.
+
+### Build cleanup while retirement is pending
+
+The running acknowledgement can return before the predecessor's settling grace
+ends. Another push may publish a complete immutable build during that interval,
+before selecting its pointer/request, or while an older pruning operation awaits
+I/O. The shell therefore supplies explicit deletion eligibility from its own
+acknowledged-generation history. Unknown complete directories are not evidence
+of garbage; the current/previous accepted pair remains retained independently
+of worker health, including after the predecessor crashes.
+
+A producer keeps private ownership from atomic publication through its remaining
+selection, packing and acknowledgement work. Per-hash metadata claims coordinate
+that ownership with cleanup and contain no retirement or recursive-removal wait.
+Current/request references also protect pending activation after its producer
+finishes. Cleanup atomically claims only unowned eligible storage under a unique
+private name, then releases the metadata claim before removing it. Even an
+identical-hash republication can complete and be selected while the old removal
+I/O is held. No global publication pause, arbitrary age heuristic or retain-all
+policy substitutes for proof that storage is obsolete.
+
+Failed removal stays owned as that unique old storage for a later retry. It
+cannot acquire authority over the canonical path of a fresh same-hash build.
+Known obsolete accepted builds are eventually removed by successful cleanup;
+unrelated files, staging directories, producer-owned publications and unknown
+complete directories remain protected. These are private publication/storage
+rules within the existing protocol-3 design, with no new public API or authoring
+concept.
 
 ## 5. What can be proved without hardware, and what can't
 
@@ -387,6 +460,22 @@ device's page, each visible slot is redrawn exactly once, the old worker's
 commands are dropped once it is detached, each refusal keeps the old deck and
 records the alerts, `push` exits as specified, `current` swaps atomically, and the
 worker runs under the app's Node flags and bare `PATH`.
+
+Settling adds software-only proof through deferred real action executions,
+controlled port ordering, fake-clock deadline assertions and native worker-exit
+evidence. Success and rejection before the deadline avoid early abort; hung work
+hits the fixed grace bound; idle or completed-expectation predecessors add no
+grace delay. Detached commands and input remain isolated, refusal preserves the
+old deck, shutdown/crash owns disposal, and a later push still progresses. These
+tests do not establish app-launched watching, physical latency or any new
+hardware observation.
+
+Publication/pruning regressions use a real unsettled predecessor, consumed CLI
+pushes, native worker exit, and controlled publish-before-select/removal-I/O
+barriers. They cover both new and previously accepted hashes, repeated valid
+pushes during retirement, fresh pictures/input, and actual obsolete cleanup.
+The I/O barrier permits a same-hash producer to publish/select before old removal
+is released, rather than closing only one sampled current-pointer race.
 
 The emulated app must grow a **profile cache** (the profile key it installed,
 refreshed by neither a deck swap nor a restart, as finding 08 saw for restarts)

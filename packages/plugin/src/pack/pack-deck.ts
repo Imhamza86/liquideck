@@ -62,6 +62,8 @@ const RUNTIME_ENTRY = fileURLToPath(new URL("../plugin.js", import.meta.url));
 
 /**
  * Pack a deck into an installable plugin that carries its profile.
+ * Its complete live build remains producer-owned until packing and selection
+ * finish; publication alone does not hand that storage to the running shell.
  *
  * @param options - The deck module, output directory and profile name.
  * @returns The paths written and the deck's description.
@@ -69,12 +71,14 @@ const RUNTIME_ENTRY = fileURLToPath(new URL("../plugin.js", import.meta.url));
  */
 export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult> {
   const live = await buildDeck(options);
-  const result = await packInstallable(options, live);
-  // An explicit pack selects this build; an earlier push request must not
-  // be replayed by the newly installed shell after that selection.
-  await rm(join(live.folder, "request.json"), { force: true });
-  await writeCurrent(live.folder, live.id);
-  return result;
+  try {
+    const result = await packInstallable(options, live);
+    // An explicit pack selects this build; an earlier push request must not
+    // be replayed by the newly installed shell after that selection.
+    await rm(join(live.folder, "request.json"), { force: true });
+    await writeCurrent(live.folder, live.id);
+    return result;
+  } finally { await live.release(); }
 }
 
 /**

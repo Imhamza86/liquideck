@@ -4,7 +4,7 @@
  * can be read. Describing runs in a disposable worker, never the CLI process.
  */
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -13,6 +13,7 @@ import { build, type Plugin } from "esbuild";
 
 import { REQUIRE_SHIM, filesUnder } from "../pack/stage.js";
 import { PROTOCOL, writeJson, type ProfileKey } from "./live-folder.js";
+import { publishBuild } from "./build-storage.js";
 
 /** The inputs common to pack and push; the profile name remains part of the key.
  *
@@ -27,7 +28,7 @@ export interface DeckBuildOptions {
   readonly profileName: string;
 }
 
-/** A published immutable build and its plain-data description.
+/** A complete immutable build retained for one producer, with its plain-data description.
  *
  * @internal
  */
@@ -40,6 +41,8 @@ export interface DeckBuild {
   readonly deck: DeckDescription;
   /** The profile this build requires. */
   readonly profileKey: ProfileKey;
+  /** Release this producer's storage ownership after selection, packing and acknowledgement work ends. Idempotent. */
+  readonly release: () => Promise<void>;
 }
 
 /** Resolve runtime and deck imports through the project's core, preserving its marker identity. */
@@ -74,10 +77,16 @@ function describe(path: string): Promise<DeckDescription> {
   });
 }
 
+/** Staging cleanup must release a publication if its failure prevents the producer from receiving the ownership handle. */
+async function discardStaging(staging: string, release: (() => Promise<void>) | undefined): Promise<void> {
+  try { await rm(staging, { recursive: true, force: true }); }
+  catch (error) { await release?.(); throw error; }
+}
+
 /** Publish a deterministic build; an unchanged deck reuses its directory and id.
  *
  * @param options - The user's module, output directory and profile name.
- * @returns The complete immutable build and its profile description.
+ * @returns The complete immutable build, its profile description and producer ownership to release after the caller's work ends.
  * @throws Error when bundling or describing the deck fails.
  *
  * @internal
@@ -86,6 +95,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
   const folder = resolve(options.outDir, "live");
   await mkdir(folder, { recursive: true });
   const staging = await mkdtemp(join(folder, ".build-"));
+  let release: (() => Promise<void>) | undefined;
   try {
     await writeFile(join(staging, "package.json"), JSON.stringify({ type: "module" }));
     await build({
@@ -105,10 +115,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
     const hash = createHash("sha256");
     for (const file of (await filesUnder(staging)).sort()) { hash.update(file); hash.update(await readFile(join(staging, file))); }
     const id = hash.digest("hex");
-    try { await rename(staging, join(folder, id)); }
-    catch (error) {
-      if (!(error instanceof Error && "code" in error && (error.code === "EEXIST" || error.code === "ENOTEMPTY"))) throw error;
-    }
-    return { folder, id, deck, profileKey };
-  } finally { await rm(staging, { recursive: true, force: true }); }
+    release = await publishBuild(folder, staging, id);
+    return { folder, id, deck, profileKey, release };
+  } finally { await discardStaging(staging, release); }
 }

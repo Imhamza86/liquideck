@@ -139,6 +139,9 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   A name-based or invalid slot setting is refused by the new surface,
   logged as needing reinstall, and receives no drawing or input routing.
   An invalid reappearance revokes that slot's previous binding and pending blank.
+  Protocol 3 also requires reinstalling earlier index-based shells: open-run
+  reporting and bounded settling belong to the fixed shell, which a deck push
+  cannot replace.
 - Exit **2**: no shell answered. It may not be installed, may be running
   from another project, or may not be running. A stale status file never
   counts as an answer.
@@ -190,9 +193,47 @@ commit barrier. Cache changes still require validation and fresh replay, and
 failure or shutdown releases the wait while late SDK settlements remain owned.
 
 The successful mounted-and-replayed acknowledgement is the commit point. The shell
-immediately starts bounded retirement of the detached old worker: stop the deck,
-abort its runs, close feeds and terminate the worker, including leaked timers.
-The serialized lifecycle and shutdown own that cleanup; errors are reported.
+immediately starts bounded retirement of the detached old worker. Its already-open
+action executions get up to one second to settle naturally while the replacement
+continues to receive input and draw. A fresh zero count stops the old deck without
+waiting out that second. A completed action held only for an expected source
+change is no longer open; source fetches, feed connections and leaked user timers
+do not extend the grace. Aborting or superseding an execution does not itself
+settle it.
+
+The shell queries the count over the same ordered worker port as input, after
+detachment. Each reply belongs to one fresh query, so queued presses and serial
+continuations cannot hide behind a cached zero. Missing, malformed or stale
+reports consume the remaining grace rather than pretending the old deck is idle.
+At zero or the fixed grace deadline, the shell stops the deck, aborts remaining
+runs, closes feeds and terminates the worker, including leaked timers. The grace
+never restarts for later runs or reports. Shutdown or worker failure ends it
+immediately; the serialized lifecycle and shutdown still own all cleanup.
+
+The one-second grace precedes the existing cleanup bounds: a stop acknowledgement
+has 250 ms, and the join of native termination has ten seconds. A failed native
+termination join is reported and remains owned for shutdown. A refused candidate
+never retires its predecessor: the old deck remains running, with its own action
+executions, until a replacement actually commits.
+
+Build cleanup uses accepted-generation history, not an inventory of every hash
+directory. Only earlier acknowledged builds outside the current/previous retained
+pair can become obsolete. The retained pair follows acceptance
+history independently of worker health, so a crash does not erase the previous
+accepted build. A complete publication may still belong to a producer before its
+pointer or request is visible; it remains protected through selection and
+acknowledgement, including reuse of an older accepted hash. Pending selections
+remain protected after the producer finishes. Unselected or unknown complete
+directories are not assumed to be garbage.
+
+Cleanup claims unowned obsolete storage before awaiting its recursive removal.
+A fresh publication of the same hash has separate storage and can be selected
+while that older removal I/O is still pending. Producers do not wait for an old
+deck's settling grace or removal I/O to publish. Removal failures retain ownership
+of the claimed old storage for retry; they cannot authorize deletion of a newer
+canonical build. Genuinely obsolete accepted builds are still removed, while
+unrelated files and staging directories remain untouched.
+
 Failure and missing-project cleanup retain ownership before clearing their
 surface references. A bounded native-termination join can time out while its
 result remains unsettled, independently of thread exit. Later shutdown joins

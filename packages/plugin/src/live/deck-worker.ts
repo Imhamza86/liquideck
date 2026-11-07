@@ -1,6 +1,8 @@
 /**
- * One build's entire runtime. Stopping aborts runs and closes feeds; termination
- * then reclaims even user timers and sockets that ignored their abort signals.
+ * One build's entire runtime. A fresh scalar report lets the shell give detached
+ * action executions a bounded opportunity to settle before stopping. Stopping
+ * aborts runs and closes feeds; termination then reclaims even user timers and
+ * sockets that ignored their abort signals.
  * This entry is bundled with the deck and the one shared core, never the SDK.
  */
 import { parentPort } from "node:worker_threads";
@@ -52,6 +54,13 @@ port.on("message", (message: ToWorker) => {
     if (message.error === undefined) reply?.resolve();
     else reply?.reject(new Error(message.error));
   } else if (message.type === "event" && listeners !== undefined) deliver(listeners, message);
+  else if (message.type === "openRuns") {
+    // Port ordering puts this sample after every input already forwarded to
+    // this generation. Each action continuation starts its serial successor
+    // before another message can observe the count.
+    if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
+    else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
+  }
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     const beforeReplay = scheduleVersion;

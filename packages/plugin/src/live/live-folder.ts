@@ -1,18 +1,21 @@
 /**
  * The on-disk agreement between pack, push and the installed shell.
- * Builds are immutable directories named by content; only small JSON files
- * and the current pointer are replaced. A reader never sees a partial write.
+ * Builds are immutable directories named by content. Status, selection and
+ * private producer-ownership metadata live outside those hashed code bodies.
+ * Published records and pointers are atomic; a reader sees no partial build.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
- * Name-based shells refuse index-based builds before comparing their profile keys.
+ * Name-based shells and earlier index-based shells refuse builds that require
+ * fresh open-run reports and bounded settlement before retirement. An older
+ * fixed shell cannot acquire these lifecycle semantics by replacing deck code.
  *
  * @internal
  */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 /** The installed profile's fixed layout: physical page count and device, independent of logical page names or dial/strip use.
  *
@@ -162,23 +165,6 @@ export async function writeCurrent(folder: string, id: string): Promise<boolean>
  */
 export async function readStatus(folder: string): Promise<LiveStatus | undefined> {
   return readJson<LiveStatus>(join(folder, "status.json"));
-}
-
-/** Keep the accepted generation and the one it replaced, never unrelated files or staging directories.
- *
- * @param folder - The live folder owned by this project.
- * @param current - The accepted build to retain.
- * @param previous - The accepted build it replaced, when one exists.
- * @returns Resolves after removing only other content-addressed build directories.
- *
- * @internal
- */
-export async function pruneBuilds(folder: string, current: string, previous?: string): Promise<void> {
-  for (const entry of await readdir(folder, { withFileTypes: true })) {
-    if (entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name) && entry.name !== current && entry.name !== previous) {
-      await rm(join(folder, entry.name), { recursive: true, force: true });
-    }
-  }
 }
 
 /** Name a reinstall trigger in terms of the user's change, or return no difference for code-only changes.

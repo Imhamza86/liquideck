@@ -4,8 +4,9 @@
  * Only the attached worker receives inputs; a prospective worker's replay
  * output is buffered until its actual slot cache has been validated. Running
  * acknowledgement is the commit point. Detached predecessors remain recoverable
- * before it and are retired immediately afterward, with every cleanup wait owned
- * by the serialized lifecycle and shutdown. Actual SDK image transmission shares
+ * before it. Afterward their already-open action executions have a fixed bounded
+ * opportunity to settle before stop and termination, with every cleanup wait
+ * owned by the serialized lifecycle and shutdown. Actual SDK image transmission shares
  * one budget across staged and direct output, independently of worker frames.
  * Pictures retain their receipt-time appearance through staging and queueing;
  * finite replay admission follows that budget independently of SDK settlement.
@@ -18,7 +19,8 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import { PROTOCOL, buildId, profileDifference, pruneBuilds, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
+import { PROTOCOL, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
+import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
 import { Transmission } from "./transmission.js";
 
@@ -60,6 +62,17 @@ interface Preparation {
 /** Retry slowly while a project is missing or its directory watcher is unavailable. */
 const WATCH_RETRY_MS = 5_000;
 
+/**
+ * Milliseconds a committed replacement permits its detached predecessor's
+ * existing action executions to settle naturally. This one-second grace never
+ * restarts for later reports or serial continuations; unresponsive user code
+ * must not keep replacement or shutdown waiting indefinitely.
+ */
+const RUN_SETTLE_MS = 1_000;
+
+/** Milliseconds between fresh samples while executions remain open; sampling never extends the grace deadline. */
+const RUN_REPORT_MS = 10;
+
 /** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
 class DeckWorker {
   readonly worker: Worker;
@@ -73,6 +86,10 @@ class DeckWorker {
   private readonly log: (line: string) => void;
   /** A bounded caller may time out, but ownership of the native termination promise is never discarded. */
   private termination: Promise<number> | undefined;
+  /** Correlation advances per sample so an earlier idle reply cannot retire work queued since then. */
+  private nextRunReport = 0;
+  /** At most one fresh scalar sample is outstanding; no cached count authorizes retirement. */
+  private runReport: { readonly id: number; readonly take: (count: number) => void } | undefined;
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
 
@@ -84,6 +101,11 @@ class DeckWorker {
     this.worker.on("message", (message: FromWorker) => {
       if (message.type === "failed") this.fail(new Error(message.reason));
       else if (message.type === "mounted" || message.type === "replayed" || message.type === "stopped") this.barriers.get(message.type)?.resolve();
+      else if (message.type === "openRuns") {
+        const report = this.runReport;
+        if (report === undefined) return;
+        if (report.id === message.id) report.take(message.count);
+      }
       else take(message, this);
     });
     this.worker.on("error", (error: Error) => { this.fail(error); });
@@ -122,6 +144,49 @@ class DeckWorker {
     const done = this.wait("replayed", 10_000);
     this.send({ type: "replay", appearances });
     await done;
+  }
+
+  /**
+   * Give detached executions a fixed grace before stop. Every sample crosses
+   * the same ordered port as old input, so queued presses and serial actions
+   * cannot hide behind a cached zero. Missing or invalid reports consume the
+   * remaining grace; failure and shutdown end the opportunity immediately.
+   */
+  async settle(shutdown: AbortSignal): Promise<void> {
+    if (this.failure !== undefined || this.stopping || shutdown.aborted) return;
+    await new Promise<void>(resolve => {
+      let finished = false;
+      let poll: ReturnType<typeof setTimeout> | undefined;
+      const end = (): void => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(deadline);
+        clearTimeout(poll);
+        this.runReport = undefined;
+        this.lifecycle.signal.removeEventListener("abort", end);
+        shutdown.removeEventListener("abort", end);
+        resolve();
+      };
+      const deadline = setTimeout(end, RUN_SETTLE_MS);
+      const sample = (): void => {
+        const id = ++this.nextRunReport;
+        this.runReport = { id, take: count => {
+          this.runReport = undefined;
+          if (!Number.isSafeInteger(count) || count < 0) {
+            this.log("The deck worker returned an invalid open-run report; waiting for the retirement deadline.");
+            return;
+          }
+          if (count === 0) end();
+          else poll = setTimeout(sample, RUN_REPORT_MS);
+        } };
+        try { this.send({ type: "openRuns", id }); }
+        catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+      };
+      this.lifecycle.signal.addEventListener("abort", end, { once: true });
+      shutdown.addEventListener("abort", end, { once: true });
+      if (this.lifecycle.signal.aborted || shutdown.aborted) end();
+      else sample();
+    });
   }
 
   /**
@@ -197,6 +262,14 @@ class DeckWorker {
  */
 export async function startShell(app: StreamDeckApp, options: ShellOptions): Promise<{ stop(): Promise<void> }> {
   const appearances = new Map<string, SlotAppearance>();
+  /** Only acknowledged builds can become obsolete; an unknown complete directory may still belong to a producer. */
+  const acceptedBuilds = new Set<string>();
+  /** Storage retention follows accepted history, even when a crash or missing project clears the live worker. */
+  let latestAcceptedBuild: string | undefined;
+  /** The preceding distinct accepted build remains retained independently of its worker's health. */
+  let previousAcceptedBuild: string | undefined;
+  /** Filesystem removal owns claimed old storage separately from accepted-generation eligibility. */
+  const pruner = new BuildPruner(options.folder);
   /** Actual image capacity belongs to this shell, including buffered release and worker replacement. */
   const transmission = new Transmission(app);
   /** A changed cache must cross a fresh replay barrier, even when every new index is valid. */
@@ -336,6 +409,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       renameSync(temporary, destination);
       published = true;
       answer = { id, at };
+      if (latestAcceptedBuild !== id) {
+        previousAcceptedBuild = latestAcceptedBuild;
+        latestAcceptedBuild = id;
+      }
+      acceptedBuilds.add(id);
       commit();
       return true;
     } finally {
@@ -359,7 +437,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     }
   }
 
-  /** Own retirement before joining; a failed bounded join retains the same worker/result for later shutdown. */
+  /** Own retirement before joining; failed joins retain the same worker/result for shutdown, and refused candidates get no settlement grace. */
   async function retire(worker: DeckWorker): Promise<void> {
     retiring.add(worker);
     try { await worker.stop(); retiring.delete(worker); }
@@ -570,9 +648,17 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       }
     }
     // Retirement is outside rollback: status publication committed the new
-    // generation. The serialized lifecycle and shell shutdown own this wait.
-    if (isCommitted() && previous !== undefined) await retire(previous);
-    if (isCommitted() && active === candidate) await pruneBuilds(options.folder, id, previousId);
+    // generation. New input/output already belongs to its successor. Ownership
+    // starts before the grace wait so shutdown can cancel it and join cleanup.
+    if (isCommitted() && previous !== undefined) {
+      retiring.add(previous);
+      await previous.settle(shutdown.signal);
+      await retire(previous);
+    }
+    if (isCommitted() && active === candidate) {
+      const obsolete = [...acceptedBuilds].filter(known => known !== latestAcceptedBuild && known !== previousAcceptedBuild);
+      for (const removed of await pruner.prune(obsolete)) acceptedBuilds.delete(removed);
+    }
   }
 
   /**

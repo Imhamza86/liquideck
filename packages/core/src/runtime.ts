@@ -32,8 +32,9 @@
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
  *   until changed, until it expires, or until its container closes.
- * - **Runs**, while they matter: a run is held while it is open or while
- *   an expected change of its is still laid over the data, and let go after.
+ * - **Runs**, while they matter: a run is held until its execution settles,
+ *   even if aborted, or while an expected change still lies over the data.
+ *   A surface can count unsettled executions without inspecting their work.
  *
  * The deck reaches the world only through the `World` it was mounted with
  * (./world.ts): runs, fetches and connections go there, so what a deck does
@@ -92,9 +93,11 @@ export interface MountOptions {
    */
   readonly log?: (line: string) => void;
   /**
-   * Called when the deck changed on its own, between the surface's calls: a
-   * report arrived, a run finished or failed, a connection delivered or
-   * dropped. The surface draws a frame in answer. What the surface's own
+   * Called while running when the deck changed on its own, between the
+   * surface's calls: a report arrived, a run finished or failed, a connection
+   * delivered or dropped. Settlement of a superseded execution also calls this, since
+   * `openRuns` changed. No call is made after the deck stops.
+   * The surface draws a frame in answer. What the surface's own
    * calls change needs no call: the surface knows. Left out, the surface
    * learns of such changes only by calling `frame()` on its own schedule.
    */
@@ -133,6 +136,24 @@ export interface MountedDeck {
   readonly clock: Date;
   /** The name of the page showing. */
   readonly page: string;
+
+  /**
+   * Number of action executions handed to the world that have not settled.
+   * An execution settles when the world's `perform` promise resolves or
+   * rejects, as observed by the deck. A synchronous action is counted until
+   * the world reports its outcome too.
+   *
+   * Aborting, superseding or stopping a run does not itself settle its
+   * execution: one that ignores abort remains counted until it settles.
+   * A completed run held only for an expected change awaiting source
+   * confirmation is excluded, as are source fetches, feed connections and
+   * user timers that outlive their action. Zero therefore reports settled
+   * actions, not disposal of all user resources.
+   *
+   * A surface reads this count when deciding whether to stop a retiring
+   * deck, with its own bounded deadline for executions that never settle.
+   */
+  readonly openRuns: number;
 
   /**
    * What a key of the page showing shows now.
@@ -240,7 +261,11 @@ export interface MountedDeck {
    */
   frame(): Frame;
 
-  /** Stop: abort every open run and close every connection. */
+  /**
+   * Signal abort to every open run and close every connection. Does not
+   * wait for action executions to settle: `openRuns` continues to count
+   * them until the world reports their outcomes.
+   */
   stop(): void;
 }
 
@@ -309,6 +334,8 @@ interface Run {
   readonly target: ActionTarget;
   readonly action: string;
   status: "open" | "worked" | "failed" | "superseded";
+  /** Whether the world reported an outcome; abort alone does not settle an execution. */
+  settled: boolean;
   readonly overlays: Overlay[];
   /** Where its finishing falls in the deck's order of events, for a run that worked. */
   finishedAt: number | undefined;
@@ -442,7 +469,7 @@ const runnings = new WeakMap<MountedDeck, Running>();
  * authoring API or the surface contract.
  *
  * @param deck - A running deck from `mountDeck`.
- * @returns How many runs it holds: open, or with an expected change still laid over the data.
+ * @returns How many runs it holds: unsettled, or with an expected change still laid over the data.
  */
 export function heldRuns(deck: MountedDeck): number {
   const running = runnings.get(deck);
@@ -496,7 +523,7 @@ class Running {
   private readonly values = new Map<StateDefinition, StateEntry>();
   private readonly stateVersions = new Map<StateDefinition, number>();
   private readonly openScopes = new Set<ContentScope>();
-  /** Runs still open, or whose expected change is still laid over the data. */
+  /** Executions still unsettled (including aborted ones), or runs with a held expected change. */
   private readonly held = new Set<Run>();
   private readonly timers = new Set<Timer>();
   private readonly keyDrawings = new WeakMap<Key, Drawing>();
@@ -901,9 +928,9 @@ class Running {
     this.release(run);
   }
 
-  /** Let a run go once it is neither open nor laying an expected change over the data. */
+  /** Let a run go once its execution settled and it lays no expected change over the data. */
   private release(run: Run): void {
-    if (run.status !== "open" && run.overlays.length === 0) this.held.delete(run);
+    if (run.settled && run.overlays.length === 0) this.held.delete(run);
   }
 
   private receive(state: SourceState, event: unknown): void {
@@ -1055,7 +1082,7 @@ class Running {
         if (run.target.group === target.group && run.status === "open") this.supersede(run);
       }
     }
-    const run: Run = { target, action: target.name, status: "open", overlays: [], finishedAt: undefined, controller: new AbortController() };
+    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], finishedAt: undefined, controller: new AbortController() };
     for (const expected of expectedChangesOf(target.expect?.(payload))) {
       const { source, change } = expectedChangeInternals(expected);
       const overlay: Overlay = { run, source, change };
@@ -1117,7 +1144,10 @@ class Running {
       })
       .then(
         (next) => {
-          if (run.status !== "open" || this.stopped) return;
+          run.settled = true;
+          this.release(run);
+          if (this.stopped) return;
+          if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
           const chained = effectsOf(next);
           try {
@@ -1131,7 +1161,10 @@ class Running {
           this.changed();
         },
         (error: unknown) => {
-          if (run.status !== "open" || this.stopped) return;
+          run.settled = true;
+          this.release(run);
+          if (this.stopped) return;
+          if (run.status !== "open") { this.changed(); return; }
           this.failRunWith(run, error instanceof Error ? error.message : String(error));
           this.changed();
         },
@@ -1488,6 +1521,11 @@ class Running {
       },
       get page() {
         return self.page;
+      },
+      get openRuns() {
+        let count = 0;
+        for (const run of self.held) if (!run.settled) count += 1;
+        return count;
       },
       key: (row, column) => self.shown(self.keyTree(self.page, row, column)),
       dial: (number) => self.shown(self.dialTree(number)),
