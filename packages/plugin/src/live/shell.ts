@@ -205,7 +205,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let stopped = false;
   /** Shutdown cancels a released SDK wait before joining the serialized lifecycle. */
   const shutdown = new AbortController();
-  /** A refused candidate must restore predecessor images before its refusal, including during shutdown. */
+  /** Authorizes an attempted predecessor redraw during shutdown; failed restoration cannot block pointer rollback or refusal. */
   let restoring: DeckWorker | undefined;
   const isStopped = (): boolean => stopped;
   let observedCurrent: string | undefined;
@@ -354,7 +354,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (fault !== undefined && fault.worker === active && fault.worker === accepted && fault.id === activeId) await refuse(fault.id, fault.reason);
   }
 
-  /** A refusal is visible in the SDK, the log and the acknowledgement, while the old surface remains attached. */
+  /** Reports refusal through the SDK, log and status even if failed restoration has detached the predecessor worker. */
   async function refuse(id: string, reason: string): Promise<void> {
     options.log(reason);
     for (const appearance of appearances.values()) if (appearance.kind === "key") await app.alertSlot(appearance.slot);
