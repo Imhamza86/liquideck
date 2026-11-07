@@ -62,15 +62,28 @@ for (const file of readdirSync(inputFolder).sort()) {
 }
 
 /**
- * Keep readable base names and add the exact spelling as UTF-8 hex. This is
- * injective even for two functions or interfaces of the same kind, independent
- * of traversal order. A hyphenated suffix cannot be an exported TS identifier.
- * Every use of an ambiguous spelling receives the same component, including
- * members in other containers; this utility has no container parameter.
+ * Reserved filename components for exact ambiguous spellings. Sorting makes the
+ * assignment independent of model traversal. Each component is an ASCII tilde
+ * plus a base-36 array index: at most eight bytes for a JavaScript array, rather
+ * than growing with identifier length. The installed sanitizer never emits a
+ * tilde, so these tokens cannot collide with its unchanged name components.
+ * Adding/removing collision spellings can reassign tokens; filenames are not
+ * durable symbol IDs across different model inputs.
+ */
+const collisionComponents = new Map<string, string>();
+for (const [ordinal, name] of [...ambiguousNames].sort().entries()) {
+  collisionComponents.set(name, `~${ordinal.toString(36)}`);
+}
+
+/**
+ * Use the same bounded component for every occurrence of an ambiguous spelling,
+ * including descendants and members in other containers: the installed utility
+ * has no container argument. Documenter still appends its hierarchy separators,
+ * overload suffixes and extension, so this hook bounds a replacement component,
+ * not arbitrary complete paths. Other spellings keep the installed naming rule.
  */
 function caseSafeFilename(name: string): string {
-  const base = originalFilenameUtility(name);
-  return ambiguousNames.has(name) ? `${base}--case-${Buffer.from(name, "utf8").toString("hex")}` : base;
+  return collisionComponents.get(name) ?? originalFilenameUtility(name);
 }
 
 Utilities.getSafeFilenameForName = caseSafeFilename;

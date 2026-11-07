@@ -36,11 +36,18 @@ each is a named step. The pieces:
 
 The docs wrapper (`scripts/docs/build.ts`) discovers sibling names differing only
 by case in Extractor's built models. It wraps the installed Documenter's shared
-filename utility for that generation, adding an exact-spelling hex suffix to
-ambiguous name components. Pages and all generated links therefore use the same
-case-insensitive-safe paths, including same-kind exports and descendants. The
+filename utility for that generation, replacing ambiguous name components with
+compact reserved tokens assigned from the sorted exact spellings. Pages and all
+generated links therefore use the same case-insensitive-safe paths, including
+same-kind exports and descendants. The
 utility has no container argument, so other occurrences of an ambiguous spelling
-also use that component. Non-ambiguous spellings keep the installed naming rule.
+also use that component. Tokens use a tilde (which the installed sanitizer never
+emits) and a base-36 ordinal, independent of identifier length and at most eight
+ASCII bytes. Non-ambiguous spellings keep the installed naming rule. The hook
+bounds replacement components, not the complete filename: the installed renderer
+still combines package/hierarchy components, overload suffixes and `.md`, subject
+to the filesystem's filename/path limits. Changing the collision spelling set
+can reassign tokens; identical model inputs produce identical names.
 Documenter still owns symbol resolution, content, overload suffixes and output
 cleanup; there are no duplicate pages or old-name aliases. Regenerate links when
 comparing docs across a collision change; filenames are not stable symbol IDs.
