@@ -503,7 +503,11 @@ it.each(["current", "status"] as const)("navigation survives a press during %s p
 }, 30_000);
 
 
-it.each(["resolve", "reject"] as const)("refuses a failed candidate while its SDK image is held, restores state, and ignores its late %s after a later commit", async settlement => {
+/** A terminal failure may be the worker's last delivered message; required outcomes cannot await its continuation. */
+it.each([
+  ["resolve", "ready"], ["reject", "ready"],
+  ["resolve", "blocked"], ["reject", "blocked"],
+] as const)("refuses a failed candidate while its SDK image is held, restores state, and ignores its late %s after a later commit (%s continuation)", async (settlement, continuation) => {
   const p = await installed();
   const oldImage = p.images.at(-1)?.image;
   const counter = join(p.root, "src/keys/counter.tsx");
@@ -514,36 +518,53 @@ it.each(["resolve", "reject"] as const)("refuses a failed candidate while its SD
   // reaches the app seam. No sleep guesses whether replay is in progress.
   await writeFile(worker, `
     import { parentPort as failedPort } from 'node:worker_threads';
-    failedPort.on('message', message => {
+    failedPort.on('message', async message => {
       if (message.type === 'event' && message.method === 'keyDown') {
         failedPort.postMessage({type:'failed',reason:'SENTINEL_CANDIDATE_FAILURE'});
+        if (${JSON.stringify(continuation)} === 'blocked') await new Promise(() => undefined);
         failedPort.postMessage({type:'log',level:'info',line:'FAILURE_DELIVERED'});
       }
     });
     ${await readFile(worker, "utf8")}`);
   const entered = barrier();
   const held = barrier();
-  const failed = barrier();
   cleanup.push(() => { held.release(); return Promise.resolve(); });
   p.onImage(image => {
     if (!svg(image).includes("FAILED-CANDIDATE")) return Promise.resolve();
     entered.release(); return held.ready;
   });
-  p.onLog(line => { if (line.includes("FAILURE_DELIVERED")) failed.release(); });
+  const disposed: { readonly worker: Worker; readonly code: number }[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Observe real disposal while preserving the native method's worker receiver.
+  const terminate = Worker.prototype.terminate;
+  const terminationSpy = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    return terminate.call(this).then(code => { disposed.push({ worker: this, code }); return code; });
+  });
+  cleanup.push(() => { terminationSpy.mockRestore(); return Promise.resolve(); });
+  const priorStatus = await readStatus(p.config.folder);
   const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
   await entered.ready;
   p.events.keyDown(p.slot.slot);
-  await failed.ready;
   // Refusal and rollback must complete before this SDK promise settles.
-  expect((await pushed).code).toBe(1);
-  expect((await readStatus(p.config.folder))?.state).toBe("refused");
+  const result = await pushed;
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  const refused = await readStatus(p.config.folder);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("SENTINEL_CANDIDATE_FAILURE");
+  expect(refused?.state).toBe("refused");
+  expect(refused?.id).toBe(request.id);
+  expect(refused?.at).not.toBe(priorStatus?.at);
+  expect(refused !== undefined && refused.at >= request.at).toBe(true);
+  expect(refused?.reason).toContain("SENTINEL_CANDIDATE_FAILURE");
+  expect(disposed[0]?.worker.threadId).toBe(-1);
+  expect(disposed[0]?.code).toBeTypeOf("number");
   expect(await readCurrent(p.config.folder)).toBe(p.oldId);
   expect(p.images.at(-1)?.image).toBe(oldImage);
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
-  await writeFile(counter, original.replace("String(taps)", '"AFTER-FAILURE"'));
+  await writeFile(counter, original.replace("String(taps)", '"AFTER-FAILURE"+String(taps)'));
   expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
   const accepted = await readStatus(p.config.folder);
+  expect(svg(p.images.at(-1)?.image)).toContain(">AFTER-FAILURE0<");
   const before = [...p.images];
   if (settlement === "resolve") held.release();
   else held.fail(new Error("SENTINEL_LATE_SDK_REJECTION"));
@@ -554,6 +575,10 @@ it.each(["resolve", "reject"] as const)("refuses a failed candidate while its SD
   expect((await readStatus(p.config.folder))?.state).toBe("running");
   expect(p.images).toEqual(before);
   if (settlement === "reject") expect(p.logs.some(line => line.includes("SENTINEL_LATE_SDK_REJECTION"))).toBe(true);
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">AFTER-FAILURE1<"); });
+  expect(p.images.slice(before.length).every(output => svg(output.image).includes("AFTER-FAILURE"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
 }, 30_000);
 
 it("shutdown cancels a candidate's held SDK acknowledgement and finishes before the send settles", async () => {
