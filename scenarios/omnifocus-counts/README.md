@@ -642,3 +642,18 @@ Comparability: process/reload advice now distinguishes current-state restoration
 Pictures retain the exact slot appearance they addressed when the shell received them, through staging and paced transmission. Reusing a slot id for replacement coordinates or another page cannot authorize an older staged picture. A finite initial replay is captured once and admitted to the shared paced queue before joining its lifecycle-owned SDK acknowledgements, so slow SDK results do not hold later batch pictures out of the queue. Commitment still requires the actual results; future animation cannot extend the batch. Cache validation, coalesced waiters, navigation, generation ownership, fallible-restoration refusal and cleanup, current-state predecessor replay, no-draw completion and the unchanged actual SDK image budget remain in force.
 
 Comparability: process/reload advice now makes staging-time picture authority and finite-batch admission independent of SDK acknowledgement latency explicit. Comparisons of transient pictures after slot reuse or reload completion with delayed SDK results must identify whether these corrections are present; a later correct picture alone is not proof that no obsolete picture was sent earlier. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
+
+### 2026-11-06: bounded settling for replaced action runs
+
+- 2026-11-06: Live reload gives a successfully replaced deck's already-open action
+  executions a fixed one-second opportunity to settle before stop/termination.
+  Core and its hosted surface expose only a read-only scalar `openRuns` count;
+  protocol 3 uses fresh correlated worker queries and requires reinstalling older
+  fixed shells. Process/design docs now describe the grace, its cleanup bounds,
+  idle no-wait behavior, refusal semantics and protocol boundary. No worked
+  example, authoring flow, scenario, reader prompt, result, kept code, grade or
+  score was changed. No subject or scoring reader was run. Archived results
+  retain the framework/instrument versions under which they were recorded;
+  installed-reload latency and cancellation observations from earlier protocols
+  are not direct measurements of protocol 3's bounded settling. No new hardware
+  behavior or equivalence between those observations is claimed.
