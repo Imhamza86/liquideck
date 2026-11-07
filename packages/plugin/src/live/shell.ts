@@ -102,7 +102,8 @@ class DeckWorker {
       else if (message.type === "mounted" || message.type === "replayed" || message.type === "stopped") this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
         const report = this.runReport;
-        if (report !== undefined && report.id === message.id) report.take(message.count);
+        if (report === undefined) return;
+        if (report.id === message.id) report.take(message.count);
       }
       else take(message, this);
     });
