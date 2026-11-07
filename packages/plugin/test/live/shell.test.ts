@@ -9,7 +9,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { buildDeck } from "../../src/live/build-deck.js";
-import { readCurrent, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 
@@ -78,7 +78,7 @@ it("pushes a changed sample label without an install, restart, page request or s
   expect(image(p.app, slot)).toContain("Updated");
   expect(p.app.imageCommands.length - before).toBe(42);
   expect(p.app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
-  expect(p.app.shownPage()).toBe("Home");
+  expect(p.app.shownPage()).toBe(0);
   expect(p.app.pluginOperations).toEqual(["install"]);
   expect(p.app.installedProfile).toEqual(cache);
   expect(p.app.pageRequests).toEqual([]);
@@ -93,7 +93,7 @@ it("refuses an added page on both sides, prints the reinstall command and leaves
   await writeFile(p.deckModule, (await readFile(p.deckModule, "utf8")).replace("pages: [home]", 'pages: [home, page("tasks", [])]'));
   const result = await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 });
   expect(result.code).toBe(1);
-  expect(result.message).toContain('adds the page "tasks"');
+  expect(result.message).toContain('adds profile pages');
   expect(result.message).toContain(`open "${p.packed.pluginFile}"`);
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
   expect(p.app.imageCommands).toEqual(before);
@@ -103,7 +103,7 @@ it("refuses an added page on both sides, prints the reinstall command and leaves
 }, 30_000);
 
 it.each([
-  ["profile key", undefined, { pages: ["Changed"] }, /page/],
+  ["profile key", undefined, { pageCount: 2 }, /page/],
   ["protocol", undefined, undefined, /protocol/],
   ["throwing module", 'throw new Error("broken module");', undefined, /broken module/],
   ["non-deck export", 'export default {};', undefined, /default-export a deck/],
@@ -125,7 +125,7 @@ it.each([
       await build({ stdin: { contents: code, resolveDir: p.root }, outfile: join(candidate.folder, id, "deck.js"), format: "esm", platform: "node" });
     }
   }
-  await writeJson(join(candidate.folder, id, "build.json"), { protocol: kind === "protocol" ? 99 : 1, profileKey: { ...p.options.profileKey, ...keyChange } });
+  await writeJson(join(candidate.folder, id, "build.json"), { protocol: kind === "protocol" ? 99 : PROTOCOL, profileKey: { ...p.options.profileKey, ...keyChange } });
   await writeCurrent(candidate.folder, id);
   await until(async () => { expect((await readStatus(candidate.folder))?.id).toBe(id); expect((await readStatus(candidate.folder))?.state).toBe("refused"); });
   expect((await readStatus(candidate.folder))?.reason).toMatch(reason);
@@ -138,7 +138,7 @@ it.each([
   await until(() => { expect(image(p.app, slot)).toContain(">1<"); });
 }, 30_000);
 
-it("terminates a leaked timer before acknowledging the replacement", async () => {
+it("terminates a leaked timer during owned retirement before processing the next push", async () => {
   const p = await project();
   const sentinel = join(p.root, "ticks");
   const original = await readFile(p.deckModule, "utf8");
@@ -147,6 +147,14 @@ it("terminates a leaked timer before acknowledging the replacement", async () =>
   await until(async () => { expect((await readFile(sentinel, "utf8")).length).toBeGreaterThan(2); });
   await writeFile(p.deckModule, original);
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
+  // The acknowledgement commits before retirement finishes. A subsequent
+  // unchanged push crosses the serialized retirement barrier without replacing
+  // the accepted worker or redrawing its slots.
+  const accepted = await readCurrent(p.options.folder);
+  const images = p.app.imageCommands.length;
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
+  expect(await readCurrent(p.options.folder)).toBe(accepted);
+  expect(p.app.imageCommands).toHaveLength(images);
   const stopped = await readFile(sentinel, "utf8");
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(await readFile(sentinel, "utf8")).toBe(stopped);
@@ -187,7 +195,7 @@ it("UAT: a worker draws through the seam under the app's Node flags, argv, envir
     const worker = new Worker(${JSON.stringify(join(p.options.folder, p.oldId ?? "", "worker.js"))});
     worker.on('error', error => { console.error(error); process.exitCode = 1; });
     worker.on('message', message => {
-      if (message.type === 'mounted') worker.postMessage({ type: 'replay', appearances: [{slot:'key',kind:'key',deviceId:'emulated',coordinates:{row:0,column:0},page:'Home'}] });
+      if (message.type === 'mounted') worker.postMessage({ type: 'replay', appearances: [{slot:'key',kind:'key',deviceId:'emulated',coordinates:{row:0,column:0},pageIndex:0}] });
       if (message.type === 'command') {
         if (message.method === 'setKeyImage') {
           const svg = Buffer.from(message.args[1].split(',')[1], 'base64').toString();
@@ -220,7 +228,7 @@ it("replays the page currently shown rather than resetting to the first page", a
   const counter = join(p.root, "src/keys/counter.tsx");
   await writeFile(counter, (await readFile(counter, "utf8")).replace('String(taps)', '"Work label"'));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: join(p.root, "two-pages"), profileName: "sample-deck", timeoutMs: 10_000 })).code).toBe(0);
-  expect(app.shownPage()).toBe("Work");
+  expect(app.shownPage()).toBe(1);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(image(app, slot).replace(/<[^>]*>/g, " ")).toMatch(/Work\s+label/);
   expect(app.pageRequests).toEqual([]);
@@ -364,14 +372,191 @@ it.each(["removed while running", "absent at startup"] as const)("a missing live
     await rename(p.options.folder, parked);
   }
   const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
-  await until(() => { expect(image(app, slot).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toContain("LiquiDeck can't find its deck at"); });
+  // The missing-folder picture is a whole visible-key outcome, not merely
+  // the first paced send. Finish it before measuring the recovery replay.
+  await until(() => {
+    for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+      expect(image(app, app.slotAt({ kind: "key", row, column })).replace(/<[^>]*>/g, " ").replace(/\s+/g, " "))
+        .toContain("LiquiDeck can't find its deck at");
+    }
+  });
+  const priorStatus = await readStatus(parked);
   const before = app.imageCommands.length;
   await rename(parked, p.options.folder);
-  await until(() => { expect(image(app, slot)).toContain(">0<"); });
+  await until(async () => {
+    const restored = await readStatus(p.options.folder);
+    expect(restored?.state).toBe("running");
+    expect(restored?.id).toBe(p.oldId);
+    expect(restored?.at).not.toBe(priorStatus?.at);
+    expect(image(app, slot)).toContain(">0<");
+  });
   expect(app.imageCommands.length - before).toBe(42);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(app.pageRequests).toEqual([]);
   expect(app.alerts).toEqual([]);
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
   expect((await readStatus(p.options.folder))?.state).toBe("running");
+}, 30_000);
+
+/** A still deck whose visible labels and tap state identify the logical page, without live data. */
+function routeDeck(names: readonly string[], layer: "none" | "dial" | "strip" = "none", device = 13): string {
+  return `import { defineDeck, page, at, key, state, dial, stripLayer, showPage } from "@liquideck/core";
+    const count = state({ initial: 0, on: { add: n => n + 1 } });
+    const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
+    export default defineDeck({ device: ${String(device)}, pages: ${JSON.stringify(names)}.map((name, index, names) => page(name, [
+      at(0, 0, key({ read: v => v.state(count), show: n => text(name + ":" + n), tap: () => count.add() })),
+      at(0, 1, key({ show: () => text("Next"), tap: () => showPage(names[(index + 1) % names.length]) }))
+    ])), ${layer === "dial" ? 'dials: { 1: dial({ show: () => text("DIAL") }) }' : layer === "strip" ? 'strip: stripLayer({ show: () => text("STRIP") })' : ''} });`;
+}
+
+it.each([
+  [["Home", "Renamed", "Tasks"], "Renamed"],
+  [["Tasks", "Home", "Work"], "Home"],
+] as const)("reloads same-count pages %j at physical index 1, then swipes and deck navigation agree", async (names, expected) => {
+  const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), routeDeck(["Home", "Work", "Tasks"])) });
+  const beforeSwipe = p.app.imageCommands.length;
+  p.app.swipe("next");
+  const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
+  // Establish the full cached page before measuring the reload; the first
+  // key can finish while other slots still await shared transmission capacity.
+  await until(() => {
+    expect(image(p.app, slot)).toContain("Work:0");
+    expect(p.app.imageCommands.length - beforeSwipe).toBe(42);
+  });
+  const cache = p.app.installedProfile;
+  const before = p.app.imageCommands.length;
+  await writeFile(p.deckModule, routeDeck(names));
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(0);
+  expect(image(p.app, slot)).toContain(`${expected}:0`);
+  expect(p.app.imageCommands.length - before).toBe(42);
+  expect(p.app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
+  expect(p.app.shownPage()).toBe(1);
+  expect(p.app.installedProfile).toEqual(cache);
+  expect(p.app.pluginOperations).toEqual(["install"]);
+  expect(p.app.pageRequests).toEqual([]);
+  p.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(image(p.app, slot)).toContain(`${expected}:1`); });
+  p.app.swipe("next");
+  await until(() => { expect(image(p.app, p.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain(`${names[2]}:1`); });
+  expect(p.app.pageRequests).toEqual([]);
+  p.app.tap({ row: 0, column: 1 });
+  await until(() => { expect(p.app.shownPage()).toBe(0); expect(image(p.app, p.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain(`${names[0]}:1`); });
+  expect(p.app.pageRequests.map(request => request.pageIndex)).toEqual([0]);
+}, 30_000);
+
+it.each(["dial", "strip"] as const)("adds the first and removes the last %s on the cached installed slots", async layer => {
+  const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), routeDeck(["Home"])) });
+  const slot = p.app.slotAt({ kind: "slice", dial: 1 });
+  const blank = image(p.app, slot);
+  const cache = p.app.installedProfile;
+  for (const next of [layer, "none"] as const) {
+    const before = p.app.imageCommands.length;
+    await writeFile(p.deckModule, routeDeck(["Home"], next));
+    expect((await command([cli, "push", p.deckModule, "--out", p.outDir], p.root)).code).toBe(0);
+    expect(p.app.imageCommands.length - before).toBe(42);
+    expect(p.app.slotAt({ kind: "slice", dial: 1 })).toBe(slot);
+    if (next === "none") expect(image(p.app, slot)).toBe(blank);
+    else expect(image(p.app, slot)).toContain(layer.toUpperCase());
+  }
+  expect(p.app.installedProfile).toEqual(cache);
+  expect(p.app.pluginOperations).toEqual(["install"]);
+  expect(p.app.pageRequests).toEqual([]);
+}, 30_000);
+
+it.each([
+  ["removed page", ["Home"], 13, "sample-deck", /removes.*page/],
+  ["profile name", ["Home", "Work"], 13, "Other", /profile name/],
+] as const)("refuses a changed %s with CLI exit 1 and keeps the old deck usable", async (_change, names, device, profileName, reason) => {
+  const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), routeDeck(["Home", "Work"])) });
+  const before = [...p.app.imageCommands];
+  await writeFile(p.deckModule, routeDeck(names, "none", device));
+  await writeFile(join(p.root, "package.json"), JSON.stringify({ name: profileName, type: "module" }));
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toMatch(reason);
+  expect(result.stderr).toContain('open "');
+  expect(await readCurrent(p.options.folder)).toBe(p.oldId);
+  expect(p.app.imageCommands).toEqual(before);
+  expect(p.app.alerts).toHaveLength(36);
+  p.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(image(p.app, p.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain("Home:1"); });
+}, 30_000);
+
+it("refuses the installed name-settings shell by protocol identity and prints a reinstall", async () => {
+  const p = await project();
+  await p.shell.stop();
+  const before = [...p.app.imageCommands];
+  // This stand-in speaks only the old shell's documented refusal/status protocol;
+  // it never emulates hardware or attempts to mount a new-contract worker.
+  const { watch } = await import("node:fs");
+  const watcher = watch(p.options.folder, () => { void answer(); });
+  cleanup.push(() => { watcher.close(); return Promise.resolve(); });
+  let answered = false;
+  async function answer(): Promise<void> {
+    const request = await readFile(join(p.options.folder, "request.json"), "utf8").catch(() => undefined);
+    if (request === undefined || answered) return;
+    answered = true;
+    const { id } = JSON.parse(request) as { id: string };
+    await writeJson(join(p.options.folder, "status.json"), { id, state: "refused", reason: "This build uses another protocol; the deck needs a reinstall.", protocol: 1, profileKey: { deviceType: 13, pages: ["Home"], dials: true, name: "sample-deck" }, at: new Date().toISOString() });
+  }
+  await writeJson(join(p.options.folder, "status.json"), { id: p.oldId, state: "running", protocol: 1, profileKey: { deviceType: 13, pages: ["Home"], dials: true, name: "sample-deck" }, at: new Date(0).toISOString() });
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toMatch(/protocol.*reinstall/);
+  expect(result.stderr).toContain('open "');
+  expect(await readCurrent(p.options.folder)).toBe(p.oldId);
+  expect(p.app.imageCommands).toEqual(before);
+}, 30_000);
+
+it.each(["device", "protocol"] as const)("the CLI reports a shell-side %s mismatch and retains the old deck", async mismatch => {
+  const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), routeDeck(["Home"])) });
+  const before = [...p.app.imageCommands];
+  await writeFile(p.deckModule, routeDeck(["Home"], "dial"));
+  // Build through the same CLI artifact as push so content identity does not
+  // depend on whether Vitest imports TypeScript or the consumer imports dist.
+  const candidateOut = join(p.root, "candidate");
+  expect((await command([cli, "pack", p.deckModule, "--out", candidateOut], p.root)).code).toBe(0);
+  const candidateId = await readCurrent(join(candidateOut, "live"));
+  if (candidateId === undefined) throw new Error("Pack must select its build.");
+  await cp(join(candidateOut, "live", candidateId), join(p.options.folder, candidateId), { recursive: true });
+  // The shell must check metadata even when the CLI's description is compatible.
+  await writeJson(join(p.options.folder, candidateId, "build.json"), {
+    protocol: mismatch === "protocol" ? 99 : PROTOCOL,
+    profileKey: { ...p.options.profileKey, ...(mismatch === "device" ? { deviceType: 0 } : {}) },
+  });
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain(mismatch);
+  expect(result.stderr).toContain('open "');
+  expect(await readCurrent(p.options.folder)).toBe(p.oldId);
+  expect(p.app.imageCommands).toEqual(before);
+  expect([...new Set(p.app.alerts.map(alert => alert.slot))].sort()).toEqual(before.filter(command => command.kind === "key").map(command => command.slot).sort());
+  p.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(image(p.app, p.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain("Home:1"); });
+}, 30_000);
+
+it("never acknowledges a name-based cached profile under the index contract", async () => {
+  const p = await project();
+  await p.shell.stop();
+  const app = emulateStreamDeckApp({ profile: profileLayout(p.packed.deck), collapseInstallWait: true });
+  const shell = await startShell({
+    ...app,
+    listen(listeners) {
+      app.listen({ ...listeners, slotAppeared(appearance) {
+        // A cached old profile returns its old JSON settings. This is wire
+        // input validation, not a claim about update-install behavior (U1).
+        listeners.slotAppeared({ ...appearance, pageIndex: undefined });
+      } });
+    },
+  }, { ...p.options, env: { HOME: p.home }, log: () => undefined });
+  cleanup.push(() => shell.stop());
+  app.install();
+  await until(() => { expect(app.shownPage()).toBe(0); });
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toMatch(/page index.*reinstall/);
+  expect(result.stderr).toContain('open "');
+  expect(app.imageCommands).toEqual([]);
+  expect(new Set(app.alerts.map(alert => alert.slot)).size).toBe(36);
 }, 30_000);

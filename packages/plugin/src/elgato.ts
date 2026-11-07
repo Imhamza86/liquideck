@@ -6,7 +6,7 @@
  * needs: it forwards appear, disappear, key-down, key-up, dial-rotate,
  * dial-down, dial-up and touch-tap events for the plugin's own action, with
  * the slot's id (the SDK's action id), whether it is a key or a dial (the
- * SDK's `Keypad` or `Encoder` controller), its coordinates and the page name
+ * SDK's `Keypad` or `Encoder` controller), its coordinates and the physical page index
  * in the action's settings, the device's id, and device connections; it
  * sets a key's image, or a dial's strip-slice image through the SDK's
  * feedback, by slot id; and it moves a device to a page
@@ -24,8 +24,13 @@ import type { AppListeners, SlotKind, StreamDeckApp } from "@liquideck/stream-de
 /** The SDK's entry object, as `@elgato/streamdeck` exports it by default. */
 export type StreamDeck = typeof streamDeck;
 
-/** The key the profile generator writes a slot's page name under, in the action's settings. */
-export const PAGE_SETTING = "page";
+/**
+ * The installed action setting carrying the zero-based physical page index.
+ * Names from earlier profiles are never read as indices.
+ *
+ * @internal
+ */
+export const PAGE_SETTING = "pageIndex";
 
 /**
  * The one thing the surface does to a visible key: set its image.
@@ -72,10 +77,10 @@ function coordinatesOf(event: WillAppearEvent): { readonly row: number; readonly
   return { row, column };
 }
 
-/** The page name in an action's settings, when the profile generator wrote one. */
-function pageOf(event: WillAppearEvent): string | undefined {
+/** The physical page index in the installed settings. Old names and malformed indices are never translated. */
+function pageOf(event: WillAppearEvent): number | undefined {
   const page: unknown = event.payload.settings[PAGE_SETTING];
-  return typeof page === "string" ? page : undefined;
+  return typeof page === "number" && Number.isInteger(page) && page >= 0 ? page : undefined;
 }
 
 /**
@@ -120,7 +125,7 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: s
           kind,
           deviceId: event.action.device.id,
           coordinates: coordinatesOf(event),
-          page: pageOf(event),
+          pageIndex: pageOf(event),
         });
       });
       sdk.actions.onWillDisappear((event) => {

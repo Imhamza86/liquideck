@@ -1,7 +1,7 @@
 /**
  * The profile layout places the plugin's action where the deck draws: at
  * every key of the grid on each page, in the deck's order, and on every
- * dial when the deck places a dial or a strip layer
+ * physical dial, including a deck with no dial or strip layer
  * (`findings/05-generated-profile.md`, `findings/08-device-checks.md`).
  */
 import { STREAM_DECK_PLUS_XL, at, defineDeck, describeDeck, dial, key, page, stripLayer } from "@liquideck/core";
@@ -12,9 +12,9 @@ import { profileLayout, type SlotCoordinates } from "../src/index.js";
 const blank = () => key({ show: () => null });
 
 describe("profileLayout", () => {
-  it("has one page per page of the deck, in the deck's order, each named after its page", () => {
+  it("has one page per page of the deck, in the deck's order, identified by physical index", () => {
     const layout = profileLayout(describeDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", []), page("home", []), page("tasks", [])] })));
-    expect(layout.pages.map((profilePage) => profilePage.name)).toEqual(["work", "home", "tasks"]);
+    expect(layout.pages.map((profilePage) => profilePage.index)).toEqual([0, 1, 2]);
     expect(layout.device.type).toBe(STREAM_DECK_PLUS_XL);
   });
 
@@ -27,9 +27,9 @@ describe("profileLayout", () => {
     expect(only?.keys[35]).toEqual({ row: 3, column: 8 });
   });
 
-  it("places no dial for a deck with no dial and no strip layer", () => {
+  it("places every physical dial even without a dial or strip layer", () => {
     const [only] = profileLayout(describeDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])] }))).pages;
-    expect(only?.dials).toEqual([]);
+    expect(only?.dials).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it("places all six dials when the deck places one dial, or a strip layer", () => {
@@ -56,4 +56,10 @@ describe("profileLayout", () => {
     expect(() => (work?.keys as SlotCoordinates[]).push({ row: 9, column: 9 })).toThrow(TypeError);
     expect(home?.keys).toHaveLength(36);
   });
+});
+
+it("leaves zero-dial devices with no dial slots", () => {
+  // A geometry sentinel exercises layout without adding unsupported devices to core.
+  const description = describeDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])] }));
+  expect(profileLayout({ ...description, device: { ...description.device, dials: 0 } }).pages[0]?.dials).toEqual([]);
 });

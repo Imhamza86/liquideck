@@ -17,13 +17,17 @@ project last built.
   *deck build* (core, the surface and the user's deck, bundled together) goes
   into a new folder under the project's `dist/live/` on every build.
 - **One worker thread per deck build.** The shell starts a new build in a fresh
-  `worker_threads` worker, replays the visible slots to it, then stops and
-  terminates the old one. The app sees no event: no restart, dialog or focus change.
+  `worker_threads` worker and replays the visible slots to it. The successful
+  acknowledgement commits the replacement; bounded retirement of the detached
+  old worker starts immediately afterward and stays owned by lifecycle/shutdown.
+  The app sees no event: no restart, dialog or focus change.
 - **`liquideck-plugin push <deck-module>`** writes the build and waits for the
   shell to say it took it. It exits 0 only when the new deck is on the device.
-- **Refuse a build whose profile no longer matches** (a page added, removed or
-  renamed, or the first dial). The shell keeps the old deck and flashes the SDK's
-  alert on its keys; `push` exits non-zero, names the change, packs the
+- **Use accepted route C. Refuse a build whose profile no longer matches**
+  (a page added or removed, a different device or profile name, or an
+  incompatible shell protocol). Same-count page renames/reorders and adding
+  the first or removing the last dial/strip layer reload. The shell keeps the
+  old deck and flashes the SDK's alert on its keys; `push` exits non-zero, names the change, packs the
   installable and prints its `open`. No change can leave a deck silently stale.
 
 Only the official SDK and Node built-ins; no new package, no developer mode. The
@@ -50,8 +54,13 @@ state; for a page change nobody can yet say whether it works at all.
 
 ### What the profile depends on
 
+The following describes the ticket 1 profile contract used to compare routes
+A and B. Accepted route C below replaces its name and dial-use dependencies
+with physical page count; only count, device and profile name remain in the
+profile key, with protocol identity checked separately.
+
 A route avoids a reinstall only for changes that leave the installed profile
-correct. `profileLayout` (`packages/stream-deck-app/src/profile-layout.ts`) puts
+correct. Before route C, `profileLayout` (`packages/stream-deck-app/src/profile-layout.ts`) puts
 the plugin's one action on **every key of every page**, and on every dial when
 the deck uses any dial or a strip layer, and writes each page's **name** into the
 action's settings. So the profile depends on four things only: the device type,
@@ -138,8 +147,10 @@ For both B1 and B2:
   into the installed shell. The plugin process must be able to read and watch the
   project folder; under `~/Documents` or `~/Desktop` macOS privacy controls may
   stop it: **unknown** (U3).
-- **UI state and runs.** The shell stops the old deck, which aborts its open runs
-  with "The deck stopped." and closes its feeds, then terminates the worker. The
+- **UI state and runs.** After the successful mounted-and-replayed acknowledgement
+  commits the replacement, the shell immediately starts bounded, owned retirement:
+  stop the old deck, abort its open runs with "The deck stopped.", close its feeds
+  and terminate the worker. The
   new deck starts with initial UI state and fetches its sources again, as a
   reinstall does today. A run that already reached the world may still complete
   there, and the new deck shows it when the source reports; pending writes are
@@ -147,14 +158,99 @@ For both B1 and B2:
 
 ### Route C: B2, plus a profile key that changes less
 
-Two of B2's reinstall triggers can go later without touching the deck model.
-Place the action on every dial whenever the device has dials (the deck already
-draws blank cells), so the first dial stops changing the key. Write the page's
-**index** into the action's settings instead of its name, mapped to a name by the
-running deck, so renames and reorders stop changing it. Then only a page added or
-removed, a new device, a new profile name or a new shell (a LiquiDeck upgrade)
-needs a reinstall. Spare pages to absorb the page count were rejected: swipes
+**Accepted for ticket 2 on 2026-11-05.** Place the action on every physical
+dial whenever the device has dials, even with no dial or strip layer. Zero-dial
+devices get no dial placements. Core omits slice frames when there are no strip
+controls, so the surface clears those owned slices to blank on appearance and
+replay; adding the first or removing the last strip control redraws the same slots.
+These clears and key frames share the existing image budget. A delayed frame
+uses the current page and slot bindings, discarding obsolete pending drawing.
+Write the page's zero-based **index** into each action's `pageIndex` setting,
+mapped to a logical name by the running deck. Renames and reorders at unchanged
+page count reload. A reorder retains the physical page index, so the logical
+page now at that position is drawn and receives input. Swipe navigation and
+deck-side navigation use that same mapping in opposite directions.
+
+Only a page added or removed, a new device, a new profile name or an incompatible
+shell protocol needs a reinstall. Protocol identity includes the installed
+settings contract: old name-based shells and profiles require a reinstall,
+never aliases or translation. The new surface refuses missing, name-based,
+fractional, negative and out-of-range indices, logs the reinstall requirement,
+and routes no drawing or input to those slots. Invalid reappearances also revoke
+any previous binding and pending slice clear for that id. The shell checks cached slot
+indices through asynchronous mount, replay, SDK acknowledgements and status
+preparation, so a new protocol identity cannot silently validate an old name-based
+profile. It buffers prospective output and awaits a finite initial replay's SDK
+acknowledgements. Continuing animation belongs to ordinary output and cannot
+extend that initial barrier indefinitely. Valid cache changes require fresh
+replay; pending navigation survives retries until the actual physical page
+request is sent. The shell couples the last validity check with atomic
+running-status publication. Until
+that commit the old worker stays recoverable; refusal restores its state and
+images when its replay succeeds. Worker failure or shutdown also releases actual
+SDK replay waits; late SDK settlements remain owned without authority to acknowledge or replace a
+later generation. A fresh pointer-change outcome answers its matching push
+notification rather than attempting a failed candidate again. Retirement starts immediately after commit, remains bounded and owned,
+and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages to
+absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.
+
+Restoration is fallible compensation, not a prerequisite for the rejected
+candidate's pointer and refusal bookkeeping. If the predecessor's SDK redraw
+rejects or its existing replay deadline expires, the shell still selects the
+predecessor build and publishes a fresh refusal for the candidate, preserving
+both failure diagnostics. The worker with the failed or unconfirmed replay is
+detached and reclaimed through bounded, owned cleanup, so late replay/SDK results
+cannot acquire authority over a later generation. Pointer rollback alone does
+not establish that old pixels or a healthy stateful worker returned; after SDK
+recovery, a later valid push can start fresh. Successful acknowledgement remains
+the irreversible commitment boundary.
+
+Every predecessor detached for replacement is replayed on restoration, even
+when the candidate released no SDK picture. Source and action progress continues
+while detached; the predecessor can cache a changed frame whose dropped output
+must be reconstructed before successful restoration is claimed. An empty or
+unpositioned replay that schedules no draw completes after currently pending
+SDK commands settle, without joining a future source poll. Replays that do
+schedule drawing still require the actual completed draw and its finite SDK
+acknowledgements, preserving image-budget delays and continuing animation.
+
+Worker frame pacing alone does not bound actual SDK transmission after an
+initial acknowledgement is delayed: a buffered frame could otherwise follow the
+remaining initial images in a burst. The fixed shell therefore shares the
+existing image budget across initial replay, buffered release and ordinary
+worker output, charging capacity when each SDK image call is made. This stays
+with the installed SDK relay; it does not load the full core runtime into the
+fixed shell or change the authoring or wire shapes.
+
+Unsent pictures coalesce by target while retaining their acknowledgement waiters
+until the latest queued picture's actual SDK result. The relay rechecks the
+current generation and exact visible slot appearance immediately before sending,
+so hidden or superseded output is discarded. Navigation does not consume image
+capacity or wait behind pictures its page request may invalidate. The finite
+initial replay still awaits its actual SDK acknowledgements before commitment;
+continuing animation need not become idle for push, later push or shutdown to
+finish. Closing the queue cancels unsent work; already-issued SDK settlements
+stay owned without authority over a later generation. These are software ordering
+and transmission-budget guarantees, not new hardware observations.
+
+A picture's exact slot appearance is captured when the shell receives the
+command and remains attached through staging and queueing. Draining a buffer
+cannot bind an older picture to replacement coordinates or a replacement page
+that happens to reuse its slot id. The finite replay batch is captured once and
+admitted to the shared paced queue independently of SDK acknowledgement latency;
+commitment still joins its actual lifecycle-owned SDK results. Future animation
+cannot extend that batch. Cache changes, SDK rejection, worker failure and
+shutdown retain their validation, refusal and late-settlement ownership, without
+raising the push deadline or image budget.
+
+Failure, missing-project and shutdown paths retain cleanup ownership before
+detaching their workers. Each native-termination join keeps its existing
+ten-second bound, while a timeout leaves the same memoized termination result
+owned for later shutdown joins. A later shutdown reports incomplete cleanup
+while that result remains unsettled; thread exit alone is not evidence that
+the owned join completed. Stop remains immediate, with the existing 250 ms
+acknowledgement bound and no additional action-run grace.
 
 ### Other routes considered
 
@@ -168,13 +264,14 @@ wrap through every page of a profile (finding 08), onto blank pages.
 
 ## 3. Changes that still need a reinstall, and how each side is told
 
-A reinstall is needed when the profile key changes (the "Yes" rows), or when the
-deck build speaks another protocol than the shell (a LiquiDeck upgrade that
-changed the shell's half of the seam).
+Under route C a reinstall is needed when physical page count, device or profile
+name changes, or when the deck build speaks another protocol than the shell
+(a LiquiDeck upgrade that changed the shell's half of the seam, including
+installed slot settings).
 
 - **The agent.** `push` compares the build's profile key and protocol with what
   the running shell reported (§4). On a mismatch it writes nothing to `current`,
-  names the change ("this change adds the page "tasks"; the deck needs a
+  names the change ("this change adds profile pages; the deck needs a
   reinstall"), packs the installable, prints its `open` and exits 1.
 - **The deck.** The shell checks too, so a build that skipped `push` is caught.
   It keeps the old deck running, calls the SDK's `showAlert()` on every visible
@@ -222,8 +319,13 @@ visible key, and the old deck's images are still on the device.
   `startShell(app, options)`. It reads `bin/live.json` (`{ folder, profileKey }`,
   written by `pack`), watches the folder, remembers each visible slot's
   appearance, starts the build `current` names in a new worker and replays the
-  appearances to it, and only once that deck reports mounted stops and terminates
-  the old worker. It writes `status.json` and refuses as §3 says. Bundle it
+  appearances to it. It validates the changing cache through mount/replay and
+  real image acknowledgements, then atomically publishes the successful running
+  acknowledgement as its commit point. Before commit, refusal restores the old
+  worker's state and images; afterward, bounded retirement of that detached
+  worker is immediately initiated and owned by the serialized lifecycle and
+  shutdown. A later slot fault belongs to the accepted generation and cannot
+  restore the predecessor. It writes `status.json` and refuses as §3 says. Bundle it
   without core: the SDK and the relay are all it holds.
 - **Seam.** Add `alertSlot(slot)` to `StreamDeckApp`; `connectElgatoSdk` calls
   `showAlert()`, the emulated app records it. That changes stream-deck-app's
@@ -269,7 +371,9 @@ ticket 1, because the command has to exist first.
 
 **Later tickets:**
 
-2. Make the profile key change less (route C): every dial, and pages by index.
+2. Make the profile key change less (accepted route C): every physical dial,
+   pages by index, and compatibility by page count. The section 4 ticket 1
+   names/order/dial-use refusals are superseded by this contract.
 3. Let the old deck's open runs settle, for a bounded time, before stopping it.
    This needs core to report its open runs.
 4. The deep-link trigger, only if U4 fails.
@@ -288,6 +392,20 @@ The emulated app must grow a **profile cache** (the profile key it installed,
 refreshed by neither a deck swap nor a restart, as finding 08 saw for restarts)
 and record **alerts** like any other command. Once U1 is settled, it should play
 an update install as observed, the way it plays the first install today.
+
+**Ticket 2 hardware-dependency audit (2026-11-05).** The route C change is
+software mapping and layout. `deck-profile.ts` writes existing JSON settings;
+`elgato.ts` reads those settings and already sends `switchToProfile` a physical
+index. Findings 05 and 08 establish profile settings being returned and index
+switching; the installed SDK event path forwards `payload.settings`. No new SDK
+operation, install/update behavior, watch trigger or alert behavior is required.
+The installed SDK's `ActionEvent` constructor assigns `source.payload`
+unchanged; its profile service sends the supplied numeric index as `page`.
+Tests cover numeric settings decoding, emitted JSON, the cached installed
+layout, index-to-current-name replay at a nonfirst page, navigation, blank-slice
+redraw and refusal. These are software evidence, not new hardware observations.
+No hardware-only dependency was identified. U1–U7 remain unverified by this
+work, including any unknown not enumerated separately in the inherited table.
 
 **Learned only on hardware.** The smallest check for each unknown. Mike can do
 them in one sitting of about 15 minutes, in this order, on a build of ticket 1

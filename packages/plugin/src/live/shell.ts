@@ -1,15 +1,26 @@
 /**
  * Stable SDK-side composition. It owns visible slot identity and the installed
  * profile, while each build owns its core and surface inside a fresh worker.
- * Only the attached worker may issue commands; old commands are acknowledged
- * and dropped, including commands queued before a graceful stop.
+ * Only the attached worker receives inputs; a prospective worker's replay
+ * output is buffered until its actual slot cache has been validated. Running
+ * acknowledgement is the commit point. Detached predecessors remain recoverable
+ * before it and are retired immediately afterward, with every cleanup wait owned
+ * by the serialized lifecycle and shutdown. Actual SDK image transmission shares
+ * one budget across staged and direct output, independently of worker frames.
+ * Pictures retain their receipt-time appearance through staging and queueing;
+ * finite replay admission follows that budget independently of SDK settlement.
+ * Old commands are acknowledged and dropped, including commands queued before
+ * a graceful stop.
  */
-import { watch } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { renameSync, watch } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, buildId, profileDifference, pruneBuilds, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
-import { command, type AppEvent, type FromWorker, type ToWorker } from "./protocol.js";
+import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
+import { Transmission } from "./transmission.js";
 
 /** Installed configuration plus the host's logger and, for tests, an isolated worker environment.
  *
@@ -26,6 +37,26 @@ export interface ShellOptions {
   readonly env?: NodeJS.ProcessEnv;
 }
 
+/** Output retains its staging-time target identity even when the same slot id is later reused. */
+interface StampedCommand {
+  /** The worker's plain-data command; its slot id alone cannot authorize a picture. */
+  readonly command: AppCommand;
+  /** Only pictures require this exact appearance; navigation and alerts keep their own target semantics. */
+  readonly appearance: SlotAppearance | undefined;
+}
+
+/** A prospective generation owns no visible output until its replay has passed the cache checks. */
+interface Preparation {
+  /** Absent while metadata is checked or an unchanged generation is acknowledged. */
+  worker: DeckWorker | undefined;
+  /** Coalesced output per target. Replay replaces pictures, but an unsent navigation intent must survive retries. */
+  readonly commands: Map<string, StampedCommand>;
+  /** Slot changes withheld from the old surface can be delivered if the candidate is refused. */
+  readonly rollback: AppEvent[];
+  /** Any invalid arrival before commitment requires refusal, even if that slot later disappears. */
+  invalid: boolean;
+}
+
 /** Retry slowly while a project is missing or its directory watcher is unavailable. */
 const WATCH_RETRY_MS = 5_000;
 
@@ -36,11 +67,18 @@ class DeckWorker {
   private readonly barriers = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
   private failure: Error | undefined;
   private stopping = false;
+  /** Actual SDK acknowledgements remain cancellable after their worker-port staging replies. */
+  private readonly lifecycle = new AbortController();
+  /** Late SDK failures remain owned and reported even after their generation has lost authority. */
+  private readonly log: (line: string) => void;
+  /** A bounded caller may time out, but ownership of the native termination promise is never discarded. */
+  private termination: Promise<number> | undefined;
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
 
   constructor(path: string, options: ShellOptions, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
+    this.log = options.log;
     this.worker = new Worker(path, options.env === undefined ? {} : { env: options.env });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
@@ -68,6 +106,7 @@ class DeckWorker {
   private fail(error: Error): void {
     if (this.failure !== undefined) return;
     this.failure = error;
+    this.lifecycle.abort(error);
     for (const barrier of this.barriers.values()) barrier.reject(error);
     if (!this.stopping) this.failed(error, this);
   }
@@ -85,15 +124,64 @@ class DeckWorker {
     await done;
   }
 
-  /** Give abort-aware code a stop signal, then reclaim everything it leaked. */
+  /**
+   * Await an actual SDK acknowledgement within this generation's lifecycle.
+   * Cancellation releases activation, never the already-issued SDK operation:
+   * its settlement stays owned, and only a still-waiting caller can advance.
+   */
+  async output(send: () => Promise<void>, shutdown: AbortSignal): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let finished = false;
+      const end = (error?: Error): void => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        this.lifecycle.signal.removeEventListener("abort", failed);
+        shutdown.removeEventListener("abort", cancelled);
+        if (error === undefined) resolve();
+        else reject(error);
+      };
+      const failed = (): void => { end(this.failure ?? new Error("The deck worker stopped before its image acknowledgement.")); };
+      const cancelled = (): void => { end(new Error("The shell stopped before the deck's image acknowledgement.")); };
+      const timer = setTimeout(() => { end(new Error("The app did not acknowledge the deck's replay output within 10 seconds.")); }, 10_000);
+      this.lifecycle.signal.addEventListener("abort", failed, { once: true });
+      shutdown.addEventListener("abort", cancelled, { once: true });
+      if (this.lifecycle.signal.aborted) failed();
+      if (shutdown.aborted) cancelled();
+      void Promise.resolve().then(() => {
+        return finished ? undefined : send();
+      }).then(
+        () => { end(); },
+        (error: unknown) => {
+          if (finished) this.log(`A detached replay output failed: ${String(error)}`);
+          else end(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+  }
+
+  /**
+   * Stop immediately and join the memoized native result within each caller's
+   * bound. A join timeout leaves that result pending; the lifecycle owner must
+   * retain this worker for later joins, independently of thread exit.
+   */
   async stop(): Promise<void> {
     this.stopping = true;
+    this.lifecycle.abort(new Error("The deck worker stopped."));
     try {
       const stopped = this.wait("stopped", 250);
       this.send({ type: "stop" });
       await stopped;
     } catch { /* A crashed or unresponsive deck still must be terminated. */ }
-    await this.worker.terminate();
+    this.termination ??= this.worker.terminate();
+    const termination = this.termination;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { reject(new Error("The detached deck worker did not terminate within 10 seconds.")); }, 10_000);
+      void termination.then(
+        () => { clearTimeout(timer); resolve(); },
+        (error: unknown) => { clearTimeout(timer); reject(error instanceof Error ? error : new Error(String(error))); },
+      );
+    });
   }
 }
 
@@ -109,31 +197,67 @@ class DeckWorker {
  */
 export async function startShell(app: StreamDeckApp, options: ShellOptions): Promise<{ stop(): Promise<void> }> {
   const appearances = new Map<string, SlotAppearance>();
+  /** Actual image capacity belongs to this shell, including buffered release and worker replacement. */
+  const transmission = new Transmission(app);
+  /** A changed cache must cross a fresh replay barrier, even when every new index is valid. */
+  let appearanceVersion = 0;
+  /** Candidate output stays private until the cache replayed by that worker has been validated. */
+  let preparing: Preparation | undefined;
+  /** Retirement stays owned by the serialized lifecycle and by shutdown, including a failed termination attempt. */
+  const retiring = new Set<DeckWorker>();
+  /** An invalid post-commit slot is a fault of the accepted generation, never a rollback to its retired predecessor. */
+  let profileFault: { readonly worker: DeckWorker; readonly id: string; readonly reason: string } | undefined;
   let active: DeckWorker | undefined;
-  /** The generation whose replay finished; mounting failures still belong to activate's rollback. */
+  /** The generation whose running acknowledgement committed; it can never roll back to a predecessor. */
   let accepted: DeckWorker | undefined;
   /** Failure reporting shares the scan queue, so it cannot overwrite a newer push's acknowledgement. */
   let failedGeneration: { readonly source: DeckWorker; readonly id: string; readonly reason: string } | undefined;
   let activeId: string | undefined;
   let missingImage: string | undefined;
   let stopped = false;
+  /** Shutdown cancels a released SDK wait before joining the serialized lifecycle. */
+  const shutdown = new AbortController();
+  /** Authorizes an attempted predecessor redraw during shutdown; failed restoration cannot block pointer rollback or refusal. */
+  let restoring: DeckWorker | undefined;
   const isStopped = (): boolean => stopped;
   let observedCurrent: string | undefined;
   let observedRequest = "";
+  /** Only a fresh outcome published by this shell can satisfy a matching pointer/request pair. */
+  let answer: { readonly id: string; readonly at: string } | undefined;
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   /** An SDK event belongs only to the attached surface; appearances also form the next build's replay. */
-  const forward = (event: AppEvent): void => { active?.send(event); };
+  const forward = (event: AppEvent): void => {
+    if (stopped) return;
+    const pending = preparing;
+    if (pending?.worker !== undefined && pending.worker === active && (event.method === "slotAppeared" || event.method === "slotDisappeared")) pending.rollback.push(event);
+    active?.send(event);
+  };
   const listeners: AppListeners = {
     slotAppeared(appearance) {
       appearances.set(appearance.slot, appearance);
+      appearanceVersion += 1;
+      const event: AppEvent = { type: "event", method: "slotAppeared", args: [appearance] };
+      if (preparing !== undefined) {
+        if (!validIndex(appearance)) preparing.invalid = true;
+        if (preparing.worker !== active) preparing.worker?.send(event);
+      } else if (!validIndex(appearance) && active !== undefined && active === accepted && activeId !== undefined) {
+        profileFault = { worker: active, id: activeId, reason: "The installed slot has no valid physical page index; the deck needs a reinstall." };
+        enqueue();
+      }
       if (missingImage !== undefined && appearance.kind === "key") {
-        void app.setKeyImage(appearance.slot, missingImage).catch((error: unknown) => { options.log(String(error)); });
+        void showMissing(appearance, missingImage).catch((error: unknown) => { options.log(String(error)); });
       } else forward({ type: "event", method: "slotAppeared", args: [appearance] });
     },
-    slotDisappeared(slot) { appearances.delete(slot); forward({ type: "event", method: "slotDisappeared", args: [slot] }); },
+    slotDisappeared(slot) {
+      appearances.delete(slot);
+      appearanceVersion += 1;
+      const event: AppEvent = { type: "event", method: "slotDisappeared", args: [slot] };
+      if (preparing?.worker !== active) preparing?.worker?.send(event);
+      forward(event);
+    },
     keyDown: (slot) => { forward({ type: "event", method: "keyDown", args: [slot] }); },
     keyUp: (slot) => { forward({ type: "event", method: "keyUp", args: [slot] }); },
     dialTurned: (slot, ticks) => { forward({ type: "event", method: "dialTurned", args: [slot, ticks] }); },
@@ -148,28 +272,118 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   function take(message: FromWorker, source: DeckWorker): void {
     if (message.type === "log") { options.log(`[${message.level}] ${message.line}`); return; }
     if (message.type !== "command") return;
-    const sent = source === active && !stopped ? command(app, message) : Promise.resolve();
+    const output = stamp(message);
+    if (source === preparing?.worker && !stopped) {
+      preparing.commands.set(`${message.method}:${message.args[0]}`, output);
+      source.send({ type: "reply", id: message.id });
+      return;
+    }
+    const sent = transmit(output, source);
     void sent.then(
       () => { source.send({ type: "reply", id: message.id }); },
       (error: unknown) => { source.send({ type: "reply", id: message.id, error: String(error) }); },
     );
   }
 
-  /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
-  async function status(id: string, state: "running" | "refused", reason?: string): Promise<void> {
-    await writeJson(join(options.folder, "status.json"), { id, state, ...(reason === undefined ? {} : { reason }), protocol: PROTOCOL, profileKey: options.profileKey, at: new Date().toISOString() });
+  /** Bind pictures on receipt, before staging or queue latency can replace their addressed appearance. */
+  function stamp(command: AppCommand): StampedCommand {
+    const image = command.method === "setKeyImage" || command.method === "setSliceImage";
+    return { command, appearance: image ? appearances.get(command.args[0]) : undefined };
   }
 
-  /** A refusal is visible in the SDK, the log and the acknowledgement, while the old surface remains attached. */
+  /**
+   * Queued pictures retain the exact appearance they addressed. Page flips,
+   * invalid reappearances, worker failure and handoff can revoke that authority
+   * while capacity is occupied, so admission alone never authorizes a later send.
+   */
+  function transmit(staged: StampedCommand, worker: DeckWorker): Promise<void> {
+    const { command: output, appearance } = staged;
+    const image = output.method === "setKeyImage" || output.method === "setSliceImage";
+    return transmission.send(output, () => worker === active && worker.healthy && (!stopped || worker === restoring)
+      && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance))));
+  }
+
+  /** Missing-project pictures share image capacity without borrowing authority from an absent worker. */
+  function showMissing(appearance: SlotAppearance, image: string): Promise<void> {
+    return transmission.send({ type: "command", id: 0, method: "setKeyImage", args: [appearance.slot, image] },
+      () => !stopped && missingImage === image && appearances.get(appearance.slot) === appearance);
+  }
+
+  /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
+  async function refusalStatus(id: string, reason: string): Promise<void> {
+    const at = new Date().toISOString();
+    await writeJson(join(options.folder, "status.json"), { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at });
+    answer = { id, at };
+  }
+
+  /**
+   * Prepare the running record asynchronously, then couple the last cache and
+   * worker checks with its atomic publication. No SDK event can interleave
+   * between this check, the rename and the in-memory generation commitment.
+   * A valid cache change asks for another replay instead of acknowledging a
+   * snapshot whose new slots have not finished drawing.
+   */
+  async function acknowledge(id: string, worker: DeckWorker, version: number, commit: () => void): Promise<boolean> {
+    const destination = join(options.folder, "status.json");
+    const temporary = `${destination}.${randomUUID()}.tmp`;
+    let published = false;
+    const at = new Date().toISOString();
+    try {
+      await writeFile(temporary, `${JSON.stringify({ id, state: "running", protocol: PROTOCOL, profileKey: options.profileKey, at }, null, 2)}\n`);
+      validateAppearances();
+      if (isStopped() || active !== worker || !worker.healthy) throw new Error("The deck worker stopped before acknowledgement.");
+      if (appearanceVersion !== version) return false;
+      renameSync(temporary, destination);
+      published = true;
+      answer = { id, at };
+      commit();
+      return true;
+    } finally {
+      // A successful rename consumed the temporary path. Cleanup must not add
+      // another asynchronous gap between publication and commit bookkeeping.
+      if (!published) await rm(temporary, { force: true });
+    }
+  }
+
+  /**
+   * Release the finite staged remainder into the same transmission budget as
+   * direct output. Later frames may replace queued samples, but can neither
+   * bypass capacity nor extend the already-committed activation barrier.
+   * Staging already accepted these commands, so the shell owns later failures.
+   */
+  function releasePreparedOutput(stage: Preparation, worker: DeckWorker): void {
+    const outputs = [...stage.commands.values()];
+    stage.commands.clear();
+    for (const output of outputs) {
+      void transmit(output, worker).catch((error: unknown) => { options.log(`Failed to send queued ${output.command.method}: ${String(error)}`); });
+    }
+  }
+
+  /** Own retirement before joining; a failed bounded join retains the same worker/result for later shutdown. */
+  async function retire(worker: DeckWorker): Promise<void> {
+    retiring.add(worker);
+    try { await worker.stop(); retiring.delete(worker); }
+    catch (error) { options.log(`Failed to retire a detached deck worker: ${String(error)}`); }
+  }
+
+  /** A later profile fault cannot overwrite an acknowledgement for a different accepted generation. */
+  async function reportProfileFault(): Promise<void> {
+    const fault = profileFault;
+    profileFault = undefined;
+    if (fault !== undefined && fault.worker === active && fault.worker === accepted && fault.id === activeId) await refuse(fault.id, fault.reason);
+  }
+
+  /** Reports refusal through the SDK, log and status even if failed restoration has detached the predecessor worker. */
   async function refuse(id: string, reason: string): Promise<void> {
     options.log(reason);
     for (const appearance of appearances.values()) if (appearance.kind === "key") await app.alertSlot(appearance.slot);
-    await status(id, "refused", reason);
+    await refusalStatus(id, reason);
   }
 
-  /** Detach a crashed accepted worker immediately, then report it before examining the next request. */
+  /** Own a failed accepted worker before detaching its surface, then report it before the next request. */
   function workerFailed(error: Error, source: DeckWorker): void {
     if (stopped || source !== active || source !== accepted || activeId === undefined) return;
+    retiring.add(source);
     failedGeneration = { source, id: activeId, reason: error.message };
     active = undefined;
     accepted = undefined;
@@ -183,7 +397,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (failed === undefined) return;
     failedGeneration = undefined;
     try { await refuse(failed.id, failed.reason); }
-    finally { await failed.source.stop(); }
+    finally { await retire(failed.source); }
   }
 
   /** A missing project is visible without core, including when the last deck's code is unavailable. */
@@ -194,56 +408,171 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     retryWatcher();
     if (missingImage !== undefined) return;
     const old = active;
+    // Register cleanup ownership before clearing the last surface reference;
+    // a bounded join may fail without settling the native termination result.
+    const retirement = old === undefined ? undefined : retire(old);
     active = undefined;
     accepted = undefined;
     activeId = undefined;
-    await old?.stop();
+    await retirement;
     const lines = ["LiquiDeck can't find", "its deck at", ...(options.folder.match(/.{1,24}/g) ?? [])];
     const text = lines.map((line, index) => `<tspan x="4" y="${String(18 + index * 12)}">${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</tspan>`).join("");
     const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><rect width="144" height="144" fill="black"/><text fill="white" font-size="9">${text}</text></svg>`).toString("base64");
     missingImage = `data:image/svg+xml;base64,${svg}`;
-    for (const appearance of appearances.values()) if (appearance.kind === "key") await app.setKeyImage(appearance.slot, missingImage);
+    for (const appearance of appearances.values()) if (appearance.kind === "key") await showMissing(appearance, missingImage);
     options.log(`LiquiDeck can't find its deck at ${options.folder}`);
   }
 
-  /** A mount failure leaves the old worker attached and running. */
+  /** The installed index contract is checked independently of the worker's surface log. */
+  function validIndex(appearance: SlotAppearance): boolean {
+    const index = appearance.pageIndex;
+    return index !== undefined && Number.isInteger(index) && index >= 0 && index < options.profileKey.pageCount;
+  }
+
+  /** A transient invalid arrival cannot be erased by a later disappear during an asynchronous handoff. */
+  function validateAppearances(): void {
+    if (preparing?.invalid === true || [...appearances.values()].some(appearance => !validIndex(appearance))) {
+      throw new Error("The installed slot has no valid physical page index; the deck needs a reinstall.");
+    }
+  }
+
+  /** Until acknowledgement commits, the previous worker remains recoverable with its own state. */
   async function activate(id: string): Promise<void> {
     let candidate: DeckWorker | undefined;
     const previous = active;
     const previousId = activeId;
+    const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false };
+    /** A detached predecessor may cache progress whose dropped output must be reconstructed on restoration. */
+    let predecessorDetached = false;
+    preparing = stage;
+    let committed = false;
+    const isCommitted = (): boolean => committed;
     try {
       const info = await readJson<BuildInfo>(join(options.folder, id, "build.json"));
       if (info === undefined) throw new Error("The deck build is missing build.json.");
       if (info.protocol !== PROTOCOL) throw new Error("This build uses another protocol; the deck needs a reinstall.");
       const difference = profileDifference(options.profileKey, info.profileKey);
       if (difference !== undefined) throw new Error(`${difference}; the deck needs a reinstall.`);
-      if (id === activeId && active?.healthy === true) { await status(id, "running"); return; }
-      candidate = new DeckWorker(join(options.folder, id, "worker.js"), options, take, workerFailed);
-      await candidate.mounted;
-      if (isStopped()) { await candidate.stop(); return; }
-      active = candidate;
-      missingImage = undefined;
-      await candidate.replay([...appearances.values()]);
-      accepted = candidate;
-      activeId = id;
-      await previous?.stop();
-      if (active !== candidate) return;
-      await writeCurrent(options.folder, id);
-      if (active !== candidate) return;
-      observedCurrent = id;
-      await status(id, "running");
-      await pruneBuilds(options.folder, id, previousId);
-    } catch (error) {
-      active = previous?.healthy === true ? previous : undefined;
-      accepted = active;
-      activeId = active === undefined ? undefined : previousId;
-      await candidate?.stop();
-      if (previousId !== undefined && await readCurrent(options.folder) === id) {
-        await writeCurrent(options.folder, previousId);
-        observedCurrent = previousId;
+      validateAppearances();
+      if (id === activeId && active?.healthy === true) {
+        const current = active;
+        let version = appearanceVersion;
+        while (!await acknowledge(id, current, version, () => { preparing = undefined; committed = true; })) {
+          validateAppearances();
+          version = appearanceVersion;
+          await current.replay([...appearances.values()]);
+        }
+        return;
       }
-      await refuse(id, error instanceof Error ? error.message : String(error));
+      candidate = new DeckWorker(join(options.folder, id, "worker.js"), options, take, workerFailed);
+      stage.worker = candidate;
+      await candidate.mounted;
+      if (isStopped()) {
+        const retirement = retire(candidate);
+        preparing = undefined;
+        await retirement;
+        return;
+      }
+      validateAppearances();
+      // The old surface stops receiving inputs and outputs at replay, but its
+      // worker is kept alive until commitment so refusal can restore its state.
+      active = candidate;
+      predecessorDetached = true;
+      while (!isCommitted()) {
+        validateAppearances();
+        const version = appearanceVersion;
+        // Pictures are reconstructed by this fresh replay. Navigation is an
+        // already-issued intent: DevicePage.asked suppresses reconstruction,
+        // so retain it until the actual SDK send consumes it.
+        for (const [target, { command: output }] of stage.commands) {
+          if (output.method === "setKeyImage" || output.method === "setSliceImage") stage.commands.delete(target);
+        }
+        await candidate.replay([...appearances.values()]);
+        validateAppearances();
+        if (version !== appearanceVersion) continue;
+        // Capture one finite replay batch and admit all of it to the shared
+        // paced queue before joining SDK results. Settlement latency must not
+        // serialize admission; later frames stay buffered outside this barrier.
+        const outputs = [...stage.commands.values()];
+        stage.commands.clear();
+        const replaying = candidate;
+        await Promise.all(outputs.map(async output => {
+          validateAppearances();
+          if (output.command.method !== "showDevicePage" && !appearances.has(output.command.args[0])) return;
+          await replaying.output(() => transmit(output, replaying), shutdown.signal);
+          validateAppearances();
+        }));
+        if (version !== appearanceVersion) continue;
+        await writeCurrent(options.folder, id);
+        validateAppearances();
+        if (version !== appearanceVersion) continue;
+        const mounting = candidate;
+        await acknowledge(id, mounting, version, () => {
+          accepted = mounting;
+          activeId = id;
+          observedCurrent = id;
+          missingImage = undefined;
+          preparing = undefined;
+          committed = true;
+          releasePreparedOutput(stage, mounting);
+        });
+      }
+    } catch (error) {
+      // Publication is the irreversible boundary. Cleanup or later faults
+      // must never restore a predecessor after that generation was accepted.
+      if (isCommitted()) { options.log(`Accepted deck cleanup failed: ${String(error)}`); }
+      else {
+        let reason = error instanceof Error ? error.message : String(error);
+        preparing = undefined;
+        active = previous?.healthy === true ? previous : undefined;
+        accepted = active;
+        activeId = active === undefined ? undefined : previousId;
+        // Cleanup remains bounded and owned even if native termination fails;
+        // its diagnostic cannot bypass the rejected request's bookkeeping.
+        if (candidate !== undefined) await retire(candidate);
+        if (active !== undefined) {
+          const predecessor = active;
+          try {
+            for (const event of stage.rollback) predecessor.send(event);
+            if (predecessorDetached) {
+              restoring = predecessor;
+              try { await predecessor.replay([...appearances.values()]); }
+              finally { restoring = undefined; }
+            }
+          } catch (restorationError) {
+            // Repaint is fallible compensation, not the authority to withhold
+            // pointer rollback or the candidate's fresh refusal. Preserve both
+            // failures without claiming the predecessor's pixels returned.
+            const diagnostic = `The previous deck's redraw could not be confirmed: ${restorationError instanceof Error ? restorationError.message : String(restorationError)}`;
+            options.log(diagnostic);
+            reason = `${reason} ${diagnostic}`;
+            if (active === predecessor) {
+              active = undefined;
+              accepted = undefined;
+              activeId = undefined;
+            }
+            // A failed or timed-out replay loses output authority and is
+            // reclaimed. Its late replay/SDK result must not satisfy a later
+            // barrier or overwrite the rejected candidate's acknowledgement.
+            if (failedGeneration?.source === predecessor) failedGeneration = undefined;
+            await retire(predecessor);
+          }
+        }
+        if (previousId !== undefined && await readCurrent(options.folder) === id) {
+          await writeCurrent(options.folder, previousId);
+          observedCurrent = previousId;
+        }
+        // This request's refusal already reports a cached profile fault;
+        // an older fault must not overwrite its fresh request acknowledgement.
+        if (profileFault?.worker === previous) profileFault = undefined;
+        await refuse(id, reason);
+        return;
+      }
     }
+    // Retirement is outside rollback: status publication committed the new
+    // generation. The serialized lifecycle and shell shutdown own this wait.
+    if (isCommitted() && previous !== undefined) await retire(previous);
+    if (isCommitted() && active === candidate) await pruneBuilds(options.folder, id, previousId);
   }
 
   /**
@@ -255,9 +584,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   async function scan(): Promise<void> {
     if (stopped) return;
     await reportFailure();
+    await reportProfileFault();
     const current = await readCurrent(options.folder);
     if (current === undefined) { await missing(); return; }
+    let selected: string | undefined;
     if (current !== observedCurrent) {
+      selected = current;
       observedCurrent = current;
       await activate(current);
       await reportFailure();
@@ -266,12 +598,19 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const request = await readJson<PushRequest>(join(options.folder, "request.json"));
     if (request !== undefined && `${request.id}:${request.at}` !== observedRequest) {
       observedRequest = `${request.id}:${request.at}`;
-      await activate(buildId(request.id));
-      await reportFailure();
+      const requested = buildId(request.id);
+      // Push selects current and then publishes its request. If that same
+      // scan already answered freshly, retrying a failed candidate here would
+      // paint it again after the CLI received its refusal and old-deck restore.
+      // An unchanged/newer request still needs its own fresh acknowledgement.
+      if (selected !== requested || answer?.id !== requested || answer.at < request.at) {
+        await activate(requested);
+        await reportFailure();
+      }
     }
   }
 
-  const enqueue = (): void => { work = work.then(scan).catch((error: unknown) => { options.log(String(error)); }); };
+  function enqueue(): void { work = work.then(scan).catch((error: unknown) => { options.log(String(error)); }); }
   /** A watcher belongs to one directory identity; a restored path needs a new watcher. */
   function watchFolder(): void {
     if (stopped) return;
@@ -305,13 +644,23 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   return {
     async stop() {
       stopped = true;
+      shutdown.abort();
       if (retry !== undefined) clearTimeout(retry);
       retry = undefined;
       watcher?.close();
       await work;
       const old = active;
+      // Transfer the last surface owner before detachment; only a successful
+      // native join may remove a worker from this shutdown-owned set.
+      if (old !== undefined) retiring.add(old);
       active = undefined;
-      await old?.stop();
+      transmission.stop();
+      const failures: unknown[] = [];
+      for (const worker of retiring) {
+        try { await worker.stop(); retiring.delete(worker); }
+        catch (error) { options.log(`Failed to stop an owned deck worker: ${String(error)}`); failures.push(error); }
+      }
+      if (failures.length > 0) throw new AggregateError(failures, "Shell shutdown could not reclaim every owned worker.");
     },
   };
 }

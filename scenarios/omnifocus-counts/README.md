@@ -592,3 +592,59 @@ This changes the source-logic and fixture guidance future agents read.
 Runs on either side receive different teaching about those plumbing
 causes; this entry makes no controlled before/after comparison and leaves
 all historical results, grades and scores as recorded.
+
+### 2026-11-05: route C reloads page renames, reorders and first/last strip controls
+
+The process guide and live-reload research now describe the accepted physical
+profile contract: every physical dial always carries the action, slot settings
+identify pages by zero-based physical index, and the running deck supplies the
+current logical page name. A same-count rename or reorder, adding the first
+dial/strip layer, or removing the last reloads without reinstall. Physical page
+count, device, profile name and incompatible shell protocol still require
+reinstall, including shells with the old name-based settings contract. Unused
+owned slices redraw blank. Worked teaching examples are unchanged.
+
+The software ordering is explicit: the successful mounted-and-replayed
+acknowledgement commits the replacement. Until publication, cache validation
+covers mount, replay and acknowledgement barriers, and refusal restores the old
+worker's state and images. Bounded, owned retirement starts immediately after
+commit; later slot faults cannot resurrect a retired generation. This clarifies
+the same reload contract and adds no comparability boundary or score change.
+
+Runs before and after are not directly comparable on reload/reinstall advice,
+reload workflow effort or same-count page and strip-control changes. The
+runner, measurement, rubric, persona and past scores are unchanged; no past
+result is rescored. This is software-only evidence. Hardware unknowns U1–U7
+remain unverified.
+
+The initial replay acknowledgement covers a finite actual draw and its SDK acknowledgements: later animation continues as ordinary output and cannot indefinitely extend activation. Pending navigation survives replay and metadata retries until the physical page request is sent. Key pictures and blank unused physical slices share the existing image budget; a delayed frame coalesces changes onto current slots, rather than sending obsolete page pictures. Invalid slot reappearances revoke their former input/drawing binding and pending slice clear. Candidate failure and shell shutdown release outstanding SDK replay waits; refusal restores the predecessor's state and pictures before answering. Late SDK settlements remain owned but cannot acknowledge or replace a later generation. A fresh outcome for a push's pointer change also answers its matching request notification.
+
+Comparability: agents reading the process/reload guidance now receive these explicit timing, invalid-slot and failure-completion guarantees. Comparisons of runtime redraw timing, reload/refusal completion and advice about these failure cases must identify whether these corrections are present; differences cannot be attributed solely to the authored deck. This clarification adds no flag, mode, public API concept or measurement change. It does not change the runner, rubric, persona, reader prompt, historical result, grade, score or kept code, and establishes no new measured score or intent-share result. Keep the existing route-C reload/reinstall boundary and PR227's independent measurement comparability boundaries intact. No hardware or live-app observation is added; U1–U7 remain unverified.
+
+### 2026-11-06: actual SDK transmission shares the image budget
+
+The route-C budget guarantee now covers actual SDK transmission as well as worker frame generation. Delayed initial SDK acknowledgements previously allowed a buffered frame to be released in a burst, even after push succeeded. The shell now shares one transmission budget across staging and direct output and validates queued generation/slot authority when sending. Comparisons of redraw latency, SDK backlog or reload completion across that delayed-acknowledgement case must identify whether this correction is present; they are not a controlled comparison of authored deck behavior alone. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, mode, flag or package changes, and no new intent-share or measured score claim is made. Software ordering tests do not add hardware observations. U1–U7 remain unverified.
+
+### 2026-11-06: refusal bookkeeping survives an unconfirmed restoration
+
+Before replacement acknowledgement commits, a failed candidate still rolls `current` back to the predecessor build and receives its own fresh refusal even if the predecessor's SDK redraw rejects or its existing bounded replay deadline expires. The diagnostic preserves the original candidate failure and the restoration failure. A worker whose replay failed or timed out loses input/output authority and is reclaimed with bounded, owned cleanup; pointer rollback alone does not establish that old pixels or a healthy stateful worker returned. Once the SDK recovers, a later valid push can start fresh. Successful acknowledgement remains the irreversible commit point, and actual SDK transmission budget, navigation and late-settlement ownership contracts are unchanged.
+
+Comparability: process/reload advice now explicitly distinguishes confirmed restoration from failed-restoration refusal in this double-failure case. Comparisons of refusal completion, recovery behavior or redraw claims across that case must identify whether this correction is present; pointer/status outcomes are not evidence that physical pixels returned. This changes no runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, flag, mode or package, and establishes no new intent-share or measured-score claim. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
+
+### 2026-11-06: current-state restoration and no-draw replay completion
+
+A predecessor detached for replacement is replayed on restoration even if the candidate released no SDK picture. Source or action progress continues while detached and can update a cached frame whose dropped output must be reconstructed. A replay that schedules no draw, including an empty or unpositioned replay, completes after its currently pending SDK commands settle without waiting for a future source poll. A replay that schedules drawing still requires the actual completed draw and finite SDK acknowledgements, including legitimate image-budget delays. Fallible-restoration refusal diagnostics and owned cleanup, successful-acknowledgement irreversibility, continuing animation, coalesced waiters and actual SDK transmission pacing remain in force.
+
+Comparability: process/reload advice now distinguishes current-state restoration after unexposed candidate failure and no-draw replay completion from future maintenance. Comparisons of restoration pixels or reload/refusal timing in these cases must identify whether these corrections are present; pointer/status outcomes alone remain no evidence of physical pixels. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
+
+### 2026-11-06: staged picture identity and finite SDK batch admission
+
+Pictures retain the exact slot appearance they addressed when the shell received them, through staging and paced transmission. Reusing a slot id for replacement coordinates or another page cannot authorize an older staged picture. A finite initial replay is captured once and admitted to the shared paced queue before joining its lifecycle-owned SDK acknowledgements, so slow SDK results do not hold later batch pictures out of the queue. Commitment still requires the actual results; future animation cannot extend the batch. Cache validation, coalesced waiters, navigation, generation ownership, fallible-restoration refusal and cleanup, current-state predecessor replay, no-draw completion and the unchanged actual SDK image budget remain in force.
+
+Comparability: process/reload advice now makes staging-time picture authority and finite-batch admission independent of SDK acknowledgement latency explicit. Comparisons of transient pictures after slot reuse or reload completion with delayed SDK results must identify whether these corrections are present; a later correct picture alone is not proof that no obsolete picture was sent earlier. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
+
+### 2026-11-06: failed and missing-project workers retain termination ownership
+
+Failure and missing-project cleanup retain retirement ownership before clearing their surface references. A bounded native-termination join can time out while its memoized result remains unsettled, independently of thread exit. Later shutdown joins that same result and reports incomplete cleanup until settlement can be confirmed; it cannot silently drop the worker or invoke native termination again. Cleanup remains immediate, with the existing 250 ms stop-acknowledgement and ten-second native-join bounds and no additional action-run grace. Stamped appearance authority, finite paced SDK batches, current-state predecessor replay, no-draw completion, refusal diagnostics and generation ownership remain in force.
+
+Comparability: process/reload advice now explicitly distinguishes a reported cleanup timeout or observed thread exit from completion of the owned native-termination result. Comparisons of cleanup completion or shutdown success after accepted-worker failure or project disappearance must identify whether this correction is present. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.

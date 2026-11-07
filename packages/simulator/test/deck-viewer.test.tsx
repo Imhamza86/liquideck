@@ -12,6 +12,8 @@
  * - the `‹` `›` buttons and the ← → keys swipe as the strip does;
  * - a key that shows a page goes through the page request, and the marked
  *   page moves only when the device flips, 30 ms later;
+ * - drawings share the whole-deck image budget, so input and page labels
+ *   can precede the next permitted picture;
  * - what the real app would get wrong shows in a banner, and the deck goes on.
  *
  * The behaviours of the app come from `findings/08-device-checks.md`
@@ -29,7 +31,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, at, defineDeck, dial, key, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, at, defineDeck, dial, key, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 
@@ -334,6 +336,8 @@ describe("the deck viewer", () => {
 
   it("gathers wheel ticks within one grid interval into one turn, and passes a knob's press on", () => {
     const { time, knob, slice, press } = installed(twoPages());
+    // The input grid is measured after install's complete frame has drained.
+    time.advance(BEAT_MS);
     const wheel = knob(2);
     wheel.fire("wheel", { deltaY: 53 });
     wheel.fire("wheel", { deltaY: 120 });
@@ -343,23 +347,25 @@ describe("the deck viewer", () => {
     time.advance(1);
     expect(textOn(slice(2))).toBe("1");
     press(wheel);
-    time.flush();
+    time.advance(BEAT_MS);
     expect(textOn(slice(2))).toBe("2");
   });
 
   it("takes a press on the strip that moves less than a slice's width as a touch on the slice it went down on", () => {
     const { time, knob, slice, drag, devicePage } = installed(twoPages());
+    time.advance(BEAT_MS);
     knob(2).fire("wheel", { deltaY: 1 });
     time.advance(50);
     expect(textOn(slice(2))).toBe("1");
     drag(2, 500, [450, 500 - (SLICE_WIDTH - 1)]);
-    time.flush();
+    time.advance(BEAT_MS);
     expect(textOn(slice(2))).toBe("0");
     expect(devicePage()).toBe("a");
   });
 
   it("swipes as a drag crosses a slice's width, before the pointer lets go, and takes the swipe for no touch: right to left is next, left to right previous, both wrapping", () => {
     const { time, knob, slice, devicePage } = installed(twoPages());
+    time.advance(BEAT_MS);
     knob(2).fire("wheel", { deltaY: 1 });
     time.advance(50);
     const start = slice(2);
@@ -371,7 +377,7 @@ describe("the deck viewer", () => {
     start.fire("pointermove", { pointerId: 3, clientX: 900 - SLICE_WIDTH * 3 });
     start.fire("pointerup", { pointerId: 3, clientX: 900 - SLICE_WIDTH * 3 });
     expect(devicePage()).toBe("b");
-    time.flush();
+    time.advance(BEAT_MS);
     expect(textOn(slice(2))).toBe("1");
     start.fire("pointerdown", { pointerId: 4, clientX: 100 });
     start.fire("pointermove", { pointerId: 4, clientX: 100 + SLICE_WIDTH });
@@ -432,7 +438,7 @@ describe("the deck viewer", () => {
     expect(textOn(keyAt(0, 0))).toBe("on b");
   });
 
-  it("does nothing on a one-page deck with no dials when it is swiped or a knob is used, as the device does", () => {
+  it("keeps unused physical dials blank on a one-page deck when swiped or pressed", () => {
     const { doc, time, arrow, knob, slice, drag, devicePage, logged, press } = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("only", [at(0, 0, counterKey())])] }));
     arrow("next").fire("click");
     doc.press({ key: "ArrowLeft" });
@@ -442,7 +448,8 @@ describe("the deck viewer", () => {
     knob(1).fire("wheel", { deltaY: 1 });
     time.advance(1_000);
     expect(devicePage()).toBe("only");
-    expect(slice(1).style["backgroundImage"]).toBeUndefined();
+    expect(slice(1).style["backgroundImage"]).toBeDefined();
+    expect(textOn(slice(1))).toBe("");
     expect(logged).toEqual([]);
   });
 
@@ -459,12 +466,19 @@ describe("the deck viewer", () => {
     expect(logged[0]).toMatch(/^On the device: The key 0,0 was released after its page flipped away/);
     doc.press({ key: "ArrowLeft" });
     press(keyAt(0, 0));
-    time.flush();
+    time.advance(BEAT_MS);
     expect(textOn(keyAt(0, 0))).toBe("1");
   });
 
-  it("comes back on the frame tick while something moves, and waits for what is next due while nothing does", () => {
+  it("comes back on the frame tick after install's frame budget drains, and waits for what is next due while nothing moves", () => {
     const moving = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(1, 1, spinning)])] }));
+    const first = moving.time.delays()[0];
+    if (first === undefined) throw new Error("Animation must schedule a draw");
+    // A complete physical frame may delay the first animation tick, but it
+    // must fit within the same beat that bounds every full device frame.
+    expect(first).toBeGreaterThanOrEqual(FRAME_MS);
+    expect(first).toBeLessThanOrEqual(BEAT_MS);
+    moving.time.advance(first);
     expect(moving.time.delays()).toEqual([FRAME_MS]);
     const still = installed(twoPages());
     expect(still.time.delays()).toEqual([]);
