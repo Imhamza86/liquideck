@@ -187,13 +187,24 @@ replay; pending navigation survives retries until the actual physical page
 request is sent. The shell couples the last validity check with atomic
 running-status publication. Until
 that commit the old worker stays recoverable; refusal restores its state and
-images. Worker failure or shutdown also releases actual SDK replay waits; late
-SDK settlements remain owned without authority to acknowledge or replace a
+images when its replay succeeds. Worker failure or shutdown also releases actual
+SDK replay waits; late SDK settlements remain owned without authority to acknowledge or replace a
 later generation. A fresh pointer-change outcome answers its matching push
 notification rather than attempting a failed candidate again. Retirement starts immediately after commit, remains bounded and owned,
 and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages to
 absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.
+
+Restoration is fallible compensation, not a prerequisite for the rejected
+candidate's pointer and refusal bookkeeping. If the predecessor's SDK redraw
+rejects or its existing replay deadline expires, the shell still selects the
+predecessor build and publishes a fresh refusal for the candidate, preserving
+both failure diagnostics. The worker with the failed or unconfirmed replay is
+detached and reclaimed through bounded, owned cleanup, so late replay/SDK results
+cannot acquire authority over a later generation. Pointer rollback alone does
+not establish that old pixels or a healthy stateful worker returned; after SDK
+recovery, a later valid push can start fresh. Successful acknowledgement remains
+the irreversible commitment boundary.
 
 Worker frame pacing alone does not bound actual SDK transmission after an
 initial acknowledgement is delayed: a buffered frame could otherwise follow the

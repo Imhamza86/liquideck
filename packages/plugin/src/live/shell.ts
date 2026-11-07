@@ -492,17 +492,40 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // must never restore a predecessor after that generation was accepted.
       if (isCommitted()) { options.log(`Accepted deck cleanup failed: ${String(error)}`); }
       else {
+        let reason = error instanceof Error ? error.message : String(error);
         preparing = undefined;
         active = previous?.healthy === true ? previous : undefined;
         accepted = active;
         activeId = active === undefined ? undefined : previousId;
-        await candidate?.stop();
+        // Cleanup remains bounded and owned even if native termination fails;
+        // its diagnostic cannot bypass the rejected request's bookkeeping.
+        if (candidate !== undefined) await retire(candidate);
         if (active !== undefined) {
-          for (const event of stage.rollback) active.send(event);
-          if (stage.exposed) {
-            restoring = active;
-            try { await active.replay([...appearances.values()]); }
-            finally { restoring = undefined; }
+          const predecessor = active;
+          try {
+            for (const event of stage.rollback) predecessor.send(event);
+            if (stage.exposed) {
+              restoring = predecessor;
+              try { await predecessor.replay([...appearances.values()]); }
+              finally { restoring = undefined; }
+            }
+          } catch (restorationError) {
+            // Repaint is fallible compensation, not the authority to withhold
+            // pointer rollback or the candidate's fresh refusal. Preserve both
+            // failures without claiming the predecessor's pixels returned.
+            const diagnostic = `The previous deck's redraw could not be confirmed: ${restorationError instanceof Error ? restorationError.message : String(restorationError)}`;
+            options.log(diagnostic);
+            reason = `${reason} ${diagnostic}`;
+            if (active === predecessor) {
+              active = undefined;
+              accepted = undefined;
+              activeId = undefined;
+            }
+            // A failed or timed-out replay loses output authority and is
+            // reclaimed. Its late replay/SDK result must not satisfy a later
+            // barrier or overwrite the rejected candidate's acknowledgement.
+            if (failedGeneration?.source === predecessor) failedGeneration = undefined;
+            await retire(predecessor);
           }
         }
         if (previousId !== undefined && await readCurrent(options.folder) === id) {
@@ -512,7 +535,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // This request's refusal already reports a cached profile fault;
         // an older fault must not overwrite its fresh request acknowledgement.
         if (profileFault?.worker === previous) profileFault = undefined;
-        await refuse(id, error instanceof Error ? error.message : String(error));
+        await refuse(id, reason);
         return;
       }
     }

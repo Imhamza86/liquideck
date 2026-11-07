@@ -15,3 +15,5 @@ Keep animated reloads progressing by acknowledging a finite initial SDK replay w
 Pace blank physical slices and key frames through the same image budget, revoke prior bindings on invalid reappearance, and keep released SDK replay waits cancellable on worker failure or shell shutdown. Refusal restores the predecessor before answering; late SDK settlements cannot change a later generation. A fresh pointer-change outcome also answers its matching push notification.
 
 Apply one image budget at actual SDK transmission across initial replay, buffered release and direct worker output. Coalesce unsent pictures while retaining their acknowledgement waiters, and discard output whose generation or exact slot appearance has been superseded before transmission. SDK settlement remains independently owned so delayed acknowledgements cannot strand later output or shutdown.
+
+Complete predecessor pointer rollback and fresh candidate refusal even when restoration redraw rejects or reaches its bounded replay timeout. Preserve both failure diagnostics and reclaim the worker with the unconfirmed replay; pointer restoration does not claim that old pixels returned.

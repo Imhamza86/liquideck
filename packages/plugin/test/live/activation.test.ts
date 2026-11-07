@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
@@ -741,4 +742,116 @@ it("keeps queued transmission scoped to the visible page and current generation 
   expect(obsoleteSends).toEqual([]);
   expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]);
   await p.shell.stop();
+}, 30_000);
+
+
+it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refusal bookkeeping when predecessor restoration will %s, then recovers without obsolete output", async failure => {
+  const p = await installed();
+  const priorStatus = await readStatus(p.config.folder);
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  const peer = { ...p.slot, slot: "second-key", coordinates: { row: 0, column: 1 } };
+  if (failure === "double-sdk") {
+    p.events.slotAppeared(peer);
+    await until(() => { expect(p.images.some(image => image.slot === peer.slot)).toBe(true); });
+  }
+  await writeFile(counter, original.replace("String(taps)", '"REJECT"'));
+  await preparedWorker(p);
+  let restoring = false;
+  const restorationEntered = barrier();
+  const heldRestore = barrier();
+  cleanup.push(() => { heldRestore.release(); return Promise.resolve(); });
+  let acknowledgedPicture = p.images.at(-1)?.image;
+  let exposed = false;
+  p.onImage(image => {
+    const primary = p.images.at(-1)?.slot === p.slot.slot;
+    // One candidate picture is acknowledged before its second SDK write
+    // rejects; the predecessor's repaint then fails independently as well.
+    if (failure === "double-sdk" && exposed && !restoring && p.images.at(-1)?.slot === peer.slot) {
+      restoring = true; return Promise.reject(new Error("SENTINEL_CANDIDATE_IMAGE_FAILURE"));
+    }
+    if (svg(image).includes("REJECT")) {
+      exposed = true; acknowledgedPicture = image; return Promise.resolve();
+    }
+    if (!restoring) { if (primary) acknowledgedPicture = image; return Promise.resolve(); }
+    restorationEntered.release();
+    if (failure !== "timeout") return Promise.reject(new Error("SENTINEL_RESTORE_SEND_FAILURE"));
+    return heldRestore.ready.then(() => { acknowledgedPicture = image; });
+  });
+  fileGate.beforeWrite = (path, data) => {
+    if (failure === "double-sdk") return Promise.resolve();
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+    restoring = true;
+    return Promise.reject(new Error("SENTINEL_CANDIDATE_STATUS_FAILURE"));
+  };
+  const disposed: Worker[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The spy borrows the native method and explicitly preserves each worker's receiver with call().
+  const terminate = Worker.prototype.terminate;
+  const terminationSpy = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    return terminate.call(this).then(code => { disposed.push(this); return code; });
+  });
+  cleanup.push(() => { terminationSpy.mockRestore(); return Promise.resolve(); });
+  let replayDeadline: (() => void) | undefined;
+  const nativeSetTimeout = globalThis.setTimeout;
+  const nativeClearTimeout = globalThis.clearTimeout;
+  const timerSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fire, ms, ...args) => {
+    const timer = nativeSetTimeout(fire, ms, ...args);
+    if (failure === "timeout" && restoring && ms === 10_000) {
+      // Deliver the existing bounded replay timer after the actual restoration
+      // SDK send is held. Its duration and failure callback are unchanged.
+      replayDeadline = () => { nativeClearTimeout(timer); fire(...args); };
+    }
+    return timer;
+  });
+  cleanup.push(() => { timerSpy.mockRestore(); return Promise.resolve(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await restorationEntered.ready;
+  expect(exposed).toBe(true);
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  if (failure === "timeout") {
+    if (replayDeadline === undefined) throw new Error("Restoration must have an owned 10-second replay deadline");
+    replayDeadline();
+  }
+  const result = await pushed;
+  const status = await readStatus(p.config.folder);
+  const selected = await readCurrent(p.config.folder);
+  const diagnostics = JSON.stringify({ result, status, selected, request, logs: p.logs.slice(-12) });
+  expect(result.code, diagnostics).toBe(1);
+  expect(selected, diagnostics).toBe(p.oldId);
+  expect(status?.state, diagnostics).toBe("refused");
+  expect(status?.id, diagnostics).toBe(request.id);
+  expect(status?.at, diagnostics).not.toBe(priorStatus?.at);
+  expect(status !== undefined && status.at >= request.at, diagnostics).toBe(true);
+  const candidateReason = failure === "double-sdk" ? "SENTINEL_CANDIDATE_IMAGE_FAILURE" : "SENTINEL_CANDIDATE_STATUS_FAILURE";
+  expect(status?.reason, diagnostics).toContain(candidateReason);
+  const restorationReason = failure !== "timeout" ? "SENTINEL_RESTORE_SEND_FAILURE" : "did not answer replayed";
+  expect(status?.reason, diagnostics).toContain(restorationReason);
+  expect(p.logs.some(line => line.includes(restorationReason)), diagnostics).toBe(true);
+  expect(disposed[0]?.threadId, diagnostics).toBe(-1);
+  // The recorder has acknowledged the candidate picture; the restoration
+  // failed or remains unacknowledged. Refusal must not imply pixels returned.
+  expect(svg(acknowledgedPicture)).toContain("REJECT");
+  fileGate.beforeWrite = () => Promise.resolve();
+  timerSpy.mockRestore();
+  restoring = false;
+  p.onImage(image => { if (p.images.at(-1)?.slot === p.slot.slot) acknowledgedPicture = image; return Promise.resolve(); });
+  await writeFile(counter, original.replace("String(taps)", '"NEXT" + String(taps)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const recovered = await readStatus(p.config.folder);
+  expect(recovered?.state).toBe("running");
+  expect(recovered?.id).not.toBe(request.id);
+  expect(svg(acknowledgedPicture)).toContain(">NEXT0<");
+  const beforeLate = [...p.images];
+  if (failure === "timeout") heldRestore.fail(new Error("SENTINEL_LATE_RESTORE_FAILURE"));
+  else heldRestore.release();
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(acknowledgedPicture)).toContain(">NEXT1<"); });
+  expect(p.images.slice(beforeLate.length).every(image => svg(image.image).includes("NEXT"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(recovered?.id);
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
 }, 30_000);

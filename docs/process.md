@@ -150,11 +150,19 @@ continuing animation and subsequent input flow as ordinary output, so an active
 deck need not become idle to finish reloading. Pending navigation survives replay
 retries until its physical page request is sent. Before a successful acknowledgement
 commits the replacement, a refusal restores the previous worker with its state
-and images. Worker failure or shutdown cancels an outstanding replay image wait;
-the shell still owns and reports late SDK failures, which cannot acknowledge or
+and images when its replay succeeds. Worker failure or shutdown cancels an
+outstanding replay image wait; the shell still owns and reports late SDK failures, which cannot acknowledge or
 replace a later generation. A fresh outcome for a push's pointer change also
 answers its matching request notification. The old surface
 is detached from inputs and outputs once the new replay starts.
+
+An SDK redraw rejection or restoration timeout cannot skip refusal bookkeeping:
+`current` still rolls back to the predecessor's build and a fresh refusal names
+the rejected candidate. The diagnostic retains both the original failure and the
+unconfirmed restoration. The worker whose replay failed loses input/output
+authority and is reclaimed with bounded, owned cleanup. Selecting the old build
+is not proof that its pixels returned or that its worker still runs. Once the SDK
+recovers, a later valid push can start a fresh worker.
 
 The fixed shell applies the existing image budget to actual SDK calls, across
 initial replay, buffered release and ordinary worker output. Worker frame timing
