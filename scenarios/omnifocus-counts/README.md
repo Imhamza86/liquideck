@@ -657,3 +657,21 @@ Comparability: process/reload advice now makes staging-time picture authority an
   installed-reload latency and cancellation observations from earlier protocols
   are not direct measurements of protocol 3's bounded settling. No new hardware
   behavior or equivalence between those observations is claimed.
+
+### 2026-11-06: publication-safe live-build cleanup
+
+2026-11-06: Live-build cleanup now requires acknowledged-generation eligibility
+and protects complete producer-owned publications through selection and
+acknowledgement, including before pointer/request visibility and during older
+storage-removal I/O. Cleanup claims an unowned obsolete instance before removing
+it, so a fresh publication of the same hash can proceed while old removal waits.
+Genuinely obsolete accepted builds are still reclaimed; unknown publications,
+staging and unrelated files are not inferred to be garbage. Process/research
+advice now distinguishes accepted history, producer ownership and owned removal.
+No public API, protocol-3 wire/reinstall semantics, authoring option, image
+budget or existing lifecycle deadline changed. No worked example, historical
+result, kept code, reader/rubric, grade or score changed or was rescored. Earlier
+1,472-test receipts describe the pre-repair f8d implementation and do not prove
+this publication/pruning safety property; later comparisons of repeated pushes
+during retirement must identify whether the repair is present. No new hardware
+observation or score/comparability equivalence is claimed.

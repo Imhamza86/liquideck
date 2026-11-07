@@ -75,6 +75,8 @@ vi.mock("node:worker_threads", async importOriginal => {
 
 /** Outcome polling keeps its native timer even while the shell's grace clock is frozen. */
 const nativeTimer = setTimeout;
+/** The real polling deadline must keep advancing when tests replace global performance. */
+const nativeNow = performance.now.bind(performance);
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
@@ -113,15 +115,39 @@ async function pruningReceipt(name: string, p: Awaited<ReturnType<typeof install
 
 /** Poll only for observable I/O completion, with a real upper bound independent of the fake grace clock. */
 async function until(assertion: () => void | Promise<void>): Promise<void> {
-  const deadline = performance.now() + 2_000;
+  const deadline = nativeNow() + 2_000;
   for (;;) {
     try { await assertion(); return; }
     catch (error) {
-      if (performance.now() >= deadline) throw error;
+      if (nativeNow() >= deadline) throw error;
       await new Promise<void>(resolve => { nativeTimer(resolve, 1); });
     }
   }
 }
+
+it("bounds outcome polling by real time while performance is frozen", async () => {
+  const cancelWatchdog = clearTimeout;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const frozen = performance.now();
+  const failure = new Error("The native outcome never arrived.");
+  const started = process.hrtime.bigint();
+  let release = false;
+  const polling = until(() => { if (!release) throw failure; }).then(() => undefined, (error: unknown) => error);
+  // This native watchdog releases a broken poller so failed-first evidence
+  // cannot leave an infinite loop behind. It does not advance the fake clock.
+  const watchdog = nativeTimer(() => { release = true; }, 3_000);
+  try {
+    expect(await polling).toBe(failure);
+    const elapsed = Number(process.hrtime.bigint() - started) / 1_000_000;
+    expect(elapsed).toBeGreaterThanOrEqual(2_000);
+    expect(elapsed).toBeLessThan(3_000);
+    expect(performance.now()).toBe(frozen);
+  } finally {
+    release = true;
+    cancelWatchdog(watchdog);
+    await polling;
+  }
+});
 
 /** Wire records are treated as untrusted data, including deliberate stale and malformed reports. */
 function record(value: unknown): value is { readonly type?: unknown; readonly line?: unknown; readonly method?: unknown; readonly args?: unknown } {
