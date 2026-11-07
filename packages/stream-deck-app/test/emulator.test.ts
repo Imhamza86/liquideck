@@ -57,7 +57,7 @@ function recorded(deck: Deck = threePages(), setup: Setup = {}): { app: Emulated
       const { coordinates } = appearance;
       const where = coordinates === undefined ? "nowhere" : appearance.kind === "key" ? `key ${String(coordinates.row)},${String(coordinates.column)}` : `dial ${String(coordinates.column + 1)}`;
       names.set(appearance.slot, where);
-      events.push(`appear ${where} ${appearance.page ?? "(no page)"}`);
+      events.push(`appear ${where} ${String(appearance.pageIndex ?? "(no page)")}`);
     },
     slotDisappeared: (slot) => { events.push(`disappear ${nameOf(slot)}`); },
     keyDown: (slot) => { events.push(`down ${nameOf(slot)}`); },
@@ -105,8 +105,8 @@ describe("install", () => {
     expect(events).toEqual(["connect"]);
     expect(app.shownPage()).toBeUndefined();
     time.advance(1);
-    expect(events).toEqual(["connect", ...flipEvents("work")]);
-    expect(app.shownPage()).toBe("work");
+    expect(events).toEqual(["connect", ...flipEvents("0")]);
+    expect(app.shownPage()).toBe(0);
   });
 
   it("plays the same order with no wait when the install wait is collapsed", () => {
@@ -114,15 +114,15 @@ describe("install", () => {
     app.install();
     expect(events).toEqual([]);
     time.flush();
-    expect(events).toEqual(["connect", ...flipEvents("work")]);
+    expect(events).toEqual(["connect", ...flipEvents("0")]);
   });
 
-  it("shows only keys on a deck with no dials and no strip layer, as the profile places none there", () => {
+  it("shows every physical dial even when the deck has no dials or strip layer", () => {
     const { app, time, events } = recorded(onePage());
     app.install();
     time.advance(INSTALLED_MS);
     expect(events.filter((event) => event.startsWith("appear key"))).toHaveLength(36);
-    expect(events.filter((event) => event.startsWith("appear dial"))).toEqual([]);
+    expect(events.filter((event) => event.startsWith("appear dial"))).toHaveLength(6);
   });
 
   it("refuses to install twice and to run before anything listens", () => {
@@ -151,8 +151,8 @@ describe("page requests", () => {
     expect(events).toEqual([]);
     expect(app.pendingSwitches()).toBe(1);
     time.advance(1);
-    expect(events).toEqual(flipEvents("home", "work"));
-    expect(app.shownPage()).toBe("home");
+    expect(events).toEqual(flipEvents("1", "work"));
+    expect(app.shownPage()).toBe(1);
     expect(app.pendingSwitches()).toBe(0);
   });
 
@@ -162,9 +162,9 @@ describe("page requests", () => {
     await app.showDevicePage(app.deviceId, 1);
     await app.showDevicePage(app.deviceId, 2);
     time.advance(30);
-    expect(app.shownPage()).toBe("tasks");
+    expect(app.shownPage()).toBe(2);
     time.advance(93);
-    expect(app.shownPage()).toBe("home");
+    expect(app.shownPage()).toBe(1);
   });
 
   it("refuse a delay outside the 30–123 ms seen", () => {
@@ -190,7 +190,7 @@ describe("page requests", () => {
     const { app, time, events } = installed();
     await app.showDevicePage(app.deviceId, 0);
     time.advance(SWITCH_DELAY_MS.longest);
-    expect(events).toEqual(flipEvents("work", "work"));
+    expect(events).toEqual(flipEvents("0", "work"));
   });
 
   it("report a request for a device the app never reported", () => {
@@ -207,7 +207,7 @@ describe("page requests", () => {
     lenient.time.advance(1_000);
     expect(reported).toHaveLength(1);
     expect(lenient.app.pageRequests).toEqual([]);
-    expect(lenient.app.shownPage()).toBe("work");
+    expect(lenient.app.shownPage()).toBe(0);
     expect(app.pageRequests).toEqual([]);
   });
 
@@ -217,19 +217,19 @@ describe("swipes", () => {
   it("flip at once: next to the following page, wrapping from the last to the first", () => {
     const { app, events } = installed();
     app.swipe("next");
-    expect(events).toEqual(flipEvents("home", "work"));
+    expect(events).toEqual(flipEvents("1", "work"));
     app.swipe("next");
-    expect(app.shownPage()).toBe("tasks");
+    expect(app.shownPage()).toBe(2);
     app.swipe("next");
-    expect(app.shownPage()).toBe("work");
+    expect(app.shownPage()).toBe(0);
   });
 
   it("flip previous to the page before, wrapping from the first to the last", () => {
     const { app } = installed();
     app.swipe("previous");
-    expect(app.shownPage()).toBe("tasks");
+    expect(app.shownPage()).toBe(2);
     app.swipe("previous");
-    expect(app.shownPage()).toBe("home");
+    expect(app.shownPage()).toBe(1);
   });
 
   it("do nothing on a one-page profile", () => {
@@ -249,9 +249,9 @@ describe("swipes", () => {
     await app.showDevicePage(app.deviceId, 1);
     time.advance(10);
     app.swipe("previous");
-    expect(app.shownPage()).toBe("tasks");
+    expect(app.shownPage()).toBe(2);
     time.advance(90);
-    expect(app.shownPage()).toBe("home");
+    expect(app.shownPage()).toBe(1);
   });
 });
 
@@ -293,9 +293,10 @@ describe("keys and dials", () => {
     expect(events).toEqual(["turn dial 2 -3", "down dial 2", "up dial 2", "touch dial 5"]);
   });
 
-  it("fail on a dial the page has none of", () => {
-    const { app } = installed(onePage());
-    expect(() => { app.turn(1, 1); }).toThrow(/has no dial 1/);
+  it("reports turns on physical dials even when the deck places no dial controls", () => {
+    const { app, events } = installed(onePage());
+    app.turn(1, 1);
+    expect(events).toEqual(["turn dial 1 1"]);
   });
 
   it("replug: report the device connected, and no slot events", () => {
@@ -379,7 +380,7 @@ describe("images", () => {
 describe("what it shows", () => {
   it("is the profile layout: its pages, in the deck's order", () => {
     const { app } = recorded();
-    expect(app.pages).toEqual(["work", "home", "tasks"]);
+    expect(app.pages).toEqual([0, 1, 2]);
   });
 });
 
@@ -405,5 +406,5 @@ it("plugin operations must name installs and restarts without retaining the life
   expect("lifecycle" in app).toBe(false);
   expect(app.installedProfile).toBe(profile);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
-  expect(events).toContain("appear key 0,0 work");
+  expect(events).toContain("appear key 0,0 0");
 });

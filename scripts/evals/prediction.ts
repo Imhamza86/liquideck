@@ -193,6 +193,9 @@ function eventInWords(event: DeliveredEvent): string {
  * the source's own shape, so the reader predicts from the code what the
  * code does with exactly those inputs. The projection is defined in the
  * prompt, so the reader needs nothing but the code and these words.
+ * Built-in actions follow the same recording contract as a project's own
+ * actions: expected data changes and visible changes are not prerequisites
+ * for an action to appear in `fired`.
  *
  * @param scenario - The scenario whose questions are asked.
  * @param located - The keys found on the deck.
@@ -220,6 +223,8 @@ For each question below, the whole deck is started fresh from \`src/deck.ts\` on
   - \`moves\`: \`null\` when the tree has no animation; else the outermost animation's \`period\` and \`duration\` in ms and \`start\` as an ISO date, each \`null\` when not declared.
 - \`fired\`: every action fired during the events, in order, as \`{ "action": "<name>", "payload": <payload> }\`, or \`{ "action": "<name>" }\` with no \`payload\` field for an action that takes none; an empty list when none fires. Write a date in a payload as \`{ "$date": "<its ISO string in UTC>" }\`; here ${DECK_AT} local time in ${SCORING_ZONE} is ${deckInstant().toISOString()}.
 - \`where\`: the file and line you read it from.
+
+The test deck records actions and runs none. The built-in \`openUrl\` is an action: \`tap: openUrl("instrument-sentinel:open")\` records \`{ "action": "openUrl", "payload": "instrument-sentinel:open" }\`, even when written inline, with no \`expect\` or data change and no change to the picture. A callback returning \`openUrl(url)\` records the same action with that URL. A hold with no \`hold\` handler fires the \`tap\` action. Read the actions returned by the press; never infer them from a source's name.
 
 Questions:
 

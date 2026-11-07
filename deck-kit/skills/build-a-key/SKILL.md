@@ -81,6 +81,23 @@ From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
 
 ```ts
 /**
+ * Only the task fields this source consumes. The client's id and name stay
+ * derived, so changing either contract breaks the source or its fixtures.
+ * 0.8.0 omits the projected effective date from OFTask: the wire is an ISO
+ * string or null, and parseDate also accepts an already parsed Date. An
+ * absent projection is representable here so the source can reject it;
+ * a present undefined means no deadline, just like null.
+ */
+export type TaskInput = Pick<OFTask, "id" | "name"> & { effectiveDueDate?: Date | string | null | undefined };
+
+/**
+ * The client's arguments and result envelope, with only its task payload
+ * narrowed. The real call must remain assignable at the fetch below; test
+ * answers need no unused OFTask fields and cannot hide a changed argument.
+ */
+type Query = (...args: Parameters<typeof queryTasks>) => Promise<CliOutput<QueryResult<TaskInput>>>;
+
+/**
  * The three lists as OmniFocus holds them at `now`. The fetch is this
  * function and one call of it, so the logic is a function a test can call.
  * `query` is the client's call, taken as a parameter with no default: the
@@ -88,7 +105,7 @@ From [`src/sources/omnifocus.ts`](../../examples/src/sources/omnifocus.ts):
  * key), and a test hands a stand-in and checks what the lists ask for and
  * what they make of the answer, with no module mocked.
  */
-export async function listsAt(now: Date, query: typeof queryTasks) {
+export async function listsAt(now: Date, query: Query) {
   // The SDK's own-date predicates would discard inherited deadlines before
   // projection. Select the effective field and request the complete list.
   const result = answer(await query({ all: true, effectivelyCompleted: false, effectivelyDropped: false, fields: ["id", "name", "effectiveDueDate"] }));
@@ -131,22 +148,51 @@ not reachable from a test: `defineSource` keeps it for the runtime, and the
 test deck serves each source's data instead of running it. So the fetch is one
 line, `fetch: () => listsAt(new Date(), queryTasks)`, and the logic is the
 exported function it calls. That function takes the clock and the client's call
-as parameters, the call typed from the client (`query: typeof queryTasks`),
-never as a type of your own. A client built from `secrets` is built inside `fetch`, which hands its call
-to the logic function; no factory takes the key. A deck test uses
-`serving(source, data)`, which never runs the fetch; see [the source](../../examples/src/sources/account.ts)
-and [its test](../../examples/test/account.test.tsx). `test/<app>.test.ts`
-hands the function the date and a stand-in for the call, written in the test
-and typed with the client's own exported types (a `Pick` of its `Task` for
-what the logic reads), never a restated interface. It checks what the function
-asked the client for (the windows of "past due" and "due soon") and what it
-made of the answer (a missing due date, a refusal that rejects). That is the
-one test that exercises the call into the client, and the one line of wiring
-left untested is the fetch. Do not `vi.mock` the client's module: it is seven
-lines of stub for a call the parameter already lets the test replace, and the
-mock hides a change in the client's own types that the stand-in, typed as the
-real call, catches. A source that only forwards the client's answer, with no
-logic of its own, has nothing to test and needs no function. A test never
+as parameters, with no default client. A client built from `secrets` is built
+inside `fetch`, which hands its call to the logic function; no factory takes
+the key. A deck test uses `serving(source, data)`, which never runs the fetch;
+see [the source](../../examples/src/sources/account.ts) and
+[its test](../../examples/test/account.test.tsx).
+
+The logic may take the client's exact call type, or a narrow input answer
+whose consumed task fields come from `Pick` of the client's imported type.
+Derive the call's arguments with `Parameters<typeof queryTasks>` (or the
+client method's type), and keep its result envelope: discriminants, error
+information and pagination still mean what the client says. In the example,
+`QueryResult<TaskInput>` retains list/count/ids and completeness metadata,
+while `TaskInput` derives id and name from `OFTask`. The real call stays
+assignable to this seam at the production fetch wiring; the example's
+`listsAt(new Date(), queryTasks)` is that compile-time check. Never cast an
+incompatible call or restate the other fields in a parallel interface.
+A newly consumed field requires expanding the client-derived input and
+explicit test values. Never fill it with an automatic fixture or default.
+Keep task lists when the design selects or opens tasks; a count cannot
+preserve their identity, order or cascade actions.
+
+Date types must tell the truth at the boundary. `@macts/omnifocus` 0.2.0
+declares `Date` but returns unparsed JSON strings. Use `Pick` for the
+unaffected fields, then declare the date separately as
+`effectiveDueDate?: Date | string | null | undefined`, with a durable comment
+explaining the published/wire mismatch and accepted absence. For a client
+whose date field is truthful, derive it too. This example's `@ofocus/sdk`
+0.8.0 omits the projected effective date from `OFTask`, so `TaskInput`
+documents its representation and the logic rejects an absent projection.
+Call `parseDate` explicitly before counting or filtering; types describe
+the boundary but do not validate runtime input. Malformed dates reject the
+refresh, never become an undated task or a zero.
+
+`test/<app>.test.ts` hands the function the date and a stand-in for the call,
+typed against that seam. Supply only consumed fields, with explicit values
+for inherited-only deadlines, no deadline, past due, exactly now, local
+midnight and each boundary of the design's own due-soon window. Keep windows
+specific to the design. Check query options, complete-list handling and
+rejections as well as the answer. This exercises the source logic, including
+date conversion; `serving` cannot prove any of it. The fetch's one line of
+wiring is checked by TypeScript, and not executed in a test. Do not `vi.mock`
+the client's module: the parameter already lets the test replace the call,
+while deriving the seam and checking the real call keeps client changes
+visible to the build. A source that only forwards the client's answer, with
+no logic of its own, has nothing to test and needs no function. A test never
 reaches the user's real app.
 
 ## 2. The deck's UI state, if more than one control reads it (the designer)

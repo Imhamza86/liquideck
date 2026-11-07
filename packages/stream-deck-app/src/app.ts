@@ -59,12 +59,16 @@ export interface SlotAppearance {
    */
   readonly coordinates: SlotCoordinates | undefined;
   /**
-   * The deck page the slot belongs to, from the settings the profile
-   * generator wrote into the action; `undefined` for an action placed by
-   * hand. Every slot of a profile page carries the same name, so the first
-   * to appear tells the surface which page the device shows.
+   * The installed action's zero-based physical page position. The SDK
+   * adapter reports `undefined` for missing, legacy name-based or malformed
+   * settings. The running deck maps this index to its current logical page name.
+   *
+   * The surface accepts only integer indices in the current deck's page
+   * range (0 through `pages.length - 1`). For `undefined` or any invalid
+   * index it logs a reinstall requirement and routes neither drawing nor
+   * input for that slot.
    */
-  readonly page: string | undefined;
+  readonly pageIndex: number | undefined;
 }
 
 /**
@@ -80,7 +84,7 @@ export interface AppListeners {
    * the device flips to a page or profile that shows the slot.
    *
    * @param appearance - The slot: its id, whether it is a key or a dial, its
-   * device, where it is, and the deck page its settings name.
+   * device, where it is, and the physical page index its settings carry.
    */
   slotAppeared(appearance: SlotAppearance): void;
 
@@ -206,8 +210,8 @@ export interface StreamDeckApp {
    *
    * The device answers as it does to a swipe: the slots of the page it
    * showed disappear, and the slots of the asked-for page appear carrying
-   * that page's name. Until they do, the device still shows the page it
-   * did; the app may hold the request, for example while it asks the user
+   * that page's physical index. Until they do, the device still shows the
+   * page it did; the app may hold the request, for example while it asks the user
    * to install the profile.
    *
    * @param deviceId - The id of the device, as a slot on it appeared with.

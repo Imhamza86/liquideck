@@ -18,6 +18,10 @@ const send = (message: FromWorker): void => { port.postMessage(message); };
 let listeners: AppListeners | undefined;
 let hosted: HostedDeck | undefined;
 let nextId = 0;
+/** Replays that schedule drawing wait for the actual draw, even when its image budget defers that frame. */
+const frameWaiters = new Set<() => void>();
+/** Replay needs a draw only when delivering its appearances schedules one; an existing future poll is unrelated. */
+let scheduleVersion = 0;
 /** Replies are promises so the surface logs a rejected SDK command exactly as it does in process. */
 const pending = new Map<number, { resolve: () => void; reject: (error: Error) => void; promise: Promise<void> }>();
 
@@ -50,20 +54,40 @@ port.on("message", (message: ToWorker) => {
   } else if (message.type === "event" && listeners !== undefined) deliver(listeners, message);
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
+    const beforeReplay = scheduleVersion;
     for (const appearance of message.appearances) listeners.slotAppeared(appearance);
-    // The surface draws on its next timer. Acknowledge only after those image
-    // commands have been answered, so push cannot succeed ahead of the redraw.
-    setTimeout(() => {
+    // When appearances schedule drawing, one actual draw closes the finite
+    // replay batch. Cancelling a timer cannot satisfy it: later appearances
+    // may reschedule the same pending frame.
+    // Future animation remains ordinary output, rather than extending replay.
+    const replayed = (): void => {
       void Promise.all([...pending.values()].map((entry) => entry.promise)).then(
         () => { send({ type: "replayed" }); },
         (error: unknown) => { send({ type: "failed", reason: String(error) }); },
       );
-    }, 0);
+    };
+    // No-draw replay still owns current SDK commands, but not future polling
+    // or animation maintenance that happened to be scheduled beforehand.
+    if (scheduleVersion !== beforeReplay) frameWaiters.add(replayed);
+    else replayed();
   }
 });
 
 try {
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
-  hosted = hostDeck(app, deck, { world: liveWorld({ secrets: userSecrets }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
+  hosted = hostDeck(app, deck, {
+    // Hosting already accepts the timer seam. Observe completed draws here,
+    // without exposing a new public surface lifecycle or changing app timing.
+    setTimer(fire, ms) {
+      scheduleVersion += 1;
+      const timer = setTimeout(() => {
+        const waiters = [...frameWaiters];
+        frameWaiters.clear();
+        fire();
+        for (const done of waiters) done();
+      }, ms);
+      return () => { clearTimeout(timer); };
+    },
+    world: liveWorld({ secrets: userSecrets }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }

@@ -2,8 +2,8 @@
  * The profile generator writes the `.streamDeckProfile` format a Stream Deck
  * app 7.6 export has, as recorded in `findings/05-generated-profile.md`,
  * with one page per page of the deck and the plugin's action at every key
- * and, when the deck draws on the strip, every dial, each carrying its
- * page's name in its settings. The expected values below are written from
+ * and, every physical dial, each carrying its
+ * physical page index in its settings. The expected values below are written from
  * that note and the surface contract, not read back from the generator.
  *
  * @see ../../../findings/05-generated-profile.md
@@ -86,15 +86,18 @@ describe("deckProfileFiles", () => {
     });
   });
 
-  it("places the plugin's action at every key of the grid on each page, carrying the page's name in its settings, and on no dial for a deck without a strip", () => {
+  it("places the plugin's action at every key of the grid on each page, carrying the physical page index in settings, and on every physical dial", () => {
     const { keys } = deviceFacts(STREAM_DECK_PLUS_XL);
-    for (const [index, name] of [[2, "work"], [3, "home"]] as const) {
+    for (const [index, pageIndex] of [[2, 0], [3, 1]] as const) {
       const manifest = json(files, `${pageDir(index)}/manifest.json`) as PageManifest;
       const keypad = manifest.Controllers.find((controller) => controller.Type === "Keypad");
       const encoder = manifest.Controllers.find((controller) => controller.Type === "Encoder");
       expect(Object.keys(keypad?.Actions ?? {})).toHaveLength(keys.rows * keys.columns);
-      expect(keypad?.Actions?.["8,3"]).toMatchObject({ UUID: "com.liquideck.plugin.key", Settings: { page: name }, Plugin: { UUID: "com.liquideck.plugin", Version: "0.0.0.0" } });
-      expect(encoder?.Actions).toBeNull();
+      expect(keypad?.Actions?.["8,3"]).toMatchObject({ UUID: "com.liquideck.plugin.key", Settings: { pageIndex }, Plugin: { UUID: "com.liquideck.plugin", Version: "0.0.0.0" } });
+      expect(Object.keys(encoder?.Actions ?? {})).toHaveLength(6);
+      for (const controller of manifest.Controllers) {
+        for (const action of Object.values(controller.Actions ?? {})) expect(action.Settings).toEqual({ pageIndex });
+      }
     }
   });
 
@@ -103,7 +106,7 @@ describe("deckProfileFiles", () => {
       const manifest = json(deckProfileFiles(options(deck)), `${pageDir(2)}/manifest.json`) as PageManifest;
       const encoder = manifest.Controllers.find((controller) => controller.Type === "Encoder");
       expect(Object.keys(encoder?.Actions ?? {}).sort()).toEqual(["0,0", "1,0", "2,0", "3,0", "4,0", "5,0"]);
-      expect(encoder?.Actions?.["5,0"]).toMatchObject({ Settings: { page: "p" } });
+      expect(encoder?.Actions?.["5,0"]).toMatchObject({ Settings: { pageIndex: 0 } });
     }
   });
 
@@ -147,7 +150,7 @@ describe("generateDeckProfile", () => {
  * page name each carries, read as the Stream Deck app reads them: the page
  * list in the profile's manifest, then each page's manifest.
  */
-function placedSlots(files: ReadonlyMap<string, string>): { name: string; keys: { row: number; column: number }[]; dials: number[]; settings: unknown[] }[] {
+function placedSlots(files: ReadonlyMap<string, string>): { index: number; keys: { row: number; column: number }[]; dials: number[]; settings: unknown[] }[] {
   const profile = json(files, `${PROFILE_DIR}/manifest.json`) as { Pages: { Pages: string[] } };
   return profile.Pages.Pages.map((id) => {
     const manifest = json(files, `${PROFILE_DIR}/Profiles/${id.toUpperCase()}/manifest.json`) as PageManifest;
@@ -163,8 +166,8 @@ function placedSlots(files: ReadonlyMap<string, string>): { name: string; keys: 
         settings.push(placed.Settings);
       }
     }
-    const names = new Set(settings.map((value) => (value as { page?: unknown }).page));
-    return { name: names.size === 1 ? String([...names][0]) : `(${String(names.size)} names)`, keys, dials, settings };
+    const indices = new Set(settings.map((value) => (value as { pageIndex?: unknown }).pageIndex));
+    return { index: indices.size === 1 ? Number([...indices][0]) : -1, keys, dials, settings };
   });
 }
 
@@ -174,12 +177,19 @@ describe("the files and the profile layout", () => {
       const description = describeDeck(deck);
       const placed = placedSlots(deckProfileFiles(options(deck)));
       const laidOut = profileLayout(description).pages;
-      expect(placed.map((page) => page.name)).toEqual(laidOut.map((page) => page.name));
+      expect(placed.map((page) => page.index)).toEqual(laidOut.map((page) => page.index));
       placed.forEach((page, index) => {
         expect(page.keys).toEqual(laidOut[index]?.keys);
         expect(page.dials).toEqual(laidOut[index]?.dials);
-        expect(page.settings.every((value) => JSON.stringify(value) === JSON.stringify({ page: page.name }))).toBe(true);
+        expect(page.settings.every((value) => JSON.stringify(value) === JSON.stringify({ pageIndex: page.index }))).toBe(true);
       });
     }
   });
+});
+
+it("emits no encoder actions for zero physical dials", () => {
+  const description = describeDeck(twoPages);
+  const files = deckProfileFiles({ ...options(twoPages), deck: { ...description, device: { ...description.device, dials: 0 } } });
+  const manifest = json(files, `${pageDir(2)}/manifest.json`) as PageManifest;
+  expect(manifest.Controllers.find(controller => controller.Type === "Encoder")?.Actions).toBeNull();
 });

@@ -649,6 +649,18 @@ describe("the prediction check", () => {
     expect(deckInstant()).toEqual(new Date("2026-11-01T20:40:00.000Z"));
   });
 
+  it("defines fired by returned actions, including inline built-ins without an expected data change", async () => {
+    const prompt = readerPrompt(SCENARIO, await locateKeys(LOADED, SCENARIO), new Map([["past-due-tap", OBSERVED.delivered]])).replaceAll("\\`", "`");
+    // The test deck records actions whether or not they overlay data or change the picture.
+    // jsx-08's reader described the inline open but omitted it from fired.
+    expect(prompt).toContain('`tap: openUrl("instrument-sentinel:open")`');
+    expect(prompt).toContain('`{ "action": "openUrl", "payload": "instrument-sentinel:open" }`');
+    expect(prompt).toContain("even when written inline, with no `expect` or data change and no change to the picture");
+    expect(prompt).toContain("A hold with no `hold` handler fires the `tap` action");
+    expect(prompt).toContain("Read the actions returned by the press; never infer them from a source's name");
+    expect(prompt).toContain("The test deck records actions and runs none");
+  });
+
   it("tells the reader that texts has one entry per text element, never one joined string (of-obj-02: the reader joined a count and its label)", async () => {
     // The prompt is written with String.raw, so its backticks reach the reader escaped; the words are what is checked.
     const prompt = readerPrompt(SCENARIO, await locateKeys(LOADED, SCENARIO), new Map([["past-due-tap", OBSERVED.delivered]])).replaceAll("\\`", "`");

@@ -121,20 +121,85 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
 - Exit **0**: the shell mounted the build and replayed its visible slots.
   Their ids and the device's page stay the same, and the app needs no
   restart or install. Pushing identical code leaves the running deck alone.
-- Exit **1**: the build was refused. A different device, profile name, page
-  names or order, first dial or strip layer, removal of the last dial or
-  strip layer, or worker protocol needs a reinstall. The old deck keeps
+  Renaming or reordering pages at the same count, adding the first dial or
+  strip layer, and removing the last all reload this way. Every physical
+  dial carries the action even when the deck uses no strip controls; its
+  slices redraw blank within the same image budget as the keys. A quick
+  page flip coalesces pending drawing onto the current slots. Slot settings store the physical page index, which
+  the running deck maps to its current logical page name. After a reorder,
+  the device stays at that index and shows the page now at that position.
+- Exit **1**: the build was refused. A different device, profile name,
+  added or removed physical page, or incompatible shell/worker protocol
+  needs a reinstall. The old deck keeps
   running, its visible keys alert, and the command names the refusal and
   prints the newly packed installable's `open` command. A broken module or
-  refused mount also leaves the old deck running.
+  refused mount also leaves the old deck running. Shells installed with
+  the former name-based page settings use a different protocol identity
+  and require a reinstall; there is no name-settings compatibility mode.
+  A name-based or invalid slot setting is refused by the new surface,
+  logged as needing reinstall, and receives no drawing or input routing.
+  An invalid reappearance revokes that slot's previous binding and pending blank.
 - Exit **2**: no shell answered. It may not be installed, may be running
   from another project, or may not be running. A stale status file never
   counts as an answer.
 
 A replacement starts with initial UI state and fetches its sources again.
-The shell stops the old deck, aborting its runs and closing feeds, then
-terminates its worker, including leaked timers. A write already sent to the
-world may still finish there; it returns as source data.
+The shell validates the actual slots through mount, replay, image acknowledgements
+and status preparation. The acknowledgement covers a finite initial replay;
+continuing animation and subsequent input flow as ordinary output, so an active
+deck need not become idle to finish reloading. Pending navigation survives replay
+retries until its physical page request is sent. Before a successful acknowledgement
+commits the replacement, a refusal restores the previous worker with its state
+and images when its replay succeeds. Worker failure or shutdown cancels an
+outstanding replay image wait; the shell still owns and reports late SDK failures, which cannot acknowledge or
+replace a later generation. A fresh outcome for a push's pointer change also
+answers its matching request notification. The old surface
+is detached from inputs and outputs once the new replay starts.
+
+Restoration replays any predecessor detached for replacement, even if the
+candidate released no SDK picture: a source or action can finish while detached
+and update a cached frame whose output never reached the device. A replay that
+schedules no draw waits only for its currently pending SDK commands, without
+waiting for a future source poll. A replay that schedules drawing still waits
+for that actual draw and its finite SDK acknowledgements, including budget delays.
+
+An SDK redraw rejection or restoration timeout cannot skip refusal bookkeeping:
+`current` still rolls back to the predecessor's build and a fresh refusal names
+the rejected candidate. The diagnostic retains both the original failure and the
+unconfirmed restoration. The worker whose replay failed loses input/output
+authority and is reclaimed with bounded, owned cleanup. Selecting the old build
+is not proof that its pixels returned or that its worker still runs. Once the SDK
+recovers, a later valid push can start a fresh worker.
+
+The fixed shell applies the existing image budget to actual SDK calls, across
+initial replay, buffered release and ordinary worker output. Worker frame timing
+alone cannot bound SDK bursts after a delayed acknowledgement. Unsent pictures
+coalesce by target; their acknowledgement waiters follow the latest queued
+picture's actual SDK result. Immediately before transmission the relay rechecks
+the current generation and exact visible slot appearance, so hidden or superseded
+output is discarded. Navigation does not consume image capacity or wait behind
+pictures that its page request may invalidate.
+
+Pictures keep the exact slot appearance they addressed when the shell received
+them, through staging and queued transmission. Reusing a slot id for different
+coordinates or a different page cannot authorize its older staged picture. The
+finite initial replay enters the paced queue as one captured batch, then waits
+for its lifecycle-owned SDK results together. Slow SDK acknowledgements do not
+hold later batch pictures out of the queue; future animation stays outside that
+commit barrier. Cache changes still require validation and fresh replay, and
+failure or shutdown releases the wait while late SDK settlements remain owned.
+
+The successful mounted-and-replayed acknowledgement is the commit point. The shell
+immediately starts bounded retirement of the detached old worker: stop the deck,
+abort its runs, close feeds and terminate the worker, including leaked timers.
+The serialized lifecycle and shutdown own that cleanup; errors are reported.
+A later invalid slot is a fault of the accepted generation and cannot resurrect
+the retired deck. A write already sent to the world may still finish there;
+it returns as source data.
+
+Closing the transmission queue cancels its capacity timer and discards unsent
+pictures. Already-issued SDK operations cannot be unsent; their settlements stay
+owned and cannot acknowledge or replace a later generation.
 
 Only `pack` writes an installable; a refused `push` uses that pack step.
 Packing and pushing do not install anything or drive the Stream Deck app.

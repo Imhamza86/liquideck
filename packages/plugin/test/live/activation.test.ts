@@ -1,0 +1,1285 @@
+/** Activation must validate the slot cache at its asynchronous handoff boundaries, before acknowledging a replacement. */
+import { spawn } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
+import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { readCurrent, readStatus } from "../../src/live/live-folder.js";
+import { startShell } from "../../src/live/shell.js";
+
+/** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
+const fileGate = vi.hoisted<{
+  beforeWrite: (path: unknown, data: unknown) => Promise<void>;
+  beforeRead: (path: unknown) => Promise<void>;
+}>(() => ({ beforeWrite: () => Promise.resolve(), beforeRead: () => Promise.resolve() }));
+vi.mock("node:fs/promises", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async readFile(...args: Parameters<typeof actual.readFile>) {
+      await fileGate.beforeRead(args[0]);
+      return actual.readFile(...args);
+    },
+    async writeFile(...args: Parameters<typeof actual.writeFile>) {
+      await fileGate.beforeWrite(args[0], args[1]);
+      return actual.writeFile(...args);
+    },
+  };
+});
+
+const fixture = new URL("../../../../fixtures/counter-only", import.meta.url).pathname;
+const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  fileGate.beforeWrite = () => Promise.resolve();
+  fileGate.beforeRead = () => Promise.resolve();
+  for (const stop of cleanup.splice(0).reverse()) await stop();
+});
+
+/** Await an externally observable outcome, without assuming worker or filesystem timing. */
+async function until(assertion: () => void | Promise<void>): Promise<void> {
+  await expect.poll(async () => { await assertion(); return true; }, { timeout: 15_000 }).toBe(true);
+}
+
+/** Explicit completion or failure makes lifecycle and SDK ordering independent of machine load. */
+function barrier() {
+  let release = (): void => { throw new Error("Barrier not initialized"); };
+  let fail: (cause: Error) => void = () => { throw new Error("Barrier not initialized"); };
+  const ready = new Promise<void>((resolve, reject) => { release = resolve; fail = reject; });
+  return { ready, release, fail };
+}
+
+/** Run the consumed CLI with a sentinel home and no inherited credentials. */
+function command(root: string, args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd: root, env: { HOME: join(root, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, timeout: 20_000 });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (data: Buffer) => { stdout += data.toString(); });
+    child.stderr.on("data", (data: Buffer) => { stderr += data.toString(); });
+    child.once("error", reject);
+    child.once("close", code => { resolve({ code, stdout, stderr }); });
+  });
+}
+
+/** The recording seam has no SDK, hardware, app installation or source access. */
+async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>) {
+  // Retain generated project sources inside the worktree's ignored test area.
+  const temporary = new URL("../../../../temp/", import.meta.url).pathname;
+  await mkdir(temporary, { recursive: true });
+  const root = await mkdtemp(join(temporary, "activation-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "home"));
+  await cp(join(fixture, "src"), join(root, "src"), { recursive: true });
+  await symlink(join(fixture, "node_modules"), join(root, "node_modules"), "dir");
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "Sentinel", type: "module" }));
+  await prepare?.(root);
+  const module = join(root, "src/deck.ts");
+  const out = join(root, "out");
+  expect((await command(root, ["pack", module, "--out", out])).code).toBe(0);
+  const config = JSON.parse(await readFile(join(out, "com.liquideck.plugin.sdPlugin/bin/live.json"), "utf8")) as { folder: string; profileKey: { deviceType: number; pageCount: number; name: string } };
+  const oldId = await readCurrent(config.folder);
+  if (oldId === undefined) throw new Error("Pack must select its first build.");
+  await beforeShell?.(join(config.folder, oldId, "worker.js"), root);
+  const images: { slot: string; image: string }[] = [];
+  const alerts: string[] = [];
+  const pageRequests: { deviceId: string; pageIndex: number }[] = [];
+  const logs: string[] = [];
+  let listeners: AppListeners | undefined;
+  let onLog: (line: string) => void = () => undefined;
+  let onAlert = (): Promise<void> => Promise.resolve();
+  let onImage: (image: string) => Promise<void> = () => Promise.resolve();
+  let onSlice: (slot: string, image: string) => Promise<void> = () => Promise.resolve();
+  let onPage: (deviceId: string, pageIndex: number) => Promise<void> = () => { throw new Error("Activation must not navigate the device."); };
+  const app: StreamDeckApp = {
+    listen(next) { listeners = next; },
+    setKeyImage(slot, image) { images.push({ slot, image }); return onImage(image); },
+    setSliceImage(slot, image) { return onSlice(slot, image); },
+    showDevicePage(deviceId, pageIndex) { pageRequests.push({ deviceId, pageIndex }); return onPage(deviceId, pageIndex); },
+    alertSlot(slot) { alerts.push(slot); return onAlert(); },
+  };
+  const shell = await startShell(app, { ...config, env: { HOME: join(root, "home") }, log(line) { logs.push(line); onLog(line); } });
+  cleanup.push(() => shell.stop());
+  const events = listeners;
+  if (events === undefined) throw new Error("Shell must listen before mounting.");
+  const slot: SlotAppearance = { slot: "owned-key", kind: "key", deviceId: "sentinel", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
+  events.slotAppeared(slot);
+  await until(() => { expect(images).toHaveLength(1); });
+  events.keyDown(slot.slot);
+  events.keyUp(slot.slot);
+  await until(() => { expect(svg(images.at(-1)?.image)).toContain(">1<"); });
+  return {
+    root, module, out, config, oldId, images, alerts, pageRequests, logs, events, slot, shell,
+    onLog(callback: (line: string) => void) { onLog = callback; },
+    onAlert(callback: () => Promise<void>) { onAlert = callback; },
+    onImage(callback: (image: string) => Promise<void>) { onImage = callback; },
+    onSliceImage(callback: (slot: string, image: string) => Promise<void>) { onSlice = callback; },
+    onPage(callback: (deviceId: string, pageIndex: number) => Promise<void>) { onPage = callback; },
+  };
+}
+
+/** Inspect what the seam actually drew, without snapshots or screenshot expectations. */
+function svg(image: string | undefined): string {
+  return Buffer.from(image?.split(",")[1] ?? "", "base64").toString("utf8");
+}
+
+/** Hold one worker lifecycle notification while the real worker runs its ordinary code. */
+async function holdWorker(path: string, phase: "mounted" | "replayed" | "stopped", gate: string): Promise<void> {
+  const code = await readFile(path, "utf8");
+  await writeFile(path, `
+    import { parentPort as gatePort } from 'node:worker_threads';
+    import { access as gateAccess } from 'node:fs/promises';
+    import { setTimeout as gateWait } from 'node:timers/promises';
+    const originalPost = gatePort.postMessage.bind(gatePort);
+    gatePort.postMessage = message => {
+      if (message.type === ${JSON.stringify(phase)}) {
+        originalPost({type:'log',level:'info',line:'LIFECYCLE_HELD'});
+        if (${JSON.stringify(phase)} === 'stopped') originalPost({type:'command',id:900001,method:'setKeyImage',args:['owned-key','retired-image']});
+        void (async () => {
+          while (!(await gateAccess(${JSON.stringify(gate)}).then(() => true, () => false))) await gateWait(1);
+          originalPost(message);
+        })();
+      } else originalPost(message);
+    };
+    ${code}`);
+}
+
+it.each(["mounted", "replayed"] as const)("refuses an invalid appearance received while %s is pending, without a false CLI acknowledgement or replacing the old deck", async phase => {
+  const p = await installed();
+  const before = [...p.images];
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANDIDATE"'));
+  const candidateOut = join(p.root, "candidate");
+  expect((await command(p.root, ["pack", p.module, "--out", candidateOut])).code).toBe(0);
+  const candidateId = await readCurrent(join(candidateOut, "live"));
+  if (candidateId === undefined) throw new Error("Pack must select its build.");
+  const candidate = join(p.config.folder, candidateId);
+  await cp(join(candidateOut, "live", candidateId), candidate, { recursive: true });
+  const gate = join(p.root, "release");
+  await holdWorker(join(candidate, "worker.js"), phase, gate);
+  const held = barrier();
+  p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  const alerted = barrier();
+  const releaseAlerts = barrier();
+  cleanup.push(() => { releaseAlerts.release(); return Promise.resolve(); });
+  p.onAlert(() => { alerted.release(); return releaseAlerts.ready; });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await held.ready;
+  p.events.slotAppeared({ ...p.slot, slot: "legacy-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await writeFile(gate, "release");
+  await alerted.ready;
+  // The refusal must not be hidden behind an earlier fresh success record.
+  expect((await readStatus(p.config.folder))?.id).not.toBe(candidateId);
+  // A never-detached predecessor leaves pictures alone. After detachment,
+  // restoration redraws its current picture even without candidate exposure.
+  expect(p.images).toEqual(phase === "mounted" ? before : [...before, ...before.slice(-1)]);
+  releaseAlerts.release();
+  const result = await pushed;
+  expect(result.code).toBe(1);
+  expect(result.stderr).toMatch(/page index.*reinstall/);
+  expect(result.stderr).toContain('open "');
+  expect(result.stdout).not.toContain("Running deck");
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect((await readStatus(p.config.folder))?.state).toBe("refused");
+  p.events.slotDisappeared("legacy-key");
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+
+it("refuses an invalid appearance during an outstanding image acknowledgement and restores the old deck before reporting refusal", async () => {
+  const p = await installed();
+  const oldImage = p.images.at(-1)?.image;
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANDIDATE"'));
+  const sending = barrier();
+  const releaseImage = barrier();
+  cleanup.push(() => { releaseImage.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    if (!svg(image).includes("CANDIDATE")) return Promise.resolve();
+    sending.release();
+    return releaseImage.ready;
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await sending.ready;
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: 9 });
+  releaseImage.release();
+  const result = await pushed;
+  expect(result.code).toBe(1);
+  expect(result.stderr).toMatch(/page index.*reinstall/);
+  expect(result.stdout).not.toContain("Running deck");
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect((await readStatus(p.config.folder))?.state).toBe("refused");
+  expect(p.images.at(-1)?.image).toBe(oldImage);
+  p.events.slotDisappeared("invalid-key");
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+
+it("commits before bounded retirement; a later invalid appearance cannot restore the old worker or block future pushes and shutdown", async () => {
+  const p = await installed((worker, root) => holdWorker(worker, "stopped", join(root, "never-release-retirement")));
+  const retiring = barrier();
+  p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) retiring.release(); });
+  const releaseAlerts = barrier();
+  const alerted = barrier();
+  cleanup.push(() => { releaseAlerts.release(); return Promise.resolve(); });
+  p.onAlert(() => { alerted.release(); return releaseAlerts.ready; });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(taps)", '"COMMITTED"'));
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await retiring.ready;
+  const committed = await readStatus(p.config.folder);
+  expect(committed?.state).toBe("running");
+  expect(committed?.id).not.toBe(p.oldId);
+  expect(svg(p.images.at(-1)?.image)).toContain("COMMITTED");
+  p.events.slotAppeared({ ...p.slot, slot: "later-fault", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  expect((await pushed).code).toBe(0);
+  await alerted.ready;
+  expect(await readCurrent(p.config.folder)).toBe(committed?.id);
+  expect(p.images.some(output => output.image === "retired-image")).toBe(false);
+  releaseAlerts.release();
+  await until(async () => { expect((await readStatus(p.config.folder))?.state).toBe("refused"); });
+  // Repairing the later slot fault permits another ordinary push. Its progress
+  // also proves the withheld old stop acknowledgement was bounded and reclaimed.
+  p.events.slotDisappeared("later-fault");
+  await writeFile(counter, original.replace("String(taps)", '"NEXT"'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"])).code).toBe(0);
+  expect(svg(p.images.at(-1)?.image)).toContain("NEXT");
+  expect(p.images.some(output => output.image === "retired-image")).toBe(false);
+  await p.shell.stop();
+}, 30_000);
+
+
+it("validates an invalid arrival while running-status publication is deferred, before any acknowledgement commits", async () => {
+  const p = await installed();
+  const oldImage = p.images.at(-1)?.image;
+  const preparingStatus = barrier();
+  const releaseStatus = barrier();
+  cleanup.push(() => { releaseStatus.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+    preparingStatus.release();
+    return releaseStatus.ready;
+  };
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANDIDATE"'));
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await preparingStatus.ready;
+  p.events.slotAppeared({ ...p.slot, slot: "late-legacy", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  releaseStatus.release();
+  const result = await pushed;
+  expect(result.code).toBe(1);
+  expect(result.stdout).not.toContain("Running deck");
+  expect(result.stderr).toMatch(/page index.*reinstall/);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect((await readStatus(p.config.folder))?.state).toBe("refused");
+  expect(p.images.at(-1)?.image).toBe(oldImage);
+  p.events.slotDisappeared("late-legacy");
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+it("replays a valid appearance received during status preparation and waits for its image acknowledgement", async () => {
+  const p = await installed();
+  const preparingStatus = barrier();
+  const releaseStatus = barrier();
+  const drawingNewSlot = barrier();
+  const releaseImage = barrier();
+  cleanup.push(() => { releaseStatus.release(); releaseImage.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+    preparingStatus.release();
+    return releaseStatus.ready;
+  };
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CURRENT"'));
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await preparingStatus.ready;
+  p.onImage(() => {
+    if (p.images.at(-1)?.slot !== "late-valid") return Promise.resolve();
+    drawingNewSlot.release();
+    return releaseImage.ready;
+  });
+  p.events.slotAppeared({ ...p.slot, slot: "late-valid", coordinates: { row: 0, column: 1 } });
+  releaseStatus.release();
+  await drawingNewSlot.ready;
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  releaseImage.release();
+  expect((await pushed).code).toBe(0);
+  expect((await readStatus(p.config.folder))?.state).toBe("running");
+  expect(p.images.some(output => output.slot === "late-valid")).toBe(true);
+  expect(svg(p.images.findLast(output => output.slot === p.slot.slot)?.image)).toContain("CURRENT");
+}, 30_000);
+
+it("does not freshly acknowledge an unchanged worker if an invalid slot arrives during status preparation", async () => {
+  const p = await installed();
+  const prior = await readStatus(p.config.folder);
+  const preparingStatus = barrier();
+  const releaseStatus = barrier();
+  const alerted = barrier();
+  const releaseAlerts = barrier();
+  cleanup.push(() => { releaseStatus.release(); releaseAlerts.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    if ((JSON.parse(data) as { state?: string }).state !== "running") return Promise.resolve();
+    preparingStatus.release();
+    return releaseStatus.ready;
+  };
+  p.onAlert(() => { alerted.release(); return releaseAlerts.ready; });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await preparingStatus.ready;
+  p.events.slotAppeared({ ...p.slot, slot: "late-invalid", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  releaseStatus.release();
+  await alerted.ready;
+  expect((await readStatus(p.config.folder))?.at).toBe(prior?.at);
+  releaseAlerts.release();
+  expect((await pushed).code).toBe(1);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  p.events.slotDisappeared("late-invalid");
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+
+/** Prepare through the consumed CLI, retaining the same build identity that push will use. */
+async function preparedWorker(p: Awaited<ReturnType<typeof installed>>): Promise<string> {
+  const out = join(p.root, "observed-candidate");
+  expect((await command(p.root, ["pack", p.module, "--out", out])).code).toBe(0);
+  const id = await readCurrent(join(out, "live"));
+  if (id === undefined) throw new Error("Pack must select its build.");
+  const directory = join(p.config.folder, id);
+  await cp(join(out, "live", id), directory, { recursive: true });
+  return join(directory, "worker.js");
+}
+
+/** Observe real surface output after it has crossed the port; the observer never produces commands. */
+async function observeCommands(worker: string): Promise<void> {
+  await writeFile(worker, `
+    import { parentPort as observedPort } from 'node:worker_threads';
+    const observedPost = observedPort.postMessage.bind(observedPort);
+    observedPort.postMessage = message => {
+      observedPost(message);
+      if (message.type === 'command' && message.method === 'setKeyImage') observedPost({type:'log',level:'info',line:'FRAME_PRODUCED'});
+      if (message.type === 'command' && message.method === 'showDevicePage') observedPost({type:'log',level:'info',line:'NAVIGATION_STAGED'});
+    };
+    ${await readFile(worker, "utf8")}`);
+}
+
+it("commits a continuing animation after its finite initial SDK replay, and later push and shutdown progress with later frames still unacknowledged", async () => {
+  const p = await installed();
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const code = (await readFile(counter, "utf8"))
+    .replace("{ Words, key, state }", "{ Breathe, Words, key, state }")
+    .replace('<Words text={String(taps)} />', '<Breathe period={500}><Words text="ANIMATING" /></Breathe>');
+  await writeFile(counter, code);
+  await observeCommands(await preparedWorker(p));
+  let produced = 0;
+  p.onLog(line => { if (line.includes("FRAME_PRODUCED")) produced += 1; });
+  const acknowledgements: ReturnType<typeof barrier>[] = [];
+  let releasing = false;
+  cleanup.push(() => { releasing = true; for (const ack of acknowledgements) ack.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    if (!svg(image).includes("ANIMATING") || releasing) return Promise.resolve();
+    const ack = barrier();
+    acknowledgements.push(ack);
+    return ack.ready;
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await until(() => { expect(acknowledgements).toHaveLength(1); });
+  const firstFrame = produced;
+  await until(() => { expect(produced).toBeGreaterThan(firstFrame); });
+  // A fresh frame is already waiting while the initial SDK send is held.
+  // Progress must depend on that finite replay, not on the producer stopping.
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  acknowledgements[0]?.release();
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(acknowledgements.length).toBeGreaterThan(1); });
+  acknowledgements[1]?.fail(new Error("sentinel queued SDK refusal"));
+  await until(() => { expect(p.logs.some(line => line.includes("sentinel queued SDK refusal"))).toBe(true); });
+  expect((await readStatus(p.config.folder))?.state).toBe("running");
+  const ongoing = produced;
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  await until(() => { expect(produced).toBeGreaterThan(ongoing); });
+  // Neither later SDK acknowledgement nor manual suspension of the animation
+  // is necessary to process another request or reclaim the running worker.
+  await p.shell.stop();
+  expect(p.pageRequests).toEqual([]);
+}, 30_000);
+
+it.each(["current", "status"] as const)("navigation survives a press during %s preparation, follows its physical index and keeps later input/reload aligned", async gap => {
+  const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage } from '@liquideck/core';
+    import { counter } from './keys/counter.js';
+    const next = (target: string) => key({show:()=>({type:'text',x:30,y:40,children:['Navigate']}),tap:showPage(target)});
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[
+      page('Home',[at(0,0,counter()),at(0,1,next('Away'))]),
+      page('Away',[at(0,0,counter()),at(0,1,next('Home'))])
+    ]});`));
+  const navigation: SlotAppearance = { ...p.slot, slot: "navigation", coordinates: { row: 0, column: 1 } };
+  p.events.slotAppeared(navigation);
+  await until(() => { expect(p.images.some(output => output.slot === navigation.slot)).toBe(true); });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const code = await readFile(counter, "utf8");
+  await writeFile(counter, code.replace("String(taps)", '"C" + String(taps)'));
+  await observeCommands(await preparedWorker(p));
+  const preparing = barrier();
+  const releaseMetadata = barrier();
+  const stagedNavigation = barrier();
+  const releasePage = barrier();
+  cleanup.push(() => { releaseMetadata.release(); releasePage.release(); return Promise.resolve(); });
+  let candidateDrew = false;
+  let armed = true;
+  p.onImage(image => { if (svg(image).includes(">C0<")) candidateDrew = true; return Promise.resolve(); });
+  p.onLog(line => { if (line.includes("NAVIGATION_STAGED")) stagedNavigation.release(); });
+  p.onPage(() => releasePage.ready);
+  if (gap === "current") {
+    fileGate.beforeRead = path => {
+      if (!armed || !candidateDrew || String(path) !== join(p.config.folder, "current")) return Promise.resolve();
+      armed = false;
+      preparing.release();
+      return releaseMetadata.ready;
+    };
+  } else {
+    fileGate.beforeWrite = (path, data) => {
+      if (!armed || !String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+      const record = JSON.parse(data) as { state?: string; id?: string };
+      if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+      armed = false;
+      preparing.release();
+      return releaseMetadata.ready;
+    };
+  }
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await preparing.ready;
+  p.events.keyDown(navigation.slot);
+  p.events.keyUp(navigation.slot);
+  await stagedNavigation.ready;
+  expect(p.pageRequests).toEqual([]);
+  // Force a real cache-version retry as well as the metadata gap. The worker
+  // already remembers its asked-for page and cannot reconstruct this request.
+  p.events.slotAppeared({ ...p.slot, slot: "late-home-key", coordinates: { row: 0, column: 2 } });
+  releaseMetadata.release();
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotDisappeared(navigation.slot);
+  p.events.slotDisappeared("late-home-key");
+  const away = { ...p.slot, slot: "away-counter", pageIndex: 1 };
+  const back = { ...navigation, slot: "away-navigation", pageIndex: 1 };
+  p.events.slotAppeared(away);
+  p.events.slotAppeared(back);
+  releasePage.release();
+  expect((await pushed).code).toBe(0);
+  p.events.keyDown(away.slot);
+  p.events.keyUp(away.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === away.slot)?.image)).toContain(">C1<"); });
+  p.events.keyDown(back.slot);
+  p.events.keyUp(back.slot);
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1, 0]); });
+  p.events.slotDisappeared(away.slot);
+  p.events.slotDisappeared(back.slot);
+  const home = { ...p.slot, slot: "home-counter" };
+  p.events.slotAppeared(home);
+  p.events.slotAppeared({ ...navigation, slot: "home-navigation" });
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === home.slot)?.image)).toContain(">C0<"); });
+  await writeFile(counter, code.replace("String(taps)", '"D" + String(taps)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"])).code).toBe(0);
+  expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1, 0]);
+  p.events.keyDown(home.slot);
+  p.events.keyUp(home.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === home.slot)?.image)).toContain(">D1<"); });
+}, 30_000);
+
+
+it.each(["resolve", "reject"] as const)("refuses a failed candidate while its SDK image is held, restores state, and ignores its late %s after a later commit", async settlement => {
+  const p = await installed();
+  const oldImage = p.images.at(-1)?.image;
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(taps)", '"FAILED-CANDIDATE"'));
+  const worker = await preparedWorker(p);
+  // A delivered input explicitly fails the candidate after the real image
+  // reaches the app seam. No sleep guesses whether replay is in progress.
+  await writeFile(worker, `
+    import { parentPort as failedPort } from 'node:worker_threads';
+    failedPort.on('message', message => {
+      if (message.type === 'event' && message.method === 'keyDown') {
+        failedPort.postMessage({type:'failed',reason:'SENTINEL_CANDIDATE_FAILURE'});
+        failedPort.postMessage({type:'log',level:'info',line:'FAILURE_DELIVERED'});
+      }
+    });
+    ${await readFile(worker, "utf8")}`);
+  const entered = barrier();
+  const held = barrier();
+  const failed = barrier();
+  cleanup.push(() => { held.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    if (!svg(image).includes("FAILED-CANDIDATE")) return Promise.resolve();
+    entered.release(); return held.ready;
+  });
+  p.onLog(line => { if (line.includes("FAILURE_DELIVERED")) failed.release(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await entered.ready;
+  p.events.keyDown(p.slot.slot);
+  await failed.ready;
+  // Refusal and rollback must complete before this SDK promise settles.
+  expect((await pushed).code).toBe(1);
+  expect((await readStatus(p.config.folder))?.state).toBe("refused");
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect(p.images.at(-1)?.image).toBe(oldImage);
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+  await writeFile(counter, original.replace("String(taps)", '"AFTER-FAILURE"'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const accepted = await readStatus(p.config.folder);
+  const before = [...p.images];
+  if (settlement === "resolve") held.release();
+  else held.fail(new Error("SENTINEL_LATE_SDK_REJECTION"));
+  // A subsequent consumed request crosses the same serialized lifecycle;
+  // the old promise cannot publish an acknowledgement for its lost worker.
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
+  expect((await readStatus(p.config.folder))?.state).toBe("running");
+  expect(p.images).toEqual(before);
+  if (settlement === "reject") expect(p.logs.some(line => line.includes("SENTINEL_LATE_SDK_REJECTION"))).toBe(true);
+}, 30_000);
+
+it("shutdown cancels a candidate's held SDK acknowledgement and finishes before the send settles", async () => {
+  const p = await installed();
+  const oldImage = p.images.at(-1)?.image;
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANCELLED"'));
+  const entered = barrier();
+  const held = barrier();
+  cleanup.push(() => { held.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    if (!svg(image).includes("CANCELLED")) return Promise.resolve();
+    entered.release(); return held.ready;
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await entered.ready;
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
+  expect((await pushed).code).toBe(1);
+  const status = await readStatus(p.config.folder);
+  expect(status?.state).toBe("refused");
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect(p.images.at(-1)?.image).toBe(oldImage);
+  const before = [...p.images];
+  held.fail(new Error("SENTINEL_AFTER_SHUTDOWN"));
+  await until(() => { expect(p.logs.some(line => line.includes("SENTINEL_AFTER_SHUTDOWN"))).toBe(true); });
+  expect(await readStatus(p.config.folder)).toEqual(status);
+  expect(p.images).toEqual(before);
+}, 30_000);
+
+
+it("paces actual SDK transmission across a held initial acknowledgement, buffered animation and later direct output without waiting for an idle producer", async () => {
+  const p = await installed();
+  for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+    if (row === 0 && column === 0) continue;
+    p.events.slotAppeared({ ...p.slot, slot: `key-${String(row)}-${String(column)}`, coordinates: { row, column } });
+  }
+  for (let dial = 0; dial < 6; dial += 1) {
+    p.events.slotAppeared({ ...p.slot, slot: `dial-${String(dial)}`, kind: "dial", coordinates: { row: 0, column: dial } });
+  }
+  await until(() => { expect(new Set(p.images.map(output => output.slot)).size).toBe(36); });
+  await writeFile(p.module, `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page('Home',
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,key({
+        show:()=>({type:'animate',period:500,rotate:[0,360],children:[{type:'text',x:72,y:72,children:['TRANSMITTING']}]})
+      })))).flat())]});
+  `);
+  await observeCommands(await preparedWorker(p));
+  let produced = 0;
+  p.onLog(line => { if (line.includes("FRAME_PRODUCED")) produced += 1; });
+  const first = barrier();
+  const held = barrier();
+  cleanup.push(() => { held.release(); return Promise.resolve(); });
+  let freeAt = 0;
+  let worstBacklog = 0;
+  let animatedSends = 0;
+  let slices = 0;
+  /** The emulator's unchanged default FIFO contract, applied at actual SDK invocation time. */
+  const record = (): void => {
+    const now = performance.now();
+    freeAt = Math.max(freeAt, now) + 1_000 / IMAGES_PER_SECOND;
+    worstBacklog = Math.max(worstBacklog, freeAt - now);
+  };
+  p.onImage(image => {
+    record();
+    if (!svg(image).includes("TRANSMITTING")) return Promise.resolve();
+    animatedSends += 1;
+    if (animatedSends !== 1) return Promise.resolve();
+    first.release();
+    return held.ready;
+  });
+  p.onSliceImage(() => { record(); slices += 1; return Promise.resolve(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await first.ready;
+  // Two further real frames must cross the port while the initial SDK send
+  // remains unacknowledged. The producer never pauses for activation.
+  const initialProduced = produced;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(initialProduced + 72); });
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  held.release();
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(animatedSends).toBeGreaterThanOrEqual(72); });
+  expect(slices).toBe(6);
+  expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  const ongoing = produced;
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  await until(() => { expect(produced).toBeGreaterThan(ongoing); });
+  expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  await p.shell.stop();
+  expect(p.pageRequests).toEqual([]);
+}, 30_000);
+
+
+it("keeps queued transmission scoped to the visible page and current generation while preserving staged navigation and final pictures", async () => {
+  const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    import { counter } from './keys/counter.js';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[
+      page('Home',[at(0,0,counter())]),page('Away',[at(0,0,key({show:()=>null}))])
+    ]});
+  `));
+  const visible = new Set([p.slot.slot]);
+  const home: SlotAppearance[] = [p.slot];
+  for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+    if (row === 0 && column === 0) continue;
+    const slot = { ...p.slot, slot: `home-${String(row)}-${String(column)}`, coordinates: { row, column } };
+    home.push(slot); visible.add(slot.slot); p.events.slotAppeared(slot);
+  }
+  await until(() => { expect(new Set(p.images.map(output => output.slot)).size).toBe(36); });
+  await writeFile(p.module, `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage } from '@liquideck/core';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:['Home','Away'].map(name=>page(name,
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,key({
+        show:()=>({type:'animate',period:500,rotate:[0,360],children:[{type:'text',x:72,y:72,children:[name]}]}),
+        tap:showPage(name==='Home'?'Away':'Home')
+      })))).flat()))});
+  `);
+  await observeCommands(await preparedWorker(p));
+  const statusPrepared = barrier();
+  const releaseStatus = barrier();
+  const navigationStaged = barrier();
+  cleanup.push(() => { releaseStatus.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+    statusPrepared.release(); return releaseStatus.ready;
+  };
+  let produced = 0;
+  p.onLog(line => {
+    if (line.includes("FRAME_PRODUCED")) produced += 1;
+    if (line.includes("NAVIGATION_STAGED")) navigationStaged.release();
+  });
+  const hiddenSends: string[] = [];
+  const obsoleteSends: string[] = [];
+  let finalExposed = false;
+  const finalEntered = barrier();
+  const finalHeld = barrier();
+  cleanup.push(() => { finalHeld.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    const slot = p.images.at(-1)?.slot ?? "missing slot";
+    if (!visible.has(slot)) hiddenSends.push(slot);
+    const picture = svg(image);
+    if (finalExposed && !picture.includes("FINAL")) obsoleteSends.push(slot);
+    if (!picture.includes("FINAL")) return Promise.resolve();
+    if (finalExposed) return Promise.resolve();
+    finalExposed = true; finalEntered.release(); return finalHeld.ready;
+  });
+  const away = home.map(slot => ({ ...slot, slot: `away-${slot.slot}`, pageIndex: 1 }));
+  p.onPage((_device, index) => {
+    expect(index).toBe(1);
+    for (const slot of home) { visible.delete(slot.slot); p.events.slotDisappeared(slot.slot); }
+    for (const slot of away) { visible.add(slot.slot); p.events.slotAppeared(slot); }
+    return Promise.resolve();
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await statusPrepared.ready;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(108); });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await navigationStaged.ready;
+  fileGate.beforeWrite = () => Promise.resolve();
+  releaseStatus.release();
+  expect((await pushed).code).toBe(0);
+  await until(() => {
+    for (const slot of away) expect(svg(p.images.findLast(image => image.slot === slot.slot)?.image)).toContain("Away");
+  });
+  expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]);
+  // Replace the still-animating generation while its pictures can be queued.
+  // Its real producer continues after the next generation starts SDK output.
+  await writeFile(p.module, `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:['Home','Away'].map(name=>page(name,
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,key({
+        show:()=>({type:'text',x:72,y:72,children:['FINAL']})
+      })))).flat()))});
+  `);
+  const nextPush = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await finalEntered.ready;
+  const detachedProduced = produced;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(detachedProduced + 36); });
+  finalHeld.release();
+  expect((await nextPush).code).toBe(0);
+  for (const slot of away) expect(svg(p.images.findLast(image => image.slot === slot.slot)?.image)).toContain("FINAL");
+  expect(hiddenSends).toEqual([]);
+  expect(obsoleteSends).toEqual([]);
+  expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]);
+  await p.shell.stop();
+}, 30_000);
+
+
+it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refusal bookkeeping when predecessor restoration will %s, then recovers without obsolete output", async failure => {
+  const p = await installed();
+  const priorStatus = await readStatus(p.config.folder);
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  const peer = { ...p.slot, slot: "second-key", coordinates: { row: 0, column: 1 } };
+  if (failure === "double-sdk") {
+    p.events.slotAppeared(peer);
+    await until(() => { expect(p.images.some(image => image.slot === peer.slot)).toBe(true); });
+  }
+  await writeFile(counter, original.replace("String(taps)", '"REJECT"'));
+  await preparedWorker(p);
+  let restoring = false;
+  const restorationEntered = barrier();
+  const heldRestore = barrier();
+  cleanup.push(() => { heldRestore.release(); return Promise.resolve(); });
+  let acknowledgedPicture = p.images.at(-1)?.image;
+  let exposed = false;
+  p.onImage(image => {
+    const primary = p.images.at(-1)?.slot === p.slot.slot;
+    // One candidate picture is acknowledged before its second SDK write
+    // rejects; the predecessor's repaint then fails independently as well.
+    if (failure === "double-sdk" && exposed && !restoring && p.images.at(-1)?.slot === peer.slot) {
+      restoring = true; return Promise.reject(new Error("SENTINEL_CANDIDATE_IMAGE_FAILURE"));
+    }
+    if (svg(image).includes("REJECT")) {
+      exposed = true; acknowledgedPicture = image; return Promise.resolve();
+    }
+    if (!restoring) { if (primary) acknowledgedPicture = image; return Promise.resolve(); }
+    restorationEntered.release();
+    if (failure !== "timeout") return Promise.reject(new Error("SENTINEL_RESTORE_SEND_FAILURE"));
+    return heldRestore.ready.then(() => { acknowledgedPicture = image; });
+  });
+  fileGate.beforeWrite = (path, data) => {
+    if (failure === "double-sdk") return Promise.resolve();
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+    restoring = true;
+    return Promise.reject(new Error("SENTINEL_CANDIDATE_STATUS_FAILURE"));
+  };
+  const disposed: Worker[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The spy borrows the native method and explicitly preserves each worker's receiver with call().
+  const terminate = Worker.prototype.terminate;
+  const terminationSpy = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    return terminate.call(this).then(code => { disposed.push(this); return code; });
+  });
+  cleanup.push(() => { terminationSpy.mockRestore(); return Promise.resolve(); });
+  let replayDeadline: (() => void) | undefined;
+  const nativeSetTimeout = globalThis.setTimeout;
+  const nativeClearTimeout = globalThis.clearTimeout;
+  const timerSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fire, ms, ...args) => {
+    const timer = nativeSetTimeout(fire, ms, ...args);
+    if (failure === "timeout" && restoring && ms === 10_000) {
+      // Deliver the existing bounded replay timer after the actual restoration
+      // SDK send is held. Its duration and failure callback are unchanged.
+      replayDeadline = () => { nativeClearTimeout(timer); fire(...args); };
+    }
+    return timer;
+  });
+  cleanup.push(() => { timerSpy.mockRestore(); return Promise.resolve(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await restorationEntered.ready;
+  expect(exposed).toBe(true);
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  if (failure === "timeout") {
+    if (replayDeadline === undefined) throw new Error("Restoration must have an owned 10-second replay deadline");
+    replayDeadline();
+  }
+  const result = await pushed;
+  const status = await readStatus(p.config.folder);
+  const selected = await readCurrent(p.config.folder);
+  const diagnostics = JSON.stringify({ result, status, selected, request, logs: p.logs.slice(-12) });
+  expect(result.code, diagnostics).toBe(1);
+  expect(selected, diagnostics).toBe(p.oldId);
+  expect(status?.state, diagnostics).toBe("refused");
+  expect(status?.id, diagnostics).toBe(request.id);
+  expect(status?.at, diagnostics).not.toBe(priorStatus?.at);
+  expect(status !== undefined && status.at >= request.at, diagnostics).toBe(true);
+  const candidateReason = failure === "double-sdk" ? "SENTINEL_CANDIDATE_IMAGE_FAILURE" : "SENTINEL_CANDIDATE_STATUS_FAILURE";
+  expect(status?.reason, diagnostics).toContain(candidateReason);
+  const restorationReason = failure !== "timeout" ? "SENTINEL_RESTORE_SEND_FAILURE" : "did not answer replayed";
+  expect(status?.reason, diagnostics).toContain(restorationReason);
+  expect(p.logs.some(line => line.includes(restorationReason)), diagnostics).toBe(true);
+  expect(disposed[0]?.threadId, diagnostics).toBe(-1);
+  // The recorder has acknowledged the candidate picture; the restoration
+  // failed or remains unacknowledged. Refusal must not imply pixels returned.
+  expect(svg(acknowledgedPicture)).toContain("REJECT");
+  fileGate.beforeWrite = () => Promise.resolve();
+  timerSpy.mockRestore();
+  restoring = false;
+  p.onImage(image => { if (p.images.at(-1)?.slot === p.slot.slot) acknowledgedPicture = image; return Promise.resolve(); });
+  await writeFile(counter, original.replace("String(taps)", '"NEXT" + String(taps)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const recovered = await readStatus(p.config.folder);
+  expect(recovered?.state).toBe("running");
+  expect(recovered?.id).not.toBe(request.id);
+  expect(svg(acknowledgedPicture)).toContain(">NEXT0<");
+  const beforeLate = [...p.images];
+  if (failure === "timeout") heldRestore.fail(new Error("SENTINEL_LATE_RESTORE_FAILURE"));
+  else heldRestore.release();
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(acknowledgedPicture)).toContain(">NEXT1<"); });
+  expect(p.images.slice(beforeLate.length).every(image => svg(image.image).includes("NEXT"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(recovered?.id);
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
+}, 30_000);
+
+/** A real 30-second source cadence remains live independently of input and replacement. */
+async function pollingCounter(root: string, deferred = false): Promise<void> {
+  await writeFile(join(root, "src/keys/counter.tsx"), `
+    import { Words, defineSource, key, state } from '@liquideck/core';
+    import { access } from 'node:fs/promises';
+    import { setTimeout as wait } from 'node:timers/promises';
+    const progress = defineSource({name:'progress',cadenceMs:30_000,shape:{n:'integer'},fetch:async()=>{
+      ${deferred ? `while (!(await access(${JSON.stringify(join(root, "source-ready"))}).then(()=>true,()=>false))) await wait(1);` : ""}
+      console.log('SOURCE_FETCHED');
+      return {n:${deferred ? "7" : "1"}};
+    }});
+    export function counter() {
+      const count=state({initial:0,on:{add:(n:number)=>n+1}});
+      return key({read:view=>view.state(count)+(view.data(progress).value?.n??1)-1,
+        show:n=><Words text={String(n)}/>,tap:count.add()});
+    }
+  `);
+}
+
+/** Observe a real future maintenance timer and output without changing either clock or producer. */
+async function observePolling(worker: string, label: string): Promise<void> {
+  await writeFile(worker, `
+    import { parentPort as pollPort } from 'node:worker_threads';
+    const pollPost=pollPort.postMessage.bind(pollPort);
+    const pollTimer=globalThis.setTimeout;
+    globalThis.setTimeout=(fire,ms,...args)=>{
+      const timer=pollTimer(fire,ms,...args);
+      if(ms>10_000 && ms<=30_000) pollPost({type:'log',level:'info',line:${JSON.stringify(`${label}_POLL_SCHEDULED`)}});
+      return timer;
+    };
+    pollPort.on('message',message=>{
+      if(message.type==='replay') setImmediate(()=>pollPost({type:'log',level:'info',line:'REPLAY_RECEIVED'}));
+    });
+    pollPort.postMessage=message=>{
+      pollPost(message);
+      if(message.type==='command' && message.method==='setKeyImage') {
+        const picture=Buffer.from(message.args[1].split(',')[1]??'','base64').toString('utf8');
+        if(picture.includes('>7<')) pollPost({type:'log',level:'info',line:'DETACHED_SEVEN_PRODUCED'});
+      }
+    };
+    ${await readFile(worker, "utf8")}`);
+}
+
+it("redraws current predecessor state after detached source completion even when the candidate exposed no SDK picture", async () => {
+  const p = await installed(worker => observePolling(worker, "OLD"), root => pollingCounter(root, true));
+  const before = [...p.images];
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(n)", '"CANDIDATE"'));
+  const gate = join(p.root, "release-candidate");
+  await holdWorker(await preparedWorker(p), "replayed", gate);
+  const held = barrier();
+  const progressed = barrier();
+  p.onLog(line => {
+    if (line.includes("LIFECYCLE_HELD")) held.release();
+    if (line.includes("DETACHED_SEVEN_PRODUCED")) progressed.release();
+  });
+  const previousStatus = await readStatus(p.config.folder);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await held.ready;
+  // The predecessor's real fetch completes and its surface caches the new
+  // picture while detached. The shell must discard that obsolete output.
+  await writeFile(join(p.root, "source-ready"), "ready");
+  await progressed.ready;
+  expect(p.images).toEqual(before);
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-candidate-slot", pageIndex: undefined });
+  await writeFile(gate, "release");
+  const result = await pushed;
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  const status = await readStatus(p.config.folder);
+  const diagnostics = JSON.stringify({ result, status, request, selected: await readCurrent(p.config.folder), pictures: p.images.map(output => svg(output.image)), logs: p.logs });
+  expect(result.code, diagnostics).toBe(1);
+  expect(await readCurrent(p.config.folder), diagnostics).toBe(p.oldId);
+  expect(status?.state, diagnostics).toBe("refused");
+  expect(status?.id, diagnostics).toBe(request.id);
+  expect(status?.at, diagnostics).not.toBe(previousStatus?.at);
+  expect(status !== undefined && status.at >= request.at, diagnostics).toBe(true);
+  expect(svg(p.images.at(-1)?.image), diagnostics).toContain(">7<");
+  expect(p.images.some(output => svg(output.image).includes("CANDIDATE"))).toBe(false);
+  p.events.slotDisappeared("invalid-candidate-slot");
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">8<"); });
+  await writeFile(counter, original.replace("String(n)", '"NEXT"+String(n)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const accepted = await readStatus(p.config.folder);
+  const settled = p.images.length;
+  p.events.keyDown("invalid-candidate-slot"); p.events.keyUp("invalid-candidate-slot");
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">NEXT7<"); });
+  expect(p.images.slice(settled).every(output => svg(output.image).includes("NEXT"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
+  await p.shell.stop();
+}, 30_000);
+
+it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay after pending SDK work, before a future source poll", async kind => {
+  const p = await installed(undefined, root => pollingCounter(root));
+  const workerPath = await preparedWorker(p);
+  await observePolling(workerPath, "RAW");
+  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") } });
+  cleanup.push(() => worker.terminate());
+  const mounted = barrier();
+  const checkpoint = barrier();
+  let maintenance = 0;
+  let fetched = 0;
+  let replayed = false;
+  let stopped = false;
+  const commands: { readonly id: number; readonly method: string }[] = [];
+  worker.on("message", (message: import("../../src/live/protocol.js").FromWorker) => {
+    if (message.type === "mounted") mounted.release();
+    if (message.type === "replayed") replayed = true;
+    if (message.type === "stopped") stopped = true;
+    if (message.type === "log" && message.line.includes("RAW_POLL_SCHEDULED")) maintenance += 1;
+    if (message.type === "log" && message.line.includes("SOURCE_FETCHED")) fetched += 1;
+    if (message.type === "log" && message.line.includes("REPLAY_RECEIVED")) checkpoint.release();
+    if (message.type === "command") commands.push(message);
+  });
+  await mounted.ready;
+  worker.postMessage({ type: "event", method: "slotAppeared", args: [p.slot] });
+  await until(() => { expect(commands).toHaveLength(1); expect(maintenance).toBeGreaterThan(0); });
+  const pending = commands[0];
+  if (pending === undefined) throw new Error("The real draw must issue its SDK command.");
+  expect(pending.method).toBe("setKeyImage");
+  worker.postMessage({ type: "event", method: "slotDisappeared", args: [p.slot.slot] });
+  worker.postMessage({ type: "replay", appearances: kind === "empty" ? [] : [{ ...p.slot, coordinates: undefined }] });
+  await checkpoint.ready;
+  expect(replayed).toBe(false);
+  worker.postMessage({ type: "reply", id: pending.id });
+  await expect.poll(() => replayed, { timeout: 1_000 }).toBe(true);
+  expect(fetched).toBe(1);
+  expect(commands).toHaveLength(1);
+  worker.postMessage({ type: "stop" });
+  await expect.poll(() => stopped, { timeout: 1_000 }).toBe(true);
+  await worker.terminate();
+  expect(worker.threadId).toBe(-1);
+}, 15_000);
+
+it("commits a healthy replacement with no current slots before its 30-second source poll", async () => {
+  const p = await installed(undefined, root => pollingCounter(root));
+  p.events.slotDisappeared(p.slot.slot);
+  const before = [...p.images];
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(n)", '"EMPTY"+String(n)'));
+  const worker = await preparedWorker(p);
+  await observePolling(worker, "CANDIDATE");
+  const gate = join(p.root, "release-empty-mount");
+  await holdWorker(worker, "mounted", gate);
+  const settled = barrier();
+  p.onLog(line => { if (line.includes("CANDIDATE_POLL_SCHEDULED")) settled.release(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await settled.ready;
+  await writeFile(gate, "release");
+  const result = await pushed;
+  const status = await readStatus(p.config.folder);
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  expect(result.code, JSON.stringify({ result, status, logs: p.logs })).toBe(0);
+  expect(status?.state).toBe("running");
+  expect(status?.id).toBe(await readCurrent(p.config.folder));
+  expect(status?.id).toBe(request.id);
+  expect(status !== undefined && status.at >= request.at).toBe(true);
+  expect(status?.id).not.toBe(p.oldId);
+  expect(p.images).toEqual(before);
+  p.events.slotAppeared(p.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">EMPTY0<"); });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">EMPTY1<"); });
+  await writeFile(counter, original.replace("String(n)", '"LATER"+String(n)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  await p.shell.stop();
+}, 30_000);
+
+it("finishes refusal restoration with no current slots before the predecessor's future poll", async () => {
+  const p = await installed(worker => observePolling(worker, "OLD"), root => pollingCounter(root));
+  await until(() => { expect(p.logs.some(line => line.includes("OLD_POLL_SCHEDULED"))).toBe(true); });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  const original = await readFile(counter, "utf8");
+  await writeFile(counter, original.replace("String(n)", '"REFUSED"'));
+  const entered = barrier();
+  const failStatus = barrier();
+  cleanup.push(() => { failStatus.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = async (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return;
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return;
+    entered.release();
+    await failStatus.ready;
+    throw new Error("SENTINEL_EMPTY_RESTORATION_REFUSAL");
+  };
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await entered.ready;
+  expect(svg(p.images.at(-1)?.image)).toContain("REFUSED");
+  p.events.slotDisappeared(p.slot.slot);
+  const before = [...p.images];
+  const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
+  failStatus.release();
+  const result = await pushed;
+  const status = await readStatus(p.config.folder);
+  const diagnostics = JSON.stringify({ result, status, selected: await readCurrent(p.config.folder), logs: p.logs });
+  expect(result.code, diagnostics).toBe(1);
+  expect(await readCurrent(p.config.folder), diagnostics).toBe(p.oldId);
+  expect(status?.id, diagnostics).toBe(request.id);
+  expect(status?.state, diagnostics).toBe("refused");
+  expect(status?.reason, diagnostics).toBe("SENTINEL_EMPTY_RESTORATION_REFUSAL");
+  expect(status !== undefined && status.at >= request.at, diagnostics).toBe(true);
+  expect(p.images).toEqual(before);
+  fileGate.beforeWrite = () => Promise.resolve();
+  p.events.slotAppeared(p.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">1<"); });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+  await writeFile(counter, original.replace("String(n)", '"RECOVERED"+String(n)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED0<");
+  const accepted = await readStatus(p.config.folder);
+  const beforeInput = p.images.length;
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED1<"); });
+  expect(p.images.slice(beforeInput).every(output => svg(output.image).includes("RECOVERED"))).toBe(true);
+  expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
+  await p.shell.stop();
+}, 30_000);
+
+/** Two physical pages give replacement appearances distinct semantic pictures and live input state. */
+function appearanceDeck(final = false): string {
+  return `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage, state } from '@liquideck/core';
+    const tile=(label:string)=>{
+      const count=state({initial:0,on:{add:(n:number)=>n+1}});
+      return key({read:view=>view.state(count),show:n=>({type:'text',x:72,y:72,children:[label+String(n)]}),tap:count.add()});
+    };
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:['Home','Away'].map((name,index)=>page(name,[
+      at(0,0,key({show:()=>({type:'text',x:72,y:72,children:['${final ? "FINAL" : "FIRST"}']}),tap:showPage(index===0?'Away':'Home')})),
+      at(0,1,tile(${final ? "'FINAL'" : "index===0?'OLD':'AWAY'"})),
+      at(0,2,tile('${final ? "FINAL" : "CURRENT"}'))
+    ]))});
+  `;
+}
+
+it.each(["coordinates", "page"] as const)("never grants an old staged picture the authority of a same-id replacement %s appearance", async changed => {
+  const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, page } from '@liquideck/core';
+    import { counter } from './keys/counter.js';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page('Home',[at(0,0,counter())]),page('Away',[at(0,0,counter())])]});
+  `));
+  const original: SlotAppearance = { ...p.slot, slot: "reused-target", coordinates: { row: 0, column: 1 } };
+  p.events.slotAppeared(original);
+  await until(() => { expect(p.images.some(output => output.slot === original.slot)).toBe(true); });
+  await writeFile(p.module, appearanceDeck());
+  const first = barrier();
+  const releaseFirst = barrier();
+  cleanup.push(() => { releaseFirst.release(); return Promise.resolve(); });
+  let held = false;
+  const replacement: SlotAppearance = changed === "coordinates"
+    ? { ...original, coordinates: { row: 0, column: 2 } }
+    : { ...original, pageIndex: 1 };
+  let replaced = false;
+  let recording = true;
+  const provenance: { readonly picture: string; readonly appearance: SlotAppearance }[] = [];
+  p.onImage(image => {
+    const slot = p.images.at(-1)?.slot;
+    if (recording && slot === original.slot && replaced) provenance.push({ picture: svg(image), appearance: replacement });
+    if (slot !== p.slot.slot || !svg(image).includes("FIRST") || held) return Promise.resolve();
+    // Replace the target inside the first actual SDK invocation, before any
+    // later admission callback can rebind the already-staged OLD picture.
+    held = true;
+    replaced = true;
+    p.events.slotDisappeared(original.slot);
+    p.events.slotAppeared(replacement);
+    first.release(); return releaseFirst.ready;
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  cleanup.push(async () => { releaseFirst.release(); await pushed; });
+  await first.ready;
+  // The first SDK result is still held, and the remaining staged picture
+  // addressed OLD at (0,1) on page 0 before that slot id was replaced.
+  releaseFirst.release();
+  const result = await pushed;
+  const correct = changed === "coordinates" ? "CURRENT" : "AWAY";
+  const diagnostics = JSON.stringify({ result, replacement, provenance, status: await readStatus(p.config.folder) });
+  expect(result.code, diagnostics).toBe(0);
+  expect(provenance.length, diagnostics).toBeGreaterThan(0);
+  expect(provenance.every(call => call.appearance === replacement && call.picture.includes(`>${correct}0<`)), diagnostics).toBe(true);
+  expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(`>${correct}0<`);
+  const accepted = await readStatus(p.config.folder);
+  expect(accepted?.state).toBe("running");
+  expect(accepted?.id).toBe(await readCurrent(p.config.folder));
+  expect(p.pageRequests).toEqual([]);
+  recording = false;
+  p.events.keyDown(original.slot); p.events.keyUp(original.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(`>${correct}1<`); });
+  const nextPage = changed === "coordinates" ? 1 : 0;
+  p.onPage((_device, index) => {
+    expect(index).toBe(nextPage);
+    p.events.slotDisappeared(p.slot.slot); p.events.slotDisappeared(original.slot);
+    p.events.slotAppeared({ ...p.slot, pageIndex: index });
+    p.events.slotAppeared({ ...replacement, slot: original.slot, kind: "key", deviceId: "sentinel", pageIndex: index });
+    return Promise.resolve();
+  });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([nextPage]); });
+  await writeFile(p.module, appearanceDeck(true));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const beforeInput = p.images.length;
+  p.events.keyDown(original.slot); p.events.keyUp(original.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(">FINAL1<"); });
+  expect(p.images.slice(beforeInput).every(output => svg(output.image).includes("FINAL"))).toBe(true);
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
+}, 30_000);
+
+/** A full finite frame has 36 visible keys and six owned physical slice clears. */
+function batchDeck(label: string, moving: boolean): string {
+  return `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, state } from '@liquideck/core';
+    const tile=()=>{
+      const count=state({initial:0,on:{add:(n:number)=>n+1}});
+      return key({read:view=>view.state(count),show:n=>(${moving
+        ? "{type:'animate',period:500,rotate:[0,360],children:[{type:'text',x:72,y:72,children:['"+label+"'+String(n)]}]}"
+        : "{type:'text',x:72,y:72,children:['"+label+"'+String(n)]}"}),tap:count.add()});
+    };
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page('Home',
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,tile()))).flat())]});
+  `;
+}
+
+/** Establish a complete real slot cache before replacing it with a moving producer. */
+async function fullBatch() {
+  const p = await installed();
+  let slices = 0;
+  p.onSliceImage(() => { slices += 1; return Promise.resolve(); });
+  for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+    if (row !== 0 || column !== 0) p.events.slotAppeared({ ...p.slot, slot: `batch-${String(row)}-${String(column)}`, coordinates: { row, column } });
+  }
+  for (let column = 0; column < 6; column += 1) p.events.slotAppeared({ ...p.slot, slot: `batch-dial-${String(column)}`, kind: "dial", coordinates: { row: 0, column } });
+  await until(() => { expect(new Set(p.images.map(output => output.slot)).size).toBe(36); expect(slices).toBe(6); });
+  await writeFile(p.module, batchDeck("BATCH", true));
+  await observeCommands(await preparedWorker(p));
+  return p;
+}
+
+it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay pictures through normal pacing before SDK settlement, then owns %s and late results", async outcome => {
+  const p = await fullBatch();
+  const held: { readonly slot: string; readonly kind: string; readonly gate: ReturnType<typeof barrier> }[] = [];
+  let collecting = true;
+  let produced = 0;
+  let freeAt = 0;
+  let worstBacklog = 0;
+  p.onLog(line => { if (line.includes("FRAME_PRODUCED")) produced += 1; });
+  /** Measure the unchanged FIFO budget at actual SDK invocation, including buffered and later output. */
+  const record = (): void => {
+    const now = performance.now();
+    freeAt = Math.max(freeAt, now) + 1_000 / IMAGES_PER_SECOND;
+    worstBacklog = Math.max(worstBacklog, freeAt - now);
+  };
+  /** Every real invocation retains its own independently controlled SDK result. */
+  const hold = (slot: string, kind: string): Promise<void> => {
+    record();
+    if (!collecting) return Promise.resolve();
+    const gate = barrier(); held.push({ slot, kind, gate }); return gate.ready;
+  };
+  p.onImage(image => svg(image).includes("BATCH") ? hold(p.images.at(-1)?.slot ?? "missing", "key") : Promise.resolve());
+  p.onSliceImage(slot => hold(slot, "slice"));
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
+  cleanup.push(async () => { collecting = false; for (const entry of held) entry.gate.release(); await pushed; });
+  // No SDK acknowledgement has been released. Queue admission must not be
+  // serialized behind those results, nor may pacing be bypassed to finish.
+  await expect.poll(() => held.length, { timeout: 2_000 }).toBe(42);
+  expect(held.filter(entry => entry.kind === "key")).toHaveLength(36);
+  expect(held.filter(entry => entry.kind === "slice")).toHaveLength(6);
+  expect(new Set(held.map(entry => entry.slot)).size).toBe(42);
+  expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  const initialProduced = produced;
+  await expect.poll(() => produced, { timeout: 2_000 }).toBeGreaterThanOrEqual(initialProduced + 72);
+  collecting = false;
+  if (outcome === "commit") {
+    for (const entry of held.slice(0, -1)) entry.gate.release();
+    const laterFrame = produced;
+    await expect.poll(() => produced, { timeout: 1_000 }).toBeGreaterThan(laterFrame);
+    expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+    held.at(-1)?.gate.release();
+    expect((await pushed).code).toBe(0);
+    expect((await readStatus(p.config.folder))?.state).toBe("running");
+    // Ordinary animation remains active while another matching push answers.
+    expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
+    expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  } else {
+    let stopped = false;
+    const stopping = outcome === "shutdown" ? p.shell.stop().then(() => { stopped = true; }) : undefined;
+    if (outcome === "reject") held[0]?.gate.fail(new Error("SENTINEL_BATCH_SDK_FAILURE"));
+    let answered = false;
+    const answering = pushed.then(result => { answered = true; return result; });
+    await expect.poll(() => answered, { timeout: 2_000 }).toBe(true);
+    expect((await answering).code).toBe(1);
+    expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+    expect((await readStatus(p.config.folder))?.state).toBe("refused");
+    if (outcome === "reject") expect((await readStatus(p.config.folder))?.reason).toContain("SENTINEL_BATCH_SDK_FAILURE");
+    if (stopping !== undefined) {
+      await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+      await stopping;
+    }
+  }
+  if (outcome !== "shutdown") {
+    await writeFile(p.module, batchDeck("RECOVERED", false));
+    expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
+    expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED0<");
+    p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+    await until(() => { expect(svg(p.images.findLast(output => output.slot === p.slot.slot)?.image)).toContain(">RECOVERED1<"); });
+  }
+  const settledStatus = await readStatus(p.config.folder);
+  const beforeLate = [...p.images];
+  if (outcome !== "commit") {
+    held.at(-1)?.gate.fail(new Error("SENTINEL_LATE_BATCH_FAILURE"));
+    for (const entry of held.slice(0, -1)) entry.gate.release();
+    await until(() => { expect(p.logs.some(line => line.includes("SENTINEL_LATE_BATCH_FAILURE"))).toBe(true); });
+    expect(p.images).toEqual(beforeLate);
+    expect(await readStatus(p.config.folder)).toEqual(settledStatus);
+  }
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
+}, 30_000);

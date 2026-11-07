@@ -1,0 +1,123 @@
+/** The stable relay paces actual image calls, independent of SDK settlement or deck generation. */
+import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
+import type { SetTimer, StreamDeckApp } from "@liquideck/stream-deck-app";
+import { expect, it } from "vitest";
+
+import type { AppCommand } from "../../src/live/protocol.js";
+import { Transmission } from "../../src/live/transmission.js";
+
+/** Explicit settlement separates transmission capacity from an SDK promise's lifetime. */
+function barrier() {
+  let release = (): void => { throw new Error("Uninitialized barrier"); };
+  let fail: (error: Error) => void = () => { throw new Error("Uninitialized barrier"); };
+  const ready = new Promise<void>((resolve, reject) => { release = resolve; fail = reject; });
+  return { ready, release, fail };
+}
+
+/** Every timer runs at its scheduled moment; no wall-clock load can change these transmission assertions. */
+function fixture() {
+  let now = 0;
+  const timers = new Set<{ readonly at: number; readonly fire: () => void }>();
+  const setTimer: SetTimer = (fire, ms) => {
+    const timer = { at: now + ms, fire }; timers.add(timer);
+    return () => { timers.delete(timer); };
+  };
+  const sent: { readonly method: string; readonly slot: string; readonly image: string; readonly at: number }[] = [];
+  const navigation: number[] = [];
+  let acknowledge: (image: string) => Promise<void> = () => Promise.resolve();
+  const image = (method: string, slot: string, picture: string): Promise<void> => {
+    sent.push({ method, slot, image: picture, at: now }); return acknowledge(picture);
+  };
+  const app: StreamDeckApp = {
+    listen() { throw new Error("The transmitter never takes app listeners"); },
+    setKeyImage: (slot, picture) => image("key", slot, picture),
+    setSliceImage: (slot, picture) => image("slice", slot, picture),
+    showDevicePage(_device, pageIndex) { navigation.push(pageIndex); return Promise.resolve(); },
+    alertSlot() { return Promise.resolve(); },
+  };
+  return {
+    transmission: new Transmission(app, () => now, setTimer), sent, navigation,
+    acknowledge(callback: (picture: string) => Promise<void>) { acknowledge = callback; },
+    pending: () => timers.size,
+    advance(ms: number) {
+      const target = now + ms;
+      for (;;) {
+        const next = [...timers].filter(timer => timer.at <= target).sort((a, b) => a.at - b.at)[0];
+        if (next === undefined) break;
+        timers.delete(next); now = next.at; next.fire();
+      }
+      now = target;
+    },
+  };
+}
+
+/** Both physical image kinds consume the same queue, regardless of worker command ids. */
+const output = (slot: string, image: string, kind: "key" | "slice" = "key"): AppCommand => ({
+  type: "command", id: 1, method: kind === "key" ? "setKeyImage" : "setSliceImage", args: [slot, image],
+});
+
+it("shares the unchanged image budget across keys and slices while an earlier SDK acknowledgement remains held", async () => {
+  const p = fixture();
+  const held = barrier();
+  p.acknowledge(image => image === "first" ? held.ready : Promise.resolve());
+  const first = p.transmission.send(output("first", "first"), () => true);
+  const rest = Array.from({ length: 41 }, (_, i) => p.transmission.send(output(String(i), "picture", i % 2 === 0 ? "key" : "slice"), () => true));
+  p.advance(BEAT_MS);
+  expect(p.sent).toHaveLength(42);
+  for (let i = 1; i < p.sent.length; i += 1) {
+    expect((p.sent[i]?.at ?? 0) - (p.sent[i - 1]?.at ?? 0)).toBeGreaterThanOrEqual(1_000 / IMAGES_PER_SECOND);
+  }
+  await Promise.all(rest);
+  held.release(); await first;
+  expect(p.pending()).toBe(0);
+  p.transmission.stop();
+});
+
+it("coalesces queued pictures without acknowledging a replay waiter before the replacement picture's SDK result", async () => {
+  const p = fixture();
+  await p.transmission.send(output("seed", "seed"), () => true);
+  const held = barrier();
+  p.acknowledge(image => image === "latest" ? held.ready : Promise.resolve());
+  let completed = 0;
+  const older = p.transmission.send(output("slot", "older"), () => true).then(() => { completed += 1; });
+  const newer = p.transmission.send(output("slot", "latest"), () => true).then(() => { completed += 1; });
+  p.advance(BEAT_MS);
+  await Promise.resolve();
+  expect(p.sent.map(send => send.image)).toEqual(["seed", "latest"]);
+  expect(completed).toBe(0);
+  held.release(); await Promise.all([older, newer]);
+  expect(completed).toBe(2);
+  p.transmission.stop();
+});
+
+it("drops superseded generation/slot pictures at actual send time and preserves navigation while image capacity is occupied", async () => {
+  const p = fixture();
+  await p.transmission.send(output("seed", "seed"), () => true);
+  let generation = "old";
+  let visible = true;
+  const hidden = p.transmission.send(output("hidden", "hidden"), () => visible);
+  const obsolete = p.transmission.send(output("same-slot", "obsolete"), () => generation === "old");
+  generation = "new"; visible = false;
+  const current = p.transmission.send(output("same-slot", "current"), () => generation === "new");
+  await p.transmission.send({ type: "command", id: 2, method: "showDevicePage", args: ["device", 1] }, () => generation === "new");
+  expect(p.navigation).toEqual([1]);
+  p.advance(BEAT_MS);
+  await Promise.all([hidden, obsolete, current]);
+  expect(p.sent.map(send => send.image)).toEqual(["seed", "current"]);
+  p.transmission.stop();
+});
+
+it("shutdown discards queued work and cancels its timer while retaining ownership of an already-issued SDK rejection", async () => {
+  const p = fixture();
+  const held = barrier();
+  p.acknowledge(() => held.ready);
+  const first = p.transmission.send(output("first", "first"), () => true);
+  const failed = expect(first).rejects.toThrow("late SDK failure");
+  const queued = p.transmission.send(output("queued", "queued"), () => true);
+  p.transmission.stop(); await queued;
+  expect(p.pending()).toBe(0);
+  held.fail(new Error("late SDK failure")); await failed;
+  await p.transmission.send(output("later", "later"), () => true);
+  p.advance(1_000);
+  expect(p.sent.map(send => send.image)).toEqual(["first"]);
+});

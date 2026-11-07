@@ -100,7 +100,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
     });
     const deck = await describe(join(staging, "describe.js"));
     await rm(join(staging, "describe.js"));
-    const profileKey: ProfileKey = { deviceType: deck.device.type, pages: deck.pages, dials: deck.stripLayer || deck.dials.length > 0, name: options.profileName };
+    const profileKey: ProfileKey = { deviceType: deck.device.type, pageCount: deck.pages.length, name: options.profileName };
     await writeJson(join(staging, "build.json"), { protocol: PROTOCOL, profileKey });
     const hash = createHash("sha256");
     for (const file of (await filesUnder(staging)).sort()) { hash.update(file); hash.update(await readFile(join(staging, file))); }

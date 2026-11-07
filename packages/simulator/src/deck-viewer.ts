@@ -284,7 +284,8 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
       const handle = setTimeout(fire, ms);
       return () => { clearTimeout(handle); };
     });
-  const layout = profileLayout(describeDeck(deck));
+  const description = describeDeck(deck);
+  const layout = profileLayout(description);
   const { device } = layout;
   /** The dials the profile places the plugin's action on: the same on every page. */
   const placedDials = new Set(layout.pages[0]?.dials ?? []);
@@ -351,7 +352,10 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
             const control = controlAt(appearance);
             const element = control === undefined ? undefined : elements.get(controlId(control));
             if (element !== undefined) slots.set(appearance.slot, element);
-            if (appearance.page !== undefined) deviceShows(appearance.page);
+            if (appearance.pageIndex !== undefined) {
+              const name = description.pages[appearance.pageIndex];
+              if (name !== undefined) deviceShows(name);
+            }
           }
           listeners.slotAppeared(appearance);
         },
@@ -426,7 +430,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     return button;
   };
   pages.append(arrow("previous", "‹", "Swipe to the previous page"));
-  for (const { name } of layout.pages) {
+  for (const name of description.pages) {
     const label = doc.createElement("span");
     label.className = "liquideck-page";
     label.dataset["page"] = name;

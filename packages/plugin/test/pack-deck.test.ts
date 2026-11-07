@@ -113,10 +113,10 @@ describe("packDeck", () => {
     expect(manifest.Name).toBe("Whole deck");
     expect(manifest.Pages.Pages).toHaveLength(3);
     const first = `${manifestPath.slice(0, -"manifest.json".length)}Profiles/${(manifest.Pages.Pages[0] ?? "").toUpperCase()}/manifest.json`;
-    const pageManifest = JSON.parse(strFromU8(entries[first] ?? new Uint8Array())) as { Controllers: { Type: string; Actions: Record<string, { Settings: { page: string } }> | null }[] };
+    const pageManifest = JSON.parse(strFromU8(entries[first] ?? new Uint8Array())) as { Controllers: { Type: string; Actions: Record<string, { Settings: { pageIndex: number } }> | null }[] };
     const keypad = pageManifest.Controllers.find((controller) => controller.Type === "Keypad");
     expect(Object.keys(keypad?.Actions ?? {})).toHaveLength(36);
-    expect(keypad?.Actions?.["0,0"]?.Settings).toEqual({ page: "work" });
+    expect(keypad?.Actions?.["0,0"]?.Settings).toEqual({ pageIndex: 0 });
     const encoder = pageManifest.Controllers.find((controller) => controller.Type === "Encoder");
     expect(Object.keys(encoder?.Actions ?? {})).toHaveLength(6);
   });
