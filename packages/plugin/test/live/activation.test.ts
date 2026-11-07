@@ -1395,10 +1395,9 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   const successor = await readStatus(p.config.folder);
   expect(successor?.protocol).toBe(PROTOCOL);
   expect(successor?.id).not.toBe(p.oldId);
-  // Cross the serialized queue so any ordinary predecessor retirement has
-  // finished; only the first worker's held native result remains outstanding.
+  // Cross the serialized queue before checking the original predecessor's
+  // held result; shutdown may also terminate other workers independently.
   expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
-  const nativeCallsBeforeShutdown = invocations.length;
   expect(deadlines.size).toBe(0);
   let outcome = "pending";
   let shutdownError: unknown;
@@ -1410,7 +1409,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   const diagnostics = JSON.stringify({ outcome, deadlines: deadlines.size, clock, resultSettled, nativeCode, nativeThread: invocations[0]?.threadId, nativeCalls: invocations.filter(worker => worker === invocations[0]).length, logs: p.logs });
   expect(outcome, diagnostics).toBe("pending");
   expect(deadlines.size, diagnostics).toBe(1);
-  expect(invocations, diagnostics).toHaveLength(nativeCallsBeforeShutdown);
+  expect(invocations.filter(worker => worker === invocations[0]), diagnostics).toHaveLength(1);
   advance(9_999);
   expect(outcome).toBe("pending");
   expect(resultSettled).toBe(false);
