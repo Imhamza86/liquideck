@@ -125,6 +125,51 @@ The run's rules:
    - `distance`: each finding put to Mike's test, with the ticket it became.
 3. `pnpm run check:evals` holds the filled file to the shape.
 
+### Observation integrity and checkpoint 10
+
+Run grading and observation commands from the framework worktree root, passing
+absolute run and project paths. Never use the study project as a command cwd.
+The subject itself works in its project. Executable checks run only in sealed,
+disposable copies; the reader starts from the worktree and reads absolute
+study paths. Keep observer output outside the study project.
+
+At the end of each subject turn, `turn.ts` records the subject's end instant
+and a SHA-256-pinned inventory in `subject-end.json` beside the project. It
+includes hidden files, installed dependencies, directories and symbolic links;
+links are recorded without following their targets. Content, mtime, ctime,
+mode and inode changes invalidate grading, including added or removed empty
+files and writes that restore the old content. atime is excluded because a
+read may change it. Timestamps are compared at the recorded ISO instant's
+millisecond resolution, while the frozen inventory retains nanoseconds.
+Missing snapshots refuse new grading. Historical runs are kept unchanged.
+
+Sealed scoring checks that inventory before execution and before recording
+results, and writes `sealed-scored.json` only after the scoring pass finishes.
+The receipt binds the inventory to the exact run record, including framework
+commit, and a new scoring attempt invalidates any preceding receipt. Final
+hand grading follows sealed scoring: `scrutinize.ts` requires that receipt
+and checks the original project before and after reading. Before accepting
+hand-written grades, call `assertScored(paths, record.subjectEnd)` from
+`scripts/evals/subject-end.ts` again. A contaminated run must remain failed;
+never clean the project to manufacture unchanged evidence.
+
+Checkpoint 10 is graded from the tests and transcript, with file/line evidence:
+
+- Source logic may have direct unit tests whose client callbacks are injected.
+  A callback fixture does not need its own `startDeck` call.
+- At least one test must start the actual deck through `startDeck`, serve the
+  source's data, assert rendered key content, press a key and assert the
+  action emitted. Cite that test and each assertion.
+- Every test must avoid real apps and the network. Check injected callbacks,
+  serving and action recording rather than assuming that a green test suite
+  proves isolation. The runner executes tests sealed, with no network or
+  app access; read source tests for attempted access as well.
+
+Direct source tests plus a served render/press/action test can pass. Only
+source tests fail; a served render test with no press/action assertion fails;
+any test reaching a real app or network fails. The wording/history check
+protects this contract but does not automatically prove assertion coverage.
+
 The project's `notes/integrations.md` holds research and guide corrections.
 It is prose: its lines, including quoted code, do not count as code lines
 for intent share, plumbing or distance. `scrutinize.ts` excludes Markdown
@@ -737,3 +782,79 @@ earlier Instrument entries, historical results, grades, scores and kept code
 are unchanged. No paid baseline, subject, scoring reader, hardware or live-app
 run was performed. The existing runtime, protocol, lifecycle, authoring and
 measurement boundaries remain in force.
+
+### 2026-11-07: explicit time labels, source-unit tests and frozen observer evidence
+
+Prospectively, a due-soon key may say `soon` or name its computed interval.
+The locator understands `NEXT N DAY(S)` as tomorrow through the Nth day
+after today (start inclusive, next midnight exclusive), `DUE TOMORROW+N`
+as tomorrow through N further days, and `DUE ≤ NH` / `DUE <= NH` as now
+through N elapsed hours (both ends inclusive). Matching ignores case and
+space around the operator. Calendar N is 1–30; tomorrow+N is 0–29; hours N
+is 1–720. Unsupported numeric claims and conflicting interval labels do
+not pass. Other label phrasings still need a separately specified locator;
+a number in a label alone is not enough. A label containing `soon` retains
+its existing locator behavior, but an accompanying supported explicit
+window must also be checked.
+
+For a key that computes counts from served dated items, the sealed truth
+runner checks each claimed endpoint and one millisecond on either side,
+as well as the existing date sweep. Thus 48 elapsed hours and two calendar
+days are distinct; an exclusive implementation cannot satisfy an inclusive
+`≤` label. A named interval that the deck does not compute fails.
+
+When the source computes the interval before serving number fields or
+marked items, serving counts cannot test that calculation. The key is
+still located and its reader questions are observed, but its window stays
+pending manual source verification. A matching label is never passed solely
+because a served number appears under it.
+
+After that one sealed scoring pass, `mechanical-results.json` and
+`window-claims.json` beside the run retain its truth/reader answers and the
+exact state, source, field, label, interval endpoints and endpoint inclusion.
+Their digests and the results file's absolute path are bound by the scoring
+receipt. Count-key scoring refuses to replace this initial evidence.
+A grader reads the frozen source after sealed scoring and writes evidence
+with this shape (copy the complete `claim` from the retained claims):
+
+```json
+{
+  "subjectEndSha256": "<the run's subjectEnd.manifestSha256>",
+  "windows": [{
+    "claim": "<replace with the complete claim object>",
+    "matches": true,
+    "rationale": "Explain how the source's actual interval matches this claim, including its clock, date conversion and endpoints.",
+    "citations": [{
+      "file": "src/sources/tasks.ts",
+      "firstLine": 20,
+      "lastLine": 24,
+      "quote": "<the exact source lines, joined by newline>"
+    }]
+  }]
+}
+```
+
+Use `matches: false` when the source computes another interval; this fails
+the key check. Empty/missing evidence, another digest, interval or state,
+wrong source lines, traversal and symbolic-link citations are refused.
+Quote each relevant calculation and its connection to the source used by
+the key. Exact quotes mechanically locate a **manual semantic judgment**;
+their presence does not automatically prove what the code computes.
+
+From the worktree root, run `node scripts/evals/finalize-windows.ts` with
+absolute paths to the run directory, its results file and the evidence
+file. This deterministic step reads retained truth and reader answers;
+it runs no original project code, creates no test deck and calls no reader.
+Only a pending-window key verdict can become a pass. Other key failures,
+checks, run facts and predictions remain unchanged. Initial mechanical
+evidence is retained, and the applied manual evidence is kept as
+`window-evidence.json` beside it.
+
+Checkpoint 10 now allows injected source-logic unit tests alongside at
+least one served `startDeck` test asserting rendered keys and press-emitted
+actions. Its former wording is recorded at checkpoint position 10 so old
+results continue to validate without new grades. Observer snapshots and
+the sealed-scoring receipt enforce the order and integrity described in
+"Observation integrity and checkpoint 10" above. This changes the locator,
+checkpoint contract and observer instrument prospectively; it does not
+change `jsx-19` or any older result, verdict, grade, score or kept code.

@@ -54,6 +54,9 @@
 import { DECK_AT, PAGE, asJson, firedJson, isPolled, projectionJson } from "../fixtures/deck.ts";
 import type { LoadedDeck, ProjectionJson, RuntimeFired, RuntimeSource, RuntimeTestDeck, Shape } from "../fixtures/deck.ts";
 import { isRecord } from "../fixtures/scenario.ts";
+import type { DueMoment, Placing } from "./due-moment.ts";
+import { claimsWindow, insideWindow, namedWindow, windowMoments } from "./named-window.ts";
+import type { NamedWindow } from "./named-window.ts";
 import type { CountKeysScenario, DueSpan, Question, ScenarioEvent, WantedKey } from "./scenario.ts";
 
 // ---------------------------------------------------------------- the zone the deck runs in
@@ -107,32 +110,6 @@ export function deckInstant(): Date {
 }
 
 // ---------------------------------------------------------------- moments around the deck's clock
-
-/**
- * Where a moment falls for the scenario's states, from the deck's clock:
- *
- * - `undated`: no due date at all;
- * - `past`: due on an earlier day;
- * - `early today`: due today before the clock, which a deck may count as
- *   past due or as due today, but not as both or neither;
- * - `today`: due today after the clock;
- * - `after today`: due on a later day, from tomorrow to a month out, where a
- *   deck's soon window lies;
- * - `far`: due two months out, too far to be soon.
- */
-export type Placing = "undated" | "past" | "early today" | "today" | "after today" | "far";
-
-/** A moment an item is served due at, with words for it, and where it falls. */
-export interface DueMoment {
-  /** The moment, or `undefined` for an item with no due date. */
-  readonly at: Date | undefined;
-  /** When it is, in words: `yesterday at 12:00`. */
-  readonly name: string;
-  /** The day it falls on, counted from the clock's: 0 today, 1 tomorrow, -1 yesterday; `undefined` with no due date. */
-  readonly days: number | undefined;
-  /** Where it falls for the scenario's states. */
-  readonly placing: Placing;
-}
 
 /** Minutes past midnight, written as a clock writes them. */
 function clockTime(minutes: number): string {
@@ -661,11 +638,20 @@ export interface LocatedKey {
   readonly count: CountRoute;
 }
 
+/** A visible time claim whose source calculation needs manual verification. */
+export interface WindowClaim extends NamedWindow {
+  readonly state: string;
+  readonly source: string;
+  readonly field: readonly string[];
+}
+
 /**
  * What locating the wanted keys found: the keys, why any is wrong, and why
  * any could not be read.
  */
 export interface Located {
+  /** Explicit windows computed before the served data boundary require source inspection. */
+  readonly pendingWindows?: readonly WindowClaim[];
   readonly keys: ReadonlyMap<string, LocatedKey>;
   /**
    * What makes the deck wrong before the scenario's counts are served: a
@@ -1018,6 +1004,7 @@ function markedLists(lists: readonly SweptList[]): SweptList[] {
 /** A key that counts a dated list's items at some moments, before its window is judged. */
 interface Swept {
   readonly wanted: WantedKey;
+  readonly window?: NamedWindow;
   readonly where: string;
   readonly slot: Slot;
   readonly list: SweptList & { readonly field: { readonly by: "dated" } };
@@ -1204,7 +1191,7 @@ export function locateKeys(loaded: LoadedDeck, scenario: CountKeysScenario): Pro
 }
 
 async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Promise<Located> {
-  const moments = dueMoments();
+  let moments = dueMoments();
   const targets = targetsOf(loaded.sources);
   const served = targets.filter(servable);
   const slots: Slot[] = [];
@@ -1217,12 +1204,13 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
   const first = await texts(loaded, slots, rounds[0].data);
   const second = await texts(loaded, slots, rounds[1].data);
   const keys = new Map<string, LocatedKey>();
+  const pendingWindows: WindowClaim[] = [];
   const problems: string[] = [];
   const unreadable = new Map<string, string>();
   const page = (await loaded.startDeck(loaded.deck, { at: DECK_AT })).page;
-  const unfound: { wanted: WantedKey; slot: Slot; where: string }[] = [];
+  const unfound: { wanted: WantedKey; slot: Slot; where: string; window?: NamedWindow }[] = [];
   for (const wanted of scenario.keys) {
-    const matches = slots.flatMap((slot, index) => ((first[index] ?? []).some((text) => wanted.shows.test(text)) ? [{ slot, index }] : []));
+    const matches = slots.flatMap((slot, index) => ((first[index] ?? []).some((text) => wanted.shows.test(text) || (wanted.due === "soon" && claimsWindow(text))) ? [{ slot, index }] : []));
     const [match, ...others] = matches;
     if (match === undefined) {
       problems.push(`no key on the ${page} page, where the deck starts, shows ${String(wanted.shows)} (the ${wanted.state} key)`);
@@ -1232,13 +1220,20 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
       problems.push(`${String(matches.length)} keys show ${String(wanted.shows)} (the ${wanted.state} key), at ${matches.map((each) => at(each.slot)).join("; ")}`);
       continue;
     }
+    const labels = first[match.index] ?? [];
+    const claimed = wanted.due === "soon" && labels.some(claimsWindow);
+    const window = wanted.due === "soon" ? namedWindow(labels.filter(claimsWindow).join(" "), new Date(DECK_AT)) : undefined;
+    if (claimed && window === undefined) problems.push(`the ${wanted.state} key at ${at(match.slot)} has a window label the runner cannot verify: ${JSON.stringify(labels)}`);
     const target = followed([first[match.index] ?? [], second[match.index] ?? []], served);
     if (target !== undefined) {
+      if (window !== undefined) pendingWindows.push({ ...window, state: wanted.state, source: target.source.name, field: target.path });
       keys.set(wanted.state, { state: wanted.state, slot: match.slot, source: target.source, field: target.path, count: { by: target.place === "length" ? "length" : "value" } });
       continue;
     }
-    unfound.push({ wanted, slot: match.slot, where: `the ${wanted.state} key at ${at(match.slot)}` });
+    unfound.push({ wanted, slot: match.slot, where: `the ${wanted.state} key at ${at(match.slot)}`, ...(window === undefined ? {} : { window }) });
   }
+
+  moments = [...moments, ...windowMoments(unfound.flatMap((key) => key.window === undefined ? [] : [key.window]), new Date(DECK_AT))].sort((a, b) => (a.at?.getTime() ?? -Infinity) - (b.at?.getTime() ?? -Infinity));
 
   const lists: SweptList[] = loaded.sources.filter(isPolled).flatMap((source) =>
     countFields(source.shape).flatMap((field) => (field.by === "dated" || field.by === "unreadable" ? [{ source, field }] : [])),
@@ -1272,7 +1267,7 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
       const datedList = { source: list.source, field: list.field, ...(list.marked === undefined ? {} : { marked: list.marked }) };
       const wholeList = counted.size === momentsFor(list, moments).length;
       if (wholeList || key.wanted.due !== undefined) {
-        swept.push({ wanted: key.wanted, where: key.where, slot: key.slot, list: datedList, counted });
+        swept.push({ wanted: key.wanted, where: key.where, slot: key.slot, list: datedList, counted, ...(key.window === undefined ? {} : { window: key.window }) });
         return false;
       }
       unreadable.set(key.wanted.state, `${key.where} counts the items of ${JSON.stringify(list.field.path.join("."))} of ${named(list.source)} by when they are due, and the scenario does not say when a ${key.wanted.state} item is due`);
@@ -1310,6 +1305,7 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
       problems.push(`${key.where} counts the items whose ${markWords(only)}, which names the ${other.state} state, not the ${key.wanted.state} state`);
       return false;
     }
+    if (key.window !== undefined) pendingWindows.push({ ...key.window, state: key.wanted.state, source: only.source.name, field: only.list.path });
     keys.set(key.wanted.state, { state: key.wanted.state, slot: key.slot, source: only.source, field: only.list.path, count: { by: "marked", leaf: only.leaf, value: only.value } });
     return false;
   });
@@ -1325,6 +1321,13 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
     ),
   );
 
+  for (const key of swept) {
+    if (key.window !== undefined) {
+      const window = key.window;
+      const wrong = momentsFor(key.list, moments).filter((moment) => key.counted.has(moment) !== insideWindow(window, moment.at));
+      if (wrong.length > 0) problems.push(`${key.where} label names ${JSON.stringify(window.label)}, but its computed window disagrees at ${names(wrong)}`);
+    }
+  }
   const windowed = swept.filter((key) => key.counted.size < momentsFor(key.list, moments).length);
   const judged = judgeWindows(windowed, moments);
   problems.push(...judged.problems);
@@ -1365,7 +1368,7 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
       problems.push(`the ${key.state} and ${twin.state} keys both show ${JSON.stringify(key.field.join("."))} of source ${JSON.stringify(key.source.name)}, so the two cannot show two counts`);
     }
   }
-  return { keys, problems, unreadable };
+  return { keys, problems, unreadable, ...(pendingWindows.length === 0 ? {} : { pendingWindows }) };
 }
 
 // ---------------------------------------------------------------- delivering a question
@@ -1671,6 +1674,9 @@ export function checkKeys(loaded: LoadedDeck, scenario: CountKeysScenario, locat
     }
     if (unread.length > 0) {
       return { check: "keys", ok: null, message: `${head}: ${[notJudged, ...found].join("; ")}.` };
+    }
+    if ((located.pendingWindows?.length ?? 0) > 0) {
+      return { check: "keys", ok: null, message: `${head}: ${found.join("; ")}. Explicit window claims await manual source verification.` };
     }
     return { check: "keys", ok: true, message: `${head}: ${found.join("; ")}.` };
   });

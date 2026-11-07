@@ -27,8 +27,8 @@
  * The reader's dispatch is a model call under the run's reader
  * configuration, so the shell must hold a credential (see `claude.ts`).
  */
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { ARM } from "./arms.ts";
@@ -40,11 +40,14 @@ import type { CountKeysResults, Results, WholeDeckResults } from "./results.ts";
 import { readRunRecord, runPaths } from "./run-dir.ts";
 import { openSealedRunner } from "./sealed-runner.ts";
 import { readAgentScenario } from "./scenario.ts";
+import { assertObserverCwd, assertSubjectUnchanged, beginScoring, recordScored } from "./subject-end.ts";
 import { READING_ANSWERS_SCHEMA, parseReadingAnswers, readInstruments, readingPrompt, totalGrades } from "./whole-deck.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { answers: { type: "string" }, grades: { type: "string" } } });
-const [dir, resultsFile] = positionals;
+const [givenDir, givenResults] = positionals;
+const dir = givenDir === undefined ? undefined : resolve(givenDir);
+const resultsFile = givenResults === undefined ? undefined : resolve(givenResults);
 
 /** The reader's reply: dispatched once, or supplied from a file. */
 async function reply(prompt: () => string, schema: unknown, model: string, paths: ReturnType<typeof runPaths>): Promise<{ reply: unknown; dispatch: string }> {
@@ -55,6 +58,7 @@ if (dir === undefined || resultsFile === undefined) {
   console.error("usage: node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>]");
   process.exitCode = 2;
 } else {
+  assertObserverCwd();
   const paths = runPaths(dir);
   const record = await readRunRecord(paths);
   if (record.arm !== ARM) {
@@ -75,12 +79,16 @@ if (dir === undefined || resultsFile === undefined) {
     throw new Error(`${resultsFile} uses superseded checkpoint words and cannot be scored again. Past results keep their original words and grades.`);
   }
 
+  await beginScoring(paths);
   const keptCode = await keepCode(paths, resultsFile);
   console.log(`  kept ${keptCode.kept.map((name) => `project/${name}`).join(" and ")} in ${keptCode.dir}`);
   for (const { path, why } of keptCode.leftOut) {
     console.log(`  not kept: project/${path}, ${why}`);
   }
+  await assertSubjectUnchanged(paths, record.subjectEnd);
+  if (scenario.grading === "count-keys" && await stat(join(paths.dir, "mechanical-results.json")).then(() => true, (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; })) throw new Error("This prospective run already has retained sealed results; finalize pending windows without rerunning scoring.");
   const runner = await openSealedRunner(paths);
+  let pendingWindows: unknown = { claims: [], pendingOnly: false };
   try {
     const { deck, checks } = await judgeProject(paths, scenario, runner);
     for (const check of checks) {
@@ -95,6 +103,7 @@ if (dir === undefined || resultsFile === undefined) {
           : await reply(() => readingPrompt(instruments.questions), READING_ANSWERS_SCHEMA, scenario.model, paths).then(({ reply: answers, dispatch }) => ({ answers: parseReadingAnswers(answers), dispatch }));
       const totals = values.grades === undefined ? undefined : totalGrades(JSON.parse(await readFile(values.grades, "utf8")), values.grades, instruments);
       const filled = fillWholeDeck(results as WholeDeckResults, record, checks, reading, totals);
+      await assertSubjectUnchanged(paths, record.subjectEnd);
       await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);
       console.log(
         `reading test: ${String(filled.readingTest.answers.length)} answer(s) recorded; delivered: ${filled.delivered.delivered === null ? "not graded yet" : `${String(filled.delivered.delivered)} of ${String(filled.delivered.items)}`}; results written to ${resultsFile}`,
@@ -103,10 +112,12 @@ if (dir === undefined || resultsFile === undefined) {
       throw new Error("the deck did not load, so no question can be observed.");
     } else {
       const { loaded, located } = deck;
+      pendingWindows = { claims: located.pendingWindows ?? [], pendingOnly: checks.find((check) => check.check === "keys")?.ok === null && located.unreadable.size === 0 && (located.pendingWindows?.length ?? 0) > 0 };
       const observations = await observeQuestions(loaded, scenario, located, runner);
       const delivered = deliveredEvents(observations);
       const { reply: answers, dispatch } = await askReader(delivered.size, () => reply(() => readerPrompt(scenario, located, delivered), ANSWERS_SCHEMA, scenario.model, paths));
       const filled = fillResults(results as CountKeysResults, record, checks, scoreQuestions(scenario, located, observations, parseAnswers(answers)), dispatch);
+      await assertSubjectUnchanged(paths, record.subjectEnd);
       await writeFile(resultsFile, `${JSON.stringify(filled, null, 2)}\n`);
       for (const question of filled.prediction.questions) {
         console.log(`  ${question.right === true ? "right" : question.right === false ? "WRONG" : "unscored"}  ${question.id}${question.note === null ? "" : ` (${question.note})`}`);
@@ -116,4 +127,8 @@ if (dir === undefined || resultsFile === undefined) {
   } finally {
     await runner.close();
   }
+  if (record.subjectEnd === undefined) throw new Error("Missing subject-end evidence.");
+  await writeFile(join(paths.dir, "mechanical-results.json"), await readFile(resultsFile), { flag: scenario.grading === "count-keys" ? "wx" : "w" });
+  await writeFile(join(paths.dir, "window-claims.json"), `${JSON.stringify(pendingWindows, null, 2)}\n`, { flag: scenario.grading === "count-keys" ? "wx" : "w" });
+  await recordScored(paths, record.subjectEnd, resultsFile);
 }

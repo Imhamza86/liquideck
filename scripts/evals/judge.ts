@@ -37,6 +37,7 @@ import type { Answer, QuestionResult } from "./prediction.ts";
 import type { CheckVerdict, CountKeysResults, ReadingAnswer, RunFacts, WholeDeckResults } from "./results.ts";
 import type { RunPaths, RunRecord } from "./run-dir.ts";
 import type { AgentScenario, CountKeysScenario } from "./scenario.ts";
+import { assertObserverCwd, OBSERVER_CWD } from "./subject-end.ts";
 import { checkKeys, inScoringZone, locateKeys, observe } from "./truth.ts";
 import type { DeliveredEvent, Located, Observation } from "./truth.ts";
 import type { GradeTotals } from "./whole-deck.ts";
@@ -152,8 +153,10 @@ export function scoreQuestions(scenario: CountKeysScenario, located: Located, ob
  */
 export async function dispatchReader(paths: RunPaths, model: string, prompt: string, schema: unknown): Promise<{ reply: unknown; dispatch: string }> {
   await mkdir(paths.reader, { recursive: true });
-  await writeFile(join(paths.reader, "prompt.md"), prompt);
-  const output = await runClaude(readerArgs(paths, model, schema), { cwd: paths.project, env: sessionEnv(paths.readerConfig, paths.readerHome), input: prompt });
+  assertObserverCwd();
+  const targetPrompt = `Read only the study project at this absolute path: ${paths.project}. Use absolute target paths for every read.\n\n${prompt}`;
+  await writeFile(join(paths.reader, "prompt.md"), targetPrompt);
+  const output = await runClaude(readerArgs(paths, model, schema), { cwd: OBSERVER_CWD, env: sessionEnv(paths.readerConfig, paths.readerHome), input: targetPrompt });
   await writeFile(join(paths.reader, "result.json"), output.stdout);
   if (output.code !== 0) {
     throw new Error(`the reader's dispatch exited ${String(output.code)}:\n${output.stderr || output.stdout}`);

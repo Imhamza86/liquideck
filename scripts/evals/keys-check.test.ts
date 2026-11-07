@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OPENING, RIGHT_RULES, counting, midnight, source, standIn } from "./stand-in-deck.ts";
 import type { CountOf, Rule, Rules, StandInKey } from "./stand-in-deck.ts";
 import type { CountKeysScenario } from "./scenario.ts";
+import { observeQuestions } from "./judge.ts";
 import { checkKeys, locateKeys } from "./truth.ts";
 import type { LoadedDeck } from "../fixtures/deck.ts";
 
@@ -508,4 +509,68 @@ describe("a key that keeps only ended tasks, and counts those by date, fails (PR
     expect((await verdict(standIn([COMPLETED], COMPLETED, counting(RIGHT_RULES, dueIf((task) => task["completed"] !== true)), OPENING))).ok).toBe(true);
     expect((await verdict(standIn([STATE], STATE, counting(RIGHT_RULES, dueIf((task) => task["state"] === "open")), OPENING))).ok).toBe(true);
   });
+});
+
+
+describe("an explicit due-soon label must name the computed interval", () => {
+  const labelled = (label: string): readonly StandInKey[] => OPENING.map((key) => key.field === "dueSoon" ? { ...key, label } : key);
+  const nextTwo: Rule = (due, now) => due !== undefined && due >= midnight(now, 1) && due < midnight(now, 3);
+  const hours48: Rule = (due, now) => due !== undefined && due >= now && due.getTime() <= now.getTime() + 48 * 3_600_000;
+
+  it.each(["NEXT 2 DAYS", "DUE TOMORROW+1"])("finds and passes %s when it counts tomorrow and the following day", async (label) => {
+    expect((await verdict(bucketing({ ...RIGHT_RULES, dueSoon: nextTwo }, labelled(label)))).ok).toBe(true);
+  });
+
+  it("finds a rolling inclusive DUE ≤ 48H interval", async () => {
+    expect((await verdict(bucketing({ ...RIGHT_RULES, dueSoon: hours48 }, labelled("DUE ≤ 48H")))).ok).toBe(true);
+  });
+
+  it.each(["NEXT 2 DAYS", "DUE TOMORROW+1", "DUE SOON · NEXT 2 DAYS"])("fails %s on a three-day computation, even if it also says soon", async (label) => {
+    const checked = await verdict(bucketing({ ...RIGHT_RULES, dueSoon: (due, now) => due !== undefined && due >= midnight(now, 1) && due < midnight(now, 4) }, labelled(label)));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("label names");
+  });
+
+  it("distinguishes 48 elapsed hours from two calendar days and checks the exact inclusive boundary", async () => {
+    for (const wrong of [nextTwo, (due: Date | undefined, now: Date) => due !== undefined && due >= now && due.getTime() < now.getTime() + 48 * 3_600_000]) {
+      const checked = await verdict(bucketing({ ...RIGHT_RULES, dueSoon: wrong }, labelled("DUE ≤ 48H")));
+      expect(checked.ok).toBe(false);
+      expect(checked.message).toContain("label names");
+    }
+  });
+
+  it("leaves a precomputed number pending manual source verification rather than certifying its window", async () => {
+    const counts = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer" });
+    const deck = standIn([counts], counts, (served, field) => typeof served[field] === "number" ? served[field] : undefined, labelled("NEXT 2 DAYS"));
+    const checked = await verdict(deck);
+    expect(checked.ok).toBeNull();
+    expect(checked.message).toContain("manual source verification");
+  });
+});
+
+it("refuses conflicting explicit windows and unsupported numeric claims even when the label says soon", async () => {
+  for (const label of ["DUE SOON NEXT 99 DAYS", "NEXT 2 DAYS · DUE ≤ 48H"]) {
+    const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label } : key);
+    expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(false);
+  }
+});
+
+it("observes both due-soon reader questions with a verified calendar-window label", async () => {
+  const scenario: CountKeysScenario = { ...SCENARIO, questions: [
+    { id: "due-soon-zero", key: "dueSoon", asked: "Zero?", events: [{ type: "counts", counts: { pastDue: 3, dueToday: 5, dueSoon: 0 } }] },
+    { id: "due-soon-failure-first", key: "dueSoon", asked: "First failure?", events: [{ type: "failure", message: "OmniFocus is not running" }] },
+  ] };
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
+  const deck = bucketing(RIGHT_RULES, keys);
+  const located = await locateKeys(deck, scenario);
+  const observed = await observeQuestions(deck, scenario, located, { broken: undefined });
+  expect(typeof observed.get("due-soon-zero")).toBe("object");
+  expect(typeof observed.get("due-soon-failure-first")).toBe("object");
+});
+
+it("retains the explicit label without a probe count in manual source claims", async () => {
+  const counts = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer" });
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
+  const deck = standIn([counts], counts, (served, field) => typeof served[field] === "number" ? served[field] : undefined, keys);
+  expect((await locateKeys(deck, SCENARIO)).pendingWindows?.[0]?.label).toBe("NEXT 2 DAYS");
 });

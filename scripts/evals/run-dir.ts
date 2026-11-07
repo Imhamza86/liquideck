@@ -162,6 +162,12 @@ export function runPaths(dir: string): RunPaths {
   };
 }
 
+/** The end instant and digest pin the separately retained filesystem manifest. */
+export interface SubjectEnd {
+  readonly at: string;
+  readonly manifestSha256: string;
+}
+
 /** One turn of the agent's session: the user's line and what Claude Code reported for it. */
 export interface TurnRecord {
   /** What the user said, verbatim. */
@@ -208,6 +214,8 @@ export interface RunRecord {
   readonly claudeCodeVersion?: string;
   /** The model the session ran, from its first message. */
   readonly model?: string;
+  /** Filesystem evidence captured after the latest subject turn, required for prospective grading. */
+  readonly subjectEnd?: SubjectEnd;
   /** Every turn, in order. */
   readonly turns: readonly TurnRecord[];
   /** Present when the run was relabelled to the scenario above after it ran (see {@link relabelRecord}). */
