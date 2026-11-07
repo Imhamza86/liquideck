@@ -4,13 +4,13 @@
  * It holds what LiquiDeck knows of how the app behaves, and none of the
  * Elgato SDK:
  *
- * - **the surface** ({@link hostDeck}): a running deck hosted on the slots
+ * - **the surface** ({@link @liquideck/stream-deck-app#hostDeck}): a running deck hosted on the slots
  *   the app reports, with the device's page kept in step with the deck's;
- * - **the seam** ({@link StreamDeckApp}): everything the surface needs from
+ * - **the seam** ({@link @liquideck/stream-deck-app#StreamDeckApp}): everything the surface needs from
  *   the app, which the plugin implements over the Elgato SDK;
- * - **the profile layout** ({@link profileLayout}): which slots each page of
+ * - **the profile layout** ({@link @liquideck/stream-deck-app#profileLayout}): which slots each page of
  *   a deck's profile carries the plugin's action on;
- * - **the emulated app** ({@link emulateStreamDeckApp}): the app played in
+ * - **the emulated app** ({@link @liquideck/stream-deck-app#emulateStreamDeckApp}): the app played in
  *   process, as hardware runs observed it, which tests and the simulator
  *   host the deck on.
  *
