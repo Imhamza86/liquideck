@@ -305,7 +305,9 @@ visible key, and the old deck's images are still on the device.
   content hash, with `build.json` `{ protocol, profileKey }`. `current` names the
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
-  profileKey, at }`. Keep `current` and the build before it; prune the rest. An
+  profileKey, at }`. Retain the accepted current/previous pair. Only earlier
+  acknowledged builds with no producer or pending-selection ownership are
+  cleanup candidates; a directory's mere presence proves no obsolescence. An
   unchanged deck gets the same id, so pushing it again is a no-op.
 - **Deck build** (`packages/plugin/src/live/deck-worker.ts`, the worker entry):
   core, `hostDeck`, the live world, the user's secret store and the deck, in one
@@ -413,6 +415,34 @@ teach a fixed installed shell how to query or settle open runs. Both shell and
 push retain the established protocol-mismatch refusal, without compatibility
 aliases or a new authoring option.
 
+### Build cleanup while retirement is pending
+
+The running acknowledgement can return before the predecessor's settling grace
+ends. Another push may publish a complete immutable build during that interval,
+before selecting its pointer/request, or while an older pruning operation awaits
+I/O. The shell therefore supplies explicit deletion eligibility from its own
+acknowledged-generation history. Unknown complete directories are not evidence
+of garbage; the current/previous accepted pair remains retained independently
+of worker health, including after the predecessor crashes.
+
+A producer keeps private ownership from atomic publication through its remaining
+selection, packing and acknowledgement work. Per-hash metadata claims coordinate
+that ownership with cleanup and contain no retirement or recursive-removal wait.
+Current/request references also protect pending activation after its producer
+finishes. Cleanup atomically claims only unowned eligible storage under a unique
+private name, then releases the metadata claim before removing it. Even an
+identical-hash republication can complete and be selected while the old removal
+I/O is held. No global publication pause, arbitrary age heuristic or retain-all
+policy substitutes for proof that storage is obsolete.
+
+Failed removal stays owned as that unique old storage for a later retry. It
+cannot acquire authority over the canonical path of a fresh same-hash build.
+Known obsolete accepted builds are eventually removed by successful cleanup;
+unrelated files, staging directories, producer-owned publications and unknown
+complete directories remain protected. These are private publication/storage
+rules within the existing protocol-3 design, with no new public API or authoring
+concept.
+
 ## 5. What can be proved without hardware, and what can't
 
 **Provable in tests, and required.** A swap leaves the slots, their ids and the
@@ -431,6 +461,13 @@ grace delay. Detached commands and input remain isolated, refusal preserves the
 old deck, shutdown/crash owns disposal, and a later push still progresses. These
 tests do not establish app-launched watching, physical latency or any new
 hardware observation.
+
+Publication/pruning regressions use a real unsettled predecessor, consumed CLI
+pushes, native worker exit, and controlled publish-before-select/removal-I/O
+barriers. They cover both new and previously accepted hashes, repeated valid
+pushes during retirement, fresh pictures/input, and actual obsolete cleanup.
+The I/O barrier permits a same-hash producer to publish/select before old removal
+is released, rather than closing only one sampled current-pointer race.
 
 The emulated app must grow a **profile cache** (the profile key it installed,
 refreshed by neither a deck swap nor a restart, as finding 08 saw for restarts)

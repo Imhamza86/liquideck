@@ -5,15 +5,30 @@
  * clock fixes the grace deadline without replacing worker execution or the SDK
  * seam's outcome barriers.
  */
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { access, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import type { Worker, WorkerOptions } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { buildDeck } from "../../src/live/build-deck.js";
-import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
+import { pushDeck } from "../../src/live/push.js";
+
+/** Hold only a chosen publication/removal I/O boundary; real filesystem operations and watching still run. */
+const pruningGate = vi.hoisted<{ beforeRemove: (path: unknown) => Promise<void> }>(() => ({ beforeRemove: () => Promise.resolve() }));
+vi.mock("node:fs/promises", async importOriginal => {
+  const native = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...native,
+    async rm(...args: Parameters<typeof native.rm>) {
+      await pruningGate.beforeRemove(args[0]);
+      return native.rm(...args);
+    },
+  };
+});
 
 /** Captured port traffic is diagnostic data; lifecycle assertions also await the native exit event. */
 interface Observation {
@@ -63,6 +78,7 @@ const nativeTimer = setTimeout;
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
+  pruningGate.beforeRemove = () => Promise.resolve();
   // A failed test may still have a deliberately blocked native thread and a
   // discarded fake stop timer. Exit first releases every owned shell barrier;
   // the assertions above have already required normal lifecycle disposal.
@@ -70,6 +86,30 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
   observations.workers.splice(0);
 });
+
+/** Exercise the consumed push command in a native process with only a disposable home. */
+function pushCommand(project: { readonly root: string; readonly module: string; readonly outDir: string }) {
+  const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
+  return new Promise<{ readonly code: number | null; readonly stdout: string; readonly stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, "push", project.module, "--out", project.outDir], {
+      cwd: project.root, env: { HOME: join(project.root, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, timeout: 20_000,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (value: Buffer) => { stdout += value.toString(); });
+    child.stderr.on("data", (value: Buffer) => { stderr += value.toString(); });
+    child.once("error", reject);
+    child.once("close", code => { resolve({ code, stdout, stderr }); });
+  });
+}
+
+/** Failure receipts retain pointer/build/status/CLI evidence without trusting a reviewer's captured output. */
+async function pruningReceipt(name: string, p: Awaited<ReturnType<typeof installed>>, result: unknown): Promise<void> {
+  const current = await readCurrent(p.original.folder);
+  const status = await readStatus(p.original.folder);
+  const directories = await readdir(p.original.folder);
+  await writeFile(new URL(`../../../../scratch/${name}.json`, import.meta.url), JSON.stringify({ current, status, directories, result, images: p.images.map(text), logs: p.logs }, null, 2));
+}
 
 /** Poll only for observable I/O completion, with a real upper bound independent of the fake grace clock. */
 async function until(assertion: () => void | Promise<void>): Promise<void> {
@@ -84,8 +124,70 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
 }
 
 /** Wire records are treated as untrusted data, including deliberate stale and malformed reports. */
-function record(value: unknown): value is { readonly type?: unknown; readonly line?: unknown } {
+function record(value: unknown): value is { readonly type?: unknown; readonly line?: unknown; readonly method?: unknown; readonly args?: unknown } {
   return typeof value === "object" && value !== null;
+}
+
+/** Observe the native producer before pacing its actual SDK delivery on the controlled shell clock. */
+function produced(observed: Observation, label: string): boolean {
+  return observed.received.some(value => {
+    if (!record(value) || value.type !== "command" || value.method !== "setKeyImage" || !Array.isArray(value.args)) return false;
+    const args: readonly unknown[] = value.args;
+    const picture = args[1];
+    return typeof picture === "string" && text(picture).includes(label);
+  });
+}
+
+/** A new native worker can produce its replay without advancing the old execution's grace clock. */
+async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string, kind: Parameters<typeof deckSource>[1]) {
+  await writeFile(p.module, deckSource(label, kind));
+  const pushing = pushCommand(p);
+  cleanup.push(() => pushing);
+  await until(() => { expect(observations.workers.some(worker => produced(worker, `${label}0`))).toBe(true); });
+  await vi.advanceTimersByTimeAsync(5);
+  const result = await pushing;
+  expect(result.code).toBe(0);
+  const id = await readCurrent(p.original.folder);
+  const worker = observations.workers.findLast(observed => produced(observed, `${label}0`));
+  if (id === undefined || worker === undefined) throw new Error("A successful push must select a native worker and complete build.");
+  return { id, worker };
+}
+
+/** Pointer and request publication are independent of activation while a predecessor is settling. */
+async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previous: string): Promise<string> {
+  let selected: string | undefined;
+  await until(async () => {
+    selected = await readCurrent(p.original.folder);
+    expect(selected).not.toBe(previous);
+    expect(selected).toBeDefined();
+    const request = await readJson<{ readonly id: string }>(join(p.original.folder, "request.json"));
+    expect(request?.id).toBe(selected);
+  });
+  if (selected === undefined) throw new Error("A pending push must publish its selection.");
+  return selected;
+}
+
+/** Observe an actual fresh shell outcome before releasing the in-process push's controlled poll timer. */
+async function answeredPush(p: Awaited<ReturnType<typeof installed>>, id: string, pushing: ReturnType<typeof pushDeck>) {
+  await until(async () => {
+    const request = await readJson<{ readonly id: string; readonly at: string }>(join(p.original.folder, "request.json"));
+    const status = await readStatus(p.original.folder);
+    expect(request?.id).toBe(id);
+    expect(status?.id).toBe(id);
+    expect((status?.at ?? "") >= (request?.at ?? "~")).toBe(true);
+  });
+  await vi.advanceTimersByTimeAsync(25);
+  return pushing;
+}
+
+/** Native outcome, then one sample, releases a retiring generation without waiting on elapsed wall time. */
+async function finishRetiring(worker: Observation): Promise<void> {
+  await until(() => { expect(queries(worker).length).toBeGreaterThan(0); });
+  worker.worker.postMessage({ test: "finish", id: 0, outcome: "resolve" });
+  await until(() => { expect(lines(worker)).toContain("DONE:0:resolve"); });
+  await vi.advanceTimersByTimeAsync(10);
+  await worker.exit;
+  expect(worker.worker.threadId).toBe(-1);
 }
 
 /** Logs are side effects of the real action, not predictions from the count implementation. */
@@ -170,6 +272,7 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
   await writeFile(module, deckSource("OLD", kind, report));
   const original = await buildDeck({ deckModule: module, outDir, profileName: "Sentinel" });
   await writeCurrent(original.folder, original.id);
+  await original.release();
   const images: string[] = [];
   const logs: string[] = [];
   const pages: number[] = [];
@@ -464,3 +567,154 @@ it("a replay refusal restores the old execution and state without retiring it", 
   expect(lines(p.old)).not.toContain("ABORT:0");
   expect(lines(p.old)).not.toContain("FEED_CLOSED");
 });
+
+it("preserves repeated real pushes published while acknowledged predecessors are still settling", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const p = await installed();
+  p.tap();
+  await until(() => { expect(lines(p.old)).toContain("START:0"); expect(produced(p.old, "OLD1")).toBe(true); });
+  await vi.advanceTimersByTimeAsync(5);
+  const b = await pacedPush(p, "B", "gated");
+  p.tap();
+  await until(() => { expect(lines(b.worker)).toContain("START:0"); expect(produced(b.worker, "B1")).toBe(true); });
+  await vi.advanceTimersByTimeAsync(5);
+  expect(text(p.images.at(-1))).toContain("B1");
+  expect(p.old.exited).toBe(false);
+  await writeFile(p.module, deckSource("C", "gated"));
+  const pushingC = pushCommand(p);
+  cleanup.push(() => pushingC);
+  const cId = await pendingSelection(p, b.id);
+  await access(join(p.original.folder, cId, "build.json"));
+  await finishRetiring(p.old);
+  const c = await pushingC;
+  await pruningReceipt("safe-pruning-cli-C", p, c);
+  expect(c.code).toBe(0);
+  expect((await readStatus(p.original.folder))?.id).toBe(cId);
+  expect((await readStatus(p.original.folder))?.state).toBe("running");
+  expect(text(p.images.at(-1))).toContain("C0");
+  const cWorker = observations.workers.at(-1);
+  if (cWorker === undefined) throw new Error("C must run in its own native worker.");
+  p.tap();
+  await until(() => { expect(lines(cWorker)).toContain("START:0"); expect(produced(cWorker, "C1")).toBe(true); });
+  await vi.advanceTimersByTimeAsync(5);
+  expect(text(p.images.at(-1))).toContain("C1");
+  await writeFile(p.module, deckSource("D", "idle"));
+  const pushingD = pushCommand(p);
+  cleanup.push(() => pushingD);
+  const dId = await pendingSelection(p, cId);
+  await finishRetiring(b.worker);
+  const d = await pushingD;
+  await pruningReceipt("safe-pruning-cli-D", p, d);
+  expect(d.code).toBe(0);
+  expect(text(p.images.at(-1))).toContain("D0");
+  await finishRetiring(cWorker);
+  expect((await pushCommand(p)).code).toBe(0);
+  const builds = (await readdir(p.original.folder)).filter(name => /^[a-f0-9]{64}$/.test(name));
+  expect(builds.sort()).toEqual([cId, dId].sort());
+  expect(p.old.exited).toBe(true);
+  expect(b.worker.exited).toBe(true);
+  expect(cWorker.exited).toBe(true);
+}, 30_000);
+
+it.each(["new", "previously accepted"] as const)("preserves a %s complete publication before its pointer/request selection", async publication => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const p = await installed("idle");
+  const a = await pacedPush(p, "A", "gated");
+  await p.old.exit;
+  p.tap();
+  await until(() => { expect(lines(a.worker)).toContain("START:0"); });
+  const b = await pacedPush(p, "B", "idle");
+  const cSource = publication === "new" ? deckSource("C", "idle") : deckSource("OLD", "idle");
+  await writeFile(p.module, cSource);
+  const published = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  let held = false;
+  pruningGate.beforeRemove = path => {
+    if (!held && dirname(String(path)) === p.original.folder && basename(String(path)).startsWith(".build-")) {
+      held = true; published.resolve(undefined); return release.promise;
+    }
+    return Promise.resolve();
+  };
+  const pushingC = pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 2_000 });
+  cleanup.push(async () => { release.resolve(undefined); await pushingC; });
+  await published.promise;
+  const cId = publication === "previously accepted" ? p.original.id : (await readdir(p.original.folder)).find(id => /^[a-f0-9]{64}$/.test(id) && id !== p.original.id && id !== a.id && id !== b.id);
+  if (cId === undefined) throw new Error("A complete C must be visible before selection.");
+  expect(await readCurrent(p.original.folder)).toBe(b.id);
+  await access(join(p.original.folder, cId, "build.json"));
+  await finishRetiring(a.worker);
+  // A fresh unchanged push crosses B's serialized cleanup without selecting C.
+  // C's producer already captured its complete module before this source edit.
+  await writeFile(p.module, deckSource("B", "idle"));
+  const barrier = await pushCommand(p);
+  await pruningReceipt(`safe-pruning-before-selection-${publication.replaceAll(" ", "-")}`, p, { barrier, cId });
+  expect(barrier.code).toBe(0);
+  await expect(access(join(p.original.folder, cId, "build.json"))).resolves.toBeUndefined();
+  await writeFile(p.module, cSource);
+  release.resolve(undefined);
+  await until(() => { expect(observations.workers.some(worker => produced(worker, publication === "new" ? "C0" : "OLD0") && worker !== p.old)).toBe(true); });
+  await vi.advanceTimersByTimeAsync(5);
+  const result = await answeredPush(p, cId, pushingC);
+  await pruningReceipt(`safe-pruning-selected-${publication.replaceAll(" ", "-")}`, p, result);
+  expect(result.code).toBe(0);
+  expect(await readCurrent(p.original.folder)).toBe(cId);
+  expect((await readStatus(p.original.folder))?.state).toBe("running");
+  await b.worker.exit;
+  expect(b.worker.worker.threadId).toBe(-1);
+}, 30_000);
+
+it("permits republishing an obsolete accepted build while its older storage awaits prune I/O", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const p = await installed("idle");
+  const a = await pacedPush(p, "A", "gated");
+  await p.old.exit;
+  p.tap();
+  await until(() => { expect(lines(a.worker)).toContain("START:0"); });
+  const b = await pacedPush(p, "B", "idle");
+  const removing = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  let held = false;
+  pruningGate.beforeRemove = path => {
+    if (!held && String(path).startsWith(p.original.folder) && String(path).includes(p.original.id)) {
+      held = true; removing.resolve(undefined); return release.promise;
+    }
+    return Promise.resolve();
+  };
+  cleanup.push(() => { release.resolve(undefined); return Promise.resolve(); });
+  await finishRetiring(a.worker);
+  await removing.promise;
+  await writeFile(p.module, deckSource("OLD", "idle"));
+  const pushingC = pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 2_000 });
+  cleanup.push(async () => { release.resolve(undefined); await pushingC; });
+  const cId = await pendingSelection(p, b.id);
+  expect(cId).toBe(p.original.id);
+  // A producer must reach publication/selection while removal I/O is still
+  // held, including when it republishes the very same content hash.
+  await access(join(p.original.folder, cId, "build.json"));
+  release.resolve(undefined);
+  const result = await answeredPush(p, cId, pushingC);
+  await pruningReceipt("safe-pruning-prune-io", p, { cId, result });
+  expect(result.code).toBe(0);
+  await until(() => { expect(observations.workers.some(worker => worker !== p.old && produced(worker, "OLD0"))).toBe(true); });
+  expect(await readCurrent(p.original.folder)).toBe(cId);
+  expect((await readStatus(p.original.folder))?.state).toBe("running");
+  await b.worker.exit;
+  expect(a.worker.worker.threadId).toBe(-1);
+  expect(b.worker.worker.threadId).toBe(-1);
+}, 30_000);
+
+it("retains the previous accepted build after its worker crashes before a later replacement", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const p = await installed("idle");
+  const b = await pacedPush(p, "B", "idle");
+  await p.old.exit;
+  b.worker.worker.postMessage({ test: "crash" });
+  await b.worker.exit;
+  await until(async () => { const status = await readStatus(p.original.folder); expect(status?.id).toBe(b.id); expect(status?.state).toBe("refused"); });
+  const c = await pacedPush(p, "C", "idle");
+  expect((await pushCommand(p)).code).toBe(0);
+  const builds = (await readdir(p.original.folder)).filter(name => /^[a-f0-9]{64}$/.test(name));
+  expect(builds.sort()).toEqual([b.id, c.id].sort());
+  expect(b.worker.worker.threadId).toBe(-1);
+  expect(text(p.images.at(-1))).toContain("C0");
+}, 30_000);

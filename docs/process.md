@@ -216,6 +216,24 @@ termination join is reported and remains owned for shutdown. A refused candidate
 never retires its predecessor: the old deck remains running, with its own action
 executions, until a replacement actually commits.
 
+Build cleanup uses accepted-generation history, not an inventory of every hash
+directory. Only earlier acknowledged builds outside the current/previous retained
+pair can become obsolete. The retained pair follows acceptance
+history independently of worker health, so a crash does not erase the previous
+accepted build. A complete publication may still belong to a producer before its
+pointer or request is visible; it remains protected through selection and
+acknowledgement, including reuse of an older accepted hash. Pending selections
+remain protected after the producer finishes. Unselected or unknown complete
+directories are not assumed to be garbage.
+
+Cleanup claims unowned obsolete storage before awaiting its recursive removal.
+A fresh publication of the same hash has separate storage and can be selected
+while that older removal I/O is still pending. Producers do not wait for an old
+deck's settling grace or removal I/O to publish. Removal failures retain ownership
+of the claimed old storage for retry; they cannot authorize deletion of a newer
+canonical build. Genuinely obsolete accepted builds are still removed, while
+unrelated files and staging directories remain untouched.
+
 A later invalid slot is a fault of the accepted generation and cannot resurrect
 the retired deck. A write already sent to the world may still finish there;
 it returns as source data.

@@ -19,7 +19,8 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import { PROTOCOL, buildId, profileDifference, pruneBuilds, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
+import { PROTOCOL, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
+import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
 import { Transmission } from "./transmission.js";
 
@@ -257,6 +258,14 @@ class DeckWorker {
  */
 export async function startShell(app: StreamDeckApp, options: ShellOptions): Promise<{ stop(): Promise<void> }> {
   const appearances = new Map<string, SlotAppearance>();
+  /** Only acknowledged builds can become obsolete; an unknown complete directory may still belong to a producer. */
+  const acceptedBuilds = new Set<string>();
+  /** Storage retention follows accepted history, even when a crash or missing project clears the live worker. */
+  let latestAcceptedBuild: string | undefined;
+  /** The preceding distinct accepted build remains retained independently of its worker's health. */
+  let previousAcceptedBuild: string | undefined;
+  /** Filesystem removal owns claimed old storage separately from accepted-generation eligibility. */
+  const pruner = new BuildPruner(options.folder);
   /** Actual image capacity belongs to this shell, including buffered release and worker replacement. */
   const transmission = new Transmission(app);
   /** A changed cache must cross a fresh replay barrier, even when every new index is valid. */
@@ -396,6 +405,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       renameSync(temporary, destination);
       published = true;
       answer = { id, at };
+      if (latestAcceptedBuild !== id) {
+        previousAcceptedBuild = latestAcceptedBuild;
+        latestAcceptedBuild = id;
+      }
+      acceptedBuilds.add(id);
       commit();
       return true;
     } finally {
@@ -628,7 +642,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       await previous.settle(shutdown.signal);
       await retire(previous);
     }
-    if (isCommitted() && active === candidate) await pruneBuilds(options.folder, id, previousId);
+    if (isCommitted() && active === candidate) {
+      const obsolete = [...acceptedBuilds].filter(known => known !== latestAcceptedBuild && known !== previousAcceptedBuild);
+      for (const removed of await pruner.prune(obsolete)) acceptedBuilds.delete(removed);
+    }
   }
 
   /**

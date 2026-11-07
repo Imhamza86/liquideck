@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
 import { buildDeck } from "../../src/live/build-deck.js";
-import { readCurrent, writeCurrent, pruneBuilds } from "../../src/live/live-folder.js";
+import { readCurrent, writeCurrent } from "../../src/live/live-folder.js";
+import { BuildPruner } from "../../src/live/build-storage.js";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -23,6 +24,8 @@ it("publishes a complete content-addressed build and does nothing when current a
   expect(await writeCurrent(first.folder, second.id)).toBe(false);
   expect(await readCurrent(first.folder)).toBe(first.id);
   expect((await readdir(first.folder)).filter((file) => file.endsWith(".tmp"))).toEqual([]);
+  await first.release();
+  await second.release();
 });
 
 it("readers see only whole ids during replacement, and pruning retains current and its predecessor", async () => {
@@ -36,6 +39,10 @@ it("readers see only whole ids during replacement, and pruning retains current a
   const observed = await Promise.all([writeCurrent(one.folder, two.id), ...Array.from({ length: 40 }, () => readCurrent(one.folder))]);
   expect(observed.slice(1).every((id) => id === one.id || id === two.id)).toBe(true);
   await writeCurrent(one.folder, three.id);
-  await pruneBuilds(one.folder, three.id, two.id);
+  for (const built of builds) await built.release();
+  // These three ids represent accepted history: only the oldest is obsolete.
+  // Other complete publications cannot be inferred obsolete from an inventory.
+  const pruner = new BuildPruner(one.folder);
+  expect(await pruner.prune([one.id])).toEqual([one.id]);
   expect((await readdir(one.folder)).filter((file) => /^[a-f0-9]{64}$/.test(file)).sort()).toEqual([two.id, three.id].sort());
 });
