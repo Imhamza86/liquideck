@@ -69,6 +69,7 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
+    readonly openRuns: number;
     stop(): void;
 }
 

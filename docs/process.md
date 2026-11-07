@@ -139,6 +139,9 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   A name-based or invalid slot setting is refused by the new surface,
   logged as needing reinstall, and receives no drawing or input routing.
   An invalid reappearance revokes that slot's previous binding and pending blank.
+  Protocol 3 also requires reinstalling earlier index-based shells: open-run
+  reporting and bounded settling belong to the fixed shell, which a deck push
+  cannot replace.
 - Exit **2**: no shell answered. It may not be installed, may be running
   from another project, or may not be running. A stale status file never
   counts as an answer.
@@ -190,9 +193,29 @@ commit barrier. Cache changes still require validation and fresh replay, and
 failure or shutdown releases the wait while late SDK settlements remain owned.
 
 The successful mounted-and-replayed acknowledgement is the commit point. The shell
-immediately starts bounded retirement of the detached old worker: stop the deck,
-abort its runs, close feeds and terminate the worker, including leaked timers.
-The serialized lifecycle and shutdown own that cleanup; errors are reported.
+immediately starts bounded retirement of the detached old worker. Its already-open
+action executions get up to one second to settle naturally while the replacement
+continues to receive input and draw. A fresh zero count stops the old deck without
+waiting out that second. A completed action held only for an expected source
+change is no longer open; source fetches, feed connections and leaked user timers
+do not extend the grace. Aborting or superseding an execution does not itself
+settle it.
+
+The shell queries the count over the same ordered worker port as input, after
+detachment. Each reply belongs to one fresh query, so queued presses and serial
+continuations cannot hide behind a cached zero. Missing, malformed or stale
+reports consume the remaining grace rather than pretending the old deck is idle.
+At zero or the fixed grace deadline, the shell stops the deck, aborts remaining
+runs, closes feeds and terminates the worker, including leaked timers. The grace
+never restarts for later runs or reports. Shutdown or worker failure ends it
+immediately; the serialized lifecycle and shutdown still own all cleanup.
+
+The one-second grace precedes the existing cleanup bounds: a stop acknowledgement
+has 250 ms, and the join of native termination has ten seconds. A failed native
+termination join is reported and remains owned for shutdown. A refused candidate
+never retires its predecessor: the old deck remains running, with its own action
+executions, until a replacement actually commits.
+
 A later invalid slot is a fault of the accepted generation and cannot resurrect
 the retired deck. A write already sent to the world may still finish there;
 it returns as source data.

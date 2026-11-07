@@ -16,15 +16,19 @@ export type AppEvent = { [K in keyof AppListeners]: { readonly type: "event"; re
  */
 export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { readonly type: "command"; readonly id: number; readonly method: K; readonly args: Parameters<StreamDeckApp[K]> } }[Exclude<keyof StreamDeckApp, "listen">];
 /** Shell-to-worker messages, including the activation barrier and graceful stop.
+ * An open-run query is ordered behind previously forwarded input on the same
+ * port; its id identifies that fresh sample rather than a cached idle report.
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "stop" };
 /** Worker-to-shell lifecycle and log messages accompany the command/reply seam.
+ * An open-run reply contains only the correlation id and the current scalar
+ * count of unsettled action executions, never action or runtime objects.
  *
  * @internal
  */
-export type FromWorker = AppCommand | { readonly type: "mounted" | "replayed" | "stopped" } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+export type FromWorker = AppCommand | { readonly type: "mounted" | "replayed" | "stopped" } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
 
 /** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
  *

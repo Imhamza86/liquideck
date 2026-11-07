@@ -8,11 +8,13 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
- * Name-based shells refuse index-based builds before comparing their profile keys.
+ * Name-based shells and earlier index-based shells refuse builds that require
+ * fresh open-run reports and bounded settlement before retirement. An older
+ * fixed shell cannot acquire these lifecycle semantics by replacing deck code.
  *
  * @internal
  */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 /** The installed profile's fixed layout: physical page count and device, independent of logical page names or dial/strip use.
  *

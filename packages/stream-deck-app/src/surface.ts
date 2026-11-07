@@ -73,6 +73,19 @@ export interface HostOptions {
  */
 export interface HostedDeck {
   /**
+   * Number of action executions whose world outcomes the deck has not yet
+   * observed. This read-only snapshot has the same meaning as
+   * {@link @liquideck/core#MountedDeck.openRuns}: abort, supersession and stop
+   * do not settle an execution. A completed run held only for an expected
+   * source change is excluded, as are fetches, feeds and user timers that
+   * outlive their action.
+   *
+   * A retiring host can read the count with its own bounded deadline before
+   * calling `stop`. Zero reports settled actions, not disposal of every user
+   * resource. The count continues to reflect actual settlement after stop.
+   */
+  readonly openRuns: number;
+  /**
    * Stop the deck and the frame timer.
    *
    * The app's later events are ignored. The app stays taken: host the next
@@ -135,7 +148,10 @@ function controlOf(slot: SlotAppearance): Control | undefined {
  */
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
-  return { stop: () => { hosted.stop(); } };
+  return {
+    get openRuns() { return hosted.openRuns; },
+    stop: () => { hosted.stop(); },
+  };
 }
 
 /**
@@ -345,6 +361,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   return {
     deck: running,
+    get openRuns() { return running.openRuns; },
     stop() {
       stopped = true;
       cancel?.();
