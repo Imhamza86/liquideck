@@ -156,6 +156,15 @@ replace a later generation. A fresh outcome for a push's pointer change also
 answers its matching request notification. The old surface
 is detached from inputs and outputs once the new replay starts.
 
+The fixed shell applies the existing image budget to actual SDK calls, across
+initial replay, buffered release and ordinary worker output. Worker frame timing
+alone cannot bound SDK bursts after a delayed acknowledgement. Unsent pictures
+coalesce by target; their acknowledgement waiters follow the latest queued
+picture's actual SDK result. Immediately before transmission the relay rechecks
+the current generation and exact visible slot appearance, so hidden or superseded
+output is discarded. Navigation does not consume image capacity or wait behind
+pictures that its page request may invalidate.
+
 The successful mounted-and-replayed acknowledgement is the commit point. The shell
 immediately starts bounded retirement of the detached old worker: stop the deck,
 abort its runs, close feeds and terminate the worker, including leaked timers.
@@ -163,6 +172,10 @@ The serialized lifecycle and shutdown own that cleanup; errors are reported.
 A later invalid slot is a fault of the accepted generation and cannot resurrect
 the retired deck. A write already sent to the world may still finish there;
 it returns as source data.
+
+Closing the transmission queue cancels its capacity timer and discards unsent
+pictures. Already-issued SDK operations cannot be unsent; their settlements stay
+owned and cannot acknowledge or replace a later generation.
 
 Only `pack` writes an installable; a refused `push` uses that pack step.
 Packing and pushing do not install anything or drive the Stream Deck app.

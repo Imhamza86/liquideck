@@ -195,6 +195,25 @@ and cannot be mistaken for a rollback if a later slot fault arrives. Spare pages
 absorb the page count were rejected: swipes
 wrap through every page of a profile (finding 08), onto blank pages.
 
+Worker frame pacing alone does not bound actual SDK transmission after an
+initial acknowledgement is delayed: a buffered frame could otherwise follow the
+remaining initial images in a burst. The fixed shell therefore shares the
+existing image budget across initial replay, buffered release and ordinary
+worker output, charging capacity when each SDK image call is made. This stays
+with the installed SDK relay; it does not load the full core runtime into the
+fixed shell or change the authoring or wire shapes.
+
+Unsent pictures coalesce by target while retaining their acknowledgement waiters
+until the latest queued picture's actual SDK result. The relay rechecks the
+current generation and exact visible slot appearance immediately before sending,
+so hidden or superseded output is discarded. Navigation does not consume image
+capacity or wait behind pictures its page request may invalidate. The finite
+initial replay still awaits its actual SDK acknowledgements before commitment;
+continuing animation need not become idle for push, later push or shutdown to
+finish. Closing the queue cancels unsent work; already-issued SDK settlements
+stay owned without authority over a later generation. These are software ordering
+and transmission-budget guarantees, not new hardware observations.
+
 ### Other routes considered
 
 - **The plugin exits and the app respawns it.** Restart without the CLI, but it
