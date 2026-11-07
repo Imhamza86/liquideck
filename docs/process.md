@@ -32,7 +32,25 @@ each is a named step. The pieces:
 | `pnpm run check:integrations-guide` | Every route named in `deck-kit/integrations/` is installable: npm packages at the stated version or newer, `osascript` on the `PATH`; a route named in prose must be in a route table. Skips with a message when the registry is unreachable. |
 | `pnpm run check:deck-kit` | The `deck-kit/` plugin is structurally sound: manifest and marketplace entry valid and agreeing on the name, every agent and skill carrying the frontmatter the format needs, each role naming the places of a user project it owns and never touches as the model assigns them, the reader holding read tools only, every link in the plugin resolving, every passage a skill quotes matching the example project, and the example project type-checking. Runs `claude plugin validate --strict` when `claude` is present and says so when it is not. |
 | `pnpm run check:starter` | deck-kit's starter (`deck-kit/skills/start-a-project/starter/`) is what `fixtures/counter-only` makes standalone, with every framework dependency at the version its package declares. `pnpm run fix:starter` writes it; the release's `version-packages` runs that after `changeset version`, so the starter names the versions released. |
-| `pnpm run build:docs` | API Documenter writes the API docs to `docs/api/` (generated, not committed). |
+| `pnpm run build:docs` | The docs wrapper runs API Documenter into `docs/api/` (generated, not committed), keeping case-only exports on distinct pages. |
+
+The docs wrapper (`scripts/docs/build.ts`) discovers sibling names differing only
+by case in Extractor's built models. It wraps the installed Documenter's shared
+filename utility for that generation, replacing ambiguous name components with
+compact reserved tokens assigned from the sorted exact spellings. Pages and all
+generated links therefore use the same case-insensitive-safe paths, including
+same-kind exports and descendants. The
+utility has no container argument, so other occurrences of an ambiguous spelling
+also use that component. Tokens use a tilde (which the installed sanitizer never
+emits) and a base-36 ordinal, independent of identifier length and at most eight
+ASCII bytes. Non-ambiguous spellings keep the installed naming rule. The hook
+bounds replacement components, not the complete filename: the installed renderer
+still combines package/hierarchy components, overload suffixes and `.md`, subject
+to the filesystem's filename/path limits. Changing the collision spelling set
+can reassign tokens; identical model inputs produce identical names.
+Documenter still owns symbol resolution, content, overload suffixes and output
+cleanup; there are no duplicate pages or old-name aliases. Regenerate links when
+comparing docs across a collision change; filenames are not stable symbol IDs.
 
 ## Testing needs no build first
 

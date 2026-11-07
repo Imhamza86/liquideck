@@ -706,3 +706,34 @@ runner, rubric, persona, reader prompt, historical result, grade, score or kept
 code changes. No paid baseline, subject or scoring reader was run, and no past
 result is rescored. Earlier Instrument history and comparability boundaries
 remain in force. No hardware or live-app observation is added.
+
+### 2026-11-07: case-only exports retain distinct generated API pages
+
+The documentation generator gives case-only exports separate filenames that
+remain distinct on case-insensitive filesystems. In particular, `profileLayout()`
+and `ProfileLayout` each retain their own function/interface page and content;
+the overview, aggregate index, member tables and type/cross references point to
+the intended symbol. The same rule handles the other discovered collision groups
+in core and testing, including same-kind exports proved with generated fixtures.
+Ambiguous filename components use compact reserved tokens assigned from sorted
+exact spellings, also used for descendants and other occurrences of those
+spellings. Each token is at most eight ASCII bytes, independent of identifier
+length; valid 90-, 180- and 230-character export pairs retain both pages. This
+replaces the initial full-spelling suffix, which introduced ENAMETOOLONG failures.
+The installed renderer still combines package/hierarchy components, overload
+suffixes and extensions under the filesystem's complete filename/path limits.
+No compatibility pages or aliases are emitted. The earlier package-qualified
+overview references remain.
+
+Comparability: agents reading generated docs can now reach symbol content that
+was previously overwritten. Comparisons of documentation coverage, navigation or
+agent behavior must identify whether this generator correction is present;
+filename equality across generations does not establish symbol identity. The
+same inputs give identical names, but changing the set of collision spellings
+can reassign tokens; neither old shared paths nor the initial expanding suffixes
+are stable destinations. No measured score, agent-performance improvement or
+score equivalence is claimed. Public shapes, names, TSDoc, worked examples,
+earlier Instrument entries, historical results, grades, scores and kept code
+are unchanged. No paid baseline, subject, scoring reader, hardware or live-app
+run was performed. The existing runtime, protocol, lifecycle, authoring and
+measurement boundaries remain in force.

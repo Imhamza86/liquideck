@@ -23,7 +23,7 @@
   },
   "scripts": {
     "build": "pnpm -r build",
-    "build:docs": "api-documenter markdown --input-folder temp/api --output-folder docs/api",
+    "build:docs": "node scripts/docs/build.ts",
     "check": "pnpm run build && concurrently --success all --names packages,workspace,test --prefix \"[{name}]\" \"pnpm run check:packages\" \"pnpm run check:workspace\" \"pnpm run test\"",
     "check:packages": "pnpm -r --parallel --aggregate-output check",
     "check:workspace": "concurrently --success all --names lint,types,depcruise,syncpack,publint,attw,rollup,no-major,fixtures,evals,integrations,deck-kit,starter --prefix \"[{name}]\" \"pnpm run check:lint\" \"pnpm run check:types\" \"pnpm run check:depcruise\" \"pnpm run check:syncpack\" \"pnpm run check:publint\" \"pnpm run check:attw\" \"pnpm run check:declaration-rollup\" \"pnpm run check:no-major-changeset\" \"pnpm run check:fixtures\" \"pnpm run check:evals\" \"pnpm run check:integrations-guide\" \"pnpm run check:deck-kit\" \"pnpm run check:starter\"",
