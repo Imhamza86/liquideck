@@ -1079,3 +1079,207 @@ it("finishes refusal restoration with no current slots before the predecessor's 
   expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
   await p.shell.stop();
 }, 30_000);
+
+/** Two physical pages give replacement appearances distinct semantic pictures and live input state. */
+function appearanceDeck(final = false): string {
+  return `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage, state } from '@liquideck/core';
+    const tile=(label:string)=>{
+      const count=state({initial:0,on:{add:(n:number)=>n+1}});
+      return key({read:view=>view.state(count),show:n=>({type:'text',x:72,y:72,children:[label+String(n)]}),tap:count.add()});
+    };
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:['Home','Away'].map((name,index)=>page(name,[
+      at(0,0,key({show:()=>({type:'text',x:72,y:72,children:['${final ? "FINAL" : "FIRST"}']}),tap:showPage(index===0?'Away':'Home')})),
+      at(0,1,tile(${final ? "'FINAL'" : "index===0?'OLD':'AWAY'"})),
+      at(0,2,tile('${final ? "FINAL" : "CURRENT"}'))
+    ]))});
+  `;
+}
+
+it.each(["coordinates", "page"] as const)("never grants an old staged picture the authority of a same-id replacement %s appearance", async changed => {
+  const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, page } from '@liquideck/core';
+    import { counter } from './keys/counter.js';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page('Home',[at(0,0,counter())]),page('Away',[at(0,0,counter())])]});
+  `));
+  const original: SlotAppearance = { ...p.slot, slot: "reused-target", coordinates: { row: 0, column: 1 } };
+  p.events.slotAppeared(original);
+  await until(() => { expect(p.images.some(output => output.slot === original.slot)).toBe(true); });
+  await writeFile(p.module, appearanceDeck());
+  const first = barrier();
+  const releaseFirst = barrier();
+  cleanup.push(() => { releaseFirst.release(); return Promise.resolve(); });
+  let held = false;
+  const replacement: SlotAppearance = changed === "coordinates"
+    ? { ...original, coordinates: { row: 0, column: 2 } }
+    : { ...original, pageIndex: 1 };
+  let replaced = false;
+  let recording = true;
+  const provenance: { readonly picture: string; readonly appearance: SlotAppearance }[] = [];
+  p.onImage(image => {
+    const slot = p.images.at(-1)?.slot;
+    if (recording && slot === original.slot && replaced) provenance.push({ picture: svg(image), appearance: replacement });
+    if (slot !== p.slot.slot || !svg(image).includes("FIRST") || held) return Promise.resolve();
+    // Replace the target inside the first actual SDK invocation, before any
+    // later admission callback can rebind the already-staged OLD picture.
+    held = true;
+    replaced = true;
+    p.events.slotDisappeared(original.slot);
+    p.events.slotAppeared(replacement);
+    first.release(); return releaseFirst.ready;
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  cleanup.push(async () => { releaseFirst.release(); await pushed; });
+  await first.ready;
+  // The first SDK result is still held, and the remaining staged picture
+  // addressed OLD at (0,1) on page 0 before that slot id was replaced.
+  releaseFirst.release();
+  const result = await pushed;
+  const correct = changed === "coordinates" ? "CURRENT" : "AWAY";
+  const diagnostics = JSON.stringify({ result, replacement, provenance, status: await readStatus(p.config.folder) });
+  expect(result.code, diagnostics).toBe(0);
+  expect(provenance.length, diagnostics).toBeGreaterThan(0);
+  expect(provenance.every(call => call.appearance === replacement && call.picture.includes(`>${correct}0<`)), diagnostics).toBe(true);
+  expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(`>${correct}0<`);
+  const accepted = await readStatus(p.config.folder);
+  expect(accepted?.state).toBe("running");
+  expect(accepted?.id).toBe(await readCurrent(p.config.folder));
+  expect(p.pageRequests).toEqual([]);
+  recording = false;
+  p.events.keyDown(original.slot); p.events.keyUp(original.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(`>${correct}1<`); });
+  const nextPage = changed === "coordinates" ? 1 : 0;
+  p.onPage((_device, index) => {
+    expect(index).toBe(nextPage);
+    p.events.slotDisappeared(p.slot.slot); p.events.slotDisappeared(original.slot);
+    p.events.slotAppeared({ ...p.slot, pageIndex: index });
+    p.events.slotAppeared({ ...replacement, slot: original.slot, kind: "key", deviceId: "sentinel", pageIndex: index });
+    return Promise.resolve();
+  });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([nextPage]); });
+  await writeFile(p.module, appearanceDeck(true));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const beforeInput = p.images.length;
+  p.events.keyDown(original.slot); p.events.keyUp(original.slot);
+  await until(() => { expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(">FINAL1<"); });
+  expect(p.images.slice(beforeInput).every(output => svg(output.image).includes("FINAL"))).toBe(true);
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
+}, 30_000);
+
+/** A full finite frame has 36 visible keys and six owned physical slice clears. */
+function batchDeck(label: string, moving: boolean): string {
+  return `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, state } from '@liquideck/core';
+    const tile=()=>{
+      const count=state({initial:0,on:{add:(n:number)=>n+1}});
+      return key({read:view=>view.state(count),show:n=>(${moving
+        ? "{type:'animate',period:500,rotate:[0,360],children:[{type:'text',x:72,y:72,children:['"+label+"'+String(n)]}]}"
+        : "{type:'text',x:72,y:72,children:['"+label+"'+String(n)]}"}),tap:count.add()});
+    };
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page('Home',
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,tile()))).flat())]});
+  `;
+}
+
+/** Establish a complete real slot cache before replacing it with a moving producer. */
+async function fullBatch() {
+  const p = await installed();
+  let slices = 0;
+  p.onSliceImage(() => { slices += 1; return Promise.resolve(); });
+  for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+    if (row !== 0 || column !== 0) p.events.slotAppeared({ ...p.slot, slot: `batch-${String(row)}-${String(column)}`, coordinates: { row, column } });
+  }
+  for (let column = 0; column < 6; column += 1) p.events.slotAppeared({ ...p.slot, slot: `batch-dial-${String(column)}`, kind: "dial", coordinates: { row: 0, column } });
+  await until(() => { expect(new Set(p.images.map(output => output.slot)).size).toBe(36); expect(slices).toBe(6); });
+  await writeFile(p.module, batchDeck("BATCH", true));
+  await observeCommands(await preparedWorker(p));
+  return p;
+}
+
+it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay pictures through normal pacing before SDK settlement, then owns %s and late results", async outcome => {
+  const p = await fullBatch();
+  const held: { readonly slot: string; readonly kind: string; readonly gate: ReturnType<typeof barrier> }[] = [];
+  let collecting = true;
+  let produced = 0;
+  let freeAt = 0;
+  let worstBacklog = 0;
+  p.onLog(line => { if (line.includes("FRAME_PRODUCED")) produced += 1; });
+  /** Measure the unchanged FIFO budget at actual SDK invocation, including buffered and later output. */
+  const record = (): void => {
+    const now = performance.now();
+    freeAt = Math.max(freeAt, now) + 1_000 / IMAGES_PER_SECOND;
+    worstBacklog = Math.max(worstBacklog, freeAt - now);
+  };
+  /** Every real invocation retains its own independently controlled SDK result. */
+  const hold = (slot: string, kind: string): Promise<void> => {
+    record();
+    if (!collecting) return Promise.resolve();
+    const gate = barrier(); held.push({ slot, kind, gate }); return gate.ready;
+  };
+  p.onImage(image => svg(image).includes("BATCH") ? hold(p.images.at(-1)?.slot ?? "missing", "key") : Promise.resolve());
+  p.onSliceImage(slot => hold(slot, "slice"));
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
+  cleanup.push(async () => { collecting = false; for (const entry of held) entry.gate.release(); await pushed; });
+  // No SDK acknowledgement has been released. Queue admission must not be
+  // serialized behind those results, nor may pacing be bypassed to finish.
+  await expect.poll(() => held.length, { timeout: 2_000 }).toBe(42);
+  expect(held.filter(entry => entry.kind === "key")).toHaveLength(36);
+  expect(held.filter(entry => entry.kind === "slice")).toHaveLength(6);
+  expect(new Set(held.map(entry => entry.slot)).size).toBe(42);
+  expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  const initialProduced = produced;
+  await expect.poll(() => produced, { timeout: 2_000 }).toBeGreaterThanOrEqual(initialProduced + 72);
+  collecting = false;
+  if (outcome === "commit") {
+    for (const entry of held.slice(0, -1)) entry.gate.release();
+    const laterFrame = produced;
+    await expect.poll(() => produced, { timeout: 1_000 }).toBeGreaterThan(laterFrame);
+    expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+    held.at(-1)?.gate.release();
+    expect((await pushed).code).toBe(0);
+    expect((await readStatus(p.config.folder))?.state).toBe("running");
+    // Ordinary animation remains active while another matching push answers.
+    expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
+    expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  } else {
+    let stopped = false;
+    const stopping = outcome === "shutdown" ? p.shell.stop().then(() => { stopped = true; }) : undefined;
+    if (outcome === "reject") held[0]?.gate.fail(new Error("SENTINEL_BATCH_SDK_FAILURE"));
+    let answered = false;
+    const answering = pushed.then(result => { answered = true; return result; });
+    await expect.poll(() => answered, { timeout: 2_000 }).toBe(true);
+    expect((await answering).code).toBe(1);
+    expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+    expect((await readStatus(p.config.folder))?.state).toBe("refused");
+    if (outcome === "reject") expect((await readStatus(p.config.folder))?.reason).toContain("SENTINEL_BATCH_SDK_FAILURE");
+    if (stopping !== undefined) {
+      await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+      await stopping;
+    }
+  }
+  if (outcome !== "shutdown") {
+    await writeFile(p.module, batchDeck("RECOVERED", false));
+    expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
+    expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED0<");
+    p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+    await until(() => { expect(svg(p.images.findLast(output => output.slot === p.slot.slot)?.image)).toContain(">RECOVERED1<"); });
+  }
+  const settledStatus = await readStatus(p.config.folder);
+  const beforeLate = [...p.images];
+  if (outcome !== "commit") {
+    held.at(-1)?.gate.fail(new Error("SENTINEL_LATE_BATCH_FAILURE"));
+    for (const entry of held.slice(0, -1)) entry.gate.release();
+    await until(() => { expect(p.logs.some(line => line.includes("SENTINEL_LATE_BATCH_FAILURE"))).toBe(true); });
+    expect(p.images).toEqual(beforeLate);
+    expect(await readStatus(p.config.folder)).toEqual(settledStatus);
+  }
+  let stopped = false;
+  const stopping = p.shell.stop().then(() => { stopped = true; });
+  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await stopping;
+}, 30_000);

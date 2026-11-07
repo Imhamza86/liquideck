@@ -180,6 +180,15 @@ the current generation and exact visible slot appearance, so hidden or supersede
 output is discarded. Navigation does not consume image capacity or wait behind
 pictures that its page request may invalidate.
 
+Pictures keep the exact slot appearance they addressed when the shell received
+them, through staging and queued transmission. Reusing a slot id for different
+coordinates or a different page cannot authorize its older staged picture. The
+finite initial replay enters the paced queue as one captured batch, then waits
+for its lifecycle-owned SDK results together. Slow SDK acknowledgements do not
+hold later batch pictures out of the queue; future animation stays outside that
+commit barrier. Cache changes still require validation and fresh replay, and
+failure or shutdown releases the wait while late SDK settlements remain owned.
+
 The successful mounted-and-replayed acknowledgement is the commit point. The shell
 immediately starts bounded retirement of the detached old worker: stop the deck,
 abort its runs, close feeds and terminate the worker, including leaked timers.

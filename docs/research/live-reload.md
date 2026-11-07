@@ -234,6 +234,16 @@ finish. Closing the queue cancels unsent work; already-issued SDK settlements
 stay owned without authority over a later generation. These are software ordering
 and transmission-budget guarantees, not new hardware observations.
 
+A picture's exact slot appearance is captured when the shell receives the
+command and remains attached through staging and queueing. Draining a buffer
+cannot bind an older picture to replacement coordinates or a replacement page
+that happens to reuse its slot id. The finite replay batch is captured once and
+admitted to the shared paced queue independently of SDK acknowledgement latency;
+commitment still joins its actual lifecycle-owned SDK results. Future animation
+cannot extend that batch. Cache changes, SDK rejection, worker failure and
+shutdown retain their validation, refusal and late-settlement ownership, without
+raising the push deadline or image budget.
+
 ### Other routes considered
 
 - **The plugin exits and the app respawns it.** Restart without the CLI, but it

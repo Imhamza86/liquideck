@@ -7,6 +7,8 @@
  * before it and are retired immediately afterward, with every cleanup wait owned
  * by the serialized lifecycle and shutdown. Actual SDK image transmission shares
  * one budget across staged and direct output, independently of worker frames.
+ * Pictures retain their receipt-time appearance through staging and queueing;
+ * finite replay admission follows that budget independently of SDK settlement.
  * Old commands are acknowledged and dropped, including commands queued before
  * a graceful stop.
  */
@@ -35,12 +37,20 @@ export interface ShellOptions {
   readonly env?: NodeJS.ProcessEnv;
 }
 
+/** Output retains its staging-time target identity even when the same slot id is later reused. */
+interface StampedCommand {
+  /** The worker's plain-data command; its slot id alone cannot authorize a picture. */
+  readonly command: AppCommand;
+  /** Only pictures require this exact appearance; navigation and alerts keep their own target semantics. */
+  readonly appearance: SlotAppearance | undefined;
+}
+
 /** A prospective generation owns no visible output until its replay has passed the cache checks. */
 interface Preparation {
   /** Absent while metadata is checked or an unchanged generation is acknowledged. */
   worker: DeckWorker | undefined;
   /** Coalesced output per target. Replay replaces pictures, but an unsent navigation intent must survive retries. */
-  readonly commands: Map<string, AppCommand>;
+  readonly commands: Map<string, StampedCommand>;
   /** Slot changes withheld from the old surface can be delivered if the candidate is refused. */
   readonly rollback: AppEvent[];
   /** Any invalid arrival before commitment requires refusal, even if that slot later disappears. */
@@ -258,16 +268,23 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   function take(message: FromWorker, source: DeckWorker): void {
     if (message.type === "log") { options.log(`[${message.level}] ${message.line}`); return; }
     if (message.type !== "command") return;
+    const output = stamp(message);
     if (source === preparing?.worker && !stopped) {
-      preparing.commands.set(`${message.method}:${message.args[0]}`, message);
+      preparing.commands.set(`${message.method}:${message.args[0]}`, output);
       source.send({ type: "reply", id: message.id });
       return;
     }
-    const sent = transmit(message, source);
+    const sent = transmit(output, source);
     void sent.then(
       () => { source.send({ type: "reply", id: message.id }); },
       (error: unknown) => { source.send({ type: "reply", id: message.id, error: String(error) }); },
     );
+  }
+
+  /** Bind pictures on receipt, before staging or queue latency can replace their addressed appearance. */
+  function stamp(command: AppCommand): StampedCommand {
+    const image = command.method === "setKeyImage" || command.method === "setSliceImage";
+    return { command, appearance: image ? appearances.get(command.args[0]) : undefined };
   }
 
   /**
@@ -275,9 +292,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * invalid reappearances, worker failure and handoff can revoke that authority
    * while capacity is occupied, so admission alone never authorizes a later send.
    */
-  function transmit(output: AppCommand, worker: DeckWorker): Promise<void> {
+  function transmit(staged: StampedCommand, worker: DeckWorker): Promise<void> {
+    const { command: output, appearance } = staged;
     const image = output.method === "setKeyImage" || output.method === "setSliceImage";
-    const appearance = image ? appearances.get(output.args[0]) : undefined;
     return transmission.send(output, () => worker === active && worker.healthy && (!stopped || worker === restoring)
       && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance))));
   }
@@ -334,7 +351,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const outputs = [...stage.commands.values()];
     stage.commands.clear();
     for (const output of outputs) {
-      void transmit(output, worker).catch((error: unknown) => { options.log(`Failed to send queued ${output.method}: ${String(error)}`); });
+      void transmit(output, worker).catch((error: unknown) => { options.log(`Failed to send queued ${output.command.method}: ${String(error)}`); });
     }
   }
 
@@ -454,24 +471,24 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // Pictures are reconstructed by this fresh replay. Navigation is an
         // already-issued intent: DevicePage.asked suppresses reconstruction,
         // so retain it until the actual SDK send consumes it.
-        for (const [target, output] of stage.commands) {
+        for (const [target, { command: output }] of stage.commands) {
           if (output.method === "setKeyImage" || output.method === "setSliceImage") stage.commands.delete(target);
         }
         await candidate.replay([...appearances.values()]);
         validateAppearances();
         if (version !== appearanceVersion) continue;
-        // The replay notification closes a finite initial batch. Await its
-        // real SDK acknowledgements, validating after each, while later frames
-        // remain ordinary buffered output rather than extending this barrier.
+        // Capture one finite replay batch and admit all of it to the shared
+        // paced queue before joining SDK results. Settlement latency must not
+        // serialize admission; later frames stay buffered outside this barrier.
         const outputs = [...stage.commands.values()];
         stage.commands.clear();
         const replaying = candidate;
-        for (const output of outputs) {
+        await Promise.all(outputs.map(async output => {
           validateAppearances();
-          if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) continue;
+          if (output.command.method !== "showDevicePage" && !appearances.has(output.command.args[0])) return;
           await replaying.output(() => transmit(output, replaying), shutdown.signal);
           validateAppearances();
-        }
+        }));
         if (version !== appearanceVersion) continue;
         await writeCurrent(options.folder, id);
         validateAppearances();
