@@ -234,6 +234,11 @@ of the claimed old storage for retry; they cannot authorize deletion of a newer
 canonical build. Genuinely obsolete accepted builds are still removed, while
 unrelated files and staging directories remain untouched.
 
+Failure and missing-project cleanup retain ownership before clearing their
+surface references. A bounded native-termination join can time out while its
+result remains unsettled, independently of thread exit. Later shutdown joins
+that same result and reports incomplete cleanup until it can confirm settlement;
+a timeout never silently drops the worker or invokes native termination again.
 A later invalid slot is a fault of the accepted generation and cannot resurrect
 the retired deck. A write already sent to the world may still finish there;
 it returns as source data.

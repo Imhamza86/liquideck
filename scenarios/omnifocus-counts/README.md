@@ -675,3 +675,9 @@ result, kept code, reader/rubric, grade or score changed or was rescored. Earlie
 this publication/pruning safety property; later comparisons of repeated pushes
 during retirement must identify whether the repair is present. No new hardware
 observation or score/comparability equivalence is claimed.
+
+### 2026-11-06: failed and missing-project workers retain termination ownership
+
+Failure and missing-project cleanup retain retirement ownership before clearing their surface references. A bounded native-termination join can time out while its memoized result remains unsettled, independently of thread exit. Later shutdown joins that same result and reports incomplete cleanup until settlement can be confirmed; it cannot silently drop the worker or invoke native termination again. Cleanup remains immediate, with the existing 250 ms stop-acknowledgement and ten-second native-join bounds and no additional action-run grace. Stamped appearance authority, finite paced SDK batches, current-state predecessor replay, no-draw completion, refusal diagnostics and generation ownership remain in force.
+
+Comparability: process/reload advice now explicitly distinguishes a reported cleanup timeout or observed thread exit from completion of the owned native-termination result. Comparisons of cleanup completion or shutdown success after accepted-worker failure or project disappearance must identify whether this correction is present. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
