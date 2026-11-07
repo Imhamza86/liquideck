@@ -681,3 +681,28 @@ observation or score/comparability equivalence is claimed.
 Failure and missing-project cleanup retain retirement ownership before clearing their surface references. A bounded native-termination join can time out while its memoized result remains unsettled, independently of thread exit. Later shutdown joins that same result and reports incomplete cleanup until settlement can be confirmed; it cannot silently drop the worker or invoke native termination again. Cleanup remains immediate, with the existing 250 ms stop-acknowledgement and ten-second native-join bounds and no additional action-run grace. Stamped appearance authority, finite paced SDK batches, current-state predecessor replay, no-draw completion, refusal diagnostics and generation ownership remain in force.
 
 Comparability: process/reload advice now explicitly distinguishes a reported cleanup timeout or observed thread exit from completion of the owned native-termination result. Comparisons of cleanup completion or shutdown success after accepted-worker failure or project disappearance must identify whether this correction is present. No runner, rubric, persona, reader prompt, historical result, grade, score, kept code, authoring API, protocol, flag, mode or package is changed, and no new intent-share or measured-score claim is made. No historical run is rescored and no worked example is removed. This is software ordering evidence only; hardware U1–U7 remain unverified.
+
+### 2026-11-06: package overview references resolve without false warnings
+
+The `@liquideck/stream-deck-app` package overview now explicitly qualifies its
+same-package references to `hostDeck`, `StreamDeckApp`, `profileLayout` and
+`emulateStreamDeckApp`. API Documenter resolves those references without its
+former false unresolved-reference diagnostics. The generated overview retains
+the same four destination hrefs and descriptions; all four hrefs and destination
+files already existed before this correction. This is diagnostic correction,
+not evidence that broken links were repaired. The aggregate API index now
+renders those same four links where it formerly left empty reference positions;
+the package overview page and all destination pages are byte-identical. The baseline `profileLayout()`
+href shares its generated filename with `ProfileLayout`, and the destination
+file describes that interface; this existing generator collision is unchanged.
+
+Comparability: future agents reading the overview's source or rolled-up package
+documentation receive explicit package-qualified reference text; comparisons of
+documentation-generation warnings must identify whether this correction is
+present. This establishes no change in agent performance or authoring behavior,
+and makes no controlled before/after or score-equivalence claim. No symbol,
+description, worked example, public export, runtime behavior, type shape,
+runner, rubric, persona, reader prompt, historical result, grade, score or kept
+code changes. No paid baseline, subject or scoring reader was run, and no past
+result is rescored. Earlier Instrument history and comparability boundaries
+remain in force. No hardware or live-app observation is added.
