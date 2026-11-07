@@ -1,8 +1,8 @@
 /** Activation must validate the slot cache at its asynchronous handoff boundaries, before acknowledging a replacement. */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -66,7 +66,10 @@ function command(root: string, args: string[]): Promise<{ code: number | null; s
 
 /** The recording seam has no SDK, hardware, app installation or source access. */
 async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), "activation-"));
+  // Retain generated project sources inside the worktree's ignored test area.
+  const temporary = new URL("../../../../temp/", import.meta.url).pathname;
+  await mkdir(temporary, { recursive: true });
+  const root = await mkdtemp(join(temporary, "activation-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "home"));
   await cp(join(fixture, "src"), join(root, "src"), { recursive: true });
@@ -88,11 +91,12 @@ async function installed(beforeShell?: (path: string, root: string) => Promise<v
   let onLog: (line: string) => void = () => undefined;
   let onAlert = (): Promise<void> => Promise.resolve();
   let onImage: (image: string) => Promise<void> = () => Promise.resolve();
+  let onSlice: (slot: string, image: string) => Promise<void> = () => Promise.resolve();
   let onPage: (deviceId: string, pageIndex: number) => Promise<void> = () => { throw new Error("Activation must not navigate the device."); };
   const app: StreamDeckApp = {
     listen(next) { listeners = next; },
     setKeyImage(slot, image) { images.push({ slot, image }); return onImage(image); },
-    setSliceImage() { return Promise.resolve(); },
+    setSliceImage(slot, image) { return onSlice(slot, image); },
     showDevicePage(deviceId, pageIndex) { pageRequests.push({ deviceId, pageIndex }); return onPage(deviceId, pageIndex); },
     alertSlot(slot) { alerts.push(slot); return onAlert(); },
   };
@@ -111,6 +115,7 @@ async function installed(beforeShell?: (path: string, root: string) => Promise<v
     onLog(callback: (line: string) => void) { onLog = callback; },
     onAlert(callback: () => Promise<void>) { onAlert = callback; },
     onImage(callback: (image: string) => Promise<void>) { onImage = callback; },
+    onSliceImage(callback: (slot: string, image: string) => Promise<void>) { onSlice = callback; },
     onPage(callback: (deviceId: string, pageIndex: number) => Promise<void>) { onPage = callback; },
   };
 }
@@ -576,4 +581,164 @@ it("shutdown cancels a candidate's held SDK acknowledgement and finishes before 
   await until(() => { expect(p.logs.some(line => line.includes("SENTINEL_AFTER_SHUTDOWN"))).toBe(true); });
   expect(await readStatus(p.config.folder)).toEqual(status);
   expect(p.images).toEqual(before);
+}, 30_000);
+
+
+it("paces actual SDK transmission across a held initial acknowledgement, buffered animation and later direct output without waiting for an idle producer", async () => {
+  const p = await installed();
+  for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+    if (row === 0 && column === 0) continue;
+    p.events.slotAppeared({ ...p.slot, slot: `key-${String(row)}-${String(column)}`, coordinates: { row, column } });
+  }
+  for (let dial = 0; dial < 6; dial += 1) {
+    p.events.slotAppeared({ ...p.slot, slot: `dial-${String(dial)}`, kind: "dial", coordinates: { row: 0, column: dial } });
+  }
+  await until(() => { expect(new Set(p.images.map(output => output.slot)).size).toBe(36); });
+  await writeFile(p.module, `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page('Home',
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,key({
+        show:()=>({type:'animate',period:500,rotate:[0,360],children:[{type:'text',x:72,y:72,children:['TRANSMITTING']}]})
+      })))).flat())]});
+  `);
+  await observeCommands(await preparedWorker(p));
+  let produced = 0;
+  p.onLog(line => { if (line.includes("FRAME_PRODUCED")) produced += 1; });
+  const first = barrier();
+  const held = barrier();
+  cleanup.push(() => { held.release(); return Promise.resolve(); });
+  let freeAt = 0;
+  let worstBacklog = 0;
+  let animatedSends = 0;
+  let slices = 0;
+  /** The emulator's unchanged default FIFO contract, applied at actual SDK invocation time. */
+  const record = (): void => {
+    const now = performance.now();
+    freeAt = Math.max(freeAt, now) + 1_000 / IMAGES_PER_SECOND;
+    worstBacklog = Math.max(worstBacklog, freeAt - now);
+  };
+  p.onImage(image => {
+    record();
+    if (!svg(image).includes("TRANSMITTING")) return Promise.resolve();
+    animatedSends += 1;
+    if (animatedSends !== 1) return Promise.resolve();
+    first.release();
+    return held.ready;
+  });
+  p.onSliceImage(() => { record(); slices += 1; return Promise.resolve(); });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await first.ready;
+  // Two further real frames must cross the port while the initial SDK send
+  // remains unacknowledged. The producer never pauses for activation.
+  const initialProduced = produced;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(initialProduced + 72); });
+  expect((await readStatus(p.config.folder))?.id).toBe(p.oldId);
+  held.release();
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(animatedSends).toBeGreaterThanOrEqual(72); });
+  expect(slices).toBe(6);
+  expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  const ongoing = produced;
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  await until(() => { expect(produced).toBeGreaterThan(ongoing); });
+  expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
+  await p.shell.stop();
+  expect(p.pageRequests).toEqual([]);
+}, 30_000);
+
+
+it("keeps queued transmission scoped to the visible page and current generation while preserving staged navigation and final pictures", async () => {
+  const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    import { counter } from './keys/counter.js';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[
+      page('Home',[at(0,0,counter())]),page('Away',[at(0,0,key({show:()=>null}))])
+    ]});
+  `));
+  const visible = new Set([p.slot.slot]);
+  const home: SlotAppearance[] = [p.slot];
+  for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+    if (row === 0 && column === 0) continue;
+    const slot = { ...p.slot, slot: `home-${String(row)}-${String(column)}`, coordinates: { row, column } };
+    home.push(slot); visible.add(slot.slot); p.events.slotAppeared(slot);
+  }
+  await until(() => { expect(new Set(p.images.map(output => output.slot)).size).toBe(36); });
+  await writeFile(p.module, `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage } from '@liquideck/core';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:['Home','Away'].map(name=>page(name,
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,key({
+        show:()=>({type:'animate',period:500,rotate:[0,360],children:[{type:'text',x:72,y:72,children:[name]}]}),
+        tap:showPage(name==='Home'?'Away':'Home')
+      })))).flat()))});
+  `);
+  await observeCommands(await preparedWorker(p));
+  const statusPrepared = barrier();
+  const releaseStatus = barrier();
+  const navigationStaged = barrier();
+  cleanup.push(() => { releaseStatus.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = (path, data) => {
+    if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
+    const record = JSON.parse(data) as { state?: string; id?: string };
+    if (record.state !== "running" || record.id === p.oldId) return Promise.resolve();
+    statusPrepared.release(); return releaseStatus.ready;
+  };
+  let produced = 0;
+  p.onLog(line => {
+    if (line.includes("FRAME_PRODUCED")) produced += 1;
+    if (line.includes("NAVIGATION_STAGED")) navigationStaged.release();
+  });
+  const hiddenSends: string[] = [];
+  const obsoleteSends: string[] = [];
+  let finalExposed = false;
+  const finalEntered = barrier();
+  const finalHeld = barrier();
+  cleanup.push(() => { finalHeld.release(); return Promise.resolve(); });
+  p.onImage(image => {
+    const slot = p.images.at(-1)?.slot ?? "missing slot";
+    if (!visible.has(slot)) hiddenSends.push(slot);
+    const picture = svg(image);
+    if (finalExposed && !picture.includes("FINAL")) obsoleteSends.push(slot);
+    if (!picture.includes("FINAL")) return Promise.resolve();
+    if (finalExposed) return Promise.resolve();
+    finalExposed = true; finalEntered.release(); return finalHeld.ready;
+  });
+  const away = home.map(slot => ({ ...slot, slot: `away-${slot.slot}`, pageIndex: 1 }));
+  p.onPage((_device, index) => {
+    expect(index).toBe(1);
+    for (const slot of home) { visible.delete(slot.slot); p.events.slotDisappeared(slot.slot); }
+    for (const slot of away) { visible.add(slot.slot); p.events.slotAppeared(slot); }
+    return Promise.resolve();
+  });
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await statusPrepared.ready;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(108); });
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await navigationStaged.ready;
+  fileGate.beforeWrite = () => Promise.resolve();
+  releaseStatus.release();
+  expect((await pushed).code).toBe(0);
+  await until(() => {
+    for (const slot of away) expect(svg(p.images.findLast(image => image.slot === slot.slot)?.image)).toContain("Away");
+  });
+  expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]);
+  // Replace the still-animating generation while its pictures can be queued.
+  // Its real producer continues after the next generation starts SDK output.
+  await writeFile(p.module, `
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:['Home','Away'].map(name=>page(name,
+      Array.from({length:4},(_,row)=>Array.from({length:9},(_,column)=>at(row,column,key({
+        show:()=>({type:'text',x:72,y:72,children:['FINAL']})
+      })))).flat()))});
+  `);
+  const nextPush = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  await finalEntered.ready;
+  const detachedProduced = produced;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(detachedProduced + 36); });
+  finalHeld.release();
+  expect((await nextPush).code).toBe(0);
+  for (const slot of away) expect(svg(p.images.findLast(image => image.slot === slot.slot)?.image)).toContain("FINAL");
+  expect(hiddenSends).toEqual([]);
+  expect(obsoleteSends).toEqual([]);
+  expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]);
+  await p.shell.stop();
 }, 30_000);

@@ -5,8 +5,10 @@
  * output is buffered until its actual slot cache has been validated. Running
  * acknowledgement is the commit point. Detached predecessors remain recoverable
  * before it and are retired immediately afterward, with every cleanup wait owned
- * by the serialized lifecycle and shutdown. Old commands are acknowledged and
- * dropped, including commands queued before a graceful stop.
+ * by the serialized lifecycle and shutdown. Actual SDK image transmission shares
+ * one budget across staged and direct output, independently of worker frames.
+ * Old commands are acknowledged and dropped, including commands queued before
+ * a graceful stop.
  */
 import { randomUUID } from "node:crypto";
 import { renameSync, watch } from "node:fs";
@@ -15,7 +17,8 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, buildId, profileDifference, pruneBuilds, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
-import { command, type AppCommand, type AppEvent, type FromWorker, type ToWorker } from "./protocol.js";
+import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
+import { Transmission } from "./transmission.js";
 
 /** Installed configuration plus the host's logger and, for tests, an isolated worker environment.
  *
@@ -182,6 +185,8 @@ class DeckWorker {
  */
 export async function startShell(app: StreamDeckApp, options: ShellOptions): Promise<{ stop(): Promise<void> }> {
   const appearances = new Map<string, SlotAppearance>();
+  /** Actual image capacity belongs to this shell, including buffered release and worker replacement. */
+  const transmission = new Transmission(app);
   /** A changed cache must cross a fresh replay barrier, even when every new index is valid. */
   let appearanceVersion = 0;
   /** Candidate output stays private until the cache replayed by that worker has been validated. */
@@ -231,7 +236,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         enqueue();
       }
       if (missingImage !== undefined && appearance.kind === "key") {
-        void app.setKeyImage(appearance.slot, missingImage).catch((error: unknown) => { options.log(String(error)); });
+        void showMissing(appearance, missingImage).catch((error: unknown) => { options.log(String(error)); });
       } else forward({ type: "event", method: "slotAppeared", args: [appearance] });
     },
     slotDisappeared(slot) {
@@ -260,11 +265,29 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       source.send({ type: "reply", id: message.id });
       return;
     }
-    const sent = source === active && (!stopped || source === restoring) ? command(app, message) : Promise.resolve();
+    const sent = transmit(message, source);
     void sent.then(
       () => { source.send({ type: "reply", id: message.id }); },
       (error: unknown) => { source.send({ type: "reply", id: message.id, error: String(error) }); },
     );
+  }
+
+  /**
+   * Queued pictures retain the exact appearance they addressed. Page flips,
+   * invalid reappearances, worker failure and handoff can revoke that authority
+   * while capacity is occupied, so admission alone never authorizes a later send.
+   */
+  function transmit(output: AppCommand, worker: DeckWorker): Promise<void> {
+    const image = output.method === "setKeyImage" || output.method === "setSliceImage";
+    const appearance = image ? appearances.get(output.args[0]) : undefined;
+    return transmission.send(output, () => worker === active && worker.healthy && (!stopped || worker === restoring)
+      && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance))));
+  }
+
+  /** Missing-project pictures share image capacity without borrowing authority from an absent worker. */
+  function showMissing(appearance: SlotAppearance, image: string): Promise<void> {
+    return transmission.send({ type: "command", id: 0, method: "setKeyImage", args: [appearance.slot, image] },
+      () => !stopped && missingImage === image && appearances.get(appearance.slot) === appearance);
   }
 
   /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
@@ -304,21 +327,16 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   }
 
   /**
-   * Output produced after the finite replay belongs to ordinary operation.
-   * Queue its SDK sends before later worker messages can overtake it; do not
-   * wait for a continuously changing picture stream to become quiescent.
-   * These commands were already accepted into staging, so the shell owns and
-   * reports any later SDK failure without undoing a committed generation.
+   * Release the finite staged remainder into the same transmission budget as
+   * direct output. Later frames may replace queued samples, but can neither
+   * bypass capacity nor extend the already-committed activation barrier.
+   * Staging already accepted these commands, so the shell owns later failures.
    */
   function releasePreparedOutput(stage: Preparation, worker: DeckWorker): void {
     const outputs = [...stage.commands.values()];
     stage.commands.clear();
     for (const output of outputs) {
-      void Promise.resolve().then(() => {
-        if (stopped || active !== worker) return;
-        if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) return;
-        return command(app, output);
-      }).catch((error: unknown) => { options.log(`Failed to send queued ${output.method}: ${String(error)}`); });
+      void transmit(output, worker).catch((error: unknown) => { options.log(`Failed to send queued ${output.method}: ${String(error)}`); });
     }
   }
 
@@ -378,7 +396,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const text = lines.map((line, index) => `<tspan x="4" y="${String(18 + index * 12)}">${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</tspan>`).join("");
     const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><rect width="144" height="144" fill="black"/><text fill="white" font-size="9">${text}</text></svg>`).toString("base64");
     missingImage = `data:image/svg+xml;base64,${svg}`;
-    for (const appearance of appearances.values()) if (appearance.kind === "key") await app.setKeyImage(appearance.slot, missingImage);
+    for (const appearance of appearances.values()) if (appearance.kind === "key") await showMissing(appearance, missingImage);
     options.log(`LiquiDeck can't find its deck at ${options.folder}`);
   }
 
@@ -446,11 +464,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // remain ordinary buffered output rather than extending this barrier.
         const outputs = [...stage.commands.values()];
         stage.commands.clear();
+        const replaying = candidate;
         for (const output of outputs) {
           validateAppearances();
           if (output.method !== "showDevicePage" && !appearances.has(output.args[0])) continue;
           stage.exposed = true;
-          await candidate.output(() => command(app, output), shutdown.signal);
+          await replaying.output(() => transmit(output, replaying), shutdown.signal);
           validateAppearances();
         }
         if (version !== appearanceVersion) continue;
@@ -579,6 +598,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       await work;
       const old = active;
       active = undefined;
+      transmission.stop();
       if (old !== undefined) retiring.add(old);
       const failures: unknown[] = [];
       for (const worker of retiring) {

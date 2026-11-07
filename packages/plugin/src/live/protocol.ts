@@ -7,8 +7,10 @@ import type { ConsoleLevel } from "../deck-console.js";
  * @internal
  */
 export type AppEvent = { [K in keyof AppListeners]: { readonly type: "event"; readonly method: K; readonly args: Parameters<AppListeners[K]> } }[keyof AppListeners];
-/** Commands require a reply. Accepted workers receive SDK results; a prospective
- * worker's reply confirms staging while activation owns any later SDK failure.
+/** Commands require a reply. A prospective worker's reply confirms staging
+ * while activation owns actual SDK failures. Accepted image commands receive
+ * SDK results; coalesced unsent samples keep their waiters until the replacement
+ * picture's SDK result. Obsolete generation/target output completes without a send.
  *
  * @internal
  */

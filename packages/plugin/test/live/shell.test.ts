@@ -372,10 +372,24 @@ it.each(["removed while running", "absent at startup"] as const)("a missing live
     await rename(p.options.folder, parked);
   }
   const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
-  await until(() => { expect(image(app, slot).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toContain("LiquiDeck can't find its deck at"); });
+  // The missing-folder picture is a whole visible-key outcome, not merely
+  // the first paced send. Finish it before measuring the recovery replay.
+  await until(() => {
+    for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+      expect(image(app, app.slotAt({ kind: "key", row, column })).replace(/<[^>]*>/g, " ").replace(/\s+/g, " "))
+        .toContain("LiquiDeck can't find its deck at");
+    }
+  });
+  const priorStatus = await readStatus(parked);
   const before = app.imageCommands.length;
   await rename(parked, p.options.folder);
-  await until(() => { expect(image(app, slot)).toContain(">0<"); });
+  await until(async () => {
+    const restored = await readStatus(p.options.folder);
+    expect(restored?.state).toBe("running");
+    expect(restored?.id).toBe(p.oldId);
+    expect(restored?.at).not.toBe(priorStatus?.at);
+    expect(image(app, slot)).toContain(">0<");
+  });
   expect(app.imageCommands.length - before).toBe(42);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(app.pageRequests).toEqual([]);
@@ -400,9 +414,15 @@ it.each([
   [["Tasks", "Home", "Work"], "Home"],
 ] as const)("reloads same-count pages %j at physical index 1, then swipes and deck navigation agree", async (names, expected) => {
   const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), routeDeck(["Home", "Work", "Tasks"])) });
+  const beforeSwipe = p.app.imageCommands.length;
   p.app.swipe("next");
   const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
-  await until(() => { expect(image(p.app, slot)).toContain("Work:0"); });
+  // Establish the full cached page before measuring the reload; the first
+  // key can finish while other slots still await shared transmission capacity.
+  await until(() => {
+    expect(image(p.app, slot)).toContain("Work:0");
+    expect(p.app.imageCommands.length - beforeSwipe).toBe(42);
+  });
   const cache = p.app.installedProfile;
   const before = p.app.imageCommands.length;
   await writeFile(p.deckModule, routeDeck(names));
