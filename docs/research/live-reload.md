@@ -244,6 +244,14 @@ cannot extend that batch. Cache changes, SDK rejection, worker failure and
 shutdown retain their validation, refusal and late-settlement ownership, without
 raising the push deadline or image budget.
 
+Failure, missing-project and shutdown paths retain cleanup ownership before
+detaching their workers. Each native-termination join keeps its existing
+ten-second bound, while a timeout leaves the same memoized termination result
+owned for later shutdown joins. A later shutdown reports incomplete cleanup
+while that result remains unsettled; thread exit alone is not evidence that
+the owned join completed. Stop remains immediate, with the existing 250 ms
+acknowledgement bound and no additional action-run grace.
+
 ### Other routes considered
 
 - **The plugin exits and the app respawns it.** Restart without the CLI, but it

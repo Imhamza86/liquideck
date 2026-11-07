@@ -1,13 +1,13 @@
 /** Activation must validate the slot cache at its asynchronous handoff boundaries, before acknowledging a replacement. */
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { readCurrent, readStatus } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readStatus } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 
 /** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
@@ -1282,4 +1282,157 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
   const stopping = p.shell.stop().then(() => { stopped = true; });
   await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
   await stopping;
+}, 30_000);
+
+it.each(["failure", "missing"] as const)("retains native termination ownership after %s cleanup times out, across successor output and repeated shutdown", async path => {
+  const p = await installed(async worker => {
+    if (path !== "failure") return;
+    await writeFile(worker, `
+      import { parentPort as failurePort } from 'node:worker_threads';
+      failurePort.on('message', message => {
+        if(message.type==='event' && message.method==='deviceConnected') {
+          failurePort.postMessage({type:'failed',reason:'SENTINEL_ACCEPTED_FAILURE'});
+          failurePort.postMessage({type:'command',id:900002,method:'setKeyImage',args:['owned-key','obsolete-failed-picture']});
+        }
+      });
+      ${await readFile(worker, "utf8")}`);
+  });
+  const accepted = await readStatus(p.config.folder);
+  expect(accepted?.id).toBe(p.oldId);
+  expect(accepted?.state).toBe("running");
+  expect(accepted?.protocol).toBe(PROTOCOL);
+  const result = barrier();
+  const disposed = barrier();
+  let resultSettled = false;
+  let nativeCode: number | undefined;
+  const invocations: Worker[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The real native termination retains each worker's receiver through call().
+  const nativeTerminate = Worker.prototype.terminate;
+  const terminationSpy = vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    invocations.push(this);
+    const nativeResult = nativeTerminate.call(this);
+    if (this !== invocations[0]) return nativeResult;
+    // Actual disposal is observed separately; only the result seen by the
+    // lifecycle owner is held, so thread exit cannot be mistaken for joining.
+    return nativeResult.then(async code => {
+      nativeCode = code;
+      disposed.release();
+      await result.ready;
+      resultSettled = true;
+      return code;
+    });
+  });
+  const nativeSetTimeout = globalThis.setTimeout;
+  const nativeClearTimeout = globalThis.clearTimeout;
+  let clock = 0;
+  const deadlines = new Map<ReturnType<typeof setTimeout>, { readonly due: number; readonly fire: () => void }>();
+  const maintenance = new Map<ReturnType<typeof setTimeout>, { readonly due: number; readonly fire: () => void }>();
+  const timerSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fire, ms, ...args) => {
+    const timer = nativeSetTimeout(fire, ms, ...args);
+    if (invocations.length > 0 && ms === 10_000) {
+      deadlines.set(timer, { due: clock + ms, fire: () => { fire(...args); } });
+    }
+    if (path === "missing" && ms === 5_000) maintenance.set(timer, { due: clock + ms, fire: () => { fire(...args); } });
+    return timer;
+  });
+  const clearSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => {
+    if (typeof timer === "object") { deadlines.delete(timer); maintenance.delete(timer); }
+    nativeClearTimeout(timer);
+  });
+  /** Deliver due lifecycle and watcher callbacks in clock order, preserving their native durations and callbacks. */
+  const advance = (ms: number): void => {
+    const end = clock + ms;
+    for (;;) {
+      const next = [...maintenance, ...deadlines].sort((a, b) => a[1].due - b[1].due)[0];
+      if (next === undefined || next[1].due > end) break;
+      const [timer, deadline] = next;
+      clock = deadline.due;
+      deadlines.delete(timer); maintenance.delete(timer);
+      nativeClearTimeout(timer);
+      deadline.fire();
+    }
+    clock = end;
+  };
+  cleanup.push(async () => {
+    result.release();
+    for (const timer of [...deadlines.keys(), ...maintenance.keys()]) nativeClearTimeout(timer);
+    deadlines.clear(); maintenance.clear();
+    timerSpy.mockRestore(); clearSpy.mockRestore();
+    await p.shell.stop();
+    terminationSpy.mockRestore();
+  });
+  const moved = join(p.root, "detached-live");
+  if (path === "failure") p.events.deviceConnected();
+  else await rename(p.config.folder, moved);
+  await disposed.ready;
+  expect(invocations[0]?.threadId).toBe(-1);
+  expect(nativeCode).toBeDefined();
+  expect(resultSettled).toBe(false);
+  expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
+  await until(() => { expect(deadlines.size).toBe(1); });
+  advance(9_999);
+  expect(p.logs.some(line => line.includes("did not terminate within 10 seconds"))).toBe(false);
+  advance(1);
+  await until(() => { expect(p.logs.some(line => line.includes("did not terminate within 10 seconds"))).toBe(true); });
+  if (path === "failure") {
+    expect((await readStatus(p.config.folder))?.state).toBe("refused");
+    expect((await readStatus(p.config.folder))?.reason).toContain("SENTINEL_ACCEPTED_FAILURE");
+    expect(p.images.some(output => output.image === "obsolete-failed-picture")).toBe(false);
+  } else {
+    await rename(moved, p.config.folder);
+    // Rebind through the existing five-second watcher retry before a short
+    // CLI request; folder recovery must not be mistaken for join ownership.
+    advance(5_000);
+  }
+  // A successor can progress while the detached predecessor's native result
+  // is still outstanding. Its I/O must not erase that cleanup obligation.
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"SUCCESSOR"+String(taps)'));
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect(svg(p.images.at(-1)?.image)).toContain(">SUCCESSOR0<");
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">SUCCESSOR1<"); });
+  const successor = await readStatus(p.config.folder);
+  expect(successor?.protocol).toBe(PROTOCOL);
+  expect(successor?.id).not.toBe(p.oldId);
+  // Cross the serialized queue so any ordinary predecessor retirement has
+  // finished; only the first worker's held native result remains outstanding.
+  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  const nativeCallsBeforeShutdown = invocations.length;
+  expect(deadlines.size).toBe(0);
+  let outcome = "pending";
+  let shutdownError: unknown;
+  const stopping = p.shell.stop().then(
+    () => { outcome = "fulfilled"; },
+    (error: unknown) => { outcome = "rejected"; shutdownError = error; },
+  );
+  await until(() => { expect(outcome !== "pending" || deadlines.size > 0).toBe(true); });
+  const diagnostics = JSON.stringify({ outcome, deadlines: deadlines.size, clock, resultSettled, nativeCode, nativeThread: invocations[0]?.threadId, nativeCalls: invocations.filter(worker => worker === invocations[0]).length, logs: p.logs });
+  expect(outcome, diagnostics).toBe("pending");
+  expect(deadlines.size, diagnostics).toBe(1);
+  expect(invocations, diagnostics).toHaveLength(nativeCallsBeforeShutdown);
+  advance(9_999);
+  expect(outcome).toBe("pending");
+  expect(resultSettled).toBe(false);
+  advance(1);
+  await stopping;
+  expect(outcome).toBe("rejected");
+  expect(shutdownError).toBeInstanceOf(AggregateError);
+  if (!(shutdownError instanceof AggregateError)) throw new Error("Unsettled cleanup must be reported as incomplete shutdown.");
+  expect(shutdownError.errors.map(String)).toEqual(["Error: The detached deck worker did not terminate within 10 seconds."]);
+  expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
+  const beforeRelease = [...p.images];
+  const logsBeforeRelease = [...p.logs];
+  const statusBeforeRelease = await readStatus(p.config.folder);
+  result.release();
+  await p.shell.stop();
+  expect(resultSettled).toBe(true);
+  expect(deadlines.size).toBe(0);
+  expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
+  expect(invocations.every(worker => worker.threadId === -1)).toBe(true);
+  expect(p.images).toEqual(beforeRelease);
+  expect(await readStatus(p.config.folder)).toEqual(statusBeforeRelease);
+  await p.shell.stop();
+  expect(p.logs).toEqual(logsBeforeRelease);
+  expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
 }, 30_000);

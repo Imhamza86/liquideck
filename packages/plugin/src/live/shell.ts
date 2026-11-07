@@ -160,7 +160,11 @@ class DeckWorker {
     });
   }
 
-  /** Give abort-aware code a stop signal, then reclaim everything it leaked. */
+  /**
+   * Stop immediately and join the memoized native result within each caller's
+   * bound. A join timeout leaves that result pending; the lifecycle owner must
+   * retain this worker for later joins, independently of thread exit.
+   */
   async stop(): Promise<void> {
     this.stopping = true;
     this.lifecycle.abort(new Error("The deck worker stopped."));
@@ -355,7 +359,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     }
   }
 
-  /** A retirement is immediately initiated, awaited and retained for shutdown if termination fails. */
+  /** Own retirement before joining; a failed bounded join retains the same worker/result for later shutdown. */
   async function retire(worker: DeckWorker): Promise<void> {
     retiring.add(worker);
     try { await worker.stop(); retiring.delete(worker); }
@@ -376,9 +380,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await refusalStatus(id, reason);
   }
 
-  /** Detach a crashed accepted worker immediately, then report it before examining the next request. */
+  /** Own a failed accepted worker before detaching its surface, then report it before the next request. */
   function workerFailed(error: Error, source: DeckWorker): void {
     if (stopped || source !== active || source !== accepted || activeId === undefined) return;
+    retiring.add(source);
     failedGeneration = { source, id: activeId, reason: error.message };
     active = undefined;
     accepted = undefined;
@@ -392,7 +397,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (failed === undefined) return;
     failedGeneration = undefined;
     try { await refuse(failed.id, failed.reason); }
-    finally { await failed.source.stop(); }
+    finally { await retire(failed.source); }
   }
 
   /** A missing project is visible without core, including when the last deck's code is unavailable. */
@@ -403,10 +408,13 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     retryWatcher();
     if (missingImage !== undefined) return;
     const old = active;
+    // Register cleanup ownership before clearing the last surface reference;
+    // a bounded join may fail without settling the native termination result.
+    const retirement = old === undefined ? undefined : retire(old);
     active = undefined;
     accepted = undefined;
     activeId = undefined;
-    await old?.stop();
+    await retirement;
     const lines = ["LiquiDeck can't find", "its deck at", ...(options.folder.match(/.{1,24}/g) ?? [])];
     const text = lines.map((line, index) => `<tspan x="4" y="${String(18 + index * 12)}">${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</tspan>`).join("");
     const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><rect width="144" height="144" fill="black"/><text fill="white" font-size="9">${text}</text></svg>`).toString("base64");
@@ -459,7 +467,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       candidate = new DeckWorker(join(options.folder, id, "worker.js"), options, take, workerFailed);
       stage.worker = candidate;
       await candidate.mounted;
-      if (isStopped()) { preparing = undefined; await candidate.stop(); return; }
+      if (isStopped()) {
+        const retirement = retire(candidate);
+        preparing = undefined;
+        await retirement;
+        return;
+      }
       validateAppearances();
       // The old surface stops receiving inputs and outputs at replay, but its
       // worker is kept alive until commitment so refusal can restore its state.
@@ -637,9 +650,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       watcher?.close();
       await work;
       const old = active;
+      // Transfer the last surface owner before detachment; only a successful
+      // native join may remove a worker from this shutdown-owned set.
+      if (old !== undefined) retiring.add(old);
       active = undefined;
       transmission.stop();
-      if (old !== undefined) retiring.add(old);
       const failures: unknown[] = [];
       for (const worker of retiring) {
         try { await worker.stop(); retiring.delete(worker); }
