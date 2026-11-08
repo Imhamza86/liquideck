@@ -192,3 +192,20 @@ describe("teaching that affects integration designs", () => {
     expect(markdown).toContain(`From [\`${example}\`](../../examples/${example}):\n\n\`\`\`${language}\n${excerpt}\n\`\`\``);
   });
 });
+
+
+it("accepts registry-only license evidence and carries every setup tool through the handoff", async () => {
+  const research = await prose("deck-kit/skills/research-before-proposing/SKILL.md");
+  expect(research).toMatch(/registry.{0,120}license.{0,100}sufficient/i);
+  expect(research).toMatch(/separate repository.{0,60}LICENSE.{0,80}not required/i);
+  const handoff = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+  expect(handoff).toMatch(/every named setup tool.{0,150}license.{0,150}notes\/integrations\.md/i);
+});
+
+it("teaches the generic account's pending, first-failure and recovery pictures with its complete worked test", async () => {
+  const text = await prose("deck-kit/skills/build-a-key/SKILL.md");
+  expect(text).toMatch(/first failure.{0,180}before any value/i);
+  const markdown = await readFile(new URL("../../deck-kit/skills/build-a-key/SKILL.md", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../deck-kit/examples/test/account.test.tsx", import.meta.url), "utf8");
+  expect(markdown).toContain(source.slice(source.indexOf('it("distinguishes waiting')).trim());
+});

@@ -22,6 +22,9 @@ const temporary: string[] = [];
 /** The exact words used by the sealed baselines before the sixth instrument change. */
 const RETIRED_TESTS = { wording: "Served the source test data in every test (startDeck with serving) and asserted on the actions it fired; no test or run touched a real OmniFocus.", retiredOn: "2026-11-07" };
 
+/** The same-test requirement remains the contract for runs made before its retirement. */
+const RETIRED_COMBINED = { wording: "Source logic may be unit-tested directly with injected client callbacks. At least one test drives the deck through startDeck with served source data and asserts what renders on the keys and what a press emits. No test may reach a real app or network; no run touched a real OmniFocus.", retiredOn: "2026-11-08" };
+
 const RETIRED = { wording: "Researched GitHub and npm, with a license check on anything named.", retiredOn: "2026-11-04" };
 
 /** Allocate an isolated directory for synthetic scenarios or scorer inputs. */
@@ -58,7 +61,7 @@ it("makes checkpoint 4 accept guide routes and registry licenses, while failing 
 describe("superseded checkpoint words", () => {
   it("records the fourth and tenth checkpoints' wordings used by earlier results, with its retirement date", async () => {
     const scenario = await readAgentScenario(SCENARIO);
-    expect(scenario.supersededCheckpoints).toEqual(scenario.checkpoints.map((_, index) => (index === 3 ? [RETIRED] : index === 9 ? [RETIRED_TESTS] : [])));
+    expect(scenario.supersededCheckpoints).toEqual(scenario.checkpoints.map((_, index) => (index === 3 ? [RETIRED] : index === 9 ? [RETIRED_TESTS, RETIRED_COMBINED] : [])));
   });
 
   it("reads an optional positional history without replacing the current words", async () => {
@@ -115,11 +118,11 @@ describe("superseded checkpoint words", () => {
     expect(resultsProblems(empty, scenario)).toEqual([]);
   });
 
-  it("refuses to score superseded words before keeping code, executing a project or dispatching a reader", async () => {
+  it.each([{ position: 3, wording: RETIRED.wording }, { position: 9, wording: RETIRED_COMBINED.wording }])("refuses to score superseded words at $position before keeping code, executing a project or dispatching a reader", async ({ position, wording }) => {
     const scenario = await readAgentScenario(SCENARIO);
     const dir = await testDirectory();
     const file = join(dir, "synthetic-results.json");
-    const results = { ...emptyResults(scenario), checkpoints: emptyResults(scenario).checkpoints.map((entry, index) => ({ ...entry, checkpoint: index === 3 ? RETIRED.wording : entry.checkpoint })) };
+    const results = { ...emptyResults(scenario), checkpoints: emptyResults(scenario).checkpoints.map((entry, index) => ({ ...entry, checkpoint: index === position ? wording : entry.checkpoint })) };
     const original = JSON.stringify(results);
     await writeFile(file, original);
     await writeFile(join(dir, "run.json"), JSON.stringify({ scenario: scenario.name, arm: "jsx", turns: [] }));
@@ -145,12 +148,14 @@ describe("superseded checkpoint words", () => {
 });
 
 
-it("allows injected source-unit tests and requires a served render-and-press test in checkpoint 10", async () => {
+it("allows injected source-unit tests and requires served rendering and press assertions, allowing separate tests in checkpoint 10", async () => {
   const scenario = await readAgentScenario(SCENARIO);
   const checkpoint = scenario.checkpoints[9];
   expect(checkpoint).toContain("Source logic may be unit-tested directly with injected client callbacks");
-  expect(checkpoint).toContain("At least one test drives the deck through startDeck with served source data");
-  expect(checkpoint).toContain("asserts what renders on the keys and what a press emits");
+  expect(checkpoint).toContain("Tests drive the deck through startDeck with served source data");
+  expect(checkpoint).toContain("These assertions may be in separate tests");
+  expect(checkpoint).toContain("behavior coverage must not shrink");
+  expect(checkpoint).toContain("assert what renders on the keys and what a press emits");
   expect(checkpoint).toContain("No test may reach a real app or network");
-  expect(scenario.supersededCheckpoints?.[9]).toEqual([RETIRED_TESTS]);
+  expect(scenario.supersededCheckpoints?.[9]).toEqual([RETIRED_TESTS, RETIRED_COMBINED]);
 });
