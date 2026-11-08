@@ -1,12 +1,22 @@
 # Whole-deck readiness and proposed next study
 
-**Status: audit complete at `b343b7351c9fcecab3edc1c3b8978daa515a9611`; run not approved or launched.**
+**Status: audit at `b343b7351c9fcecab3edc1c3b8978daa515a9611`; prospective contract and run plan accepted on 2026-11-08; launch awaits prerequisite gates.**
 The lead authorized a documentation-only readiness audit on 2026-11-08,
 including first-failure teaching and setup-tool handoff observations, and
 requires the proposed checklist/reader-input changes and budget to return
 for decision before launch. A separate count-key calibration was declined.
-This document proposes those decisions; it changes no canonical ask,
-checklist, reading question, runner, API, package or historical result.
+The lead subsequently accepted the proposed contract, coverage limit and
+US$25 soft allowance exactly: stop subject continuation at returned US$15,
+reserve US$10 for the reader, record a first-turn overshoot and read only
+gradable code. No safe-observer or hard-cap redesign is required first.
+Protocol/instrument work precedes observer/integrity work, then sealed
+no-model rehearsal and frozen-input audit; launch is authorized once those
+pass unless the accepted contract changes. Publication remains Mike's.
+The original audit changed no canonical inputs. The first prerequisite now
+applies the accepted prospective contract in
+[`grading/protocol.md`](../../scenarios/whole-deck/grading/protocol.md);
+the audit findings below still describe the pinned pre-change snapshot.
+No ask, original delivery item, historical result or public API is changed.
 
 ## Conclusion and authority
 
@@ -25,7 +35,7 @@ and [the legibility phase](../legibility-phase.md#measurement), with
 [255 delivery items](../../scenarios/whole-deck/grading/checklist.json) and
 [22 reading questions](../../scenarios/whole-deck/grading/reading-test.json)
 as the preserved behavior corpus. The existing
-[grading protocol](../../scenarios/whole-deck/grading/protocol.md) governs
+[grading protocol](../../scenarios/whole-deck/grading/history/protocol.md) governs
 historical scores, but conflicts with the phase's observed-truth rule for
 a new prediction study. The current [process](../process.md) governs gates.
 Accepted subsequent decisions preserved here are: narrow client-derived
@@ -91,7 +101,7 @@ These tests establish framework contracts, not a completed whole-deck build.
 
 The [phase](../legibility-phase.md) lines 432–444 and 519–528 requires
 predictions against observed test-deck behavior, not the grader's reading.
-The whole-deck [protocol](../../scenarios/whole-deck/grading/protocol.md)
+The whole-deck [protocol](../../scenarios/whole-deck/grading/history/protocol.md)
 lines 23–27 says never to run the build, and lines 128–153 asks a grader to
 write build truth from code. The implementation follows that old protocol:
 [`whole-deck.ts`](../../scripts/evals/whole-deck.ts) lines 1–23 dispatches
@@ -268,7 +278,7 @@ was observed (see [`judge.ts`](../../scripts/evals/judge.ts) lines 154–168).
 
 ### F7 — Reader material has an explicit scope ambiguity
 
-The whole-deck [protocol](../../scenarios/whole-deck/grading/protocol.md)
+The whole-deck [protocol](../../scenarios/whole-deck/grading/history/protocol.md)
 lines 128–132 permits only authored `src/`, `test/` and stripped questions.
 The [reader role](../../deck-kit/agents/reader.md) line 21 explicitly permits
 installed framework declarations and points to the frozen external model
@@ -297,7 +307,7 @@ for the lead to accept, not an assertion that it already governs historical
 runs. Retain the exact resulting role, tool configuration and question
 payload in the frozen input manifest. Do not edit any of them in this audit.
 
-## Proposed prospective study contract (lead decision required)
+## Accepted prospective study contract (lead decision recorded above)
 
 ### Inputs and checkpoints
 
@@ -476,6 +486,10 @@ change public drawing APIs just to fit a grader.
 
 ### Required PR chain and launch decision
 
+The lead accepted step 1, including the soft budget and coverage limit. The
+remaining prerequisite gates still govern launch; the original proposal
+steps below retain the decision substance and do not imply they ran.
+
 1. Approve or revise this prospective contract: exact note paths,
    fully-specified persona interpretation, original 255 plus separate uptake
    item, extended checkpoints, RT23, F7's exact reader material and context,
@@ -510,8 +524,9 @@ change public drawing APIs just to fit a grader.
    account/config material and dependency caches. Results publication is a
    separate owner-authorized PR, never implied by permission to run.
 
-The launch proposal deliberately returns both substantive changes and
-uncertainty to the lead. There is no new API/package implementation, paid
+The lead accepted the substantive changes and disclosed uncertainties
+above. Later prerequisite implementations must satisfy them before launch.
+There is no new API/package implementation, paid
 call, live-app validation, archive publication or historical score change
 in this audit. Local repository checks validate document integration only;
 they cannot prove the proposed observer, run budget or authored whole deck.

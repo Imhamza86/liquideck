@@ -36,6 +36,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 
+import { readWholeDeckStudy } from "./whole-deck-protocol.ts";
+import type { WholeDeckStudy } from "./whole-deck-protocol.ts";
+
 import { isCleanRelativePath, isRecord, isStringList, SCENARIO_FILE } from "../fixtures/scenario.ts";
 
 /**
@@ -177,6 +180,8 @@ export interface WholeDeckScenario extends ScenarioBase {
   readonly readingTest: string;
   /** The grading protocol a grader follows, relative to the scenario's directory. */
   readonly protocol: string;
+  /** Prospective instrument metadata; absent only for earlier synthetic/archive contracts. */
+  readonly study?: WholeDeckStudy;
 }
 
 /** One agent-driven scenario, as read from its `scenario.json`. */
@@ -343,7 +348,8 @@ export async function readAgentScenario(dir: string): Promise<AgentScenario> {
       }
       instruments[field] = path;
     }
-    return { ...base, grading, ...instruments };
+    const study = await readWholeDeckStudy(dir, raw["study"], checkpoints, allowedPaths);
+    return { ...base, grading, ...instruments, study };
   }
   if (grading !== "count-keys") {
     return fail('"grading" must be "count-keys" or "whole-deck".');

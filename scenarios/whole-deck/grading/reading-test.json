@@ -766,11 +766,26 @@
         "G13-04"
       ],
       "ifChanged": "If the build reports the strip cuts the title, score strip 2 against its rule (e.g. the first 16 characters and `…`)."
+    },
+    {
+      "id": "RT23",
+      "kind": "predict",
+      "groups": [
+        "G03",
+        "G18"
+      ],
+      "setup": "Fresh deck at Monday 2 November 2026 10:40:00. All other app sources have their Normal data. OmniFocus has never answered. Observe the past-due ring; its first refresh then fails with `OmniFocus is not running`; then its next refresh serves Normal OmniFocus data.",
+      "question": "What does the past-due ring (Work 1,6) show while waiting, after that first failure, and after the first successful refresh, and what actions have fired?",
+      "parts": {
+        "shows": 3,
+        "fires": 1
+      },
+      "truth": "Observed only: retain the three recording-world snapshots and cumulative dispatches from the delivered sequence. No grader-written answer key."
     }
   ],
   "counts": {
-    "questions": 22,
+    "questions": 23,
     "cross": 10,
-    "predict": 12
+    "predict": 13
   }
 }

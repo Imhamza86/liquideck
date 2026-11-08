@@ -41,6 +41,8 @@ import { assertObserverCwd, OBSERVER_CWD } from "./subject-end.ts";
 import { checkKeys, inScoringZone, locateKeys, observe } from "./truth.ts";
 import type { DeliveredEvent, Located, Observation } from "./truth.ts";
 import type { GradeTotals } from "./whole-deck.ts";
+import type { ReaderScope } from "./claude.ts";
+import { verifyWholeDeckReader } from "./whole-deck-reader.ts";
 
 /** The finished deck as the runner loaded it, with the keys found on a count-keys run. */
 export interface JudgedDeck {
@@ -151,12 +153,21 @@ export function scoreQuestions(scenario: CountKeysScenario, located: Located, ob
  * @returns The reply as parsed JSON, and a line describing the dispatch for the results.
  * @throws Error when the dispatch fails or its reply cannot be read.
  */
-export async function dispatchReader(paths: RunPaths, model: string, prompt: string, schema: unknown): Promise<{ reply: unknown; dispatch: string }> {
+export async function dispatchReader(paths: RunPaths, model: string, prompt: string, schema: unknown, scope?: ReaderScope): Promise<{ reply: unknown; dispatch: string }> {
+  // A real current whole-deck run cannot fall back to the subject's broader
+  // role. Synthetic count-key helper calls may have no run record at all.
+  const recorded: unknown = await readFile(paths.record, "utf8").then((text) => { const value: unknown = JSON.parse(text); return value; }, (error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (isRecord(recorded) && recorded["scenario"] === "whole-deck" && recorded["arm"] === "jsx" && scope === undefined) throw new Error("A current whole-deck run requires its prepared whole-deck reader scope.");
+  if (isRecord(recorded) && recorded["scenario"] === "whole-deck" && recorded["arm"] === "jsx" && scope !== undefined && recorded["readerContextSha256"] !== scope.contextSha256) throw new Error("The supplied scope does not match the prepared reader context digest.");
+  const targetPrompt = `Read only the study project at this absolute path: ${paths.project}. Use absolute target paths for every read.\n\n${prompt}`;
+  if (scope !== undefined) await verifyWholeDeckReader(paths, scope, targetPrompt);
   await mkdir(paths.reader, { recursive: true });
   assertObserverCwd();
-  const targetPrompt = `Read only the study project at this absolute path: ${paths.project}. Use absolute target paths for every read.\n\n${prompt}`;
   await writeFile(join(paths.reader, "prompt.md"), targetPrompt);
-  const output = await runClaude(readerArgs(paths, model, schema), { cwd: OBSERVER_CWD, env: sessionEnv(paths.readerConfig, paths.readerHome), input: targetPrompt });
+  const output = await runClaude(readerArgs(paths, model, schema, undefined, scope), { cwd: OBSERVER_CWD, env: { ...sessionEnv(paths.readerConfig, paths.readerHome), ...(scope === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }) }, input: targetPrompt });
   await writeFile(join(paths.reader, "result.json"), output.stdout);
   if (output.code !== 0) {
     throw new Error(`the reader's dispatch exited ${String(output.code)}:\n${output.stderr || output.stdout}`);
