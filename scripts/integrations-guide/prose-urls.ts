@@ -29,7 +29,7 @@ interface QuotedSpan {
 interface ProseContext {
   /** Independent labels/parentheses enclosing the current source position. */
   readonly containers: string[];
-  /** Paired emphasis opened in prose, ordered from outermost to innermost. */
+  /** Individual paired delimiter units, so one run can close in separate pieces. */
   readonly emphasis: string[];
   /** The currently enclosing quote/code/angle span, if one has a matching close. */
   quoted: QuotedSpan | undefined;
@@ -146,16 +146,18 @@ function proseEmphasis(text: string, start: number, end: number, emphasis: strin
   const before = text[start - 1];
   const after = text[end];
   const canClose = before !== undefined && !/\s/.test(before) && (!marker.startsWith("_") || !WORD_CHARACTER.test(after ?? ""));
-  let remaining = marker;
+  let remaining = marker.length;
   if (canClose) {
-    for (let active = emphasis.at(-1); active !== undefined && remaining.startsWith(active); active = emphasis.at(-1)) {
+    while (remaining > 0 && emphasis.at(-1) === marker[0]) {
       emphasis.pop();
-      remaining = remaining.slice(active.length);
+      remaining -= 1;
     }
   }
   const canOpen = after !== undefined && !/\s/.test(after) && (!marker.startsWith("_") || !WORD_CHARACTER.test(before ?? ""));
-  if (canOpen && remaining !== "") {
-    emphasis.push(remaining);
+  if (canOpen) {
+    for (let count = 0; count < remaining; count += 1) {
+      emphasis.push(marker[0] ?? "");
+    }
   }
 }
 
@@ -216,9 +218,8 @@ function readUrlToken(text: string, start: number, context: ProseContext): UrlTo
   if (context.quoted?.delimiter.startsWith("`") === true || context.quoted?.delimiter === ">") {
     return { value: bare, end };
   }
-  const closing = context.emphasis.at(-1);
-  const emphasis = closing === undefined ? -1 : emphasisEnd(bare, closing);
-  if (closing !== undefined && emphasis !== -1) {
+  const emphasis = emphasisEnd(bare, context.emphasis);
+  if (emphasis !== -1) {
     return { value: bare.slice(0, emphasis).replace(TRAILING_PROSE_PUNCTUATION, ""), end: start + emphasis };
   }
   return { value: bare.replace(TRAILING_PROSE_PUNCTUATION, ""), end };
@@ -269,6 +270,9 @@ function bareUrlEnd(text: string, start: number, closingContainer: string | unde
     if (!inQuery && nested.length === 0 && character !== undefined && /[<>"'`]/.test(character)) {
       return index;
     }
+    if (character === "<" && nested.length === 0 && htmlTagBoundary(text, index)) {
+      return index;
+    }
     if (character === "(" || character === "[") {
       nested.push(character === "(" ? ")" : "]");
     } else if (character === ")" || character === "]") {
@@ -282,14 +286,64 @@ function bareUrlEnd(text: string, start: number, closingContainer: string | unde
   return ceiling;
 }
 
-/** Closing emphasis can precede more prose, but an underscore cannot cut an identifier between words. */
-function emphasisEnd(candidate: string, closing: string): number {
-  for (let index = candidate.indexOf(closing); index !== -1; index = candidate.indexOf(closing, index + 1)) {
-    if (!closing.endsWith("_") || !WORD_CHARACTER.test(candidate[index + closing.length] ?? "")) {
-      return index;
+/**
+ * A closing run can consume any number of the still-open delimiter units.
+ * Surplus underscores stay in the URI name; internal/escaped markers do not
+ * close emphasis. Literal targets bypass this prose-only interpretation.
+ */
+function emphasisEnd(candidate: string, active: readonly string[]): number {
+  const marker = active.at(-1);
+  if (marker === undefined) {
+    return -1;
+  }
+  let available = 0;
+  for (let index = active.length - 1; active[index] === marker; index -= 1) {
+    available += 1;
+  }
+  for (let index = candidate.indexOf(marker); index !== -1; index = candidate.indexOf(marker, index + 1)) {
+    let escapes = 0;
+    for (let before = index - 1; candidate[before] === "\\"; before -= 1) {
+      escapes += 1;
     }
+    let end = index + 1;
+    while (candidate[end] === marker) {
+      end += 1;
+    }
+    if (escapes % 2 === 0 && (marker !== "_" || !WORD_CHARACTER.test(candidate[end] ?? ""))) {
+      return index + (marker === "_" ? Math.max(0, end - index - available) : 0);
+    }
+    index = end - 1;
   }
   return -1;
+}
+
+/**
+ * Closed tag-shaped HTML separates prose even after a query. This recognizes
+ * lexical tags, not an HTML tree; quoted attributes are opaque. Angle URL
+ * strings (whose scheme colon follows the name), encoded markup, and markup
+ * inside a literal/balanced URI payload do not become HTML boundaries here.
+ */
+function htmlTagBoundary(text: string, start: number): boolean {
+  const head = /^<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])/.exec(text.slice(start));
+  if (head === null) {
+    return false;
+  }
+  let quoted: string | undefined;
+  for (let index = start + head[0].length; index < text.length; index += 1) {
+    const character = text[index];
+    if (quoted !== undefined) {
+      if (character === quoted) {
+        quoted = undefined;
+      }
+    } else if (character === '"' || character === "'") {
+      quoted = character;
+    } else if (character === "<") {
+      return false;
+    } else if (character === ">") {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** ASCII emphasis markers can wrap a URL; escapes and intraword underscores do not establish a wrapper. */

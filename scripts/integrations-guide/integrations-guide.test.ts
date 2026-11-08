@@ -174,6 +174,18 @@ describe("findMentions", () => {
     expect(findMentions(guide({ "a.md": text })).map((mention) => mention.name)).toEqual(["ofocus", "one.tool_2-name_"]);
   });
 
+  it("closes a delimiter run in separate pieces before the following unwrapped URL", () => {
+    const text = "***https://npmjs.com/package/ofocus* is useful** and https://npmjs.com/package/one.tool_2-name_";
+    expect(findMentions(guide({ "a.md": text })).map((mention) => mention.name)).toEqual(["ofocus", "one.tool_2-name_"]);
+  });
+
+  it.each([
+    "*https://npmjs.com/package/zod\\*",
+    "***https://npmjs.com/package/zod\\* is useful**",
+  ])("does not strip an escaped closing marker into a different URL identity: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([]);
+  });
+
   it.each([
     "\\_See https://npmjs.com/package/one.tool_2-name_",
     "word_See https://npmjs.com/package/one.tool_2-name_",
@@ -392,6 +404,8 @@ describe("checkGuide and the report", () => {
     "_See\nhttps://npmjs.com/package/ofocus_",
     "__See https://npmjs.com/package/ofocus__",
     "**See _the page https://npmjs.com/package/ofocus_**",
+    "___https://npmjs.com/package/ofocus_ is useful__",
+    "___https://npmjs.com/package/ofocus__ is useful_",
   ])("passes a listed package when emphasis starts before its preceding prose: %s", async (prose) => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
     expect(reportOk(report)).toBe(true);
@@ -427,6 +441,11 @@ describe("checkGuide and the report", () => {
     "__See https://npmjs.com/package/zod__",
     "**See _the page https://npmjs.com/package/zod_**",
     "_See **the page https://npmjs.com/package/zod**_",
+    "***https://npmjs.com/package/zod* is useful**",
+    "***https://npmjs.com/package/zod** is useful*",
+    "___https://npmjs.com/package/zod_ is useful__",
+    "___https://npmjs.com/package/zod__ is useful_",
+    "***See https://npmjs.com/package/zod* is useful**",
     "| Link |\n| --- |\n|https://npmjs.com/package/zod|",
     "| First | Second |\n| --- | --- |\n|https://example.test/|https://npmjs.com/package/zod|",
     "First | Second\n--- | ---\nhttps://example.test/|https://npmjs.com/package/zod",
@@ -489,11 +508,26 @@ describe("checkGuide and the report", () => {
     { prose: '"https://example.test/?next=(https://npmjs.com/package/lodash) then https://npmjs.com/package/zod"', names: ["zod"] },
     { prose: '"https://example.test/?next=(https://npmjs.com/package/lodash) text https://example.test/?x=1"[https://npmjs.com/package/zod]', names: ["zod"] },
     { prose: "_See https://npmjs.com/package/ofocus and https://npmjs.com/package/zod_", names: ["zod"] },
+    { prose: "***https://npmjs.com/package/ofocus* and https://npmjs.com/package/zod**", names: ["zod"] },
     { prose: "**See https://example.test/?next=(https://npmjs.com/package/lodash) and https://npmjs.com/package/zod**", names: ["zod"] },
   ])("finds each URI token inside surrounding quoted or emphasized prose: $prose", async ({ prose, names }) => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
     expect(reportOk(report)).toBe(false);
     expect(report.unlisted.map((mention) => mention.name)).toEqual(names);
+  });
+
+  it.each([
+    "<p>https://example.test/?x=1</p><p>https://npmjs.com/package/zod</p>",
+    "<div>https://example.test/#fragment</div><span>https://npmjs.com/package/zod</span>",
+    "<p>https://npmjs.com/package/ofocus?x=1</p><p>https://npmjs.com/package/zod</p>",
+    "<p>https://example.test/?x=1<br/>https://npmjs.com/package/zod</p>",
+    "https://example.test/?x=1<br>https://npmjs.com/package/zod",
+    '<p>https://example.test/?x=1</p><a href="https://npmjs.com/package/zod">tool</a>',
+    '<p>https://example.test/?x=1</p><span data-note=">">https://npmjs.com/package/zod</span>',
+  ])("does not let a query-bearing URL consume an independently marked-up URL: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
   });
 
   it.each([
@@ -512,6 +546,12 @@ describe("checkGuide and the report", () => {
     "https://example.test/?next=(https://npmjs.com/package/zod)",
     "<https://npmjs.com/package/ofocus?next=(https://npmjs.com/package/zod)>",
     "`https://npmjs.com/package/ofocus?next=(https://npmjs.com/package/zod)`",
+    "https://example.test/?next=<https://npmjs.com/package/zod>",
+    "https://example.test/?next=%3Cp%3Ehttps://npmjs.com/package/zod%3C%2Fp%3E",
+    '"https://example.test/?html=<p>https://npmjs.com/package/zod</p>"',
+    "`https://example.test/?html=<p>https://npmjs.com/package/zod</p>`",
+    "https://example.test/?next=(<p>https://npmjs.com/package/zod</p>)",
+    "https://example.test/?next=<not-a-tag:https://npmjs.com/package/zod>",
   ])("does not promote foreign or nested URLs while reading Markdown boundaries: %s", async (prose) => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
     expect(reportOk(report)).toBe(true);
