@@ -160,6 +160,15 @@ describe("findMentions", () => {
     expect(findMentions(guide({ "a.md": text }))).toEqual([]);
   });
 
+  it.each([
+    "<https://npmjs.com/package/one.tool(extra)>",
+    "`https://npmjs.com/package/one.tool(extra)`",
+    "[the client](https://npmjs.com/package/one.tool(extra))",
+    "https://npmjs.com/package/one.tool(extra)",
+  ])("does not invent a package from a prefix of a complete URL: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([]);
+  });
+
   it("deduplicates scoped package links with existing mentions and keeps framework packages excluded", () => {
     const text = "Use `@macts/cli` from [npm](https://www.npmjs.com/package/@macts/cli), or `npm install @macts/cli`. The deck uses https://npmjs.com/package/@liquideck/core.";
     expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "@macts/cli", file: "a.md" }]);
@@ -395,6 +404,30 @@ describe("checkGuide and the report", () => {
   });
 
   it.each([
+    "[https://example.test/][https://npmjs.com/package/zod]",
+    "[site https://example.test/][https://npmjs.com/package/zod]",
+    "[https://npmjs.com/search?q=client][https://npmjs.com/package/zod]",
+    "[https://npmjs.com/package/ofocus?activeTab=readme][https://npmjs.com/package/zod]",
+    "[tool https://npmjs.com/package/ofocus?activeTab=readme][https://npmjs.com/package/zod]",
+    "[https://example.test/?next=[https://npmjs.com/package/lodash]][https://npmjs.com/package/zod]",
+    "<https://example.test/?next=(https://npmjs.com/package/lodash)><https://npmjs.com/package/zod>",
+  ])("finds an independently bounded URL after a non-package or query-bearing URL: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
+  it.each([
+    '"See https://npmjs.com/package/zod"',
+    "Use `the page https://npmjs.com/package/zod`.",
+    "<p>https://npmjs.com/package/zod</p>",
+  ])("keeps existing prose delimiter boundaries when the URL follows other text: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
+  it.each([
     "**https://example.test/?next=https://npmjs.com/package/zod**",
     "https://example.test/?next=[https://npmjs.com/package/zod]",
     "https://npmjs.com/search?q=[https://npmjs.com/package/zod]",
@@ -402,6 +435,14 @@ describe("checkGuide and the report", () => {
     "`https://npmjs.com/package/ofocus?next=other|https://npmjs.com/package/zod`",
     "<https://example.test/?next=https://npmjs.com/package/zod>",
     "| Link |\n| --- |\n|https://example.test/?next=other\\|https://npmjs.com/package/zod|",
+    "<https://example.test/?next=(https://npmjs.com/package/zod)>",
+    "`https://example.test/?next=(https://npmjs.com/package/zod)`",
+    '"https://example.test/?next=(https://npmjs.com/package/zod)"',
+    "[the site](https://example.test/?next=(https://npmjs.com/package/zod))",
+    "[https://example.test/?next=(https://npmjs.com/package/zod)]",
+    "https://example.test/?next=(https://npmjs.com/package/zod)",
+    "<https://npmjs.com/package/ofocus?next=(https://npmjs.com/package/zod)>",
+    "`https://npmjs.com/package/ofocus?next=(https://npmjs.com/package/zod)`",
   ])("does not promote foreign or nested URLs while reading Markdown boundaries: %s", async (prose) => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
     expect(reportOk(report)).toBe(true);
