@@ -48,16 +48,20 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
   console.error('usage: node scripts/evals/turn.ts <run-dir> "<what the user says>" | --sentence <n, from 1>');
   process.exitCode = 2;
 } else {
-  await beginScoring(paths);
   const { model } = scenario;
   const startedAt = new Date();
   const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown> } = { problems: [] };
+  const env = agentSessionEnv(paths);
   // The temporary root is under /tmp, which the system may have emptied since the run was prepared.
   await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
   const settings = agentSettings(await sandboxPlaces(paths));
-  const output = await runClaude(agentArgs(paths, model, record.sessionId, settings), {
+  const args = agentArgs(paths, model, record.sessionId, settings);
+  // Failed launch prerequisites leave earlier scoring valid. Once a prepared
+  // turn reaches its launcher, its possible writes retire that old receipt.
+  await beginScoring(paths);
+  const output = await runClaude(args, {
     cwd: paths.project,
-    env: agentSessionEnv(paths),
+    env,
     input: line,
     onLine: (text) => {
       const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);
