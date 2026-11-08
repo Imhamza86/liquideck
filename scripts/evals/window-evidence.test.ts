@@ -63,7 +63,7 @@ it.each([
   }, keys);
   const located = await locateKeys(deck, scenario);
   expect(located.keys.get("dueSoon")?.count).toMatchObject({ by: "dated", wholeList: true });
-  const claim = await inScoringZone(() => ({ state: "dueSoon", source: "tasks", field: ["dueSoon"], label: "NEXT 2 DAYS", start: midnight(deckInstant(), 1).getTime(), end: midnight(deckInstant(), 3).getTime(), inclusiveEnd: false }));
+  const claim = await inScoringZone(() => Promise.resolve({ state: "dueSoon", source: "tasks", field: ["dueSoon"], label: "NEXT 2 DAYS", start: midnight(deckInstant(), 1).getTime(), end: midnight(deckInstant(), 3).getTime(), inclusiveEnd: false }));
   expect.soft(located.pendingWindows).toEqual([claim]);
   expect.soft(located.problems).toEqual([]);
   const checked = await checkKeys(deck, scenario, located);
