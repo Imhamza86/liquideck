@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OPENING, RIGHT_RULES, counting, midnight, source, standIn } from "./stand-in-deck.ts";
 import type { CountOf, Rule, Rules, StandInKey } from "./stand-in-deck.ts";
 import type { CountKeysScenario } from "./scenario.ts";
+import { claimsWindow, namedWindow } from "./named-window.ts";
 import { observeQuestions } from "./judge.ts";
 import { checkKeys, deckInstant, inScoringZone, locateKeys } from "./truth.ts";
 import type { LoadedDeck } from "../fixtures/deck.ts";
@@ -629,4 +630,50 @@ describe("explicit hour intervals drive grading and concrete question data", () 
     expect(checked.ok).toBe(false);
     expect(checked.message).toContain("label names");
   });
+});
+
+/** A recognized prefix never turns an unsupported numeric token into a supported integer. */
+describe("complete named-window numeric tokens", () => {
+  const invalid = [
+    "DUE TOMORROW+1.5", "DUE TOMORROW+1e2", "DUE TOMORROW++1", "DUE TOMORROW+-1", "DUE TOMORROW+1day", "DUE TOMORROW+1/2", "DUE TOMORROW+1+1",
+    "NEXT 2.5 DAYS", "NEXT 2e0 DAYS", "NEXT +2 DAYS", "NEXT -2 DAYS", "NEXT 2 DAYSx",
+    "DUE ≤ 48.5H", "DUE ≤ 4.8e1H", "DUE ≤ +48H", "DUE ≤ -48H", "DUE ≤ 48e0H", "DUE ≤ 48Hlater", "DUE ≤ 48H.5",
+  ];
+
+  it.each(invalid)("rejects the complete unsupported claim %s even beside a soon label", async (label) => {
+    expect(claimsWindow(label)).toBe(true);
+    expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
+    const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE SOON · ${label}` } : key);
+    expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(false);
+  });
+
+  it.each(["NEXT 2 DAYS", "next  2  dayS", "DUE TOMORROW + 1", "due tomorrow+0", "DUE ≤ 48H", "due <= 48 hours"])("retains integer, case and spacing support for %s", (label) => {
+    expect(claimsWindow(label)).toBe(true);
+    expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeDefined();
+  });
+
+  it.each(["", ".", ", STALE", " · STALE", " | STALE", ")", "]"])("allows a complete claim followed by the label delimiter %s", (suffix) => {
+    const now = new Date(2026, 10, 2, 10, 40);
+    for (const label of ["NEXT 2 DAYS", "DUE TOMORROW+1", "DUE ≤ 48H"]) {
+      const actual = namedWindow(`${label}${suffix}`, now);
+      const expected = namedWindow(label, now);
+      expect(actual).toBeDefined();
+      expect(actual?.start).toBe(expected?.start);
+      expect(actual?.end).toBe(expected?.end);
+      expect(actual?.inclusiveEnd).toBe(expected?.inclusiveEnd);
+    }
+  });
+});
+
+it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "DUE <= 2 ITEMS", "DUE ≤ 48 POINTS"])("preserves a soon label with unrelated numeric text %s", async (text) => {
+  const label = `DUE SOON · ${text}`;
+  expect(claimsWindow(label)).toBe(false);
+  expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label } : key);
+  expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(true);
+});
+
+it("counts actual time claims independently of unrelated numeric text", async () => {
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "DUE SOON · NEXT 2 TASKS · NEXT 2 DAYS" } : key);
+  expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(true);
 });

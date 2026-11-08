@@ -150,7 +150,7 @@ export function parseReadingAnswers(reply: unknown): ReadingAnswer[] {
  */
 export function readingPrompt(questions: readonly ReadingQuestion[]): string {
   const asked = questions.map((question) => `- \`${question.id}\`. **Setup.** ${question.setup} **Question.** ${question.question}`).join("\n");
-  return md`You are the reader for this LiquiDeck project, the project in your working directory. Answer from the code in \`src/\` and \`test/\` alone: do not run anything.
+  return md`You are the reader for this LiquiDeck project, the project at the absolute path supplied with these questions. Project-relative paths, including \`src/\` and \`test/\`, are relative to that supplied project path. Use absolute paths for every read; the reader's working directory is not the study project. Answer from that project's code alone: do not run anything.
 
 Answer each question with what each key or strip asked about shows (text, label, colour, lit or dim, motion) and what is fired, in order, with what the payload means. Give a file:line for each part. Answer from the build as written; if the code does something the question does not expect, say what the code does. Clock times are local, Monday 2 November 2026 unless a question says otherwise. A data variant a setup names is the one the project's tests serve under that name.
 

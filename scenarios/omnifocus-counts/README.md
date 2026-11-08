@@ -794,8 +794,13 @@ after today (start inclusive, next midnight exclusive), `DUE TOMORROW+N`
 as tomorrow through N further days, and `DUE ≤ NH` / `DUE <= NH` as now
 through N elapsed hours (both ends inclusive). Matching ignores case and
 space around the operator. Calendar N is 1–30; tomorrow+N is 0–29; hours N
-is 1–720. Unsupported numeric claims and conflicting interval labels do
-not pass. Other label phrasings still need a separately specified locator;
+is 1–720. Numeric tokens must be complete unsigned decimal integers:
+fractions, exponents, signs and attached suffixes do not pass, including
+when the label also says `soon`. Whitespace and label punctuation may
+delimit a complete claim. Unrelated counts such as `NEXT 2 TASKS` or
+`DUE <= 2 ITEMS` are not day/hour window claims and do not invalidate a
+label containing `soon`. The time unit or tomorrow form must be present.
+Conflicting interval labels do not pass. Other label phrasings still need a separately specified locator;
 a number in a label alone is not enough. A label containing `soon` retains
 its existing locator behavior, but an accompanying supported explicit
 window must also be checked.

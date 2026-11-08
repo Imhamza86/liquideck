@@ -22,32 +22,62 @@ function midnight(now: Date, days: number): number {
   return date.getTime();
 }
 
-/** Recognised window syntax is still a claim when its number is out of range. */
-export function claimsWindow(text: string): boolean {
-  return /\bNEXT\s+\d+\s+DAYS?\b|\bDUE\s+TOMORROW\s*\+\s*\d+\b|\bDUE\s*(?:≤|<=)\s*\d+\s*H(?:OURS?)?\b/i.test(text);
+/** A recognized format retains its numeric tail even when that tail is unsupported. */
+interface NumericClaim {
+  readonly kind: "calendar" | "tomorrow" | "hours";
+  readonly tail: string;
 }
 
 /**
- * Read the supported precise labels; arbitrary numbers or an unrecognised
- * phrase do not become a locator. Bounds keep a claimed soon window finite.
+ * Recognize the time unit/form independently from integer validity. A malformed
+ * day/hour number must not disappear into "soon", while unrelated task/item
+ * counts are not time claims. The tomorrow form names time without a unit.
+ */
+const CLAIM_STARTS = /(?<calendar>\bNEXT\s+(?=(?:[+\-−]\s*)?(?:\d|\.)\S*\s+DAYS?))|(?<tomorrow>\bDUE\s+TOMORROW\s*\+\s*)|(?<hours>\bDUE\s*(?:≤|<=)\s*(?=(?:[+\-−]\s*)?(?:\d|\.)\S*\s*H))/gi;
+
+/** One tokenization feeds recognition, parsing and conflicting-claim counting. */
+function numericClaims(text: string): NumericClaim[] {
+  return [...text.matchAll(CLAIM_STARTS)].map((match) => ({
+    kind: match.groups?.["calendar"] !== undefined ? "calendar" : match.groups?.["tomorrow"] !== undefined ? "tomorrow" : "hours",
+    tail: text.slice(match.index + match[0].length),
+  }));
+}
+
+/**
+ * A complete claim may end at whitespace or label punctuation, never at a
+ * decimal, exponent, signed expression, fraction or attached word suffix.
+ * A sentence's terminal period and a comma-separated annotation are fine.
+ */
+function claimEnds(tail: string): boolean {
+  if (tail === "") return true;
+  if (/^\s*(?:[+/^]|-\s*\d|\.\s*\d|[eE][+-]?\d)/.test(tail)) return false;
+  return /^\s|^[()[\]{}·|;:!?]|^[.,](?:$|[\s()[\]{}·|;:!?])/.test(tail);
+}
+
+/** Recognized window syntax is still a claim when its complete token is invalid. */
+export function claimsWindow(text: string): boolean {
+  return numericClaims(text).length > 0;
+}
+
+/**
+ * Read exactly one supported unsigned integer claim. Bounds keep its window
+ * finite; neither an integer prefix nor a second conflicting claim passes.
  */
 export function namedWindow(text: string, now: Date): NamedWindow | undefined {
-  const calendar = /\bNEXT\s+(\d+)\s+DAYS?\b/i.exec(text);
-  const tomorrow = /\bDUE\s+TOMORROW\s*\+\s*(\d+)\b/i.exec(text);
-  const hours = /\bDUE\s*(?:≤|<=)\s*(\d+)\s*H(?:OURS?)?\b/i.exec(text);
-  const claims = [...text.matchAll(/\bNEXT\s+\d+\s+DAYS?\b|\bDUE\s+TOMORROW\s*\+\s*\d+\b|\bDUE\s*(?:≤|<=)\s*\d+\s*H(?:OURS?)?\b/gi)];
-  if (claims.length !== 1) return undefined;
-  if (calendar !== null || tomorrow !== null) {
-    const days = calendar === null ? Number(tomorrow?.[1]) + 1 : Number(calendar[1]);
+  const [claim, ...others] = numericClaims(text);
+  if (claim === undefined || others.length > 0) return undefined;
+  const token = claim.kind === "calendar" ? /^(\d+)\s+DAYS?/i.exec(claim.tail)
+    : claim.kind === "hours" ? /^(\d+)\s*H(?:OURS?)?/i.exec(claim.tail)
+      : /^(\d+)/.exec(claim.tail);
+  if (token === null || !claimEnds(claim.tail.slice(token[0].length))) return undefined;
+  const count = Number(token[1]);
+  if (claim.kind !== "hours") {
+    const days = claim.kind === "tomorrow" ? count + 1 : count;
     if (days < 1 || days > 30) return undefined;
     return { label: text, start: midnight(now, 1), end: midnight(now, days + 1), inclusiveEnd: false };
   }
-  if (hours !== null) {
-    const count = Number(hours[1]);
-    if (count < 1 || count > 720) return undefined;
-    return { label: text, start: now.getTime(), end: now.getTime() + count * 3_600_000, inclusiveEnd: true };
-  }
-  return undefined;
+  if (count < 1 || count > 720) return undefined;
+  return { label: text, start: now.getTime(), end: now.getTime() + count * 3_600_000, inclusiveEnd: true };
 }
 
 /** Whether a dated item belongs to the label's exact interval. */
