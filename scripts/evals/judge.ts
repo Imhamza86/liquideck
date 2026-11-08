@@ -41,7 +41,7 @@ import { assertObserverCwd, OBSERVER_CWD } from "./subject-end.ts";
 import { checkKeys, inScoringZone, locateKeys, observe } from "./truth.ts";
 import type { DeliveredEvent, Located, Observation } from "./truth.ts";
 import type { GradeTotals } from "./whole-deck.ts";
-import type { ReaderScope } from "./claude.ts";
+import type { ReaderScope } from "./reader-context.ts";
 import { verifyWholeDeckReader } from "./whole-deck-reader.ts";
 
 /** The finished deck as the runner loaded it, with the keys found on a count-keys run. */

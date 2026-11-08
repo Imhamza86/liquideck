@@ -42,6 +42,8 @@ import { OBSERVER_CWD } from "./subject-end.ts";
 import type { RunPaths } from "./run-dir.ts";
 import type { SessionSettings } from "./session-sandbox.ts";
 import { toolchainEnv } from "./toolchain.ts";
+import { WHOLE_DECK_READER_SETTINGS } from "./reader-context.ts";
+import type { ReaderScope } from "./reader-context.ts";
 
 /**
  * The tools the user's agent may use without a prompt besides its file
@@ -217,27 +219,6 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
     ...(sessionId === undefined ? [] : ["--resume", sessionId]),
   ];
 }
-
-/**
- * Non-managed bootstrap instruction discovery is disabled only for the
- * prospective code reader. Managed policy content is not overridden here;
- * these controls do not prove the absence of every bootstrap instruction.
- */
-export const WHOLE_DECK_READER_SETTINGS = {
-  autoMemoryEnabled: false,
-  claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.claude/rules/**"],
-} as const;
-
-/** A prepared reader-only context and the digest retained with its run identity. */
-export interface ReaderScope {
-  /** Automatic instructions are confined to the prepared reader-only plugin. */
-  readonly pluginDir: string;
-  /** The physical study target whose authored source/tests/declarations are allowed. */
-  readonly project: string;
-  /** The input receipt pinned by preparation, not a digest recomputed at dispatch. */
-  readonly contextSha256: string;
-}
-
 
 /**
  * The arguments for the reader's dispatch: the session runs as

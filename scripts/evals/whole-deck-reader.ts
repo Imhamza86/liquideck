@@ -10,12 +10,21 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
-import { WHOLE_DECK_READER_SETTINGS } from "./claude.ts";
-import type { ReaderScope } from "./claude.ts";
-import type { RunPaths } from "./run-dir.ts";
+import { WHOLE_DECK_READER_SETTINGS } from "./reader-context.ts";
+import type { ReaderScope } from "./reader-context.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
 import { readInstruments, readingPrompt } from "./whole-deck.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
+
+/** Only the preparation paths needed to freeze or verify reader material. */
+interface ReaderPaths {
+  /** Root containing the reader-only plugin and input receipt. */
+  readonly reader: string;
+  /** Subject plugin whose manifest supplies the existing plugin identity. */
+  readonly deckKit: string;
+  /** Absolute path of the study project exposed through approved material roots. */
+  readonly project: string;
+}
 
 /** Only these two plugin files can contribute automatic reader instructions. */
 const READER_FILES = [".claude-plugin/plugin.json", "agents/reader.md"] as const;
@@ -31,7 +40,7 @@ export function readerMaterials(project: string): readonly string[] {
 }
 
 /** Create the separately frozen context during preparation, before a subject or reader exists. */
-export async function freezeWholeDeckReader(paths: RunPaths, scenario: WholeDeckScenario): Promise<ReaderScope> {
+export async function freezeWholeDeckReader(paths: ReaderPaths, scenario: WholeDeckScenario): Promise<ReaderScope> {
   if (scenario.study === undefined) throw new Error("A prospective whole-deck study contract is required for its reader context.");
   const instruments = await readInstruments(scenario);
   const pluginDir = join(paths.reader, "plugin");
@@ -66,7 +75,7 @@ async function contextFiles(dir: string, prefix = ""): Promise<string[]> {
 }
 
 /** Verify the preparation receipt and every automatic instruction before a reader can be launched. */
-export async function verifyWholeDeckReader(paths: RunPaths, scope: ReaderScope, prompt: string): Promise<void> {
+export async function verifyWholeDeckReader(paths: ReaderPaths, scope: ReaderScope, prompt: string): Promise<void> {
   if (scope.project !== paths.project || scope.pluginDir !== join(paths.reader, "plugin")) throw new Error("The frozen reader scope does not name this run.");
   const input = await readFile(join(paths.reader, "input.json"));
   if (digest(input) !== scope.contextSha256) throw new Error("The frozen reader input manifest changed after preparation.");
