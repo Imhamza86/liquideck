@@ -117,6 +117,34 @@ describe("findMentions", () => {
     expect(mentions).toEqual([{ kind: "npm", name: "@macts/omnifocus", file: "a.md" }]);
   });
 
+  it.each([
+    "Use [the client](https://www.npmjs.com/package/ofocus).",
+    "Use https://npmjs.com/package/ofocus for the client.",
+    "See <https://www.npmjs.com/package/ofocus/?activeTab=readme#readme>.",
+  ])("finds an unscoped package explicitly identified by its npm package page: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "ofocus", file: "a.md" }]);
+  });
+
+  it("deduplicates scoped package links with existing mentions and keeps framework packages excluded", () => {
+    const text = "Use `@macts/cli` from [npm](https://www.npmjs.com/package/@macts/cli), or `npm install @macts/cli`. The deck uses https://npmjs.com/package/@liquideck/core.";
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "@macts/cli", file: "a.md" }]);
+  });
+
+  it.each([
+    "https://npmjs.com/",
+    "https://www.npmjs.com/search?q=ofocus",
+    "https://npmjs.com/packages/ofocus",
+    "https://npmjs.com/package/",
+    "https://npmjs.com/package/ofocus/readme",
+    "https://npmjs.com.example/package/ofocus",
+    "https://www.npmjs.com.example/package/ofocus",
+    "https://example.test/package/ofocus",
+    "https://example.test/?next=https://npmjs.com/package/ofocus",
+    "https://npmjs.com:8080/package/ofocus",
+  ])("does not infer a package from an unrelated host or a non-package page: %s", (url) => {
+    expect(findMentions(guide({ "a.md": `See [the documentation](${url}).` }))).toEqual([]);
+  });
+
   it("finds the packages of install commands, inline and fenced, without flags or versions", () => {
     const text = "Run `npm install -g ofocus@0.7.0`.\n\n```bash\npnpm add @ofocus/sdk@^0.8.0 zod # a comment\nnpx @ofocus/mcp\n```\n";
     const names = findMentions(guide({ "a.md": text })).map((mention) => mention.name);
@@ -266,6 +294,24 @@ describe("checkGuide and the report", () => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "Use `@ofocus/sdk`." }), env);
     expect(reportOk(report)).toBe(false);
     expect(formatReport(report)[0]).toBe('integrations-guide: b.md: names npm route "@ofocus/sdk" in prose but no route table lists it.');
+  });
+
+  it("fails when prose links an unscoped npm package without a route row", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "Use [the client](https://www.npmjs.com/package/zod)." }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+    expect(formatReport(report)[0]).toBe('integrations-guide: b.md: names npm route "zod" in prose but no route table lists it.');
+  });
+
+  it("passes an explicitly linked unscoped npm package when its route row resolves", async () => {
+    const table = TABLE.replace("| hand-written |", "| client | npm | `zod` | 4.0.0 | runtime |\n| hand-written |");
+    const report = await checkGuide(guide({ "a.md": table, "b.md": "Use [the client](https://npmjs.com/package/zod)." }), {
+      ...env,
+      registry: registryWith({ "@macts/cli": found("0.2.0"), ofocus: found("0.7.0"), zod: found("4.0.0") }),
+    });
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+    expect(report.verdicts.map((verdict) => ({ name: verdict.row.name, status: verdict.status }))).toContainEqual({ name: "zod", status: "ok" });
   });
 
   it("fails on a malformed row and names the file and the problem", async () => {
