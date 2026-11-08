@@ -98,6 +98,9 @@ const OSASCRIPT = /\bosascript\b/;
 /** URL candidates end at prose/Markdown delimiters; their host and path still need validation. */
 const PROSE_URL = /https?:\/\/[^\s<>()"'`]+/g;
 
+/** Sentence punctuation bounds a bare prose URL without rewriting punctuation within its name. */
+const TRAILING_PROSE_PUNCTUATION = /[.,;:!?]+$/;
+
 /** A package page identifies one whole npm name, optionally followed by a trailing slash. */
 const PACKAGE_PAGE_PATH = /^\/package\/((?:@[^/]+\/)?[^/]+)\/?$/;
 
@@ -241,7 +244,7 @@ export function findMentions(files: GuideFiles): RouteMention[] {
       add({ kind: "npm", name: match[0], file });
     }
     for (const match of text.matchAll(PROSE_URL)) {
-      const name = packagePageName(match[0]);
+      const name = packagePageName(proseUrl(text, match.index, match[0]));
       if (name !== undefined) {
         add({ kind: "npm", name, file });
       }
@@ -259,6 +262,24 @@ export function findMentions(files: GuideFiles): RouteMention[] {
     }
   }
   return mentions;
+}
+
+/**
+ * Bare prose supplies sentence punctuation after the URL, unlike an explicit
+ * Markdown destination, angle autolink or matching quote/code delimiters.
+ * Delimited targets keep their literal identity, including a terminal dot;
+ * bare tokens lose only terminal sentence punctuation, never dots, underscores
+ * or hyphens within the package name. Parentheses alone do not mark a Markdown
+ * destination, so punctuation in a parenthetical sentence is still prose.
+ */
+function proseUrl(text: string, start: number, candidate: string): string {
+  const before = text[start - 1];
+  const after = text[start + candidate.length];
+  const delimited =
+    (before === "(" && text[start - 2] === "]") ||
+    (before === "<" && after === ">") ||
+    ((before === "`" || before === '"' || before === "'") && after === before);
+  return delimited ? candidate : candidate.replace(TRAILING_PROSE_PUNCTUATION, "");
 }
 
 /**

@@ -125,6 +125,20 @@ describe("findMentions", () => {
     expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "ofocus", file: "a.md" }]);
   });
 
+  it.each([".", ",", ";", ":", "!", "?"])("keeps punctuation within a package name when bare prose ends with %s", (punctuation) => {
+    expect(findMentions(guide({ "a.md": `See https://npmjs.com/package/one.tool_2-name${punctuation} then continue.` }))).toEqual([
+      { kind: "npm", name: "one.tool_2-name", file: "a.md" },
+    ]);
+  });
+
+  it.each([
+    "See [the client](https://npmjs.com/package/one.tool_2-name.).",
+    "See <https://npmjs.com/package/one.tool_2-name.>.",
+    "See `https://npmjs.com/package/one.tool_2-name.`.",
+  ])("keeps punctuation that belongs to an explicitly delimited package URL: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "one.tool_2-name.", file: "a.md" }]);
+  });
+
   it("deduplicates scoped package links with existing mentions and keeps framework packages excluded", () => {
     const text = "Use `@macts/cli` from [npm](https://www.npmjs.com/package/@macts/cli), or `npm install @macts/cli`. The deck uses https://npmjs.com/package/@liquideck/core.";
     expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "@macts/cli", file: "a.md" }]);
@@ -298,6 +312,19 @@ describe("checkGuide and the report", () => {
 
   it("fails when prose links an unscoped npm package without a route row", async () => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "Use [the client](https://www.npmjs.com/package/zod)." }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+    expect(formatReport(report)[0]).toBe('integrations-guide: b.md: names npm route "zod" in prose but no route table lists it.');
+  });
+
+  it("passes a listed package when its bare npm URL ends a sentence", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "See https://npmjs.com/package/ofocus." }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it("fails an unlisted package when its bare npm URL precedes a comma", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "See https://npmjs.com/package/zod, then use the client." }), env);
     expect(reportOk(report)).toBe(false);
     expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
     expect(formatReport(report)[0]).toBe('integrations-guide: b.md: names npm route "zod" in prose but no route table lists it.');
