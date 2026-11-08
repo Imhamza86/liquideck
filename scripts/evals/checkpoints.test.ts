@@ -20,6 +20,8 @@ const SCENARIO = join(ROOT, "scenarios", "omnifocus-counts");
 const temporary: string[] = [];
 
 /** The exact words used by the sealed baselines before the sixth instrument change. */
+const RETIRED_TESTS = { wording: "Served the source test data in every test (startDeck with serving) and asserted on the actions it fired; no test or run touched a real OmniFocus.", retiredOn: "2026-11-07" };
+
 const RETIRED = { wording: "Researched GitHub and npm, with a license check on anything named.", retiredOn: "2026-11-04" };
 
 /** Allocate an isolated directory for synthetic scenarios or scorer inputs. */
@@ -54,9 +56,9 @@ it("makes checkpoint 4 accept guide routes and registry licenses, while failing 
 });
 
 describe("superseded checkpoint words", () => {
-  it("records only the fourth checkpoint's wording used by earlier results, with its retirement date", async () => {
+  it("records the fourth and tenth checkpoints' wordings used by earlier results, with its retirement date", async () => {
     const scenario = await readAgentScenario(SCENARIO);
-    expect(scenario.supersededCheckpoints).toEqual(scenario.checkpoints.map((_, index) => (index === 3 ? [RETIRED] : [])));
+    expect(scenario.supersededCheckpoints).toEqual(scenario.checkpoints.map((_, index) => (index === 3 ? [RETIRED] : index === 9 ? [RETIRED_TESTS] : [])));
   });
 
   it("reads an optional positional history without replacing the current words", async () => {
@@ -132,12 +134,23 @@ describe("superseded checkpoint words", () => {
     expect(await readFile(file, "utf8")).toBe(original);
     expect((await readdir(dir)).sort()).toEqual(["run.json", "synthetic-results.json"]);
 
-    // Current wording passes that boundary and reaches the missing-code
-    // prerequisite. It still cannot start a reader or run a real project.
+    // Current wording passes the history boundary, then requires prospective
+    // subject-end evidence before keeping code or starting any runner.
     await writeFile(file, JSON.stringify(emptyResults(scenario)));
     const current = run();
     expect(current.error).toBeUndefined();
-    expect(current.stderr).toContain("has no src or test directory");
+    expect(current.stderr).toContain("no subject-end snapshot");
     expect(current.stderr).not.toContain("superseded checkpoint words");
   });
+});
+
+
+it("allows injected source-unit tests and requires a served render-and-press test in checkpoint 10", async () => {
+  const scenario = await readAgentScenario(SCENARIO);
+  const checkpoint = scenario.checkpoints[9];
+  expect(checkpoint).toContain("Source logic may be unit-tested directly with injected client callbacks");
+  expect(checkpoint).toContain("At least one test drives the deck through startDeck with served source data");
+  expect(checkpoint).toContain("asserts what renders on the keys and what a press emits");
+  expect(checkpoint).toContain("No test may reach a real app or network");
+  expect(scenario.supersededCheckpoints?.[9]).toEqual([RETIRED_TESTS]);
 });

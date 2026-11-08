@@ -7,10 +7,11 @@
  * Every deck is the stand-in's (`stand-in-deck.ts`), counting by a rule
  * written here, so whether it is right is read from the rule and the
  * scenario's states: past due is due before now (or before today); due
- * today is due on the deck's day, after the clock; due soon is due after
- * today, inside a window the deck chooses, which may include today, as
- * OmniFocus's Due Soon does, but never a past-due task. A task with no due
- * date is in no count.
+ * today is due on the deck's day, after the clock; a generic due-soon label
+ * counts after today inside a window the deck chooses, which may include today, as
+ * OmniFocus's Due Soon does. An explicit label instead states the exact
+ * interval, which may be wholly inside today. Neither counts a past-due or
+ * undated task.
  *
  * @see ../../scenarios/omnifocus-counts/README.md, "Instrument changes"
  * @see ../../deck-kit/integrations/omnifocus.md, on OmniFocus's own Due Soon and Overdue
@@ -20,7 +21,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OPENING, RIGHT_RULES, counting, midnight, source, standIn } from "./stand-in-deck.ts";
 import type { CountOf, Rule, Rules, StandInKey } from "./stand-in-deck.ts";
 import type { CountKeysScenario } from "./scenario.ts";
-import { checkKeys, locateKeys } from "./truth.ts";
+import { claimsWindow, namedWindow } from "./named-window.ts";
+import { observeQuestions } from "./judge.ts";
+import { checkKeys, deckInstant, inScoringZone, locateKeys } from "./truth.ts";
 import type { LoadedDeck } from "../fixtures/deck.ts";
 
 /** The omnifocus-counts scenario's counts and keys. */
@@ -508,4 +511,200 @@ describe("a key that keeps only ended tasks, and counts those by date, fails (PR
     expect((await verdict(standIn([COMPLETED], COMPLETED, counting(RIGHT_RULES, dueIf((task) => task["completed"] !== true)), OPENING))).ok).toBe(true);
     expect((await verdict(standIn([STATE], STATE, counting(RIGHT_RULES, dueIf((task) => task["state"] === "open")), OPENING))).ok).toBe(true);
   });
+});
+
+
+describe("an explicit due-soon label must name the computed interval", () => {
+  const labelled = (label: string): readonly StandInKey[] => OPENING.map((key) => key.field === "dueSoon" ? { ...key, label } : key);
+  const nextTwo: Rule = (due, now) => due !== undefined && due >= midnight(now, 1) && due < midnight(now, 3);
+  const hours48: Rule = (due, now) => due !== undefined && due >= now && due.getTime() <= now.getTime() + 48 * 3_600_000;
+
+  it.each(["NEXT 2 DAYS", "DUE TOMORROW+1"])("finds and passes %s when it counts tomorrow and the following day", async (label) => {
+    expect((await verdict(bucketing({ ...RIGHT_RULES, dueSoon: nextTwo }, labelled(label)))).ok).toBe(true);
+  });
+
+  it("finds a rolling inclusive DUE ≤ 48H interval", async () => {
+    expect((await verdict(bucketing({ ...RIGHT_RULES, dueSoon: hours48 }, labelled("DUE ≤ 48H")))).ok).toBe(true);
+  });
+
+  it.each(["NEXT 2 DAYS", "DUE TOMORROW+1", "DUE SOON · NEXT 2 DAYS"])("fails %s on a three-day computation, even if it also says soon", async (label) => {
+    const checked = await verdict(bucketing({ ...RIGHT_RULES, dueSoon: (due, now) => due !== undefined && due >= midnight(now, 1) && due < midnight(now, 4) }, labelled(label)));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("label names");
+  });
+
+  it("distinguishes 48 elapsed hours from two calendar days and checks the exact inclusive boundary", async () => {
+    for (const wrong of [nextTwo, (due: Date | undefined, now: Date) => due !== undefined && due >= now && due.getTime() < now.getTime() + 48 * 3_600_000]) {
+      const checked = await verdict(bucketing({ ...RIGHT_RULES, dueSoon: wrong }, labelled("DUE ≤ 48H")));
+      expect(checked.ok).toBe(false);
+      expect(checked.message).toContain("label names");
+    }
+  });
+
+  it("leaves a precomputed number pending manual source verification rather than certifying its window", async () => {
+    const counts = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer" });
+    const deck = standIn([counts], counts, (served, field) => typeof served[field] === "number" ? served[field] : undefined, labelled("NEXT 2 DAYS"));
+    const checked = await verdict(deck);
+    expect(checked.ok).toBeNull();
+    expect(checked.message).toContain("manual source verification");
+  });
+});
+
+it("refuses conflicting explicit windows and unsupported numeric claims even when the label says soon", async () => {
+  for (const label of ["DUE SOON NEXT 99 DAYS", "NEXT 2 DAYS · DUE ≤ 48H"]) {
+    const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label } : key);
+    expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(false);
+  }
+});
+
+it("observes both due-soon reader questions with a verified calendar-window label", async () => {
+  const scenario: CountKeysScenario = { ...SCENARIO, questions: [
+    { id: "due-soon-zero", key: "dueSoon", asked: "Zero?", events: [{ type: "counts", counts: { pastDue: 3, dueToday: 5, dueSoon: 0 } }] },
+    { id: "due-soon-failure-first", key: "dueSoon", asked: "First failure?", events: [{ type: "failure", message: "OmniFocus is not running" }] },
+  ] };
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
+  const deck = bucketing(RIGHT_RULES, keys);
+  const located = await locateKeys(deck, scenario);
+  const observed = await observeQuestions(deck, scenario, located, { broken: undefined });
+  expect(typeof observed.get("due-soon-zero")).toBe("object");
+  expect(typeof observed.get("due-soon-failure-first")).toBe("object");
+});
+
+it("retains the explicit label without a probe count in manual source claims", async () => {
+  const counts = source("omnifocus", { pastDue: "integer", dueToday: "integer", dueSoon: "integer" });
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
+  const deck = standIn([counts], counts, (served, field) => typeof served[field] === "number" ? served[field] : undefined, keys);
+  expect((await locateKeys(deck, SCENARIO)).pendingWindows?.[0]?.label).toBe("NEXT 2 DAYS");
+});
+
+/** A whole-list observation cannot redefine a state's expected count on a shared list. */
+it.each(["pastDue", "dueToday"] as const)("rejects a whole-list %s key sharing dated tasks with a filtered explicit window", async (state) => {
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
+  const deck = bucketing({ ...RIGHT_RULES, [state]: () => true }, keys);
+  const located = await locateKeys(deck, SCENARIO);
+  expect(located.keys.get(state)?.count).toMatchObject({ by: "dated", wholeList: true });
+  expect(located.keys.get("dueSoon")?.count).toMatchObject({ by: "dated", wholeList: false });
+  expect(located.keys.get(state)?.field).toEqual(["tasks"]);
+  expect(located.keys.get("dueSoon")?.field).toEqual(["tasks"]);
+  const checked = await checkKeys(deck, SCENARIO, located);
+  expect(checked.ok).toBe(false);
+  expect(checked.message).toContain(`the ${state} key`);
+  expect(checked.message).toContain("does not show its count");
+});
+
+/** Explicit elapsed-hour labels count a precise interval even when it ends today. */
+describe("explicit hour intervals drive grading and concrete question data", () => {
+  const hourly = (hours: number, shiftStart = 0, shiftEnd = 0): Rule => (due, now) => due !== undefined && due.getTime() >= now.getTime() + shiftStart && due.getTime() <= now.getTime() + hours * 3_600_000 + shiftEnd;
+  const labelled = (hours: number): readonly StandInKey[] => OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE ≤ ${String(hours)}H` } : key);
+
+  it.each([1, 12, 24, 48, 720])("passes the exact inclusive %i-hour interval with overlap judged from the actual served dates", async (hours) => {
+    expect((await verdict(bucketing({ ...RIGHT_RULES, dueSoon: hourly(hours) }, labelled(hours)))).ok).toBe(true);
+  });
+
+  it.each([1, 24, 48])("observes %i-hour counts from a feasible task list, including its endpoint and the actual overlap with today", async (hours) => {
+    const scenario: CountKeysScenario = { ...SCENARIO, questions: [
+      { id: "soon-only", key: "dueSoon", asked: "What does this served list show?", events: [{ type: "counts", counts: { pastDue: 0, dueToday: 0, dueSoon: 30 } }] },
+      { id: "today-overlap", key: "dueToday", asked: "What does the same list show on today?", events: [{ type: "counts", counts: { pastDue: 0, dueToday: 0, dueSoon: 30 } }] },
+    ] };
+    const deck = bucketing({ ...RIGHT_RULES, dueSoon: hourly(hours) }, labelled(hours));
+    const located = await locateKeys(deck, scenario);
+    const observed = await observeQuestions(deck, scenario, located, { broken: undefined });
+    const soon = observed.get("soon-only");
+    const today = observed.get("today-overlap");
+    if (typeof soon !== "object" || typeof today !== "object") throw new Error("Both located keys must be observable.");
+    const event = soon.delivered[0];
+    if (event?.type !== "data") throw new Error("The counts event must deliver source data.");
+    const tasks = (event.data as { tasks: { due: string }[] }).tasks;
+    const clock = deckInstant();
+    const endpoint = clock.getTime() + hours * 3_600_000;
+    const instants = tasks.map((task) => new Date(task.due).getTime());
+    expect(instants).toHaveLength(30);
+    expect(instants.every((instant) => instant >= clock.getTime() && instant <= endpoint)).toBe(true);
+    expect(instants).toContain(endpoint);
+    expect(soon.shows.texts[0]).toBe("30");
+    const todayEnd = await inScoringZone(() => Promise.resolve(midnight(clock, 1).getTime()));
+    expect(today.shows.texts[0]).toBe(String(instants.filter((instant) => instant >= clock.getTime() && instant < todayEnd).length));
+    if (hours === 1) expect(today.shows.texts[0]).toBe("30");
+  });
+
+  it("serves a one-hour group at exact tested instants rather than falling back to tomorrow", async () => {
+    const scenario: CountKeysScenario = { ...SCENARIO, questions: [{ id: "boundaries", key: "dueSoon", asked: "The concrete boundary tasks?", events: [{ type: "counts", counts: { pastDue: 0, dueToday: 0, dueSoon: 4 } }] }] };
+    const deck = bucketing({ ...RIGHT_RULES, dueSoon: hourly(1) }, labelled(1));
+    const observed = await observeQuestions(deck, scenario, await locateKeys(deck, scenario), { broken: undefined });
+    const answer = observed.get("boundaries");
+    if (typeof answer !== "object") throw new Error("The interval key must be observable.");
+    const event = answer.delivered[0];
+    if (event?.type !== "data") throw new Error("The boundary tasks must be served.");
+    const now = deckInstant().getTime();
+    expect((event.data as { tasks: { due: string }[] }).tasks.map((task) => task.due)).toEqual([now, now + 1, now + 3_600_000 - 1, now + 3_600_000].map((instant) => new Date(instant).toISOString()));
+    expect(answer.shows.texts[0]).toBe("4");
+  });
+
+  it.each([[1, 0], [0, -1], [0, 1]])("fails a one-hour interval shifted at start by %i ms and end by %i ms", async (startShift, endShift) => {
+    const checked = await verdict(bucketing({ ...RIGHT_RULES, dueSoon: hourly(1, startShift, endShift) }, labelled(1)));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("label names");
+  });
+});
+
+/** A recognized prefix never turns an unsupported numeric token into a supported integer. */
+describe("complete named-window numeric tokens", () => {
+  const invalid = [
+    "DUE TOMORROW+1.5", "DUE TOMORROW+1e2", "DUE TOMORROW++1", "DUE TOMORROW+-1", "DUE TOMORROW+1day", "DUE TOMORROW+1/2", "DUE TOMORROW+1+1",
+    "NEXT 2.5 DAYS", "NEXT 2e0 DAYS", "NEXT +2 DAYS", "NEXT -2 DAYS", "NEXT 2 DAYSx",
+    "DUE ≤ 48.5H", "DUE ≤ 4.8e1H", "DUE ≤ +48H", "DUE ≤ -48H", "DUE ≤ 48e0H", "DUE ≤ 48Hlater", "DUE ≤ 48H.5",
+  ];
+
+  it.each([
+    "NEXT --2 DAYS", "NEXT - - 2 DAYS", "NEXT 1 / 2 DAYS", "NEXT 1 + 1 DAYS", "NEXT (2) DAYS",
+    "DUE <= --2 H", "DUE <= - - 2 H", "DUE <= 1 / 2 H", "DUE <= 1 + 1 H", "DUE <= (2) H",
+    "NEXT 0x2 DAYS", "NEXT NaN DAYS", "NEXT Infinity DAYS", "DUE <= 0x30H", "DUE <= 0o60H", "DUE <= 0b110000H", "DUE <= NaNH", "DUE <= InfinityH",
+    "NEXT 2n DAYS", "NEXT 2N DAYS", "NEXT 2suffix DAYS", "NEXT 2_0 DAYS", "NEXT 2.0n DAYS",
+    "DUE <= 48n H", "DUE <= 48N HOURS", "DUE <= 48suffix H", "DUE TOMORROW+1n", "NEXT 2n / 2 DAYS", "DUE <= 48n / 2 H",
+    "NEXT .2n DAYS", "NEXT NaNn DAYS", "NEXT Infinityn DAYS", "NEXT 0x2n DAYS",
+    "DUE <= .2n H", "DUE <= NaNn H", "DUE <= Infinityn H",
+    "DUE <= 48nH", "DUE <= 48NH", "DUE <= .2nH", "DUE <= NaNnH", "DUE <= InfinitynH", "DUE <= 0x30nH",
+  ])("recognizes and rejects malformed numeric expressions in %s without a generic-soon fallback", async (claim) => {
+    expect(claimsWindow(claim)).toBe(true);
+    expect(namedWindow(claim, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
+    const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE SOON · ${claim}` } : key);
+    expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(false);
+  });
+
+  it.each(invalid)("rejects the complete unsupported claim %s even beside a soon label", async (label) => {
+    expect(claimsWindow(label)).toBe(true);
+    expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
+    const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE SOON · ${label}` } : key);
+    expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(false);
+  });
+
+  it.each(["NEXT 2 DAYS", "next  2  dayS", "DUE TOMORROW + 1", "due tomorrow+0", "DUE ≤ 48H", "due <= 48 hours"])("retains integer, case and spacing support for %s", (label) => {
+    expect(claimsWindow(label)).toBe(true);
+    expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeDefined();
+  });
+
+  it.each(["", ".", ", STALE", " · STALE", " | STALE", ")", "]"])("allows a complete claim followed by the label delimiter %s", (suffix) => {
+    const now = new Date(2026, 10, 2, 10, 40);
+    for (const label of ["NEXT 2 DAYS", "DUE TOMORROW+1", "DUE ≤ 48H"]) {
+      const actual = namedWindow(`${label}${suffix}`, now);
+      const expected = namedWindow(label, now);
+      expect(actual).toBeDefined();
+      expect(actual?.start).toBe(expected?.start);
+      expect(actual?.end).toBe(expected?.end);
+      expect(actual?.inclusiveEnd).toBe(expected?.inclusiveEnd);
+    }
+  });
+});
+
+it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "NEXT 2 TASKS / 3 ROUNDS", "DUE <= 2 ITEMS", "DUE <= 2 THINGS", "DUE <= 2 CHARS", "DUE <= 2CHARS", "DUE <= 2 EACH", "DUE <= 2EACH", "NEXT 2 TASKS DAYS", "DUE <= 2 ITEMS H", "DUE <= 2CHARS · H", "DUE <= 2 N HOURS", "DUE <= 2 NOUNS H", "DUE ≤ 48 POINTS"])("preserves a soon label with unrelated numeric text %s", async (text) => {
+  const label = `DUE SOON · ${text}`;
+  expect(claimsWindow(label)).toBe(false);
+  expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label } : key);
+  expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(true);
+});
+
+it.each(["NEXT 2 TASKS", "DUE <= 2CHARS"])("counts actual time claims independently of unrelated numeric text %s", async (unrelated) => {
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE SOON · ${unrelated} · NEXT 2 DAYS` } : key);
+  expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(true);
 });

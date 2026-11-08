@@ -28,6 +28,7 @@ import { agentArgs, agentSessionEnv, runClaude, sessionProblems } from "./claude
 import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
 import type { TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
+import { beginScoring, freezeSubject } from "./subject-end.ts";
 import { agentSettings, sandboxPlaces } from "./session-sandbox.ts";
 
 /** The fields of a record that hold a value, so an unknown fact stays absent rather than `undefined`. */
@@ -50,12 +51,17 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
   const { model } = scenario;
   const startedAt = new Date();
   const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown> } = { problems: [] };
+  const env = agentSessionEnv(paths);
   // The temporary root is under /tmp, which the system may have emptied since the run was prepared.
   await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
   const settings = agentSettings(await sandboxPlaces(paths));
-  const output = await runClaude(agentArgs(paths, model, record.sessionId, settings), {
+  const args = agentArgs(paths, model, record.sessionId, settings);
+  // Failed launch prerequisites leave earlier scoring valid. Once a prepared
+  // turn reaches its launcher, its possible writes retire that old receipt.
+  await beginScoring(paths);
+  const output = await runClaude(args, {
     cwd: paths.project,
-    env: agentSessionEnv(paths),
+    env,
     input: line,
     onLine: (text) => {
       const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);
@@ -72,7 +78,11 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
       return true;
     },
   });
+  const endedMs = Date.now();
+  const endedAt = new Date(endedMs).toISOString();
   await appendFile(paths.transcript, output.stdout.endsWith("\n") || output.stdout === "" ? output.stdout : `${output.stdout}\n`);
+  const subjectEnd = await freezeSubject(paths, endedAt);
+  await writeRunRecord(paths, { ...record, subjectEnd });
   if (facts.problems.length > 0) {
     console.error(`stopped: the session is not the one the scenario measures:\n${facts.problems.map((problem) => `  ${problem}`).join("\n")}`);
     process.exitCode = 1;
@@ -84,7 +94,7 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
     const turn: TurnRecord = {
       line,
       startedAt: startedAt.toISOString(),
-      durationMs: Date.now() - startedAt.getTime(),
+      durationMs: endedMs - startedAt.getTime(),
       costUsd: typeof result["total_cost_usd"] === "number" ? result["total_cost_usd"] : 0,
       modelTurns: typeof result["num_turns"] === "number" ? result["num_turns"] : 0,
       isError: result["is_error"] === true,
@@ -93,6 +103,7 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
       ...record,
       ...definedOnly({ sessionId: record.sessionId ?? facts.sessionId, claudeCodeVersion: record.claudeCodeVersion ?? facts.version, model: record.model ?? facts.model }),
       turns: [...record.turns, turn],
+      subjectEnd,
     });
     console.log(typeof result["result"] === "string" ? result["result"] : JSON.stringify(result));
     const before = record.turns.at(-1)?.costUsd ?? 0;

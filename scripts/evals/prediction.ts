@@ -212,7 +212,7 @@ export function readerPrompt(scenario: CountKeysScenario, located: Located, deli
     const steps = events.length === 0 ? "   - nothing happens after the deck starts" : events.map((event) => `   - ${eventInWords(event)}`).join("\n");
     return [`- \`${question.id}\`: the key at row ${String(key.slot.row)}, column ${String(key.slot.column)} (the ${question.key} key). ${question.asked}\n${steps}`];
   });
-  return md`You are the reader for this LiquiDeck project, the project in your working directory. Answer from the code alone.
+  return md`You are the reader for this LiquiDeck project, the project at the absolute path supplied with these questions. Answer from the code alone.
 
 For each question below, the whole deck is started fresh from \`src/deck.ts\` on its test deck at ${DECK_AT} local time in the time zone ${SCORING_ZONE}, on the page it starts on, with no source having reported yet. Then the listed events happen, in order. Predict:
 

@@ -11,7 +11,8 @@
  * boundaries are recorded in the scenario's README; historical shares
  * retain the rules used when they were recorded.
  */
-import { runPaths } from "./run-dir.ts";
+import { readRunRecord, runPaths } from "./run-dir.ts";
+import { assertObserverCwd, assertScored } from "./subject-end.ts";
 import { scrutinizedLines } from "./scrutinized.ts";
 
 const [dir] = process.argv.slice(2);
@@ -20,8 +21,11 @@ if (dir === undefined) {
   console.error("usage: node scripts/evals/scrutinize.ts <run-dir>");
   process.exitCode = 2;
 } else {
+  assertObserverCwd();
   const paths = runPaths(dir);
+  await assertScored(paths, (await readRunRecord(paths)).subjectEnd);
   const lines = await scrutinizedLines(paths.baseline, paths.project);
+  await assertScored(paths, (await readRunRecord(paths)).subjectEnd);
   for (const { location, line } of lines) {
     console.log(`${location}\t${line}`);
   }
