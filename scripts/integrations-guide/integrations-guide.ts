@@ -101,6 +101,9 @@ const PROSE_URL = /https?:\/\/[^\s<>()"'`]+/g;
 /** Sentence punctuation bounds a bare prose URL without rewriting punctuation within its name. */
 const TRAILING_PROSE_PUNCTUATION = /[.,;:!?]+$/;
 
+/** Word characters keep an underscore inside an identifier rather than closing emphasis. */
+const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
+
 /** A package page identifies one whole npm name, optionally followed by a trailing slash. */
 const PACKAGE_PAGE_PATH = /^\/package\/((?:@[^/]+\/)?[^/]+)\/?$/;
 
@@ -243,11 +246,8 @@ export function findMentions(files: GuideFiles): RouteMention[] {
     for (const match of text.matchAll(SCOPED_PACKAGE)) {
       add({ kind: "npm", name: match[0], file });
     }
-    for (const match of text.matchAll(PROSE_URL)) {
-      const name = packagePageName(proseUrl(text, match.index, match[0]));
-      if (name !== undefined) {
-        add({ kind: "npm", name, file });
-      }
+    for (const name of packagePageNames(text)) {
+      add({ kind: "npm", name, file });
     }
     for (const candidate of commandLines(text)) {
       const install = INSTALL_COMMAND.exec(candidate);
@@ -265,12 +265,65 @@ export function findMentions(files: GuideFiles): RouteMention[] {
 }
 
 /**
+ * Table cells are independent prose: a URL in one cell must not consume the
+ * next cell's URL. Separator rows identify tables with optional outer pipes;
+ * an explicit leading pipe also supplies a cell boundary. Outside those rows,
+ * whole URL tokens remain opaque so a foreign URL's query cannot introduce a
+ * second package mention. Explicit URL targets retain their literal spelling.
+ */
+function packagePageNames(text: string): string[] {
+  const names: string[] = [];
+  const lines = text.split("\n");
+  let inTable = false;
+  for (const [index, line] of lines.entries()) {
+    const next = lines[index + 1];
+    const beginsTable = line.includes("|") && next !== undefined && next.includes("|") && isSeparatorRow(next);
+    inTable = beginsTable || (inTable && line.trim() !== "" && line.includes("|"));
+    const parts = inTable || line.trimStart().startsWith("|") ? proseCells(line) : [line];
+    for (const part of parts) {
+      const urls = new RegExp(PROSE_URL);
+      for (let match = urls.exec(part); match !== null; match = urls.exec(part)) {
+        const candidate = proseUrl(part, match.index, match[0]);
+        const name = packagePageName(candidate);
+        if (name !== undefined) {
+          names.push(name);
+          // A real package URL can end at a bracket before another prose URL.
+          // Query/fragment contents stay opaque, including nested URL strings.
+          if (!match[0].includes("?") && !match[0].includes("#")) {
+            urls.lastIndex = match.index + candidate.length;
+          }
+        }
+      }
+    }
+  }
+  return names;
+}
+
+/** Unescaped pipes divide Markdown cells; escaped pipes remain literal URL/prose content. */
+function proseCells(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (let index = 0; index < line.length; index += 1) {
+    if (line[index] === "\\") {
+      index += 1;
+    } else if (line[index] === "|") {
+      parts.push(line.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(line.slice(start));
+  return parts;
+}
+
+/**
  * Bare prose supplies sentence punctuation after the URL, unlike an explicit
  * Markdown destination, angle autolink or matching quote/code delimiters.
  * Delimited targets keep their literal identity, including a terminal dot;
  * bare tokens lose only terminal sentence punctuation, never dots, underscores
- * or hyphens within the package name. Parentheses alone do not mark a Markdown
- * destination, so punctuation in a parenthetical sentence is still prose.
+ * or hyphens within the package name. A closing emphasis marker is removed
+ * only when it matches the opening wrapper; an unwrapped name's underscores
+ * remain part of its identity. Brackets bound prose labels, not literal URL
+ * targets. Parentheses alone do not mark a Markdown destination.
  */
 function proseUrl(text: string, start: number, candidate: string): string {
   const before = text[start - 1];
@@ -279,7 +332,42 @@ function proseUrl(text: string, start: number, candidate: string): string {
     (before === "(" && text[start - 2] === "]") ||
     (before === "<" && after === ">") ||
     ((before === "`" || before === '"' || before === "'") && after === before);
-  return delimited ? candidate : candidate.replace(TRAILING_PROSE_PUNCTUATION, "");
+  if (delimited) {
+    return candidate;
+  }
+  const boundary = candidate.search(/[[\]]/);
+  const bare = (boundary === -1 ? candidate : candidate.slice(0, boundary)).replace(TRAILING_PROSE_PUNCTUATION, "");
+  const opening = emphasisOpening(text, start);
+  const closing = opening === undefined ? undefined : Array.from(opening).reverse().join("");
+  const end = closing === undefined ? -1 : emphasisEnd(bare, closing);
+  return end === -1 ? bare : bare.slice(0, end).replace(TRAILING_PROSE_PUNCTUATION, "");
+}
+
+/** Closing emphasis can precede more prose, but an underscore cannot cut an identifier between words. */
+function emphasisEnd(candidate: string, closing: string): number {
+  for (let index = candidate.indexOf(closing); index !== -1; index = candidate.indexOf(closing, index + 1)) {
+    if (!closing.endsWith("_") || !WORD_CHARACTER.test(candidate[index + closing.length] ?? "")) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/** ASCII emphasis markers can wrap a URL; escapes and intraword underscores do not establish a wrapper. */
+function emphasisOpening(text: string, start: number): string | undefined {
+  const match = /([*_~]+)$/.exec(text.slice(0, start));
+  const marker = match?.[1];
+  if (match === null || marker === undefined) {
+    return undefined;
+  }
+  let escapes = 0;
+  for (let index = match.index - 1; text[index] === "\\"; index -= 1) {
+    escapes += 1;
+  }
+  if (escapes % 2 !== 0 || (marker.includes("_") && WORD_CHARACTER.test(text[match.index - 1] ?? ""))) {
+    return undefined;
+  }
+  return marker;
 }
 
 /**

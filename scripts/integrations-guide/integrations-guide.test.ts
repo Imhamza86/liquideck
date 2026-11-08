@@ -139,6 +139,27 @@ describe("findMentions", () => {
     expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "one.tool_2-name.", file: "a.md" }]);
   });
 
+  it.each([
+    "See https://npmjs.com/package/one.tool_2-name_ for the client.",
+    "See *https://npmjs.com/package/one.tool_2-name_* for the client.",
+    "See _https://npmjs.com/package/one.tool_2-name__ for the client.",
+    "See [the client](https://npmjs.com/package/one.tool_2-name_).",
+    "See <https://npmjs.com/package/one.tool_2-name_>.",
+    "See `https://npmjs.com/package/one.tool_2-name_`.",
+    "See \\_https://npmjs.com/package/one.tool_2-name_ for the client.",
+    "word_https://npmjs.com/package/one.tool_2-name_ for the client.",
+  ])("preserves name punctuation instead of mistaking it for a Markdown wrapper: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "one.tool_2-name_", file: "a.md" }]);
+  });
+
+  it.each([
+    "See [the client](https://npmjs.com/package/zod**).",
+    "See <https://npmjs.com/package/zod|>.",
+    "See `https://npmjs.com/package/zod]`.",
+  ])("does not turn literal URL characters into Markdown boundaries: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([]);
+  });
+
   it("deduplicates scoped package links with existing mentions and keeps framework packages excluded", () => {
     const text = "Use `@macts/cli` from [npm](https://www.npmjs.com/package/@macts/cli), or `npm install @macts/cli`. The deck uses https://npmjs.com/package/@liquideck/core.";
     expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "@macts/cli", file: "a.md" }]);
@@ -328,6 +349,63 @@ describe("checkGuide and the report", () => {
     expect(reportOk(report)).toBe(false);
     expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
     expect(formatReport(report)[0]).toBe('integrations-guide: b.md: names npm route "zod" in prose but no route table lists it.');
+  });
+
+  it.each([
+    "**https://npmjs.com/package/zod**",
+    "*https://npmjs.com/package/zod*",
+    "__https://npmjs.com/package/zod__",
+    "_https://npmjs.com/package/zod_",
+    "***https://npmjs.com/package/zod***",
+    "**_https://npmjs.com/package/zod_**",
+    "~~https://npmjs.com/package/zod~~",
+    "[https://npmjs.com/package/zod]",
+    "[https://npmjs.com/package/zod](https://example.test/)",
+    "**[https://npmjs.com/package/zod]**",
+    "See **https://npmjs.com/package/zod**, then use the client.",
+    "**https://npmjs.com/package/zod**after",
+    "**https://npmjs.com/package/zod**,then use the client.",
+    "_https://npmjs.com/package/zod_,then use the client.",
+    "| Link |\n| --- |\n|https://npmjs.com/package/zod|",
+    "| First | Second |\n| --- | --- |\n|https://example.test/|https://npmjs.com/package/zod|",
+    "First | Second\n--- | ---\nhttps://example.test/|https://npmjs.com/package/zod",
+  ])("cannot hide an unlisted package behind ordinary Markdown formatting: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
+  it("finds each package URL in adjacent Markdown table cells", async () => {
+    const prose = "| First | Second |\n| --- | --- |\n|https://npmjs.com/package/zod|https://npmjs.com/package/lodash|";
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([
+      { kind: "npm", name: "zod", file: "b.md" },
+      { kind: "npm", name: "lodash", file: "b.md" },
+    ]);
+  });
+
+  it("finds each package URL in adjacent bracketed prose labels", async () => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "[https://npmjs.com/package/zod][https://npmjs.com/package/lodash]" }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([
+      { kind: "npm", name: "zod", file: "b.md" },
+      { kind: "npm", name: "lodash", file: "b.md" },
+    ]);
+  });
+
+  it.each([
+    "**https://example.test/?next=https://npmjs.com/package/zod**",
+    "https://example.test/?next=[https://npmjs.com/package/zod]",
+    "https://npmjs.com/search?q=[https://npmjs.com/package/zod]",
+    "https://npmjs.com/package/ofocus?next=[https://npmjs.com/package/zod]",
+    "`https://npmjs.com/package/ofocus?next=other|https://npmjs.com/package/zod`",
+    "<https://example.test/?next=https://npmjs.com/package/zod>",
+    "| Link |\n| --- |\n|https://example.test/?next=other\\|https://npmjs.com/package/zod|",
+  ])("does not promote foreign or nested URLs while reading Markdown boundaries: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
   });
 
   it("passes an explicitly linked unscoped npm package when its route row resolves", async () => {
