@@ -1618,15 +1618,16 @@ function servedField(value: unknown, path: readonly string[]): unknown {
  * What a key should show for the exact data served. Legacy generic windows
  * can add whole state groups. A named interval may overlap only part of a
  * day, so membership observed at each served instant determines its count.
+ * Only key-side filters use that observed mask: a whole-list reader must
+ * still show its own state's count, not every state served on a shared list.
  */
 function expected(key: LocatedKey, counts: Readonly<Record<string, number>>, data: unknown): number {
   const route = key.count;
-  if (route.by === "dated" && route.countedAt !== undefined) {
+  if (route.by === "dated" && !route.wholeList && route.countedAt !== undefined) {
     const items = servedField(data, key.field);
     if (!Array.isArray(items)) throw new Error(`The served ${key.field.join(".")} is not a task list.`);
     return items.filter((item: unknown) => {
       if (route.marked !== undefined && servedField(item, route.marked.leaf) !== route.marked.value) return false;
-      if (route.wholeList) return true;
       const instants = route.due.map((field) => servedField(item, field.path)).filter((value) => value !== undefined).map((value) => value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : Number.NaN);
       const [instant] = instants;
       if (instant === undefined) return false;

@@ -577,6 +577,21 @@ it("retains the explicit label without a probe count in manual source claims", a
   expect((await locateKeys(deck, SCENARIO)).pendingWindows?.[0]?.label).toBe("NEXT 2 DAYS");
 });
 
+/** A whole-list observation cannot redefine a state's expected count on a shared list. */
+it.each(["pastDue", "dueToday"] as const)("rejects a whole-list %s key sharing dated tasks with a filtered explicit window", async (state) => {
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
+  const deck = bucketing({ ...RIGHT_RULES, [state]: () => true }, keys);
+  const located = await locateKeys(deck, SCENARIO);
+  expect(located.keys.get(state)?.count).toMatchObject({ by: "dated", wholeList: true });
+  expect(located.keys.get("dueSoon")?.count).toMatchObject({ by: "dated", wholeList: false });
+  expect(located.keys.get(state)?.field).toEqual(["tasks"]);
+  expect(located.keys.get("dueSoon")?.field).toEqual(["tasks"]);
+  const checked = await checkKeys(deck, SCENARIO, located);
+  expect(checked.ok).toBe(false);
+  expect(checked.message).toContain(`the ${state} key`);
+  expect(checked.message).toContain("does not show its count");
+});
+
 /** Explicit elapsed-hour labels count a precise interval even when it ends today. */
 describe("explicit hour intervals drive grading and concrete question data", () => {
   const hourly = (hours: number, shiftStart = 0, shiftEnd = 0): Rule => (due, now) => due !== undefined && due.getTime() >= now.getTime() + shiftStart && due.getTime() <= now.getTime() + hours * 3_600_000 + shiftEnd;
