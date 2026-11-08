@@ -169,6 +169,40 @@ describe("findMentions", () => {
     expect(findMentions(guide({ "a.md": text }))).toEqual([]);
   });
 
+  it("does not carry a surrounding emphasis wrapper into the following unwrapped URL", () => {
+    const text = "_See https://npmjs.com/package/ofocus_ and https://npmjs.com/package/one.tool_2-name_";
+    expect(findMentions(guide({ "a.md": text })).map((mention) => mention.name)).toEqual(["ofocus", "one.tool_2-name_"]);
+  });
+
+  it.each([
+    "\\_See https://npmjs.com/package/one.tool_2-name_",
+    "word_See https://npmjs.com/package/one.tool_2-name_",
+  ])("does not let escaped or intraword surrounding markers alter a URL name: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "one.tool_2-name_", file: "a.md" }]);
+  });
+
+  it.each([
+    '"https://npmjs.com/package/one.tool_2-name_."',
+    "_See `https://npmjs.com/package/one.tool_2-name_.`_",
+  ])("preserves a single literal target inside surrounding prose markup: %s", (text) => {
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "one.tool_2-name_.", file: "a.md" }]);
+  });
+
+  it("does not interpret emphasis markers in code prose as URL formatting", () => {
+    const text = "_See `**code phrase https://npmjs.com/package/one.tool_2-name_**`_";
+    expect(findMentions(guide({ "a.md": text }))).toEqual([]);
+  });
+
+  it("does not carry unmatched emphasis into a separate prose paragraph", () => {
+    const text = "_Unclosed prose\n\nhttps://npmjs.com/package/one.tool_2-name_";
+    expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "one.tool_2-name_", file: "a.md" }]);
+  });
+
+  it("keeps surrounding emphasis context inside ordinary quoted prose", () => {
+    const text = '"**See https://npmjs.com/package/ofocus** and https://npmjs.com/package/zod"';
+    expect(findMentions(guide({ "a.md": text })).map((mention) => mention.name)).toEqual(["ofocus", "zod"]);
+  });
+
   it("deduplicates scoped package links with existing mentions and keeps framework packages excluded", () => {
     const text = "Use `@macts/cli` from [npm](https://www.npmjs.com/package/@macts/cli), or `npm install @macts/cli`. The deck uses https://npmjs.com/package/@liquideck/core.";
     expect(findMentions(guide({ "a.md": text }))).toEqual([{ kind: "npm", name: "@macts/cli", file: "a.md" }]);
@@ -353,6 +387,17 @@ describe("checkGuide and the report", () => {
     expect(report.unlisted).toEqual([]);
   });
 
+  it.each([
+    "_See https://npmjs.com/package/ofocus_",
+    "_See\nhttps://npmjs.com/package/ofocus_",
+    "__See https://npmjs.com/package/ofocus__",
+    "**See _the page https://npmjs.com/package/ofocus_**",
+  ])("passes a listed package when emphasis starts before its preceding prose: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
   it("fails an unlisted package when its bare npm URL precedes a comma", async () => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": "See https://npmjs.com/package/zod, then use the client." }), env);
     expect(reportOk(report)).toBe(false);
@@ -375,6 +420,13 @@ describe("checkGuide and the report", () => {
     "**https://npmjs.com/package/zod**after",
     "**https://npmjs.com/package/zod**,then use the client.",
     "_https://npmjs.com/package/zod_,then use the client.",
+    "**See https://npmjs.com/package/zod**",
+    "**See\nhttps://npmjs.com/package/zod**",
+    "*See https://npmjs.com/package/zod*",
+    "_See https://npmjs.com/package/zod_",
+    "__See https://npmjs.com/package/zod__",
+    "**See _the page https://npmjs.com/package/zod_**",
+    "_See **the page https://npmjs.com/package/zod**_",
     "| Link |\n| --- |\n|https://npmjs.com/package/zod|",
     "| First | Second |\n| --- | --- |\n|https://example.test/|https://npmjs.com/package/zod|",
     "First | Second\n--- | ---\nhttps://example.test/|https://npmjs.com/package/zod",
@@ -425,6 +477,23 @@ describe("checkGuide and the report", () => {
     const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
     expect(reportOk(report)).toBe(false);
     expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
+  it.each([
+    { prose: '"https://npmjs.com/package/zod is the client"', names: ["zod"] },
+    { prose: "'https://npmjs.com/package/zod is the client'", names: ["zod"] },
+    { prose: "`https://npmjs.com/package/zod is the client`", names: ["zod"] },
+    { prose: '"https://npmjs.com/package/ofocus and https://npmjs.com/package/zod"', names: ["zod"] },
+    { prose: '"https://npmjs.com/package/ofocus\nand https://npmjs.com/package/zod"', names: ["zod"] },
+    { prose: '"https://npmjs.com/package/zod then https://npmjs.com/package/lodash"', names: ["zod", "lodash"] },
+    { prose: '"https://example.test/?next=(https://npmjs.com/package/lodash) then https://npmjs.com/package/zod"', names: ["zod"] },
+    { prose: '"https://example.test/?next=(https://npmjs.com/package/lodash) text https://example.test/?x=1"[https://npmjs.com/package/zod]', names: ["zod"] },
+    { prose: "_See https://npmjs.com/package/ofocus and https://npmjs.com/package/zod_", names: ["zod"] },
+    { prose: "**See https://example.test/?next=(https://npmjs.com/package/lodash) and https://npmjs.com/package/zod**", names: ["zod"] },
+  ])("finds each URI token inside surrounding quoted or emphasized prose: $prose", async ({ prose, names }) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted.map((mention) => mention.name)).toEqual(names);
   });
 
   it.each([

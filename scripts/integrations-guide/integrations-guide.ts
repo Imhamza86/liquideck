@@ -22,6 +22,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { proseUrls } from "./prose-urls.ts";
+
 /** The header a route table must carry, cell by cell. */
 export const ROUTE_TABLE_HEADER = ["Route", "Kind", "Name", "At least", "Role"] as const;
 
@@ -94,15 +96,6 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const SCOPED_PACKAGE = /@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*/g;
 const INSTALL_COMMAND = /^\s*(?:\$\s*)?(?:npm\s+(?:install|i|add)|pnpm\s+(?:add|dlx)|yarn\s+add|npx)\s+(.*)$/;
 const OSASCRIPT = /\bosascript\b/;
-
-/** A scheme starts a lexical URL unit; the token reader owns its complete boundary. */
-const URL_START = /https?:\/\//g;
-
-/** Sentence punctuation bounds a bare prose URL without rewriting punctuation within its name. */
-const TRAILING_PROSE_PUNCTUATION = /[.,;:!?)\]]+$/;
-
-/** Word characters keep an underscore inside an identifier rather than closing emphasis. */
-const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
 /** A package page identifies one whole npm name, optionally followed by a trailing slash. */
 const PACKAGE_PAGE_PATH = /^\/package\/((?:@[^/]+\/)?[^/]+)\/?$/;
@@ -265,197 +258,6 @@ export function findMentions(files: GuideFiles): RouteMention[] {
     }
   }
   return mentions;
-}
-
-/**
- * Table cells are independent prose: a URL in one cell must not consume the
- * next cell's URL. Separator rows identify tables with optional outer pipes;
- * an explicit leading pipe also supplies a cell boundary. Outside those rows,
- * complete URL tokens remain opaque. Extraction and cursor advancement do not
- * depend on which host or package a token names: admission happens afterward.
- */
-function proseUrls(text: string): string[] {
-  const candidates: string[] = [];
-  const lines = text.split("\n");
-  let inTable = false;
-  for (const [index, line] of lines.entries()) {
-    const next = lines[index + 1];
-    const beginsTable = line.includes("|") && next !== undefined && next.includes("|") && isSeparatorRow(next);
-    inTable = beginsTable || (inTable && line.trim() !== "" && line.includes("|"));
-    const parts = inTable || line.trimStart().startsWith("|") ? proseCells(line) : [line];
-    for (const part of parts) {
-      const starts = new RegExp(URL_START);
-      const containers: string[] = [];
-      let cursor = 0;
-      for (let match = starts.exec(part); match !== null; match = starts.exec(part)) {
-        proseContainers(part, cursor, match.index, containers);
-        const token = readUrlToken(part, match.index, containers.at(-1));
-        candidates.push(token.value);
-        starts.lastIndex = token.end;
-        cursor = token.end;
-      }
-    }
-  }
-  return candidates;
-}
-
-/**
- * Only non-URL prose contributes surrounding label/parenthesis boundaries.
- * URL payloads are skipped by the caller, so a foreign URL's brackets cannot
- * become Markdown state or expose nested URL strings as independent tokens.
- */
-function proseContainers(text: string, from: number, to: number, containers: string[]): void {
-  for (let index = from; index < to; index += 1) {
-    const character = text[index];
-    if (character === "\\") {
-      index += 1;
-    } else if (character === "[" || character === "(") {
-      containers.push(character === "[" ? "]" : ")");
-    } else if (character === containers.at(-1)) {
-      containers.pop();
-    }
-  }
-}
-
-/** Unescaped pipes divide Markdown cells; escaped pipes remain literal URL/prose content. */
-function proseCells(line: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  for (let index = 0; index < line.length; index += 1) {
-    if (line[index] === "\\") {
-      index += 1;
-    } else if (line[index] === "|") {
-      parts.push(line.slice(start, index));
-      start = index + 1;
-    }
-  }
-  parts.push(line.slice(start));
-  return parts;
-}
-
-/** A lexical URL's spelling and consumption boundary, before any host/name admission. */
-interface UrlToken {
-  /** Literal target spelling, or a bare URL with its prose punctuation removed. */
-  readonly value: string;
-  /** The first unconsumed offset; nested URL-like strings before it belong to this token. */
-  readonly end: number;
-}
-
-/**
- * Delimited targets are consumed in full, including parentheses or nested URL
- * strings in their contents. Bare URLs balance their own brackets/parentheses
- * before a surrounding label or destination can end. Only bare tokens lose
- * prose punctuation and matching emphasis; literal package-name spelling is
- * never reconstructed from a prefix. Neither path inspects a host or package.
- */
-function readUrlToken(text: string, start: number, closingContainer: string | undefined): UrlToken {
-  const before = text[start - 1];
-  const ticks = before === "`" ? /`+$/.exec(text.slice(0, start))?.[0] : undefined;
-  const delimiter = before === "<" ? ">" : ticks ?? (before === '"' || before === "'" ? before : undefined);
-  if (delimiter !== undefined) {
-    const end = literalUrlEnd(text, start, delimiter);
-    if (end !== -1) {
-      return { value: text.slice(start, end), end: end + delimiter.length };
-    }
-  }
-  const opening = emphasisOpening(text, start);
-  const boundary = start - (opening?.length ?? 0);
-  const outer = text[boundary - 1];
-  const end = bareUrlEnd(text, start, closingContainer);
-  if (outer === "(" && text[boundary - 2] === "]") {
-    return { value: text.slice(boundary, end), end };
-  }
-  const bare = text.slice(start, end);
-  const closing = opening === undefined ? undefined : Array.from(opening).reverse().join("");
-  const emphasis = closing === undefined ? -1 : emphasisEnd(bare, closing);
-  if (closing !== undefined && emphasis !== -1) {
-    return { value: bare.slice(0, emphasis).replace(TRAILING_PROSE_PUNCTUATION, ""), end: start + emphasis + closing.length };
-  }
-  return { value: bare.replace(TRAILING_PROSE_PUNCTUATION, ""), end };
-}
-
-/** Matching quote/code/angle delimiters keep a complete URL target opaque to further scanning. */
-function literalUrlEnd(text: string, start: number, delimiter: string): number {
-  for (let end = text.indexOf(delimiter, start); end !== -1; end = text.indexOf(delimiter, end + delimiter.length)) {
-    if (delimiter === ">") {
-      return end;
-    }
-    if (delimiter.startsWith("`")) {
-      if (text[end - 1] !== "`" && text[end + delimiter.length] !== "`") {
-        return end;
-      }
-      continue;
-    }
-    let escapes = 0;
-    for (let index = end - 1; text[index] === "\\"; index -= 1) {
-      escapes += 1;
-    }
-    if (escapes % 2 === 0) {
-      return end;
-    }
-  }
-  return -1;
-}
-
-/**
- * Whitespace ends a bare URL; balanced URI punctuation stays inside it.
- * A known surrounding Markdown label/parenthesis supplies an outer boundary,
- * distinct from any bracket/parenthesis opened by the URL's own contents.
- * Other prose delimiters end path text, but query/fragment contents remain
- * opaque rather than exposing nested URL strings after their punctuation.
- */
-function bareUrlEnd(text: string, start: number, closingContainer: string | undefined): number {
-  const nested: string[] = [];
-  let inQuery = false;
-  for (let index = start; index < text.length; index += 1) {
-    const character = text[index];
-    if (character !== undefined && /\s/.test(character)) {
-      return index;
-    }
-    if (character === "?" || character === "#") {
-      inQuery = true;
-    }
-    if (!inQuery && nested.length === 0 && character !== undefined && /[<>"'`]/.test(character)) {
-      return index;
-    }
-    if (character === "(" || character === "[") {
-      nested.push(character === "(" ? ")" : "]");
-    } else if (character === ")" || character === "]") {
-      if (nested.at(-1) === character) {
-        nested.pop();
-      } else if (nested.length === 0 && character === closingContainer) {
-        return index;
-      }
-    }
-  }
-  return text.length;
-}
-
-/** Closing emphasis can precede more prose, but an underscore cannot cut an identifier between words. */
-function emphasisEnd(candidate: string, closing: string): number {
-  for (let index = candidate.indexOf(closing); index !== -1; index = candidate.indexOf(closing, index + 1)) {
-    if (!closing.endsWith("_") || !WORD_CHARACTER.test(candidate[index + closing.length] ?? "")) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-/** ASCII emphasis markers can wrap a URL; escapes and intraword underscores do not establish a wrapper. */
-function emphasisOpening(text: string, start: number): string | undefined {
-  const match = /([*_~]+)$/.exec(text.slice(0, start));
-  const marker = match?.[1];
-  if (match === null || marker === undefined) {
-    return undefined;
-  }
-  let escapes = 0;
-  for (let index = match.index - 1; text[index] === "\\"; index -= 1) {
-    escapes += 1;
-  }
-  if (escapes % 2 !== 0 || (marker.includes("_") && WORD_CHARACTER.test(text[match.index - 1] ?? ""))) {
-    return undefined;
-  }
-  return marker;
 }
 
 /**
