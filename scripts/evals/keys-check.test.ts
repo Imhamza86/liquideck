@@ -640,6 +640,17 @@ describe("complete named-window numeric tokens", () => {
     "DUE ≤ 48.5H", "DUE ≤ 4.8e1H", "DUE ≤ +48H", "DUE ≤ -48H", "DUE ≤ 48e0H", "DUE ≤ 48Hlater", "DUE ≤ 48H.5",
   ];
 
+  it.each([
+    "NEXT --2 DAYS", "NEXT - - 2 DAYS", "NEXT 1 / 2 DAYS", "NEXT 1 + 1 DAYS", "NEXT (2) DAYS",
+    "DUE <= --2 H", "DUE <= - - 2 H", "DUE <= 1 / 2 H", "DUE <= 1 + 1 H", "DUE <= (2) H",
+    "NEXT 0x2 DAYS", "NEXT NaN DAYS", "NEXT Infinity DAYS", "DUE <= 0x30H", "DUE <= 0o60H", "DUE <= 0b110000H", "DUE <= NaNH", "DUE <= InfinityH",
+  ])("recognizes and rejects malformed numeric expressions in %s without a generic-soon fallback", async (claim) => {
+    expect(claimsWindow(claim)).toBe(true);
+    expect(namedWindow(claim, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
+    const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE SOON · ${claim}` } : key);
+    expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(false);
+  });
+
   it.each(invalid)("rejects the complete unsupported claim %s even beside a soon label", async (label) => {
     expect(claimsWindow(label)).toBe(true);
     expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
@@ -665,7 +676,7 @@ describe("complete named-window numeric tokens", () => {
   });
 });
 
-it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "DUE <= 2 ITEMS", "DUE ≤ 48 POINTS"])("preserves a soon label with unrelated numeric text %s", async (text) => {
+it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "NEXT 2 TASKS / 3 ROUNDS", "DUE <= 2 ITEMS", "DUE <= 2 THINGS", "DUE <= 2 CHARS", "DUE <= 2CHARS", "DUE <= 2 EACH", "DUE <= 2EACH", "DUE ≤ 48 POINTS"])("preserves a soon label with unrelated numeric text %s", async (text) => {
   const label = `DUE SOON · ${text}`;
   expect(claimsWindow(label)).toBe(false);
   expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();

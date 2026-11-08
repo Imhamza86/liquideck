@@ -29,18 +29,52 @@ interface NumericClaim {
 }
 
 /**
- * Recognize the time unit/form independently from integer validity. A malformed
- * day/hour number must not disappear into "soon", while unrelated task/item
- * counts are not time claims. The tomorrow form names time without a unit.
+ * Prefix discovery does not validate quantities. The separately recognized
+ * unit/form distinguishes time claims from unrelated task or item counts.
  */
-const CLAIM_STARTS = /(?<calendar>\bNEXT\s+(?=(?:[+\-−]\s*)?(?:\d|\.)\S*\s+DAYS?))|(?<tomorrow>\bDUE\s+TOMORROW\s*\+\s*)|(?<hours>\bDUE\s*(?:≤|<=)\s*(?=(?:[+\-−]\s*)?(?:\d|\.)\S*\s*H))/gi;
+const CLAIM_STARTS = /(?<calendar>\bNEXT\s+)|(?<tomorrow>\bDUE\s+TOMORROW\s*\+\s*)|(?<hours>\bDUE\s*(?:≤|<=)\s*)/gi;
+
+/**
+ * Find a time unit after a numeric-looking expression without deciding whether
+ * that expression is a number. Operators, grouping and spacing may be invalid,
+ * but cannot erase an explicit time claim. Ordinary words stop discovery, so
+ * a task count cannot borrow a later clause's unit. Letters belong to numeric
+ * fragments only after a radix or exponent prefix; this keeps words such as
+ * "CHARS" from exposing an internal H as an hour unit. Fragment recognition
+ * remains separate from validity: the parser still accepts only digits.
+ */
+function hasTimeUnit(claim: NumericClaim): boolean {
+  if (claim.kind === "tomorrow") return true;
+  const unit = claim.kind === "calendar" ? /^DAYS?/i : /^H(?:OURS?)?/i;
+  let quantity = false;
+  for (let cursor = 0; cursor < claim.tail.length; cursor++) {
+    const rest = claim.tail.slice(cursor);
+    if (unit.test(rest)) return quantity;
+    const special = /^(?:NaN|Infinity)/i.exec(rest);
+    if (special !== null) {
+      quantity = true;
+      cursor += special[0].length - 1;
+      continue;
+    }
+    const character = claim.tail[cursor] ?? "";
+    if (/\p{L}/u.test(character)) {
+      const fragment = /[\p{L}\d.]*$/u.exec(claim.tail.slice(0, cursor))?.[0] ?? "";
+      const radixPrefix = fragment === "0" && /[xob]/i.test(character);
+      const hexDigit = /^0x[\da-f]*$/i.test(fragment) && /[a-f]/i.test(character);
+      const exponent = /^[\d.]+$/.test(fragment) && /e/i.test(character);
+      if (!radixPrefix && !hexDigit && !exponent) return false;
+    }
+    if (!/[\s\p{L}]/u.test(character)) quantity = true;
+  }
+  return false;
+}
 
 /** One tokenization feeds recognition, parsing and conflicting-claim counting. */
 function numericClaims(text: string): NumericClaim[] {
-  return [...text.matchAll(CLAIM_STARTS)].map((match) => ({
+  return [...text.matchAll(CLAIM_STARTS)].map((match): NumericClaim => ({
     kind: match.groups?.["calendar"] !== undefined ? "calendar" : match.groups?.["tomorrow"] !== undefined ? "tomorrow" : "hours",
     tail: text.slice(match.index + match[0].length),
-  }));
+  })).filter(hasTimeUnit);
 }
 
 /**
