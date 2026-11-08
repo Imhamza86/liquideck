@@ -4,12 +4,12 @@ import { serving, startDeck } from "@liquideck/testing";
 import { expect, it, vi } from "vitest";
 import { account } from "../src/sources/account.js";
 
-/** A single account key; the label has room to name the missing credential to store. */
+/** A single account key: pending and failed-before-data have different pictures; a missing credential names what to store. */
 const deck = defineDeck({
   device: STREAM_DECK_PLUS_XL,
   pages: [page("account", [at(0, 0, key({
     read: (view) => view.data(account),
-    show: ({ value, missingSecret }) => <Ring color="#5e5ce6" glow={0} text={missingSecret ? "store" : value?.login ?? "…"} label={missingSecret?.name} />,
+    show: ({ value, stale, missingSecret }) => <Ring color="#5e5ce6" glow={0} text={missingSecret ? "store" : value?.login ?? (stale ? "unavailable" : "…")} label={missingSecret?.name} />,
   }))])],
 });
 
@@ -34,4 +34,17 @@ it("names the missing declared secret to store even when data was served", async
 it("names the missing declared secret to store before any data arrives", async () => {
   const live = await startDeck(deck, { at: "2026-11-04T10:00", missingSecrets: ["accountToken"] });
   expect(live.key(0, 0).texts).toEqual(["store", "accountToken"]);
+});
+
+it("distinguishes waiting from a first failure, then recovers when the account answers", async () => {
+  const live = await startDeck(deck, { at: "2026-11-04T10:00" });
+  expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="…" />);
+
+  await live.fail(account, "Account is unavailable");
+  expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="unavailable" />);
+
+  await live.serve(account, { login: "sentinel" });
+  // Replug requests a fresh reading; serving alone does not fetch again.
+  await live.replug();
+  expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="sentinel" />);
 });

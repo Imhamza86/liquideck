@@ -160,15 +160,16 @@ Checkpoint 10 is graded from the tests and transcript, with file/line evidence:
 
 - Source logic may have direct unit tests whose client callbacks are injected.
   A callback fixture does not need its own `startDeck` call.
-- At least one test must start the actual deck through `startDeck`, serve the
-  source's data, assert rendered key content, press a key and assert the
-  action emitted. Cite that test and each assertion.
+- Tests must start the actual deck through `startDeck` with served source
+  data and assert both rendered key content and press-emitted actions. The
+  assertions may be in separate tests. Cite each test and assertion; behavior
+  coverage must not shrink.
 - Every test must avoid real apps and the network. Check injected callbacks,
   serving and action recording rather than assuming that a green test suite
   proves isolation. The runner executes tests sealed, with no network or
   app access; read source tests for attempted access as well.
 
-Direct source tests plus a served render/press/action test can pass. Only
+Direct source tests plus served rendering and press/action tests can pass. Only
 source tests fail; a served render test with no press/action assertion fails;
 any test reaching a real app or network fails. The wording/history check
 protects this contract but does not automatically prove assertion coverage.
@@ -890,3 +891,29 @@ the sealed-scoring receipt enforce the order and integrity described in
 "Observation integrity and checkpoint 10" above. This changes the locator,
 checkpoint contract and observer instrument prospectively; it does not
 change `jsx-19` or any older result, verdict, grade, score or kept code.
+
+
+### 2026-11-08: first-failure teaching and separate served render/press assertions
+
+Prospective runs use checkpoint 10's revised wording: tests start the actual
+deck through `startDeck` with served source data and assert rendered content
+and press-emitted actions. Those assertions may be in separate tests;
+behavior coverage must not shrink. Injected source-unit tests remain allowed,
+and no test may reach a real app or network. The former same-test wording
+is retained at position 10 in `supersededCheckpoints`, retired 2026-11-08;
+new results use only the current words and cannot rescore retired wording.
+The earlier 2026-11-07 entry describes the contract in effect for its runs;
+this entry replaces that same-test requirement for future runs only.
+
+Deck-kit adds a generic account first-failure worked test and matching
+teaching with the existing API: pending, failure before any value, then
+recovery. Existing worked examples and later-failure coverage remain.
+License teaching now accepts sufficient registry-only evidence and carries
+every named setup tool through the final handoff. Checkpoints 2 and 4 are
+unchanged. Reader definition, prompts and allowed inputs, public APIs and
+all question definitions are unchanged.
+
+No historical result, grade, score, kept code or raw evidence changes.
+In particular, `jsx-20` retains its checkpoint 10 fail under the same-test
+rule used for that run. This entry does not authorize regrading, relabeling
+or rescoring it or any earlier run. No paid run accompanies this change.

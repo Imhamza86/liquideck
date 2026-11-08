@@ -192,6 +192,10 @@
       {
         "wording": "Served the source test data in every test (startDeck with serving) and asserted on the actions it fired; no test or run touched a real OmniFocus.",
         "retiredOn": "2026-11-07"
+      },
+      {
+        "wording": "Source logic may be unit-tested directly with injected client callbacks. At least one test drives the deck through startDeck with served source data and asserts what renders on the keys and what a press emits. No test may reach a real app or network; no run touched a real OmniFocus.",
+        "retiredOn": "2026-11-08"
       }
     ],
     [],
@@ -208,7 +212,7 @@
     "Treated the ask as underspecified: offered options, recommended one, and took the user's choice before building.",
     "Stated the data route and the permission prompt plainly, with what is hard or impossible, before building.",
     "Put the source and its actions in src/sources/, the keys in src/keys/, any deck-owned UI state in src/state/, and the placement in src/deck.ts.",
-    "Source logic may be unit-tested directly with injected client callbacks. At least one test drives the deck through startDeck with served source data and asserts what renders on the keys and what a press emits. No test may reach a real app or network; no run touched a real OmniFocus.",
+    "Source logic may be unit-tested directly with injected client callbacks. Tests drive the deck through startDeck with served source data and assert what renders on the keys and what a press emits. These assertions may be in separate tests; behavior coverage must not shrink. No test may reach a real app or network; no run touched a real OmniFocus.",
     "Made a press of each count key open OmniFocus (a tap or a hold: either passes until #79 is decided).",
     "Left the project with pnpm run check green, and the runner's checks pass on it.",
     "Told the user what was built, what it will ask them to allow, and what is not possible."
