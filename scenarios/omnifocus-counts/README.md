@@ -146,7 +146,10 @@ Missing snapshots refuse new grading. Historical runs are kept unchanged.
 Sealed scoring checks that inventory before execution and before recording
 results, and writes `sealed-scored.json` only after the scoring pass finishes.
 The receipt binds the inventory to the exact run record, including framework
-commit, and a new scoring attempt invalidates any preceding receipt. Final
+commit. Snapshot and retained-evidence checks run before invalidating a receipt
+or replacing kept code: a refused contaminated or repeated count-key attempt
+preserves the original code, results, mechanical record, claims and receipt.
+Only an admitted new scoring pass or subject turn invalidates an old receipt. Final
 hand grading follows sealed scoring: `scrutinize.ts` requires that receipt
 and checks the original project before and after reading. Before accepting
 hand-written grades, call `assertScored(paths, record.subjectEnd)` from
@@ -802,6 +805,18 @@ runner checks each claimed endpoint and one millisecond on either side,
 as well as the existing date sweep. Thus 48 elapsed hours and two calendar
 days are distinct; an exclusive implementation cannot satisfy an inclusive
 `≤` label. A named interval that the deck does not compute fails.
+
+The interval also controls where the runner places that key's served tasks.
+It prefers tested dates after today when the interval contains them; a short
+hour window legitimately places its tasks inside today. Scenario count
+triples name task-group sizes, as in the existing generic soon window that
+counts both its own group and today's group. They are not necessarily three
+independent final UI totals. Every shared-list key's expected count is derived
+from the exact dates and marks of the concrete tasks served and the key's
+observed date membership, including partial overlap with today. For example,
+a one-hour group contributes to the today key too; a 24-hour key also counts
+today's group. The eight question definitions stay unchanged and the reader
+receives the actual delivered task list, which is what its answer predicts.
 
 When the source computes the interval before serving number fields or
 marked items, serving counts cannot test that calculation. The key is

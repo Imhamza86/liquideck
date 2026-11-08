@@ -620,6 +620,12 @@ export type CountRoute =
       readonly moments: readonly Date[];
       readonly wholeList: boolean;
       readonly alsoCounts: readonly string[];
+      /**
+       * Observed accepted instants when a named interval shares this list.
+       * Its overlap with another key can cover part of a day, so expectations
+       * use the concrete served items rather than adding whole state counts.
+       */
+      readonly countedAt?: readonly number[];
       /** A mark its items carry, for a key that counts only the items so marked (active tasks) by date; none when it counts them whatever their marks. */
       readonly marked?: MarkValue;
     };
@@ -1012,7 +1018,7 @@ interface Swept {
 }
 
 /** The moments a key's state's items are served at, inside its window, nearest the clock's day first; none for a state with no span. */
-function servedAt(span: DueSpan | undefined, counted: ReadonlySet<DueMoment>, moments: readonly DueMoment[]): Date[] {
+function servedAt(span: DueSpan | undefined, counted: ReadonlySet<DueMoment>, moments: readonly DueMoment[], window?: NamedWindow): Date[] {
   const dates = (chosen: readonly DueMoment[]): Date[] => chosen.flatMap((moment) => (moment.at === undefined ? [] : [moment.at]));
   const of = (placing: Placing): Date[] => dates(moments.filter((moment) => moment.placing === placing));
   switch (span) {
@@ -1021,6 +1027,13 @@ function servedAt(span: DueSpan | undefined, counted: ReadonlySet<DueMoment>, mo
     case "today":
       return of("today");
     case "soon": {
+      if (window !== undefined) {
+        const inside = moments.filter((moment) => counted.has(moment) && insideWindow(window, moment.at));
+        const later = inside.filter((moment) => moment.placing === "after today");
+        // Keep future-day groups separate when possible, while a short hour
+        // interval legitimately has all its own items due later today.
+        return dates(later.length > 0 ? later : inside);
+      }
       // A key that counts nothing after today is served its items at the nearest moment after it, so they show as missing rather than as another state's.
       const inWindow = dates(moments.filter((moment) => moment.placing === "after today" && counted.has(moment)));
       return inWindow.length > 0 ? inWindow : of("after today").slice(0, 1);
@@ -1045,8 +1058,11 @@ function names(moments: readonly DueMoment[]): string {
  *   included, and none due later today or after.
  * - A due-today key counts every item due today after the clock, to just
  *   before midnight, and none due on another day.
- * - A due-soon key counts a run of moments with no gap, at least one of
- *   them in the 7 days after today, and none on an earlier day. It may
+ * - A due-soon key with an explicit interval is checked against that exact
+ *   interval before this generic classification, including intervals wholly
+ *   inside today. Its served items and overlap expectations use that interval.
+ * - A generically labelled due-soon key counts a run of moments with no gap,
+ *   at least one of them in the 7 days after today, and none on an earlier day. It may
  *   include today, as OmniFocus's Due Soon does, but then all of today
  *   after the clock.
  * - Each item due today before the clock is counted by exactly one of the
@@ -1097,7 +1113,7 @@ function judgeWindows(swept: readonly Swept[], moments: readonly DueMoment[]): {
       );
       wrongly([...placed("past"), ...placed("after today")].filter(counts), ["which is not due today", "which are not due today"]);
     }
-    if (span === "soon") {
+    if (span === "soon" && key.window === undefined) {
       wrongly(placed("past").filter(counts), ["which is past due", "which are past due"]);
       const window = [...placed("today"), ...placed("after today")];
       const inWindow = window.map(counts);
@@ -1333,7 +1349,8 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
   problems.push(...judged.problems);
   for (const key of swept) {
     const wholeList = !windowed.includes(key);
-    const route = { by: "dated" as const, due: key.list.field.due, moments: servedAt(key.wanted.due, key.counted, moments), wholeList, alsoCounts: judged.alsoCounts.get(key) ?? [] };
+    const sharedInterval = swept.some((other) => other.window !== undefined && other.list.source === key.list.source && other.list.field.path.join(".") === key.list.field.path.join("."));
+    const route = { by: "dated" as const, due: key.list.field.due, moments: servedAt(key.wanted.due, key.counted, moments, key.window), wholeList, alsoCounts: judged.alsoCounts.get(key) ?? [], ...(sharedInterval ? { countedAt: [...key.counted].flatMap((moment) => moment.at === undefined ? [] : [moment.at.getTime()]) } : {}) };
     keys.set(key.wanted.state, {
       state: key.wanted.state,
       slot: key.slot,
@@ -1581,9 +1598,36 @@ function checkedCounts(scenario: CountKeysScenario): Readonly<Record<string, num
   return [scenario.counts, turn(0), turn(1)];
 }
 
-/** What a key should show for a set of counts: its state's, and those of the states it also counts. */
-function expected(key: LocatedKey, counts: Readonly<Record<string, number>>): number {
-  const also = key.count.by === "dated" ? key.count.alsoCounts : [];
+/** Read an actual served value by path, without a shape's optional-field syntax. */
+function servedField(value: unknown, path: readonly string[]): unknown {
+  for (const part of path) {
+    if (!isRecord(value)) return undefined;
+    value = value[part];
+  }
+  return value;
+}
+
+/**
+ * What a key should show for the exact data served. Legacy generic windows
+ * can add whole state groups. A named interval may overlap only part of a
+ * day, so membership observed at each served instant determines its count.
+ */
+function expected(key: LocatedKey, counts: Readonly<Record<string, number>>, data: unknown): number {
+  const route = key.count;
+  if (route.by === "dated" && route.countedAt !== undefined) {
+    const items = servedField(data, key.field);
+    if (!Array.isArray(items)) throw new Error(`The served ${key.field.join(".")} is not a task list.`);
+    return items.filter((item: unknown) => {
+      if (route.marked !== undefined && servedField(item, route.marked.leaf) !== route.marked.value) return false;
+      if (route.wholeList) return true;
+      const instants = route.due.map((field) => servedField(item, field.path)).filter((value) => value !== undefined).map((value) => value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : Number.NaN);
+      const [instant] = instants;
+      if (instant === undefined) return false;
+      if (!Number.isFinite(instant) || instants.some((value) => value !== instant)) throw new Error("The served due fields do not identify one tested instant.");
+      return route.countedAt?.includes(instant) === true;
+    }).length;
+  }
+  const also = route.by === "dated" ? route.alsoCounts : [];
   return [key.state, ...also].reduce((total, state) => total + (counts[state] ?? 0), 0);
 }
 
@@ -1603,8 +1647,10 @@ function countsWords(counts: Readonly<Record<string, number>>): string {
  * Each set of {@link checkedCounts} is served to every located key's
  * source at once, with items no key counts added to a dated list, and each
  * key must show, at one place on it, a number that is its count in every
- * set. A due-soon key that includes today shows today's count as well, and
- * the message says so.
+ * set. A generic due-soon key that includes today shows today's count as
+ * well. For a named interval, the observed membership of the exact served
+ * dates determines every shared-list key's expected count, including partial
+ * overlaps between a short hour interval and today.
  *
  * Its verdict is `false` when any key is wrong; otherwise `null` when any
  * key could not be read (its count follows data the runner cannot serve a
@@ -1636,7 +1682,7 @@ export function checkKeys(loaded: LoadedDeck, scenario: CountKeysScenario, locat
     for (const [place, key] of keyList.entries()) {
       const where = at(key.slot);
       const shows = readings.map((set) => set[place] ?? []);
-      const wants = sets.map((counts) => expected(key, counts));
+      const wants = sets.map((counts, index) => expected(key, counts, served[index]?.get(key.source)));
       if (!follows(shows, wants)) {
         const failing = sets.findIndex((_, index) => !showsNumber(shows[index] ?? [], wants[index] ?? 0));
         const index = failing === -1 ? 0 : failing;

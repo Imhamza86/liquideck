@@ -134,12 +134,12 @@ describe("superseded checkpoint words", () => {
     expect(await readFile(file, "utf8")).toBe(original);
     expect((await readdir(dir)).sort()).toEqual(["run.json", "synthetic-results.json"]);
 
-    // Current wording passes that boundary and reaches the missing-code
-    // prerequisite. It still cannot start a reader or run a real project.
+    // Current wording passes the history boundary, then requires prospective
+    // subject-end evidence before keeping code or starting any runner.
     await writeFile(file, JSON.stringify(emptyResults(scenario)));
     const current = run();
     expect(current.error).toBeUndefined();
-    expect(current.stderr).toContain("has no src or test directory");
+    expect(current.stderr).toContain("no subject-end snapshot");
     expect(current.stderr).not.toContain("superseded checkpoint words");
   });
 });

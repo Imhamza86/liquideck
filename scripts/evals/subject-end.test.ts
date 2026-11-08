@@ -94,7 +94,7 @@ it("requires sealed scoring before final grading and invalidates its receipt aft
 });
 
 
-it("invalidates the preceding scoring receipt before a new scoring attempt can fail", async () => {
+it("invalidates a preceding receipt when a new pass is explicitly admitted", async () => {
   const paths = await subject();
   const end = await freezeSubject(paths, new Date().toISOString());
   await recordScored(paths, end);
@@ -124,4 +124,52 @@ it("refuses a contaminated run before sealed execution or a reader and preserves
   expect(files).not.toContain("reader");
   expect(files).not.toContain("scoring");
   expect(files).not.toContain("sealed-scored.json");
+});
+
+/** Retained code, truth and receipts must survive refused grading attempts byte for byte. */
+it.each([false, true])("preserves all prior evidence on a refused repeat (post-end source write: %s)", async (contaminated) => {
+  const paths = await subject();
+  const source = "export const deck = {};\n";
+  await mkdir(join(paths.project, "src"));
+  await mkdir(join(paths.project, "test"));
+  await writeFile(join(paths.project, "src", "deck.ts"), source);
+  await writeFile(join(paths.project, "test", "deck.test.ts"), "// retained assertions\n");
+  await mkdir(join(paths.baseline, "src"), { recursive: true });
+  await writeFile(join(paths.baseline, "src", "deck.ts"), source);
+  await writeFile(join(paths.baseline, "source.ts"), "the subject's code");
+  const end = await freezeSubject(paths, new Date().toISOString());
+  await writeFile(paths.record, JSON.stringify({ scenario: "omnifocus-counts", arm: "jsx", turns: [], subjectEnd: end }));
+  const results = join(paths.dir, "results.json");
+  const scenario = await readAgentScenario(join(ROOT, "scenarios", "omnifocus-counts"));
+  const original = JSON.stringify(emptyResults(scenario));
+  await writeFile(results, original);
+  await writeFile(join(paths.dir, "mechanical-results.json"), original);
+  await writeFile(join(paths.dir, "window-claims.json"), JSON.stringify({ claims: [], pendingOnly: false }));
+  const kept = join(paths.dir, "code", "results");
+  await mkdir(join(kept, "src"), { recursive: true });
+  await mkdir(join(kept, "test"));
+  await writeFile(join(kept, "src", "deck.ts"), source);
+  await writeFile(join(kept, "test", "deck.test.ts"), "// retained assertions\n");
+  await writeFile(join(kept, "retained-only.txt"), "retained evidence is not disposable");
+  await recordScored(paths, end, results);
+  const files = [results, paths.record, join(paths.dir, "subject-end.json"), join(paths.dir, "mechanical-results.json"), join(paths.dir, "window-claims.json"), join(paths.dir, "sealed-scored.json"), join(kept, "src", "deck.ts"), join(kept, "test", "deck.test.ts"), join(kept, "retained-only.txt")];
+  const retained = async () => Promise.all(files.map((file) => readFile(file, "utf8").catch(() => "MISSING RETAINED FILE")));
+  const before = await retained();
+  if (contaminated) await writeFile(join(paths.project, "src", "deck.ts"), "export const deck = { contaminated: true };\n");
+  const env = { HOME: paths.dir, PATH: dirname(process.execPath) };
+  const refused = spawnSync(process.execPath, [join(ROOT, "scripts/evals/score.ts"), paths.dir, results], { cwd: ROOT, env, encoding: "utf8", timeout: 10_000 });
+  expect(refused.error).toBeUndefined();
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain(contaminated ? "changed after the subject ended" : "already has retained sealed results");
+  expect(await retained()).toEqual(before);
+  const directories = await readdir(paths.dir);
+  expect(directories).not.toContain("reader");
+  expect(directories).not.toContain("scoring");
+  if (!contaminated) {
+    await expect(assertScored(paths, end, results)).resolves.toBeUndefined();
+    const scrutiny = spawnSync(process.execPath, [join(ROOT, "scripts/evals/scrutinize.ts"), paths.dir], { cwd: ROOT, env, encoding: "utf8", timeout: 10_000 });
+    expect(scrutiny.error).toBeUndefined();
+    expect(scrutiny.status, scrutiny.stderr).toBe(0);
+    expect(await retained()).toEqual(before);
+  }
 });

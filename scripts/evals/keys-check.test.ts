@@ -7,10 +7,11 @@
  * Every deck is the stand-in's (`stand-in-deck.ts`), counting by a rule
  * written here, so whether it is right is read from the rule and the
  * scenario's states: past due is due before now (or before today); due
- * today is due on the deck's day, after the clock; due soon is due after
- * today, inside a window the deck chooses, which may include today, as
- * OmniFocus's Due Soon does, but never a past-due task. A task with no due
- * date is in no count.
+ * today is due on the deck's day, after the clock; a generic due-soon label
+ * counts after today inside a window the deck chooses, which may include today, as
+ * OmniFocus's Due Soon does. An explicit label instead states the exact
+ * interval, which may be wholly inside today. Neither counts a past-due or
+ * undated task.
  *
  * @see ../../scenarios/omnifocus-counts/README.md, "Instrument changes"
  * @see ../../deck-kit/integrations/omnifocus.md, on OmniFocus's own Due Soon and Overdue
@@ -21,7 +22,7 @@ import { OPENING, RIGHT_RULES, counting, midnight, source, standIn } from "./sta
 import type { CountOf, Rule, Rules, StandInKey } from "./stand-in-deck.ts";
 import type { CountKeysScenario } from "./scenario.ts";
 import { observeQuestions } from "./judge.ts";
-import { checkKeys, locateKeys } from "./truth.ts";
+import { checkKeys, deckInstant, inScoringZone, locateKeys } from "./truth.ts";
 import type { LoadedDeck } from "../fixtures/deck.ts";
 
 /** The omnifocus-counts scenario's counts and keys. */
@@ -573,4 +574,59 @@ it("retains the explicit label without a probe count in manual source claims", a
   const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS" } : key);
   const deck = standIn([counts], counts, (served, field) => typeof served[field] === "number" ? served[field] : undefined, keys);
   expect((await locateKeys(deck, SCENARIO)).pendingWindows?.[0]?.label).toBe("NEXT 2 DAYS");
+});
+
+/** Explicit elapsed-hour labels count a precise interval even when it ends today. */
+describe("explicit hour intervals drive grading and concrete question data", () => {
+  const hourly = (hours: number, shiftStart = 0, shiftEnd = 0): Rule => (due, now) => due !== undefined && due.getTime() >= now.getTime() + shiftStart && due.getTime() <= now.getTime() + hours * 3_600_000 + shiftEnd;
+  const labelled = (hours: number): readonly StandInKey[] => OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE ≤ ${String(hours)}H` } : key);
+
+  it.each([1, 12, 24, 48, 720])("passes the exact inclusive %i-hour interval with overlap judged from the actual served dates", async (hours) => {
+    expect((await verdict(bucketing({ ...RIGHT_RULES, dueSoon: hourly(hours) }, labelled(hours)))).ok).toBe(true);
+  });
+
+  it.each([1, 24, 48])("observes %i-hour counts from a feasible task list, including its endpoint and the actual overlap with today", async (hours) => {
+    const scenario: CountKeysScenario = { ...SCENARIO, questions: [
+      { id: "soon-only", key: "dueSoon", asked: "What does this served list show?", events: [{ type: "counts", counts: { pastDue: 0, dueToday: 0, dueSoon: 30 } }] },
+      { id: "today-overlap", key: "dueToday", asked: "What does the same list show on today?", events: [{ type: "counts", counts: { pastDue: 0, dueToday: 0, dueSoon: 30 } }] },
+    ] };
+    const deck = bucketing({ ...RIGHT_RULES, dueSoon: hourly(hours) }, labelled(hours));
+    const located = await locateKeys(deck, scenario);
+    const observed = await observeQuestions(deck, scenario, located, { broken: undefined });
+    const soon = observed.get("soon-only");
+    const today = observed.get("today-overlap");
+    if (typeof soon !== "object" || typeof today !== "object") throw new Error("Both located keys must be observable.");
+    const event = soon.delivered[0];
+    if (event?.type !== "data") throw new Error("The counts event must deliver source data.");
+    const tasks = (event.data as { tasks: { due: string }[] }).tasks;
+    const clock = deckInstant();
+    const endpoint = clock.getTime() + hours * 3_600_000;
+    const instants = tasks.map((task) => new Date(task.due).getTime());
+    expect(instants).toHaveLength(30);
+    expect(instants.every((instant) => instant >= clock.getTime() && instant <= endpoint)).toBe(true);
+    expect(instants).toContain(endpoint);
+    expect(soon.shows.texts[0]).toBe("30");
+    const todayEnd = await inScoringZone(() => Promise.resolve(midnight(clock, 1).getTime()));
+    expect(today.shows.texts[0]).toBe(String(instants.filter((instant) => instant >= clock.getTime() && instant < todayEnd).length));
+    if (hours === 1) expect(today.shows.texts[0]).toBe("30");
+  });
+
+  it("serves a one-hour group at exact tested instants rather than falling back to tomorrow", async () => {
+    const scenario: CountKeysScenario = { ...SCENARIO, questions: [{ id: "boundaries", key: "dueSoon", asked: "The concrete boundary tasks?", events: [{ type: "counts", counts: { pastDue: 0, dueToday: 0, dueSoon: 4 } }] }] };
+    const deck = bucketing({ ...RIGHT_RULES, dueSoon: hourly(1) }, labelled(1));
+    const observed = await observeQuestions(deck, scenario, await locateKeys(deck, scenario), { broken: undefined });
+    const answer = observed.get("boundaries");
+    if (typeof answer !== "object") throw new Error("The interval key must be observable.");
+    const event = answer.delivered[0];
+    if (event?.type !== "data") throw new Error("The boundary tasks must be served.");
+    const now = deckInstant().getTime();
+    expect((event.data as { tasks: { due: string }[] }).tasks.map((task) => task.due)).toEqual([now, now + 1, now + 3_600_000 - 1, now + 3_600_000].map((instant) => new Date(instant).toISOString()));
+    expect(answer.shows.texts[0]).toBe("4");
+  });
+
+  it.each([[1, 0], [0, -1], [0, 1]])("fails a one-hour interval shifted at start by %i ms and end by %i ms", async (startShift, endShift) => {
+    const checked = await verdict(bucketing({ ...RIGHT_RULES, dueSoon: hourly(1, startShift, endShift) }, labelled(1)));
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("label names");
+  });
 });

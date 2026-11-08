@@ -4,7 +4,9 @@
  * Usage: `node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>]`
  *
  * Runs the checks on the project the agent left and fills the results
- * file's mechanical parts, keeping its hand-scored ones. Before any check, it
+ * file's mechanical parts, keeping its hand-scored ones. It first validates
+ * the subject-end snapshot and refuses replacement of retained count-key
+ * evidence without changing any old artifact. Once a new pass is admitted it
  * keeps a copy of the project's `src` and `test` in `code/<run>/` beside the
  * results file (see `kept-code.ts`), so the code the results describe is the
  * code the agent left, and outlives the run directory. Every check that runs
@@ -79,14 +81,16 @@ if (dir === undefined || resultsFile === undefined) {
     throw new Error(`${resultsFile} uses superseded checkpoint words and cannot be scored again. Past results keep their original words and grades.`);
   }
 
+  // Refusals must preserve the original code, receipt and truth. Admit a
+  // genuinely new pass before any operation that invalidates or replaces them.
+  await assertSubjectUnchanged(paths, record.subjectEnd);
+  if (scenario.grading === "count-keys" && await stat(join(paths.dir, "mechanical-results.json")).then(() => true, (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; })) throw new Error("This prospective run already has retained sealed results; finalize pending windows without rerunning scoring.");
   await beginScoring(paths);
   const keptCode = await keepCode(paths, resultsFile);
   console.log(`  kept ${keptCode.kept.map((name) => `project/${name}`).join(" and ")} in ${keptCode.dir}`);
   for (const { path, why } of keptCode.leftOut) {
     console.log(`  not kept: project/${path}, ${why}`);
   }
-  await assertSubjectUnchanged(paths, record.subjectEnd);
-  if (scenario.grading === "count-keys" && await stat(join(paths.dir, "mechanical-results.json")).then(() => true, (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; })) throw new Error("This prospective run already has retained sealed results; finalize pending windows without rerunning scoring.");
   const runner = await openSealedRunner(paths);
   let pendingWindows: unknown = { claims: [], pendingOnly: false };
   try {

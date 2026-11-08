@@ -88,7 +88,7 @@ export async function assertSubjectUnchanged(paths: RunPaths, end: SubjectEnd | 
   if (!isDeepStrictEqual(current, JSON.parse(manifest))) throw new Error("The study project changed after the subject ended.");
 }
 
-/** Invalidate previous scoring before attempting a new pass, even one that fails. */
+/** Invalidate previous scoring only once a new subject turn or scoring pass is admitted. */
 export async function beginScoring(paths: RunPaths): Promise<void> {
   await rm(join(paths.dir, "sealed-scored.json"), { force: true });
 }
