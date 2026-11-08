@@ -376,9 +376,56 @@ compile error.
 
 Assert what the design says, written by hand: the picture before the first
 data, with data, when the source fails and goes stale, what a press fires,
-what an expected change shows at once and what a refusal puts back. Expected
+what an expected change shows at once and what a refusal puts back.
+Rendered content and press-emitted actions must both be asserted on the
+served deck; they may be in separate tests. This does not replace any of
+the lifecycle or behavior cases the design requires. Expected
 values come from the design, never from running the code and copying what
 came out.
+
+Test the first failure separately: before any value has arrived, pending
+means `value` is `undefined` and `stale` is false; after a failed fetch,
+`value` is still `undefined` and `stale` is true. The key chooses its picture;
+the framework does not add a label. This generic account key chooses “…”
+while waiting and “unavailable” after that first failure, then shows the
+login when a fresh fetch succeeds. A failure after good data is a separate
+case: keep testing the last value and its stale presentation as well.
+
+The account source is declared in
+[`src/sources/account.ts`](../../examples/src/sources/account.ts). Its fetch
+never runs on the test deck: `fail` and `serve` provide its answers. Replug
+requests the recovery fetch, so this example does not depend on its cadence.
+The same test file defines the key and its complete first-failure test:
+
+From [`test/account.test.tsx`](../../examples/test/account.test.tsx):
+
+```tsx
+/** A single account key: pending and failed-before-data have different pictures; a missing credential names what to store. */
+const deck = defineDeck({
+  device: STREAM_DECK_PLUS_XL,
+  pages: [page("account", [at(0, 0, key({
+    read: (view) => view.data(account),
+    show: ({ value, stale, missingSecret }) => <Ring color="#5e5ce6" glow={0} text={missingSecret ? "store" : value?.login ?? (stale ? "unavailable" : "…")} label={missingSecret?.name} />,
+  }))])],
+});
+```
+
+From [`test/account.test.tsx`](../../examples/test/account.test.tsx):
+
+```tsx
+it("distinguishes waiting from a first failure, then recovers when the account answers", async () => {
+  const live = await startDeck(deck, { at: "2026-11-04T10:00" });
+  expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="…" />);
+
+  await live.fail(account, "Account is unavailable");
+  expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="unavailable" />);
+
+  await live.serve(account, { login: "sentinel" });
+  // Replug requests a fresh reading; serving alone does not fetch again.
+  await live.replug();
+  expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="sentinel" />);
+});
+```
 
 For a source that declares secrets, also start with `missingSecrets: [name]`
 and assert that the key names what to store, before any data and with data
