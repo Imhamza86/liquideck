@@ -39,6 +39,21 @@ it("permits reads after the subject ends without treating atime as a write", asy
   await expect(assertSubjectUnchanged(paths, end)).resolves.toBeUndefined();
 });
 
+/** Filenames are evidence keys, including names inherited by ordinary objects. */
+it.each(["__proto__", "constructor", "toString"].flatMap((name) => [false, true].map((directory) => ({ name, directory }))))("round-trips $name (directory: $directory) and rejects subsequent content changes", async ({ name, directory }) => {
+  const paths = await subject();
+  const entry = join(paths.project, name);
+  if (directory) await mkdir(entry);
+  const file = directory ? join(entry, "child.txt") : entry;
+  await writeFile(file, "frozen evidence");
+  const end = await freezeSubject(paths, new Date().toISOString());
+  await expect(assertSubjectUnchanged(paths, end)).resolves.toBeUndefined();
+  const manifest: unknown = JSON.parse(await readFile(join(paths.dir, "subject-end.json"), "utf8"));
+  expect(Object.hasOwn(manifest as object, name)).toBe(true);
+  await writeFile(file, "observer contamination");
+  await expect(assertSubjectUnchanged(paths, end)).rejects.toThrow(/changed after the subject ended/);
+});
+
 it.each(["hidden empty file", "changed content", "deleted file", "restored content", "symlink", "timestamp"])("rejects a planted %s after subject completion", async (kind) => {
   const paths = await subject();
   const file = join(paths.project, "source.ts");

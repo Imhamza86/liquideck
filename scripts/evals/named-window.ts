@@ -38,10 +38,12 @@ const CLAIM_STARTS = /(?<calendar>\bNEXT\s+)|(?<tomorrow>\bDUE\s+TOMORROW\s*\+\s
  * Find a time unit after a numeric-looking expression without deciding whether
  * that expression is a number. Operators, grouping and spacing may be invalid,
  * but cannot erase an explicit time claim. Ordinary words stop discovery, so
- * a task count cannot borrow a later clause's unit. Letters belong to numeric
- * fragments only after a radix or exponent prefix; this keeps words such as
- * "CHARS" from exposing an internal H as an hour unit. Fragment recognition
- * remains separate from validity: the parser still accepts only digits.
+ * a task count cannot borrow a later clause's unit. Attached suffixes stay
+ * with their numeric fragment until the next token: "2n DAYS" names time,
+ * while the H inside "2CHARS" is not a unit. Standalone words and label
+ * delimiters stop discovery. Radix/exponent fragments and the numeric-literal
+ * n suffix retain attached units such as "48nH"; arbitrary word suffixes do
+ * not invent compact unit syntax. Validity remains separate and accepts digits.
  */
 function hasTimeUnit(claim: NumericClaim): boolean {
   if (claim.kind === "tomorrow") return true;
@@ -50,6 +52,7 @@ function hasTimeUnit(claim: NumericClaim): boolean {
   for (let cursor = 0; cursor < claim.tail.length; cursor++) {
     const rest = claim.tail.slice(cursor);
     if (unit.test(rest)) return quantity;
+    if (/^[·|;:!?]/u.test(rest)) return false;
     const special = /^(?:NaN|Infinity)/i.exec(rest);
     if (special !== null) {
       quantity = true;
@@ -62,7 +65,12 @@ function hasTimeUnit(claim: NumericClaim): boolean {
       const radixPrefix = fragment === "0" && /[xob]/i.test(character);
       const hexDigit = /^0x[\da-f]*$/i.test(fragment) && /[a-f]/i.test(character);
       const exponent = /^[\d.]+$/.test(fragment) && /e/i.test(character);
-      if (!radixPrefix && !hexDigit && !exponent) return false;
+      const numericSuffix = /n/i.test(character) && quantity && fragment !== "";
+      if (!radixPrefix && !hexDigit && !exponent && !numericSuffix) {
+        if (!quantity || fragment === "") return false;
+        const suffix = /^[\p{L}\p{N}_]+/u.exec(rest)?.[0] ?? character;
+        cursor += suffix.length - 1;
+      }
     }
     if (!/[\s\p{L}]/u.test(character)) quantity = true;
   }

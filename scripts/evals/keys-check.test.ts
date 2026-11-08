@@ -644,6 +644,11 @@ describe("complete named-window numeric tokens", () => {
     "NEXT --2 DAYS", "NEXT - - 2 DAYS", "NEXT 1 / 2 DAYS", "NEXT 1 + 1 DAYS", "NEXT (2) DAYS",
     "DUE <= --2 H", "DUE <= - - 2 H", "DUE <= 1 / 2 H", "DUE <= 1 + 1 H", "DUE <= (2) H",
     "NEXT 0x2 DAYS", "NEXT NaN DAYS", "NEXT Infinity DAYS", "DUE <= 0x30H", "DUE <= 0o60H", "DUE <= 0b110000H", "DUE <= NaNH", "DUE <= InfinityH",
+    "NEXT 2n DAYS", "NEXT 2N DAYS", "NEXT 2suffix DAYS", "NEXT 2_0 DAYS", "NEXT 2.0n DAYS",
+    "DUE <= 48n H", "DUE <= 48N HOURS", "DUE <= 48suffix H", "DUE TOMORROW+1n", "NEXT 2n / 2 DAYS", "DUE <= 48n / 2 H",
+    "NEXT .2n DAYS", "NEXT NaNn DAYS", "NEXT Infinityn DAYS", "NEXT 0x2n DAYS",
+    "DUE <= .2n H", "DUE <= NaNn H", "DUE <= Infinityn H",
+    "DUE <= 48nH", "DUE <= 48NH", "DUE <= .2nH", "DUE <= NaNnH", "DUE <= InfinitynH", "DUE <= 0x30nH",
   ])("recognizes and rejects malformed numeric expressions in %s without a generic-soon fallback", async (claim) => {
     expect(claimsWindow(claim)).toBe(true);
     expect(namedWindow(claim, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
@@ -676,7 +681,7 @@ describe("complete named-window numeric tokens", () => {
   });
 });
 
-it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "NEXT 2 TASKS / 3 ROUNDS", "DUE <= 2 ITEMS", "DUE <= 2 THINGS", "DUE <= 2 CHARS", "DUE <= 2CHARS", "DUE <= 2 EACH", "DUE <= 2EACH", "DUE ≤ 48 POINTS"])("preserves a soon label with unrelated numeric text %s", async (text) => {
+it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "NEXT 2 TASKS / 3 ROUNDS", "DUE <= 2 ITEMS", "DUE <= 2 THINGS", "DUE <= 2 CHARS", "DUE <= 2CHARS", "DUE <= 2 EACH", "DUE <= 2EACH", "NEXT 2 TASKS DAYS", "DUE <= 2 ITEMS H", "DUE <= 2CHARS · H", "DUE <= 2 N HOURS", "DUE <= 2 NOUNS H", "DUE ≤ 48 POINTS"])("preserves a soon label with unrelated numeric text %s", async (text) => {
   const label = `DUE SOON · ${text}`;
   expect(claimsWindow(label)).toBe(false);
   expect(namedWindow(label, new Date(2026, 10, 2, 10, 40))).toBeUndefined();
@@ -684,7 +689,7 @@ it.each(["NEXT 2 TASKS", "NEXT 2 ROUNDS", "NEXT 2 TASKS / 3 ROUNDS", "DUE <= 2 I
   expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(true);
 });
 
-it("counts actual time claims independently of unrelated numeric text", async () => {
-  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "DUE SOON · NEXT 2 TASKS · NEXT 2 DAYS" } : key);
+it.each(["NEXT 2 TASKS", "DUE <= 2CHARS"])("counts actual time claims independently of unrelated numeric text %s", async (unrelated) => {
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: `DUE SOON · ${unrelated} · NEXT 2 DAYS` } : key);
   expect((await verdict(bucketing(RIGHT_RULES, keys))).ok).toBe(true);
 });

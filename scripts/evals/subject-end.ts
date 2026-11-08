@@ -60,7 +60,9 @@ async function entries(project: string, endedAt: string): Promise<Record<string,
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
       try { value = digest(await file.readFile()); } finally { await file.close(); }
     }
-    found[name] = { kind, value, mtime: String(stat.mtimeNs), ctime: String(stat.ctimeNs), mode: String(stat.mode), inode: String(stat.ino) };
+    // Filenames are own data keys, never inherited setters such as __proto__.
+    // Keep the ordinary object prototype so its JSON round trip compares equal.
+    Object.defineProperty(found, name, { enumerable: true, value: { kind, value, mtime: String(stat.mtimeNs), ctime: String(stat.ctimeNs), mode: String(stat.mode), inode: String(stat.ino) } });
     if (kind === "directory") {
       for (const child of (await readdir(path)).sort()) await visit(join(path, child), name === "" ? child : `${name}/${child}`);
     }
