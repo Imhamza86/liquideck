@@ -10,6 +10,8 @@ import { runPaths } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import { freezeSubject, OBSERVER_CWD, recordScored } from "./subject-end.ts";
 import { finalizeWindows } from "./window-evidence.ts";
+import { OPENING, midnight, source, standIn } from "./stand-in-deck.ts";
+import { checkKeys, deckInstant, inScoringZone, locateKeys } from "./truth.ts";
 
 const temporary: string[] = [];
 const CLAIM = { state: "dueSoon", source: "tasks", field: ["dueSoon"], label: "NEXT 2 DAYS", start: 1, end: 3, inclusiveEnd: false };
@@ -39,11 +41,52 @@ async function setup(code = CODE) {
   await writeFile(join(paths.dir, "window-claims.json"), JSON.stringify({ claims: [CLAIM], pendingOnly: true }));
   await recordScored(paths, subjectEnd, file);
   const evidence = { subjectEndSha256: subjectEnd.manifestSha256, windows: [{ claim: CLAIM, matches: true, rationale: "Source computes tomorrow through the following day with days(now, 1, 2).", citations: [{ file: "src/sources/tasks.ts", firstLine: 2, lastLine: 2, quote: "const soon = days(now, 1, 2);" }] }] };
-  return { paths, file, results, evidence };
+  return { paths, file, results, evidence, scenario, subjectEnd };
 }
 
 afterEach(async () => {
   await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+/** Source-prefiltered dated lists expose counts, not the source's filtering computation. */
+it.each([
+  { matches: true, missingAction: false },
+  { matches: false, missingAction: false },
+  { matches: true, missingAction: true },
+])("keeps a dated whole-list window pending until bound source evidence (matches: $matches, missing action: $missingAction)", async ({ matches, missingAction }) => {
+  const { paths, file, results, evidence, scenario, subjectEnd } = await setup(matches ? CODE : CODE.replace("1, 2", "1, 3"));
+  const tasks = source("tasks", { pastDue: "integer", dueToday: "integer", dueSoon: [{ id: "string", "due?": "date" }] });
+  const keys = OPENING.map((key) => key.field === "dueSoon" ? { ...key, label: "NEXT 2 DAYS", ...(missingAction ? { tap: undefined } : {}) } : key);
+  const deck = standIn([tasks], tasks, (data, field) => {
+    const value = data[field];
+    return Array.isArray(value) ? value.length : typeof value === "number" ? value : undefined;
+  }, keys);
+  const located = await locateKeys(deck, scenario);
+  expect(located.keys.get("dueSoon")?.count).toMatchObject({ by: "dated", wholeList: true });
+  const claim = await inScoringZone(() => ({ state: "dueSoon", source: "tasks", field: ["dueSoon"], label: "NEXT 2 DAYS", start: midnight(deckInstant(), 1).getTime(), end: midnight(deckInstant(), 3).getTime(), inclusiveEnd: false }));
+  expect.soft(located.pendingWindows).toEqual([claim]);
+  expect.soft(located.problems).toEqual([]);
+  const checked = await checkKeys(deck, scenario, located);
+  expect(checked.ok).toBe(missingAction ? false : null);
+  if (!missingAction) expect(checked.message).toContain("manual source verification");
+  const retained = { ...results, checks: results.checks.map((check) => check.check === "keys" ? checked : check) };
+  await writeFile(file, JSON.stringify(retained));
+  await writeFile(join(paths.dir, "mechanical-results.json"), JSON.stringify(retained));
+  await writeFile(join(paths.dir, "window-claims.json"), JSON.stringify({ claims: located.pendingWindows, pendingOnly: checked.ok === null }));
+  await recordScored(paths, subjectEnd, file);
+  const judgment = evidence.windows[0];
+  if (judgment === undefined) throw new Error("test requires source evidence");
+  const manual = { ...evidence, windows: [{ ...judgment, claim, matches, rationale: matches ? judgment.rationale : "Source computes three days although its key names two.", citations: judgment.citations.map((citation) => ({ ...citation, quote: matches ? citation.quote : "const soon = days(now, 1, 3);" })) }] };
+  const before = await readFile(file, "utf8");
+  const mechanical = await readFile(join(paths.dir, "mechanical-results.json"), "utf8");
+  await expect(finalizeWindows(paths, file, { ...manual, windows: manual.windows.map((window) => ({ ...window, claim: { ...claim, end: claim.end + 1 } })) })).rejects.toThrow(/exact state\/source\/interval claim/);
+  expect(await readFile(file, "utf8")).toBe(before);
+  await finalizeWindows(paths, file, manual);
+  const finalized = JSON.parse(await readFile(file, "utf8")) as typeof retained;
+  expect(finalized.checks[0]?.ok).toBe(matches && !missingAction);
+  if (missingAction) expect(finalized.checks[0]).toEqual(checked);
+  expect(finalized.checks[1]).toEqual(retained.checks[1]);
+  expect(await readFile(join(paths.dir, "mechanical-results.json"), "utf8")).toBe(mechanical);
 });
 
 it("settles the pending key check with explicit manual verification and preserves every other mechanical fact", async () => {

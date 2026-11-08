@@ -1337,14 +1337,21 @@ async function locateInZone(loaded: LoadedDeck, scenario: CountKeysScenario): Pr
     ),
   );
 
+  const windowed = swept.filter((key) => key.counted.size < momentsFor(key.list, moments).length);
   for (const key of swept) {
     if (key.window !== undefined) {
       const window = key.window;
-      const wrong = momentsFor(key.list, moments).filter((moment) => key.counted.has(moment) !== insideWindow(window, moment.at));
-      if (wrong.length > 0) problems.push(`${key.where} label names ${JSON.stringify(window.label)}, but its computed window disagrees at ${names(wrong)}`);
+      // A whole-list reader may rely on source-side filtering. Injected
+      // dates bypass that calculation, so only key-side filters can prove
+      // endpoints; source-side intervals remain claims for manual inspection.
+      if (!windowed.includes(key)) {
+        pendingWindows.push({ ...window, state: key.wanted.state, source: key.list.source.name, field: key.list.field.path });
+      } else {
+        const wrong = momentsFor(key.list, moments).filter((moment) => key.counted.has(moment) !== insideWindow(window, moment.at));
+        if (wrong.length > 0) problems.push(`${key.where} label names ${JSON.stringify(window.label)}, but its computed window disagrees at ${names(wrong)}`);
+      }
     }
   }
-  const windowed = swept.filter((key) => key.counted.size < momentsFor(key.list, moments).length);
   const judged = judgeWindows(windowed, moments);
   problems.push(...judged.problems);
   for (const key of swept) {
