@@ -816,9 +816,10 @@ It prefers tested dates after today when the interval contains them; a short
 hour window legitimately places its tasks inside today. Scenario count
 triples name task-group sizes, as in the existing generic soon window that
 counts both its own group and today's group. They are not necessarily three
-independent final UI totals. Every shared-list key's expected count is derived
-from the exact dates and marks of the concrete tasks served and the key's
-observed date membership, including partial overlap with today. For example,
+independent final UI totals. For shared-list keys that filter dates, expected
+counts use the exact dates and marks of the concrete tasks served and the
+key's observed date membership, including partial overlap with today.
+Whole-list readers retain their state-specific expected count. For example,
 a one-hour group contributes to the today key too; a 24-hour key also counts
 today's group. The eight question definitions stay unchanged and the reader
 receives the actual delivered task list, which is what its answer predicts.
@@ -834,6 +835,17 @@ After that one sealed scoring pass, `mechanical-results.json` and
 exact state, source, field, label, interval endpoints and endpoint inclusion.
 Their digests and the results file's absolute path are bound by the scoring
 receipt. Count-key scoring refuses to replace this initial evidence.
+
+If publication is interrupted, rerun the same scoring command. A pending
+publication intent binds the exact intended bytes to the subject end, run
+record and results path; recovery validates and completes those artifacts
+without running sealed code or asking the reader again. A completed scoring
+pass still refuses a fresh pass, and conflicting retained bytes stop recovery
+without replacing them. For interrupted manual finalization, repeat the same
+command with the identical judgment: its retained intent completes publication
+and replaces results atomically. A later hand-grade edit conflicts with that
+intent and is preserved rather than overwritten by repeated finalization.
+
 A grader reads the frozen source after sealed scoring and writes evidence
 with this shape (copy the complete `claim` from the retained claims):
 

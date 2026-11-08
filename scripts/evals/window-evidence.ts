@@ -6,12 +6,13 @@
  * frozen source. All other mechanical facts retain their original values.
  */
 import { constants } from "node:fs";
-import { lstat, open, readFile, writeFile } from "node:fs/promises";
+import { lstat, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { ARM } from "./arms.ts";
+import { publishWindow, windowPublicationInput } from "./evidence-publication.ts";
 import { resultsProblems } from "./results.ts";
 import type { CountKeysResults } from "./results.ts";
 import { readRunRecord } from "./run-dir.ts";
@@ -50,7 +51,8 @@ export async function finalizeWindows(paths: RunPaths, resultsFile: string, evid
   const scenario = await readAgentScenario(join(OBSERVER_CWD, "scenarios", record.scenario));
   if (scenario.grading !== "count-keys") throw new Error("Window finalization requires a count-keys scenario.");
   const mechanical = JSON.parse(await readFile(join(paths.dir, "mechanical-results.json"), "utf8")) as CountKeysResults;
-  const current = JSON.parse(await readFile(resultsFile, "utf8")) as CountKeysResults;
+  const before = await windowPublicationInput(paths, record.subjectEnd, resultsFile);
+  const current = JSON.parse(before) as CountKeysResults;
   for (const result of [mechanical, current]) {
     if (resultsProblems(result, scenario).length > 0 || result.arm !== ARM || result.run.commit !== record.commit || result.checkpoints.some((entry, index) => entry.checkpoint !== scenario.checkpoints[index])) throw new Error("Only current prospective results from this exact run may be finalized.");
   }
@@ -76,6 +78,5 @@ export async function finalizeWindows(paths: RunPaths, resultsFile: string, evid
       ? { check: "keys", ok: true, message: `keys: retained sealed count/render/press observations passed; explicit intervals for ${states.join(", ")} passed manual source verification (window-evidence.json).` }
       : keys;
   await assertScored(paths, record.subjectEnd, resultsFile);
-  await writeFile(join(paths.dir, "window-evidence.json"), `${JSON.stringify(evidence, null, 2)}\n`, { flag: "wx" });
-  await writeFile(resultsFile, `${JSON.stringify({ ...current, checks: current.checks.map((check) => check === keys ? finalized : check) }, null, 2)}\n`);
+  await publishWindow(paths, record.subjectEnd, resultsFile, before, `${JSON.stringify({ ...current, checks: current.checks.map((check) => check === keys ? finalized : check) }, null, 2)}\n`, `${JSON.stringify(evidence, null, 2)}\n`);
 }

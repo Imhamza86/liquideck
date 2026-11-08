@@ -104,6 +104,12 @@ async function scoredIdentity(paths: RunPaths, end: SubjectEnd | undefined) {
   return { subjectEnd: end, runRecordSha256: digest(await readFile(paths.record)), mechanicalSha256: await artifact("mechanical-results.json"), claimsSha256: await artifact("window-claims.json") };
 }
 
+/** Prepare the same receipt binding for exact bytes before publishing any artifact. */
+export async function prepareScored(paths: RunPaths, end: SubjectEnd, resultsFile: string, mechanical: string, claims: string): Promise<string> {
+  await assertSubjectUnchanged(paths, end);
+  return JSON.stringify({ subjectEnd: end, runRecordSha256: digest(await readFile(paths.record)), mechanicalSha256: digest(mechanical), claimsSha256: digest(claims), resultsFile: resolve(resultsFile) });
+}
+
 /** Retain proof that sealed scoring completed on precisely this subject end. */
 export async function recordScored(paths: RunPaths, end: SubjectEnd, resultsFile?: string): Promise<void> {
   await assertSubjectUnchanged(paths, end);
