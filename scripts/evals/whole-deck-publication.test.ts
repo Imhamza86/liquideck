@@ -35,6 +35,14 @@ vi.mock("node:fs/promises", async (original) => {
 const temporary: string[] = [];
 afterEach(async () => { fault.file = ""; fault.editAfter = ""; fault.target = ""; fault.replacement = ""; await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
 
+/** Retained files require exact per-file bytes; generic deep equality expands large Buffers into per-byte entries. */
+function sameFileBytes(actual: readonly Buffer[], expected: readonly Buffer[]): boolean {
+  return actual.length === expected.length && actual.every((bytes, index) => {
+    const original = expected[index];
+    return original !== undefined && bytes.equals(original);
+  });
+}
+
 /** Only a minimal sealed packet is needed here; the observer fixture independently proves all actual traces. */
 async function setup(complete = false) {
   const fixture = await createWholeDeckFixture(); temporary.push(fixture.dir);
@@ -95,7 +103,7 @@ it.each(["corrupt evidence", "conflicting target", "incomplete source end", "cha
   const before = await Promise.all([file, join(paths.dir, "whole-deck-observations.json"), join(paths.dir, "mechanical-results.json")].map((name) => readFile(name)));
   await expect(recoverWholeDeckPublication(paths, end, file)).rejects.toThrow();
   const after = await Promise.all([file, join(paths.dir, "whole-deck-observations.json"), join(paths.dir, "mechanical-results.json")].map((name) => readFile(name)));
-  expect(after).toEqual(before);
+  expect(sameFileBytes(after, before)).toBe(true);
 }, 60_000);
 
 /** One literal synthetic hand judgment is reused across interruption boundaries, never regenerated from a rerun. */
@@ -133,7 +141,7 @@ it("finalizes all hand grades from retained sealed evidence while preserving raw
   expect(result["readingTest"]).toMatchObject({ parts: 67, right: 67, accuracy: 1, coverage: { original: { eligible: 70, scored: 67 }, rt23: { eligible: 4, scored: 4, right: 4 } } });
   expect(result["process"]).toEqual({ original: { eligible: 6, pass: 6, fail: 0, partial: 0, unknown: 0 }, extended: { eligible: 9, pass: 6, fail: 0, partial: 3, unknown: 0 } });
   expect(result["study"]).toMatchObject({ uptake: { id: "UP01", result: "partial" } });
-  expect(await Promise.all(["mechanical-results.json", "whole-deck-observations.json", "whole-deck-predictions.json", "sealed-scored.json"].map((name) => readFile(join(paths.dir, name))))).toEqual(immutable);
+  expect(sameFileBytes(await Promise.all(["mechanical-results.json", "whole-deck-observations.json", "whole-deck-predictions.json", "sealed-scored.json"].map((name) => readFile(join(paths.dir, name)))), immutable)).toBe(true);
   const final = await readFile(file);
   await finalizeWholeDeck(paths, file, evidence);
   expect(await readFile(file)).toEqual(final);
@@ -154,7 +162,7 @@ it.each(["whole-deck-finalization.json", "whole-deck-grades.json", "results.json
   await expect(finalizeWholeDeck(paths, file, evidence)).rejects.toThrow(/synthetic whole-deck publication interruption/);
   await expect(recoverWholeDeckFinalization(paths, end, file)).resolves.toBe(true);
   expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ delivered: { items: 255, delivered: 255 }, study: { uptake: { id: "UP01", result: "partial" } } });
-  expect(await readFile(join(paths.dir, "whole-deck-observations.json"))).toEqual(raw);
+  expect((await readFile(join(paths.dir, "whole-deck-observations.json"))).equals(raw)).toBe(true);
   const final = await readFile(file);
   await recoverWholeDeckFinalization(paths, end, file);
   expect(await readFile(file)).toEqual(final);
@@ -186,7 +194,7 @@ it.each(["target", "raw observations", "hand grades"])("preserves corrupt/confli
   await writeFile(target, "corrupt bytes and manual grades must be preserved");
   const before = await Promise.all([target, file, join(paths.dir, "mechanical-results.json")].map((name) => readFile(name)));
   await expect(recoverWholeDeckFinalization(paths, end, file)).rejects.toThrow();
-  expect(await Promise.all([target, file, join(paths.dir, "mechanical-results.json")].map((name) => readFile(name)))).toEqual(before);
+  expect(sameFileBytes(await Promise.all([target, file, join(paths.dir, "mechanical-results.json")].map((name) => readFile(name))), before)).toBe(true);
 }, 60_000);
 
 it("refuses an admission changed after its original checked digest was returned, before approving publication", async () => {

@@ -80,7 +80,12 @@ it.skipIf(process.platform !== "darwin")("composes actual sealed scoring, suppli
   await expect(recoverWholeDeckFinalization(paths, end, file)).resolves.toBe(true);
   expect(await readFile(file, "utf8")).toBe(final);
   const afterRaw = await Promise.all(["whole-deck-mapping.json", "whole-deck-observations.json", "whole-deck-predictions.json", "whole-deck-process-inputs.json", "mechanical-results.json", "sealed-scored.json"].map((name) => readFile(join(paths.dir, name))));
-  expect(afterRaw).toEqual(originalRaw);
+  // Preserve each file's byte identity without per-byte object expansion.
+  expect(afterRaw).toHaveLength(originalRaw.length);
+  expect(afterRaw.every((bytes, index) => {
+    const original = originalRaw[index];
+    return original !== undefined && bytes.equals(original);
+  })).toBe(true);
   await expect(scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, answersFile })).rejects.toThrow(/already.*sealed|retained sealed/i);
   await expect(assertSubjectUnchanged(paths, end)).resolves.toBeUndefined();
   expect(runClaude).not.toHaveBeenCalled();

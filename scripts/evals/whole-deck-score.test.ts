@@ -84,8 +84,12 @@ it("completes retained publication without another execution, observation or rea
   producers.fault = join(paths.dir, "mechanical-results.json");
   await expect(inScoringZone(() => scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, answersFile }))).rejects.toThrow(/synthetic score publication interruption/);
   const kept = await readFile(join(paths.dir, "whole-deck-observations.json"));
+  // Exact byte preservation must reject even one-byte corruption. Native
+  // comparison avoids expanding a large Buffer into per-byte object entries.
+  const changed = Buffer.from(kept); changed.writeUInt8(changed.readUInt8(0) ^ 1, 0);
+  expect(changed.equals(kept)).toBe(false);
   await scoreWholeDeck(paths, record, scenario, initial, file, {});
-  expect(await readFile(join(paths.dir, "whole-deck-observations.json"))).toEqual(kept);
+  expect((await readFile(join(paths.dir, "whole-deck-observations.json"))).equals(kept)).toBe(true);
   expect(producers.open).toHaveBeenCalledOnce(); expect(producers.judge).toHaveBeenCalledOnce(); expect(runClaude).not.toHaveBeenCalled();
 }, 60_000);
 
