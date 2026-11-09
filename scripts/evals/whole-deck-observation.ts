@@ -3,11 +3,13 @@
  * of optional grader claims. Supported parts must all have actual complete
  * snapshots; only the accepted world-effect portions are unobserved.
  */
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { WHOLE_DECK_PARTS } from "./whole-deck-observer.ts";
 import type { WholeDeckEvent, WholeDeckObservations, WholeDeckObservedPart, WholeDeckQuestionObservation, WholeDeckTrace } from "./whole-deck-observer.ts";
+import { wholeDeckPageRoles } from "./whole-deck-mapping.ts";
 import { SCORING_ZONE } from "./truth.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
 import { encodeValue, parseRequest, parseSnapshot } from "./wire.ts";
@@ -66,7 +68,9 @@ function event(raw: unknown): WholeDeckEvent {
 }
 
 /** Validate a complete retained corpus before recovery or a final hand comparison can consume it. */
-export function parseWholeDeckObservations(raw: unknown, mappingSha256: string): WholeDeckObservations {
+export function parseWholeDeckObservations(raw: unknown, mappingBytes: string): WholeDeckObservations {
+  const mappingSha256 = createHash("sha256").update(mappingBytes).digest("hex");
+  const pages = wholeDeckPageRoles(JSON.parse(mappingBytes));
   closed(raw, ["contract", "zone", "mappingSha256", "questions"], "observations");
   if (raw["contract"] !== WHOLE_DECK_CONTRACT || raw["zone"] !== SCORING_ZONE || raw["mappingSha256"] !== mappingSha256 || !Array.isArray(raw["questions"]) || raw["questions"].length !== 23) throw new Error("The observations corpus must bind the admitted mapping and all 23 questions.");
   const questions = raw["questions"].map((question: unknown, index): WholeDeckQuestionObservation => {
@@ -95,7 +99,7 @@ export function parseWholeDeckObservations(raw: unknown, mappingSha256: string):
           reason.startsWith("No floor-toggle dispatch was emitted") && traces.some((entry, at) => entry.event.op === "tap" && entry.event.row === 0 && entry.event.column === 3 && isDeepStrictEqual(entry.snapshot.fired, traces[at - 1]?.snapshot.fired)) ||
           reason.startsWith("The emitted floor-toggle run was not open to fail") && traces.some((entry) => entry.event.op === "failRun" && entry.event.outcome === "unavailable")
         ) ||
-        spec?.question === "RT23" && spec.kind === "shows" && traces[0]?.snapshot.page !== "Work" && reason.startsWith("The fresh deck started on ") && traces.every((entry) => entry.snapshot.page === traces[0]?.snapshot.page && entry.event.op !== "flipTo")
+        spec?.question === "RT23" && spec.kind === "shows" && traces[0]?.snapshot.page !== pages.Work && reason.startsWith("The fresh deck started on ") && traces.every((entry) => entry.snapshot.page === traces[0]?.snapshot.page && entry.event.op !== "flipTo")
       );
       if (spec === undefined || !isDeepStrictEqual({ id: part["id"], question: part["question"], kind: part["kind"], ordinal: part["ordinal"], cross: part["cross"], worldLimited: part["worldLimited"] }, spec) || (spec.worldLimited ? part["status"] !== "unobserved" || typeof reason !== "string" || reason.length === 0 : !subjectUnavailable && (part["status"] !== "observed" || reason !== null)) || typeof part["trace"] !== "number" || !Number.isSafeInteger(part["trace"]) || part["trace"] < 0 || part["trace"] >= traces.length || !Array.isArray(part["targets"]) || !part["targets"].every((target: unknown) => typeof target === "string" && target.length > 0) || !Array.isArray(part["dispatches"])) throw new Error(`${id}: part differs from the accepted observed/unobserved manifest.`);
       const snapshot = traces[part["trace"]]?.snapshot;

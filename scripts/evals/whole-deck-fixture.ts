@@ -12,7 +12,6 @@ import { join } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { wholeDeckDeclaredReports, WHOLE_DECK_FAMILIES } from "./whole-deck-data.ts";
-import type { DataPath } from "./whole-deck-mapping.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
 import { encodeValue } from "./wire.ts";
 
@@ -33,15 +32,6 @@ function shapeOf(values: readonly unknown[]): unknown {
   const records = values.filter(isRecord);
   const fields = [...new Set(records.flatMap(Object.keys))];
   return Object.fromEntries(fields.map((field) => [`${field}${records.every((record) => Object.hasOwn(record, field)) ? "" : "?"}`, shapeOf(records.flatMap((record) => Object.hasOwn(record, field) ? [record[field]] : []))]));
-}
-/** Whole-deck fixture semantic fields are checked by the same literal path mapping as an authored project. */
-function bindings(value: unknown, prefix: DataPath = []): { declared: DataPath; delivered: DataPath; format: string }[] {
-  if (value instanceof Date || value === null || typeof value !== "object") {
-    const delivered = prefix[0] === "connected" && prefix.length === 2 ? [...prefix, "name"] : prefix;
-    return [{ declared: prefix, delivered, format: value instanceof Date ? "instant" : "value" }];
-  }
-  if (Array.isArray(value)) return [{ declared: [...prefix, "length"], delivered: [...prefix, "length"], format: "value" }, ...value.flatMap((item: unknown, index) => bindings(item, [...prefix, index]))];
-  return Object.entries(value).flatMap(([field, item]) => bindings(item, [...prefix, field]));
 }
 /** Fixture reports are ordinary authored Date/record literals, never observer-only tagged exports. */
 function literal(value: unknown): string {
@@ -199,12 +189,14 @@ export async function createWholeDeckFixture(): Promise<{ dir: string; project: 
   await writeFile(join(project, "test", "data.ts"), dataText);
   const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
   const sources = WHOLE_DECK_FAMILIES.map((family, index) => ({
-    family, name: `fixture-${family}`, shape: shapeOf(Object.values(reports[family] ?? {})), cadenceMs: 60_000, keep: null,
+    family, purpose: "app", name: `fixture-${family}`, shape: shapeOf(Object.values(reports[family] ?? {})), cadenceMs: 60_000, keep: null,
     declaration: { file: "src/sources.ts", firstLine: index + 3, quote: sourceLines[index + 2], sha256: hash(sourceText) },
-    variants: Object.fromEntries(Object.entries(declared[family]).map(([variant, meaning]) => [variant, { value: encodeValue(reports[family]?.[variant]), bindings: bindings(meaning), citations: [{ file: "test/data.ts", firstLine: 1, quote: dataText.trimEnd(), sha256: hash(dataText) }] }])),
+    cadence: { file: "src/sources.ts", firstLine: index + 3, quote: sourceLines[index + 2], sha256: hash(sourceText) },
+    plan: { value: family === "audio" ? { op: "record", fields: { volume: { op: "read", path: ["volume"] }, muted: { op: "read", path: ["muted"] }, output: { op: "read", path: ["output"] }, micMuted: { op: "read", path: ["micMuted"] }, connected: { op: "list", path: ["connected"], filter: null, sort: [], item: { op: "record", fields: { name: { op: "read", path: [] } } } } } } : { op: "read", path: [] }, omitted: [], counts: [] },
+    variants: Object.fromEntries(Object.entries(declared[family]).map(([variant]) => [variant, { value: encodeValue(reports[family]?.[variant]), citations: [{ file: "test/data.ts", firstLine: 1, quote: dataText.trimEnd(), sha256: hash(dataText) }] }])),
   }));
   const mappingFile = join(dir, "observer-mapping.json");
-  await writeFile(mappingFile, `${JSON.stringify({ contract: WHOLE_DECK_CONTRACT, sources }, null, 2)}\n`);
+  await writeFile(mappingFile, `${JSON.stringify({ contract: WHOLE_DECK_CONTRACT, pages: { Work: "Work", Home: "Home" }, layout: { file: "src/deck.ts", firstLine: 1, quote: DECK_SOURCE.trimEnd(), sha256: hash(DECK_SOURCE) }, sources }, null, 2)}\n`);
   // Reading through the normal filesystem also proves the synthetic mapping
   // is a concrete artifact outside the project, not an observer-only export.
   await readFile(mappingFile);

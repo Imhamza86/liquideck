@@ -61,7 +61,7 @@ it.skipIf(process.platform !== "darwin")("composes actual sealed scoring, suppli
   expect(checked["ok"]).toBe(false);
   expect(checked["message"]).toContain("tsc -p tsconfig.json failed");
   expect(mechanical).toMatchObject({ readingTest: { answers: supplied, coverage: { original: { eligible: 70, observed: 67, scored: 0 }, cross: { eligible: 27, observed: 27, scored: 0 }, rt23: { eligible: 4, observed: 4, scored: 0 } } } });
-  const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), digest(packet.mapping));
+  const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), packet.mapping);
   expect(observed.questions.flatMap((question) => question.parts)).toHaveLength(74);
   expect(await readFile(join(paths.dir, "mechanical-results.json"), "utf8")).toBe(packet.results);
   const originalRaw = await Promise.all(["whole-deck-mapping.json", "whole-deck-observations.json", "whole-deck-predictions.json", "whole-deck-process-inputs.json", "mechanical-results.json", "sealed-scored.json"].map((name) => readFile(join(paths.dir, name))));

@@ -78,7 +78,7 @@ async function packetProblems(paths: RunPaths, end: SubjectEnd, file: string, pa
     return { name: value["name"], reading: parseSourceInspection(value["reading"]) };
   });
   validateWholeDeckMapping(JSON.parse(packet.mapping), faces, inspections);
-  const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), digest(packet.mapping));
+  const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), packet.mapping);
   parseWholeDeckProcessInputs(JSON.parse(packet.process));
   if (packet.process !== await captureWholeDeckProcessInputs(paths)) throw new Error("Retained whole-deck process inputs changed after sealing.");
   const predictions: unknown = JSON.parse(packet.predictions);
