@@ -104,7 +104,7 @@ function proseParts(text: string): string[] {
       paragraph.length = 0;
     }
   };
-  const lines = text.split("\n");
+  const lines = blockquoteLines(text);
   let inTable = false;
   for (const [index, line] of lines.entries()) {
     const next = lines[index + 1];
@@ -121,6 +121,43 @@ function proseParts(text: string): string[] {
   }
   finishParagraph();
   return parts;
+}
+
+/**
+ * Fenced-code bodies keep their literal line prefixes. Quote-looking text in
+ * those bodies cannot create table cells or reference headers. Fence detection
+ * uses the enclosing quote's content so blockquoted fences close consistently.
+ */
+function blockquoteLines(text: string): string[] {
+  const lines: string[] = [];
+  let fence: string | undefined;
+  for (const line of text.split("\n")) {
+    const content = blockquoteContent(line);
+    if (fence === undefined) {
+      lines.push(content);
+      fence = /^ {0,3}(`{3,}|~{3,})/.exec(content)?.[1];
+    } else {
+      lines.push(line);
+      const closing = /^ {0,3}(`+|~+)[ \t]*$/.exec(content)?.[1];
+      if (closing !== undefined && closing.startsWith(fence.slice(0, 1)) && closing.length >= fence.length) {
+        fence = undefined;
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * Blockquote markers are block containers, not part of a table cell or its
+ * reference header. Only actual line-leading markers with up to three spaces
+ * of indentation are removed; escaped markers and URI payload text stay literal.
+ */
+function blockquoteContent(line: string): string {
+  let content = line;
+  for (let prefix = /^ {0,3}>[ \t]?/.exec(content); prefix !== null; prefix = /^ {0,3}>[ \t]?/.exec(content)) {
+    content = content.slice(prefix[0].length);
+  }
+  return content;
 }
 
 /**
@@ -242,7 +279,7 @@ interface UrlToken {
  */
 function readUrlToken(text: string, start: number, context: ProseContext): UrlToken {
   if (context.quoted?.delimiter.startsWith("`") !== true && context.quoted?.delimiter !== ">") {
-    const destination = linkDestination(text, start);
+    const destination = referenceDestination(text, start) ?? linkDestination(text, start);
     if (destination !== undefined) {
       return destination;
     }
@@ -280,6 +317,27 @@ function readUrlToken(text: string, start: number, context: ProseContext): UrlTo
 }
 
 /**
+ * A line-leading reference header supplies a literal destination independently
+ * of its label's later use. Optional indentation and one soft line break may
+ * precede the target; whitespace after a target belongs to title/prose instead.
+ * Escaped brackets may occur in labels, while empty/blank labels are not headers.
+ */
+function referenceDestination(text: string, start: number): UrlToken | undefined {
+  const headers = /^ {0,3}\[((?:\\.|[^[\]\\\n])+)\]:[ \t]*(?:\n[ \t]*)?/gm;
+  const prefix = text.slice(0, start);
+  let destinationStart: number | undefined;
+  for (let header = headers.exec(prefix); header !== null; header = headers.exec(prefix)) {
+    if (/\S/.test(header[1] ?? "")) {
+      destinationStart = header.index + header[0].length;
+    }
+  }
+  if (destinationStart === undefined || /\s/.test(text.slice(destinationStart, start))) {
+    return undefined;
+  }
+  return literalDestination(text, destinationStart, start, undefined);
+}
+
+/**
  * An unbracketed inline-link destination is literal through its balanced outer
  * parenthesis or its whitespace/title boundary. Quotes and emphasis markers
  * inside it are URI characters; escaped parentheses cannot terminate or nest
@@ -299,6 +357,15 @@ function linkDestination(text: string, start: number): UrlToken | undefined {
     return undefined;
   }
   const destinationStart = opener + 2 + leadingWhitespace;
+  return literalDestination(text, destinationStart, start, ")");
+}
+
+/**
+ * Literal destination bodies retain punctuation and balanced/escaped parentheses.
+ * An inline link supplies a known outer close; a reference target has no such
+ * enclosing parenthesis. Neither body can expose a nested URL-like substring.
+ */
+function literalDestination(text: string, destinationStart: number, matchStart: number, closing: ")" | undefined): UrlToken | undefined {
   let depth = 0;
   let end = text.length;
   for (let index = destinationStart; index < text.length; index += 1) {
@@ -313,14 +380,14 @@ function linkDestination(text: string, start: number): UrlToken | undefined {
     } else if (character === "(") {
       depth += 1;
     } else if (character === ")") {
-      if (depth === 0) {
+      if (depth === 0 && closing === ")") {
         end = index;
         break;
       }
-      depth -= 1;
+      depth = Math.max(0, depth - 1);
     }
   }
-  return end > start ? { value: destinationStart === start ? text.slice(start, end) : undefined, end } : undefined;
+  return end > matchStart ? { value: destinationStart === matchStart ? text.slice(matchStart, end) : undefined, end } : undefined;
 }
 
 /** Locate the surrounding span's close; the token reader decides whether its body is one URI or prose. */
