@@ -8,14 +8,17 @@
  * labels, emphasis and table-cell boundaries. The guide validator composes
  * this extraction with its package and route-table contracts.
  */
-/** A scheme starts a lexical URL unit; the token reader owns its complete boundary. */
-const URL_START = /https?:\/\//g;
+/** Scheme casing does not change URI identity; the reader owns the complete lexical unit. */
+const URL_START = /https?:\/\//gi;
 
 /** Sentence punctuation bounds a bare prose URL without rewriting punctuation within its name. */
 const TRAILING_PROSE_PUNCTUATION = /[.,;:!?)\]]+$/;
 
 /** Word characters keep an underscore inside an identifier rather than closing emphasis. */
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
+
+/** Unicode punctuation/symbols supply Markdown delimiter flanking, independent of URI meaning. */
+const DELIMITER_PUNCTUATION = /[\p{P}\p{S}]/u;
 
 /** A matched quoted span bounds its prose, or one literal target when its body is a single URI. */
 interface QuotedSpan {
@@ -145,7 +148,7 @@ function proseEmphasis(text: string, start: number, end: number, emphasis: strin
   const marker = text.slice(start, end);
   const before = text[start - 1];
   const after = text[end];
-  const canClose = before !== undefined && !/\s/.test(before) && (!marker.startsWith("_") || !WORD_CHARACTER.test(after ?? ""));
+  const canClose = closesEmphasis(text, start, end);
   let remaining = marker.length;
   if (canClose) {
     while (remaining > 0 && emphasis.at(-1) === marker[0]) {
@@ -309,12 +312,30 @@ function emphasisEnd(candidate: string, active: readonly string[]): number {
     while (candidate[end] === marker) {
       end += 1;
     }
-    if (escapes % 2 === 0 && (marker !== "_" || !WORD_CHARACTER.test(candidate[end] ?? ""))) {
+    if (escapes % 2 === 0 && closesEmphasis(candidate, index, end)) {
       return index + (marker === "_" ? Math.max(0, end - index - available) : 0);
     }
     index = end - 1;
   }
   return -1;
+}
+
+/**
+ * Only a right-flanking run closes prose emphasis. Punctuation before a marker
+ * followed by a word (such as `=*glob`) opens rather than closes a span, so it
+ * cannot split a URI payload. Underscores also reject intraword closure. The
+ * same boundary rule governs prose state and URI trimming.
+ */
+function closesEmphasis(text: string, start: number, end: number): boolean {
+  const before = text[start - 1];
+  const after = text[end];
+  const beforeWhitespace = before === undefined || /\s/.test(before);
+  const afterWhitespace = after === undefined || /\s/.test(after);
+  const beforePunctuation = before !== undefined && DELIMITER_PUNCTUATION.test(before);
+  const afterPunctuation = after !== undefined && DELIMITER_PUNCTUATION.test(after);
+  const rightFlanking = !beforeWhitespace && (!beforePunctuation || afterWhitespace || afterPunctuation);
+  const leftFlanking = !afterWhitespace && (!afterPunctuation || beforeWhitespace || beforePunctuation);
+  return rightFlanking && (text[start] !== "_" || !leftFlanking || afterPunctuation);
 }
 
 /**

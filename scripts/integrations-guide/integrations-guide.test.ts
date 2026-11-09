@@ -558,6 +558,41 @@ describe("checkGuide and the report", () => {
     expect(report.unlisted).toEqual([]);
   });
 
+  it.each([
+    "**See https://example.test/?glob=*foo&next=https://npmjs.com/package/zod**",
+    "**See https://example.test/?glob=**foo&next=https://npmjs.com/package/zod**",
+    "*See https://example.test/#glob=*foo&next=https://npmjs.com/package/zod*",
+    "~~See https://example.test/?glob=~foo&next=https://npmjs.com/package/zod~~",
+    "**See https://example.test/?glob=★*foo&next=https://npmjs.com/package/zod**",
+    "**See https://example.test/?glob=。*foo&next=https://npmjs.com/package/zod**",
+    "_See https://example.test/?glob=_foo&next=https://npmjs.com/package/zod_",
+    "**See https://example.test/?glob=\\*foo&next=https://npmjs.com/package/zod**",
+    "HTTPS://example.test/?next=https://npmjs.com/package/zod",
+    "HtTp://example.test/#next=https://npmjs.com/package/zod",
+    "[site](HTTPS://example.test/?next=https://npmjs.com/package/zod)",
+    "**See HTTPS://example.test/?glob=*foo&next=https://npmjs.com/package/zod**",
+  ])("preserves a whole URI when its payload contains a non-closing delimiter or mixed-case scheme: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    "[client](HTTPS://www.npmjs.com/package/zod)",
+    "hTtPs://npmjs.com/package/zod",
+    "<HTTP://npmjs.com/package/zod>",
+    "`HTTPS://www.npmjs.com/package/zod`",
+    "**See HTTPS://npmjs.com/package/zod**",
+    "***See https://npmjs.com/package/zod* is useful**",
+    "**See https://example.test/?glob=*foo** and HTTPS://npmjs.com/package/zod",
+    "**See https://example.test/?glob=*foo**[HTTPS://npmjs.com/package/zod]",
+    "**See https://example.test/?glob=*foo**,then HTTPS://npmjs.com/package/zod",
+  ])("finds independent package URLs across scheme casing and real closing emphasis: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
   it("passes an explicitly linked unscoped npm package when its route row resolves", async () => {
     const table = TABLE.replace("| hand-written |", "| client | npm | `zod` | 4.0.0 | runtime |\n| hand-written |");
     const report = await checkGuide(guide({ "a.md": table, "b.md": "Use [the client](https://npmjs.com/package/zod)." }), {
