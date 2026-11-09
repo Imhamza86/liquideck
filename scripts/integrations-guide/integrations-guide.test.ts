@@ -663,6 +663,82 @@ describe("checkGuide and the report", () => {
     expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
   });
 
+  it.each([
+    "[one](relative)[two](https://npmjs.com/package/zod'other)",
+    "[one](relative(nested))[two](https://npmjs.com/package/zod'other)",
+    "[one](other://example.test/)[two](https://npmjs.com/package/zod'other)",
+    "[one](https://example.test/)[two](https://npmjs.com/package/zod'other)",
+    "[one](https://npmjs.com/package/ofocus)[two](https://npmjs.com/package/zod'other)",
+    "[one](`relative`)[two](https://npmjs.com/package/zod'other)",
+    '[one]("relative")[two](https://npmjs.com/package/zod"other)',
+    "[one](<relative>)[two](https://npmjs.com/package/zod'other)",
+    "[one](<https://example.test/>)[two](https://npmjs.com/package/zod'other)",
+    "`https://example.test/`[two](https://npmjs.com/package/zod'other)",
+  ])("preserves the complete current destination after an earlier link or literal: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    '[one](relative)[two](https://npmjs.com/package/zod "client title")',
+    "[one](relative)[two](https://npmjs.com/package/lodash'other)[three](https://npmjs.com/package/zod)",
+    "[one](relative)[two](https://example.test/?next=https://npmjs.com/package/lodash)[https://npmjs.com/package/zod]",
+  ])("keeps valid independent destinations after earlier links: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
+  it.each([
+    { prose: "[client](https://www.npmjs.com/package/%7Aod)", name: "zod" },
+    { prose: "https://npmjs.com/package/%7aod", name: "zod" },
+    { prose: "<https://npmjs.com/package/%7Aod/>", name: "zod" },
+    { prose: "`https://npmjs.com/package/%7Aod`", name: "zod" },
+    { prose: "**https://npmjs.com/package/%7Aod**", name: "zod" },
+    { prose: "[one](relative)[two](https://npmjs.com/package/%7Aod?activeTab=readme#readme)", name: "zod" },
+    { prose: "[client](https://npmjs.com/package/%40unlisted%2Fclient)", name: "@unlisted/client" },
+    { prose: "[client](https://npmjs.com/package/%40unlisted/client)", name: "@unlisted/client" },
+    { prose: "[client](https://npmjs.com/package/@unlisted/%63lient)", name: "@unlisted/client" },
+  ])("fails the decoded whole unlisted npm identity: $prose", async ({ prose, name }) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name, file: "b.md" }]);
+  });
+
+  it.each([
+    "[client](https://npmjs.com/package/%6Ffocus)",
+    "[client](https://npmjs.com/package/%40macts%2Fcli)",
+    "[client](https://npmjs.com/package/%40macts/cli)",
+    "[client](https://npmjs.com/package/@macts/%63li)",
+    "[framework](https://npmjs.com/package/%40liquideck%2Fcore)",
+  ])("passes a listed or framework identity after one URL decoding step: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    "%", "%2", "%GG", "%C0%AF", "%ED%A0%80", "%257Aod", "%5Aod", "%7Aod%27other",
+    "%7Aod%22other", "%7Aod%2Aother", "%7Aod%28other%29", "%7Aod%2Freadme", "%7Aod%2F",
+    "%7Aod%3Fother", "%7Aod%23other", "%7Aod%20other", "%7Aod%00other", "%40scope%2Fbad%2Fextra",
+  ])("rejects malformed escapes or a decoded identity outside the complete npm-name grammar: %s", async (identity) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": `[client](https://npmjs.com/package/${identity})` }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    "[site](https://example.test/package/%7Aod)",
+    "[search](https://npmjs.com/search?q=https://npmjs.com/package/%7Aod)",
+    "[site](https://example.test/?next=https://npmjs.com/package/%7Aod)",
+    "[client](https://npmjs.com/pack%61ge/%7Aod)",
+  ])("does not decode foreign paths, route syntax or nested payloads into package-page routes: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
   it("passes an explicitly linked unscoped npm package when its route row resolves", async () => {
     const table = TABLE.replace("| hand-written |", "| client | npm | `zod` | 4.0.0 | runtime |\n| hand-written |");
     const report = await checkGuide(guide({ "a.md": table, "b.md": "Use [the client](https://npmjs.com/package/zod)." }), {

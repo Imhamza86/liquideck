@@ -97,8 +97,8 @@ const SCOPED_PACKAGE = /@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*/g;
 const INSTALL_COMMAND = /^\s*(?:\$\s*)?(?:npm\s+(?:install|i|add)|pnpm\s+(?:add|dlx)|yarn\s+add|npx)\s+(.*)$/;
 const OSASCRIPT = /\bosascript\b/;
 
-/** A package page identifies one whole npm name, optionally followed by a trailing slash. */
-const PACKAGE_PAGE_PATH = /^\/package\/((?:@[^/]+\/)?[^/]+)\/?$/;
+/** Raw package identity follows the exact route prefix; its decoded whole name is validated separately. */
+const PACKAGE_PAGE_PATH = /^\/package\/(.+?)\/?$/;
 
 /**
  * The scope of the framework's own packages (`@liquideck/secrets`, ...).
@@ -264,6 +264,8 @@ export function findMentions(files: GuideFiles): RouteMention[] {
  * An explicit npm package page supplies the identity an unscoped word lacks.
  * Only the npm website's exact hosts and package-page path count here;
  * search pages, other sites and nested URLs do not name a package this way.
+ * Package identity is decoded exactly once, then validated as a whole name;
+ * malformed escapes or decoded delimiters never repair a prefix into a package.
  * Reading the URL is local: only listed table rows reach the injected registry.
  */
 function packagePageName(candidate: string): string | undefined {
@@ -276,8 +278,17 @@ function packagePageName(candidate: string): string | undefined {
   if (page.host !== "npmjs.com" && page.host !== "www.npmjs.com") {
     return undefined;
   }
-  const name = PACKAGE_PAGE_PATH.exec(page.pathname)?.[1];
-  return name !== undefined && NPM_NAME.test(name) ? name : undefined;
+  const encodedName = PACKAGE_PAGE_PATH.exec(page.pathname)?.[1];
+  if (encodedName === undefined) {
+    return undefined;
+  }
+  let name: string;
+  try {
+    name = decodeURIComponent(encodedName);
+  } catch {
+    return undefined;
+  }
+  return NPM_NAME.test(name) ? name : undefined;
 }
 
 /** Every inline code span and every line of a fenced code block, as candidate commands. */

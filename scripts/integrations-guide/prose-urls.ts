@@ -285,13 +285,20 @@ function readUrlToken(text: string, start: number, context: ProseContext): UrlTo
  * inside it are URI characters; escaped parentheses cannot terminate or nest
  * the destination. Its complete spelling reaches admission without prefix repair;
  * a URL-like substring after another target prefix is consumed without admission.
+ * The nearest opener owns the current target; completed preceding links cannot
+ * make the scanner fall back to interpreting a suffix of this destination.
  */
 function linkDestination(text: string, start: number): UrlToken | undefined {
-  const prefix = /\]\([ \t\r\n]*([^\s]*)$/.exec(text.slice(0, start));
-  if (prefix === null) {
+  const opener = text.lastIndexOf("](", start);
+  if (opener === -1) {
     return undefined;
   }
-  const destinationStart = start - (prefix[1]?.length ?? 0);
+  const prefix = text.slice(opener + 2, start);
+  const leadingWhitespace = /^[ \t\r\n]*/.exec(prefix)?.[0].length ?? 0;
+  if (/\s/.test(prefix.slice(leadingWhitespace))) {
+    return undefined;
+  }
+  const destinationStart = opener + 2 + leadingWhitespace;
   let depth = 0;
   let end = text.length;
   for (let index = destinationStart; index < text.length; index += 1) {
