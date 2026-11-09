@@ -120,3 +120,19 @@ retention helper only writes supplied evidence;
 it authorizes no load/check replay. Grading, observations, reader material,
 questions, denominators and historical results are unchanged. This prospective
 repair uses synthetic failures only; it neither explains nor re-executes032.
+
+### Instrument change: 2026-11-09 — native installed-package loading
+
+The observer loader bundles user source and enumerates its runtime modules,
+while installed packages load through Node from the project's installation.
+Absolute resolved package imports keep bundles beside the project usable;
+CommonJS builtin requires, package-relative files and shared core/testing
+identity retain native Node semantics. Source aliases and JSX remain bundled.
+Entry selection follows default Node24 conditions, including `module-sync` and
+`node-addons`, and excludes bundler-only `module` entries; it does not interpret
+custom Node flags or user conditions.
+Synthetic consumers exercise native controls and the unchanged sealed recording
+path, with fetch, action and executor bodies forbidden. No seal permission,
+observation criterion, grading rule, reader material, question or denominator
+changes. This local harness repair executes no frozen study, admits no subject
+and makes no claim that every path of032 now loads. Prior evidence is unchanged.

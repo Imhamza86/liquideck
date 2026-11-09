@@ -1,6 +1,7 @@
 /**
  * Loading a user project's deck into the process that calls: bundle the
- * project's `src/` and import the bundle.
+ * project's `src/` and import the bundle. Installed packages stay native
+ * Node modules, with their own resolution, module identity and file globals.
  *
  * Importing the bundle runs the project's code here: every module's
  * top-level code, and whatever it imports from the project's
@@ -39,9 +40,15 @@ async function moduleFiles(dir: string): Promise<string[]> {
  * framework comes from the project's `node_modules`, and esbuild reads the
  * project's `tsconfig.json`, so JSX goes through the project's own
  * `jsxImportSource`. esbuild works from the project, so a bundling error
- * names the project's files from it wherever the caller runs. The bundle is
- * imported with a fresh query string, so a re-run in the same process never
- * sees a cached module.
+ * names the project's files from it wherever the caller runs. Installed
+ * package imports resolve using Node24's default entry conditions to absolute
+ * files before being externalized. The bundle may live outside the project,
+ * but packages must still come from its
+ * installation. Node owns their transitive imports, CommonJS require and
+ * package-relative files; no package body is rewritten into an ESM wrapper.
+ * Source aliases still resolve and bundle as user source. The bundle is
+ * imported with a fresh query string so user source evaluates again on a
+ * re-run; installed packages retain Node's normal module cache and identity.
  *
  * @param project - The project, with `src/deck.ts` or `src/deck.tsx`.
  * @param bundleFile - Where to write the bundle.
@@ -89,6 +96,27 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     platform: "node",
     format: "esm",
     target: "node24",
+    // Match default Node24 package entry conditions; esbuild supplies the
+    // import/require/default branches. This is not a resolver for custom Node
+    // flags or conditions, and excludes bundler-only "module" entries.
+    // Keep installation paths visible through workspace/pnpm links
+    // during bundling; Node then owns realpath-based package identity at load.
+    conditions: ["node", "node-addons", "module-sync"],
+    mainFields: ["main"],
+    preserveSymlinks: true,
+    plugins: [{
+      name: "native-installed-packages",
+      setup(bundler) {
+        bundler.onResolve({ filter: /.*/ }, async (args) => {
+          // Re-enter esbuild's resolver once, retaining tsconfig aliases and
+          // import/require conditions, without recursively calling this hook.
+          if (args.pluginData === "native-installed-packages") return undefined;
+          const resolved = await bundler.resolve(args.path, { resolveDir: args.resolveDir, importer: args.importer, kind: args.kind, pluginData: "native-installed-packages" });
+          if (resolved.path.split(/[/\\]/).includes("node_modules")) return { ...resolved, external: true };
+          return undefined;
+        });
+      },
+    }],
     logLevel: "silent",
   });
   const url = pathToFileURL(bundleFile);
