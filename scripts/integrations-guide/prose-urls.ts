@@ -8,8 +8,11 @@
  * labels, emphasis and table-cell boundaries. The guide validator composes
  * this extraction with its package and route-table contracts.
  */
-/** Scheme casing does not change URI identity; the reader owns the complete lexical unit. */
-const URL_START = /https?:\/\//gi;
+/** Explicit hierarchical schemes start whole opaque units, including unsupported schemes. */
+const URL_START = /[A-Za-z][A-Za-z\d+.-]*:\/\//g;
+
+/** Only HTTP(S) units are candidates; other schemes still consume their complete payloads. */
+const HTTP_SCHEME = /^https?:\/\//i;
 
 /** Sentence punctuation bounds a bare prose URL without rewriting punctuation within its name. */
 const TRAILING_PROSE_PUNCTUATION = /[.,;:!?)\]]+$/;
@@ -28,12 +31,36 @@ interface QuotedSpan {
   readonly end: number;
 }
 
+/**
+ * An opening delimiter run retains its source length for pairing eligibility.
+ * Remaining units may close in separate pieces without changing which source
+ * run supplied them. Intraword runs can both open and close a Markdown span.
+ */
+interface EmphasisRun {
+  /** The marker shared by every unit of this source run. */
+  readonly marker: string;
+  /** Original run width, retained for the rule of three after partial closure. */
+  readonly length: number;
+  /** Whether this opener's source position can also close an earlier span. */
+  readonly canClose: boolean;
+  /** Unpaired units still available to later closing runs. */
+  remaining: number;
+}
+
+/** Flanking describes delimiter roles without deciding whether a matching run exists. */
+interface DelimiterFlanking {
+  /** The source run can begin emphasis at this position. */
+  readonly canOpen: boolean;
+  /** The source run can end emphasis at this position. */
+  readonly canClose: boolean;
+}
+
 /** Surrounding syntax belongs to one prose paragraph or table cell, never to URI payloads. */
 interface ProseContext {
   /** Independent labels/parentheses enclosing the current source position. */
   readonly containers: string[];
-  /** Individual paired delimiter units, so one run can close in separate pieces. */
-  readonly emphasis: string[];
+  /** Opening source runs retain pairing metadata across prose and URI tokens. */
+  readonly emphasis: EmphasisRun[];
   /** The currently enclosing quote/code/angle span, if one has a matching close. */
   quoted: QuotedSpan | undefined;
 }
@@ -56,7 +83,9 @@ export function proseUrls(text: string): string[] {
     for (let match = starts.exec(part); match !== null; match = starts.exec(part)) {
       advanceProseContext(part, cursor, match.index, context);
       const token = readUrlToken(part, match.index, context);
-      candidates.push(token.value);
+      if (token.value !== undefined && HTTP_SCHEME.test(token.value)) {
+        candidates.push(token.value);
+      }
       starts.lastIndex = token.end;
       cursor = token.end;
     }
@@ -143,25 +172,41 @@ function advanceProseContext(text: string, from: number, to: number, context: Pr
   }
 }
 
-/** Paired prose markers persist across words/URIs; escapes and intraword underscores remain literal. */
-function proseEmphasis(text: string, start: number, end: number, emphasis: string[]): void {
-  const marker = text.slice(start, end);
-  const before = text[start - 1];
-  const after = text[end];
-  const canClose = closesEmphasis(text, start, end);
-  let remaining = marker.length;
-  if (canClose) {
-    while (remaining > 0 && emphasis.at(-1) === marker[0]) {
-      emphasis.pop();
-      remaining -= 1;
-    }
+/** Paired prose markers persist across words/URIs; source-run identity survives partial closure. */
+function proseEmphasis(text: string, start: number, end: number, emphasis: EmphasisRun[]): void {
+  const marker = text[start] ?? "";
+  const flanking = delimiterFlanking(text, start, end);
+  const length = end - start;
+  const remaining = flanking.canClose ? closeEmphasis(emphasis, marker, length, flanking.canOpen) : length;
+  if (flanking.canOpen && remaining > 0) {
+    emphasis.push({ marker, length, canClose: flanking.canClose, remaining });
   }
-  const canOpen = after !== undefined && !/\s/.test(after) && (!marker.startsWith("_") || !WORD_CHARACTER.test(before ?? ""));
-  if (canOpen) {
-    for (let count = 0; count < remaining; count += 1) {
-      emphasis.push(marker[0] ?? "");
+}
+
+/**
+ * Pair eligible source runs, discarding unmatched delimiters enclosed by the
+ * resulting span. A run that can both open and close obeys the rule of three:
+ * a divisible sum is forbidden unless both original run widths divide by three.
+ * URI probing uses a copy, so consuming its token cannot update prose state.
+ */
+function closeEmphasis(emphasis: EmphasisRun[], marker: string, length: number, canOpen: boolean): number {
+  let remaining = length;
+  for (let index = emphasis.length - 1; index >= 0 && remaining > 0; index -= 1) {
+    const opener = emphasis[index];
+    if (opener?.marker !== marker) {
+      continue;
     }
+    const divisibleSum = (opener.length + length) % 3 === 0;
+    const bothDivisible = opener.length % 3 === 0 && length % 3 === 0;
+    if (marker !== "~" && (canOpen || opener.canClose) && divisibleSum && !bothDivisible) {
+      continue;
+    }
+    const paired = Math.min(opener.remaining, remaining);
+    remaining -= paired;
+    opener.remaining -= paired;
+    emphasis.splice(index + (opener.remaining > 0 ? 1 : 0));
   }
+  return remaining;
 }
 
 /** Unescaped pipes divide Markdown cells; escaped pipes remain literal URL/prose content. */
@@ -182,8 +227,8 @@ function proseCells(line: string): string[] {
 
 /** A lexical URL's spelling and consumption boundary, before any host/name admission. */
 interface UrlToken {
-  /** Literal target spelling, or a bare URL with its prose punctuation removed. */
-  readonly value: string;
+  /** Complete target spelling, or no candidate when a match was nested in a non-HTTP destination. */
+  readonly value: string | undefined;
   /** The first unconsumed offset; nested URL-like strings before it belong to this token. */
   readonly end: number;
 }
@@ -196,6 +241,12 @@ interface UrlToken {
  * is never reconstructed from a prefix. Neither path admits a host or package.
  */
 function readUrlToken(text: string, start: number, context: ProseContext): UrlToken {
+  if (context.quoted?.delimiter.startsWith("`") !== true && context.quoted?.delimiter !== ">") {
+    const destination = linkDestination(text, start);
+    if (destination !== undefined) {
+      return destination;
+    }
+  }
   const before = text[start - 1];
   const ticks = before === "`" ? /`+$/.exec(text.slice(0, start))?.[0] : undefined;
   const delimiter = before === "<" ? ">" : ticks ?? (before === '"' || before === "'" ? before : undefined);
@@ -226,6 +277,43 @@ function readUrlToken(text: string, start: number, context: ProseContext): UrlTo
     return { value: bare.slice(0, emphasis).replace(TRAILING_PROSE_PUNCTUATION, ""), end: start + emphasis };
   }
   return { value: bare.replace(TRAILING_PROSE_PUNCTUATION, ""), end };
+}
+
+/**
+ * An unbracketed inline-link destination is literal through its balanced outer
+ * parenthesis or its whitespace/title boundary. Quotes and emphasis markers
+ * inside it are URI characters; escaped parentheses cannot terminate or nest
+ * the destination. Its complete spelling reaches admission without prefix repair;
+ * a URL-like substring after another target prefix is consumed without admission.
+ */
+function linkDestination(text: string, start: number): UrlToken | undefined {
+  const prefix = /\]\([ \t\r\n]*([^\s]*)$/.exec(text.slice(0, start));
+  if (prefix === null) {
+    return undefined;
+  }
+  const destinationStart = start - (prefix[1]?.length ?? 0);
+  let depth = 0;
+  let end = text.length;
+  for (let index = destinationStart; index < text.length; index += 1) {
+    const character = text[index];
+    const code = character?.charCodeAt(0);
+    if (code !== undefined && (code <= 0x20 || code === 0x7f)) {
+      end = index;
+      break;
+    }
+    if (character === "\\") {
+      index += 1;
+    } else if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      if (depth === 0) {
+        end = index;
+        break;
+      }
+      depth -= 1;
+    }
+  }
+  return end > start ? { value: destinationStart === start ? text.slice(start, end) : undefined, end } : undefined;
 }
 
 /** Locate the surrounding span's close; the token reader decides whether its body is one URI or prose. */
@@ -294,39 +382,34 @@ function bareUrlEnd(text: string, start: number, closingContainer: string | unde
  * Surplus underscores stay in the URI name; internal/escaped markers do not
  * close emphasis. Literal targets bypass this prose-only interpretation.
  */
-function emphasisEnd(candidate: string, active: readonly string[]): number {
-  const marker = active.at(-1);
-  if (marker === undefined) {
-    return -1;
-  }
-  let available = 0;
-  for (let index = active.length - 1; active[index] === marker; index -= 1) {
-    available += 1;
-  }
-  for (let index = candidate.indexOf(marker); index !== -1; index = candidate.indexOf(marker, index + 1)) {
+function emphasisEnd(candidate: string, active: readonly EmphasisRun[]): number {
+  const runs = /\*+|_+|~+/g;
+  for (let match = runs.exec(candidate); match !== null; match = runs.exec(candidate)) {
+    const marker = match[0][0] ?? "";
+    const start = match.index;
+    const end = start + match[0].length;
     let escapes = 0;
-    for (let before = index - 1; candidate[before] === "\\"; before -= 1) {
+    for (let before = start - 1; candidate[before] === "\\"; before -= 1) {
       escapes += 1;
     }
-    let end = index + 1;
-    while (candidate[end] === marker) {
-      end += 1;
+    const flanking = delimiterFlanking(candidate, start, end);
+    if (escapes % 2 !== 0 || !flanking.canClose) {
+      continue;
     }
-    if (escapes % 2 === 0 && closesEmphasis(candidate, index, end)) {
-      return index + (marker === "_" ? Math.max(0, end - index - available) : 0);
+    const remaining = closeEmphasis(active.map((run) => ({ ...run })), marker, end - start, flanking.canOpen);
+    if (remaining < end - start) {
+      return start + (marker === "_" ? remaining : 0);
     }
-    index = end - 1;
   }
   return -1;
 }
 
 /**
- * Only a right-flanking run closes prose emphasis. Punctuation before a marker
- * followed by a word (such as `=*glob`) opens rather than closes a span, so it
- * cannot split a URI payload. Underscores also reject intraword closure. The
- * same boundary rule governs prose state and URI trimming.
+ * Flanking limits which roles a source run may play before pairing is tested.
+ * Punctuation before a marker followed by a word (such as `=*glob`) opens
+ * rather than closes a span. Underscores additionally reject intraword roles.
  */
-function closesEmphasis(text: string, start: number, end: number): boolean {
+function delimiterFlanking(text: string, start: number, end: number): DelimiterFlanking {
   const before = text[start - 1];
   const after = text[end];
   const beforeWhitespace = before === undefined || /\s/.test(before);
@@ -335,7 +418,10 @@ function closesEmphasis(text: string, start: number, end: number): boolean {
   const afterPunctuation = after !== undefined && DELIMITER_PUNCTUATION.test(after);
   const rightFlanking = !beforeWhitespace && (!beforePunctuation || afterWhitespace || afterPunctuation);
   const leftFlanking = !afterWhitespace && (!afterPunctuation || beforeWhitespace || beforePunctuation);
-  return rightFlanking && (text[start] !== "_" || !leftFlanking || afterPunctuation);
+  return {
+    canOpen: leftFlanking && (text[start] !== "_" || !rightFlanking || beforePunctuation),
+    canClose: rightFlanking && (text[start] !== "_" || !leftFlanking || afterPunctuation),
+  };
 }
 
 /**

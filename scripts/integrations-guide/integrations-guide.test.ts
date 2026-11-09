@@ -593,6 +593,76 @@ describe("checkGuide and the report", () => {
     expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
   });
 
+  it.each([
+    "[client](https://npmjs.com/package/zod'other)",
+    "[client](prefixhttps://npmjs.com/package/zod)",
+    "[client](other'https://npmjs.com/package/zod)",
+    "***See https://example.test/?q=a***b&next=https://npmjs.com/package/zod***",
+    "**See https://example.test/?q=a**b&next=https://npmjs.com/package/zod**",
+    '[client](https://npmjs.com/package/zod"other)',
+    "[client](https://npmjs.com/package/zod`other)",
+    "[client](https://npmjs.com/package/zod'other(extra))",
+    "[client](https://npmjs.com/package/zod'other(extra(nested)))",
+    "[client](https://npmjs.com/package/zod'other\\(extra\\))",
+    "[client]( https://npmjs.com/package/zod'other)",
+    "[client](https://example.test/?q='other&next=https://npmjs.com/package/zod)",
+    '[client](https://example.test/?q="other&next=https://npmjs.com/package/zod)',
+    "[client](https://example.test/?q=\\)&next=https://npmjs.com/package/zod)",
+    "[client](https://example.test/?q=(one(two))&next=https://npmjs.com/package/zod)",
+    "**[client](https://example.test/?q=a*b&next=https://npmjs.com/package/zod)**",
+    "**See https://example.test/?q=a*b&next=https://npmjs.com/package/zod**",
+    "*See https://example.test/?q=a**b&next=https://npmjs.com/package/zod*",
+    "****See https://example.test/?q=a**b&next=https://npmjs.com/package/zod****",
+    "**See https://example.test/?q=a****b&next=https://npmjs.com/package/zod**",
+    "x**See https://example.test/?q=a*b&next=https://npmjs.com/package/zod**",
+  ])("does not invent a package by splitting a literal destination or ineligible delimiter pair: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    '[client](https://npmjs.com/package/zod "client title")',
+    "[client](https://npmjs.com/package/zod 'client title')",
+    "[client](https://npmjs.com/package/zod (client title))",
+    '[client]( https://npmjs.com/package/zod "client title")',
+    '[client](<https://npmjs.com/package/zod> "client title")',
+    "[client](https://npmjs.com/package/zod?next='other)",
+    "[site](https://example.test/?q='other)[https://npmjs.com/package/zod]",
+    "[site](https://example.test/?q=\\)&next=https://npmjs.com/package/lodash)[https://npmjs.com/package/zod]",
+    "**See https://example.test/?q=a*b&next=https://npmjs.com/package/lodash** and https://npmjs.com/package/zod",
+    "***See https://example.test/?q=a***b&next=https://npmjs.com/package/zod",
+    "**See https://example.test/?q=a**b&next=https://npmjs.com/package/zod",
+  ])("keeps independent package URLs and true destination/title or delimiter boundaries: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
+  it.each([
+    "prefixhttps://npmjs.com/package/zod",
+    "PREFIXHTTPS://npmjs.com/package/zod",
+    "custom+https://example.test/?next=https://npmjs.com/package/zod",
+    "custom.https://example.test/#next=https://npmjs.com/package/zod",
+    "custom-https://npmjs.com/package/ofocus?next=https://npmjs.com/package/zod",
+    "other://example.test/?next=https://npmjs.com/package/zod",
+    "**See custom+https://example.test/?q=a*b&next=https://npmjs.com/package/zod**",
+  ])("does not extract an HTTP substring from one explicit unsupported scheme URI: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    "prefixhttps://npmjs.com/package/lodash then https://npmjs.com/package/zod",
+    "[other://example.test/?next=https://npmjs.com/package/lodash][https://npmjs.com/package/zod]",
+    "custom+https://example.test/?next=https://npmjs.com/package/lodash<br>https://npmjs.com/package/zod",
+  ])("finds an independently bounded HTTP URI after an unsupported outer scheme: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "zod", file: "b.md" }]);
+  });
+
   it("passes an explicitly linked unscoped npm package when its route row resolves", async () => {
     const table = TABLE.replace("| hand-written |", "| client | npm | `zod` | 4.0.0 | runtime |\n| hand-written |");
     const report = await checkGuide(guide({ "a.md": table, "b.md": "Use [the client](https://npmjs.com/package/zod)." }), {
