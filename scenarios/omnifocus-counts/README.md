@@ -917,3 +917,17 @@ No historical result, grade, score, kept code or raw evidence changes.
 In particular, `jsx-20` retains its checkpoint 10 fail under the same-test
 rule used for that run. This entry does not authorize regrading, relabeling
 or rescoring it or any earlier run. No paid run accompanies this change.
+
+### 2026-11-08: explicit npm package-page links enter the guide's route check
+
+The integrations-guide validator now treats an explicit package-page URL
+on `npmjs.com` or `www.npmjs.com` as a package mention requiring a route
+table row. This includes unscoped packages linked from prose, closing that
+unambiguous part of issue #74. Ordinary unscoped words remain unclassified;
+other hosts and non-package paths do not gain package meaning.
+
+This is a prospective validator change only. The guide, teaching and worked
+examples supplied to subjects are unchanged, as are the reader definition,
+prompts, allowed inputs, public APIs and question definitions. No historical
+result, grade, score, kept code or raw evidence changes, and no paid run
+accompanies this change.
