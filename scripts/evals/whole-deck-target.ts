@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 /** Code-owned outputs also prove a prior/incomplete attempt when no recoverable whole intent exists. */
 export const WHOLE_DECK_OUTPUT_FILES = [
   "whole-deck-attempt.json", "whole-deck-admission.json", "whole-deck-mapping.json", "whole-deck-observations.json", "whole-deck-predictions.json", "whole-deck-process-inputs.json", "whole-deck-publication.json", "whole-deck-finalization.json", "whole-deck-grades.json", "whole-deck-error.json",
-  "mechanical-results.json", "sealed-scored.json", "scoring-publication.json", "window-claims.json", "window-evidence.json", "window-publication.json",
+  "mechanical-results.json", "sealed-scored.json", "scoring-publication.json", "window-claims.json", "window-evidence.json", "window-publication.json", "whole-deck-load-checks.json",
 ] as const;
 /** These prepared/source/process inputs are never output destinations. */
 const INPUT_FILES = ["run.json", "subject-end.json", "transcript.jsonl"];

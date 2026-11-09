@@ -57,7 +57,7 @@ async function setup() {
   const file = join(paths.dir, "results.json"); await writeFile(file, JSON.stringify(initial));
   const answers = (await readInstruments(scenario)).questions.map(({ id }) => ({ id, shows: "synthetic source prediction", fires: "synthetic source prediction", where: "src/deck.ts:1" }));
   const answersFile = join(paths.dir, "supplied-reader-answers.json"); await writeFile(answersFile, JSON.stringify({ answers }));
-  producers.open.mockResolvedValue({ broken: undefined, close: producers.close }); producers.close.mockResolvedValue(undefined);
+  producers.open.mockResolvedValue({ broken: undefined, close: producers.close, diagnostics: () => Promise.resolve({ outputTail: "", exit: null, broken: null }) }); producers.close.mockResolvedValue(undefined);
   producers.judge.mockResolvedValue({ deck: { loaded, located: undefined }, checks: [] });
   producers.keep.mockResolvedValue({ dir: "synthetic-kept-code", kept: [], leftOut: [] });
   return { fixture, paths, scenario, scope, record, initial, file, answersFile, answers };
@@ -133,7 +133,7 @@ it("admits only one overlapping scoring caller before any project execution, eve
   producers.overlapMapping = fixture.mappingFile;
   producers.both = new Promise<void>((resolve) => { producers.releaseBoth = resolve; });
   producers.opened = new Promise<void>((resolve) => { producers.releaseOpen = resolve; });
-  producers.open.mockImplementationOnce(() => { producers.releaseOpen(); return Promise.resolve({ broken: undefined, close: producers.close }); });
+  producers.open.mockImplementationOnce(() => { producers.releaseOpen(); return Promise.resolve({ broken: undefined, close: producers.close, diagnostics: () => Promise.resolve({ outputTail: "", exit: null, broken: null }) }); });
   const first = inScoringZone(() => scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, answersFile }));
   const second = scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, answersFile });
   const results = await Promise.allSettled([first, second]);

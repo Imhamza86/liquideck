@@ -326,6 +326,31 @@ function keepTail(child: ChildProcess): () => string {
 export const SEALED_WORK = { deck: "deck", commands: "commands" } as const;
 
 /**
+ * Untrusted child output and termination facts supplement the protocol reason;
+ * they never make a failed wire or an observation trustworthy.
+ * @internal
+ */
+export interface SealedChildDiagnostics {
+  /** The existing bounded combined stdout/stderr tail, possibly truncated. */
+  readonly outputTail: string;
+  /** Terminal process facts; null means close has not been observed, not proof of life. */
+  readonly exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | null;
+  /** The unchanged first protocol failure, independent of output and exit facts. */
+  readonly broken: string | null;
+}
+
+/** The sealed runner additionally exposes diagnostic evidence without executing another request. @internal */
+export interface SealedRunner extends ProjectRunner {
+  /**
+   * Snapshot the bounded output and exit facts. A broken wire already owns
+   * child termination; join that existing close so its final tail is retained.
+   * A healthy child's snapshot does not wait for exit or change its lifecycle.
+   * @internal
+   */
+  diagnostics(): Promise<SealedChildDiagnostics>;
+}
+
+/**
  * Open the sealed runner for a run: make the work directories afresh, each
  * with its own copy of the project, check that the seal applies and holds,
  * then start the child the deck will run in. There is no unsealed mode: when
@@ -339,7 +364,7 @@ export const SEALED_WORK = { deck: "deck", commands: "commands" } as const;
  * @returns The runner; close it when scoring is done.
  * @throws Error when the seal does not apply.
  */
-export async function openSealedRunner(paths: RunPaths): Promise<ProjectRunner> {
+export async function openSealedRunner(paths: RunPaths): Promise<SealedRunner> {
   const deckWork: SealedWork = await prepareSealedWork(paths, SEALED_WORK.deck);
   const commandsWork: SealedWork = await prepareSealedWork(paths, SEALED_WORK.commands);
   const seal = await prepareSeal(paths, deckWork);
@@ -353,8 +378,12 @@ export async function openSealedRunner(paths: RunPaths): Promise<ProjectRunner> 
   const wire = child.stdio[3] as Duplex;
   const client = new WireClient(wire, () => child.kill("SIGKILL"));
   let closed = false;
+  // Exit context stays independent of the first wire failure: channel close
+  // can break that wire before process close supplies its output and status.
+  let exit: SealedChildDiagnostics["exit"] = null;
   const exited = new Promise<void>((resolve) => {
     child.on("close", (code, signal) => {
+      exit = { code, signal };
       if (!closed) {
         client.break(`it exited (${signal ?? `code ${String(code)}`}) while the scorer was using it${output() === "" ? "" : `; it last wrote:\n${output().slice(-2000)}`}`);
       }
@@ -366,6 +395,10 @@ export async function openSealedRunner(paths: RunPaths): Promise<ProjectRunner> 
     project: commandsWork.project,
     get broken() {
       return client.broken;
+    },
+    diagnostics: async () => {
+      if (client.broken !== undefined) await exited;
+      return { outputTail: output(), exit, broken: client.broken ?? null };
     },
     loadDeck: () => sealedDeck(client, deckWork.project, join(deckWork.dir, "deck.mjs")),
     node: (args) =>

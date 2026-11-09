@@ -60,6 +60,9 @@ it.skipIf(process.platform !== "darwin")("composes actual sealed scoring, suppli
   if (!isRecord(checked)) throw new Error("Missing actual project tooling check.");
   expect(checked["ok"]).toBe(false);
   expect(checked["message"]).toContain("tsc -p tsconfig.json failed");
+  // Diagnostic retention cannot turn completed checks into new grade inputs.
+  const diagnostics: unknown = JSON.parse(await readFile(join(paths.dir, "whole-deck-load-checks.json"), "utf8"));
+  expect(diagnostics).toMatchObject({ kind: "whole-deck-load-check-diagnostics", deckLoaded: true, loadError: null, subjectEnd: end, checks: mechanical["checks"] });
   expect(mechanical).toMatchObject({ readingTest: { answers: supplied, coverage: { original: { eligible: 70, observed: 67, scored: 0 }, cross: { eligible: 27, observed: 27, scored: 0 }, rt23: { eligible: 4, observed: 4, scored: 0 } } } });
   const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), packet.mapping);
   expect(observed.questions.flatMap((question) => question.parts)).toHaveLength(74);
