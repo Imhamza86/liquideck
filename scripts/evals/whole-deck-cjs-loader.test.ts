@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { afterEach, expect, it } from "vitest";
 
 import type { LoadedDeck } from "../fixtures/deck.ts";
@@ -186,6 +187,91 @@ it.skipIf(process.platform !== "darwin").each(["module-sync", "node-addons"])("m
     console.log(`Native Node ${condition} control: ${control.output.trim()}`);
     expect(control.ok).toBe(true);
     expect(JSON.parse(control.output)).toEqual({ node: process.version, required: condition, imported: condition });
+    await recordsConsumer(await runner.loadDeck());
+    expect(runner.broken).toBeUndefined();
+  } finally { await runner.close(); }
+});
+
+/**
+ * A previously bundleable dependency has separate native import/require
+ * entries. Its require branch uses only a literal package-private import,
+ * so a comparison with the earlier bundling loader isolates source require
+ * externalization from the distinct builtin/file-global package repair.
+ */
+async function sourceRequireConsumer(syntax: "import-equals" | "literal" | "computed"): Promise<{ dir: string; project: string }> {
+  const fixture = await consumer("child_process");
+  await writeFile(join(fixture.project, "node_modules/synthetic-cjs/dist/index.cjs"), `/** Pure declaration package for source-require isolation; no effects run. */
+const { defineSource } = require("@liquideck/core");
+exports.source = defineSource({ name: "installed-source", shape: { label: "string" }, cadenceMs: 60_000,
+  fetch: () => { throw new Error("SYNTHETIC FETCH MUST NEVER RUN"); } });
+`);
+  const dependency = join(fixture.project, "node_modules/synthetic-source-require");
+  await mkdir(dependency);
+  await writeFile(join(dependency, "package.json"), JSON.stringify({ name: "synthetic-source-require", type: "module", exports: { import: "./import.mjs", require: "./require.cjs" } }));
+  await writeFile(join(dependency, "import.mjs"), '/** Native ESM entry is distinct from the require branch. */\nexport const label = "import-only";\n');
+  await writeFile(join(dependency, "private.cjs"), '/** Literal private dependency was bundleable before externalization. */\nexports.label = "package report / installed asset / index.cjs";\n');
+  await writeFile(join(dependency, "require.cjs"), '/** Native CommonJS entry; executable effects remain forbidden. */\nexports.label = require("./private.cjs").label;\nexports.execute = () => { throw new Error("SYNTHETIC EXEC MUST NEVER RUN"); };\n');
+  const declaration = syntax === "import-equals" ? 'import required = require("synthetic-source-require");'
+    : syntax === "literal" ? 'const required = require("synthetic-source-require");'
+      : 'const packageName = "synthetic-source-require"; const required = require(packageName);';
+  const deck = join(fixture.project, "src/deck.tsx");
+  await writeFile(deck, (await readFile(deck, "utf8")).replace('import { label } from "synthetic-cjs";', `${declaration}
+import { label as importLabel } from "synthetic-source-require";
+if (importLabel !== "import-only") throw new Error("Import condition was replaced by require semantics");
+const label = required.label;
+const alias = require("consumer-label");
+if (alias.prefix !== "consumer") throw new Error("Source require alias was not bundled");`));
+  // TypeScript's NodeNext emitter supplies the native ESM import=require
+  // control. Executing its output in the sealed Node child avoids Vitest's
+  // module transforms and does not require any runtime compatibility flag.
+  const control = transpileModule('import required = require("synthetic-source-require"); import { label as imported } from "synthetic-source-require"; console.log(JSON.stringify({ node: process.version, required: required.label, imported }));', {
+    fileName: "native-control.mts", compilerOptions: { module: ModuleKind.NodeNext, target: ScriptTarget.ES2024 }, reportDiagnostics: true,
+  });
+  expect(control.diagnostics).toEqual([]);
+  await writeFile(join(fixture.project, "native-control.mjs"), control.outputText);
+  return fixture;
+}
+
+it.skipIf(process.platform !== "darwin").each(["import-equals", "literal"] as const)("preserves source-level %s installed requires with native entry selection", async (syntax) => {
+  expect(await sealApplies()).toBe(true);
+  const fixture = await sourceRequireConsumer(syntax);
+  const paths = runPaths(fixture.dir);
+  await writeFile(paths.record, JSON.stringify({ scenario: "synthetic-source-require", turns: [] }));
+  const runner = await openSealedRunner(paths);
+  try {
+    const control = await runner.node(["native-control.mjs"]);
+    console.log(`Native Node source ${syntax} control: ${control.output.trim()}`);
+    expect(control.ok).toBe(true);
+    expect(JSON.parse(control.output)).toEqual({ node: process.version, required: "package report / installed asset / index.cjs", imported: "import-only" });
+    await recordsConsumer(await runner.loadDeck());
+    expect(runner.broken).toBeUndefined();
+  } finally { await runner.close(); }
+});
+
+it.skipIf(process.platform !== "darwin")("does not enable unsupported computed source requires", async () => {
+  expect(await sealApplies()).toBe(true);
+  const fixture = await sourceRequireConsumer("computed");
+  const paths = runPaths(fixture.dir);
+  await writeFile(paths.record, JSON.stringify({ scenario: "synthetic-computed-require", turns: [] }));
+  const runner = await openSealedRunner(paths);
+  try { await expect(runner.loadDeck()).rejects.toThrow(/Dynamic require of .*synthetic-source-require.* is not supported/); }
+  finally { await runner.close(); }
+});
+
+it.skipIf(process.platform !== "darwin")("keeps source-required packages' builtin and file context native", async () => {
+  expect(await sealApplies()).toBe(true);
+  const fixture = await consumer("child_process");
+  const deck = join(fixture.project, "src/deck.tsx");
+  await writeFile(deck, (await readFile(deck, "utf8")).replace('import { label } from "synthetic-cjs";', 'import required = require("synthetic-cjs");\nconst label = required.label;'));
+  const paths = runPaths(fixture.dir);
+  await writeFile(paths.record, JSON.stringify({ scenario: "synthetic-source-require-files", turns: [] }));
+  const runner = await openSealedRunner(paths);
+  try {
+    // The identical package must read its own asset and computed private
+    // require under both native Node and the source-require adapter.
+    const control = await runner.node(["--input-type=module", "-e", 'import { createRequire } from "node:module"; console.log(createRequire(process.cwd() + "/package.json")("synthetic-cjs").label);']);
+    expect(control.ok).toBe(true);
+    expect(control.output.trim()).toBe("package report / installed asset / index.cjs");
     await recordsConsumer(await runner.loadDeck());
     expect(runner.broken).toBeUndefined();
   } finally { await runner.close(); }

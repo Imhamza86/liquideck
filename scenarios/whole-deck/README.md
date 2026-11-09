@@ -136,3 +136,14 @@ path, with fetch, action and executor bodies forbidden. No seal permission,
 observation criterion, grading rule, reader material, question or denominator
 changes. This local harness repair executes no frozen study, admits no subject
 and makes no claim that every path of032 now loads. Prior evidence is unchanged.
+
+### Instrument change: 2026-11-09 — static source package requires
+
+The loader preserves previously bundleable source `import = require` and literal
+package requires through private adapters for their resolved installed entries.
+Native Node loads the require-condition entry and keeps its package files and
+module identity; ESM imports retain their distinct import-condition entries.
+Source aliases still bundle, and no global require or computed-require support
+is added. Synthetic NodeNext/native controls and sealed recording tests establish
+the regression and repair without a study execution, model call, seal change or
+change to grading, observations, reader material, questions or denominators.

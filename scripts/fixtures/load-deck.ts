@@ -46,6 +46,9 @@ async function moduleFiles(dir: string): Promise<string[]> {
  * but packages must still come from its
  * installation. Node owns their transitive imports, CommonJS require and
  * package-relative files; no package body is rewritten into an ESM wrapper.
+ * Statically resolved source requires use a private bundled adapter to native
+ * createRequire for that exact installed entry. They retain require-condition
+ * selection without supplying a global require or enabling computed requires.
  * Source aliases still resolve and bundle as user source. The bundle is
  * imported with a fresh query string so user source evaluates again on a
  * re-run; installed packages retain Node's normal module cache and identity.
@@ -112,9 +115,24 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
           // import/require conditions, without recursively calling this hook.
           if (args.pluginData === "native-installed-packages") return undefined;
           const resolved = await bundler.resolve(args.path, { resolveDir: args.resolveDir, importer: args.importer, kind: args.kind, pluginData: "native-installed-packages" });
-          if (resolved.path.split(/[/\\]/).includes("node_modules")) return { ...resolved, external: true };
+          if (resolved.path.split(/[/\\]/).includes("node_modules")) {
+            // ESM external imports stay native imports. A static source require
+            // needs its actual CommonJS value, not esbuild's ESM require shim
+            // or a namespace/default-export approximation of that value.
+            if (args.kind === "require-call") return { path: resolved.path, namespace: "native-installed-require" };
+            return { ...resolved, external: true };
+          }
           return undefined;
         });
+        bundler.onLoad({ filter: /.*/, namespace: "native-installed-require" }, (args) => ({
+          // Only resolver-admitted absolute installed entries reach this
+          // adapter. Node owns their private files and transitive resolution;
+          // relative user modules and source aliases continue to bundle. Native
+          // Node24 builtin access keeps the adapter synchronous CommonJS without
+          // an ESM import.meta binding or any injected require/global binding.
+          contents: `module.exports = process.getBuiltinModule("node:module").createRequire(${JSON.stringify(args.path)})(${JSON.stringify(args.path)});`,
+          loader: "js",
+        }));
       },
     }],
     logLevel: "silent",
