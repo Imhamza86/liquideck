@@ -95,3 +95,11 @@ Questions, reader material and original70/cross27/RT23four denominators stay
 unchanged. Fetch/action bodies and autonomous world effects remain unrun and
 unobserved. This is synthetic local instrument validation, not admission or
 scoring of frozen032; historical results and prior entries are unchanged.
+
+### 2026-11-09 — signed scalar witnesses (prospective)
+
+Private mapping citation extraction keeps a direct numeric literal's unary
+minus or plus with its operand as one witness. The unsigned operand of a
+negative literal is not independently admitted. This is bounded AST parsing;
+quoted source remains inert. No reader material, question, denominator or
+historical result changes, and no frozen study is executed or rescored.

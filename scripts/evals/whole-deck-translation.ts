@@ -89,6 +89,13 @@ export function mappingCitation(value: unknown): MappingCitation {
 export function citedScalars(citation: MappingCitation): Scalar[] {
   const scalars: Scalar[] = [];
   const visit = (node: ts.Node): void => {
+    // A direct numeric sign belongs to its literal witness. Revisiting the
+    // operand would also admit an unsigned value the author did not write.
+    if (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand) && (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.PlusToken)) {
+      const magnitude = Number(node.operand.text.replaceAll("_", ""));
+      scalars.push(node.operator === ts.SyntaxKind.MinusToken ? -magnitude : magnitude);
+      return;
+    }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) scalars.push(node.text);
     else if (ts.isNumericLiteral(node)) scalars.push(Number(node.text.replaceAll("_", "")));
     else if (node.kind === ts.SyntaxKind.TrueKeyword) scalars.push(true);
