@@ -159,15 +159,15 @@ describe("the whole-deck scenario", () => {
   it("asks the reader each question's setup and question, and nothing a grader keeps", async () => {
     const prompt = readingPrompt((await readInstruments(await wholeDeck())).questions);
     const reading = JSON.parse(await readFile(join(WHOLE_DECK, "grading", "reading-test.json"), "utf8")) as {
-      questions: { id: string; setup: string; question: string; key: { shows: string[]; fires: string[] }; checklist: string[]; ifChanged: string; refs: { quote: string }[] }[];
+      questions: { id: string; setup: string; question: string; key?: { shows: string[]; fires: string[] }; checklist?: string[]; ifChanged?: string; refs?: { quote: string }[] }[];
     };
     for (const question of reading.questions) {
       expect(prompt).toContain(question.setup);
       expect(prompt).toContain(question.question);
-      for (const kept of [...question.key.shows, ...question.key.fires, question.ifChanged, ...question.refs.map((ref) => ref.quote)]) {
+      for (const kept of [...(question.key?.shows ?? []), ...(question.key?.fires ?? []), ...(question.ifChanged === undefined ? [] : [question.ifChanged]), ...(question.refs ?? []).map((ref) => ref.quote)]) {
         expect(prompt, `${question.id} leaks ${kept}`).not.toContain(kept);
       }
-      expect(prompt).not.toContain(question.checklist[0] ?? "G00-00");
+      expect(prompt).not.toContain(question.checklist?.[0] ?? "G00-00");
     }
   });
 
@@ -238,7 +238,7 @@ describe("the whole-deck results file", () => {
 
   it("keeps the reader's answers when the grades are filled later, and takes the totals", async () => {
     const scenario = await wholeDeck();
-    const answers = [{ id: "RT01", shows: "4m", fires: "nothing", where: "src/keys/claude.tsx:1" }];
+    const answers = (await readInstruments(scenario)).questions.map(({ id }) => ({ id, shows: "4m", fires: "nothing", where: "src/keys/claude.tsx:1" }));
     const answered = fillWholeDeck(await emptyWholeDeck(), RECORD, [], { answers, dispatch: "answers supplied" }, undefined);
     const one = { items: [{ id: "G01-01", group: "G01" }], questions: [] };
     const graded = fillWholeDeck(answered, RECORD, [], undefined, totalGrades({ items: { "G01-01": { verdict: "delivered" } }, readingTest: {} }, "g.json", one));

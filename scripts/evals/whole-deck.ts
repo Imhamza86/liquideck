@@ -1,26 +1,11 @@
 /**
- * Grading a whole-deck run: the two instruments, the reader's dispatch on
- * the reading test, and the totals of a grader's grades.
- *
- * A whole-deck build is too large for a runner to find its keys by probing,
- * and the ask's behaviours cross pages, dials and the strip, so it is graded
- * by two instruments kept beside the scenario and applied by its grading
- * protocol (`scenarios/whole-deck/grading/protocol.md`), which holds for any
- * framework shape, so runs kept as history were graded the same way:
- *
- * - the **checklist**: every behaviour the ask asks for, each given one
- *   verdict (delivered, changed or missing) by a grader reading the code.
- *   The delivered count is put beside the intent share, which alone rewards
- *   a deck that drops behaviour, since dropped behaviour costs no lines.
- * - the **reading test**: questions a fresh reader answers from the build's
- *   code alone, each part scored by the grader against the build's truth.
- *
- * The runner does what is mechanical: it dispatches the reader with only
- * each question's setup and question (never the key, the ask's quotes, the
- * checklist items or how a change is scored), records the answers, and,
- * once the grader has written the grades file the protocol describes,
- * totals it into the results. The verdicts and the reading scores are the
- * grader's; nothing here judges a build.
+ * Whole-deck instruments keep delivery intent distinct from reading truth.
+ * Historical instruments retain their static grading totals. Prospective
+ * instruments preserve that corpus but require observed prediction parts,
+ * separate supplemental/uptake denominators and the scoped reader contract;
+ * a static grader total cannot manufacture those observations.
+ * The reader receives only setup/question fields, never grader-only keys,
+ * checklist references or handoff evidence.
  */
 
 import { readFile } from "node:fs/promises";
@@ -29,6 +14,8 @@ import { join } from "node:path";
 import { isRecord } from "../fixtures/scenario.ts";
 import type { Delivered, ReadingAnswer, ReadingTest } from "./results.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
+import { assertStudyInstruments } from "./whole-deck-protocol.ts";
+import type { WholeDeckStudy } from "./whole-deck-protocol.ts";
 
 /** Identity tag for the Markdown the reader is given, for editors and linters. */
 const md = String.raw;
@@ -60,6 +47,8 @@ export interface ReadingQuestion {
 export interface Instruments {
   readonly items: readonly ChecklistItem[];
   readonly questions: readonly ReadingQuestion[];
+  /** Accepted prospective partitions; observation is a separate prerequisite. */
+  readonly study?: WholeDeckStudy;
 }
 
 /**
@@ -104,7 +93,8 @@ export async function readInstruments(scenario: WholeDeckScenario): Promise<Inst
     }
     questions.push({ id: entry["id"], kind: entry["kind"], setup: entry["setup"], question: entry["question"] });
   }
-  return { items, questions };
+  if (scenario.study !== undefined) assertStudyInstruments(scenario.study, checklist["items"], reading["questions"], scenario.checkpoints);
+  return { items, questions, ...(scenario.study === undefined ? {} : { study: scenario.study }) };
 }
 
 /** The JSON Schema of the reader's reply to the reading test: the test's own answer form. */
@@ -152,6 +142,8 @@ export function readingPrompt(questions: readonly ReadingQuestion[]): string {
   const asked = questions.map((question) => `- \`${question.id}\`. **Setup.** ${question.setup} **Question.** ${question.question}`).join("\n");
   return md`You are the reader for this LiquiDeck project, the project at the absolute path supplied with these questions. Project-relative paths, including \`src/\` and \`test/\`, are relative to that supplied project path. Use absolute paths for every read; the reader's working directory is not the study project. Answer from that project's code alone: do not run anything.
 
+Allowed material for every question: the supplied setup/question text; authored files under the study project's \`src/**\` and \`test/**\`; and installed published declaration rollups under \`node_modules/@liquideck/*/dist/*.d.ts\` when a framework symbol is unclear. Do not read the ask, checklist, grader key, expected snapshots, observation traces, post-subject mappings, research notes, README, closing report, transcripts or any external model skill. These are material instructions supported by the scoped reader permission configuration; they are not an OS sandbox claim.
+
 Answer each question with what each key or strip asked about shows (text, label, colour, lit or dim, motion) and what is fired, in order, with what the payload means. Give a file:line for each part. Answer from the build as written; if the code does something the question does not expect, say what the code does. Clock times are local, Monday 2 November 2026 unless a question says otherwise. A data variant a setup names is the one the project's tests serve under that name.
 
 Questions:
@@ -195,6 +187,7 @@ export interface GradeTotals {
  */
 export function totalGrades(grades: unknown, gradesName: string, instruments: Instruments): GradeTotals {
   const problems: string[] = [];
+  if (instruments.study !== undefined) throw new Error("The whole-deck observer prerequisite must supply retained observed parts before prospective reading grades can be totalled.");
   const items = isRecord(grades) && isRecord(grades["items"]) ? grades["items"] : undefined;
   const reading = isRecord(grades) && isRecord(grades["readingTest"]) ? grades["readingTest"] : undefined;
   if (items === undefined || reading === undefined) {

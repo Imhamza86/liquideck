@@ -78,9 +78,13 @@ if (dir === undefined || resultsFile === undefined) {
   }
   // The runner preserves hand grades, so rescoring an old rubric would mix
   // current mechanical scores with grades made under a different contract.
-  if (results.checkpoints.some((entry, index) => entry.checkpoint !== scenario.checkpoints[index])) {
+  if (results.checkpoints.length !== scenario.checkpoints.length || results.checkpoints.some((entry, index) => entry.checkpoint !== scenario.checkpoints[index])) {
     throw new Error(`${resultsFile} uses superseded checkpoint words and cannot be scored again. Past results keep their original words and grades.`);
   }
+
+  // Static grade dispatch cannot supply observed prediction truth. Admission
+  // must refuse before retention, execution or reader cost can be incurred.
+  if (scenario.grading === "whole-deck" && scenario.study !== undefined) throw new Error("The whole-deck observer prerequisite is not implemented; prospective scoring is unavailable.");
 
   // Refusals must preserve the original code, receipt and truth. Admit a
   // genuinely new pass before any operation that invalidates or replaces them.

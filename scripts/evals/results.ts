@@ -34,6 +34,8 @@ import { isRecord } from "../fixtures/scenario.ts";
 import { ARM, HISTORY_ARMS, isArm } from "./arms.ts";
 import type { Arm } from "./arms.ts";
 import type { AgentScenario } from "./scenario.ts";
+import { emptyWholeDeckStudy, wholeDeckStudyProblems } from "./whole-deck-protocol.ts";
+import type { WholeDeckStudyResult } from "./whole-deck-protocol.ts";
 
 /** The run's facts. */
 export interface RunFacts {
@@ -252,6 +254,8 @@ export interface WholeDeckResults extends ResultsBase {
   readonly delivered: Delivered;
   /** The reading test. */
   readonly readingTest: ReadingTest;
+  /** Prospective independent denominators and hand-scored uptake, never added to 255 delivery items. */
+  readonly study?: WholeDeckStudyResult;
 }
 
 /** A run's results file. */
@@ -281,6 +285,7 @@ export function emptyResults(scenario: AgentScenario): Results {
       ...base,
       delivered: { grades: null, items: null, delivered: null, changed: null, missing: null, share: null, limitCaused: null, agentCaused: null, external: null, unreported: null },
       readingTest: { dispatch: null, answers: [], accuracy: null, right: null, parts: null, crossRight: null, crossParts: null },
+      ...(scenario.study === undefined ? {} : { study: emptyWholeDeckStudy() }),
     };
   }
   return { ...base, prediction: { accuracy: null, right: null, scored: null, asked: null, dispatch: null, questions: [] } };
@@ -346,7 +351,8 @@ function ratioProblem(where: string, ratio: unknown, part: unknown, whole: unkno
  * filled.
  */
 export function resultsProblems(raw: unknown, scenario: AgentScenario): string[] {
-  const score: Readonly<Record<string, FieldKind>> = scenario.grading === "whole-deck" ? { delivered: "object", readingTest: "object" } : { prediction: "object" };
+  const prospectiveStudy = scenario.grading === "whole-deck" && scenario.study !== undefined && isRecord(raw) && raw["arm"] === ARM;
+  const score: Readonly<Record<string, FieldKind>> = scenario.grading === "whole-deck" ? { delivered: "object", readingTest: "object", ...(prospectiveStudy ? { study: "object" } : {}) } : { prediction: "object" };
   const top = fieldProblems(raw, "results", { scenario: "string", arm: "string", run: "object", checks: "array", intentShare: "object", ...score, checkpoints: "array", distance: "array" });
   if (top.length > 0 || !isRecord(raw)) {
     return top;
@@ -414,6 +420,9 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
       ...listProblems(readingTest["answers"], "results.readingTest.answers", { id: "string", shows: "string", fires: "string", where: "string" }),
       ...ratioProblem("results.readingTest.accuracy", readingTest["accuracy"], readingTest["right"], readingTest["parts"]),
     );
+    if (scenario.study !== undefined && Array.isArray(checkpoints) && Array.isArray(readingTest["answers"])) {
+      problems.push(...wholeDeckStudyProblems(scenario.study, arm === ARM, raw, checkpoints.map((entry) => isRecord(entry) ? entry["checkpoint"] : undefined), readingTest["answers"], delivered["items"]));
+    }
     const { items, changed, missing } = delivered;
     if (typeof items === "number" && typeof delivered["delivered"] === "number" && typeof changed === "number" && typeof missing === "number" && delivered["delivered"] + changed + missing !== items) {
       problems.push(`results.delivered must give every item one verdict: ${String(delivered["delivered"])} + ${String(changed)} + ${String(missing)} is not ${String(items)}.`);

@@ -58,6 +58,7 @@ import { ARM } from "./arms.ts";
 import { toolchainEnv } from "./toolchain.ts";
 import type { Arm } from "./arms.ts";
 import type { AgentScenario } from "./scenario.ts";
+import { freezeWholeDeckReader } from "./whole-deck-reader.ts";
 
 const run = promisify(execFile);
 
@@ -195,6 +196,8 @@ export interface TurnRecord {
 
 /** The run's record, kept in `run.json` and read when the results are filled. */
 export interface RunRecord {
+  /** Digest of the separately frozen prospective whole-deck reader context; never inferred from current files. */
+  readonly readerContextSha256?: string;
   /** The scenario the run is of. */
   readonly scenario: string;
   /**
@@ -419,11 +422,12 @@ export async function prepareRun(root: string, scenario: AgentScenario, dir: str
   await copyProject(paths.project, paths.baseline);
 
   await cp(join(root, "deck-kit"), paths.deckKit, { recursive: true });
+  const readerScope = scenario.grading === "whole-deck" && scenario.study !== undefined ? await freezeWholeDeckReader(paths, scenario) : undefined;
   await mkdir(paths.agentConfig, { recursive: true });
   await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
   await mkdir(paths.readerConfig, { recursive: true });
   await mkdir(paths.readerHome, { recursive: true });
   const { stdout: commit } = await run("git", ["rev-parse", "HEAD"], { cwd: root });
-  await writeRunRecord(paths, { scenario: scenario.name, arm: ARM, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [] });
+  await writeRunRecord(paths, { scenario: scenario.name, arm: ARM, fixture, preparedAt: new Date().toISOString(), commit: commit.trim(), turns: [], ...(readerScope === undefined ? {} : { readerContextSha256: readerScope.contextSha256 }) });
   return paths;
 }

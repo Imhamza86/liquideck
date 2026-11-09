@@ -34,12 +34,16 @@
 
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
+import { join } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { CREDENTIAL_VARIABLES } from "./credentials.ts";
+import { OBSERVER_CWD } from "./subject-end.ts";
 import type { RunPaths } from "./run-dir.ts";
 import type { SessionSettings } from "./session-sandbox.ts";
 import { toolchainEnv } from "./toolchain.ts";
+import { WHOLE_DECK_READER_SETTINGS } from "./reader-context.ts";
+import type { ReaderScope } from "./reader-context.ts";
 
 /**
  * The tools the user's agent may use without a prompt besides its file
@@ -227,9 +231,18 @@ export function agentArgs(paths: RunPaths, model: string, sessionId: string | un
  * @param model - The model the scenario names.
  * @param schema - The JSON Schema of the reply.
  * @param realHome - The home directory its tools are refused.
+ * @param scope - Prepared prospective reader context; absence preserves the existing count-key reader.
  * @returns The arguments to `claude`; the prompt goes on stdin.
  */
-export function readerArgs(paths: RunPaths, model: string, schema: unknown, realHome: string = homedir()): string[] {
+export function readerArgs(paths: RunPaths, model: string, schema: unknown, realHome: string = homedir(), scope?: ReaderScope): string[] {
+  const roots = scope === undefined ? [] : [`${scope.project}/src/**`, `${scope.project}/test/**`, `${scope.project}/node_modules/@liquideck/*/dist/*.d.ts`];
+  const allowed = scope === undefined ? READER_TOOLS.join(",") : roots.map((root) => `Read(/${root})`).join(",");
+  // File permission checks use Read rules for Read, Grep and Glob. The
+  // observer cwd is ordinarily readable without a prompt, so deny it
+  // explicitly; dontAsk alone does not remove that implicit working root.
+  // Source/test/declaration roots remain outside that worktree, without an
+  // additional-directory grant that would widen the whole study project.
+  const excluded = scope === undefined ? [] : [OBSERVER_CWD, join(OBSERVER_CWD, "**"), join(paths.project, "notes", "**"), join(paths.project, "README*"), join(paths.project, "ask.md"), join(paths.dir, "scoring", "**"), join(paths.reader, "**"), join(paths.deckKit, "**")].map((path) => `Read(/${path})`);
   return [
     "-p",
     "--output-format",
@@ -237,15 +250,16 @@ export function readerArgs(paths: RunPaths, model: string, schema: unknown, real
     "--model",
     model,
     "--plugin-dir",
-    paths.deckKit,
+    scope?.pluginDir ?? paths.deckKit,
     "--agent",
     "deck-kit:reader",
     "--tools",
     READER_TOOLS.join(","),
     "--allowedTools",
-    READER_TOOLS.join(","),
+    allowed,
     "--disallowedTools",
-    readerDeniedTools(realHome).join(","),
+    [...readerDeniedTools(realHome), ...excluded].join(","),
+    ...(scope === undefined ? [] : ["--permission-mode", "dontAsk", "--settings", JSON.stringify(WHOLE_DECK_READER_SETTINGS)]),
     ...RUN_SETTINGS_ONLY,
     "--json-schema",
     JSON.stringify(schema),

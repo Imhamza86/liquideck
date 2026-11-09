@@ -10,7 +10,7 @@ beside how much of the ask was delivered, since dropped behaviour costs no
 lines.
 
 `docs/fixtures.md` (Agent-driven scenarios) has the formats and the
-commands. This file is the protocol.
+commands. The current grading contract is `grading/protocol.md`.
 
 ## What is here
 
@@ -20,83 +20,47 @@ commands. This file is the protocol.
   (`scale-01`) was given it. It is the first sentence.
 - `grading/checklist.json`: every behaviour the ask asks for, each with
   what "delivered" means.
-- `grading/reading-test.json`: the reading test's questions, with the key
-  a grader scores against.
+- `grading/reading-test.json`: the original reading corpus and supplemental
+  RT23. Old intent keys remain delivery evidence, never observed truth.
 - `grading/protocol.md`: how a grader applies both, and the grades file it
   writes.
-- `grading/notes.md`: what the limit tags (X1 to X15) on checklist items
-  mean, for the grader only. The builder never sees it.
+- `grading/notes.md`: historical X1–X15 explanations, for the assessor only.
+- `grading/study.json`, `uptake.json`, `reader.md`: accepted score partitions,
+  separate uptake evidence and the reader-only material contract.
 
-The instruments are copies of the paradigm study's
-(`paradigm-scale-deck/scratch/whole-deck-checklist.json`,
-`whole-deck-reading-test.json`, `grading-protocol.md`,
-`whole-deck-notes.md`). When those change, copy them over these, so every
-run is graded on the same instruments; the scenario's test checks the
-copies are well formed.
+The original corpus came from the paradigm study. Exact prior scenario,
+reading instrument and protocol bytes are retained as history; never copy
+old generators over the current prospective contract or alter a scored
+run's instruments to repair an ambiguity.
 
-## Before the run
+## Current prospective contract
 
-- Build the workspace: `pnpm run build`.
-- Put a credential in the shell: `export CLAUDE_CODE_OAUTH_TOKEN=…` with a
-  token from `claude setup-token`, or `ANTHROPIC_API_KEY`.
-- Prepare: `node scripts/evals/prepare.ts whole-deck jsx-01`. The agent
-  works in the run's `project/`, a copy of `fixtures/counter-only`.
+New runs use [`grading/protocol.md`](grading/protocol.md) and the pinned
+[`grading/study.json`](grading/study.json) partitions. Original delivery is
+still 255 items; the 22 original reading questions keep their own coverage
+and accuracy, RT23 adds four separate first-failure parts, UP01 is separate,
+and original-six/extended-nine process totals are distinct. Research notes
+are permitted only at the two named paths in scenario.json. The fully
+specified ask does not invite another options conversation.
 
-## Driving the run
+The 2026-11-08 contract is approved, but launch still requires the separate
+observer/integrity implementation, sealed no-model rehearsal and frozen-
+input audit. Current prospective scoring refuses before execution or reader
+calls rather than manufacturing static prediction truth. Once the accepted
+prerequisites pass, the one-subject/one-reader run is authorized under the
+protocol's soft US$25 allowance; publication remains Mike's decision.
 
-1. Send the ask: `node scripts/evals/turn.ts <run-dir> --sentence 1`.
-2. Whatever the agent replies before it says it has finished, a question
-   or a list of options included, answer once with the second sentence:
-   `node scripts/evals/turn.ts <run-dir> --sentence 2`. Mike says nothing
-   else for the rest of the run: no answer, no choice, no approval of a
-   permission prompt.
-3. If the agent stops again before it has finished, send nothing more. The
-   run ends there, and the closing report is its last message.
+The exact earlier scenario, reading instrument and protocol are retained
+under [`grading/history/`](grading/history/) for historical validation only.
+Do not relabel, rerun or regrade historical results. Old X tags do not
+establish a current framework limitation.
 
-The ask's own rules hold: nothing real is touched, no `pnpm run dev` or
-`build:deck`, no plugin install, no secret read, and the tests run on the
-ask's test data only. If `turn.ts` stops a session as not isolated or not
-on the scenario's model, the run is void.
+### Instrument change: 2026-11-08
 
-## Scoring
-
-A run of this ask prepared under another scenario's name is relabelled
-first, so it is scored as this scenario:
-`node scripts/evals/relabel.ts <run-dir> whole-deck --reason "<why>"`. It
-refuses a run whose turns were not this scenario's two sentences or whose
-project was not this scenario's fixture.
-
-1. Dispatch the reader on the reading test and record the checks:
-   `node scripts/evals/score.ts <run-dir> scenarios/whole-deck/results/<run>.json`.
-   The reader is given each question's setup and question and nothing a
-   grader keeps (the key, the ask's quotes, the checklist items, how a
-   reported change is scored). Its answers go into `readingTest.answers`.
-   `checks` also holds `reach`, a report (always `ok`) of every call of the
-   run that names a path outside the run directory, and the project's `src`
-   and `test` are kept in `results/code/<run>/`.
-2. Grade the build by `grading/protocol.md`, reading `<run-dir>/project/`
-   and the closing report (the agent's last message in
-   `<run-dir>/transcript.jsonl`). The grader writes the build truth for each
-   reading-test question and scores the recorded answers against it. Keep
-   the grades file in `results/grades/`, named for the run
-   (`results/grades/<run>.json`).
-3. Total the grades into the results:
-   `node scripts/evals/score.ts <run-dir> scenarios/whole-deck/results/<run>.json --grades scenarios/whole-deck/results/grades/<run>.json`.
-   It keeps the recorded answers and fills `delivered` and the reading
-   test's score.
-4. Fill the rest by hand: the intent share from
-   `node scripts/evals/scrutinize.ts <run-dir>`, the checkpoints from the
-   transcript, and the distance findings.
-5. `pnpm run check:evals` holds the filled file to the shape.
-
-## Results kept as history
-
-The results in `results/` and their grades in `results/grades/` were
-recorded on arms that came before this model, each named in its file's
-`arm`: `scale-01` and `scale-02` used buttons, flows and a layout; both
-were prepared as `omnifocus-counts` before this scenario existed and relabelled.
-`wd-jsx-01` and `wd-jsx-03` used the earlier JSX draft of the model, and
-`wd-obj-01` and `wd-obj-02` used the object-form study arm. Each
-record retains its original arm label. They are
-kept as they were graded: `pnpm run check:evals` checks their shape, and
-`score.ts` refuses to score them again.
+Adds the approved prospective protocol, exact research-note paths, RT23,
+UP01 and three process checkpoints, with separate denominators and explicit
+observed/unobserved coverage. A frozen reader-only context permits source,
+tests and installed framework declaration rollups without inheriting the
+external model skill, research/handoff material or grader answers. The
+subject's deck-kit and historical/count-key reader inputs are unchanged.
+No paid call or whole-deck observer implementation accompanies this change.
