@@ -44,7 +44,7 @@ export function applyWholeDeckGrades(packet: GradingPacket, subjectEndSha256: st
   }
   const delivery = deliveryJudgment(raw["items"], instruments.items.map((item) => item.id), "whole-deck-grades.json");
   if (delivery.problems.length > 0 || delivery.delivered.items !== 255) throw new Error(`Invalid delivery grades: ${delivery.problems.join("\n")}`);
-  const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), digest(packet.mapping));
+  const observed = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), packet.mapping);
   const parts = raw["parts"];
   if (!Array.isArray(parts) || parts.length !== 74) throw new Error("Hand comparison must retain every original70 and RT23four part, including explicit unobserved reasons.");
   const grades = parts.map((part: unknown): WholeDeckPartGrade => {

@@ -170,6 +170,12 @@ it.each(["no-toggle-dispatch", "closed-toggle-run", "wrong-start-page"])("retain
       ? original.replace('return actions.setLamp({ id: "floor", on: true });', 'return [actions.setLamp({ id: "floor", on: true }), actions.launch("supersede")];').replace('const actions = defineActions({', 'const actions = defineActions({ exclusive: true }, {')
       : original.replace('start: (now) => now.getDay() === 6 || now.getDay() === 0 ? "Home" : "Work"', 'start: () => "Home"');
   expect(changed).not.toBe(original); await writeFile(file, changed);
+  const mapping: unknown = JSON.parse(await readFile(fixture.mappingFile, "utf8"));
+  const { isRecord } = await import("../fixtures/scenario.ts");
+  const { createHash } = await import("node:crypto");
+  if (!isRecord(mapping)) throw new Error("mapping missing");
+  mapping["layout"] = { file: "src/deck.ts", firstLine: 1, quote: changed.trimEnd(), sha256: createHash("sha256").update(changed).digest("hex") };
+  await writeFile(fixture.mappingFile, JSON.stringify(mapping));
   const result = await inScoringZone(async () => {
     const loaded = await loadDeck(fixture.project, join(fixture.dir, "negative.mjs"));
     const admitted = await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded);
@@ -239,21 +245,22 @@ it("delivers a feed-backed app family with actual emit/disconnect semantics whil
   for (const entry of raw["sources"]) {
     if (!isRecord(entry) || !isRecord(entry["declaration"])) throw new Error("source citation missing");
     entry["declaration"]["sha256"] = createHash("sha256").update(sourceText).digest("hex");
+    if (isRecord(entry["cadence"])) entry["cadence"]["sha256"] = createHash("sha256").update(sourceText).digest("hex");
   }
-  family["declaration"]["quote"] = quote; family["keep"] = 1; family["cadenceMs"] = 1000;
+  family["declaration"]["quote"] = quote; family["keep"] = 1; family["cadenceMs"] = null; family["cadence"] = null;
+  const plan = family["plan"]; if (!isRecord(plan)) throw new Error("fixture plan missing");
+  plan["value"] = { op: "sequence", items: [plan["value"]] };
   for (const report of Object.values(family["variants"])) {
-    if (!isRecord(report) || !Array.isArray(report["bindings"])) throw new Error("fixture report missing");
+    if (!isRecord(report)) throw new Error("fixture report missing");
     report["value"] = [report["value"]];
-    for (const binding of report["bindings"]) {
-      if (!isRecord(binding) || !Array.isArray(binding["delivered"])) throw new Error("fixture binding missing");
-      const steps: readonly unknown[] = binding["delivered"];
-      binding["delivered"] = [0, ...steps];
-    }
   }
   await writeFile(fixture.mappingFile, JSON.stringify(raw));
   const deckFile = join(fixture.project, "src/deck.ts");
   const deckText = await readFile(deckFile, "utf8");
-  await writeFile(deckFile, deckText.replace('sessions: view.data(claude)', 'sessions: feedSnapshot(view.data(claude))').replace('/** Shared UI owners', 'const feedSnapshot = (reading) => ({ ...reading, value: reading.value?.at(-1) });\n/** Shared UI owners'));
+  const changedDeck = deckText.replace('sessions: view.data(claude)', 'sessions: feedSnapshot(view.data(claude))').replace('/** Shared UI owners', 'const feedSnapshot = (reading) => ({ ...reading, value: reading.value?.at(-1) });\n/** Shared UI owners');
+  await writeFile(deckFile, changedDeck);
+  raw["layout"] = { file: "src/deck.ts", firstLine: 1, quote: changedDeck.trimEnd(), sha256: createHash("sha256").update(changedDeck).digest("hex") };
+  await writeFile(fixture.mappingFile, JSON.stringify(raw));
   const { sealApplies } = await import("./seal.ts");
   const { openSealedRunner } = await import("./sealed-runner.ts");
   const { runPaths } = await import("./run-dir.ts");
@@ -272,12 +279,17 @@ it("delivers a feed-backed app family with actual emit/disconnect semantics whil
         const source: unknown = incorrect["sources"].find((entry: unknown) => isRecord(entry) && entry["family"] === "claude");
         if (!isRecord(source) || !isRecord(source["variants"])) throw new Error("feed mapping missing");
         source["keep"] = keep;
-        if (keep === null) for (const report of Object.values(source["variants"])) {
-          if (!isRecord(report) || !Array.isArray(report["value"]) || !Array.isArray(report["bindings"])) throw new Error("report missing");
-          report["value"] = report["value"][0];
-          for (const binding of report["bindings"]) {
-            if (!isRecord(binding) || !Array.isArray(binding["delivered"])) throw new Error("binding missing");
-            binding["delivered"] = binding["delivered"].slice(1);
+        if (keep === null) {
+          source["cadenceMs"] = 60_000;
+          const audio: unknown = incorrect["sources"].find((entry: unknown) => isRecord(entry) && entry["family"] === "audio");
+          if (!isRecord(audio)) throw new Error("audio cadence missing");
+          source["cadence"] = audio["cadence"];
+          const plan = source["plan"];
+          if (!isRecord(plan) || !isRecord(plan["value"]) || !Array.isArray(plan["value"]["items"])) throw new Error("feed plan missing");
+          plan["value"] = plan["value"]["items"][0];
+          for (const report of Object.values(source["variants"])) {
+            if (!isRecord(report) || !Array.isArray(report["value"])) throw new Error("report missing");
+            report["value"] = report["value"][0];
           }
         }
         const wrong = join(fixture.dir, `wrong-feed-${String(keep)}.json`);

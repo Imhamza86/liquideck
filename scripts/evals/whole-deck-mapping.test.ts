@@ -63,8 +63,10 @@ describe("checked post-subject whole-deck mapping", () => {
       for (const entry of changed["sources"]) {
         if (!isRecord(entry) || !isRecord(entry["declaration"])) throw new Error("declaration missing");
         entry["declaration"]["sha256"] = sha256;
+        if (isRecord(entry["cadence"])) entry["cadence"]["sha256"] = sha256;
       }
       additional["declaration"] = { file: "src/sources.ts", firstLine: original.trimEnd().split("\n").length + 1, quote, sha256 };
+      additional["cadence"] = additional["declaration"];
       changed["sources"].push(additional);
       await writeFile(extra.mappingFile, JSON.stringify(changed));
       const actual = await loadDeck(extra.project, join(extra.dir, "multiple.mjs"));
@@ -74,6 +76,7 @@ describe("checked post-subject whole-deck mapping", () => {
     } finally { await rm(extra.dir, { recursive: true, force: true }); }
   });
   it.each(["unknown-source", "wrong-shape", "wrong-kind", "unknown-field", "unknown-variant", "invalid-date", "wrong-datum", "missing-tasks", "bad-binding", "negative-cadence"])("rejects %s as admission failure", (failure) => {
+    expect(() => validateWholeDeckMapping(raw, sources)).not.toThrow();
     const changed = structuredClone(raw); const entry = first(changed); const report = normal(entry);
     if (failure === "unknown-source") entry["name"] = "invented";
     if (failure === "wrong-shape") entry["shape"] = { pastDue: "integer" };
@@ -84,20 +87,20 @@ describe("checked post-subject whole-deck mapping", () => {
     if (failure === "wrong-datum" && isRecord(report["value"])) report["value"]["pastDue"] = 99;
     if (failure === "missing-tasks" && isRecord(report["value"])) delete report["value"]["tasks"];
     if (failure === "invalid-date" && isRecord(report["value"]) && Array.isArray(report["value"]["tasks"]) && isRecord(report["value"]["tasks"][0])) report["value"]["tasks"][0]["due"] = { $date: "not a date" };
-    if (failure === "bad-binding" && Array.isArray(report["bindings"]) && isRecord(report["bindings"][0])) report["bindings"][0]["delivered"] = ["constructor"];
+    if (failure === "bad-binding" && isRecord(entry["plan"])) entry["plan"]["value"] = { op: "read", path: ["constructor"] };
     expect(() => validateWholeDeckMapping(changed, sources)).toThrow();
   });
   it("rejects constant count-only replacements even when they fit a loaded source shape", () => {
+    expect(() => validateWholeDeckMapping(raw, sources)).not.toThrow();
     const changed = structuredClone(raw); const entry = first(changed);
     entry["shape"] = { pastDue: "integer", dueToday: "integer", dueSoon: "integer" };
     const variants = entry["variants"]; if (!isRecord(variants)) throw new Error("variants missing");
     for (const report of Object.values(variants)) {
-      if (!isRecord(report) || !isRecord(report["value"]) || !Array.isArray(report["bindings"])) throw new Error("fixture report missing");
+      if (!isRecord(report) || !isRecord(report["value"])) throw new Error("fixture report missing");
       delete report["value"]["tasks"];
-      report["bindings"] = report["bindings"].filter((binding: unknown) => isRecord(binding) && Array.isArray(binding["declared"]) && binding["declared"][0] !== "tasks");
     }
     const actual = sources.map((source) => source.name === entry["name"] ? { ...source, shape: { pastDue: "integer", dueToday: "integer", dueSoon: "integer" } } : source);
-    expect(() => validateWholeDeckMapping(changed, actual)).toThrow(/task lists cannot be replaced|omits declared/);
+    expect(() => validateWholeDeckMapping(changed, actual)).toThrow(/task lists cannot be replaced|omits declared|translation plan/);
   });
   it("rejects an observer mapping stored inside the study project", async () => {
     const file = join(fixture.project, "..observer-map.json"); await writeFile(file, JSON.stringify(raw));

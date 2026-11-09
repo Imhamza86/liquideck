@@ -114,7 +114,7 @@ async function handGrades(input: Awaited<ReturnType<typeof setup>>) {
   const { end, packet } = input;
   const scenario = await readAgentScenario(join(OBSERVER_CWD, "scenarios/whole-deck"));
   if (scenario.grading !== "whole-deck") throw new Error("whole-deck required");
-  const observations = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), createHash("sha256").update(packet.mapping).digest("hex"));
+  const observations = parseWholeDeckObservations(decodeValue(JSON.parse(packet.observations)), packet.mapping);
   const instruments = await readInstruments(scenario);
   return {
     subjectEndSha256: end.manifestSha256,

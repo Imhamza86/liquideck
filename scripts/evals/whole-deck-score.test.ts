@@ -104,7 +104,7 @@ it.each(["bad-mapping", "altered-role", "source-write", "incomplete-source-end"]
   const before = await readFile(file);
   await expect(scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, answersFile })).rejects.toThrow();
   expect(await readFile(file)).toEqual(before); expect(runClaude).not.toHaveBeenCalled();
-  if (failure === "bad-mapping") expect(await readFile(join(paths.dir, "whole-deck-error.json"), "utf8")).toContain("Mapping");
+  if (failure === "bad-mapping") expect(await readFile(join(paths.dir, "whole-deck-error.json"), "utf8")).toMatch(/mapping/i);
 }, 60_000);
 
 

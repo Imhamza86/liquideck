@@ -18,35 +18,27 @@ import type { WholeDeckFamily } from "./whole-deck-data.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
 import { deckInstant, inScoringZone } from "./truth.ts";
 import { decodeValue } from "./wire.ts";
+import { closedData as closed, dataLeaves as leaves, mappingCitation as citation, citedScalars, parseTranslationPlan, planCitations, translateReport } from "./whole-deck-translation.ts";
+import type { MappingCitation, TranslationClock, TranslationPlan } from "./whole-deck-translation.ts";
 
-/** A field path is data, never executable JavaScript or a module export request. */
-export type DataPath = readonly (string | number)[];
-/** Every semantic datum is checked against a field in a report actually delivered. */
-interface Binding {
-  readonly declared: DataPath;
-  readonly delivered: DataPath;
-  readonly format: "value" | "instant";
-}
-/** Quotes locate source declarations and authored fixtures without making them prediction truth. */
-export interface MappingCitation {
-  readonly file: string;
-  readonly firstLine: number;
-  readonly quote: string;
-  readonly sha256: string;
-}
 /** One actual source report in the author's representation. */
 interface Report {
   readonly value: unknown;
-  readonly bindings: readonly Binding[];
   readonly citations: readonly MappingCitation[];
 }
 /** A source may share an app family with another source; every loaded source is accounted for once. */
 export interface MappedSource {
-  readonly family: WholeDeckFamily;
+  readonly family: WholeDeckFamily | "record";
+  /** App reports receive variants/failures; owned records receive one neutral initialization. */
+  readonly purpose: "app" | "focus" | "awake" | "sun" | "lightsTimer";
+  /** One reviewed finite plan is the sole authority for every report variant. */
+  readonly plan: TranslationPlan;
   readonly name: string;
   readonly shape: Shape;
   /** Manually checked against the frozen source declaration; the public source face hides cadence. */
-  readonly cadenceMs: number;
+  readonly cadenceMs: number | null;
+  /** Exact numeric syntax supporting the polling interval; null for a feed. */
+  readonly cadence: MappingCitation | null;
   /** Null for polling, otherwise the exact public feed retention bound. */
   readonly keep: number | null;
   readonly declaration: MappingCitation;
@@ -56,6 +48,9 @@ export interface MappedSource {
 export interface WholeDeckMapping {
   readonly contract: typeof WHOLE_DECK_CONTRACT;
   readonly sources: readonly MappedSource[];
+  /** Semantic question roles refer to exact authored page identities. */
+  readonly pages: { readonly Work: string; readonly Home: string };
+  readonly layout: MappingCitation;
 }
 
 /** Actual public recording evidence belongs to an exported handle, never a naming convention. */
@@ -71,36 +66,6 @@ export interface WholeDeckMappingAdmission {
   readonly inspections: readonly MappedSourceInspection[];
 }
 
-/** Reject extra fields rather than silently interpreting a newer or untrusted contract. */
-function closed(value: unknown, keys: readonly string[], where: string): asserts value is Record<string, unknown> {
-  if (!isRecord(value) || !isDeepStrictEqual(Object.keys(value).sort(), [...keys].sort())) throw new Error(`${where}: malformed mapping fields.`);
-}
-/** Paths can only address own inert data, including list lengths, and never prototypes. */
-function path(value: unknown): DataPath {
-  if (!Array.isArray(value) || !value.every((part: unknown) => typeof part === "string" && part !== "__proto__" && part !== "prototype" && part !== "constructor" || typeof part === "number" && Number.isSafeInteger(part) && part >= 0)) throw new Error("Mapping paths must be data field/index lists.");
-  return value as DataPath;
-}
-/** Reading a mapping field never invokes a function or follows an inherited member. */
-function at(value: unknown, steps: DataPath): unknown {
-  let found = value;
-  for (const step of steps) {
-    if (typeof found !== "object" || found === null || !Object.hasOwn(found, step)) throw new Error(`Mapped report lacks ${JSON.stringify(steps)}.`);
-    found = (found as Record<string | number, unknown>)[step];
-  }
-  return found;
-}
-/** Canonical leaves include list lengths, so an incomplete or extra task list cannot masquerade as Normal. */
-function leaves(value: unknown, prefix: DataPath = []): DataPath[] {
-  if (value instanceof Date || value === null || typeof value !== "object") return [prefix];
-  if (Array.isArray(value)) return [[...prefix, "length"], ...value.flatMap((item: unknown, index) => leaves(item, [...prefix, index]))];
-  return Object.entries(value).flatMap(([key, item]) => leaves(item, [...prefix, key]));
-}
-/** A date can be represented by the authored schema as a Date, ISO instant or epoch milliseconds. */
-function instant(value: unknown): unknown {
-  const date = value instanceof Date ? value : typeof value === "number" || typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? new Date(value) : undefined;
-  if (date === undefined || !Number.isFinite(date.getTime())) throw new Error("Mapped instant is not a valid explicit date/time.");
-  return date.toISOString();
-}
 /** Validate only the core's existing data-shape shorthand, including closed objects and required task lists. */
 function reportValue(shape: unknown, data: unknown, where: string): void {
   if (typeof shape === "string") {
@@ -128,30 +93,59 @@ function reportValue(shape: unknown, data: unknown, where: string): void {
     reportValue(kind, data[field], `${where}.${field}`);
   }
 }
-/** Citations can only identify frozen authored source/test files, never observer material or links. */
-function citation(value: unknown): MappingCitation {
-  closed(value, ["file", "firstLine", "quote", "sha256"], "citation");
-  if (typeof value["file"] !== "string" || !/^(?:src|test)\//.test(value["file"]) || value["file"].includes("\\") || value["file"].split("/").some((part) => part === "" || part === "." || part === "..") || typeof value["firstLine"] !== "number" || !Number.isSafeInteger(value["firstLine"]) || value["firstLine"] < 1 || typeof value["quote"] !== "string" || value["quote"].trim() === "" || typeof value["sha256"] !== "string" || !/^[a-f0-9]{64}$/.test(value["sha256"])) throw new Error("Malformed mapping citation.");
-  return value as unknown as MappingCitation;
+/** Neutral world records are distinct from app families and never receive app variant/failure fanout. */
+const RECORDS = {
+  focus: { shape: { "endsAt?": "date", "pausedLeftMs?": "integer" }, value: {} },
+  awake: { shape: { on: "boolean", "endsAt?": "date" }, value: { on: false } },
+  sun: { shape: { on: "boolean", "tickedAt?": "date" }, value: { on: false } },
+  lightsTimer: { shape: { "offAt?": "date" }, value: {} },
+} as const;
+
+/** Corpus readers take page roles from the same pinned mapping bytes as the observer. */
+export function wholeDeckPageRoles(raw: unknown): { readonly Work: string; readonly Home: string } {
+  if (!isRecord(raw)) throw new Error("Missing mapping page roles.");
+  closed(raw["pages"], ["Work", "Home"], "page roles");
+  const pages = raw["pages"];
+  if (typeof pages["Work"] !== "string" || typeof pages["Home"] !== "string" || pages["Work"] === "" || pages["Home"] === "" || pages["Work"] === pages["Home"]) throw new Error("Page roles need distinct authored identities.");
+  return { Work: pages["Work"], Home: pages["Home"] };
+}
+
+/** The same fixed admission clock checks every literal variant before a question uses its own context. */
+export function mappedWholeDeckReport(source: MappedSource, variant: string, clock: TranslationClock): unknown {
+  const input = source.purpose === "app" && source.family !== "record" ? wholeDeckDeclaredReports()[source.family][variant] : source.purpose !== "app" ? RECORDS[source.purpose].value : undefined;
+  if (input === undefined) throw new Error("Missing declared source variant.");
+  return translateReport(source.plan, input, clock).value;
 }
 
 /**
- * Admission fails on any malformed/mismatched mapping before observing or
- * dispatching a reader. Missing required data is not prediction truth or a
- * paid-reader invitation. All original parts remain eligible after admission.
+ * Admission proves exact output equality to an inert plan and complete raw
+ * input accounting. The operator separately reviews the plan/source relation;
+ * a hash of a quote alone cannot establish arbitrary transform semantics.
  */
 export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeSource[], inspections?: readonly MappedSourceInspection[]): WholeDeckMapping {
-  closed(raw, ["contract", "sources"], "whole-deck");
+  closed(raw, ["contract", "pages", "layout", "sources"], "whole-deck");
+  const pageRoles = wholeDeckPageRoles(raw);
+  const pages = { Work: pageRoles.Work, Home: pageRoles.Home };
+  const layout = citation(raw["layout"]);
+  if (!layout.file.startsWith("src/") || ![pages.Work, pages.Home].every((name) => citedScalars(layout).includes(name))) throw new Error("Page identities lack authored literal provenance.");
   if (raw["contract"] !== WHOLE_DECK_CONTRACT || !Array.isArray(raw["sources"]) || raw["sources"].length !== loaded.length || loaded.length === 0) throw new Error("Mapping must name this contract and every loaded source exactly once.");
   const declared = wholeDeckDeclaredReports();
   const seen = new Set<string>();
   const coverage = new Map<string, Set<string>>();
+  const taskDelivery = new Map<string, Set<string>>();
   const sources = raw["sources"].map((entry: unknown): MappedSource => {
-    closed(entry, ["family", "name", "shape", "cadenceMs", "keep", "declaration", "variants"], "source");
+    closed(entry, ["family", "purpose", "plan", "name", "shape", "cadenceMs", "cadence", "keep", "declaration", "variants"], "source");
     const actual = loaded.find((source) => source.name === entry["name"]);
     const keep = entry["keep"];
     if (keep !== null && (typeof keep !== "number" || !Number.isSafeInteger(keep) || keep < 1 || keep >= Number.MAX_SAFE_INTEGER)) throw new Error("Malformed declared source kind/retention.");
     if (actual === undefined || actual.keep !== undefined && keep !== actual.keep || seen.has(actual.name) || !isDeepStrictEqual(entry["shape"], actual.shape)) throw new Error("Mapping source identity/shape does not match a unique loaded source.");
+    const declaration = citation(entry["declaration"]);
+    if (!declaration.file.startsWith("src/")) throw new Error("A source declaration must cite src/.");
+    let cadence: MappingCitation | null = null;
+    if (keep === null) {
+      cadence = citation(entry["cadence"]);
+      if (!cadence.file.startsWith("src/") || typeof entry["cadenceMs"] !== "number" || !Number.isSafeInteger(entry["cadenceMs"]) || entry["cadenceMs"] <= 0 || !citedScalars(cadence).includes(entry["cadenceMs"])) throw new Error("Source cadence differs from cited authored numeric syntax.");
+    } else if (entry["cadenceMs"] !== null || entry["cadence"] !== null) throw new Error("Feeds do not have a polling cadence.");
     if (inspections !== undefined) {
       const record = inspections.find((inspection) => inspection.name === actual.name);
       if (record === undefined) throw new Error("Mapping lacks public source-kind admission evidence.");
@@ -160,52 +154,54 @@ export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeS
       if (keep === null ? reading.kind !== "polled" : reading.kind !== "feed" || reading.retained !== keep || reading.delivered !== keep + 1) throw new Error("Mapping source kind/retention differs from its actual public recording Reading.");
     }
     seen.add(actual.name);
-    const family = WHOLE_DECK_FAMILIES.find((name) => name === entry["family"]);
-    if (family === undefined || typeof entry["cadenceMs"] !== "number" || !Number.isSafeInteger(entry["cadenceMs"]) || entry["cadenceMs"] <= 0 || !isRecord(entry["variants"])) throw new Error("Malformed source family/cadence/variants.");
+    const purpose = entry["purpose"];
+    if (purpose !== "app" && purpose !== "focus" && purpose !== "awake" && purpose !== "sun" && purpose !== "lightsTimer") throw new Error("Unknown source purpose.");
+    const app = WHOLE_DECK_FAMILIES.find((name) => name === entry["family"]);
+    const family = purpose === "app" ? app : entry["family"] === "record" ? "record" : undefined;
+    if (family === undefined || !isRecord(entry["variants"])) throw new Error("Malformed source family/purpose/variants.");
+    if (purpose !== "app" && (keep !== null || !isDeepStrictEqual(actual.shape, RECORDS[purpose].shape))) throw new Error("A deck-owned record must match its reviewed neutral record shape.");
+    const plan = parseTranslationPlan(entry["plan"], family);
+    const inputs = family !== "record" ? declared[family] : purpose !== "app" ? { Normal: RECORDS[purpose].value } : {};
+    if (!isDeepStrictEqual(Object.keys(entry["variants"]).sort(), Object.keys(inputs).sort())) throw new Error("Mapping must preserve the fixed family variants.");
     const variants: Record<string, Report> = {};
-    if (!isDeepStrictEqual(Object.keys(entry["variants"]).sort(), Object.keys(declared[family]).sort())) throw new Error("Mapping must preserve the fixed family variants.");
     for (const [name, report] of Object.entries(entry["variants"])) {
-      closed(report, ["value", "bindings", "citations"], "report");
-      if (!Array.isArray(report["bindings"]) || !Array.isArray(report["citations"]) || report["citations"].length === 0) throw new Error("A report needs checked data bindings and authored fixture citations.");
+      closed(report, ["value", "citations"], "report");
+      if (!Array.isArray(report["citations"]) || report["citations"].length === 0) throw new Error("A report needs authored fixture citations.");
       const value = decodeValue(report["value"]);
       if (keep === null) reportValue(actual.shape, value, `${actual.name}.${name}`);
       else {
         if (!Array.isArray(value) || value.length === 0 || value.length > keep) throw new Error("Feed reports must supply an explicit bounded event sequence.");
         value.forEach((event: unknown) => { reportValue(actual.shape, event, `${actual.name}.${name}`); });
       }
+      const input = inputs[name];
+      const translated = translateReport(plan, input, { start: deckInstant(), report: deckInstant() });
+      if (!isDeepStrictEqual(value, translated.value)) throw new Error(`Mapped report differs from its authored translation plan: ${family}.${name}.`);
+      if (purpose === "app" && translated.consumed.size === 0) throw new Error("An app handle cannot disguise an unbound deck-owned record.");
+      if (purpose !== "app" && !isDeepStrictEqual(value, RECORDS[purpose].value)) throw new Error("Owned records must begin with the cited neutral initial report.");
       const key = `${family}.${name}`;
       const covered = coverage.get(key) ?? new Set<string>();
       coverage.set(key, covered);
-      const wanted = declared[family][name];
-      const expectedPaths = new Set(leaves(wanted).map((steps) => JSON.stringify(steps)));
-      const ownBindings = new Set<string>();
-      const bindings = report["bindings"].map((binding: unknown): Binding => {
-        closed(binding, ["declared", "delivered", "format"], "binding");
-        const left = path(binding["declared"]);
-        const right = path(binding["delivered"]);
-        if (binding["format"] !== "value" && binding["format"] !== "instant") throw new Error("Unknown report translation.");
-        const identity = JSON.stringify(left);
-        if (!expectedPaths.has(identity) || ownBindings.has(identity)) throw new Error("Repeated/unknown declared data binding.");
-        const expected = at(wanted, left);
-        const delivered = at(value, right);
-        const equal = binding["format"] === "instant" ? instant(expected) === instant(delivered) : isDeepStrictEqual(expected, delivered);
-        if (!equal) throw new Error(`Mapped report differs from declared ${key} ${identity}.`);
-        ownBindings.add(identity);
-        covered.add(identity);
-        return { declared: left, delivered: right, format: binding["format"] };
-      });
-      variants[name] = { value, bindings, citations: report["citations"].map(citation) };
+      for (const path of translated.consumed) covered.add(path);
+      if (family === "omnifocus") {
+        const delivered = taskDelivery.get(name) ?? new Set<string>();
+        for (const path of translated.delivered) delivered.add(path);
+        for (const path of translated.membership) delivered.add(path);
+        taskDelivery.set(name, delivered);
+      }
+      variants[name] = { value, citations: report["citations"].map(citation) };
     }
-    return { family, name: actual.name, shape: actual.shape, cadenceMs: entry["cadenceMs"], keep, declaration: citation(entry["declaration"]), variants };
+    return { family, purpose, plan, name: actual.name, shape: actual.shape, cadenceMs: keep === null ? Number(entry["cadenceMs"]) : null, cadence, keep, declaration, variants };
   });
   for (const family of WHOLE_DECK_FAMILIES) {
     for (const [name, value] of Object.entries(declared[family])) {
-      if (coverage.get(`${family}.${name}`)?.size !== leaves(value).length) throw new Error(`Mapping omits declared ${family}.${name} data; task lists cannot be replaced by counts.`);
+      const covered = coverage.get(`${family}.${name}`);
+      if (family === "omnifocus" && leaves(value).some((path) => path[0] === "tasks" && typeof path[1] === "number" && !taskDelivery.get(name)?.has(JSON.stringify(path)))) throw new Error("Complete task delivery provenance is required; predicates and other groups' exclusions cannot replace task payloads.");
+      if (covered === undefined || leaves(value).some((path) => !covered.has(JSON.stringify(path)))) throw new Error(`Mapping omits declared ${family}.${name} data; task lists cannot be replaced by counts.`);
     }
   }
   if (inspections !== undefined && (inspections.length !== loaded.length || new Set(inspections.map((inspection) => inspection.name)).size !== loaded.length)) throw new Error("Every actual exported source needs exactly one retained public inspection.");
   if (sources.some((source) => source.family === "omnifocus" && source.keep !== null)) throw new Error("RT23 requires an actual OmniFocus fetch whose first failure carries the specified message; a feed cannot stand in for it.");
-  return { contract: WHOLE_DECK_CONTRACT, sources };
+  return { contract: WHOLE_DECK_CONTRACT, pages: { Work: pages.Work, Home: pages.Home }, layout, sources };
 }
 
 /** Verify exact frozen source/test quotations and return detached, admitted mapping bytes. */
@@ -217,7 +213,7 @@ export async function readWholeDeckMapping(file: string, project: string, loaded
   const mapping = validateWholeDeckMapping(JSON.parse(bytes), loaded.sources);
   for (const source of mapping.sources) {
     if (!source.declaration.file.startsWith("src/")) throw new Error("A source declaration must cite src/.");
-    for (const cite of [source.declaration, ...Object.values(source.variants).flatMap((report) => report.citations)]) {
+    for (const cite of [mapping.layout, source.declaration, ...(source.cadence === null ? [] : [source.cadence]), ...planCitations(source.plan), ...Object.values(source.variants).flatMap((report) => report.citations)]) {
       let target = project;
       for (const part of cite.file.split("/")) {
         target = join(target, part);

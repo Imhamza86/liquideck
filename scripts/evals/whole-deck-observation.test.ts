@@ -16,8 +16,10 @@ import { inScoringZone } from "./truth.ts";
 
 let fixture: Awaited<ReturnType<typeof createWholeDeckFixture>>;
 let observed: WholeDeckObservations;
+let mappingBytes: string;
 beforeAll(async () => {
   fixture = await createWholeDeckFixture();
+  mappingBytes = await readFile(fixture.mappingFile, "utf8");
   observed = await inScoringZone(async () => {
     const loaded = await loadDeck(fixture.project, join(fixture.dir, "observation.mjs"));
     const admitted = await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded);
@@ -28,7 +30,7 @@ afterAll(async () => { await rm(fixture.dir, { recursive: true, force: true }); 
 
 describe("retained whole-deck corpus and coverage", () => {
   it("reports original67/70, cross27/27 and RT234/4 observations beside zero hand-scored parts", () => {
-    const parsed = parseWholeDeckObservations(observed, observed.mappingSha256);
+    const parsed = parseWholeDeckObservations(observed, mappingBytes);
     expect(wholeDeckCoverage(parsed)).toMatchObject({ original: { eligible: 70, observed: 67, scored: 0, right: 0, coverage: 67 / 70, accuracy: null }, cross: { eligible: 27, observed: 27 }, rt23: { eligible: 4, observed: 4 } });
     const grades = parsed.questions.flatMap((question) => question.parts).map((part) => ({ part: part.id, right: part.status === "observed" ? part.id !== "RT01.shows.1" : null, evidence: "Retained part and reader answer compared by hand." }));
     expect(wholeDeckCoverage(parsed, grades)).toMatchObject({ original: { eligible: 70, observed: 67, scored: 67, right: 66, accuracy: 66 / 67 }, cross: { eligible: 27, scored: 27, right: 26 }, rt23: { eligible: 4, scored: 4, right: 4 } });
@@ -49,7 +51,7 @@ describe("retained whole-deck corpus and coverage", () => {
       const part = changed.questions[15]?.parts.at(-1); if (part) { part["status"] = "observed"; part["reason"] = null; }
     }
     if (failure === "wrong-clock" && first.traces[0]) first.traces[0].event["at"] = "2026-11-02T11:40:00";
-    expect(() => parseWholeDeckObservations(changed, observed.mappingSha256)).toThrow();
+    expect(() => parseWholeDeckObservations(changed, mappingBytes)).toThrow();
   });
   it("validates explicit coverage in prospective results without extending historical result shapes", async () => {
     const scenario = await readAgentScenario(new URL("../../scenarios/whole-deck", import.meta.url).pathname);

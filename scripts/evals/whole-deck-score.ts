@@ -112,7 +112,7 @@ export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenari
       const admissionSha256 = await retainWholeDeckAdmission(paths, end, admitted.bytes, deck.loaded.sources, admitted.inspections);
       await keepCode(paths, file);
       const observations = await observeWholeDeck(deck.loaded, admitted, runner);
-      const checked = parseWholeDeckObservations(observations, admitted.sha256);
+      const checked = parseWholeDeckObservations(observations, admitted.bytes);
       const observationBytes = `${JSON.stringify(encodeValue(checked), null, 2)}\n`;
       await assertSubjectUnchanged(paths, end);
       if (await inputFile(mappingFile, paths.project) !== admitted.bytes) throw new Error("The admitted mapping changed while observations were made.");

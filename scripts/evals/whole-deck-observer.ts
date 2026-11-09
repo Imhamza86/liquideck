@@ -8,11 +8,13 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
+import { HOLD_MS } from "@liquideck/core";
+
 import { PAGE, firedJson, projectionJson } from "../fixtures/deck.ts";
 import type { LoadedDeck, RuntimeFired, RuntimeSource, RuntimeShown, RuntimeTestDeck } from "../fixtures/deck.ts";
 import { pictureEvidence } from "./picture-evidence.ts";
 import type { MappedSource, WholeDeckMappingAdmission } from "./whole-deck-mapping.ts";
-import { validateWholeDeckMapping } from "./whole-deck-mapping.ts";
+import { mappedWholeDeckReport, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
 import { SCORING_ZONE } from "./truth.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
 import { parseSnapshot } from "./wire.ts";
@@ -112,6 +114,8 @@ export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMa
   for (let number = 1; number <= 23; number++) {
     const id = `RT${String(number).padStart(2, "0")}`;
     const at = number === 13 ? "2026-11-02T13:35:00" : number === 14 ? "2026-11-02T11:27:00" : number === 21 ? "2026-11-07T10:00:00" : "2026-11-02T10:40:00";
+    const startedAt = new Date(`${at}+14:00`);
+    let elapsed = 0;
     const live = await loaded.startDeck(loaded.deck, { at });
     completeDeck(live);
     const traces: WholeDeckTrace[] = [{ event: { op: "start", at }, snapshot: await capture(loaded, live) }];
@@ -127,12 +131,13 @@ export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMa
     const serve = async (source: MappedSource, variant: string): Promise<void> => {
       const report = source.variants[variant];
       if (report === undefined) throw new Error(`Missing mapped ${source.family}.${variant} report.`);
+      const value = mappedWholeDeckReport(source, variant, { start: startedAt, report: new Date(startedAt.getTime() + elapsed) });
       if (source.keep === null) {
-        await live.serve(actualSource(source), report.value);
-        await record({ op: "serve", source: source.name, family: source.family, variant, value: report.value });
+        await live.serve(actualSource(source), value);
+        await record({ op: "serve", source: source.name, family: source.family, variant, value });
       } else {
-        if (!Array.isArray(report.value)) throw new Error("A feed report must list its actual emitted events.");
-        for (const event of report.value) {
+        if (!Array.isArray(value)) throw new Error("A feed report must list its actual emitted events.");
+        for (const event of value) {
           await live.emit(actualSource(source), event);
           await record({ op: "emit", source: source.name, family: source.family, variant, value: event });
         }
@@ -146,7 +151,7 @@ export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMa
       await record({ op: "refresh", reason });
     };
     const fail = async (family: string, message: string, first = false): Promise<void> => {
-      const members = mapping.sources.filter((source) => source.family === family);
+      const members = mapping.sources.filter((source) => source.purpose === "app" && source.family === family);
       for (const source of members) {
         if (source.keep === null) await live.fail(actualSource(source), message);
         else await live.disconnect(actualSource(source));
@@ -163,19 +168,21 @@ export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMa
       }
     };
     const reportFamily = async (family: string, variant: string): Promise<void> => {
-      for (const source of mapping.sources.filter((member) => member.family === family)) await serve(source, variant);
+      for (const source of mapping.sources.filter((member) => member.purpose === "app" && member.family === family)) await serve(source, variant);
     };
     const tap = async (row: number, column: number): Promise<void> => { await live.key(row, column).tap(); await record({ op: "tap", row, column }); };
-    const hold = async (row: number, column: number): Promise<void> => { await live.key(row, column).hold(); await record({ op: "hold", row, column }); };
-    const flip = async (page: string): Promise<void> => { await live.flipTo(page); await record({ op: "flipTo", page }); };
-    const advance = async (ms: number): Promise<void> => { await live.advance(ms); await record({ op: "advance", ms }); };
+    const hold = async (row: number, column: number): Promise<void> => { await live.key(row, column).hold(); elapsed += HOLD_MS; await record({ op: "hold", row, column }); };
+    const flip = async (role: "Work" | "Home"): Promise<void> => { const page = mapping.pages[role]; await live.flipTo(page); await record({ op: "flipTo", page }); };
+    const advance = async (ms: number): Promise<void> => { await live.advance(ms); elapsed += ms; await record({ op: "advance", ms }); };
     const dialPress = async (dial: number): Promise<void> => { await live.dial(dial).press(); await record({ op: "dialPress", number: dial }); };
-    const dialHold = async (dial: number): Promise<void> => { await live.dial(dial).hold(); await record({ op: "dialHold", number: dial }); };
+    const dialHold = async (dial: number): Promise<void> => { await live.dial(dial).hold(); elapsed += HOLD_MS; await record({ op: "dialHold", number: dial }); };
     const turn = async (dial: number, ticks: number): Promise<void> => { await live.dial(dial).turn(ticks); await record({ op: "dialTurn", number: dial, ticks }); };
-    if (number !== 21 && number !== 23 && live.page !== "Work") await flip("Work");
+    if (number !== 21 && number !== 23 && live.page !== mapping.pages.Work) await flip("Work");
     for (const source of mapping.sources) {
       if (number === 23 && source.family === "omnifocus") continue;
-      const variant = number === 5 && source.family === "audio" ? "Live" : number === 9 && source.family === "audio" ? "No AirPods" : number === 11 && source.family === "claude" ? "Busy" : number === 17 && source.family === "govee" ? "Focus on" : number === 18 && source.family === "govee" ? "Key lights apart" : number === 20 && source.family === "audio" ? "On AirPods" : number === 21 && source.family === "calendar" ? "Empty day" : number === 22 && source.family === "music" ? "Long title" : "Normal";
+      // Owned records start once. App refreshes and clock movement must not
+      // settle their pending expectations or replace meaningful timer data.
+      const variant = source.purpose !== "app" ? "Normal" : number === 5 && source.family === "audio" ? "Live" : number === 9 && source.family === "audio" ? "No AirPods" : number === 11 && source.family === "claude" ? "Busy" : number === 17 && source.family === "govee" ? "Focus on" : number === 18 && source.family === "govee" ? "Key lights apart" : number === 20 && source.family === "audio" ? "On AirPods" : number === 21 && source.family === "calendar" ? "Empty day" : number === 22 && source.family === "music" ? "Long title" : "Normal";
       await serve(source, variant);
     }
     const parts: WholeDeckObservedPart[] = [];
@@ -262,7 +269,7 @@ export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMa
       case 22:
         await flip("Home"); show(["Home key 2,7"]); show(["Home key 2,8"]); show(["dial 2", "strip overlay"]); break;
       case 23: {
-        const wrongPage = live.page === "Work" ? null : `The fresh deck started on ${live.page}; the Work ring is not visible in this gesture-free setup. Actual page/surfaces and dispatches are retained without repairing the subject.`;
+        const wrongPage = live.page === mapping.pages.Work ? null : `The fresh deck started on ${live.page}; the Work ring is not visible in this gesture-free setup. Actual page/surfaces and dispatches are retained without repairing the subject.`;
         show(["Work key 0,5"], wrongPage); await fail("omnifocus", "OmniFocus is not running", true); show(["Work key 0,5"], wrongPage);
         await reportFamily("omnifocus", "Normal"); await refresh("RT23 next successful fetch on this same fresh, gesture-free deck"); show(["Work key 0,5"], wrongPage); fires(); break;
       }
