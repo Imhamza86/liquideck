@@ -1,0 +1,277 @@
+/**
+ * Owner-observed install semantics (2026-11-09, Stream Deck 7.6.0): an update
+ * keeps installed profiles, including their settings and page count. This SDK
+ * double reads real packed profiles and never synthesizes installed evidence
+ * from the replacement shell's configuration.
+ */
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { WillAppearEvent } from "@elgato/streamdeck";
+import { unzipSync } from "fflate";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { connectElgatoSdk, type StreamDeck } from "../../src/elgato.js";
+import { readCurrent, readStatus, type ProfileKey } from "../../src/live/live-folder.js";
+import { startShell } from "../../src/live/shell.js";
+import { pushDeck } from "../../src/live/push.js";
+import { KEY_ACTION_UUID } from "../../src/manifest.js";
+import { packDeck, type PackDeckResult } from "../../src/pack/pack-deck.js";
+
+/** Cleanup belongs only to disposable projects and workers created by these tests. */
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
+
+/** Installed JSON is intentionally untrusted at the adapter boundary. */
+interface Placement {
+  readonly Settings: Record<string, unknown>;
+}
+/** The double retains actual profile bytes across plugin updates. */
+interface InstalledProfile {
+  readonly name: string;
+  readonly pages: readonly (readonly { readonly kind: string; readonly where: string; readonly settings: Record<string, unknown> }[])[];
+}
+
+/** Read the same profile manifests the app imports, including each action's saved settings. */
+async function profile(packed: PackDeckResult): Promise<InstalledProfile> {
+  const files = unzipSync(await readFile(join(packed.stageDir, `${packed.profilePath}.streamDeckProfile`)));
+  const entry = Object.keys(files).find(path => /^Profiles\/[^/]+\.sdProfile\/manifest.json$/.test(path));
+  if (entry === undefined) throw new Error("Packed profile has no manifest.");
+  const decode = (path: string): unknown => JSON.parse(new TextDecoder().decode(files[path])) as unknown;
+  const manifest = decode(entry) as { Name: string; Pages: { Pages: string[] } };
+  return {
+    name: manifest.Name,
+    pages: manifest.Pages.Pages.map(id => {
+      const page = decode(`${entry.slice(0, -"manifest.json".length)}Profiles/${id.toUpperCase()}/manifest.json`) as { Controllers: { Type: string; Actions: Record<string, Placement> | null }[] };
+      return page.Controllers.flatMap(controller => Object.entries(controller.Actions ?? {}).map(([where, action]) => ({ kind: controller.Type, where, settings: action.Settings })));
+    }),
+  };
+}
+
+/**
+ * Only plugin-owned SDK services exist. Update install retains the old profile
+ * and shown page; uninstall removes it, permitting fresh install to switch.
+ */
+function retainedSdk() {
+  let appear: ((event: WillAppearEvent) => void) | undefined;
+  let disappear: ((event: { action: { id: string; manifestId: string } }) => void) | undefined;
+  let visible: string[] = [];
+  let down: ((event: { action: { id: string; manifestId: string } }) => void) | undefined;
+  let up: typeof down;
+  let installed: InstalledProfile | undefined;
+  let shown = 0;
+  const images: string[] = [];
+  const alerts: string[] = [];
+  const switchToProfile = vi.fn(() => Promise.resolve());
+  const sdk = {
+    actions: {
+      onWillAppear(listener: (event: WillAppearEvent) => void) { appear = listener; },
+      onWillDisappear(listener: typeof disappear) { disappear = listener; },
+      onKeyDown(listener: typeof down) { down = listener; }, onKeyUp(listener: typeof up) { up = listener; }, onDialRotate: vi.fn(),
+      onDialDown: vi.fn(), onDialUp: vi.fn(), onTouchTap: vi.fn(),
+    },
+    devices: { onDeviceDidConnect: vi.fn() }, profiles: { switchToProfile },
+  };
+  return {
+    sdk: sdk as unknown as StreamDeck, images, alerts, switchToProfile,
+    get installed() { return installed; },
+    get shown() { return shown; },
+    install(candidate: InstalledProfile) { if (installed === undefined) { installed = candidate; shown = 0; } },
+    uninstall() { installed = undefined; },
+    select(candidate: InstalledProfile) { installed = candidate; shown = 0; },
+    hide(prefix?: string) {
+      for (const id of visible.filter(id => prefix === undefined || id.startsWith(`${prefix}-`))) disappear?.({ action: { id, manifestId: KEY_ACTION_UUID } });
+      visible = visible.filter(id => prefix !== undefined && !id.startsWith(`${prefix}-`));
+    },
+    show(pageIndex: number) { shown = pageIndex; },
+    tap(id: string) {
+      const event = { action: { id, manifestId: KEY_ACTION_UUID } };
+      down?.(event); up?.(event);
+    },
+    report(prefix = "slot") {
+      for (const [index, placement] of (installed?.pages[shown] ?? []).entries()) {
+        const [column, row] = placement.where.split(",").map(Number);
+        const slot = `${prefix}-${String(index)}`;
+        visible.push(slot);
+        // Partial SDK actions have no route to a real app, device or connection.
+        appear?.({ action: {
+          id: slot, manifestId: KEY_ACTION_UUID, controllerType: placement.kind, device: { id: "sentinel" },
+          isKey: () => placement.kind === "Keypad", isDial: () => placement.kind === "Encoder",
+          setImage: (image: string) => { images.push(image); return Promise.resolve(); },
+          setFeedback: () => Promise.resolve(), showAlert: () => { alerts.push(slot); return Promise.resolve(); },
+        }, payload: { settings: placement.settings, coordinates: { row, column } } } as unknown as WillAppearEvent);
+      }
+    },
+  };
+}
+
+/** Make a real standalone deck project, with no inherited user secrets. */
+async function project() {
+  const root = await mkdtemp(join(tmpdir(), "retained-profile-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const fixture = new URL("../../../../fixtures/counter-only", import.meta.url).pathname;
+  await cp(join(fixture, "src"), join(root, "src"), { recursive: true });
+  await symlink(join(fixture, "node_modules"), join(root, "node_modules"), "dir");
+  await mkdir(join(root, "home"));
+  const deckModule = join(root, "src/deck.ts");
+  const outDir = join(root, "out");
+  const pack = (name = "Sentinel") => packDeck({ deckModule, outDir, profileName: name });
+  const sdk = retainedSdk();
+  const start = async (packed: PackDeckResult) => {
+    const config = JSON.parse(await readFile(join(packed.stageDir, "bin/live.json"), "utf8")) as { folder: string; profileKey: ProfileKey };
+    const app = connectElgatoSdk(sdk.sdk, KEY_ACTION_UUID, packed.profilePath, config.profileKey);
+    const shell = await startShell(app, { ...config, env: { HOME: join(root, "home") }, log: () => undefined });
+    cleanup.push(() => shell.stop());
+    return { shell, config };
+  };
+  return { root, deckModule, outDir, pack, sdk, start };
+}
+
+/** Wait for an actual shell acknowledgement, without predicting worker speed. */
+async function state(folder: string, expected: "running" | "refused") {
+  await expect.poll(async () => (await readStatus(folder))?.state, { timeout: 10_000 }).toBe(expected);
+  return readStatus(folder);
+}
+
+it("refuses a two-page shell over the retained one-page profile, then runs after uninstall and fresh install", async () => {
+  const p = await project();
+  const first = await p.pack();
+  p.sdk.install(await profile(first));
+  const old = await p.start(first);
+  p.sdk.report();
+  await state(old.config.folder, "running");
+  await old.shell.stop();
+  const before = p.sdk.images.length;
+  await writeFile(p.deckModule, (await readFile(p.deckModule, "utf8")).replace('pages: [page("Home", [at(0, 0, counter())])]', 'pages: [page("Home", [at(0, 0, counter())]), page("Work", [])]'));
+  const update = await p.pack();
+  p.sdk.install(await profile(update));
+  expect(p.sdk.installed?.pages).toHaveLength(1);
+  const current = await p.start(update);
+  p.sdk.report();
+  // A consumed push proves refusal examined these installed settings rather
+  // than merely observing the earlier no-slots startup refusal.
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: current.config.profileKey.name, timeoutMs: 10_000 })).code).toBe(1);
+  const refused = await state(current.config.folder, "refused");
+  expect(refused?.reason).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
+  expect(p.sdk.images).toHaveLength(before);
+  expect(p.sdk.switchToProfile).not.toHaveBeenCalled();
+  await current.shell.stop();
+  p.sdk.uninstall();
+  p.sdk.install(await profile(update));
+  expect(p.sdk.installed?.pages).toHaveLength(2);
+  const fresh = await p.start(update);
+  p.sdk.report();
+  await state(fresh.config.folder, "running");
+  expect(p.sdk.images.length).toBeGreaterThan(before);
+  expect((await readStatus(fresh.config.folder))?.id).toBe(await readCurrent(fresh.config.folder));
+}, 30_000);
+
+
+it.each(["retained renamed profile", "legacy index-only profile"] as const)("refuses %s using installed settings and gives the working recovery", async kind => {
+  const p = await project();
+  const first = await p.pack("Old name");
+  const installed = await profile(first);
+  p.sdk.install(kind === "legacy index-only profile" ? {
+    ...installed, pages: installed.pages.map(page => page.map(slot => ({ ...slot, settings: { pageIndex: slot.settings["pageIndex"] } }))),
+  } : installed);
+  const update = await p.pack(kind === "retained renamed profile" ? "New name" : "Old name");
+  p.sdk.install(await profile(update));
+  expect(p.sdk.installed?.name).toBe("Old name");
+  const current = await p.start(update);
+  p.sdk.report();
+  // A consumed push proves refusal examined these installed settings rather
+  // than merely observing the earlier no-slots startup refusal.
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: current.config.profileKey.name, timeoutMs: 10_000 })).code).toBe(1);
+  const refused = await state(current.config.folder, "refused");
+  expect(refused?.reason).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
+  expect(p.sdk.images).toEqual([]);
+  expect(p.sdk.switchToProfile).not.toHaveBeenCalled();
+}, 30_000);
+
+it("does not acknowledge running before installed slots arrive, then replaces the startup refusal after the actual mount", async () => {
+  const p = await project();
+  const packed = await p.pack();
+  p.sdk.install(await profile(packed));
+  const current = await p.start(packed);
+  expect((await readStatus(current.config.folder))?.state).not.toBe("running");
+  p.sdk.report();
+  const running = await state(current.config.folder, "running");
+  expect(running?.id).toBe(await readCurrent(current.config.folder));
+  expect(p.sdk.images.length).toBeGreaterThan(0);
+  // An unchanged request crosses the serialized lifecycle, including work
+  // queued during the startup refusal; older outcomes cannot win afterwards.
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(0);
+  expect((await readStatus(current.config.folder))?.state).toBe("running");
+}, 30_000);
+
+
+it("accepts a compatible nonfirst active page without requiring hidden pages to appear", async () => {
+  const p = await project();
+  await writeFile(p.deckModule, (await readFile(p.deckModule, "utf8")).replace('pages: [page("Home", [at(0, 0, counter())])]', 'pages: [page("Home", []), page("Work", [at(0, 0, counter())])]'));
+  const packed = await p.pack();
+  p.sdk.install(await profile(packed));
+  p.sdk.show(1);
+  const current = await p.start(packed);
+  p.sdk.report();
+  await state(current.config.folder, "running");
+  expect(p.sdk.shown).toBe(1);
+  expect(p.sdk.images.some(image => Buffer.from(image.split(",")[1] ?? "", "base64").toString().includes(">0<"))).toBe(true);
+  p.sdk.hide();
+  p.sdk.show(0);
+  p.sdk.report();
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(0);
+  expect(p.sdk.switchToProfile).not.toHaveBeenCalled();
+}, 30_000);
+
+
+it("replaces a retained-profile refusal after compatible appearances return", async () => {
+  const p = await project();
+  const oldPack = await p.pack("Retained");
+  const retained = await profile(oldPack);
+  const packed = await p.pack();
+  const compatible = await profile(packed);
+  p.sdk.install(compatible);
+  const current = await p.start(packed);
+  p.sdk.report();
+  await state(current.config.folder, "running");
+  const before = p.sdk.images.length;
+  p.sdk.hide();
+  p.sdk.select(retained);
+  p.sdk.report();
+  await state(current.config.folder, "refused");
+  expect(p.sdk.images).toHaveLength(before);
+  p.sdk.hide();
+  p.sdk.select(compatible);
+  p.sdk.report();
+  await state(current.config.folder, "running");
+  expect(p.sdk.images.length).toBeGreaterThan(before);
+}, 30_000);
+
+
+it.each(["appear before disappear", "disappear before appear"] as const)("recovers a startup refusal when compatible slots %s", async order => {
+  const p = await project();
+  const oldPack = await p.pack("Retained");
+  const retained = await profile(oldPack);
+  const packed = await p.pack();
+  const compatible = await profile(packed);
+  p.sdk.install(retained);
+  const current = await p.start(packed);
+  p.sdk.report("old");
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(1);
+  if (order === "disappear before appear") p.sdk.hide("old");
+  p.sdk.select(compatible);
+  p.sdk.report("fresh");
+  if (order === "appear before disappear") {
+    // A consumed request proves the mixed cache was actually examined and
+    // refused before the final invalid context disappears; timing alone is
+    // not evidence that this intermediate state crossed the lifecycle queue.
+    expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(1);
+    p.sdk.hide("old");
+  }
+  await state(current.config.folder, "running");
+  expect(p.sdk.images.length).toBeGreaterThan(0);
+  p.sdk.tap("old-0");
+  p.sdk.tap("fresh-0");
+  // A disappeared retained context cannot press the replacement counter.
+  await expect.poll(() => Buffer.from(p.sdk.images.at(-1)?.split(",")[1] ?? "", "base64").toString(), { timeout: 10_000 }).toContain(">1<");
+}, 30_000);

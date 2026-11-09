@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { packInstallable } from "../pack/pack-deck.js";
 import { buildDeck, type DeckBuildOptions } from "./build-deck.js";
-import { PROTOCOL, profileDifference, readStatus, writeCurrent, writeJson } from "./live-folder.js";
+import { PROTOCOL, PROFILE_RECOVERY, profileDifference, readStatus, writeCurrent, writeJson } from "./live-folder.js";
 
 /** Push has only the timeout in addition to the shared pack inputs.
  *
@@ -61,7 +61,7 @@ export async function pushDeck(options: PushOptions): Promise<PushResult> {
     }
     if (refusal !== undefined) {
       const packed = await packInstallable(options, built);
-      return { code: 1, message: `${refusal}\n  open "${packed.pluginFile}"` };
+      return { code: 1, message: `${refusal}\nFor profile or shell changes: ${PROFILE_RECOVERY}\n  open "${packed.pluginFile}"` };
     }
     return { code: 2, message: "No shell answered: the plugin may not be installed, may belong to another project, or may not be running." };
   } finally { await built.release(); }

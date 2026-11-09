@@ -5,11 +5,13 @@
  * carry the plugin's action is the profile layout's to decide
  * (`profileLayout` in `@liquideck/stream-deck-app`, which the emulated app
  * shows too); this module writes that layout in the app's file format. Each
- * action carries its physical page index in its settings, which is how the running
- * plugin learns which page the device flipped to. The pack ships the profile inside the plugin and the
- * manifest declares it, so it installs with the plugin, the app moves the
- * deck onto it, and the plugin can switch the deck between its pages; every
- * press then reaches the plugin.
+ * action carries its physical page index and generated profile key in its
+ * settings. The app returns these installed values on appearance, so the shell
+ * can distinguish retained profiles from the layout bundled with a newer plugin.
+ * The key describes the generated layout, not later manual edits in the app.
+ * The pack bundles and declares the profile. Fresh install moves the device
+ * onto it; an update can retain an older profile instead. Only compatible
+ * installed settings allow drawing and input through the plugin.
  *
  * The file format is the one a Stream Deck app 7.6 export has: a zip
  * holding a `package.json` and one `Profiles/<PROFILE>.sdProfile/` tree
@@ -125,7 +127,7 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
     Name: options.plugin.actionName,
     Plugin: { Name: options.plugin.name, UUID: options.plugin.uuid, Version: options.plugin.version },
     Resources: null,
-    Settings: { [PAGE_SETTING]: pageIndex },
+    Settings: { [PAGE_SETTING]: pageIndex, profileKey: { deviceType: device.type, pageCount: layout.pages.length, name: options.name } },
     State: 0,
     States: [KEY_STATE],
     UUID: options.plugin.actionUuid,

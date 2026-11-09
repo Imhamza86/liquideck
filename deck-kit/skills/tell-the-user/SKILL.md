@@ -38,3 +38,18 @@ Everything the design asked for that no route could do, and what was done instea
 ## What is not said
 
 The lines the roles wrote to satisfy the framework are a report for LiquiDeck, not for the user; keep them in the handoff to the orchestrating agent, which records them, and out of what the user reads.
+
+
+## Recovery clarification — 2026-11-09
+
+For a profile page-count, device, profile-name or shell-protocol refusal, pass the
+reason and exact printed `open` command together with this recovery: in Stream
+Deck **Preferences → Plugins, uninstall LiquiDeck** (removes its profiles), then
+install the newly packed plugin fresh. The owner observed Stream Deck 7.6.0
+(23012) retaining existing profiles/page counts on update install; a renamed
+build added no profile and did not switch. Never promise that a simple reinstall
+replaces a profile or activates a renamed one. A refused push preserves the old
+working deck; after uninstall it must be installed fresh. Missing installed-slot
+evidence is a refusal, not proof the new deck is running. Only the shell's fresh
+successful mount acknowledges running. These instructions supplement the exit
+codes above; all worked examples remain unchanged.

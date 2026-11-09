@@ -1,7 +1,8 @@
 # Live reload: a deck change reaches the device without a reinstall
 
-Design for issue #31, written 2026-11-03 against `main` at 14e1fca. Nothing here
-was run on the hardware or in the Stream Deck app. Evidence comes from
+Design for issue #31, written 2026-11-03 against `main` at 14e1fca. The original design below used documentary evidence; the dated owner observation
+in §5 supersedes its U1–U7 unknowns where explicitly stated. The repair author
+performed no hardware or app access. Evidence comes from
 `docs/process.md`, `docs/research/elgato-hardware-and-prior-art.md`, `findings/02`
 and `findings/04`, finding 08 (`findings/08-device-checks.md`, which lives on the
 `worktree-device-checks` branch and is not yet on `main`), the plugin package, the
@@ -265,7 +266,8 @@ acknowledgement bound and no additional action-run grace.
 - **A deep link as the trigger** (`streamdeck://plugins/message/com.liquideck.plugin/reload?streamdeck=hidden`).
   Arrives in under 1 s (finding 04), but goes through Launch Services, and whether
   it brings the app forward is **unknown**. Watching the folder needs neither;
-  keep the link as a fallback if watching fails on hardware (U4).
+  U4 passed in the owner's 2026-11-09 sitting, so the conditional deep-link
+  fallback is unnecessary. This does not remove existing deep-link capability.
 
 ## 3. Changes that still need a reinstall, and how each side is told
 
@@ -383,7 +385,9 @@ ticket 1, because the command has to exist first.
    names/order/dial-use refusals are superseded by this contract.
 3. Let the old deck's open runs settle for up to one second before stopping it,
    using core's scalar open-run report and fresh worker queries as below.
-4. The deep-link trigger, only if U4 fails.
+4. The deep-link trigger, only if U4 fails: **unnecessary** after the owner's
+   2026-11-09 U4 pass. Root searched all 200 GitHub issue bodies and found no
+   dedicated fallback issue. Broader reload issue #31 stays open.
 
 ### Settling a detached predecessor
 
@@ -417,7 +421,9 @@ extend the grace and is reclaimed by native worker termination. The replacement
 stays usable during this wait, and a later push crosses the serialized cleanup
 barrier.
 
-This wire and lifecycle agreement uses protocol 3. Earlier index-based shells
+The open-run wire and lifecycle agreement began with protocol 3. Protocol 4
+also requires the generated profile key returned in installed action settings.
+Earlier index-based shells
 as well as name-based shells require a reinstall; replacing a deck build cannot
 teach a fixed installed shell how to query or settle open runs. Both shell and
 push retain the established protocol-mismatch refusal, without compatibility
@@ -479,8 +485,10 @@ is released, rather than closing only one sampled current-pointer race.
 
 The emulated app must grow a **profile cache** (the profile key it installed,
 refreshed by neither a deck swap nor a restart, as finding 08 saw for restarts)
-and record **alerts** like any other command. Once U1 is settled, it should play
-an update install as observed, the way it plays the first install today.
+and record **alerts** like any other command. U1 is now settled by the owner's 2026-11-09 observation below: the SDK-double
+regressions retain actual old generated profile settings across an update install.
+The public emulator API is unchanged; its first-install and restart model alone
+must not be used as evidence that an update replaces profiles.
 
 **Ticket 2 hardware-dependency audit (2026-11-05).** The route C change is
 software mapping and layout. `deck-profile.ts` writes existing JSON settings;
@@ -493,14 +501,15 @@ unchanged; its profile service sends the supplied numeric index as `page`.
 Tests cover numeric settings decoding, emitted JSON, the cached installed
 layout, index-to-current-name replay at a nonfirst page, navigation, blank-slice
 redraw and refusal. These are software evidence, not new hardware observations.
-No hardware-only dependency was identified. U1–U7 remain unverified by this
-work, including any unknown not enumerated separately in the inherited table.
+No hardware-only dependency was identified by that ticket's software work.
+U1–U7 were unverified by that work; the owner's 2026-11-09 record below now
+settles the listed checks within that sitting's limits.
 
-**Learned only on hardware.** The smallest check for each unknown. Mike can do
-them in one sitting of about 15 minutes, in this order, on a build of ticket 1
-made from a scratch project under `~/Documents`:
+**Original hardware sitting plan (now completed as recorded below).** These
+were the smallest checks, in order, on a ticket 1 build from a scratch project
+under `~/Documents`:
 
-| # | Unknown today | Smallest check |
+| # | Original unknown | Smallest check |
 |---|---|---|
 | U3 | Can a plugin started by the app read a project under `~/Documents` (macOS privacy controls), and under `~/Development`? | Install the pack. Does the deck draw, or does a privacy prompt or the "can't find its deck" picture appear? If it draws, repeat from `~/Development` only when it didn't. |
 | U4 | Does watching the live folder fire inside the app-launched plugin? | `push` a label change. It exits 0 when it does. |
@@ -513,3 +522,47 @@ U1 matters even if ticket 1 never ships: if the app keeps the old profile on an
 update, today's reinstall path is silently broken for page changes. Route A's
 unknowns (whether `link` needs developer mode, how a relink treats an
 `AutoInstall` profile) are worth a run only if route B fails on hardware.
+
+
+### Owner observation, 2026-11-09; retained-profile repair
+
+Source: the product lead's full `scratch/answers/hw-sitting-2026-11-09.md` in the
+operator worktree. Base: `9dfc307b6b2f2937430418755566027dbb9ffb45`.
+App: Stream Deck 7.6.0 (23012); Mike's spare Stream Deck + XL;
+`~/Documents/liquideck-hw-sitting`, label/counter/toggle only. The product lead
+observed the camera and `dist/live/status.json`; the local repair author did not
+access hardware, the app or its state.
+
+| Check | Owner's observation |
+|---|---|
+| U3 | Passed: app-started shell read `~/Documents` and mounted six seconds after install, without a privacy prompt or missing-deck picture. The conditional `~/Development` repeat was unnecessary and was not performed. |
+| U4 | Passed: app-launched folder watching worked; label push exited 0 in 0.43 s. |
+| U7 | New label in the first camera frame after push returned; under about three seconds end to end, bounded by the capture round trip. The acknowledgement alone was 0.43 s. |
+| U6 | Passed: page-adding push exited 1; all keys showed the app alert over their images. Images returned within about six seconds; counter presses worked afterward, reaching 2. |
+| U1 | One install sheet, one click and installed toast. The existing single profile and its one page were kept, neither replaced nor copied. The new shell incorrectly reported pageCount 2 as running. |
+| U2 | Device stayed on page 1; presses worked and the deck followed it. |
+
+A renamed build also kept the old profile, added no renamed profile and did not
+switch. Selecting the old profile failed index validation; repacking under its
+old name then failed profile-name validation. Only **Preferences → Plugins →
+uninstall LiquiDeck** (which removed its profiles), followed by fresh installation,
+recovered. Fresh install auto-switched. After recovery the device drew while an
+earlier `refused` status remained until a push; current successful mount status
+must supersede that earlier outcome.
+
+The repair keeps the app API unchanged. Every generated slot saves the existing
+profile key; the private SDK adapter checks the settings actually returned by
+that slot's appearance. Missing legacy evidence and mismatched layouts cannot
+borrow compatibility from the new shell's configuration. Startup cannot claim
+running from an empty cache. A compatible active page attests to the generated
+layout without requiring hidden pages to appear. The shell reconsiders actual
+appearances and serializes refusal/recovery with current mount acknowledgement.
+A refused push preserves its previous working deck.
+
+This is evidence of generated settings, not a query of all actual installed
+pages. Manual edits that leave settings unchanged are not detectable through
+this SDK seam. Hardware latency, privacy behavior elsewhere, focus effects of
+deep links, pinned/app-specific install behavior, quarantine prompts and the
+other unrelated historical unknowns remain bounded by their original evidence.
+U4 makes later research Ticket 4's conditional fallback unnecessary; broader
+issue #31 remains open. No hardware check is a merge gate for this repair.

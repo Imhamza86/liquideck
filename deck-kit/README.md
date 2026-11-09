@@ -112,3 +112,13 @@ From LiquiDeck's repository, `pnpm run check:deck-kit`
 `fixtures/counter-only` makes, with the framework's versions as this checkout
 declares them; `pnpm run fix:starter` writes it, and the release runs that
 after it bumps the versions, so the starter names the versions released.
+
+
+### Profile recovery clarification — 2026-11-09
+
+When a refused push needs a new profile or shell protocol, the user opens Stream
+Deck Preferences → Plugins, uninstalls LiquiDeck (removes its profiles), then
+installs the newly packed plugin fresh with the printed `open` command. The owner
+observed update install retaining profiles and page counts; a renamed build did
+not add or switch profiles. A simple reinstall does not promise either outcome.
+The refusal preserves the previously working deck until the user uninstalls.

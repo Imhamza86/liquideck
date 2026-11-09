@@ -96,7 +96,7 @@ describe("deckProfileFiles", () => {
       expect(keypad?.Actions?.["8,3"]).toMatchObject({ UUID: "com.liquideck.plugin.key", Settings: { pageIndex }, Plugin: { UUID: "com.liquideck.plugin", Version: "0.0.0.0" } });
       expect(Object.keys(encoder?.Actions ?? {})).toHaveLength(6);
       for (const controller of manifest.Controllers) {
-        for (const action of Object.values(controller.Actions ?? {})) expect(action.Settings).toEqual({ pageIndex });
+        for (const action of Object.values(controller.Actions ?? {})) expect(action.Settings).toEqual({ pageIndex, profileKey: { deviceType: 13, pageCount: 2, name: "Sample deck" } });
       }
     }
   });
@@ -181,7 +181,7 @@ describe("the files and the profile layout", () => {
       placed.forEach((page, index) => {
         expect(page.keys).toEqual(laidOut[index]?.keys);
         expect(page.dials).toEqual(laidOut[index]?.dials);
-        expect(page.settings.every((value) => JSON.stringify(value) === JSON.stringify({ pageIndex: page.index }))).toBe(true);
+        expect(page.settings.every((value) => JSON.stringify(value) === JSON.stringify({ pageIndex: page.index, profileKey: { deviceType: description.device.type, pageCount: description.pages.length, name: "Sample deck" } }))).toBe(true);
       });
     }
   });

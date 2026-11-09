@@ -315,11 +315,12 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
   const shell = await startShell(app, { folder: original.folder, profileKey: original.profileKey, env: { HOME: join(root, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: line => { logs.push(line); } });
   cleanup.push(() => shell.stop());
   const listeners = events;
-  const old = observations.workers.at(-1);
-  if (listeners === undefined || old === undefined) throw new Error("The installed shell must own its worker and listeners.");
+  if (listeners === undefined) throw new Error("The shell must listen before installed slots arrive.");
   const slot: SlotAppearance = { slot: "key", kind: "key", deviceId: "sentinel", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
   listeners.slotAppeared(slot);
   await until(() => { expect(text(images.at(-1))).toContain("OLD0"); });
+  const old = observations.workers.at(-1);
+  if (old === undefined) throw new Error("A mounted deck must own its worker.");
   return {
     root, module, outDir, original, old, shell, listeners, slot, images, logs, pages, alerts,
     tap() { listeners.keyDown(slot.slot); listeners.keyUp(slot.slot); },
@@ -546,14 +547,14 @@ it.each(["shutdown", "crash"] as const)("owns both workers when %s interrupts a 
 });
 
 it("refuses an incompatible fixed shell contract without retiring the old execution or changing its images", async () => {
-  expect(PROTOCOL).toBe(3);
+  expect(PROTOCOL).toBe(4);
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
   await until(() => { expect(text(p.images.at(-1))).toContain("OLD1"); });
   const images = [...p.images];
   const candidate = await p.candidate();
-  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: 2, profileKey: candidate.profileKey });
+  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: 3, profileKey: candidate.profileKey });
   await writeCurrent(candidate.folder, candidate.id);
   await until(async () => { const status = await readStatus(candidate.folder); expect(status?.id).toBe(candidate.id); expect(status?.state).toBe("refused"); });
   expect(await readCurrent(candidate.folder)).toBe(p.original.id);

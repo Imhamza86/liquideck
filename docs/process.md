@@ -157,9 +157,9 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   A name-based or invalid slot setting is refused by the new surface,
   logged as needing reinstall, and receives no drawing or input routing.
   An invalid reappearance revokes that slot's previous binding and pending blank.
-  Protocol 3 also requires reinstalling earlier index-based shells: open-run
-  reporting and bounded settling belong to the fixed shell, which a deck push
-  cannot replace.
+  Protocol 4 requires a fresh profile whose installed action settings attest
+  to the generated device, profile name and page count. Earlier fixed shells
+  cannot acquire these checks, open-run reporting or bounded settling by push.
 - Exit **2**: no shell answered. It may not be installed, may be running
   from another project, or may not be running. A stale status file never
   counts as an answer.
@@ -267,12 +267,30 @@ owned and cannot acknowledge or replace a later generation.
 
 Only `pack` writes an installable; a refused `push` uses that pack step.
 Packing and pushing do not install anything or drive the Stream Deck app.
-Uninstalling still leaves the profile behind with missing-action keys.
+For profile, device or protocol changes, the owner-observed recovery is
+**Stream Deck Preferences → Plugins → uninstall LiquiDeck** (removes its
+profiles), then install the newly packed plugin fresh using the printed `open`
+command. On 2026-11-09, Stream Deck 7.6.0 (23012) kept existing profiles and page
+counts on an update install; a renamed build added no profile and did not switch.
+A simple reinstall therefore does not promise replacement or activation of a
+renamed profile. The older findings about CLI unlink leaving orphan profiles
+remain historical observations of that different operation.
 
-These outcomes are tested on the emulated app. Project-folder access under
-macOS privacy controls, app-launched folder watching, physical redraw
-latency, alerts over images, update-install prompts and profile replacement,
-and the page shown after an update still need the hardware observations in
+Startup waits for actual installed slot evidence before acknowledging running.
+Each generated action saves its profile key alongside its page index; the SDK
+adapter validates the settings the app returns, independently of the new shell's
+configuration. A compatible visible page is enough; hidden pages need not appear.
+Missing or incompatible settings are refused with the recovery above. These
+settings describe the generated profile, not an inventory of pages manually
+edited later in the app; the SDK offers no installed-page-count query here.
+With no slots shown, select the LiquiDeck profile before expecting a running
+acknowledgement. A successful current mount replaces the earlier startup refusal.
+
+Software outcomes are tested through emulated app and SDK boundaries. The product
+lead's 2026-11-09 sitting established project access under `~/Documents`, watching,
+alerts and recovery, and bounded physical label latency at about three seconds
+(the acknowledgement was 0.43 s). These are attributed owner observations, not a
+hardware run by the repair author; remaining limits and the full record are in
 [the live-reload design, section 5](research/live-reload.md#5-what-can-be-proved-without-hardware-and-what-cant).
 
 ## Changing a public API

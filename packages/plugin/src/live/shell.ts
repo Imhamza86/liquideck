@@ -19,7 +19,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import { PROTOCOL, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
+import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
 import { Transmission } from "./transmission.js";
@@ -31,7 +31,7 @@ import { Transmission } from "./transmission.js";
 export interface ShellOptions {
   /** Absolute live folder written by pack. */
   readonly folder: string;
-  /** The fixed profile installed with this shell. */
+  /** The profile required by this shell; SDK slot settings must independently attest to that layout. */
   readonly profileKey: ProfileKey;
   /** Where deck logs and refusals go. */
   readonly log: (line: string) => void;
@@ -72,6 +72,9 @@ const RUN_SETTLE_MS = 1_000;
 
 /** Milliseconds between fresh samples while executions remain open; sampling never extends the grace deadline. */
 const RUN_REPORT_MS = 10;
+
+/** An index is routable only after the SDK adapter confirms its generated layout. */
+const PROFILE_REFUSAL = `The installed slot has no valid physical page index or matching profile layout; the deck needs a reinstall. ${PROFILE_RECOVERY}`;
 
 /** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
 class DeckWorker {
@@ -274,12 +277,16 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   const transmission = new Transmission(app);
   /** A changed cache must cross a fresh replay barrier, even when every new index is valid. */
   let appearanceVersion = 0;
+  /** A committed generated layout remains known while hidden; an incompatible appearance revokes that evidence. */
+  let profileConfirmed = false;
   /** Candidate output stays private until the cache replayed by that worker has been validated. */
   let preparing: Preparation | undefined;
   /** Retirement stays owned by the serialized lifecycle and by shutdown, including a failed termination attempt. */
   const retiring = new Set<DeckWorker>();
   /** An invalid post-commit slot is a fault of the accepted generation, never a rollback to its retired predecessor. */
   let profileFault: { readonly worker: DeckWorker; readonly id: string; readonly reason: string } | undefined;
+  /** The accepted worker remains alive on profile refusal; restored evidence must earn a fresh replay acknowledgement. */
+  let refusedProfile: DeckWorker | undefined;
   let active: DeckWorker | undefined;
   /** The generation whose running acknowledgement committed; it can never roll back to a predecessor. */
   let accepted: DeckWorker | undefined;
@@ -311,13 +318,21 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   const listeners: AppListeners = {
     slotAppeared(appearance) {
       appearances.set(appearance.slot, appearance);
+      if (!validIndex(appearance)) profileConfirmed = false;
       appearanceVersion += 1;
       const event: AppEvent = { type: "event", method: "slotAppeared", args: [appearance] };
       if (preparing !== undefined) {
         if (!validIndex(appearance)) preparing.invalid = true;
         if (preparing.worker !== active) preparing.worker?.send(event);
-      } else if (!validIndex(appearance) && active !== undefined && active === accepted && activeId !== undefined) {
-        profileFault = { worker: active, id: activeId, reason: "The installed slot has no valid physical page index; the deck needs a reinstall." };
+      } else if ((!validIndex(appearance) || refusedProfile === active) && active !== undefined && active === accepted && activeId !== undefined) {
+        profileFault = { worker: active, id: activeId, reason: PROFILE_REFUSAL };
+        enqueue();
+      }
+      // Startup can precede the first installed appearance. Reconsider the
+      // selected build when evidence arrives, rather than leaving its earlier
+      // refusal forever or acknowledging an empty cache as a mounted profile.
+      if (active === undefined) {
+        observedCurrent = undefined;
         enqueue();
       }
       if (missingImage !== undefined && appearance.kind === "key") {
@@ -327,6 +342,16 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     slotDisappeared(slot) {
       appearances.delete(slot);
       appearanceVersion += 1;
+      // The last incompatible context may disappear after compatible slots
+      // already arrived. Both event orders must wake an unmounted selection.
+      if (active === undefined) {
+        observedCurrent = undefined;
+        enqueue();
+      }
+      if (active !== undefined && active === accepted && activeId !== undefined && refusedProfile === active) {
+        profileFault = { worker: active, id: activeId, reason: PROFILE_REFUSAL };
+        enqueue();
+      }
       const event: AppEvent = { type: "event", method: "slotDisappeared", args: [slot] };
       if (preparing?.worker !== active) preparing?.worker?.send(event);
       forward(event);
@@ -414,6 +439,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         latestAcceptedBuild = id;
       }
       acceptedBuilds.add(id);
+      profileConfirmed = true;
       commit();
       return true;
     } finally {
@@ -448,7 +474,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   async function reportProfileFault(): Promise<void> {
     const fault = profileFault;
     profileFault = undefined;
-    if (fault !== undefined && fault.worker === active && fault.worker === accepted && fault.id === activeId) await refuse(fault.id, fault.reason);
+    if (fault === undefined || fault.worker !== active || fault.worker !== accepted || fault.id !== activeId) return;
+    // A page flip may replace all contexts before this serialized scan runs.
+    // Recheck the current cache so an old fault cannot overwrite recovery.
+    if (appearances.size > 0 && [...appearances.values()].every(validIndex)) {
+      if (refusedProfile === fault.worker) await activate(fault.id);
+    } else {
+      refusedProfile = fault.worker;
+      await refuse(fault.id, fault.reason);
+    }
   }
 
   /** Reports refusal through the SDK, log and status even if failed restoration has detached the predecessor worker. */
@@ -509,8 +543,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
 
   /** A transient invalid arrival cannot be erased by a later disappear during an asynchronous handoff. */
   function validateAppearances(): void {
+    if (appearances.size === 0 && !profileConfirmed) {
+      throw new Error("No installed slots have appeared; the installed profile cannot be confirmed. Select the LiquiDeck profile. If it is missing or retained from an older install, in Stream Deck Preferences → Plugins, uninstall LiquiDeck (removes its profiles), then install fresh.");
+    }
     if (preparing?.invalid === true || [...appearances.values()].some(appearance => !validIndex(appearance))) {
-      throw new Error("The installed slot has no valid physical page index; the deck needs a reinstall.");
+      throw new Error(PROFILE_REFUSAL);
     }
   }
 
@@ -535,7 +572,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (id === activeId && active?.healthy === true) {
         const current = active;
         let version = appearanceVersion;
-        while (!await acknowledge(id, current, version, () => { preparing = undefined; committed = true; })) {
+        if (refusedProfile === current) await current.replay([...appearances.values()]);
+        while (!await acknowledge(id, current, version, () => { preparing = undefined; refusedProfile = undefined; committed = true; })) {
           validateAppearances();
           version = appearanceVersion;
           await current.replay([...appearances.values()]);
@@ -587,6 +625,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         const mounting = candidate;
         await acknowledge(id, mounting, version, () => {
           accepted = mounting;
+          refusedProfile = undefined;
           activeId = id;
           observedCurrent = id;
           missingImage = undefined;
@@ -644,6 +683,13 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // an older fault must not overwrite its fresh request acknowledgement.
         if (profileFault?.worker === previous) profileFault = undefined;
         await refuse(id, reason);
+        // An invalid arrival remains a refusal for this attempt, even if it
+        // disappeared during replay. A now-compatible cache earns a separate
+        // serialized mount rather than stranding startup on that old outcome.
+        if (stage.invalid && active === undefined && appearances.size > 0 && [...appearances.values()].every(validIndex)) {
+          observedCurrent = undefined;
+          enqueue();
+        }
         return;
       }
     }
@@ -673,6 +719,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await reportProfileFault();
     const current = await readCurrent(options.folder);
     if (current === undefined) { await missing(); return; }
+    // Do not consume a pending push before the first installed appearance:
+    // a freshly installed shell may need that request to select its build.
+    if (appearances.size === 0 && !profileConfirmed && active === undefined) {
+      if (current !== observedCurrent) {
+        observedCurrent = current;
+        await refuse(current, `No installed slots have appeared; the installed profile cannot be confirmed. Select the LiquiDeck profile. If it is missing or retained from an older install: ${PROFILE_RECOVERY}`);
+      }
+      return;
+    }
     let selected: string | undefined;
     if (current !== observedCurrent) {
       selected = current;

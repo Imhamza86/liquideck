@@ -19,7 +19,7 @@ function sdkBoundary() {
     profiles: { switchToProfile },
   };
   // A deliberately partial SDK sentinel: no SDK connection or real app service can be reached.
-  const app = connectElgatoSdk(sdk as unknown as StreamDeck, "sentinel.action", "profiles/Sentinel");
+  const app = connectElgatoSdk(sdk as unknown as StreamDeck, "sentinel.action", "profiles/Sentinel", { deviceType: 13, pageCount: 3, name: "Sentinel" });
   const slots: SlotAppearance[] = [];
   const listeners: AppListeners = {
     slotAppeared: slot => { slots.push(slot); }, slotDisappeared: vi.fn(),
@@ -38,7 +38,7 @@ function sdkBoundary() {
 
 it("round-trips the installed physical page index and switches profiles by that index", async () => {
   const boundary = sdkBoundary();
-  boundary.report({ pageIndex: 2 });
+  boundary.report({ pageIndex: 2, profileKey: { deviceType: 13, pageCount: 3, name: "Sentinel" } });
   expect(boundary.slots).toEqual([{ slot: "slot", kind: "key", deviceId: "device", coordinates: { row: 0, column: 0 }, pageIndex: 2 }]);
   await boundary.app.showDevicePage("device", 2);
   expect(boundary.switchToProfile).toHaveBeenCalledWith("device", "profiles/Sentinel", 2);
@@ -48,5 +48,18 @@ it.each([{ page: "Work" }, { pageIndex: "Work" }, { pageIndex: -1 }, { pageIndex
   const boundary = sdkBoundary();
   boundary.report(settings);
   expect(boundary.slots).toHaveLength(1);
+  expect(boundary.slots[0]?.pageIndex).toBeUndefined();
+});
+
+
+it.each([
+  { deviceType: 13, pageCount: 1, name: "Sentinel" },
+  { deviceType: 13, pageCount: 3, name: "Retained" },
+  { deviceType: 1, pageCount: 3, name: "Sentinel" },
+  { deviceType: 13, pageCount: "3", name: "Sentinel" },
+  undefined, null, [],
+])("withholds routing for unconfirmed installed layout %j", profileKey => {
+  const boundary = sdkBoundary();
+  boundary.report({ pageIndex: 0, profileKey });
   expect(boundary.slots[0]?.pageIndex).toBeUndefined();
 });
