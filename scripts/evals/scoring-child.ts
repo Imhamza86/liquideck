@@ -18,8 +18,9 @@
 import { Socket } from "node:net";
 
 import { PAGE, firedJson, projectionJson } from "../fixtures/deck.ts";
-import type { LoadedDeck, RuntimeTestDeck } from "../fixtures/deck.ts";
+import type { LoadedDeck, RuntimeShown, RuntimeTestDeck } from "../fixtures/deck.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
+import { pictureEvidence } from "./picture-evidence.ts";
 import { encodeValue, parseRequest } from "./wire.ts";
 import type { Request, Snapshot, WireKey, WireSource } from "./wire.ts";
 
@@ -34,7 +35,11 @@ function why(error: unknown): string {
 
 /** What one key shows, projected as the scorer projects it, or the error projecting it threw. */
 function keyOf(deck: LoadedDeck, live: RuntimeTestDeck, row: number, column: number): WireKey {
-  const key = live.key(row, column);
+  return controlOf(deck, live.key(row, column));
+}
+
+/** The child's own projection/text contract also applies to dials and the strip layer. */
+function controlOf(deck: LoadedDeck, key: RuntimeShown): WireKey {
   const tree = key.shows;
   if (tree === null) {
     return { texts: [...key.texts], shows: null };
@@ -57,7 +62,22 @@ function snapshot(deck: LoadedDeck, live: RuntimeTestDeck): Snapshot {
       keys.push(keyOf(deck, live, row, column));
     }
   }
-  return { page: live.page, keys, fired: live.fired.map(firedJson) };
+  return { page: live.page, keys, fired: live.fired.map(firedJson), logged: [...(live.logged ?? [])] };
+}
+
+/** Whole raw drawing reads are a separate observation responsibility; count replies preserve their permissive projection contract. */
+function wholeSnapshot(deck: LoadedDeck, live: RuntimeTestDeck): Snapshot {
+  const pictures = live.dial === undefined || live.strip === undefined ? undefined : {
+    keys: Array.from({ length: PAGE.rows * PAGE.columns }, (_, index) => pictureEvidence(live.key(Math.floor(index / PAGE.columns), index % PAGE.columns).shows)),
+    dials: Array.from({ length: 6 }, (_, index) => pictureEvidence(live.dial?.(index + 1).shows)),
+    strip: pictureEvidence(live.strip.shows),
+    controls: { dials: Array.from({ length: 6 }, (_, index) => {
+      const dial = live.dial?.(index + 1);
+      if (dial === undefined) throw new Error("Missing whole-deck dial read.");
+      return controlOf(deck, dial);
+    }), strip: controlOf(deck, live.strip) },
+  };
+  return { ...snapshot(deck, live), ...(pictures === undefined ? {} : { pictures }) };
 }
 
 /** The loaded deck, or fail. */
@@ -88,6 +108,11 @@ function sourceAt(index: number): LoadedDeck["sources"][number] {
 
 /** Carry out one request. */
 async function answer(request: Request): Promise<unknown> {
+  if (request.op !== "load" && request.op !== "start" && request.op !== "inspectSource") {
+    const live = started(request.deck);
+    const supported = request.op.startsWith("dial") ? typeof live.dial === "function" : request.op === "disconnect" ? typeof live.disconnect === "function" : request.op === "advance" ? typeof live.advance === "function" : request.op === "flipTo" ? typeof live.flipTo === "function" : request.op === "failRun" ? typeof live.failRun === "function" : true;
+    if (!supported) throw new Error(`The installed test deck does not support ${request.op}.`);
+  }
   switch (request.op) {
     case "load": {
       loaded = await loadDeck(request.project, request.bundleFile);
@@ -98,12 +123,19 @@ async function answer(request: Request): Promise<unknown> {
       }));
       return { sources };
     }
+    case "inspectSource": {
+      const deck = theDeck();
+      if (deck.inspectSource === undefined) throw new Error("Missing public source-admission composition.");
+      return deck.inspectSource(sourceAt(request.source), request.keep, request.value);
+    }
     case "start": {
       const deck = theDeck();
       const live = await deck.startDeck(deck.deck, { at: request.at });
       decks.push(live);
       return { deck: decks.length - 1, snapshot: snapshot(deck, live) };
     }
+    case "snapshot":
+      return wholeSnapshot(theDeck(), started(request.deck));
     case "serve":
       await started(request.deck).serve(sourceAt(request.source), request.value);
       break;
@@ -112,6 +144,27 @@ async function answer(request: Request): Promise<unknown> {
       break;
     case "fail":
       await started(request.deck).fail(sourceAt(request.source), request.message);
+      break;
+    case "disconnect":
+      await started(request.deck).disconnect?.(sourceAt(request.source));
+      break;
+    case "advance":
+      await started(request.deck).advance?.(request.ms);
+      break;
+    case "flipTo":
+      await started(request.deck).flipTo?.(request.page);
+      break;
+    case "dialTurn":
+      await started(request.deck).dial?.(request.number).turn(request.ticks);
+      break;
+    case "dialPress":
+      await started(request.deck).dial?.(request.number).press();
+      break;
+    case "dialHold":
+      await started(request.deck).dial?.(request.number).hold();
+      break;
+    case "failRun":
+      await started(request.deck).failRun?.({ actionName: request.action }, request.message);
       break;
     case "replug":
       await started(request.deck).replug();

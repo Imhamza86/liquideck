@@ -22,6 +22,7 @@
  * drive a deck through this module.
  */
 import { isRecord } from "./scenario.ts";
+import type { SourceInspection } from "./source-inspection.ts";
 
 /** The local time every runner starts a deck at, as the project's own tests start theirs: a Monday morning. */
 export const DECK_AT = "2026-11-02T10:40";
@@ -34,8 +35,10 @@ export type Shape = Readonly<Record<string, unknown>>;
 
 /**
  * A source as the runtime makes it: its name, and the shape it was
- * defined with. A feed also has `keep`, and its shape is one
- * event's, not its data's (its data is the last `keep` events).
+ * defined with. Private stand-ins/wire metadata may also carry `keep`;
+ * actual public Source/Feed faces hide it. Whole-deck admission verifies
+ * kind/retention through public recording readings instead of inferring a
+ * real source is polled from an absent property.
  */
 export interface RuntimeSource {
   readonly name: string;
@@ -63,11 +66,36 @@ export interface RuntimeKey {
   hold(): Promise<void>;
 }
 
+/** A rendered control; its tree retains every drawing layer. */
+export interface RuntimeShown {
+  readonly shows: unknown;
+  readonly texts: readonly string[];
+}
+
+/** The public dial gestures used by the private whole-deck observer. */
+export interface RuntimeDial extends RuntimeShown {
+  press(): Promise<void>;
+  hold(): Promise<void>;
+  turn(ticks: number): Promise<void>;
+}
+
 /** The test deck, as far as a runner drives it (`startDeck` from `@liquideck/testing`). */
 export interface RuntimeTestDeck {
   readonly page: string;
+  /** Whole-deck observer capabilities are optional for existing count-only stand-ins. */
+  disconnect?(feed: RuntimeSource): Promise<void>;
+  advance?(ms: number): Promise<void>;
+  flipTo?(page: string): Promise<void>;
+  dial?(number: number): RuntimeDial;
+  readonly strip?: RuntimeShown;
+  failRun?(action: { readonly actionName: string }, message: string): Promise<void>;
+  /** A separate read captures raw drawing evidence only on a whole-deck-capable transport; ordinary count replies retain their projection contract. */
+  evidence?(): Promise<unknown>;
+
   key(row: number, column: number): RuntimeKey;
   readonly fired: readonly RuntimeFired[];
+  /** Public runtime source/action failure and recovery diagnostics, retained as observations rather than inferred from requests. */
+  readonly logged?: readonly string[];
   serve(source: RuntimeSource, data: unknown): Promise<void>;
   fail(source: RuntimeSource, message: string): Promise<void>;
   /** A feed pushes an event, which the deck receives over the feed's connection. */
@@ -86,6 +114,8 @@ export interface LoadedDeck {
   startDeck(deck: unknown, options: { readonly at: string }): Promise<RuntimeTestDeck>;
   /** The project's `projectTree`. */
   projectTree(tree: unknown): unknown;
+  /** Private mapping admission composes public startDeck/data/emit, without executing fetch/action bodies. */
+  inspectSource?(source: RuntimeSource, keep: number | null, event: unknown): Promise<SourceInspection>;
 }
 
 /** Whether a value is a source the runtime made: a name, a shape and `patch`. */

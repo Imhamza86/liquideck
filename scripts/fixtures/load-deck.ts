@@ -20,6 +20,7 @@ import { build } from "esbuild";
 
 import { isRuntimeSource } from "./deck.ts";
 import type { LoadedDeck } from "./deck.ts";
+import { parseSourceInspection } from "./source-inspection.ts";
 
 /** Every module file under a directory, `.ts` and `.tsx`, declarations and tests left out. */
 async function moduleFiles(dir: string): Promise<string[]> {
@@ -59,6 +60,23 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     `export { default as deck } from ${specifier(deckFile)};`,
     `export { startDeck } from "@liquideck/testing";`,
     `export { projectTree } from "@liquideck/core";`,
+    `import { startDeck as inspectStart } from "@liquideck/testing";`,
+    `import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from "@liquideck/core";`,
+    // Only existing public APIs compose this source-only recording deck.
+    // It is not a question lifecycle, body execution or subject export.
+    `export async function inspectSource(source, keep, event) {`,
+    `  let reading; let clock;`,
+    `  const control = key({ read: (view) => { clock = view.now; return view.data(source); }, show: (value) => { reading = value; return null; } });`,
+    `  const probe = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Source admission", [at(0, 0, control)])] });`,
+    `  const live = await inspectStart(probe, { at: "2026-11-02T10:40" });`,
+    `  const before = reading?.value;`,
+    `  const kind = before === undefined ? "polled" : Array.isArray(before) && before.length === 0 ? "feed" : undefined;`,
+    `  if (kind === undefined) throw new Error("Unexpected initial public source Reading");`,
+    `  let delivered = 0;`,
+    `  if (kind === "feed" && keep !== null) { for (let index = 0; index <= keep; index++) { await live.emit(source, event); delivered++; } }`,
+    `  const after = reading?.value;`,
+    `  return { purpose: "whole-deck-source-admission", at: "2026-11-02T10:40", clock, kind, retained: kind === "feed" ? after.length : null, delivered, before, after };`,
+    `}`,
     ...files.map((file, index) => `import * as m${String(index)} from ${specifier(file)};`),
     `export const modules = [${files.map((_, index) => `m${String(index)}`).join(", ")}];`,
   ].join("\n");
@@ -90,5 +108,10 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     sources,
     startDeck: startDeck as LoadedDeck["startDeck"],
     projectTree: projectTree as LoadedDeck["projectTree"],
+    inspectSource: async (source, keep, event) => {
+      if (!sources.includes(source) || typeof loaded["inspectSource"] !== "function") throw new Error("Source admission requires an actual exported source and the public recording composition.");
+      const inspect = loaded["inspectSource"] as (source: unknown, keep: number | null, event: unknown) => Promise<unknown>;
+      return parseSourceInspection(await inspect(source, keep, event));
+    },
   };
 }

@@ -23,6 +23,8 @@
  * child breaking its protocol, never data.
  */
 
+import { pictureEvidence } from "./picture-evidence.ts";
+
 import { PAGE } from "../fixtures/deck.ts";
 import type { ProjectionJson, RuntimeFired, Shape } from "../fixtures/deck.ts";
 
@@ -171,6 +173,7 @@ export type Request =
       readonly bundleFile: string;
     }
   | { readonly id: number; readonly op: "start"; readonly at: string }
+  | { readonly id: number; readonly op: "inspectSource"; readonly source: number; readonly keep: number | null; readonly value: unknown }
   | {
       readonly id: number;
       readonly op: "serve" | "emit";
@@ -185,7 +188,13 @@ export type Request =
       readonly source: number;
       readonly message: string;
     }
-  | { readonly id: number; readonly op: "replug"; readonly deck: number }
+  | { readonly id: number; readonly op: "disconnect"; readonly deck: number; readonly source: number }
+  | { readonly id: number; readonly op: "replug" | "snapshot"; readonly deck: number }
+  | { readonly id: number; readonly op: "advance"; readonly deck: number; readonly ms: number }
+  | { readonly id: number; readonly op: "flipTo"; readonly deck: number; readonly page: string }
+  | { readonly id: number; readonly op: "dialPress" | "dialHold"; readonly deck: number; readonly number: number }
+  | { readonly id: number; readonly op: "dialTurn"; readonly deck: number; readonly number: number; readonly ticks: number }
+  | { readonly id: number; readonly op: "failRun"; readonly deck: number; readonly action: string; readonly message: string }
   | {
       readonly id: number;
       readonly op: "tap" | "hold";
@@ -203,12 +212,39 @@ export type Request =
  * @throws Error when the line is not a request.
  */
 export function parseRequest(line: string): Request {
+  if (line.length > MAX_MESSAGE_CHARS) throw new Error("Request exceeds the message limit.");
   const raw: unknown = JSON.parse(line);
-  if (!isPlainObject(raw) || typeof raw["id"] !== "number" || typeof raw["op"] !== "string") {
-    throw new Error("a request needs an id and an op.");
+  if (!isPlainObject(raw)) throw new Error("A request must be an object.");
+  wholeNumber(raw["id"], "request.id");
+  const op = raw["op"];
+  const fields: Record<string, readonly string[]> = {
+    load: ["project", "bundleFile"], start: ["at"], inspectSource: ["source", "keep", "value"], serve: ["deck", "source", "value"], emit: ["deck", "source", "value"],
+    fail: ["deck", "source", "message"], disconnect: ["deck", "source"], replug: ["deck"], snapshot: ["deck"], tap: ["deck", "row", "column"], hold: ["deck", "row", "column"],
+    advance: ["deck", "ms"], flipTo: ["deck", "page"], dialPress: ["deck", "number"], dialHold: ["deck", "number"],
+    dialTurn: ["deck", "number", "ticks"], failRun: ["deck", "action", "message"],
+  };
+  const expected = typeof op === "string" && Object.hasOwn(fields, op) ? fields[op] : undefined;
+  if (expected === undefined || Object.keys(raw).sort().join(",") !== ["id", "op", ...expected].sort().join(",")) throw new Error("Unknown operation or request fields.");
+  for (const key of expected) {
+    const value = raw[key];
+    if (["deck", "source", "row", "column", "ms"].includes(key)) wholeNumber(value, `request.${key}`);
+    else if (key === "number") {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 6) throw new Error("Dial number must be 1 through 6.");
+    } else if (key === "ticks") {
+      if (typeof value !== "number" || !Number.isSafeInteger(value)) throw new Error("Ticks must be a signed safe integer.");
+    } else if (key === "keep") {
+      if (value !== null && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value >= Number.MAX_SAFE_INTEGER)) throw new Error("Inspected feed retention must be a positive safe count or null for polling.");
+    } else if (key !== "value" && (typeof value !== "string" || value.length === 0)) throw new Error(`request.${key} must be nonempty text.`);
+  }
+  if ((op === "tap" || op === "hold") && (Number(raw["row"]) >= PAGE.rows || Number(raw["column"]) >= PAGE.columns)) throw new Error("Key is outside the page.");
+  if (op === "start") {
+    const at = String(raw["at"]);
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(at);
+    const utc = new Date(`${at}${at.length === 16 ? ":00" : ""}.000Z`);
+    if (match === null || !Number.isFinite(utc.getTime()) || !utc.toISOString().startsWith(at)) throw new Error("Start requires a valid local ISO date without a zone.");
   }
   const request = raw as unknown as Request;
-  return request.op === "serve" || request.op === "emit" ? { ...request, value: decodeValue(request.value) } : request;
+  return request.op === "serve" || request.op === "emit" || request.op === "inspectSource" ? { ...request, value: decodeValue(request.value) } : request;
 }
 
 // ---------------------------------------------------------------- replies
@@ -244,6 +280,16 @@ export interface Snapshot {
   readonly page: string;
   readonly keys: readonly WireKey[];
   readonly fired: readonly RuntimeFired[];
+  /** Actual public test-deck diagnostics; legacy count-only snapshots may omit them. */
+  readonly logged?: readonly string[];
+  /** Complete trees of keys, dial slices and the strip overlay; absent for legacy count-only children. */
+  readonly pictures?: {
+    readonly keys: readonly unknown[];
+    readonly dials: readonly unknown[];
+    readonly strip: unknown;
+    /** Public surface summaries come from the child's installed runtime, never fabricated by the facade. */
+    readonly controls: { readonly dials: readonly WireKey[]; readonly strip: WireKey };
+  };
 }
 
 /** A reply the child writes: the request's `id`, and its value or the error it met. */
@@ -402,7 +448,7 @@ function parseFired(value: unknown, where: string): RuntimeFired {
  * @throws Error naming what is wrong.
  */
 export function parseSnapshot(value: unknown, where = "a snapshot"): Snapshot {
-  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "fired,keys,page") {
+  if (!isPlainObject(value) || !["fired,keys,page", "fired,keys,page,pictures", "fired,keys,logged,page", "fired,keys,logged,page,pictures"].includes(Object.keys(value).sort().join(","))) {
     return malformed(where, "{ page, keys, fired }");
   }
   const { page, keys, fired } = value;
@@ -415,20 +461,44 @@ export function parseSnapshot(value: unknown, where = "a snapshot"): Snapshot {
   if (!Array.isArray(fired)) {
     return malformed(`${where}.fired`, "a list");
   }
+  const parsedKeys = keys.map((key: unknown, index) => parseControl(key, `${where}.keys[${String(index)}]`));
+  const pictures = value["pictures"] === undefined ? undefined : parsePictures(value["pictures"]);
+  if (pictures !== undefined) {
+    for (const control of [...parsedKeys, ...pictures.controls.dials, pictures.controls.strip]) validateWholeProjection(control);
+  }
   return {
     page,
-    keys: keys.map((key: unknown, index) => {
-      const at = `${where}.keys[${String(index)}]`;
-      if (!isPlainObject(key) || Object.keys(key).sort().join(",") !== "shows,texts") {
-        return malformed(at, "{ texts, shows }");
-      }
-      return {
-        texts: strings(key["texts"], `${at}.texts`),
-        shows: parseShows(key["shows"], `${at}.shows`),
-      };
-    }),
+    ...(value["logged"] === undefined ? {} : { logged: strings(value["logged"], `${where}.logged`) }),
+    keys: parsedKeys,
     fired: fired.map((each: unknown, index) => parseFired(each, `${where}.fired[${String(index)}]`)),
+    ...(pictures === undefined ? {} : { pictures }),
   };
+}
+
+/** Whole-deck pictures require valid semantic summary values; legacy count projections retain their existing wire contract. */
+function validateWholeProjection(control: WireKey): void {
+  const shows = control.shows;
+  if (shows === null || !("projection" in shows)) return;
+  const { glow, moves } = shows.projection;
+  if (!Number.isFinite(glow) || (moves !== null && [moves.period, moves.duration].some((number) => number !== null && !Number.isFinite(number)))) throw new Error("Whole-deck projection values must be finite.");
+  if (moves?.start !== undefined && moves.start !== null) {
+    const start = new Date(moves.start);
+    if (!Number.isFinite(start.getTime()) || start.toISOString() !== moves.start) throw new Error("Whole-deck projection motion requires a valid canonical date.");
+  }
+}
+
+/** Every control shares the same closed public text/projection read shape. */
+function parseControl(value: unknown, where: string): WireKey {
+  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "shows,texts") return malformed(where, "{ texts, shows }");
+  return { texts: strings(value["texts"], `${where}.texts`), shows: parseShows(value["shows"], `${where}.shows`) };
+}
+
+/** A complete set of rendered surfaces, never a partial first-paint substitute. */
+function parsePictures(value: unknown): NonNullable<Snapshot["pictures"]> {
+  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "controls,dials,keys,strip" || !Array.isArray(value["keys"]) || value["keys"].length !== PAGE.rows * PAGE.columns || !Array.isArray(value["dials"]) || value["dials"].length !== 6) throw new Error("Malformed whole-deck pictures.");
+  const controls = value["controls"];
+  if (!isPlainObject(controls) || Object.keys(controls).sort().join(",") !== "dials,strip" || !Array.isArray(controls["dials"]) || controls["dials"].length !== 6) throw new Error("Malformed whole-deck surface reads.");
+  return { keys: value["keys"].map((tree: unknown) => pictureEvidence(tree)), dials: value["dials"].map((tree: unknown) => pictureEvidence(tree)), strip: pictureEvidence(value["strip"]), controls: { dials: controls["dials"].map((control: unknown, index) => parseControl(control, `dial ${String(index + 1)}`)), strip: parseControl(controls["strip"], "strip") } };
 }
 
 /**

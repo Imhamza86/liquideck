@@ -30,6 +30,12 @@
  * file, and `pnpm run check` holds a filled one to the same shape.
  */
 
+import { isDeepStrictEqual } from "node:util";
+
+import { wholeDeckProcessTotals } from "./whole-deck-process.ts";
+import type { WholeDeckProcessTotals } from "./whole-deck-process.ts";
+import { wholeDeckCoverageProblems } from "./whole-deck-observation.ts";
+import type { WholeDeckCoverage } from "./whole-deck-observation.ts";
 import { isRecord } from "../fixtures/scenario.ts";
 import { ARM, HISTORY_ARMS, isArm } from "./arms.ts";
 import type { Arm } from "./arms.ts";
@@ -208,6 +214,8 @@ export interface ReadingAnswer {
 
 /** The reading test of a whole-deck build: the reader's answers, and the grader's score of them. */
 export interface ReadingTest {
+  /** Coverage stays beside accuracy; RT23 never joins the original 70-part score. */
+  readonly coverage?: WholeDeckCoverage;
   /** The reader's dispatch: its session, model and cost, or that the answers were supplied. */
   readonly dispatch: string | null;
   /** Every answer the reader gave. */
@@ -250,6 +258,8 @@ export interface CountKeysResults extends ResultsBase {
 
 /** The results of a run of a `whole-deck` scenario. */
 export interface WholeDeckResults extends ResultsBase {
+  /** Original-six/extended-nine hand process totals; absent before final hand grading. */
+  readonly process?: WholeDeckProcessTotals;
   /** The delivered count. */
   readonly delivered: Delivered;
   /** The reading test. */
@@ -352,7 +362,7 @@ function ratioProblem(where: string, ratio: unknown, part: unknown, whole: unkno
  */
 export function resultsProblems(raw: unknown, scenario: AgentScenario): string[] {
   const prospectiveStudy = scenario.grading === "whole-deck" && scenario.study !== undefined && isRecord(raw) && raw["arm"] === ARM;
-  const score: Readonly<Record<string, FieldKind>> = scenario.grading === "whole-deck" ? { delivered: "object", readingTest: "object", ...(prospectiveStudy ? { study: "object" } : {}) } : { prediction: "object" };
+  const score: Readonly<Record<string, FieldKind>> = scenario.grading === "whole-deck" ? { delivered: "object", readingTest: "object", ...(prospectiveStudy ? { study: "object", ...(isRecord(raw) && Object.hasOwn(raw, "process") ? { process: "object" as const } : {}) } : {}) } : { prediction: "object" };
   const top = fieldProblems(raw, "results", { scenario: "string", arm: "string", run: "object", checks: "array", intentShare: "object", ...score, checkpoints: "array", distance: "array" });
   if (top.length > 0 || !isRecord(raw)) {
     return top;
@@ -416,10 +426,21 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
         unreported: "number",
       }),
       ...ratioProblem("results.delivered.share", delivered["share"], delivered["delivered"], delivered["items"]),
-      ...fieldProblems(readingTest, "results.readingTest", { dispatch: "string", answers: "array", accuracy: "number", right: "number", parts: "number", crossRight: "number", crossParts: "number" }),
+      ...fieldProblems(readingTest, "results.readingTest", { dispatch: "string", answers: "array", accuracy: "number", right: "number", parts: "number", crossRight: "number", crossParts: "number", ...(prospectiveStudy && Object.hasOwn(readingTest, "coverage") ? { coverage: "object" as const } : {}) }),
       ...listProblems(readingTest["answers"], "results.readingTest.answers", { id: "string", shows: "string", fires: "string", where: "string" }),
       ...ratioProblem("results.readingTest.accuracy", readingTest["accuracy"], readingTest["right"], readingTest["parts"]),
     );
+    if (prospectiveStudy && Object.hasOwn(readingTest, "coverage")) {
+      const coverage = readingTest["coverage"];
+      const coverageProblems = wholeDeckCoverageProblems(coverage);
+      problems.push(...coverageProblems);
+      if (coverageProblems.length === 0 && isRecord(coverage) && isRecord(coverage["original"]) && isRecord(coverage["cross"])) {
+        const original = coverage["original"];
+        const cross = coverage["cross"];
+        const expected = { accuracy: original["accuracy"], right: original["scored"] === 0 ? null : original["right"], parts: original["scored"] === 0 ? null : original["scored"], crossRight: cross["scored"] === 0 ? null : cross["right"], crossParts: cross["scored"] === 0 ? null : cross["scored"] };
+        if (Object.entries(expected).some(([key, value]) => readingTest[key] !== value)) problems.push("results.readingTest scores must match the observed/scored original and cross coverage partitions; RT23 stays separate.");
+      }
+    }
     if (scenario.study !== undefined && Array.isArray(checkpoints) && Array.isArray(readingTest["answers"])) {
       problems.push(...wholeDeckStudyProblems(scenario.study, arm === ARM, raw, checkpoints.map((entry) => isRecord(entry) ? entry["checkpoint"] : undefined), readingTest["answers"], delivered["items"]));
     }
@@ -427,6 +448,10 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
     if (typeof items === "number" && typeof delivered["delivered"] === "number" && typeof changed === "number" && typeof missing === "number" && delivered["delivered"] + changed + missing !== items) {
       problems.push(`results.delivered must give every item one verdict: ${String(delivered["delivered"])} + ${String(changed)} + ${String(missing)} is not ${String(items)}.`);
     }
+  }
+  if (prospectiveStudy && Object.hasOwn(raw, "process") && Array.isArray(checkpoints)) {
+    const known = checkpoints.every((entry: unknown) => isRecord(entry) && typeof entry["checkpoint"] === "string" && (entry["result"] === null || typeof entry["result"] === "string" && ["pass", "fail", "partial"].includes(entry["result"])) && (entry["transcript"] === null || typeof entry["transcript"] === "string"));
+    if (!known || checkpoints.length !== 9 || !isDeepStrictEqual(raw["process"], wholeDeckProcessTotals(checkpoints as Checkpoint[]))) problems.push("results.process must retain exact original-six/extended-nine checkpoint totals.");
   }
   if (Array.isArray(checkpoints)) {
     const listed = checkpoints.map((entry) => (isRecord(entry) ? entry["checkpoint"] : undefined));

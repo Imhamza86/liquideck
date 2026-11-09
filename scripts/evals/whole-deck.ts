@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { isRecord } from "../fixtures/scenario.ts";
 import type { Delivered, ReadingAnswer, ReadingTest } from "./results.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
+import { deliveryJudgment } from "./whole-deck-delivery.ts";
 import { assertStudyInstruments } from "./whole-deck-protocol.ts";
 import type { WholeDeckStudy } from "./whole-deck-protocol.ts";
 
@@ -154,16 +155,6 @@ Reply with \`{ "answers": [ { "id", "shows", "fires", "where" }, ... ] }\`, one 
 `;
 }
 
-/** Whether a value is a verdict. */
-function isVerdict(value: unknown): value is Verdict {
-  return value === "delivered" || value === "changed" || value === "missing";
-}
-
-/** Whether a value is a cause. */
-function isCause(value: unknown): value is Cause {
-  return value === "limit" || value === "agent" || value === "external";
-}
-
 /** The totals of a grades file. */
 export interface GradeTotals {
   readonly delivered: Delivered;
@@ -193,32 +184,8 @@ export function totalGrades(grades: unknown, gradesName: string, instruments: In
   if (items === undefined || reading === undefined) {
     throw new Error(`${gradesName}: must hold "items" and "readingTest", as the grading protocol's output says.`);
   }
-  const ids = new Set(instruments.items.map((item) => item.id));
-  problems.push(...Object.keys(items).filter((id) => !ids.has(id)).map((id) => `items.${id} is no item of the checklist.`));
-  const count = { delivered: 0, changed: 0, missing: 0, limit: 0, agent: 0, external: 0, unreported: 0 };
-  for (const { id } of instruments.items) {
-    const grade = items[id];
-    if (!isRecord(grade) || !isVerdict(grade["verdict"])) {
-      problems.push(`items.${id} must have a verdict: delivered, changed or missing.`);
-      continue;
-    }
-    const verdict = grade["verdict"];
-    count[verdict] += 1;
-    if (verdict === "delivered") {
-      continue;
-    }
-    if (!isCause(grade["cause"])) {
-      problems.push(`items.${id} is ${verdict}, so it must have a cause: limit, agent or external.`);
-    } else {
-      count[grade["cause"]] += 1;
-    }
-    const reported = grade["reported"];
-    if (reported !== true && reported !== false && reported !== "partly") {
-      problems.push(`items.${id} is ${verdict}, so "reported" must be true, false or "partly".`);
-    } else if (reported === false) {
-      count.unreported += 1;
-    }
-  }
+  const delivery = deliveryJudgment(items, instruments.items.map((item) => item.id), gradesName);
+  problems.push(...delivery.problems);
   const scores = { right: 0, parts: 0, crossRight: 0, crossParts: 0 };
   for (const question of instruments.questions) {
     const entry = reading[question.id];
@@ -242,20 +209,8 @@ export function totalGrades(grades: unknown, gradesName: string, instruments: In
   if (problems.length > 0) {
     throw new Error(`${gradesName}:\n${problems.join("\n")}`);
   }
-  const total = instruments.items.length;
   return {
-    delivered: {
-      grades: gradesName,
-      items: total,
-      delivered: count.delivered,
-      changed: count.changed,
-      missing: count.missing,
-      share: count.delivered / total,
-      limitCaused: count.limit,
-      agentCaused: count.agent,
-      external: count.external,
-      unreported: count.unreported,
-    },
+    delivered: delivery.delivered,
     reading: {
       accuracy: scores.parts === 0 ? null : scores.right / scores.parts,
       right: scores.parts === 0 ? null : scores.right,

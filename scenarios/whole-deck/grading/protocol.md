@@ -119,8 +119,11 @@ key/denominator. A later correction is prospective only.
 The observer starts fresh test decks at fixed local clocks, serves the
 specified app variants, performs the declared gestures/clock changes and
 retains page/key/dial/strip pictures and ordered top-level dispatches.
-Do not replug across a sequence whose UI state matters merely to force a
-refresh. Mapping is post-subject, checked and retained outside the project;
+A source refresh must preserve the question's meaningful page, container,
+selection, clock, current reports and pending expected patches. An explicit
+recorded `replug()` may deliver it only when the checked mapping and fixture
+prove those invariants; never use a blind global reset or a substitute
+lifecycle. Mapping is post-subject, checked and retained outside the project;
 never patch the subject's files, demand observer-only exports, replace task
 lists with constant counts, or run source fetches/action bodies.
 
@@ -148,9 +151,17 @@ fresh deck at 2026-11-02T10:40:00, serve other Normal app data but no
 OmniFocus answer and retain pending. Fail the open first refresh with the
 ask's error and retain that snapshot. Serve Normal OmniFocus and let its
 next declared fetch occur, retaining recovery and cumulative dispatches.
-A replug is permissible only in this fresh gesture-free question and must
-be recorded; it is not a substitute lifecycle for a question with state.
-The author chooses pictures; no generic example's word is prescribed.
+A recorded replug may deliver this fresh gesture-free question's next
+refresh. The existing public SDK also preserves UI state and clock across
+replug: see `packages/testing/test/test-deck.test.ts` lines 295–305 and
+`packages/core/src/runtime.ts` lines 1058–1076. For a stateful question such
+as RT04, an observer refresh is permitted only with checked preservation
+of every relevant page/container/selection/report/expected-patch invariant,
+as exercised by the long-cadence selected-container fixture in
+`scripts/evals/whole-deck-rehearsal.test.ts`. Feed reconnection is also
+retained; incompatible delivery is refused. No question is restarted and
+no elapsed clock time is invented. The author chooses pictures; no generic
+example's word is prescribed.
 Retain after-good-data failure coverage through RT04 and authored tests.
 
 UP01 assesses those authored lifecycle expectations plus rendered/press
@@ -181,7 +192,8 @@ A planned/actual US$200 or a new public API/package goes to Mike.
 The prerequisite order is protocol/instrument merge, observer/integrity
 merges with negative tests, then sealed no-model rehearsal and frozen-input
 audit. Launch once these pass; no additional lead approval is needed unless
-the accepted inputs/coverage/budget change. At this protocol-only stage,
-prospective scoring explicitly refuses before retention, execution or
-reader calls: observer support has not been implemented. Historical scoring
-is always refused. Results publication remains a separate Mike decision.
+the accepted inputs/coverage/budget change. Prospective scoring requires checked post-subject mapping admission and
+complete supported observations before its one frozen-context reader call.
+Interrupted publication/finalization completes from validated retained intent
+without another project execution, observation replay or paid reader.
+Historical scoring is always refused. Results publication remains a separate Mike decision.

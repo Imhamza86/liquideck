@@ -72,7 +72,7 @@ export const SYSTEM_READS = {
 } as const;
 
 /** The scorer's modules the sealed child runs, from this repository's root: `scoring-child.ts` and everything it imports. */
-export const CHILD_MODULES = ["scripts/evals/scoring-child.ts", "scripts/evals/wire.ts", "scripts/fixtures/deck.ts", "scripts/fixtures/load-deck.ts", "scripts/fixtures/scenario.ts"] as const;
+export const CHILD_MODULES = ["scripts/fixtures/source-inspection.ts", "scripts/evals/picture-evidence.ts", "scripts/evals/scoring-child.ts", "scripts/evals/wire.ts", "scripts/fixtures/deck.ts", "scripts/fixtures/load-deck.ts", "scripts/fixtures/scenario.ts"] as const;
 
 /** Where a sealed process may read, write and run programs, every path as the operating system resolves it. */
 export interface SealedPlaces {

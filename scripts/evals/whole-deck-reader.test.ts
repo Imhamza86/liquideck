@@ -169,3 +169,37 @@ it("binds the dispatched question prompt and scope digest to preparation instead
   await expect(dispatchReader(paths, "sentinel-model", `${prompt}\nUnexpected grader answer.`, {}, scope)).rejects.toThrow(/frozen reader prompt/);
   expect(runClaude).not.toHaveBeenCalled();
 });
+
+it("retains a failed native reader's output/cost and rejects a second launch without overwriting evidence", async () => {
+  const paths = await layout();
+  const scenario = await readAgentScenario(join(ROOT, "scenarios", "whole-deck"));
+  if (scenario.grading !== "whole-deck") throw new Error("whole-deck required");
+  const { freezeWholeDeckReader } = await import("./whole-deck-reader.ts");
+  const scope = await freezeWholeDeckReader(paths, scenario);
+  const prompt = readingPrompt((await readInstruments(scenario)).questions);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sentinel-not-a-credential");
+  vi.mocked(runClaude).mockResolvedValueOnce({ code: 1, stdout: '{"total_cost_usd":0.37,"is_error":true}', stderr: "sentinel failed native reader" });
+  await expect(dispatchReader(paths, "sentinel-model", prompt, {}, scope)).rejects.toThrow(/sentinel failed native reader/);
+  expect(await readFile(join(paths.reader, "result.json"), "utf8")).toBe('{"total_cost_usd":0.37,"is_error":true}');
+  expect(await readFile(join(paths.reader, "stderr.txt"), "utf8")).toBe("sentinel failed native reader");
+  expect(JSON.parse(await readFile(join(paths.reader, "native-output.json"), "utf8"))).toMatchObject({ code: 1 });
+  const attempt = await readFile(join(paths.reader, "dispatch-attempt.json"));
+  const result = await readFile(join(paths.reader, "result.json"));
+  await expect(dispatchReader(paths, "sentinel-model", prompt, {}, scope)).rejects.toThrow(/already.*reader|reader.*already/i);
+  expect(runClaude).toHaveBeenCalledOnce();
+  expect(await readFile(join(paths.reader, "dispatch-attempt.json"))).toEqual(attempt);
+  expect(await readFile(join(paths.reader, "result.json"))).toEqual(result);
+});
+
+it("refuses a conflicting native-output destination before the counted sentinel reader is called", async () => {
+  const paths = await layout();
+  const scenario = await readAgentScenario(join(ROOT, "scenarios", "whole-deck"));
+  if (scenario.grading !== "whole-deck") throw new Error("whole-deck required");
+  const { freezeWholeDeckReader } = await import("./whole-deck-reader.ts");
+  const scope = await freezeWholeDeckReader(paths, scenario);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sentinel-not-a-credential");
+  await writeFile(join(paths.reader, "result.json"), "retained old native output must not be overwritten");
+  await expect(dispatchReader(paths, "sentinel-model", readingPrompt((await readInstruments(scenario)).questions), {}, scope)).rejects.toThrow();
+  expect(runClaude).not.toHaveBeenCalled();
+  expect(await readFile(join(paths.reader, "result.json"), "utf8")).toBe("retained old native output must not be overwritten");
+});
