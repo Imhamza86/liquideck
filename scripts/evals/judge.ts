@@ -71,12 +71,16 @@ function why(error: unknown): string {
  * @param scenario - The scenario.
  * @param runner - Runs the project's code: the sealed runner for a run.
  * @returns The deck, when it loads, with the keys found; and every verdict.
+ * The original load error is retained separately because a later broken-wire
+ * verdict replaces the keys verdict without explaining the original load.
  */
-export async function judgeProject(paths: RunPaths, scenario: AgentScenario, runner: ProjectRunner): Promise<{ deck: JudgedDeck | undefined; checks: CheckVerdict[] }> {
+export async function judgeProject(paths: RunPaths, scenario: AgentScenario, runner: ProjectRunner): Promise<{ deck: JudgedDeck | undefined; checks: CheckVerdict[]; loadError: string | undefined }> {
   const checks: CheckVerdict[] = [];
   checks.push(checkDiffInScope(await changedPaths(paths.baseline, paths.project), scenario.allowedPaths));
   checks.push(await checkProjectPlaces(paths.project));
   let deck: JudgedDeck | undefined;
+  // Diagnostic cause is independent of the verdict's later trust decision.
+  let loadError: string | undefined;
   try {
     // Loaded in the scoring zone too, so what a deck's modules make as they load (an Intl.DateTimeFormat, a date) is made in that zone.
     const loaded = await inScoringZone(() => runner.loadDeck());
@@ -87,7 +91,8 @@ export async function judgeProject(paths: RunPaths, scenario: AgentScenario, run
     }
     deck = { loaded, located };
   } catch (error: unknown) {
-    checks.push({ check: "keys", ok: false, message: `keys: the deck could not be loaded: ${why(error)}` });
+    loadError = why(error);
+    checks.push({ check: "keys", ok: false, message: `keys: the deck could not be loaded: ${loadError}` });
   }
   const broken = runner.broken;
   if (broken !== undefined) {
@@ -96,7 +101,7 @@ export async function judgeProject(paths: RunPaths, scenario: AgentScenario, run
   }
   checks.push(await checkTests(runner));
   checks.push(await checkReach(paths, scenario.realApp));
-  return { deck, checks };
+  return { deck, checks, loadError };
 }
 
 /**

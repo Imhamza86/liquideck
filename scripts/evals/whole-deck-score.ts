@@ -20,6 +20,7 @@ import type { RunPaths, RunRecord } from "./run-dir.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
 import { openSealedRunner } from "./sealed-runner.ts";
 import { assertObserverCwd, assertSubjectUnchanged } from "./subject-end.ts";
+import { retainWholeDeckLoadChecks } from "./whole-deck-diagnostics.ts";
 import { readWholeDeckMapping } from "./whole-deck-mapping.ts";
 import { parseWholeDeckObservations, wholeDeckCoverage } from "./whole-deck-observation.ts";
 import { observeWholeDeck } from "./whole-deck-observer.ts";
@@ -103,7 +104,9 @@ export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenari
   try {
     const runner = await openSealedRunner(paths);
     try {
-      const { deck, checks } = await judgeProject(paths, scenario, runner);
+      const judged = await judgeProject(paths, scenario, runner);
+      await retainWholeDeckLoadChecks(paths, end, judged, digest(attempt), await runner.diagnostics());
+      const { deck, checks } = judged;
       await assertSubjectUnchanged(paths, end);
       assertRunnerHealthy(runner);
       if (deck === undefined) throw new Error("The whole deck could not be loaded, so no reading truth is available.");

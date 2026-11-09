@@ -103,3 +103,20 @@ minus or plus with its operand as one witness. The unsigned operand of a
 negative literal is not independently admitted. This is bounded AST parsing;
 quoted source remains inert. No reader material, question, denominator or
 historical result changes, and no frozen study is executed or rescored.
+
+### Instrument change: 2026-11-09 — retain load/check diagnostics
+
+Completed whole-deck checks now leave an exclusive diagnostic-only packet before
+later integrity, load or mapping rejection. It records the frozen source-end
+identity, run-record and scoring-attempt digests (null for a standalone check),
+load status, original load error and every completed verdict. A later broken
+runner verdict cannot erase the original load cause. Retained packets cannot be
+overwritten or used to trigger another scoring execution, and are protected from
+result publication. Sealed child diagnostics keep the existing bounded combined
+output tail and available exit status separately from the first protocol failure;
+a broken wire joins its already-owned child close before taking that snapshot.
+Child output remains untrusted and cannot change verdicts. The internal
+retention helper only writes supplied evidence;
+it authorizes no load/check replay. Grading, observations, reader material,
+questions, denominators and historical results are unchanged. This prospective
+repair uses synthetic failures only; it neither explains nor re-executes032.
