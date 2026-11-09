@@ -170,7 +170,9 @@ const RUN_SETTINGS_ONLY = ["--setting-sources", "user", "--strict-mcp-config"] a
  * The environment for the agent's session: {@link sessionEnv} under the
  * agent's configuration directory and home, with the session's temporary
  * root (`CLAUDE_CODE_TMPDIR`), the run's own, where its sandboxed commands'
- * `TMPDIR` lies.
+ * `TMPDIR` lies. Print-mode subjects wait for permitted background work
+ * without Claude Code's implicit idle ceiling; this is a process-local
+ * completion policy, independent of the reader and inherited environment.
  *
  * @param paths - The run.
  * @param from - The supervisor's environment.
@@ -179,7 +181,7 @@ const RUN_SETTINGS_ONLY = ["--setting-sources", "user", "--strict-mcp-config"] a
  * @throws Error when the supervisor's environment holds no credential.
  */
 export function agentSessionEnv(paths: RunPaths, from: NodeJS.ProcessEnv = process.env, execPath: string = process.execPath): Record<string, string> {
-  return { ...sessionEnv(paths.agentConfig, paths.agentHome, from, execPath), CLAUDE_CODE_TMPDIR: paths.agentTmp };
+  return { ...sessionEnv(paths.agentConfig, paths.agentHome, from, execPath), CLAUDE_CODE_TMPDIR: paths.agentTmp, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0" };
 }
 
 /**

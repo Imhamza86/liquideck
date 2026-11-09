@@ -96,3 +96,47 @@ it("invalidates prior scoring when a fully prepared turn reaches its launcher", 
   expect(isolated.launch).toHaveBeenCalledOnce();
   await expect(assertSubjectUnchanged(paths, end)).resolves.toBeUndefined();
 });
+
+it("records only the closed turn's final cumulative result, freezes finished background output, and resumes the same session for sentence two", async () => {
+  const { paths } = await scoredSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const { readAgentScenario } = await import("./scenario.ts");
+  const scenario = await readAgentScenario(join(OBSERVER_CWD, "scenarios", "omnifocus-counts"));
+  isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "1" };
+  const artifact = join(paths.project, "finished.txt");
+  isolated.launch.mockImplementation(async (_args, options) => {
+    expect(options.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"]).toBe("0");
+    const index = isolated.launch.mock.calls.length;
+    const messages = [
+      { type: "system", subtype: "init", session_id: "same-sentinel-session", claude_code_version: "fake-only", model: scenario.model, plugins: [], mcp_servers: [] },
+      { type: "result", result: "still building", total_cost_usd: index, num_turns: 1, is_error: false },
+    ];
+    for (const message of messages) { expect(options.onLine?.(JSON.stringify(message))).toBe(true); }
+    // A result event is not process close: the source boundary must still describe the earlier project.
+    await expect(readFile(artifact)).rejects.toThrow(/ENOENT/);
+    await writeFile(artifact, `background finished turn ${String(index)}\n`);
+    const final = { type: "result", result: "finished", total_cost_usd: index * 2.5, num_turns: index * 3, is_error: false };
+    expect(options.onLine?.(JSON.stringify(final))).toBe(true);
+    return { code: 0, stdout: [...messages, final].map((message) => JSON.stringify(message)).join("\n") + "\n", stderr: "" };
+  });
+  for (const sentence of [1, 2]) {
+    process.argv = [process.execPath, join(OBSERVER_CWD, "scripts/evals/turn.ts"), paths.dir, "--sentence", String(sentence)];
+    await import("./turn.ts");
+    const recorded = await readRunRecord(paths);
+    expect(recorded.turns).toHaveLength(sentence);
+    expect(recorded.turns.at(-1)).toMatchObject({ line: scenario.sentences[sentence - 1], costUsd: sentence * 2.5, modelTurns: sentence * 3, isError: false });
+    expect(recorded.subjectEnd).toBeDefined();
+    if (recorded.subjectEnd !== undefined) { await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).resolves.toBeUndefined(); }
+    expect(await readFile(artifact, "utf8")).toBe(`background finished turn ${String(sentence)}\n`);
+    if (sentence === 1) { await rm(artifact); vi.resetModules(); }
+  }
+  const [first, second] = isolated.launch.mock.calls;
+  expect(first?.[1].input).toBe(scenario.sentences[0]);
+  expect(second?.[1].input).toBe(scenario.sentences[1]);
+  expect(first?.[0]).not.toContain("--resume");
+  expect(second?.[0]).toEqual([...(first?.[0] ?? []), "--resume", "same-sentinel-session"]);
+  const transcript = await readFile(paths.transcript, "utf8");
+  expect(transcript.startsWith("retained transcript\n")).toBe(true);
+  expect(transcript).toContain('"total_cost_usd":2.5');
+  expect(transcript).toContain('"total_cost_usd":5');
+});
