@@ -64,3 +64,17 @@ tests and installed framework declaration rollups without inheriting the
 external model skill, research/handoff material or grader answers. The
 subject's deck-kit and historical/count-key reader inputs are unchanged.
 No paid call or whole-deck observer implementation accompanies this change.
+
+### Instrument change: 2026-11-08 — subject background completion
+
+Prospective subject launches set the process-local
+`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`, so print mode with closed stdin
+waits for permitted background work without its implicit idle ceiling.
+Inherited settings cannot restore that ceiling. The sentence bytes,
+same-session continuation, tools, permissions, model and reader policy stay
+as specified. Completion remains process close; intermediate native result
+events do not freeze the project or replace the final cumulative cost.
+
+The incomplete exploratory attempt remains frozen and unscored. This runner
+repair does not resume it. [The investigation](../../docs/research/print-background-lifecycle.md)
+records the evidence, structured-event detection limits and offline test scope.
