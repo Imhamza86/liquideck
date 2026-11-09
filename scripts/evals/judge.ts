@@ -22,6 +22,7 @@
  * broke its protocol is a failure, and so is every observation.
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -32,6 +33,7 @@ import { isRecord } from "../fixtures/scenario.ts";
 import { changedPaths } from "../fixtures/workdir.ts";
 import { readerArgs, readerReply, runClaude, sessionEnv } from "./claude.ts";
 import { accuracy, scoreQuestion } from "./prediction.ts";
+import { installPublicationFile, readPublicationFile } from "./immutable-file.ts";
 import { checkReach } from "./reach.ts";
 import type { Answer, QuestionResult } from "./prediction.ts";
 import type { CheckVerdict, CountKeysResults, ReadingAnswer, RunFacts, WholeDeckResults } from "./results.ts";
@@ -166,9 +168,34 @@ export async function dispatchReader(paths: RunPaths, model: string, prompt: str
   if (scope !== undefined) await verifyWholeDeckReader(paths, scope, targetPrompt);
   await mkdir(paths.reader, { recursive: true });
   assertObserverCwd();
-  await writeFile(join(paths.reader, "prompt.md"), targetPrompt);
-  const output = await runClaude(readerArgs(paths, model, schema, undefined, scope), { cwd: OBSERVER_CWD, env: { ...sessionEnv(paths.readerConfig, paths.readerHome), ...(scope === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }) }, input: targetPrompt });
-  await writeFile(join(paths.reader, "result.json"), output.stdout);
+  if (scope !== undefined) {
+    // Refuse every conflicting destination before cost, including a native
+    // output left by an interrupted/older attempt without its marker.
+    for (const name of ["dispatch-attempt.json", "prompt.md", "native-output.json", "result.json", "stderr.txt", "launch-error.json"]) {
+      if (await readPublicationFile(join(paths.reader, name)) !== null) throw new Error("This whole-deck reader already has retained native output or a dispatch attempt; another reader call is refused.");
+    }
+    // Native work is one attempt, even when it fails before a parseable
+    // answer. Publication recovery consumes retained bytes, never this call.
+    try {
+      await writeFile(join(paths.reader, "dispatch-attempt.json"), `${JSON.stringify({ contextSha256: scope.contextSha256, promptSha256: createHash("sha256").update(targetPrompt).digest("hex"), model, schema })}\n`, { flag: "wx" });
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("This whole-deck reader already has a retained dispatch attempt; another reader call is refused.", { cause: error });
+      throw error;
+    }
+  }
+  await writeFile(join(paths.reader, "prompt.md"), targetPrompt, scope === undefined ? undefined : { flag: "wx" });
+  const output = await runClaude(readerArgs(paths, model, schema, undefined, scope), { cwd: OBSERVER_CWD, env: { ...sessionEnv(paths.readerConfig, paths.readerHome), ...(scope === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }) }, input: targetPrompt }).catch(async (error: unknown) => {
+    if (scope !== undefined) await writeFile(join(paths.reader, "launch-error.json"), `${JSON.stringify({ error: why(error) })}\n`, { flag: "wx" });
+    throw error;
+  });
+  if (scope === undefined) await writeFile(join(paths.reader, "result.json"), output.stdout);
+  else {
+    // Install the complete native receipt first: even a later per-stream
+    // publication failure retains stdout, stderr, exit and reported cost.
+    await installPublicationFile(join(paths.reader, "native-output.json"), `${JSON.stringify(output)}\n`);
+    await installPublicationFile(join(paths.reader, "result.json"), output.stdout);
+    await installPublicationFile(join(paths.reader, "stderr.txt"), output.stderr);
+  }
   if (output.code !== 0) {
     throw new Error(`the reader's dispatch exited ${String(output.code)}:\n${output.stderr || output.stdout}`);
   }

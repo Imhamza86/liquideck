@@ -413,7 +413,7 @@ observer work; a green authored test is not a substitute for the trace.
 | Existing questions | Delivered sequence and evidence needed |
 | --- | --- |
 | RT01–02, RT11–12 | Claude Normal/Busy and failed-after-Normal; key hold, clock-derived age, visible keys and recorded jump payload. |
-| RT03–04 | Normal task lists, ring/task/Done gestures, expected source patch, stale and Recovers; preserve list/selection lifetimes without replugging across meaningful UI state. |
+| RT03–04 | Normal task lists, ring/task/Done gestures, expected source patch, stale and Recovers; preserve list/selection lifetimes; a recorded source-refresh replug is allowed only under the preservation check below. |
 | RT05 | Normal calendar plus live mic, Meeting/Done gestures; shared mic state and restoration across borrowed row. |
 | RT06, RT09, RT18, RT20 | Dial press/hold/signed turns, strip snapshots, output/light reports and recorded actions, with sequential expected patches. |
 | RT07–08, RT17 | Cross-page key/style/shared data effects and live badges; page changes without resetting UI/source state. |
@@ -422,6 +422,19 @@ observer work; a green authored test is not a substitute for the trace.
 | RT14–16, RT19 | Exact clock advances, shared timer/meeting pictures and recorded dispatches; mark autonomous/nested world-effect parts unobserved under F4 unless actually recorded. |
 | RT22 | Long-title Music data, title/strip projection and motion; support strip snapshot/motion detail rather than only text. |
 | New RT23 | Pending → first failure → first successful report on the same fresh deck, with no reader answer leakage. |
+
+The public SDK's `replug()` refreshes sources and resends images without
+advancing the clock or resetting UI owners: see the
+[replug state-preservation test](../../packages/testing/test/test-deck.test.ts)
+lines 295–305 and [runtime refresh](../../packages/core/src/runtime.ts)
+lines 1058–1076. This corrects the earlier implementation guidance's reset
+assumption, while keeping the question-state invariant. An observer may use
+an explicit retained refresh only when its checked mapping/fixture proves
+all relevant page, container, selection, reports and pending expected patches
+are preserved; feed reconnection is part of that evidence. The
+[long-cadence RT04 fixture](../../scripts/evals/whole-deck-rehearsal.test.ts)
+checks those invariants. Do not restart a question, invent elapsed time or
+use a blind reset to obtain a desired picture; reject incompatible delivery.
 
 The private wire's picture projection currently drops `textOpacity` and
 retains only first paint/outermost motion

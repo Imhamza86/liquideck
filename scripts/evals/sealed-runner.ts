@@ -38,6 +38,7 @@ import type { Duplex } from "node:stream";
 
 import { PAGE } from "../fixtures/deck.ts";
 import type { LoadedDeck, RuntimeFired, RuntimeKey, RuntimeSource, RuntimeTestDeck } from "../fixtures/deck.ts";
+import { parseSourceInspection } from "../fixtures/source-inspection.ts";
 import type { CommandOutput, ProjectRunner } from "../fixtures/project-runner.ts";
 import type { RunPaths } from "./run-dir.ts";
 import { prepareSeal, prepareSealedWork, sealedCommand, sealedEnv } from "./seal.ts";
@@ -213,6 +214,12 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
     const act = async (request: Call): Promise<void> => {
       now = parseSnapshot(await client.call({ ...request, deck }));
     };
+    // Unsupported summaries are a missing capability, not a blank display.
+    // Every ordinary child reply replaces this current read alongside keys.
+    const controls = (): NonNullable<Snapshot["controls"]> => {
+      if (now.controls === undefined) throw new Error("Current surface readings are unavailable from this sealed runtime.");
+      return now.controls;
+    };
     return {
       get page() {
         return now.page;
@@ -220,6 +227,7 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
       get fired(): readonly RuntimeFired[] {
         return now.fired;
       },
+      get logged() { return now.logged ?? []; },
       key: (row: number, column: number): RuntimeKey => {
         if (!Number.isInteger(row) || !Number.isInteger(column) || row < 0 || row >= PAGE.rows || column < 0 || column >= PAGE.columns) {
           throw new RangeError(`there is no key at row ${String(row)}, column ${String(column)} of a ${String(PAGE.rows)} by ${String(PAGE.columns)} page.`);
@@ -242,6 +250,38 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
       emit: (feed, event) => act({ op: "emit", source: indexOf(feed), value: encodeValue(event) }),
       fail: (source, message) => act({ op: "fail", source: indexOf(source), message }),
       replug: () => act({ op: "replug" }),
+      disconnect: (feed) => act({ op: "disconnect", source: indexOf(feed) }),
+      advance: (ms) => act({ op: "advance", ms }),
+      flipTo: (page) => act({ op: "flipTo", page }),
+      failRun: (action, message) => act({ op: "failRun", action: action.actionName, message }),
+      evidence: async () => { await act({ op: "snapshot" }); return parseSnapshot(now); },
+      dial: (number) => {
+        if (!Number.isInteger(number) || number < 1 || number > 6) throw new RangeError("Dial number must be 1 through 6.");
+        return {
+          get shows() {
+            const shown = controls().dials[number - 1]?.shows;
+            if (shown === undefined) throw new Error("The current dial reading is unavailable.");
+            return shown === null ? null : new SealedTree(shown);
+          },
+          get texts() {
+            const dial = controls().dials[number - 1];
+            if (dial === undefined) throw new Error("The current dial reading is unavailable.");
+            return dial.texts;
+          },
+          press: () => act({ op: "dialPress", number }),
+          hold: () => act({ op: "dialHold", number }),
+          turn: (ticks) => act({ op: "dialTurn", number, ticks }),
+        };
+      },
+      get strip() {
+        return {
+          get shows() {
+            const shown = controls().strip.shows;
+            return shown === null ? null : new SealedTree(shown);
+          },
+          get texts() { return controls().strip.texts; },
+        };
+      },
     };
   };
 
@@ -255,6 +295,7 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
       const started = parseStartReply(await client.call({ op: "start", at: options.at }));
       return testDeck(started.deck, started.snapshot);
     },
+    inspectSource: async (source, keep, event) => parseSourceInspection(await client.call({ op: "inspectSource", source: indexOf(source), keep, value: encodeValue(event) })),
     projectTree: (tree) => {
       if (!(tree instanceof SealedTree)) {
         throw new Error("the sealed deck projects only the trees its keys show.");

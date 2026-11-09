@@ -4,14 +4,15 @@
  * or replace conflicting evidence. Fixed artifact names and the caller's
  * bound results path are the only write destinations; journal paths are data.
  */
-import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import type { RunPaths, SubjectEnd } from "./run-dir.ts";
 import { prepareScored } from "./subject-end.ts";
+import { installPublicationFile as install, readPublicationFile as read } from "./immutable-file.ts";
 
 /** Both publication boundaries retain the original and intended result bytes. */
 interface Intent {
@@ -29,35 +30,6 @@ interface Intent {
 
 /** The journal binds exact bytes; formatting changes are conflicts too. */
 function digest(value: string): string { return createHash("sha256").update(value).digest("hex"); }
-
-/** Missing is distinct from empty; symlinks are never publication artifacts. */
-async function read(file: string): Promise<string | null> {
-  const stat = await lstat(file).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  });
-  if (stat === undefined) return null;
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Publication artifacts must be regular files.");
-  const contents = await readFile(file);
-  const text = contents.toString("utf8");
-  if (!Buffer.from(text, "utf8").equals(contents)) throw new Error("Publication artifacts must retain exact UTF-8 bytes.");
-  return text;
-}
-
-/** Stage complete bytes before making them visible; immutable artifacts use an exclusive link. */
-async function install(file: string, data: string, before?: string | null): Promise<void> {
-  const current = await read(file);
-  if (current === data) return;
-  if (before === undefined ? current !== null : current !== before) throw new Error(`Conflicting publication artifact ${file}.`);
-  const temporary = join(dirname(file), `.${basename(file)}.${randomUUID()}.pending`);
-  try {
-    await writeFile(temporary, data, { flag: "wx" });
-    if (before === undefined) await link(temporary, file);
-    else await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
 
 /** Each boundary owns one fixed journal, never a path read from its contents. */
 function journal(paths: RunPaths, kind: Intent["kind"]): string {
@@ -112,11 +84,16 @@ export async function recoverScored(paths: RunPaths, end: SubjectEnd, file: stri
   return true;
 }
 
-/** Bind complete sealed output before its first artifact becomes visible. */
-export async function publishScored(paths: RunPaths, end: SubjectEnd, file: string, results: string, claims: string): Promise<void> {
-  const intent: Intent = { kind: "scoring", subjectEnd: end, runRecordSha256: digest(await readFile(paths.record, "utf8")), resultsFile: resolve(file), before: await read(file), after: results, mechanical: results, claims, proof: await prepareScored(paths, end, file, results, claims), evidence: null };
+/** A composing observer carries its original admitted target bytes through this sealed publication boundary. */
+export async function publishAdmittedScored(paths: RunPaths, end: SubjectEnd, file: string, results: string, claims: string, before: string | null): Promise<void> {
+  const intent: Intent = { kind: "scoring", subjectEnd: end, runRecordSha256: digest(await readFile(paths.record, "utf8")), resultsFile: resolve(file), before, after: results, mechanical: results, claims, proof: await prepareScored(paths, end, file, results, claims), evidence: null };
   await validate(paths, end, file, intent);
   await finish(paths, file, intent);
+}
+
+/** Count scoring admits its target at its existing publication boundary; its caller contract remains unchanged. */
+export async function publishScored(paths: RunPaths, end: SubjectEnd, file: string, results: string, claims: string): Promise<void> {
+  await publishAdmittedScored(paths, end, file, results, claims, await read(file));
 }
 
 /** Recovery derives the same manual judgment from its retained pre-publication input. */

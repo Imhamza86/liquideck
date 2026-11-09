@@ -1,7 +1,7 @@
 /**
  * Command-line entry point for judging a finished run.
  *
- * Usage: `node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>]`
+ * Usage: `node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>] [--mapping <file>]`
  *
  * Runs the checks on the project the agent left and fills the results
  * file's mechanical parts, keeping its hand-scored ones. It first validates
@@ -20,11 +20,11 @@
  * - **count-keys**: observes every prediction question on the test deck,
  *   dispatches the reader once, or reads its answers from `--answers` in the
  *   reader's answer form, and scores each answer.
- * - **whole-deck**: dispatches the reader once on the reading test, or reads
- *   its answers from `--answers`, and records them; with `--grades`, totals
- *   the grades file a grader wrote by the scenario's grading protocol into
- *   the delivered count and the reading test's score. Run it again with
- *   `--grades` (and the recorded answers) once the grades are written.
+ * - **whole-deck**: requires a checked observer `--mapping`, retains every
+ *   supported recording-world part, dispatches the frozen source-only reader
+ *   once (or retains `--answers`), then publishes immutable sealed intent.
+ *   Final hand grading uses `finalize-whole-deck.ts`; recovery never reruns
+ *   observations or a paid reader. Historical inputs remain unscored.
  *
  * The reader's dispatch is a model call under the run's reader
  * configuration, so the shell must hold a credential (see `claude.ts`).
@@ -44,10 +44,11 @@ import { readRunRecord, runPaths } from "./run-dir.ts";
 import { openSealedRunner } from "./sealed-runner.ts";
 import { readAgentScenario } from "./scenario.ts";
 import { assertObserverCwd, assertSubjectUnchanged, beginScoring, recordScored } from "./subject-end.ts";
+import { scoreWholeDeck } from "./whole-deck-score.ts";
 import { READING_ANSWERS_SCHEMA, parseReadingAnswers, readInstruments, readingPrompt, totalGrades } from "./whole-deck.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { answers: { type: "string" }, grades: { type: "string" } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { answers: { type: "string" }, grades: { type: "string" }, mapping: { type: "string" } } });
 const [givenDir, givenResults] = positionals;
 const dir = givenDir === undefined ? undefined : resolve(givenDir);
 const resultsFile = givenResults === undefined ? undefined : resolve(givenResults);
@@ -58,7 +59,7 @@ async function reply(prompt: () => string, schema: unknown, model: string, paths
 }
 
 if (dir === undefined || resultsFile === undefined) {
-  console.error("usage: node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>]");
+  console.error("usage: node scripts/evals/score.ts <run-dir> <results-file> [--answers <file>] [--grades <file>] [--mapping <file>]");
   process.exitCode = 2;
 } else {
   assertObserverCwd();
@@ -82,9 +83,11 @@ if (dir === undefined || resultsFile === undefined) {
     throw new Error(`${resultsFile} uses superseded checkpoint words and cannot be scored again. Past results keep their original words and grades.`);
   }
 
-  // Static grade dispatch cannot supply observed prediction truth. Admission
-  // must refuse before retention, execution or reader cost can be incurred.
-  if (scenario.grading === "whole-deck" && scenario.study !== undefined) throw new Error("The whole-deck observer prerequisite is not implemented; prospective scoring is unavailable.");
+  if (scenario.grading === "whole-deck" && scenario.study !== undefined) {
+    if (values.grades !== undefined) throw new Error("Final whole-deck hand grades follow sealed scoring; use finalize-whole-deck.ts with retained evidence.");
+    await scoreWholeDeck(paths, record, scenario, results as WholeDeckResults, resultsFile, { ...(values.mapping === undefined ? {} : { mappingFile: resolve(values.mapping) }), ...(values.answers === undefined ? {} : { answersFile: resolve(values.answers) }) });
+  } else {
+    if (values.mapping !== undefined) throw new Error("--mapping belongs only to prospective whole-deck observation.");
 
   // Refusals must preserve the original code, receipt and truth. Admit a
   // genuinely new pass before any operation that invalidates or replaces them.
@@ -150,5 +153,6 @@ if (dir === undefined || resultsFile === undefined) {
       await writeFile(join(paths.dir, "window-claims.json"), `${JSON.stringify(pendingWindows, null, 2)}\n`);
       await recordScored(paths, record.subjectEnd, resultsFile);
     }
+  }
   }
 }
