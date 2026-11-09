@@ -282,13 +282,13 @@ export interface Snapshot {
   readonly fired: readonly RuntimeFired[];
   /** Actual public test-deck diagnostics; legacy count-only snapshots may omit them. */
   readonly logged?: readonly string[];
-  /** Complete trees of keys, dial slices and the strip overlay; absent for legacy count-only children. */
+  /** Current public surface summaries accompany ordinary replies without requesting raw drawings. */
+  readonly controls?: { readonly dials: readonly WireKey[]; readonly strip: WireKey };
+  /** Complete trees of keys, dial slices and the strip overlay; present only on an explicit raw-evidence read. */
   readonly pictures?: {
     readonly keys: readonly unknown[];
     readonly dials: readonly unknown[];
     readonly strip: unknown;
-    /** Public surface summaries come from the child's installed runtime, never fabricated by the facade. */
-    readonly controls: { readonly dials: readonly WireKey[]; readonly strip: WireKey };
   };
 }
 
@@ -448,7 +448,7 @@ function parseFired(value: unknown, where: string): RuntimeFired {
  * @throws Error naming what is wrong.
  */
 export function parseSnapshot(value: unknown, where = "a snapshot"): Snapshot {
-  if (!isPlainObject(value) || !["fired,keys,page", "fired,keys,page,pictures", "fired,keys,logged,page", "fired,keys,logged,page,pictures"].includes(Object.keys(value).sort().join(","))) {
+  if (!isPlainObject(value) || ["fired", "keys", "page"].some((key) => !Object.hasOwn(value, key)) || Object.keys(value).some((key) => !["fired", "keys", "page", "logged", "pictures", "controls"].includes(key))) {
     return malformed(where, "{ page, keys, fired }");
   }
   const { page, keys, fired } = value;
@@ -462,15 +462,18 @@ export function parseSnapshot(value: unknown, where = "a snapshot"): Snapshot {
     return malformed(`${where}.fired`, "a list");
   }
   const parsedKeys = keys.map((key: unknown, index) => parseControl(key, `${where}.keys[${String(index)}]`));
+  const controls = Object.hasOwn(value, "controls") ? parseControls(value["controls"]) : undefined;
   const pictures = value["pictures"] === undefined ? undefined : parsePictures(value["pictures"]);
   if (pictures !== undefined) {
-    for (const control of [...parsedKeys, ...pictures.controls.dials, pictures.controls.strip]) validateWholeProjection(control);
+    if (controls === undefined) throw new Error("Whole-deck pictures require actual current surface summaries.");
+    for (const control of [...parsedKeys, ...controls.dials, controls.strip]) validateWholeProjection(control);
   }
   return {
     page,
     ...(value["logged"] === undefined ? {} : { logged: strings(value["logged"], `${where}.logged`) }),
     keys: parsedKeys,
     fired: fired.map((each: unknown, index) => parseFired(each, `${where}.fired[${String(index)}]`)),
+    ...(controls === undefined ? {} : { controls }),
     ...(pictures === undefined ? {} : { pictures }),
   };
 }
@@ -493,12 +496,16 @@ function parseControl(value: unknown, where: string): WireKey {
   return { texts: strings(value["texts"], `${where}.texts`), shows: parseShows(value["shows"], `${where}.shows`) };
 }
 
-/** A complete set of rendered surfaces, never a partial first-paint substitute. */
+/** Six dial summaries and the strip are an ordinary current read, with the same projection contract as keys. */
+function parseControls(value: unknown): NonNullable<Snapshot["controls"]> {
+  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "dials,strip" || !Array.isArray(value["dials"]) || value["dials"].length !== 6) throw new Error("Malformed current surface reads.");
+  return { dials: value["dials"].map((control: unknown, index) => parseControl(control, `dial ${String(index + 1)}`)), strip: parseControl(value["strip"], "strip") };
+}
+
+/** Complete raw drawing trees remain an explicit whole-deck evidence read, separate from ordinary summaries. */
 function parsePictures(value: unknown): NonNullable<Snapshot["pictures"]> {
-  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "controls,dials,keys,strip" || !Array.isArray(value["keys"]) || value["keys"].length !== PAGE.rows * PAGE.columns || !Array.isArray(value["dials"]) || value["dials"].length !== 6) throw new Error("Malformed whole-deck pictures.");
-  const controls = value["controls"];
-  if (!isPlainObject(controls) || Object.keys(controls).sort().join(",") !== "dials,strip" || !Array.isArray(controls["dials"]) || controls["dials"].length !== 6) throw new Error("Malformed whole-deck surface reads.");
-  return { keys: value["keys"].map((tree: unknown) => pictureEvidence(tree)), dials: value["dials"].map((tree: unknown) => pictureEvidence(tree)), strip: pictureEvidence(value["strip"]), controls: { dials: controls["dials"].map((control: unknown, index) => parseControl(control, `dial ${String(index + 1)}`)), strip: parseControl(controls["strip"], "strip") } };
+  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "dials,keys,strip" || !Array.isArray(value["keys"]) || value["keys"].length !== PAGE.rows * PAGE.columns || !Array.isArray(value["dials"]) || value["dials"].length !== 6) throw new Error("Malformed whole-deck pictures.");
+  return { keys: value["keys"].map((tree: unknown) => pictureEvidence(tree)), dials: value["dials"].map((tree: unknown) => pictureEvidence(tree)), strip: pictureEvidence(value["strip"]) };
 }
 
 /**

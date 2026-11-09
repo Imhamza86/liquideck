@@ -54,7 +54,7 @@ function controlOf(deck: LoadedDeck, key: RuntimeShown): WireKey {
   }
 }
 
-/** A started deck as it is now. */
+/** Ordinary replies retain current key/surface summaries without applying strict whole-drawing admission to count decks. */
 function snapshot(deck: LoadedDeck, live: RuntimeTestDeck): Snapshot {
   const keys: WireKey[] = [];
   for (let row = 0; row < PAGE.rows; row++) {
@@ -62,7 +62,14 @@ function snapshot(deck: LoadedDeck, live: RuntimeTestDeck): Snapshot {
       keys.push(keyOf(deck, live, row, column));
     }
   }
-  return { page: live.page, keys, fired: live.fired.map(firedJson), logged: [...(live.logged ?? [])] };
+  const controls = live.dial === undefined || live.strip === undefined ? undefined : {
+    dials: Array.from({ length: 6 }, (_, index) => {
+      const dial = live.dial?.(index + 1);
+      if (dial === undefined) throw new Error("Missing current dial read.");
+      return controlOf(deck, dial);
+    }), strip: controlOf(deck, live.strip),
+  };
+  return { page: live.page, keys, ...(controls === undefined ? {} : { controls }), fired: live.fired.map(firedJson), logged: [...(live.logged ?? [])] };
 }
 
 /** Whole raw drawing reads are a separate observation responsibility; count replies preserve their permissive projection contract. */
@@ -71,11 +78,6 @@ function wholeSnapshot(deck: LoadedDeck, live: RuntimeTestDeck): Snapshot {
     keys: Array.from({ length: PAGE.rows * PAGE.columns }, (_, index) => pictureEvidence(live.key(Math.floor(index / PAGE.columns), index % PAGE.columns).shows)),
     dials: Array.from({ length: 6 }, (_, index) => pictureEvidence(live.dial?.(index + 1).shows)),
     strip: pictureEvidence(live.strip.shows),
-    controls: { dials: Array.from({ length: 6 }, (_, index) => {
-      const dial = live.dial?.(index + 1);
-      if (dial === undefined) throw new Error("Missing whole-deck dial read.");
-      return controlOf(deck, dial);
-    }), strip: controlOf(deck, live.strip) },
   };
   return { ...snapshot(deck, live), ...(pictures === undefined ? {} : { pictures }) };
 }

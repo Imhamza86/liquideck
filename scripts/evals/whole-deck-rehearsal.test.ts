@@ -110,7 +110,7 @@ describe("a no-model whole-deck recording-world rehearsal", () => {
         const part = shown[index]; const snapshot = part === undefined ? undefined : actual.traces[part.trace]?.snapshot;
         if (snapshot === undefined) throw new Error(`Missing literal fixture observation ${id}.${String(index)}`);
         if (check.slot !== undefined) expect(snapshot.keys[check.slot]?.texts).toEqual(check.texts);
-        if (check.dial !== undefined) expect(snapshot.pictures?.controls.dials[check.dial - 1]?.texts).toEqual(check.texts);
+        if (check.dial !== undefined) expect(snapshot.controls?.dials[check.dial - 1]?.texts).toEqual(check.texts);
         if (check.page !== undefined) expect(snapshot.page).toBe(check.page);
       }
       expect(actual.parts.find((part) => part.kind === "fires")?.dispatches).toEqual(expectedFires[id]);

@@ -92,7 +92,7 @@ async function capture(loaded: LoadedDeck, live: RuntimeTestDeck): Promise<Snaps
   completeDeck(live);
   const raw = Array.from({ length: PAGE.rows * PAGE.columns }, (_, index) => live.key(Math.floor(index / PAGE.columns), index % PAGE.columns));
   const control = (key: RuntimeShown) => ({ texts: [...key.texts], shows: key.shows === null ? null : { projection: projectionJson(loaded.projectTree(key.shows)) } });
-  return parseSnapshot({ page: live.page, logged: [...(live.logged ?? [])], keys: raw.map(control), fired: live.fired.map(firedJson), pictures: { keys: raw.map((key) => pictureEvidence(key.shows)), dials: Array.from({ length: 6 }, (_, index) => pictureEvidence(live.dial(index + 1).shows)), strip: pictureEvidence(live.strip.shows), controls: { dials: Array.from({ length: 6 }, (_, index) => control(live.dial(index + 1))), strip: control(live.strip) } } });
+  return parseSnapshot({ page: live.page, logged: [...(live.logged ?? [])], keys: raw.map(control), fired: live.fired.map(firedJson), controls: { dials: Array.from({ length: 6 }, (_, index) => control(live.dial(index + 1))), strip: control(live.strip) }, pictures: { keys: raw.map((key) => pictureEvidence(key.shows)), dials: Array.from({ length: 6 }, (_, index) => pictureEvidence(live.dial(index + 1).shows)), strip: pictureEvidence(live.strip.shows) } });
 }
 
 /** Observe every supported part or fail the whole admission; bad data/schema/transport never becomes unobserved coverage. */

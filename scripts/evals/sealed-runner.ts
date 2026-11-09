@@ -214,6 +214,12 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
     const act = async (request: Call): Promise<void> => {
       now = parseSnapshot(await client.call({ ...request, deck }));
     };
+    // Unsupported summaries are a missing capability, not a blank display.
+    // Every ordinary child reply replaces this current read alongside keys.
+    const controls = (): NonNullable<Snapshot["controls"]> => {
+      if (now.controls === undefined) throw new Error("Current surface readings are unavailable from this sealed runtime.");
+      return now.controls;
+    };
     return {
       get page() {
         return now.page;
@@ -253,10 +259,15 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
         if (!Number.isInteger(number) || number < 1 || number > 6) throw new RangeError("Dial number must be 1 through 6.");
         return {
           get shows() {
-            const shown = now.pictures?.controls.dials[number - 1]?.shows ?? null;
+            const shown = controls().dials[number - 1]?.shows;
+            if (shown === undefined) throw new Error("The current dial reading is unavailable.");
             return shown === null ? null : new SealedTree(shown);
           },
-          get texts() { return now.pictures?.controls.dials[number - 1]?.texts ?? []; },
+          get texts() {
+            const dial = controls().dials[number - 1];
+            if (dial === undefined) throw new Error("The current dial reading is unavailable.");
+            return dial.texts;
+          },
           press: () => act({ op: "dialPress", number }),
           hold: () => act({ op: "dialHold", number }),
           turn: (ticks) => act({ op: "dialTurn", number, ticks }),
@@ -265,10 +276,10 @@ export async function sealedDeck(client: WireClient, project: string, bundleFile
       get strip() {
         return {
           get shows() {
-            const shown = now.pictures?.controls.strip.shows ?? null;
+            const shown = controls().strip.shows;
             return shown === null ? null : new SealedTree(shown);
           },
-          get texts() { return now.pictures?.controls.strip.texts ?? []; },
+          get texts() { return controls().strip.texts; },
         };
       },
     };
