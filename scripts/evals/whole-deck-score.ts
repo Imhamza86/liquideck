@@ -121,6 +121,9 @@ export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenari
       await installPublicationFile(join(paths.dir, "whole-deck-process-inputs.json"), processInputs);
       await verifyWholeDeckReader(paths, scope, targetPrompt);
       if (digest(await readFile(join(paths.dir, "whole-deck-admission.json"), "utf8")) !== admissionSha256) throw new Error("The original checked admission changed before the reader call.");
+      // Reader cost belongs only to the exact originally admitted target,
+      // including its absence; edits cannot become a new publication input.
+      if (await readPublicationFile(file) !== before) throw new Error("The admitted whole-deck result target changed before the reader call; original bytes are preserved.");
       const dispatched = suppliedAnswers === undefined ? await dispatchReader(paths, scenario.model, prompt, READING_ANSWERS_SCHEMA, scope) : { reply: { answers: suppliedAnswers }, dispatch: `answers supplied from ${String(options.answersFile)}` };
       const parsed = answers(dispatched.reply, instruments.questions.map((question) => question.id));
       const receipt = supplied === undefined
@@ -134,7 +137,7 @@ export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenari
       assertRunnerHealthy(runner);
       // Retain the entire result intent before closing the child, so an
       // interrupted close/publication cannot require another paid reader.
-      await prepareWholeDeckPublication(paths, end, file, { mapping: admitted.bytes, observations: observationBytes, predictions, process: processInputs, results: result }, admissionSha256);
+      await prepareWholeDeckPublication(paths, end, file, { mapping: admitted.bytes, observations: observationBytes, predictions, process: processInputs, results: result }, admissionSha256, before);
     } finally { await runner.close(); }
     if (await recoverWholeDeckPublication(paths, end, file) === "none") throw new Error("Completed whole-deck work lacks its immutable publication intent.");
   } catch (error: unknown) {

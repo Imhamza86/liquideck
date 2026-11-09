@@ -36,7 +36,7 @@ vi.mock("node:fs/promises", async (original) => {
   } };
 });
 const temporary: string[] = [];
-beforeEach(() => { vi.clearAllMocks(); producers.fault = ""; producers.overlapMapping = ""; producers.mappingReads = 0; vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sentinel-not-a-credential"); });
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(runClaude).mockReset().mockRejectedValue(new Error("A test must never call a real reader.")); producers.fault = ""; producers.overlapMapping = ""; producers.mappingReads = 0; vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sentinel-not-a-credential"); });
 afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
 
 /** Build only a synthetic system-temp consumer; no real study is prepared or launched. */
@@ -166,3 +166,36 @@ it("rejects supplied observer answers reached through a linked parent inside the
   await expect(scoreWholeDeck(paths, updated, scenario, initial, file, { mappingFile: fixture.mappingFile, answersFile: join(linked, "subject-answers.json") })).rejects.toThrow(/outside|project/i);
   expect(producers.open).not.toHaveBeenCalled(); expect(runClaude).not.toHaveBeenCalled();
 });
+
+/** Result admission is exact bytes/absence; a later edit is never reapproved as publication input. */
+it.each(["existing", "absent"])("preserves an %s target edited during producer work and refuses reader cost", async (state) => {
+  const { fixture, paths, scenario, record, initial, file, answers } = await setup();
+  if (state === "absent") await rm(file);
+  const edited = `${JSON.stringify({ ...initial, intentShare: { share: 0.5, evidence: "Human edit during observation" } })}\n`;
+  producers.keep.mockImplementationOnce(async () => { await writeFile(file, edited); return { dir: "synthetic-kept-code", kept: [], leftOut: [] }; });
+  vi.mocked(runClaude).mockResolvedValueOnce({ code: 0, stdout: JSON.stringify({ structured_output: { answers }, total_cost_usd: 0.41 }), stderr: "sentinel stderr" });
+  await expect(inScoringZone(() => scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile }))).rejects.toThrow(/target|result.*changed|conflict/i);
+  expect(await readFile(file, "utf8")).toBe(edited);
+  expect(runClaude).not.toHaveBeenCalled();
+  await expect(scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile })).rejects.toThrow(/attempt|replay|retained/i);
+  expect(producers.open).toHaveBeenCalledOnce();
+}, 60_000);
+
+it("preserves a target edited during the sole native reader, retaining paid output and refusing all replay", async () => {
+  const { fixture, paths, scenario, record, initial, file, answers } = await setup();
+  const edited = `${JSON.stringify({ ...initial, intentShare: { share: 0.75, evidence: "Human edit during reader" } })}\n`;
+  vi.mocked(runClaude).mockImplementationOnce(async () => {
+    await writeFile(file, edited);
+    return { code: 0, stdout: JSON.stringify({ structured_output: { answers }, total_cost_usd: 0.62, session_id: "target-conflict-reader" }), stderr: "Retained target conflict sentinel stderr" };
+  });
+  await expect(inScoringZone(() => scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile }))).rejects.toThrow(/target|result.*changed|conflict/i);
+  expect(await readFile(file, "utf8")).toBe(edited);
+  const native = await readFile(join(paths.reader, "native-output.json"), "utf8");
+  expect(native).toContain("0.62"); expect(native).toContain("target-conflict-reader");
+  expect(await readFile(join(paths.reader, "stderr.txt"), "utf8")).toContain("Retained target conflict");
+  expect(await readFile(join(paths.reader, "dispatch-attempt.json"), "utf8")).not.toBe("");
+  await expect(scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile })).rejects.toThrow(/attempt|replay|retained/i);
+  expect(await readFile(file, "utf8")).toBe(edited);
+  expect(await readFile(join(paths.reader, "native-output.json"), "utf8")).toBe(native);
+  expect(runClaude).toHaveBeenCalledOnce(); expect(producers.open).toHaveBeenCalledOnce();
+}, 60_000);

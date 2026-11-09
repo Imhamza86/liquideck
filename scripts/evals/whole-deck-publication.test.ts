@@ -20,11 +20,12 @@ import { inScoringZone } from "./truth.ts";
 import { captureWholeDeckProcessInputs } from "./whole-deck-process.ts";
 import { encodeValue } from "./wire.ts";
 
-const fault = vi.hoisted(() => ({ file: "" }));
+const fault = vi.hoisted(() => ({ file: "", editAfter: "", target: "", replacement: "" }));
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>();
   return { ...actual, link: async (...args: Parameters<typeof actual.link>) => {
     await actual.link(...args);
+    if (args[1] === fault.editAfter) { fault.editAfter = ""; await actual.writeFile(fault.target, fault.replacement); }
     if (String(args[1]) === fault.file) { fault.file = ""; throw new Error("synthetic whole-deck publication interruption"); }
   }, rename: async (...args: Parameters<typeof actual.rename>) => {
     await actual.rename(...args);
@@ -32,7 +33,7 @@ vi.mock("node:fs/promises", async (original) => {
   } };
 });
 const temporary: string[] = [];
-afterEach(async () => { fault.file = ""; await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
+afterEach(async () => { fault.file = ""; fault.editAfter = ""; fault.target = ""; fault.replacement = ""; await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
 
 /** Only a minimal sealed packet is needed here; the observer fixture independently proves all actual traces. */
 async function setup(complete = false) {
@@ -56,13 +57,13 @@ async function setup(complete = false) {
   const prompt = `Read only the study project at this absolute path: ${paths.project}. Use absolute target paths for every read.\n\n${readingPrompt((await readInstruments(scenario)).questions)}`;
   const packet = { process: await captureWholeDeckProcessInputs(paths), mapping: await readFile(fixture.mappingFile, "utf8"), observations: observed === undefined ? "{}" : JSON.stringify(encodeValue(observed)), predictions: JSON.stringify({ answers, dispatch: "supplied synthetic answers", contextSha256: scope.contextSha256, receipt: { kind: "supplied", prompt, output: JSON.stringify({ answers }), stderr: "" } }), results };
   const admissionSha256 = loaded !== undefined && admitted !== undefined ? await retainWholeDeckAdmission(paths, end, packet.mapping, loaded.sources, admitted.inspections) : "";
-  return { paths, end, file, packet, admissionSha256 };
+  return { paths, end, file, packet, admissionSha256, admittedBefore: JSON.stringify(empty) };
 }
 
 describe("immutable whole-deck publication", () => {
   it("refuses an incomplete observation corpus before changing a target or retained evidence", async () => {
-    const { paths, end, file, packet, admissionSha256 } = await setup(); const original = await readFile(file);
-    await expect(publishWholeDeck(paths, end, file, packet, admissionSha256)).rejects.toThrow(/observations|corpus|contract/i);
+    const { paths, end, file, packet, admissionSha256, admittedBefore } = await setup(); const original = await readFile(file);
+    await expect(publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore)).rejects.toThrow(/observations|corpus|contract/i);
     expect(await readFile(file)).toEqual(original);
     expect(await recoverWholeDeckPublication(paths, end, file)).toBe("none");
   });
@@ -70,23 +71,23 @@ describe("immutable whole-deck publication", () => {
 
 
 it.each(["whole-deck-publication.json", "whole-deck-observations.json", "whole-deck-predictions.json", "scoring-publication.json", "mechanical-results.json", "window-claims.json", "sealed-scored.json"])("completes an interrupted %s from retained exact intent with no producer callbacks", async (boundary) => {
-  const { paths, end, file, packet, admissionSha256 } = await setup(true);
+  const { paths, end, file, packet, admissionSha256, admittedBefore } = await setup(true);
   const original = await readFile(file);
   fault.file = join(paths.dir, boundary);
-  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256)).rejects.toThrow(/synthetic whole-deck publication interruption/);
+  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore)).rejects.toThrow(/synthetic whole-deck publication interruption/);
   const state = await recoverWholeDeckPublication(paths, end, file);
   expect(state).toBe(boundary === "sealed-scored.json" ? "complete" : "recovered");
   expect(await readFile(file, "utf8")).toBe(packet.results);
   expect(await readFile(join(paths.dir, "whole-deck-observations.json"), "utf8")).toBe(packet.observations);
   expect(await recoverWholeDeckPublication(paths, end, file)).toBe("complete");
-  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256)).rejects.toThrow(/already retained/);
+  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore)).rejects.toThrow(/already retained/);
   expect(await readFile(file)).not.toEqual(original);
 }, 60_000);
 
 it.each(["corrupt evidence", "conflicting target", "incomplete source end", "changed frozen role"])("preserves every original byte when recovery finds %s", async (failure) => {
-  const { paths, end, file, packet, admissionSha256 } = await setup(true);
+  const { paths, end, file, packet, admissionSha256, admittedBefore } = await setup(true);
   fault.file = join(paths.dir, "mechanical-results.json");
-  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256)).rejects.toThrow(/interruption/);
+  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore)).rejects.toThrow(/interruption/);
   if (failure === "corrupt evidence") await writeFile(join(paths.dir, "whole-deck-observations.json"), "corrupt retained observations");
   if (failure === "conflicting target") await writeFile(file, "hand grades must remain byte-identical");
   if (failure === "incomplete source end") await writeFile(join(paths.dir, "subject-end.json"), "{}");
@@ -121,8 +122,8 @@ async function handGrades(input: Awaited<ReturnType<typeof setup>>) {
 
 it("finalizes all hand grades from retained sealed evidence while preserving raw mechanics and refusing a different historical judgment", async () => {
   const input = await setup(true);
-  const { paths, end, file, packet, admissionSha256 } = input;
-  await publishWholeDeck(paths, end, file, packet, admissionSha256);
+  const { paths, end, file, packet, admissionSha256, admittedBefore } = input;
+  await publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore);
   const evidence = await handGrades(input);
   const immutable = await Promise.all(["mechanical-results.json", "whole-deck-observations.json", "whole-deck-predictions.json", "sealed-scored.json"].map((name) => readFile(join(paths.dir, name))));
   const { finalizeWholeDeck } = await import("./whole-deck-finalization.ts");
@@ -143,8 +144,8 @@ it("finalizes all hand grades from retained sealed evidence while preserving raw
 
 
 it.each(["whole-deck-finalization.json", "whole-deck-grades.json", "results.json"])("recovers final hand publication after %s without another grading input or producer", async (boundary) => {
-  const input = await setup(true); const { paths, end, file, packet, admissionSha256 } = input;
-  await publishWholeDeck(paths, end, file, packet, admissionSha256);
+  const input = await setup(true); const { paths, end, file, packet, admissionSha256, admittedBefore } = input;
+  await publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore);
   const evidence = await handGrades(input);
   const { finalizeWholeDeck } = await import("./whole-deck-finalization.ts");
   const { recoverWholeDeckFinalization } = await import("./whole-deck-publication.ts");
@@ -160,8 +161,8 @@ it.each(["whole-deck-finalization.json", "whole-deck-grades.json", "results.json
 }, 60_000);
 
 it("rejects invalid hand identities and unavailable truth before changing any result or grade artifact", async () => {
-  const input = await setup(true); const { paths, file, packet, admissionSha256 } = input;
-  await publishWholeDeck(paths, input.end, file, packet, admissionSha256);
+  const input = await setup(true); const { paths, file, packet, admissionSha256, admittedBefore } = input;
+  await publishWholeDeck(paths, input.end, file, packet, admissionSha256, admittedBefore);
   const evidence = await handGrades(input);
   const { finalizeWholeDeck } = await import("./whole-deck-finalization.ts");
   const original = await readFile(file);
@@ -176,8 +177,8 @@ it("rejects invalid hand identities and unavailable truth before changing any re
 }, 60_000);
 
 it.each(["target", "raw observations", "hand grades"])("preserves corrupt/conflicting %s instead of repairing or regrading completed hand results", async (kind) => {
-  const input = await setup(true); const { paths, end, file, packet, admissionSha256 } = input;
-  await publishWholeDeck(paths, end, file, packet, admissionSha256);
+  const input = await setup(true); const { paths, end, file, packet, admissionSha256, admittedBefore } = input;
+  await publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore);
   const { finalizeWholeDeck } = await import("./whole-deck-finalization.ts");
   const { recoverWholeDeckFinalization } = await import("./whole-deck-publication.ts");
   await finalizeWholeDeck(paths, file, await handGrades(input));
@@ -190,13 +191,35 @@ it.each(["target", "raw observations", "hand grades"])("preserves corrupt/confli
 
 it("refuses an admission changed after its original checked digest was returned, before approving publication", async () => {
   const { createHash } = await import("node:crypto");
-  const { paths, end, file, packet } = await setup(true);
+  const { paths, end, file, packet, admittedBefore } = await setup(true);
   const admission = join(paths.dir, "whole-deck-admission.json");
   const original = await readFile(admission, "utf8");
   const expected = createHash("sha256").update(original).digest("hex");
   await writeFile(admission, `${original} `);
   const before = await readFile(file);
-  await expect(publishWholeDeck(paths, end, file, packet, expected)).rejects.toThrow(/admission.*digest|admission.*changed/i);
+  await expect(publishWholeDeck(paths, end, file, packet, expected, admittedBefore)).rejects.toThrow(/admission.*digest|admission.*changed/i);
   expect(await readFile(file)).toEqual(before);
   expect(await readFile(admission, "utf8")).toBe(`${original} `);
+}, 60_000);
+
+it("rejects changed target bytes against the original admitted target before preparing a publication intent", async () => {
+  const { paths, end, file, packet, admissionSha256, admittedBefore } = await setup(true);
+  const edited = "Human result edit before whole publication\n"; await writeFile(file, edited);
+  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore)).rejects.toThrow(/target|result.*changed|conflict/i);
+  expect(await readFile(file, "utf8")).toBe(edited);
+  expect(await recoverWholeDeckPublication(paths, end, file)).toBe("none");
+}, 60_000);
+
+it("preserves an edit after whole intent retention before the composed sealed publisher can read the target", async () => {
+  const { paths, end, file, packet, admissionSha256, admittedBefore } = await setup(true);
+  const edited = "Human result edit between publication boundaries\n";
+  fault.editAfter = join(paths.dir, "whole-deck-publication.json"); fault.target = file; fault.replacement = edited;
+  await expect(publishWholeDeck(paths, end, file, packet, admissionSha256, admittedBefore)).rejects.toThrow(/target|result.*changed|conflict/i);
+  expect(await readFile(file, "utf8")).toBe(edited);
+  const retained = JSON.parse(await readFile(join(paths.dir, "whole-deck-publication.json"), "utf8")) as { before: string; claims: string };
+  expect(retained.before).toBe(admittedBefore);
+  const { createHash } = await import("node:crypto");
+  expect(JSON.parse(retained.claims)).toMatchObject({ targetBeforeSha256: createHash("sha256").update(admittedBefore).digest("hex") });
+  await expect(recoverWholeDeckPublication(paths, end, file)).rejects.toThrow(/target|result|conflict/i);
+  expect(await readFile(file, "utf8")).toBe(edited);
 }, 60_000);

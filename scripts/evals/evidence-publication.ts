@@ -84,11 +84,16 @@ export async function recoverScored(paths: RunPaths, end: SubjectEnd, file: stri
   return true;
 }
 
-/** Bind complete sealed output before its first artifact becomes visible. */
-export async function publishScored(paths: RunPaths, end: SubjectEnd, file: string, results: string, claims: string): Promise<void> {
-  const intent: Intent = { kind: "scoring", subjectEnd: end, runRecordSha256: digest(await readFile(paths.record, "utf8")), resultsFile: resolve(file), before: await read(file), after: results, mechanical: results, claims, proof: await prepareScored(paths, end, file, results, claims), evidence: null };
+/** A composing observer carries its original admitted target bytes through this sealed publication boundary. */
+export async function publishAdmittedScored(paths: RunPaths, end: SubjectEnd, file: string, results: string, claims: string, before: string | null): Promise<void> {
+  const intent: Intent = { kind: "scoring", subjectEnd: end, runRecordSha256: digest(await readFile(paths.record, "utf8")), resultsFile: resolve(file), before, after: results, mechanical: results, claims, proof: await prepareScored(paths, end, file, results, claims), evidence: null };
   await validate(paths, end, file, intent);
   await finish(paths, file, intent);
+}
+
+/** Count scoring admits its target at its existing publication boundary; its caller contract remains unchanged. */
+export async function publishScored(paths: RunPaths, end: SubjectEnd, file: string, results: string, claims: string): Promise<void> {
+  await publishAdmittedScored(paths, end, file, results, claims, await read(file));
 }
 
 /** Recovery derives the same manual judgment from its retained pre-publication input. */

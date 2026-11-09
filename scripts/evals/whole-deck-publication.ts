@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parseSourceInspection } from "../fixtures/source-inspection.ts";
 import type { RuntimeSource } from "../fixtures/deck.ts";
 import { isRecord } from "../fixtures/scenario.ts";
-import { publishScored, recoverScored } from "./evidence-publication.ts";
+import { publishAdmittedScored, recoverScored } from "./evidence-publication.ts";
 import { installPublicationFile, readPublicationFile } from "./immutable-file.ts";
 import { resultsProblems } from "./results.ts";
 import { readRunRecord } from "./run-dir.ts";
@@ -47,6 +47,7 @@ interface WholeDeckIntent {
   readonly subjectEnd: SubjectEnd;
   readonly runRecordSha256: string;
   readonly resultsFile: string;
+  /** Exact raw target bytes at score admission, or absence; later edits never redefine this preimage. */
   readonly before: string | null;
   readonly packet: WholeDeckPacket;
   readonly admission: string;
@@ -109,13 +110,13 @@ async function retained(paths: RunPaths): Promise<WholeDeckIntent | undefined> {
   if (!isRecord(raw) || !isDeepStrictEqual(Object.keys(raw).sort(), ["contract", "subjectEnd", "runRecordSha256", "resultsFile", "before", "packet", "admission", "claims", "proof"].sort()) || raw["contract"] !== WHOLE_DECK_CONTRACT || !isRecord(raw["subjectEnd"]) || typeof raw["runRecordSha256"] !== "string" || typeof raw["resultsFile"] !== "string" || raw["before"] !== null && typeof raw["before"] !== "string" || !isRecord(raw["packet"]) || !isDeepStrictEqual(Object.keys(raw["packet"]).sort(), ["mapping", "observations", "predictions", "results", "process"].sort()) || Object.values(raw["packet"]).some((value) => typeof value !== "string") || typeof raw["admission"] !== "string" || typeof raw["claims"] !== "string" || typeof raw["proof"] !== "string") throw new Error("Malformed whole-deck publication intent.");
   return raw as unknown as WholeDeckIntent;
 }
-/** Claims compose with the existing source-end proof without changing count-key window meanings. */
-function claims(packet: WholeDeckPacket, admission: string): string {
-  return `${JSON.stringify({ contract: WHOLE_DECK_CONTRACT, admissionSha256: digest(admission), artifacts: Object.fromEntries(Object.entries(ARTIFACTS).map(([key, name]) => [name, digest(packet[key as keyof typeof ARTIFACTS])])) })}\n`;
+/** The original target preimage and raw artifacts share the sealed source-end identity; recovery cannot approve a different input. */
+function claims(packet: WholeDeckPacket, admission: string, before: string | null): string {
+  return `${JSON.stringify({ contract: WHOLE_DECK_CONTRACT, admissionSha256: digest(admission), targetBeforeSha256: before === null ? null : digest(before), artifacts: Object.fromEntries(Object.entries(ARTIFACTS).map(([key, name]) => [name, digest(packet[key as keyof typeof ARTIFACTS])])) })}\n`;
 }
 /** Verify all existing destinations before the first recovery write; completed evidence cannot be healed silently. */
 async function validate(paths: RunPaths, end: SubjectEnd, file: string, intent: WholeDeckIntent): Promise<boolean> {
-  if (!isDeepStrictEqual(intent.subjectEnd, end) || intent.resultsFile !== resolve(file) || intent.runRecordSha256 !== digest(await readFile(paths.record, "utf8")) || intent.claims !== claims(intent.packet, intent.admission) || intent.proof !== await prepareScored(paths, end, file, intent.packet.results, intent.claims)) throw new Error("Whole-deck publication intent does not match this run/source/target.");
+  if (!isDeepStrictEqual(intent.subjectEnd, end) || intent.resultsFile !== resolve(file) || intent.runRecordSha256 !== digest(await readFile(paths.record, "utf8")) || intent.claims !== claims(intent.packet, intent.admission, intent.before) || intent.proof !== await prepareScored(paths, end, file, intent.packet.results, intent.claims)) throw new Error("Whole-deck publication intent does not match this run/source/target.");
   if (await readPublicationFile(join(paths.dir, "whole-deck-admission.json")) !== intent.admission) throw new Error("Conflicting/corrupt retained whole-deck admission.");
   await packetProblems(paths, end, file, intent.packet, intent.admission);
   const proof = await readPublicationFile(join(paths.dir, "sealed-scored.json"));
@@ -145,7 +146,7 @@ async function validate(paths: RunPaths, end: SubjectEnd, file: string, intent: 
 async function finish(paths: RunPaths, end: SubjectEnd, file: string, intent: WholeDeckIntent): Promise<void> {
   await installPublicationFile(journal(paths), `${JSON.stringify(intent)}\n`);
   for (const [key, name] of Object.entries(ARTIFACTS)) await installPublicationFile(join(paths.dir, name), intent.packet[key as keyof typeof ARTIFACTS]);
-  if (!await recoverScored(paths, end, file)) await publishScored(paths, end, file, intent.packet.results, intent.claims);
+  if (!await recoverScored(paths, end, file)) await publishAdmittedScored(paths, end, file, intent.packet.results, intent.claims, intent.before);
 }
 /** Valid retained intent completes an interrupted publication with no producer callbacks. */
 export async function recoverWholeDeckPublication(paths: RunPaths, end: SubjectEnd, givenFile: string): Promise<"none" | "recovered" | "complete"> {
@@ -158,26 +159,26 @@ export async function recoverWholeDeckPublication(paths: RunPaths, end: SubjectE
   return "recovered";
 }
 /** Publish complete sealed observations/predictions/results once, refusing conflicting retained intent. */
-export async function prepareWholeDeckPublication(paths: RunPaths, end: SubjectEnd, givenFile: string, packet: WholeDeckPacket, admissionSha256: string): Promise<void> {
+export async function prepareWholeDeckPublication(paths: RunPaths, end: SubjectEnd, givenFile: string, packet: WholeDeckPacket, admissionSha256: string, before: string | null): Promise<void> {
   assertObserverCwd();
   const file = await wholeDeckResultsFile(paths, givenFile);
   const admission = await readPublicationFile(join(paths.dir, "whole-deck-admission.json"));
   if (admission === null) throw new Error("Whole-deck observations require retained admitted mapping/source identities.");
   if (digest(admission) !== admissionSha256) throw new Error("The original checked admission digest changed before publication.");
   await packetProblems(paths, end, file, packet, admission);
-  const before = await readPublicationFile(file);
-  const intent: WholeDeckIntent = { contract: WHOLE_DECK_CONTRACT, subjectEnd: end, runRecordSha256: digest(await readFile(paths.record, "utf8")), resultsFile: resolve(file), before, packet, admission, claims: claims(packet, admission), proof: await prepareScored(paths, end, file, packet.results, claims(packet, admission)) };
   const existing = await retained(paths);
   if (existing !== undefined) throw new Error("A whole-deck publication intent is already retained; recover it without another scoring pass.");
+  if (await readPublicationFile(file) !== before) throw new Error("The admitted whole-deck result target changed before publication; original bytes are preserved.");
+  const intent: WholeDeckIntent = { contract: WHOLE_DECK_CONTRACT, subjectEnd: end, runRecordSha256: digest(await readFile(paths.record, "utf8")), resultsFile: resolve(file), before, packet, admission, claims: claims(packet, admission, before), proof: await prepareScored(paths, end, file, packet.results, claims(packet, admission, before)) };
   await validate(paths, end, file, intent);
   await installPublicationFile(journal(paths), `${JSON.stringify(intent)}\n`);
 }
 
 /** Complete a new packet's exact intent; all producer work precedes this publication boundary. */
-export async function publishWholeDeck(paths: RunPaths, end: SubjectEnd, givenFile: string, packet: WholeDeckPacket, admissionSha256: string): Promise<void> {
+export async function publishWholeDeck(paths: RunPaths, end: SubjectEnd, givenFile: string, packet: WholeDeckPacket, admissionSha256: string, before: string | null): Promise<void> {
   assertObserverCwd();
   const file = await wholeDeckResultsFile(paths, givenFile);
-  await prepareWholeDeckPublication(paths, end, file, packet, admissionSha256);
+  await prepareWholeDeckPublication(paths, end, file, packet, admissionSha256, before);
   const intent = await retained(paths);
   if (intent === undefined) throw new Error("Missing prepared whole-deck publication intent.");
   await finish(paths, end, file, intent);
