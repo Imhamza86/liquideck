@@ -9,7 +9,7 @@
  * this extraction with its package and route-table contracts.
  */
 /** Explicit hierarchical schemes start whole opaque units, including unsupported schemes. */
-const URL_START = /[A-Za-z][A-Za-z\d+.-]*:\/\//g;
+const URL_START = /[A-Za-z][A-Za-z\d+.-]*\\?:\\?\/\\?\//g;
 
 /** Only HTTP(S) units are candidates; other schemes still consume their complete payloads. */
 const HTTP_SCHEME = /^https?:\/\//i;
@@ -55,8 +55,18 @@ interface DelimiterFlanking {
   readonly canClose: boolean;
 }
 
+/** A lexical block supplies either ordinary prose context or a literal code/HTML boundary. */
+interface ProsePart {
+  /** Source spelling inside this independent block or cell. */
+  readonly text: string;
+  /** Literal blocks suppress Markdown state without changing URI host/name admission. */
+  readonly mode: "prose" | "code" | "html";
+}
+
 /** Surrounding syntax belongs to one prose paragraph or table cell, never to URI payloads. */
 interface ProseContext {
+  /** The enclosing source block controls whether inline Markdown may establish context. */
+  readonly mode: ProsePart["mode"];
   /** Independent labels/parentheses enclosing the current source position. */
   readonly containers: string[];
   /** Opening source runs retain pairing metadata across prose and URI tokens. */
@@ -78,11 +88,11 @@ export function proseUrls(text: string): string[] {
   const candidates: string[] = [];
   for (const part of proseParts(text)) {
     const starts = new RegExp(URL_START);
-    const context: ProseContext = { containers: [], emphasis: [], quoted: undefined };
+    const context: ProseContext = { mode: part.mode, containers: [], emphasis: [], quoted: undefined };
     let cursor = 0;
-    for (let match = starts.exec(part); match !== null; match = starts.exec(part)) {
-      advanceProseContext(part, cursor, match.index, context);
-      const token = readUrlToken(part, match.index, context);
+    for (let match = starts.exec(part.text); match !== null; match = starts.exec(part.text)) {
+      advanceProseContext(part.text, cursor, match.index, context);
+      const token = readUrlToken(part.text, match.index, context);
       if (token.value !== undefined && HTTP_SCHEME.test(token.value)) {
         candidates.push(token.value);
       }
@@ -93,71 +103,158 @@ export function proseUrls(text: string): string[] {
   return candidates;
 }
 
-/** Soft line breaks share prose context; paragraph and table-cell boundaries start independent contexts. */
-function proseParts(text: string): string[] {
-  const parts: string[] = [];
+/**
+ * Known block boundaries scope inline state; ordinary soft/lazy continuation
+ * lines keep it. This is lexical grouping for the guard, not a Markdown tree.
+ * Literal code/HTML groups and table cells never inherit a prior paragraph's
+ * unmatched emphasis, labels or quotes.
+ */
+function proseParts(text: string): ProsePart[] {
+  const parts: ProsePart[] = [];
   const paragraph: string[] = [];
-  /** A layout boundary ends the surrounding syntax shared by this paragraph's soft lines. */
+  let paragraphDepth = 0;
+  let inList = false;
+  let listIndent = 0;
+  let inTable = false;
+  let literal: { readonly mode: "code" | "html"; readonly closing: RegExp | undefined; readonly quoteDepth: number; readonly indent: number; readonly lines: string[] } | undefined;
+  /** Flush only context owned by this source paragraph; soft lines stay together until then. */
   const finishParagraph = (): void => {
     if (paragraph.length > 0) {
-      parts.push(paragraph.join("\n"));
+      parts.push({ text: paragraph.join("\n"), mode: "prose" });
       paragraph.length = 0;
     }
+    paragraphDepth = 0;
   };
-  const lines = blockquoteLines(text);
-  let inTable = false;
-  for (const [index, line] of lines.entries()) {
-    const next = lines[index + 1];
+  /** Literal blocks retain URI spellings while ending every enclosing inline-state lifetime. */
+  const finishLiteral = (): void => {
+    if (literal !== undefined) {
+      parts.push({ text: literal.lines.join("\n"), mode: literal.mode });
+      literal = undefined;
+    }
+  };
+  const lines = text.split("\n");
+  for (const [index, raw] of lines.entries()) {
+    const quoted = blockquoteContent(raw);
+    if (literal !== undefined) {
+      const containerEnded = raw.trim() !== "" && (quoted.depth < literal.quoteDepth || (literal.indent > 0 && leadingSpaces(quoted.text) < literal.indent));
+      if (containerEnded || (literal.closing === undefined && raw.trim() === "")) {
+        finishLiteral();
+      } else {
+        const body = blockquoteContent(raw, literal.quoteDepth).text.slice(literal.indent);
+        literal.lines.push(body);
+        if (literal.closing?.test(body) === true) {
+          finishLiteral();
+        }
+        continue;
+      }
+    }
+    let line = quoted.text;
+    if (line.trim() === "") {
+      finishParagraph();
+      inList = false;
+      listIndent = 0;
+      inTable = false;
+      continue;
+    }
+    if (quoted.depth > paragraphDepth && paragraph.length > 0) {
+      finishParagraph();
+      inTable = false;
+    }
+    const item = /^( *)(?:([-+*])[ \t]+|([0-9]{1,9})[.)][ \t]+)(.*)$/.exec(line);
+    if (item !== null && (item[1]?.length ?? 0) <= (inList ? listIndent + 3 : 3) && (paragraph.length === 0 || inList || item[2] !== undefined || item[3] === "1")) {
+      finishParagraph();
+      inList = true;
+      listIndent = item[0].length - (item[4]?.length ?? 0);
+      line = item[4] ?? "";
+    } else if (inList && leadingSpaces(line) >= listIndent) {
+      line = line.slice(listIndent);
+    }
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const run = fence?.[1];
+    const validFence = run !== undefined && (!run.startsWith("`") || fence?.[2]?.includes("`") !== true);
+    const html = htmlBlock(line, paragraph.length === 0);
+    if (validFence || html !== undefined) {
+      finishParagraph();
+      inTable = false;
+      const closing = validFence ? new RegExp(`^ {0,3}${run.startsWith("`") ? "`" : "~"}{${String(run.length)},}[ \t]*$`) : html?.closing;
+      literal = { mode: validFence ? "code" : "html", closing, quoteDepth: quoted.depth, indent: inList ? listIndent : 0, lines: [line] };
+      if (!validFence && closing?.test(line) === true) {
+        finishLiteral();
+      }
+      continue;
+    }
+    if (/^ {0,3}#{1,6}(?:[ \t]+|$)/.test(line)) {
+      finishParagraph();
+      parts.push({ text: line, mode: "prose" });
+      inTable = false;
+      continue;
+    }
+    if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(line) || /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/.test(line)) {
+      paragraph.push(line);
+      finishParagraph();
+      inTable = false;
+      continue;
+    }
+    if (paragraph.length === 0 && !inList && leadingSpaces(line) >= 4) {
+      parts.push({ text: line, mode: "code" });
+      continue;
+    }
+    const nextRaw = lines[index + 1];
+    const nextQuoted = nextRaw === undefined ? undefined : blockquoteContent(nextRaw).text;
+    const next = nextQuoted !== undefined && inList && leadingSpaces(nextQuoted) >= listIndent ? nextQuoted.slice(listIndent) : nextQuoted;
     const beginsTable = line.includes("|") && next !== undefined && next.includes("|") && isTableSeparator(next);
-    inTable = beginsTable || (inTable && line.trim() !== "" && line.includes("|"));
+    inTable = beginsTable || (inTable && line.includes("|"));
     if (inTable || line.trimStart().startsWith("|")) {
       finishParagraph();
-      parts.push(...proseCells(line));
-    } else if (line.trim() === "") {
-      finishParagraph();
+      parts.push(...proseCells(line).map((cell): ProsePart => ({ text: cell, mode: "prose" })));
     } else {
       paragraph.push(line);
+      paragraphDepth = Math.max(paragraphDepth, quoted.depth);
     }
   }
   finishParagraph();
+  finishLiteral();
   return parts;
 }
 
-/**
- * Fenced-code bodies keep their literal line prefixes. Quote-looking text in
- * those bodies cannot create table cells or reference headers. Fence detection
- * uses the enclosing quote's content so blockquoted fences close consistently.
- */
-function blockquoteLines(text: string): string[] {
-  const lines: string[] = [];
-  let fence: string | undefined;
-  for (const line of text.split("\n")) {
-    const content = blockquoteContent(line);
-    if (fence === undefined) {
-      lines.push(content);
-      fence = /^ {0,3}(`{3,}|~{3,})/.exec(content)?.[1];
-    } else {
-      lines.push(line);
-      const closing = /^ {0,3}(`+|~+)[ \t]*$/.exec(content)?.[1];
-      if (closing !== undefined && closing.startsWith(fence.slice(0, 1)) && closing.length >= fence.length) {
-        fence = undefined;
-      }
-    }
-  }
-  return lines;
+/** Space indentation supplies block/container boundaries without trimming URI payloads. */
+function leadingSpaces(line: string): number {
+  return /^ */.exec(line)?.[0].length ?? 0;
 }
 
 /**
- * Blockquote markers are block containers, not part of a table cell or its
- * reference header. Only actual line-leading markers with up to three spaces
- * of indentation are removed; escaped markers and URI payload text stay literal.
+ * A bounded raw-HTML block suppresses inline Markdown state. Familiar block tags
+ * end at a blank line; raw-text tags and comments have explicit terminators.
+ * Standalone tag-shaped lines may start a block only outside an open paragraph.
+ * This recognizes source boundaries, never an HTML document tree.
  */
-function blockquoteContent(line: string): string {
-  let content = line;
-  for (let prefix = /^ {0,3}>[ \t]?/.exec(content); prefix !== null; prefix = /^ {0,3}>[ \t]?/.exec(content)) {
-    content = content.slice(prefix[0].length);
+function htmlBlock(line: string, standalone: boolean): { readonly closing: RegExp | undefined } | undefined {
+  const raw = /^ {0,3}<(script|pre|style|textarea)(?=[ \t>/]|$)/i.exec(line)?.[1];
+  if (raw !== undefined) {
+    return { closing: new RegExp(`</${raw}[ \t]*>`, "i") };
   }
-  return content;
+  if (/^ {0,3}<!--/.test(line)) {
+    return { closing: /-->/ };
+  }
+  if (/^ {0,3}<\/?(?:address|article|aside|blockquote|body|details|div|dl|fieldset|figure|footer|form|h[1-6]|head|header|hr|html|iframe|li|main|nav|ol|p|pre|section|table|tbody|td|th|thead|tr|ul)(?=[ \t>/]|$)/i.test(line)) {
+    return { closing: undefined };
+  }
+  return standalone && /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[^<>]*)?\/?>[ \t]*$/.test(line) ? { closing: undefined } : undefined;
+}
+
+/**
+ * Actual quote containers have line-leading markers with up to three spaces of
+ * indentation. A literal block strips only containers that enclosed its opener;
+ * extra quote-looking prefixes in its body remain literal source characters.
+ */
+function blockquoteContent(line: string, limit = Number.POSITIVE_INFINITY): { readonly text: string; readonly depth: number } {
+  let content = line;
+  let depth = 0;
+  for (let prefix = /^ {0,3}>[ \t]?/.exec(content); prefix !== null && depth < limit; prefix = /^ {0,3}>[ \t]?/.exec(content)) {
+    content = content.slice(prefix[0].length);
+    depth += 1;
+  }
+  return { text: content, depth };
 }
 
 /**
@@ -193,6 +290,9 @@ function advanceProseContext(text: string, from: number, to: number, context: Pr
           continue;
         }
       }
+    }
+    if (context.mode !== "prose") {
+      continue;
     }
     if (character === "[" || character === "(") {
       context.containers.push(character === "[" ? "]" : ")");
@@ -278,7 +378,7 @@ interface UrlToken {
  * is never reconstructed from a prefix. Neither path admits a host or package.
  */
 function readUrlToken(text: string, start: number, context: ProseContext): UrlToken {
-  if (context.quoted?.delimiter.startsWith("`") !== true && context.quoted?.delimiter !== ">") {
+  if (context.mode === "prose" && context.quoted?.delimiter.startsWith("`") !== true) {
     const destination = referenceDestination(text, start) ?? linkDestination(text, start);
     if (destination !== undefined) {
       return destination;
@@ -366,9 +466,11 @@ function linkDestination(text: string, start: number): UrlToken | undefined {
  * enclosing parenthesis. Neither body can expose a nested URL-like substring.
  */
 function literalDestination(text: string, destinationStart: number, matchStart: number, closing: ")" | undefined): UrlToken | undefined {
+  const angle = text[destinationStart] === "<";
+  const valueStart = destinationStart + (angle ? 1 : 0);
   let depth = 0;
   let end = text.length;
-  for (let index = destinationStart; index < text.length; index += 1) {
+  for (let index = valueStart; index < text.length; index += 1) {
     const character = text[index];
     const code = character?.charCodeAt(0);
     if (code !== undefined && (code <= 0x20 || code === 0x7f)) {
@@ -377,9 +479,12 @@ function literalDestination(text: string, destinationStart: number, matchStart: 
     }
     if (character === "\\") {
       index += 1;
-    } else if (character === "(") {
+    } else if (angle && character === ">") {
+      end = index;
+      break;
+    } else if (!angle && character === "(") {
       depth += 1;
-    } else if (character === ")") {
+    } else if (!angle && character === ")") {
       if (depth === 0 && closing === ")") {
         end = index;
         break;
@@ -387,7 +492,16 @@ function literalDestination(text: string, destinationStart: number, matchStart: 
       depth = Math.max(0, depth - 1);
     }
   }
-  return end > matchStart ? { value: destinationStart === matchStart ? text.slice(matchStart, end) : undefined, end } : undefined;
+  return end > matchStart ? { value: valueStart === matchStart ? markdownEscapes(text.slice(valueStart, end)) : undefined, end } : undefined;
+}
+
+/**
+ * Common Markdown destinations unescape ASCII punctuation once before URI
+ * admission. Code spans, autolinks and raw HTML never call this operation;
+ * percent decoding remains the package-identity reader's separate single pass.
+ */
+function markdownEscapes(value: string): string {
+  return value.replace(/\\([!-~])/g, (escaped: string, character: string): string => /[A-Za-z0-9]/.test(character) ? escaped : character);
 }
 
 /** Locate the surrounding span's close; the token reader decides whether its body is one URI or prose. */

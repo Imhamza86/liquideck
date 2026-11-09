@@ -825,6 +825,112 @@ describe("checkGuide and the report", () => {
     expect(report.unlisted).toEqual([{ kind: "npm", name: "one.tool", file: "b.md" }]);
   });
 
+  it.each([
+    "# _internal\n  https://npmjs.com/package/ofocus_",
+    "## _internal\nhttps://npmjs.com/package/ofocus_",
+    "_internal\n---\nhttps://npmjs.com/package/ofocus_",
+    "_internal\n===\nhttps://npmjs.com/package/ofocus_",
+    "_internal\n***\nhttps://npmjs.com/package/ofocus_",
+    "- _internal\n- https://npmjs.com/package/ofocus_",
+    "1. _internal\n2. https://npmjs.com/package/ofocus_",
+    "- _internal\n  - https://npmjs.com/package/ofocus_",
+    "_internal\n> https://npmjs.com/package/ofocus_",
+    "> _internal\n> > https://npmjs.com/package/ofocus_",
+    "_internal\n```text\nhttps://npmjs.com/package/ofocus_\n```",
+    "```text\n_internal\n```\nhttps://npmjs.com/package/ofocus_",
+    "~~~text\n_internal\n~~~\nhttps://npmjs.com/package/ofocus_",
+    "# _internal\n    https://npmjs.com/package/ofocus_",
+    "- # _internal\n  https://npmjs.com/package/ofocus_",
+    "> # _internal\n> https://npmjs.com/package/ofocus_",
+    "> ```text\n> _internal\n> ```\nhttps://npmjs.com/package/ofocus_",
+    "- ```text\n  _internal\n  ```\nhttps://npmjs.com/package/ofocus_",
+  ])("starts independent prose context at actual Markdown block boundaries: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "ofocus_", file: "b.md" }]);
+  });
+
+  it.each([
+    "_See\nhttps://npmjs.com/package/ofocus_",
+    "_See\n  https://npmjs.com/package/ofocus_",
+    "- _See\n  https://npmjs.com/package/ofocus_",
+    "- _See\nhttps://npmjs.com/package/ofocus_",
+    "1. _See\n   https://npmjs.com/package/ofocus_",
+    "> _See\n> https://npmjs.com/package/ofocus_",
+    "> _See\nhttps://npmjs.com/package/ofocus_",
+    "_See\n2. https://npmjs.com/package/ofocus_",
+    "#_See\nhttps://npmjs.com/package/ofocus_",
+    "\\# _See\nhttps://npmjs.com/package/ofocus_",
+    "_See\n\\> https://npmjs.com/package/ofocus_",
+    "_See\nhttps://npmjs.com/package/ofocus_\n---",
+  ])("preserves emphasis across ordinary soft lines and valid lazy container continuations: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    "<div>_internal\n  https://npmjs.com/package/ofocus_\n</div>",
+    "<pre>_internal\nhttps://npmjs.com/package/ofocus_\n</pre>",
+    "<script>_internal\nhttps://npmjs.com/package/ofocus_\n</script>",
+    "<span>\n_internal\nhttps://npmjs.com/package/ofocus_\n</span>",
+    "<!-- _internal\nhttps://npmjs.com/package/ofocus_\n-->",
+    "<div>_internal\n</div>\nhttps://npmjs.com/package/ofocus_",
+    '<div data-next="https://example.test/?next=https://npmjs.com/package/lodash">_internal\nhttps://npmjs.com/package/ofocus_\n</div>',
+  ])("does not interpret emphasis inside source-defined raw HTML blocks: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name: "ofocus_", file: "b.md" }]);
+  });
+
+  it.each([
+    "<span>_See https://npmjs.com/package/ofocus_</span>",
+    "Text <span>_See\nhttps://npmjs.com/package/ofocus_</span>",
+    "\\<div>_See\nhttps://npmjs.com/package/ofocus_",
+    "<div>_internal\n</div>\n\n_See\nhttps://npmjs.com/package/ofocus_",
+  ])("retains ordinary inline HTML/prose and resets after a raw HTML block: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
+  it.each([
+    { prose: "[client](https://npmjs.com/package/one\\_tool)", name: "one_tool" },
+    { prose: "[client]: https://npmjs.com/package/one\\_tool", name: "one_tool" },
+    { prose: "[client](<https://npmjs.com/package/one\\_tool>)", name: "one_tool" },
+    { prose: "[client]: <https://npmjs.com/package/one\\_tool>", name: "one_tool" },
+    { prose: "[client](https://npmjs.com/package/one\\.tool)", name: "one.tool" },
+    { prose: "[client](https://npmjs.com/package/one\\-tool)", name: "one-tool" },
+    { prose: "[client](https://npmjs.com/package/\\@unlisted\\/client)", name: "@unlisted/client" },
+    { prose: "[client](https\\://npmjs.com/package/one_tool)", name: "one_tool" },
+    { prose: "[client](https:\\/\\/npmjs.com/package/one_tool)", name: "one_tool" },
+    { prose: "[client]: https\\:\\/\\/npmjs.com/package/one_tool", name: "one_tool" },
+    { prose: "[client](https://npmjs.com/package/one\\%5Ftool)", name: "one_tool" },
+  ])("decodes Markdown punctuation escapes once in the whole explicit destination: $prose", async ({ prose, name }) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(false);
+    expect(report.unlisted).toEqual([{ kind: "npm", name, file: "b.md" }]);
+  });
+
+  it.each([
+    "`https://npmjs.com/package/one\\_tool`",
+    "<https://npmjs.com/package/one\\_tool>",
+    '"https://npmjs.com/package/one\\_tool"',
+    "```text\n[client](https://npmjs.com/package/one\\_tool)\n```",
+    "~~~text\n[client](https://npmjs.com/package/one\\_tool)\n~~~",
+    '<div>\n<a href="https://npmjs.com/package/one\\_tool">tool</a>\n</div>',
+    "[client](https://npmjs.com/package/one\\\\_tool)",
+    "[client](https://npmjs.com/package/one\\otool)",
+    "[client](https://npmjs.com/package/one%255Ftool)",
+    "[client](https://npmjs.com/package/zod\\'other)",
+    "[client](https://example.test/?x=one\\_tool&next=https://npmjs.com/package/zod)",
+    "[client]: https://example.test/?x=one\\_tool&next=https://npmjs.com/package/zod",
+  ])("keeps code/autolink literals, non-punctuation escapes and foreign payloads outside destination decoding: %s", async (prose) => {
+    const report = await checkGuide(guide({ "a.md": TABLE, "b.md": prose }), env);
+    expect(reportOk(report)).toBe(true);
+    expect(report.unlisted).toEqual([]);
+  });
+
   it("passes an explicitly linked unscoped npm package when its route row resolves", async () => {
     const table = TABLE.replace("| hand-written |", "| client | npm | `zod` | 4.0.0 | runtime |\n| hand-written |");
     const report = await checkGuide(guide({ "a.md": table, "b.md": "Use [the client](https://npmjs.com/package/zod)." }), {
