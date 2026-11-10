@@ -511,6 +511,21 @@ describe("reading a source and performing effects without a key", () => {
     expect(live.page).toBe("first");
   });
 
+  it("connects and reads a feed no key reads", async () => {
+    const quiet = defineFeed({ name: "quiet", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+    const live = await startDeck(deck(), { at: AT });
+    expect((await live.read(quiet)).value).toEqual([]);
+    await live.emit(quiet, { n: 5 });
+    expect((await live.read(quiet)).value?.map((event) => event.n)).toEqual([5]);
+  });
+
+  it("rejects reading a source whose name another source of the deck has", async () => {
+    const twin = defineSource({ name: "unread", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
+    const live = await startDeck(deck(), { at: AT });
+    await live.read(unread);
+    await expect(live.read(twin)).rejects.toThrow('Two sources or feeds are named "unread"');
+  });
+
   it("performs a message, changing UI state a key shows", async () => {
     const taps = state({ initial: 0, on: { add: (n: number) => n + 1 } });
     const shown = key({ read: (view) => view.state(taps), show: (n) => label(String(n)) });

@@ -123,13 +123,13 @@ export interface ShownControl {
 
 /**
  * A running deck: what a surface drives through control inputs and draws
- * frames from, and what a host may ask of it without a control (a source's
- * reading, effects to perform).
+ * frames from, and what it may ask of the deck without a control (a
+ * source's reading, effects to perform).
  *
- * An input may throw a refusal (UI state made while pressing, a press that
- * shows a page no page has, a page the device named that the deck lacks,
- * two different actions under one name, a source or feed whose name another
- * of the deck already has).
+ * An input, a `read` or a `perform` may throw a refusal (UI state made while
+ * pressing, effects that show a page no page has, a page the device named
+ * that the deck lacks, two different actions under one name, a source or
+ * feed whose name another of the deck already has, effects after `stop`).
  * A test rethrows it to its author; a surface on the device logs it and
  * goes on.
  *
@@ -254,10 +254,10 @@ export interface MountedDeck {
    * then each effect in turn. An action starts a run, a message changes UI
    * state, and a page is shown. A refusal (a different action under a name
    * the deck already fires, or a page no page has) throws before any effect
-   * is performed, so none of the effects is.
+   * is performed, so none of the effects is, and the set claims no action name.
    *
    * @param effects - What a press would give: one effect, a list, or nothing.
-   * @throws Error when a press with these effects would be refused.
+   * @throws Error when a press with these effects would be refused, or after `stop`.
    *
    * @example
    * ```ts
@@ -1193,7 +1193,7 @@ class Running {
           this.finishRun(run);
           const chained = effectsOf(next);
           try {
-            for (const effect of chained) this.claimActionName(effect, `the run of ${run.action}`);
+            this.admit(chained, `the run of ${run.action}`);
           } catch (error) {
             this.log(error instanceof Error ? error.message : String(error));
             this.changed();
@@ -1248,12 +1248,34 @@ class Running {
    * mount's `perform` both come here.
    */
   private performEffects(effects: readonly Do[], what: string): void {
-    for (const effect of effects) {
-      this.claimActionName(effect, what);
-      const target = doTarget(effect);
-      if (target.kind === "page") this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
-    }
+    this.admit(effects, what);
     for (const effect of effects) this.performEffect(effect);
+  }
+
+  /**
+   * Check a set of effects whole, before any is performed: a stopped deck
+   * starts nothing, a page must exist, and an action may not share its name
+   * with a different action the deck already fires (or one earlier in the
+   * set). Only a set that passes records its action names, so a refused set
+   * claims none. Every set of effects (a press's, `perform`'s, and what a run
+   * resolves to) is admitted here.
+   *
+   * @throws Error naming the refusal.
+   */
+  private admit(effects: readonly Do[], what: string): void {
+    if (this.stopped) throw new Error(`The deck has stopped, so ${what} starts nothing.`);
+    const fresh = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+    for (const effect of effects) {
+      const target = doTarget(effect);
+      if (target.kind === "action") {
+        const known = this.actionsByName.get(target.name) ?? fresh.get(target.name);
+        if (known === undefined) fresh.set(target.name, { target, where: what });
+        else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, what));
+      } else if (target.kind === "page") {
+        this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
+      }
+    }
+    for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
   }
 
   // ------------------------------------------------------------ containers

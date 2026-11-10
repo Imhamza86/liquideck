@@ -191,3 +191,59 @@ describe("a refused set of effects is refused whole", () => {
     expect(() => { running.perform(showPage("nowhere")); }).toThrow("The mount's perform shows the page");
   });
 });
+
+describe("effects the deck admits (#257)", () => {
+  const impostor = () => defineActions({ openApp: action<string>(() => undefined) }).openApp;
+
+  // Bug: a run's follow-on effects skipped the page check, so a run resolving to an unknown page showed it.
+  it("drops a run's follow-on effects whole when one shows a page no page has, and logs why", async () => {
+    const recording = recordingWorld();
+    const logged: string[] = [];
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    tap(running, 0, 0);
+    recording.runs[0]?.work([openApp("b"), showPage("nowhere")]);
+    await flush();
+    expect(running.page).toBe("p");
+    expect(recording.runs).toHaveLength(1);
+    expect(logged).toEqual([expect.stringContaining('shows the page "nowhere"')]);
+  });
+
+  // Bug: the check loop recorded an action's name before a later page check threw, so a refused set still claimed names.
+  it("claims no name for a refused set: a later different action under that name is allowed", () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    expect(() => { running.perform([openApp("a"), showPage("nowhere")]); }).toThrow("no page has that name");
+    expect(() => { running.perform(impostor()("b")); }).not.toThrow();
+  });
+
+  it("claims no name for a refused press: a later different action under that name is allowed", () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: () => [openApp("a"), showPage("nowhere")] })), { at: MONDAY, world: recording.world });
+    expect(() => { tap(running, 0, 0); }).toThrow("no page has that name");
+    expect(() => { running.perform(impostor()("b")); }).not.toThrow();
+  });
+
+  it("refuses a press firing a different action under a name perform claimed first", () => {
+    const own = impostor();
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: (): ReturnType<typeof own> => own("p") })), { at: MONDAY, world: recordingWorld().world });
+    running.perform(openApp("a"));
+    expect(() => { tap(running, 0, 0); }).toThrow("The mount's perform fires an action named \"openApp\"");
+  });
+
+  it("starts no run after stop, from perform or from a press, and counts none open", () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world });
+    running.stop();
+    expect(() => { running.perform(openApp("b")); }).toThrow("stopped");
+    expect(() => { tap(running, 0, 0); }).toThrow("stopped");
+    expect(recording.runs).toEqual([]);
+    expect(running.openRuns).toBe(0);
+  });
+
+  it("refuses a source whose name another source of the deck has, through read", () => {
+    const twin = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    running.read(counter);
+    expect(() => running.read(twin)).toThrow('Two sources or feeds are named "counter"');
+  });
+});

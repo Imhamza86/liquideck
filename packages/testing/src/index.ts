@@ -268,16 +268,15 @@ export interface TestDeck {
    * and its actions needs no key. The first read starts the source, as a
    * key's would, and the deck then sees what the test served.
    *
-   * @typeParam Data - The source's data.
+   * @typeParam Data - The source's data; for a feed, its kept events, each stamped.
    * @param source - The polled source or feed.
-   * @returns The reading, once what the first read started has settled.
+   * @returns The reading, after waiting for what the call started to settle.
    * Rejects with an `Error` when another source or feed of the deck has the
    * source's name.
    *
    * @example
    * ```ts
-   * await deck.serve(tasks, { overdue: 2 });
-   * await deck.advance(30_000);
+   * const deck = await startDeck(myDeck, { at: AT, data: [serving(tasks, { overdue: 2 })] });
    * expect((await deck.read(tasks)).value).toEqual({ overdue: 2 });
    * ```
    */
@@ -293,7 +292,7 @@ export interface TestDeck {
    * @returns A promise that resolves once what the effects set off has
    * settled. Rejects, performing none of the effects, for what a press would
    * refuse: a different action under a name the deck already fires, or a
-   * page the deck lacks.
+   * page the deck lacks; and after the deck stopped.
    *
    * @example
    * ```ts
