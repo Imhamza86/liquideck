@@ -35,8 +35,9 @@ export type Effects = Do | readonly Do[] | undefined;
  * given to `source.patch` takes and returns. For a {@link Feed} it is the
  * feed's last `keep` events, oldest first, each {@link Stamped} with when it
  * arrived and its number. For a union of sources it is the union of their
- * data. Use it to type a fixture, a test's report, or a function over a
- * source's data, from the source a deck already holds. To name the data a
+ * data. Use it to type a fixture, the data a test serves, or a function over a
+ * source's data, from the source the project already defines, without
+ * restating its shape. To name the data a
  * shape describes, use {@link DataOf}.
  *
  * @example
@@ -49,6 +50,16 @@ export type Effects = Do | readonly Do[] | undefined;
  *
  * // { readonly count: number }
  * type Overdue = SourceData<typeof overdue>;
+ *
+ * const arrivals = defineFeed({
+ *   name: "arrivals",
+ *   shape: { id: "string" },
+ *   keep: 10,
+ *   connect: () => Promise.resolve(),
+ * });
+ *
+ * // readonly Stamped<{ readonly id: string }>[]
+ * type Arrivals = SourceData<typeof arrivals>;
  * ```
  *
  * @typeParam Definition - The source or feed, as `typeof` the value `defineSource` or `defineFeed` returned.
