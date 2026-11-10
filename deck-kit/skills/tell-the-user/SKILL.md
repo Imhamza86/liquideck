@@ -39,7 +39,6 @@ Everything the design asked for that no route could do, and what was done instea
 
 The lines the roles wrote to satisfy the framework are a report for LiquiDeck, not for the user; keep them in the handoff to the orchestrating agent, which records them, and out of what the user reads.
 
-
 ## Recovery clarification — 2026-11-09
 
 For a profile page-count, device, profile-name or shell-protocol refusal, pass the

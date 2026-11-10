@@ -113,7 +113,6 @@ From LiquiDeck's repository, `pnpm run check:deck-kit`
 declares them; `pnpm run fix:starter` writes it, and the release runs that
 after it bumps the versions, so the starter names the versions released.
 
-
 ### Profile recovery clarification — 2026-11-09
 
 When a refused push needs a new profile or shell protocol, the user opens Stream

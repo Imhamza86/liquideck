@@ -315,7 +315,7 @@ visible key, and the old deck's images are still on the device.
   content hash, with `build.json` `{ protocol, profileKey }`. `current` names the
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
-  profileKey, at }` and describes the latest mount result. `request.json` is
+profileKey, at }` and describes the latest mount result. `request.json` is
   `{ id, at }`; the one private `response.json` preserves its first outcome as
   the status fields plus `requestAt`. Both id and exact request time must match,
   and the outcome must be fresh. Automatic recovery may replace mounted status
@@ -531,7 +531,6 @@ update, today's reinstall path is silently broken for page changes. Route A's
 unknowns (whether `link` needs developer mode, how a relink treats an
 `AutoInstall` profile) are worth a run only if route B fails on hardware.
 
-
 ### Owner observation, 2026-11-09; retained-profile repair
 
 Source: the product lead's full `scratch/answers/hw-sitting-2026-11-09.md` in the
@@ -541,14 +540,14 @@ App: Stream Deck 7.6.0 (23012); Mike's spare Stream Deck + XL;
 observed the camera and `dist/live/status.json`; the local repair author did not
 access hardware, the app or its state.
 
-| Check | Owner's observation |
-|---|---|
-| U3 | Passed: app-started shell read `~/Documents` and mounted six seconds after install, without a privacy prompt or missing-deck picture. The conditional `~/Development` repeat was unnecessary and was not performed. |
-| U4 | Passed: app-launched folder watching worked; label push exited 0 in 0.43 s. |
-| U7 | New label in the first camera frame after push returned; under about three seconds end to end, bounded by the capture round trip. The acknowledgement alone was 0.43 s. |
-| U6 | Passed: page-adding push exited 1; all keys showed the app alert over their images. Images returned within about six seconds; counter presses worked afterward, reaching 2. |
-| U1 | One install sheet, one click and installed toast. The existing single profile and its one page were kept, neither replaced nor copied. The new shell incorrectly reported pageCount 2 as running. |
-| U2 | Device stayed on page 1; presses worked and the deck followed it. |
+| Check | Owner's observation                                                                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U3    | Passed: app-started shell read `~/Documents` and mounted six seconds after install, without a privacy prompt or missing-deck picture. The conditional `~/Development` repeat was unnecessary and was not performed. |
+| U4    | Passed: app-launched folder watching worked; label push exited 0 in 0.43 s.                                                                                                                                         |
+| U7    | New label in the first camera frame after push returned; under about three seconds end to end, bounded by the capture round trip. The acknowledgement alone was 0.43 s.                                             |
+| U6    | Passed: page-adding push exited 1; all keys showed the app alert over their images. Images returned within about six seconds; counter presses worked afterward, reaching 2.                                         |
+| U1    | One install sheet, one click and installed toast. The existing single profile and its one page were kept, neither replaced nor copied. The new shell incorrectly reported pageCount 2 as running.                   |
+| U2    | Device stayed on page 1; presses worked and the deck followed it.                                                                                                                                                   |
 
 A renamed build also kept the old profile, added no renamed profile and did not
 switch. Selecting the old profile failed index validation; repacking under its
