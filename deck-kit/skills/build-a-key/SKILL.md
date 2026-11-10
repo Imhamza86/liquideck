@@ -30,7 +30,7 @@ this form, every file of which type-checks.
   `defineFeed` is for data pushed rather than polled.
 - **The name.** The name is the word the plugin's log, the test deck's
   `logged` and the deck's refusals use for the source: `omnifocus: OmniFocus
-  is not running`. Write it, usually the export's own word. The deck cannot
+is not running`. Write it, usually the export's own word. The deck cannot
   take it from the export, because the packed plugin is one bundle that
   keeps no export names, and a source made in a function has no export.
   It is a label, not behaviour: a test of the source doesn't assert the
@@ -270,7 +270,7 @@ for an item. It is keyed by the item, and state made in `content` is its own.
 
 - `page(name, placements)` is a page.
 - `at(row, column, key)`, `across(row, column, keys)` and `columns(row,
-  column, keyColumns)` place controls, by row and column from 0.
+column, keyColumns)` place controls, by row and column from 0.
 - `showPage(name)` is the effect that shows a page.
 - `defineDeck({ device, pages, start, dials: { 1: …, 6: … }, strip, style })`
   is the deck. `style` is optional: leave it out until the deck has a reason
@@ -321,6 +321,7 @@ export default defineDeck({
 { at, data })`: at a fixed local time, with the data each source serves as
 `serving(source, data)`. `serving` types the data by the source's shape, so a wrong field is a
 compile error.
+
 - **One start, named once.** When most of a file's tests start the deck the
   same way, write that start once at the top of the file:
   `const started = () => startDeck(deck, { at, data })`, with a comment
@@ -356,6 +357,7 @@ compile error.
   attribute. A string search couples the test to how the picture is drawn,
   passes on a paint the picture no longer shows, and cannot say which part
   is dimmed.
+
 - **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
   `press()` and `touch()`. `live.serve(source, data)` sets what a polled
   source's fetches answer, and `live.fail(source, message)` makes them fail
@@ -561,6 +563,7 @@ pnpm test
 
 It names each break with the file, the line, the rule and where the thing
 belongs, and it holds the project to these rules:
+
 - every module under `src/` is in one of the places;
 - a source imports no key, state, roles, style or deck, not even a type;
 - each part is made in its place: sources, feeds and actions in
