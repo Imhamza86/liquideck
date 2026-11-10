@@ -61,6 +61,32 @@ function entries(deckModule: string): Plugin {
   };
 }
 
+/**
+ * Give each bundled CommonJS file its own `__dirname` and `__filename`.
+ *
+ * The bundle is ESM, where those names do not exist, so a dependency that
+ * finds its own files through them (a native helper beside its wrapper, a
+ * data file) would throw once bundled. Each such file gets the directory and
+ * path it was read from, so it finds the same files it finds unbundled; the
+ * files stay where the package manager put them, which is where the live
+ * build already runs, on the machine that packed it. A file that declares
+ * either name itself is left alone, and a missing file fails in the
+ * dependency's own read with the real path in the error.
+ */
+function moduleLocation(): Plugin {
+  return {
+    name: "module-location",
+    setup(builder) {
+      builder.onLoad({ filter: /\.c?js$/ }, async (args) => {
+        const source = await readFile(args.path, "utf8");
+        if (!/\b__(?:dirname|filename)\b/.test(source) || /\b(?:const|let|var|function)\s+__(?:dirname|filename)\b/.test(source)) return undefined;
+        const location = `var __filename = ${JSON.stringify(args.path)}, __dirname = ${JSON.stringify(dirname(args.path))};\n`;
+        return { contents: location + source, loader: "js", resolveDir: dirname(args.path) };
+      });
+    },
+  };
+}
+
 /** Describe without leaking top-level timers or module caches into pack/push. */
 function describe(path: string): Promise<DeckDescription> {
   return new Promise((resolveDescription, reject) => {
@@ -106,7 +132,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
       ],
       outdir: staging, bundle: true, splitting: true, platform: "node", format: "esm", target: "node24",
       jsx: "automatic", jsxImportSource: "@liquideck/core", banner: { js: REQUIRE_SHIM }, legalComments: "none", logLevel: "silent",
-      plugins: [entries(options.deckModule)],
+      plugins: [entries(options.deckModule), moduleLocation()],
     });
     const deck = await describe(join(staging, "describe.js"));
     await rm(join(staging, "describe.js"));

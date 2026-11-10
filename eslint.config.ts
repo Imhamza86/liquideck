@@ -21,6 +21,8 @@
  * copies, written from `fixtures/counter-only` by `pnpm run fix:starter`. Its
  * code is the fixture's, linted there; the copy belongs to no workspace
  * project, so nothing installs the framework beside it.
+ * `packages/plugin/test/dirname-deck/vendor*` holds plain CommonJS stand-ins
+ * for a dependency; they must stay CommonJS, which the type-aware rules reject.
  */
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
@@ -28,7 +30,7 @@ import tsdoc from "eslint-plugin-tsdoc";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/"]),
+  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/"]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
