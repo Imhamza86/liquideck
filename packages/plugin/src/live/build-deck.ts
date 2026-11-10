@@ -68,7 +68,7 @@ function packageType(dir: string, cache: Map<string, string | undefined>): strin
   if (cache.has(dir)) return cache.get(dir);
   let text: string | undefined;
   try { text = readFileSync(join(dir, "package.json"), "utf8"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
   let answer: string | undefined;
   if (text === undefined) {
     const parent = dirname(dir);
@@ -107,52 +107,35 @@ function loadsAsCommonJs(file: string, source: string, cache: Map<string, string
   }
 }
 
-/** Base64 digits of a source map's variable-length quantities. */
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** The signed integers of one source-map segment, in order. */
-function decodeSegment(segment: string): number[] {
-  const values: number[] = [];
-  let value = 0;
-  let shift = 0;
-  for (const character of segment) {
-    const digit = BASE64.indexOf(character);
-    value += (digit & 31) << shift;
-    if (digit & 32) { shift += 5; continue; }
-    values.push(value & 1 ? -(value >> 1) : value >> 1);
-    value = 0;
-    shift = 0;
-  }
-  return values;
-}
+/**
+ * What a probe `transform` substitutes for `__dirname`, to see whether a free
+ * reference to it exists. An identifier rather than a literal, so that
+ * esbuild cannot fold `typeof __dirname` away and hide the reference.
+ */
+const DIRNAME_PROBE = "liquideckDirnameProbe";
+/** What a probe `transform` substitutes for `__filename`, likewise. */
+const FILENAME_PROBE = "liquideckFilenameProbe";
 
 /**
- * Re-lay the lines of esbuild's reprint of a file at the lines they had in
- * the original, by blank-line padding guided by the source map. esbuild's own
- * diagnostics for a bundled file do not read input source maps, so this is
- * what keeps a build error in a rewritten dependency on its real line. A line
- * the map does not anchor, or that would have to move up, stays where it is.
- *
- * @param code - esbuild's reprint.
- * @param mappings - The `mappings` field of its source map.
+ * Whether a CommonJS file refers to `__dirname` or `__filename` without
+ * binding it itself. A scope-aware `define` substitutes only unbound
+ * references (an assignment target included), so a probe value showing up
+ * in the output means the file relies on the name from
+ * Node's module wrapper. The output is discarded: the dependency is never
+ * reprinted. A file esbuild cannot parse reports no free reference, and
+ * esbuild then reports the syntax error at the file's own location.
  */
-function restoreLines(code: string, mappings: string): string {
-  const generated = code.split("\n");
-  const anchors = mappings.split(";");
-  const out: string[] = [];
-  let sourceLine = 0;
-  generated.forEach((line, index) => {
-    let anchor: number | undefined;
-    for (const segment of (anchors[index] ?? "").split(",")) {
-      const fields = decodeSegment(segment);
-      if (fields.length < 4) continue;
-      sourceLine += fields[2] ?? 0;
-      anchor ??= sourceLine;
-    }
-    while (anchor !== undefined && out.length < anchor) out.push("");
-    out.push(line);
-  });
-  return out.join("\n");
+async function usesModuleNames(source: string, file: string): Promise<boolean> {
+  try {
+    const { code } = await transform(source, {
+      loader: "js", sourcefile: file, logLevel: "silent",
+      define: { __dirname: DIRNAME_PROBE, __filename: FILENAME_PROBE },
+    });
+    return code.includes(DIRNAME_PROBE) || code.includes(FILENAME_PROBE);
+  } catch (error) {
+    if (error instanceof Error && "errors" in error) return false;
+    throw error;
+  }
 }
 
 /**
@@ -161,19 +144,27 @@ function restoreLines(code: string, mappings: string): string {
  *
  * The bundle is ESM, where those names do not exist, so a dependency that
  * locates its own files through them (a native helper beside its wrapper, a
- * data file) would throw once bundled. A file Node loads as CommonJS (see
- * `loadsAsCommonJs`) has its free references to the two names replaced by the
- * absolute directory and path it was read from on the packing machine, which
- * is where the live build runs; the files stay where the package manager put
- * them. ES modules are untouched, as Node leaves the names undefined there.
- * The replacement is esbuild's own `define`, which is scope-aware: a file that
- * binds either name itself keeps its binding, and a hashbang or `"use strict"`
- * stays first. The rewrite keeps every statement on its original line, so a
- * later build diagnostic points at the dependency's own lines, and a file that
- * cannot be rewritten is left for esbuild to report at its own location. A
- * dependency whose file is missing fails in its own read with the real path
- * in the error. An ES module's `import.meta.url`-derived paths are not
- * rewritten: they resolve against the bundle.
+ * data file) would throw once bundled. For a file Node loads as CommonJS (see
+ * `loadsAsCommonJs`) that has an unbound reference to either name
+ * (`usesModuleNames`), the module body is wrapped in a function taking the
+ * two names as parameters, as Node's own module wrapper does, called with the
+ * absolute directory and path the file was read from on the packing machine.
+ * That is where the live build runs; the files stay where the package manager
+ * put them.
+ *
+ * The dependency's text is otherwise untouched: the function opens on line 1
+ * and closes on a line added at the end, so every line number is kept, and
+ * only columns on line 1 move, by the width of the opening. A leading hashbang
+ * becomes a same-length `//` comment, a leading `"use strict"` stays the
+ * directive of the function body, and a top-level `return` stays legal.
+ * Reassigning a name writes the parameter, as it does under Node. A file that
+ * binds either name itself needs none of this and is left alone, which also
+ * rules out a parameter colliding with its own declaration. Under the wrapper,
+ * `arguments` is the wrapper's two values rather than Node's five, and `this`
+ * is the same `exports`. ES modules are untouched, as Node leaves the names
+ * undefined there, and their `import.meta.url`-derived paths are not
+ * rewritten: they resolve against the bundle. A dependency whose file is
+ * missing fails in its own read with the real path in the error.
  */
 function moduleLocation(): Plugin {
   const types = new Map<string, string | undefined>();
@@ -183,14 +174,9 @@ function moduleLocation(): Plugin {
       builder.onLoad({ filter: /\.c?js$/, namespace: "file" }, async (args) => {
         const source = await readFile(args.path, "utf8");
         if (!/\b__(?:dirname|filename)\b/.test(source) || !loadsAsCommonJs(args.path, source, types)) return undefined;
-        try {
-          const { code, map } = await transform(source, {
-            loader: "js", sourcefile: args.path, sourcemap: "external", sourcesContent: false,
-            define: { __dirname: JSON.stringify(dirname(args.path)), __filename: JSON.stringify(args.path) },
-          });
-          const { mappings } = JSON.parse(map) as { mappings: string };
-          return { contents: restoreLines(code, mappings), loader: "js", resolveDir: dirname(args.path) };
-        } catch { return undefined; }
+        if (!(await usesModuleNames(source, args.path))) return undefined;
+        const contents = `(function (__dirname, __filename) {${source.replace(/^#!/, "//")}\n}).call(this, ${JSON.stringify(dirname(args.path))}, ${JSON.stringify(args.path)});\n`;
+        return { contents, loader: "js", resolveDir: dirname(args.path) };
       });
     },
   };

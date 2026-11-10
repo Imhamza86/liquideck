@@ -14,7 +14,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -95,7 +95,7 @@ describe("a bundled dependency's __dirname and __filename", () => {
   });
 
   it("finds the type: module package.json above a file in a subdirectory with none of its own", async () => {
-    expect(await valueFrom("vendor-esm-banner/dist/esm/reader.js", outDir)).toBe("undefined");
+    expect(await valueFrom("vendor-esm-banner/lib/esm/reader.js", outDir)).toBe("undefined");
   });
 
   it("treats a typeless-package .js with ESM syntax as ESM, as Node 24 does", async () => {
@@ -119,6 +119,28 @@ describe("a bundled dependency's __dirname and __filename", () => {
   it("keeps a rewritten dependency's line numbers in build errors", async () => {
     const failure = await valueFrom("vendor-unresolved/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
     expect(failure).toMatch(/vendor-unresolved[\\/]reader\.cjs:8:/);
+  });
+
+  it("leaves the newlines inside a multi-line template literal as written", async () => {
+    expect(await valueFrom("vendor-template/reader.cjs", outDir)).toBe("anb\ncnd|string");
+  });
+
+  it("lets a dependency reassign __dirname and reads the new value afterwards", async () => {
+    expect(await valueFrom("vendor-assign/reader.cjs", outDir)).toBe(dirname(fixture("vendor-assign")));
+  });
+
+  it("lets a dependency write __dirname without ever reading it", async () => {
+    expect(await valueFrom("vendor-assign/write-only.cjs", outDir)).toBe("no-throw");
+  });
+
+  it("reports a build error in a one-line minified dependency on line 1", async () => {
+    const failure = await valueFrom("vendor-minified/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
+    expect(failure).toMatch(/vendor-minified[\\/]reader\.cjs:1:/);
+  });
+
+  it("keeps line numbers for a file whose statements share lines", async () => {
+    const failure = await valueFrom("vendor-reflow/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
+    expect(failure).toMatch(/vendor-reflow[\\/]reader\.cjs:4:/);
   });
 
   it("fails naming the missing file when the file beside the dependency is absent", async () => {
