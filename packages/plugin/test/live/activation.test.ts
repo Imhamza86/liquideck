@@ -1775,3 +1775,114 @@ it("retires only the real predecessor when a changed push's response cannot be p
   p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("C1"); });
 }, 30_000);
+
+it("restores profile recovery after a refused push whose response cannot be published", async () => {
+  const p = await installed();
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANDIDATE"'));
+  const candidateOut = join(p.root, "candidate");
+  await packDeck({ deckModule: p.module, outDir: candidateOut, profileName: p.config.profileKey.name });
+  const candidateId = await readCurrent(join(candidateOut, "live"));
+  if (candidateId === undefined) throw new Error("Pack must select its build.");
+  await cp(join(candidateOut, "live", candidateId), join(p.config.folder, candidateId), { recursive: true });
+  const gate = join(p.root, "release-mounted");
+  cleanup.push(() => writeFile(gate, "release"));
+  await holdWorker(join(p.config.folder, candidateId, "worker.js"), "mounted", gate);
+  const held = barrier();
+  p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  const refusals: { readonly id: string; readonly at: string }[] = [];
+  fileGate.beforeWrite = (path, data) => {
+    if (String(path).startsWith(join(p.config.folder, "status.json.")) && typeof data === "string") {
+      const status = JSON.parse(data) as { id: string; state: string; at: string };
+      if (status.state === "refused") refusals.push(status);
+    }
+    return Promise.resolve();
+  };
+  const unblock = await blockResponse(p.config.folder);
+  cleanup.push(unblock);
+  await writeCurrent(p.config.folder, candidateId);
+  await request(p.config.folder, candidateId);
+  await held.ready;
+  // A transient incompatible appearance during preparation refuses the
+  // candidate and revokes profile confirmation for the restored deck.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  p.events.slotDisappeared("invalid-key");
+  await writeFile(gate, "release");
+  // The restored deck's cache is compatible again, so it must earn a fresh
+  // running acknowledgement even though the refusal's response failed.
+  await until(async () => {
+    const status = await readStatus(p.config.folder);
+    expect(refusals.map(refusal => refusal.id)).toContain(candidateId);
+    expect(status?.id).toBe(p.oldId);
+    expect(status?.state).toBe("running");
+    expect((status?.at ?? "") >= (refusals.find(refusal => refusal.id === candidateId)?.at ?? "~")).toBe(true);
+  });
+  expect(p.logs.some(line => line.includes("response") && line.includes("EISDIR"))).toBe(true);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect(p.images.some(output => svg(output.image).includes("CANDIDATE"))).toBe(false);
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+it("keeps a crashed deck down across slot changes until the next push", async () => {
+  const p = await installed(async (worker, root) => {
+    const trigger = join(root, "crash-trigger");
+    await writeFile(trigger, "calm");
+    const code = await readFile(worker, "utf8");
+    await writeFile(worker, `
+      import { parentPort as startPort } from 'node:worker_threads';
+      import { readFileSync as crashRead } from 'node:fs';
+      startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_STARTED' });
+      setInterval(() => { if (crashRead(${JSON.stringify(trigger)}, 'utf8') === 'crash') throw new Error('SENTINEL_CRASH'); }, 10);
+      ${code}`);
+  });
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  expect(started()).toBe(1);
+  await writeFile(join(p.root, "crash-trigger"), "crash");
+  await until(async () => {
+    const status = await readStatus(p.config.folder);
+    expect(status).toMatchObject({ id: p.oldId, state: "refused" });
+    expect(status?.reason).toContain("SENTINEL_CRASH");
+  });
+  await writeFile(join(p.root, "crash-trigger"), "calm");
+  // A page flip: the installed slot disappears and the same layout reappears.
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotAppeared(p.slot);
+  // A request for an absent build is refused by the same serialized scan
+  // queue, so its refusal proves every scan woken by the flip has finished.
+  const absent = "f".repeat(64);
+  await request(p.config.folder, absent);
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: absent, state: "refused" }); });
+  expect(started()).toBe(1);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  // The next push of the selected build is what mounts a fresh worker.
+  const next = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+  });
+  expect(started()).toBe(2);
+}, 30_000);
+
+it("does not acknowledge in-place profile recovery when the SDK rejects its replayed picture", async () => {
+  const p = await installed();
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  const written: string[] = [];
+  fileGate.beforeWrite = (path, data) => {
+    if (String(path).startsWith(join(p.config.folder, "status.json.")) && typeof data === "string") written.push((JSON.parse(data) as { state: string }).state);
+    return Promise.resolve();
+  };
+  const attempted = barrier();
+  p.onImage(() => { attempted.release(); return Promise.reject(new Error("SENTINEL_SDK_REFUSED")); });
+  // The compatible cache returns, so the accepted worker replays in place.
+  p.events.slotDisappeared("invalid-key");
+  await attempted.ready;
+  await until(async () => {
+    const status = await readStatus(p.config.folder);
+    expect(status?.state).toBe("refused");
+    expect(status?.reason).toContain("SENTINEL_SDK_REFUSED");
+  });
+  // Running is never published for a replay whose picture the SDK did not accept.
+  expect(written).not.toContain("running");
+}, 30_000);

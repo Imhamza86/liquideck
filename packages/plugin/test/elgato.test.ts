@@ -44,9 +44,10 @@ it("round-trips the installed physical page index and switches profiles by that 
   expect(boundary.switchToProfile).toHaveBeenCalledWith("device", "profiles/Sentinel", 2);
 });
 
-it.each([{ page: "Work" }, { pageIndex: "Work" }, { pageIndex: -1 }, { pageIndex: 1.5 }, {}])("leaves invalid or old settings %j without an index for the surface to refuse", settings => {
+it.each([{ page: "Work" }, { pageIndex: "Work" }, { pageIndex: -1 }, { pageIndex: 1.5 }, { pageIndex: 3 }, {}])("leaves invalid or old settings %j without an index for the surface to refuse", settings => {
   const boundary = sdkBoundary();
-  boundary.report(settings);
+  // A matching layout key reaches the index checks themselves; pageCount 3 makes index 3 out of range.
+  boundary.report({ ...settings, profileKey: { deviceType: 13, pageCount: 3, name: "Sentinel" } });
   expect(boundary.slots).toHaveLength(1);
   expect(boundary.slots[0]?.pageIndex).toBeUndefined();
 });

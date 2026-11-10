@@ -79,6 +79,13 @@ const PROFILE_REFUSAL = `The installed slot has no valid physical page index or 
 /** A live shell can refuse a request before installation evidence arrives, but cannot acknowledge running. */
 const NO_APPEARANCES = `No installed slots have appeared; the installed profile cannot be confirmed. Select the LiquiDeck profile. If it is missing or retained from an older install: ${PROFILE_RECOVERY}`;
 
+/**
+ * A refusal caused by the installed slots themselves: none have appeared, or
+ * one lacks a valid index for this shell's profile. Only this kind of refusal
+ * can be resolved by later slot evidence without another push.
+ */
+class ProfileEvidenceError extends Error {}
+
 /** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
 class DeckWorker {
   readonly worker: Worker;
@@ -296,6 +303,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** Failure reporting shares the scan queue, so it cannot overwrite a newer push's acknowledgement. */
   let failedGeneration: { readonly source: DeckWorker; readonly id: string; readonly reason: string } | undefined;
   let activeId: string | undefined;
+  /**
+   * The selected build is unmounted only for lack of compatible installed
+   * slots. Slot changes may then mount it without a push; a crashed, failed or
+   * otherwise refused deck stays down until the next push.
+   */
+  let awaitingProfile = false;
   let missingImage: string | undefined;
   let stopped = false;
   /** Shutdown cancels a released SDK wait before joining the serialized lifecycle. */
@@ -334,7 +347,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // Startup can precede the first installed appearance. Reconsider the
       // selected build when evidence arrives, rather than leaving its earlier
       // refusal forever or acknowledging an empty cache as a mounted profile.
-      if (active === undefined) {
+      // Only a selection refused for slot evidence is reconsidered this way.
+      if (active === undefined && awaitingProfile) {
         observedCurrent = undefined;
         enqueue();
       }
@@ -347,7 +361,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       appearanceVersion += 1;
       // The last incompatible context may disappear after compatible slots
       // already arrived. Both event orders must wake an unmounted selection.
-      if (active === undefined) {
+      if (active === undefined && awaitingProfile) {
         observedCurrent = undefined;
         enqueue();
       }
@@ -421,7 +435,17 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (request?.id !== status.id || status.at < request.at) return;
     const response = await readJson<PushResponse>(join(options.folder, "response.json"));
     if (response?.id === request.id && response.requestAt === request.at && response.at >= request.at) return;
-    await writeJson(join(options.folder, "response.json"), { ...status, requestAt: request.at });
+    await writeJson(join(options.folder, "response.json"), { ...status, requestAt: request.at } satisfies PushResponse);
+  }
+
+  /**
+   * Status publication is the lifecycle authority; the request response only
+   * reports it. A response that cannot be read or written is logged, so it can
+   * neither undo a published outcome nor skip the bookkeeping that follows it.
+   */
+  async function publishResponse(status: LiveStatus): Promise<void> {
+    try { await answerRequest(status); }
+    catch (error) { options.log(`The deck is ${status.state}, but its push response could not be published: ${String(error)}`); }
   }
 
   /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
@@ -430,7 +454,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const status: LiveStatus = { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at };
     await writeJson(join(options.folder, "status.json"), status);
     answer = status;
-    await answerRequest(status);
+    await publishResponse(status);
   }
 
   /**
@@ -465,11 +489,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       }
       acceptedBuilds.add(id);
       profileConfirmed = true;
+      awaitingProfile = false;
       commit();
       // Request-response I/O follows atomic mount commitment; it introduces
       // no event gap between status publication and generation authority.
-      try { await answerRequest(status); }
-      catch (error) { options.log(`The deck is running, but its push response could not be published: ${String(error)}`); }
+      await publishResponse(status);
       return true;
     } finally {
       // A successful rename consumed the temporary path. Cleanup must not add
@@ -529,6 +553,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (stopped || source !== active || source !== accepted || activeId === undefined) return;
     retiring.add(source);
     failedGeneration = { source, id: activeId, reason: error.message };
+    awaitingProfile = false;
     active = undefined;
     accepted = undefined;
     activeId = undefined;
@@ -547,6 +572,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** A missing project is visible without core, including when the last deck's code is unavailable. */
   async function missing(): Promise<void> {
     observedCurrent = undefined;
+    awaitingProfile = false;
     watcher?.close();
     watcher = undefined;
     retryWatcher();
@@ -576,10 +602,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** A transient invalid arrival cannot be erased by a later disappear during an asynchronous handoff. */
   function validateAppearances(): void {
     if (appearances.size === 0 && !profileConfirmed) {
-      throw new Error(NO_APPEARANCES);
+      throw new ProfileEvidenceError(NO_APPEARANCES);
     }
     if (preparing?.invalid === true || [...appearances.values()].some(appearance => !validIndex(appearance))) {
-      throw new Error(PROFILE_REFUSAL);
+      throw new ProfileEvidenceError(PROFILE_REFUSAL);
     }
   }
 
@@ -685,6 +711,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         active = previous?.healthy === true ? previous : undefined;
         accepted = active;
         activeId = active === undefined ? undefined : previousId;
+        // With no deck to restore, only refused slot evidence may be retried
+        // by later slot changes. Worker, build and redraw failures wait for a push.
+        awaitingProfile = active === undefined && error instanceof ProfileEvidenceError;
         // Cleanup remains bounded and owned even if native termination fails;
         // its diagnostic cannot bypass the rejected request's bookkeeping.
         if (candidate !== undefined) await retire(candidate);
@@ -704,6 +733,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             const diagnostic = `The previous deck's redraw could not be confirmed: ${restorationError instanceof Error ? restorationError.message : String(restorationError)}`;
             options.log(diagnostic);
             reason = `${reason} ${diagnostic}`;
+            awaitingProfile = false;
             if (active === predecessor) {
               active = undefined;
               accepted = undefined;
@@ -777,6 +807,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // request remains pending for activation; an incompatible request is fully
     // handled here and must not overwrite a later successful current mount.
     if (appearances.size === 0 && !profileConfirmed && active === undefined) {
+      // The selected build waits here for installed slots, not for a push.
+      awaitingProfile = true;
       const changed = current !== observedCurrent;
       observedCurrent = current;
       const request = await readJson<PushRequest>(join(options.folder, "request.json"));
@@ -794,7 +826,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             observedRequest = `${request.id}:${request.at}`;
           }
           await refuse(requested, reason);
-        } else await answerRequest(answer);
+        } else await publishResponse(answer);
       }
       return;
     }
@@ -817,7 +849,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (selected !== requested || answer?.id !== requested || answer.at < request.at) {
         await activate(requested);
         await reportFailure();
-      } else await answerRequest(answer);
+      } else await publishResponse(answer);
     }
   }
 

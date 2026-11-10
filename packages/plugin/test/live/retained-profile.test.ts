@@ -193,7 +193,9 @@ it("does not acknowledge running before installed slots arrive, then replaces th
   const packed = await p.pack();
   p.sdk.install(await profile(packed));
   const current = await p.start(packed);
-  expect((await readStatus(current.config.folder))?.state).not.toBe("running");
+  const refusal = await readStatus(current.config.folder);
+  expect(refusal).toMatchObject({ state: "refused", id: await readCurrent(current.config.folder) });
+  expect(refusal?.reason).toMatch(/No installed slots/);
   p.sdk.report();
   const running = await state(current.config.folder, "running");
   expect(running?.id).toBe(await readCurrent(current.config.folder));
@@ -202,6 +204,28 @@ it("does not acknowledge running before installed slots arrive, then replaces th
   // queued during the startup refusal; older outcomes cannot win afterwards.
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(0);
   expect((await readStatus(current.config.folder))?.state).toBe("running");
+}, 30_000);
+
+
+it("a new shell over an earlier running status refuses until installed slots appear", async () => {
+  const p = await project();
+  const packed = await p.pack();
+  p.sdk.install(await profile(packed));
+  const old = await p.start(packed);
+  p.sdk.report();
+  const prior = await state(old.config.folder, "running");
+  await old.shell.stop();
+  // The profile is not shown to the new shell, and no push is pending.
+  p.sdk.hide();
+  expect(await readJson(join(old.config.folder, "request.json"))).toBeUndefined();
+  const fresh = await p.start(packed);
+  const refusal = await readStatus(fresh.config.folder);
+  expect(refusal).toMatchObject({ state: "refused", id: await readCurrent(fresh.config.folder) });
+  expect(refusal?.reason).toMatch(/No installed slots/);
+  expect((refusal?.at ?? "") > (prior?.at ?? "~")).toBe(true);
+  p.sdk.report();
+  const running = await state(fresh.config.folder, "running");
+  expect(running?.id).toBe(await readCurrent(fresh.config.folder));
 }, 30_000);
 
 
@@ -224,7 +248,7 @@ it("accepts a compatible nonfirst active page without requiring hidden pages to 
 }, 30_000);
 
 
-it("replaces a retained-profile refusal after compatible appearances return", async () => {
+it.each(["immediately", "after the empty-cache rescan"] as const)("replaces a retained-profile refusal after compatible appearances return %s", async order => {
   const p = await project();
   const oldPack = await p.pack("Retained");
   const retained = await profile(oldPack);
@@ -238,9 +262,14 @@ it("replaces a retained-profile refusal after compatible appearances return", as
   p.sdk.hide();
   p.sdk.select(retained);
   p.sdk.report();
-  await state(current.config.folder, "refused");
+  const refused = await state(current.config.folder, "refused");
   expect(p.sdk.images).toHaveLength(before);
   p.sdk.hide();
+  if (order === "after the empty-cache rescan") {
+    // The SDK delivers the last willDisappear and the first willAppear as
+    // separate messages; a serialized scan may refuse the empty cache between.
+    await expect.poll(async () => (await readStatus(current.config.folder))?.at, { timeout: 10_000 }).not.toBe(refused?.at);
+  }
   p.sdk.select(compatible);
   p.sdk.report();
   await state(current.config.folder, "running");
