@@ -74,8 +74,42 @@ describe("a bundled dependency's __dirname and __filename", () => {
     expect(await valueFrom("vendor-strict/reader.cjs", outDir)).toBe("undefined");
   });
 
-  it("leaves a CommonJS file that binds the names itself with its own bindings", async () => {
-    expect(await valueFrom("vendor-own-binding/reader.cjs", outDir)).toBe("own-dirname,own-filename,x");
+  it("keeps a top-level var that redeclares __dirname holding Node's value, as Node does", async () => {
+    expect(await valueFrom("vendor-own-binding/var.cjs", outDir)).toBe(fixture("vendor-own-binding"));
+  });
+
+  it("fails the build, as Node fails to load it, for a top-level const that redeclares __dirname", async () => {
+    const failure = await valueFrom("vendor-lexical/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
+    expect(failure).toMatch(/vendor-lexical[\\/]reader\.cjs:\d+:\d+: ERROR: .*already been declared/);
+  });
+
+  it("leaves a name bound inside a function to that function", async () => {
+    expect(await valueFrom("vendor-own-binding/nested.cjs", outDir)).toBe("own");
+  });
+
+  it("treats a .js in a type: commonjs package as CommonJS", async () => {
+    expect(await valueFrom("vendor-type-commonjs/reader.js", outDir)).toBe(fixture("vendor-type-commonjs"));
+  });
+
+  it("closes the wrapper after a last line that is a comment with no newline", async () => {
+    expect(await valueFrom("vendor-trailing-comment/reader.cjs", outDir)).toBe(fixture("vendor-trailing-comment"));
+  });
+
+  it("keeps top-level this as exports", async () => {
+    expect(await valueFrom("vendor-this/reader.cjs", outDir)).toBe("true,string");
+  });
+
+  it("keeps a top-level return legal", async () => {
+    expect(await valueFrom("vendor-this/return.cjs", outDir)).toBe(fixture("vendor-this"));
+  });
+
+  it("keeps a hashbang dependency's later lines where they were", async () => {
+    const failure = await valueFrom("vendor-hashbang-lines/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
+    expect(failure).toMatch(/vendor-hashbang-lines[\\/]reader\.cjs:4:/);
+  });
+
+  it("treats a typeless .js that redeclares a wrapper variable as ESM, as Node 24 does", async () => {
+    expect(await valueFrom("vendor-typeless-redeclare/reader.js", outDir)).toBe("undefined");
   });
 
   it("builds an ESM dependency that imports a binding named __dirname, using that binding", async () => {

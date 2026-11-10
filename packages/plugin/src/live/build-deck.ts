@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
 import { Worker } from "node:worker_threads";
 import type { DeckDescription } from "@liquideck/core";
-import { build, transform, type Plugin } from "esbuild";
+import { build, type Plugin } from "esbuild";
 
 import { REQUIRE_SHIM, filesUnder } from "../pack/stage.js";
 import { PROTOCOL, writeJson, type ProfileKey } from "./live-folder.js";
@@ -108,49 +108,18 @@ function loadsAsCommonJs(file: string, source: string, cache: Map<string, string
 }
 
 /**
- * What a probe `transform` substitutes for `__dirname`, to see whether a free
- * reference to it exists. An identifier rather than a literal, so that
- * esbuild cannot fold `typeof __dirname` away and hide the reference.
- */
-const DIRNAME_PROBE = "liquideckDirnameProbe";
-/** What a probe `transform` substitutes for `__filename`, likewise. */
-const FILENAME_PROBE = "liquideckFilenameProbe";
-
-/**
- * Whether a CommonJS file refers to `__dirname` or `__filename` without
- * binding it itself. A scope-aware `define` substitutes only unbound
- * references (an assignment target included), so a probe value showing up
- * in the output means the file relies on the name from
- * Node's module wrapper. The output is discarded: the dependency is never
- * reprinted. A file esbuild cannot parse reports no free reference, and
- * esbuild then reports the syntax error at the file's own location.
- */
-async function usesModuleNames(source: string, file: string): Promise<boolean> {
-  try {
-    const { code } = await transform(source, {
-      loader: "js", sourcefile: file, logLevel: "silent",
-      define: { __dirname: DIRNAME_PROBE, __filename: FILENAME_PROBE },
-    });
-    return code.includes(DIRNAME_PROBE) || code.includes(FILENAME_PROBE);
-  } catch (error) {
-    if (error instanceof Error && "errors" in error) return false;
-    throw error;
-  }
-}
-
-/**
  * Give each CommonJS file in the bundle the `__dirname` and `__filename` Node
  * would give it.
  *
  * The bundle is ESM, where those names do not exist, so a dependency that
  * locates its own files through them (a native helper beside its wrapper, a
- * data file) would throw once bundled. For a file Node loads as CommonJS (see
- * `loadsAsCommonJs`) that has an unbound reference to either name
- * (`usesModuleNames`), the module body is wrapped in a function taking the
- * two names as parameters, as Node's own module wrapper does, called with the
- * absolute directory and path the file was read from on the packing machine.
- * That is where the live build runs; the files stay where the package manager
- * put them.
+ * data file) would throw once bundled. A file Node loads as CommonJS (see
+ * `loadsAsCommonJs`) whose text mentions either name has its module body
+ * wrapped in a function taking the two names as parameters, as Node's own
+ * module wrapper does, called with the absolute directory and path the file
+ * was read from on the packing machine. That is where the live build runs;
+ * the files stay where the package manager put them. A mention only in a
+ * comment or string wraps the file harmlessly.
  *
  * The dependency's text is otherwise untouched: the function opens on line 1
  * and closes on a line added at the end, so every line number is kept, and
@@ -158,10 +127,13 @@ async function usesModuleNames(source: string, file: string): Promise<boolean> {
  * becomes a same-length `//` comment, a leading `"use strict"` stays the
  * directive of the function body, and a top-level `return` stays legal.
  * Reassigning a name writes the parameter, as it does under Node. A file that
- * binds either name itself needs none of this and is left alone, which also
- * rules out a parameter colliding with its own declaration. Under the wrapper,
- * `arguments` is the wrapper's two values rather than Node's five, and `this`
- * is the same `exports`. ES modules are untouched, as Node leaves the names
+ * binds a name itself is wrapped all the same, because that is what Node does:
+ * a top-level `var` redeclares the parameter and keeps its value, and a
+ * top-level `let`, `const` or `class` fails the build with esbuild's
+ * duplicate-declaration error, as Node fails to load such a file. A binding
+ * inside a function is that function's own. Under the wrapper, `arguments` is
+ * the wrapper's two values rather than Node's five, and `this` is the same
+ * `exports`. ES modules are untouched, as Node leaves the names
  * undefined there, and their `import.meta.url`-derived paths are not
  * rewritten: they resolve against the bundle. A dependency whose file is
  * missing fails in its own read with the real path in the error.
@@ -174,7 +146,6 @@ function moduleLocation(): Plugin {
       builder.onLoad({ filter: /\.c?js$/, namespace: "file" }, async (args) => {
         const source = await readFile(args.path, "utf8");
         if (!/\b__(?:dirname|filename)\b/.test(source) || !loadsAsCommonJs(args.path, source, types)) return undefined;
-        if (!(await usesModuleNames(source, args.path))) return undefined;
         const contents = `(function (__dirname, __filename) {${source.replace(/^#!/, "//")}\n}).call(this, ${JSON.stringify(dirname(args.path))}, ${JSON.stringify(args.path)});\n`;
         return { contents, loader: "js", resolveDir: dirname(args.path) };
       });

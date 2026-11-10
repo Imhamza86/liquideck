@@ -28,6 +28,9 @@
  * whose projects are their own, and the sealed child, which runs inside the
  * seal (see `scripts/evals/seal.ts`).
  *
+ * The throwaway decks `pack-dirname.test.ts` writes while it runs
+ * (`.probe-*`) are excluded: a concurrent crawl would find them half-written.
+ *
  * Workspace packages are resolved through their pnpm symlinks to their real
  * paths, so `@liquideck/testing` matches `packages/testing/`.
  */
@@ -113,7 +116,7 @@ export default {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
-    exclude: { path: ["^packages/[^/]+/(types|temp)/", "^temp/"] },
+    exclude: { path: ["^packages/[^/]+/(types|temp)/", "^temp/", "^packages/plugin/test/dirname-deck/\\.probe-"] },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.base.json" },
     enhancedResolveOptions: {
