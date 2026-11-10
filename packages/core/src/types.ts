@@ -30,6 +30,46 @@ export interface Do {
 export type Effects = Do | readonly Do[] | undefined;
 
 /**
+ * The data a source delivers: what {@link Reading.value} holds once the
+ * source has reported (it is `undefined` before that), and what the change
+ * given to {@link Source.patch} takes and returns. For a {@link Feed} it is
+ * the feed's last `keep` events, oldest first, each {@link Stamped} with when
+ * it arrived and its number. For a union of sources it is the union of their
+ * data. Use it to type a fixture, the data a test serves a polled source, or
+ * a function over a source's data, from the source the project already
+ * defines, without restating its shape. A test never serves a feed's data; it
+ * emits the feed's events one at a time. To name the data a shape describes,
+ * use {@link DataOf}.
+ *
+ * @example
+ * ```ts
+ * const overdue = defineSource({
+ *   name: "overdue",
+ *   shape: { count: "integer" },
+ *   fetch: () => Promise.resolve({ count: 3 }),
+ * });
+ *
+ * // { readonly count: number }
+ * type Overdue = SourceData<typeof overdue>;
+ *
+ * const arrivals = defineFeed({
+ *   name: "arrivals",
+ *   shape: { id: "string" },
+ *   keep: 10,
+ *   connect: () => Promise.resolve(),
+ * });
+ *
+ * // readonly Stamped<{ readonly id: string }>[]
+ * type Arrivals = SourceData<typeof arrivals>;
+ * ```
+ *
+ * @typeParam Definition - The source or feed, as `typeof` the value `defineSource` or `defineFeed` returned.
+ *
+ * @public
+ */
+export type SourceData<Definition extends Source<unknown>> = Definition extends Source<infer Data> ? Data : never;
+
+/**
  * What an action expects a source's data to become, made by `source.patch`
  * for `ActionOptions.expect`. The deck shows it until the world reports
  * again.

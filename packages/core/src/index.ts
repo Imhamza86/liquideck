@@ -39,7 +39,7 @@ export { BEAT_MS, FRAME_MS, exact, type ExactMoment } from "./clock.js";
 export { days, within, type Span } from "./calendar.js";
 export { parseDate } from "./parse-date.js";
 export { oneOf, type DataOf, type DataShape, type FieldKind, type FieldValue, type ListShape, type OneOf, type ScalarKind } from "./shape.js";
-export type { Do, Effects, ExpectedChange, Feed, MissingSecret, Reading, Source, Stamped, StateRef, View } from "./types.js";
+export type { Do, Effects, ExpectedChange, Feed, MissingSecret, Reading, Source, SourceData, Stamped, StateRef, View } from "./types.js";
 export { defineRoles, type Role, type Roles } from "./roles.js";
 export { defineFeed, defineSource, type ConnectContext, type FeedSpec, type SourceSpec } from "./source.js";
 export type { FetchContext } from "./source-client.js";
