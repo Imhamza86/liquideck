@@ -292,7 +292,7 @@ export interface TestDeck {
    * @returns A promise that resolves once what the effects set off has
    * settled. Rejects, performing none of the effects, for what a press would
    * refuse: a different action under a name the deck already fires, or a
-   * page the deck lacks; and after the deck stopped.
+   * page the deck lacks.
    *
    * @example
    * ```ts
