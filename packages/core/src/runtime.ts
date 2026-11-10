@@ -224,6 +224,39 @@ export interface MountedDeck {
    */
   pageShown(name: string): void;
   /**
+   * A source's reading now, exactly what `view.data(source)` gives a key
+   * that reads it: the data with open expected changes laid over it, whether
+   * it is stale, whether a change is expected, and the secret it lacks. The
+   * first ask starts the source, whoever asks first (a key's read or this),
+   * so the deck fetches or connects once.
+   *
+   * @typeParam Data - The source's data.
+   * @param source - The source or feed, whether or not any key reads it.
+   * @returns Its reading.
+   *
+   * @example
+   * ```ts
+   * const reading = running.read(tasks);
+   * if (reading.stale) console.log("tasks has not answered");
+   * ```
+   */
+  read<Data>(source: Source<Data>): Reading<Data>;
+  /**
+   * Perform effects as a press does: the same checks, in the same order,
+   * then each effect in turn. An action starts a run, a message changes UI
+   * state, and a page is shown. A refusal (two different actions with one
+   * name, or a page no page has) throws and performs none of the effects.
+   *
+   * @param effects - What a press would give: one effect, a list, or nothing.
+   * @throws Error when a press with these effects would be refused.
+   *
+   * @example
+   * ```ts
+   * running.perform([openUrl("omnifocus:///inbox"), showPage("home")]);
+   * ```
+   */
+  perform(effects: Effects): void;
+  /**
    * A control came into view on the device; its image is in the next frame
    * whether or not it changed.
    *
@@ -1199,7 +1232,16 @@ class Running {
       const it = read === undefined ? (undefined as It) : read(view);
       return effectsOf(typeof press === "function" ? press(it, view) : press);
     });
-    // All are checked before any is performed, so a refused press does nothing.
+    this.performEffects(effects, what);
+  }
+
+  /**
+   * Perform a press's effects in order. All are checked before any is
+   * performed, so a refused press does nothing. This is the one path from
+   * effects to runs, messages and page changes: a control's press and the
+   * mount's `perform` both come here.
+   */
+  private performEffects(effects: readonly Do[], what: string): void {
     for (const effect of effects) this.claimActionName(effect, what);
     for (const effect of effects) this.performEffect(effect);
   }
@@ -1539,6 +1581,8 @@ class Running {
       dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
       touch: (slice) => { self.touch(slice); },
       pageShown: (name) => { self.pageShown(name); },
+      read: (source) => self.view(undefined).data(source),
+      perform: (effects) => { self.performEffects(effectsOf(effects), "the mount's perform"); },
       appeared: (control) => {
         const id = controlId(control);
         self.hidden.delete(id);

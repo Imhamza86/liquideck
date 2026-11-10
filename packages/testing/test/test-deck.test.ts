@@ -402,3 +402,104 @@ describe("several missing secrets", () => {
     expect(live.key(0, 0).texts).toEqual(["accountId"]);
   });
 });
+
+describe("reading a source and performing effects without a key", () => {
+  /** A source no key of the deck reads: the curator's own. */
+  const unread = defineSource({ name: "unread", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+  /** An action no key of the deck fires. */
+  const { unpressed } = defineActions({ unpressed: action((id: string) => { completed.push(id); }, { expect: () => counts.patch((data) => ({ overdue: data.overdue + 1 })) }) });
+
+  it("reads back what a source was served, one no key of the page reads", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(unread, { n: 4 })] });
+    expect(await live.read(unread)).toEqual({ value: { n: 4 }, stale: false, expected: false, missingSecret: undefined });
+  });
+
+  it("reads a source nothing served as undefined, not stale", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    expect(await live.read(unread)).toEqual({ value: undefined, stale: false, expected: false, missingSecret: undefined });
+  });
+
+  it("reads what serve gave after the start", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.serve(unread, { n: 9 });
+    await live.advance(30_000);
+    expect((await live.read(unread)).value).toEqual({ n: 9 });
+  });
+
+  it("reads stale, keeping the data, after fail and a cadence", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(unread, { n: 4 })] });
+    await live.read(unread);
+    await live.fail(unread, "down");
+    await live.advance(30_000);
+    expect(await live.read(unread)).toMatchObject({ value: { n: 4 }, stale: true });
+  });
+
+  it("reads the same as the key that reads the source", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
+    expect((await live.read(counts)).value).toEqual({ overdue: 3 });
+    expect(live.key(0, 0).texts).toEqual(["3"]);
+  });
+
+  it("reads the secret a source lacks", async () => {
+    const keyed = defineSource({ name: "keyed-unread", secrets: ["tasksApiKey"], shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const live = await startDeck(deck(), { at: AT, data: [serving(keyed, { n: 1 })], missingSecrets: ["tasksApiKey"] });
+    const reading = await live.read(keyed);
+    expect(reading.value).toBeUndefined();
+    expect(reading.stale).toBe(true);
+    expect(reading.missingSecret?.name).toBe("tasksApiKey");
+  });
+
+  it("reads a feed's kept events", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.emit(pings, { n: 1 });
+    expect((await live.read(pings)).value?.map((event) => event.n)).toEqual([1]);
+  });
+
+  it("performs effects with no key, recorded in fired as a press records them", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.perform([unpressed("a"), nudge()]);
+    expect(live.fired).toEqual([{ action: "unpressed", payload: "a" }, { action: "nudge" }]);
+    expect(completed).not.toContain("a");
+  });
+
+  it("lays the performed action's expected change over the data until the source reports again", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
+    await live.perform(unpressed("a"));
+    expect(await live.read(counts)).toMatchObject({ value: { overdue: 4 }, expected: true });
+    await live.serve(counts, { overdue: 4 });
+    await live.advance(30_000);
+    expect(await live.read(counts)).toMatchObject({ value: { overdue: 4 }, expected: false });
+  });
+
+  it("lets failRun fail a performed run, dropping its expected change", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
+    await live.perform(unpressed("a"));
+    await live.failRun(unpressed, "refused");
+    expect((await live.read(counts)).expected).toBe(false);
+    expect(live.logged).toContain("unpressed failed: refused");
+  });
+
+  it("performs the effects of a press the same as the press does", async () => {
+    const pressed = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
+    await pressed.key(0, 0).tap();
+    const performed = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 3 })] });
+    await performed.perform(complete("task-1"));
+    expect(performed.fired).toEqual(pressed.fired);
+    expect(await performed.read(counts)).toEqual(await pressed.read(counts));
+  });
+
+  it("shows a page, as a press does", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.perform(showPage("second"));
+    expect(live.page).toBe("second");
+  });
+
+  it("rejects a page the deck lacks, and a different action with a name the deck already fires, performing none", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await expect(live.perform(showPage("nowhere"))).rejects.toThrow('shows the page "nowhere", but no page has that name');
+    const impostor = defineActions({ complete: action((_id: string) => undefined) }).complete;
+    await live.key(0, 0).tap();
+    await expect(live.perform([nudge(), impostor("x")])).rejects.toThrow("different action with that name");
+    expect(live.fired).toEqual([{ action: "complete", payload: "task-1" }]);
+  });
+});

@@ -54,8 +54,10 @@ import {
   type Connection,
   type Deck,
   type DialNumber,
+  type Effects,
   type Feed,
   type MountedDeck,
+  type Reading,
   type RunRequest,
   type ShownControl,
   type Source,
@@ -256,6 +258,46 @@ export interface TestDeck {
    * Rejects with a TypeError for a polled source.
    */
   disconnect(feed: Feed<unknown>): Promise<void>;
+  /**
+   * A source's reading now, exactly what a key that reads it gets from
+   * `view.data`: its data with open expected changes laid over it, whether
+   * it is stale, whether a change is expected, and the missing secret. The
+   * source need not be read by any key of the deck, so a test of a source
+   * and its actions needs no key. The first read starts the source, as a
+   * key's would, and the deck then sees what the test served.
+   *
+   * @typeParam Data - The source's data.
+   * @param source - The polled source or feed.
+   * @returns The reading, once what the first read started has settled.
+   *
+   * @example
+   * ```ts
+   * await deck.serve(tasks, { overdue: 2 });
+   * await deck.advance(30_000);
+   * expect((await deck.read(tasks)).value).toEqual({ overdue: 2 });
+   * ```
+   */
+  read<Data>(source: Source<Data>): Promise<Reading<Data>>;
+  /**
+   * Perform effects as a press does, with no control to press: the same
+   * checks, then each effect in turn. An action is recorded in `fired` and
+   * stays open with its expected change laid over the data, like a pressed
+   * key's, until `failRun` or the source reports; a message changes UI
+   * state; a page is shown.
+   *
+   * @param effects - What a press would give: one effect, a list, or nothing.
+   * @returns A promise that resolves once what the effects set off has
+   * settled. Rejects, performing none of them, for what a press would
+   * refuse: a different action with a name the deck already fires, or a
+   * page the deck lacks.
+   *
+   * @example
+   * ```ts
+   * await deck.perform(complete("task-1"));
+   * expect(deck.fired).toEqual([{ action: "complete", payload: "task-1" }]);
+   * ```
+   */
+  perform(effects: Effects): Promise<void>;
   /**
    * The oldest open run of this action fails; its expected change drops.
    *
@@ -655,6 +697,12 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       await act(() => { world.serve(source, data); });
     },
     fail: (source, message) => act(() => { world.fail(source, message); }),
+    read: async (source) => {
+      running.read(source);
+      await settle(running, world);
+      return running.read(source);
+    },
+    perform: (effects) => act(() => { running.perform(effects); }),
     emit: async (feed, event) => {
       world.refusePolled(feed, "emit");
       await settleExpecting(feed);
