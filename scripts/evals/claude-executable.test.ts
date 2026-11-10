@@ -65,6 +65,7 @@ it.each([false, true])("reader pin mismatch precedes mkdir/attempts and preserve
   await writeFile(paths.record, "{}");
   if (existing) { await mkdir(paths.reader); await writeFile(join(paths.reader, "result.json"), "retained evidence"); }
   const before = await readdir(paths.dir);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-only");
   vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-only");
   // Even a fallback launch can only find the synthetic command if admission is broken.
   vi.stubEnv("PATH", dir);
