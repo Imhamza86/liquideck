@@ -1460,3 +1460,43 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   expect(p.logs).toEqual(logsBeforeRelease);
   expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
 }, 30_000);
+
+it("reconfirms a transient invalid profile before accepting a later hidden-profile push", async () => {
+  const p = await installed();
+  const prior = await readStatus(p.config.folder);
+  const entered = barrier();
+  const releaseRead = barrier();
+  const rechecked = barrier();
+  let held = false;
+  cleanup.push(() => { releaseRead.release(); return Promise.resolve(); });
+  fileGate.beforeRead = async path => {
+    if (String(path) !== join(p.config.folder, "current")) return;
+    if (!held) {
+      held = true;
+      entered.release();
+      await releaseRead.ready;
+    } else rechecked.release();
+  };
+  await writeFile(join(p.config.folder, "scan-trigger"), "sentinel");
+  await entered.ready;
+  // The held scan has passed fault handling. Both appearances arrive before
+  // the next queued scan can inspect the fault, independently of app timing.
+  p.events.slotAppeared({ ...p.slot, pageIndex: undefined });
+  p.events.slotAppeared({ ...p.slot });
+  releaseRead.release();
+  await rechecked.ready;
+  const reconfirmed = await readStatus(p.config.folder);
+  expect(reconfirmed?.state).toBe("running");
+  expect(reconfirmed?.id).toBe(p.oldId);
+  p.events.slotDisappeared(p.slot.slot);
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"RECONFIRMED"'));
+  const result = await command(p.root, ["push", p.module, "--out", p.out]);
+  const status = await readStatus(p.config.folder);
+  expect(result.code, JSON.stringify({ result, status, logs: p.logs })).toBe(0);
+  expect((reconfirmed?.at ?? "") > (prior?.at ?? "")).toBe(true);
+  expect(status?.state).toBe("running");
+  expect(status?.id).not.toBe(p.oldId);
+  p.events.slotAppeared(p.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("RECONFIRMED"); });
+}, 30_000);

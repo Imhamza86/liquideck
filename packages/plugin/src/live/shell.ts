@@ -76,6 +76,9 @@ const RUN_REPORT_MS = 10;
 /** An index is routable only after the SDK adapter confirms its generated layout. */
 const PROFILE_REFUSAL = `The installed slot has no valid physical page index or matching profile layout; the deck needs a reinstall. ${PROFILE_RECOVERY}`;
 
+/** A live shell can refuse a request before installation evidence arrives, but cannot acknowledge running. */
+const NO_APPEARANCES = `No installed slots have appeared; the installed profile cannot be confirmed. Select the LiquiDeck profile. If it is missing or retained from an older install: ${PROFILE_RECOVERY}`;
+
 /** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
 class DeckWorker {
   readonly worker: Worker;
@@ -478,7 +481,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // A page flip may replace all contexts before this serialized scan runs.
     // Recheck the current cache so an old fault cannot overwrite recovery.
     if (appearances.size > 0 && [...appearances.values()].every(validIndex)) {
-      if (refusedProfile === fault.worker) await activate(fault.id);
+      // Even a transient incompatible appearance revokes confirmation. A
+      // compatible return must earn replay/acknowledgement when no refusal
+      // was published, as well as when recovering an already-reported fault.
+      if (refusedProfile === fault.worker || !profileConfirmed) await activate(fault.id);
     } else {
       refusedProfile = fault.worker;
       await refuse(fault.id, fault.reason);
@@ -544,11 +550,20 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** A transient invalid arrival cannot be erased by a later disappear during an asynchronous handoff. */
   function validateAppearances(): void {
     if (appearances.size === 0 && !profileConfirmed) {
-      throw new Error("No installed slots have appeared; the installed profile cannot be confirmed. Select the LiquiDeck profile. If it is missing or retained from an older install, in Stream Deck Preferences → Plugins, uninstall LiquiDeck (removes its profiles), then install fresh.");
+      throw new Error(NO_APPEARANCES);
     }
     if (preparing?.invalid === true || [...appearances.values()].some(appearance => !validIndex(appearance))) {
       throw new Error(PROFILE_REFUSAL);
     }
+  }
+
+  /** Metadata incompatibility is independent of whether installed slots have appeared; a refusal never makes that build current. */
+  async function validateBuild(id: string): Promise<void> {
+    const info = await readJson<BuildInfo>(join(options.folder, id, "build.json"));
+    if (info === undefined) throw new Error("The deck build is missing build.json.");
+    if (info.protocol !== PROTOCOL) throw new Error("This build uses another protocol; the deck needs a reinstall.");
+    const difference = profileDifference(options.profileKey, info.profileKey);
+    if (difference !== undefined) throw new Error(`${difference}; the deck needs a reinstall.`);
   }
 
   /** Until acknowledgement commits, the previous worker remains recoverable with its own state. */
@@ -563,16 +578,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     let committed = false;
     const isCommitted = (): boolean => committed;
     try {
-      const info = await readJson<BuildInfo>(join(options.folder, id, "build.json"));
-      if (info === undefined) throw new Error("The deck build is missing build.json.");
-      if (info.protocol !== PROTOCOL) throw new Error("This build uses another protocol; the deck needs a reinstall.");
-      const difference = profileDifference(options.profileKey, info.profileKey);
-      if (difference !== undefined) throw new Error(`${difference}; the deck needs a reinstall.`);
+      await validateBuild(id);
       validateAppearances();
       if (id === activeId && active?.healthy === true) {
         const current = active;
         let version = appearanceVersion;
-        if (refusedProfile === current) await current.replay([...appearances.values()]);
+        if (refusedProfile === current || !profileConfirmed) await current.replay([...appearances.values()]);
         while (!await acknowledge(id, current, version, () => { preparing = undefined; refusedProfile = undefined; committed = true; })) {
           validateAppearances();
           version = appearanceVersion;
@@ -719,12 +730,28 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await reportProfileFault();
     const current = await readCurrent(options.folder);
     if (current === undefined) { await missing(); return; }
-    // Do not consume a pending push before the first installed appearance:
-    // a freshly installed shell may need that request to select its build.
+    // Answer each push even before installed evidence arrives. A compatible
+    // request remains pending for activation; an incompatible request is fully
+    // handled here and must not overwrite a later successful current mount.
     if (appearances.size === 0 && !profileConfirmed && active === undefined) {
-      if (current !== observedCurrent) {
-        observedCurrent = current;
-        await refuse(current, `No installed slots have appeared; the installed profile cannot be confirmed. Select the LiquiDeck profile. If it is missing or retained from an older install: ${PROFILE_RECOVERY}`);
+      const changed = current !== observedCurrent;
+      observedCurrent = current;
+      const request = await readJson<PushRequest>(join(options.folder, "request.json"));
+      if (request === undefined) {
+        if (changed) await refuse(current, NO_APPEARANCES);
+      } else if (`${request.id}:${request.at}` !== observedRequest) {
+        const requested = buildId(request.id);
+        // Status writes wake the watcher too. Only a fresh request, not the
+        // shell's own answer, authorizes another refusal publication.
+        if (answer?.id !== requested || answer.at < request.at) {
+          let reason = NO_APPEARANCES;
+          try { await validateBuild(requested); }
+          catch (error) {
+            reason = error instanceof Error ? error.message : String(error);
+            observedRequest = `${request.id}:${request.at}`;
+          }
+          await refuse(requested, reason);
+        }
       }
       return;
     }

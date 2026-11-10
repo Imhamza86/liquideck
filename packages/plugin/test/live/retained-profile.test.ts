@@ -12,7 +12,7 @@ import { unzipSync } from "fflate";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { connectElgatoSdk, type StreamDeck } from "../../src/elgato.js";
-import { readCurrent, readStatus, type ProfileKey } from "../../src/live/live-folder.js";
+import { readCurrent, readJson, readStatus, type ProfileKey, type PushRequest } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { KEY_ACTION_UUID } from "../../src/manifest.js";
@@ -274,4 +274,75 @@ it.each(["appear before disappear", "disappear before appear"] as const)("recove
   p.sdk.tap("fresh-0");
   // A disappeared retained context cannot press the replacement counter.
   await expect.poll(() => Buffer.from(p.sdk.images.at(-1)?.split(",")[1] ?? "", "base64").toString(), { timeout: 10_000 }).toContain(">1<");
+}, 30_000);
+
+
+it.each(["unchanged", "incompatible"] as const)("freshly refuses each %s push before installed appearances and keeps later mount status current", async kind => {
+  const p = await project();
+  const packed = await p.pack();
+  p.sdk.install(await profile(packed));
+  const current = await p.start(packed);
+  const initialId = await readCurrent(current.config.folder);
+  if (kind === "incompatible") {
+    await writeFile(p.deckModule, (await readFile(p.deckModule, "utf8")).replace('pages: [page("Home", [at(0, 0, counter())])]', 'pages: [page("Home", [at(0, 0, counter())]), page("Work", [])]'));
+  }
+  for (const attempt of [1, 2]) {
+    const previous = await readStatus(current.config.folder);
+    const pushed = await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 });
+    expect(pushed.code, `request ${String(attempt)}: ${pushed.message}`).toBe(1);
+    expect(pushed.message).toMatch(kind === "unchanged" ? /No installed slots/ : /adds profile pages/);
+    expect(pushed.message).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
+    expect(pushed.message).toContain(`open "${packed.pluginFile}"`);
+    const request = await readJson<PushRequest>(join(current.config.folder, "request.json"));
+    const answer = await readStatus(current.config.folder);
+    expect(request).toBeDefined();
+    expect(answer?.id).toBe(request?.id);
+    expect(answer?.state).toBe("refused");
+    expect((answer?.at ?? "") >= (request?.at ?? "~")).toBe(true);
+    expect((answer?.at ?? "") > (previous?.at ?? "")).toBe(true);
+    expect(await readCurrent(current.config.folder)).toBe(initialId);
+    expect(p.sdk.images).toEqual([]);
+  }
+  // The consumed refusals do not consume compatible activation or let an old
+  // incompatible request overwrite the current build's actual first mount.
+  p.sdk.report();
+  await state(current.config.folder, "running");
+  expect((await readStatus(current.config.folder))?.id).toBe(initialId);
+  p.sdk.tap("slot-0");
+  await expect.poll(() => Buffer.from(p.sdk.images.at(-1)?.split(",")[1] ?? "", "base64").toString(), { timeout: 10_000 }).toContain(">1<");
+  expect((await readStatus(current.config.folder))?.state).toBe("running");
+  expect(p.sdk.switchToProfile).not.toHaveBeenCalled();
+}, 30_000);
+
+it("retains a compatible install request through its no-appearance refusal until the new profile actually appears", async () => {
+  const p = await project();
+  const packed = await p.pack();
+  p.sdk.install(await profile(packed));
+  const old = await p.start(packed);
+  p.sdk.report();
+  await state(old.config.folder, "running");
+  const oldId = await readCurrent(old.config.folder);
+  await writeFile(p.deckModule, (await readFile(p.deckModule, "utf8")).replace('pages: [page("Home", [at(0, 0, counter())])]', 'pages: [page("Home", [at(0, 0, counter())]), page("Work", [])]'));
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(1);
+  const request = await readJson<PushRequest>(join(old.config.folder, "request.json"));
+  const prior = await readStatus(old.config.folder);
+  expect(await readCurrent(old.config.folder)).toBe(oldId);
+  await old.shell.stop();
+  // The refused push packed the new shell/profile but deliberately kept the
+  // old pointer. Fresh install supplies that profile only when it appears.
+  p.sdk.uninstall();
+  p.sdk.install(await profile(packed));
+  const fresh = await p.start(packed);
+  const refusal = await readStatus(fresh.config.folder);
+  expect(refusal?.state).toBe("refused");
+  expect(refusal?.id).toBe(request?.id);
+  expect(refusal?.reason).toMatch(/No installed slots/);
+  expect((refusal?.at ?? "") > (prior?.at ?? "")).toBe(true);
+  expect(await readCurrent(fresh.config.folder)).toBe(oldId);
+  p.sdk.report();
+  await state(fresh.config.folder, "running");
+  expect((await readStatus(fresh.config.folder))?.id).toBe(request?.id);
+  expect(await readCurrent(fresh.config.folder)).toBe(request?.id);
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 10_000 })).code).toBe(0);
+  expect((await readStatus(fresh.config.folder))?.state).toBe("running");
 }, 30_000);
