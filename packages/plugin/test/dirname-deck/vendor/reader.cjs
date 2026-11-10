@@ -7,5 +7,5 @@ const { join } = require("node:path");
 
 module.exports = {
   beside: readFileSync(join(__dirname, "data.txt"), "utf8").trim(),
-  ownName: require("node:path").basename(__filename),
+  ownPath: __filename,
 };

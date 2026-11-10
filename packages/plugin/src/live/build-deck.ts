@@ -4,12 +4,13 @@
  * can be read. Describing runs in a disposable worker, never the CLI process.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import type { DeckDescription } from "@liquideck/core";
-import { build, type Plugin } from "esbuild";
+import { build, transform, type Plugin } from "esbuild";
 
 import { REQUIRE_SHIM, filesUnder } from "../pack/stage.js";
 import { PROTOCOL, writeJson, type ProfileKey } from "./live-folder.js";
@@ -61,27 +62,57 @@ function entries(deckModule: string): Plugin {
   };
 }
 
+/** Whether Node loads a `.js` file as ES module: its nearest `package.json` says `"type": "module"`. */
+function isModuleScope(file: string, cache: Map<string, boolean>): boolean {
+  const dir = dirname(file);
+  const known = cache.get(dir);
+  if (known !== undefined) return known;
+  let answer: boolean;
+  try {
+    answer = (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { type?: unknown }).type === "module";
+  } catch (error) {
+    const parent = dirname(dir);
+    answer = (error as NodeJS.ErrnoException).code === "ENOENT" && parent !== dir ? isModuleScope(join(parent, "x"), cache) : false;
+  }
+  cache.set(dir, answer);
+  return answer;
+}
+
 /**
- * Give each bundled CommonJS file its own `__dirname` and `__filename`.
+ * Give each CommonJS file in the bundle the `__dirname` and `__filename` Node
+ * would give it.
  *
  * The bundle is ESM, where those names do not exist, so a dependency that
- * finds its own files through them (a native helper beside its wrapper, a
- * data file) would throw once bundled. Each such file gets the directory and
- * path it was read from, so it finds the same files it finds unbundled; the
- * files stay where the package manager put them, which is where the live
- * build already runs, on the machine that packed it. A file that declares
- * either name itself is left alone, and a missing file fails in the
- * dependency's own read with the real path in the error.
+ * locates its own files through them (a native helper beside its wrapper, a
+ * data file) would throw once bundled. A file Node loads as CommonJS (`.cjs`,
+ * or `.js` whose nearest `package.json` is not `"type": "module"`) has its
+ * free references to the two names replaced by the absolute directory and
+ * path it was read from on the packing machine, which is where the live build
+ * runs; the files stay where the package manager put them. ES modules are
+ * untouched, as Node leaves the names undefined there. The replacement is
+ * esbuild's own `define`, which is scope-aware: a file that binds either name
+ * itself keeps its binding, and a hashbang or `"use strict"` stays first, so
+ * nothing needs detecting or repositioning here. A dependency whose file is
+ * missing fails in its own read with the real path in the error. An ES
+ * module's `import.meta.url`-derived paths are not rewritten: they resolve
+ * against the bundle.
  */
 function moduleLocation(): Plugin {
+  const scopes = new Map<string, boolean>();
   return {
     name: "module-location",
     setup(builder) {
-      builder.onLoad({ filter: /\.c?js$/ }, async (args) => {
+      builder.onLoad({ filter: /\.c?js$/, namespace: "file" }, async (args) => {
         const source = await readFile(args.path, "utf8");
-        if (!/\b__(?:dirname|filename)\b/.test(source) || /\b(?:const|let|var|function)\s+__(?:dirname|filename)\b/.test(source)) return undefined;
-        const location = `var __filename = ${JSON.stringify(args.path)}, __dirname = ${JSON.stringify(dirname(args.path))};\n`;
-        return { contents: location + source, loader: "js", resolveDir: dirname(args.path) };
+        if (!/\b__(?:dirname|filename)\b/.test(source)) return undefined;
+        if (args.path.endsWith(".js") && isModuleScope(args.path, scopes)) return undefined;
+        // A typeless package's .js with import/export is ESM syntax Node would refuse; esbuild still bundles it, so leave it be.
+        if (/^\s*(?:import|export)\b/m.test(source)) return undefined;
+        const { code } = await transform(source, {
+          loader: "js", sourcefile: args.path,
+          define: { __dirname: JSON.stringify(dirname(args.path)), __filename: JSON.stringify(args.path) },
+        });
+        return { contents: code, loader: "js", resolveDir: dirname(args.path) };
       });
     },
   };
