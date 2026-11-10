@@ -694,6 +694,17 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // an older fault must not overwrite its fresh request acknowledgement.
         if (profileFault?.worker === previous) profileFault = undefined;
         await refuse(id, reason);
+        // Rollback restores worker authority, not profile evidence revoked
+        // during preparation. Keep recovery attached to the accepted worker;
+        // an already-compatible cache earns its own serialized replay/ack,
+        // while an invalid cache must wait for compatible slot evidence.
+        if (active !== undefined && activeId !== undefined && !profileConfirmed) {
+          refusedProfile = active;
+          if (appearances.size > 0 && [...appearances.values()].every(validIndex)) {
+            profileFault = { worker: active, id: activeId, reason: PROFILE_REFUSAL };
+            enqueue();
+          }
+        }
         // An invalid arrival remains a refusal for this attempt, even if it
         // disappeared during replay. A now-compatible cache earns a separate
         // serialized mount rather than stranding startup on that old outcome.

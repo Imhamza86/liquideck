@@ -1500,3 +1500,100 @@ it("reconfirms a transient invalid profile before accepting a later hidden-profi
   p.events.slotAppeared(p.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("RECONFIRMED"); });
 }, 30_000);
+
+
+it.each([
+  ["mounted", "before rollback"], ["mounted", "after refusal"],
+  ["replayed", "before rollback"], ["replayed", "after refusal"],
+  ["status", "before rollback"], ["status", "after refusal"],
+] as const)("reconfirms the accepted profile after a staged %s fault with compatible evidence returning %s", async (phase, recovery) => {
+  const p = await installed();
+  const prior = await readStatus(p.config.folder);
+  const counter = join(p.root, "src/keys/counter.tsx");
+  let attemptedId = p.oldId;
+  const held = barrier();
+  const releaseAttempt = barrier();
+  const releaseRecovery = barrier();
+  const gate = join(p.root, "release-staged-fault");
+  cleanup.push(async () => { releaseAttempt.release(); releaseRecovery.release(); await writeFile(gate, "release"); });
+  if (phase !== "status") {
+    await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANDIDATE"'));
+    const candidateOut = join(p.root, "candidate");
+    expect((await command(p.root, ["pack", p.module, "--out", candidateOut])).code).toBe(0);
+    const candidateId = await readCurrent(join(candidateOut, "live"));
+    if (candidateId === undefined) throw new Error("Pack must select its build.");
+    attemptedId = candidateId;
+    await cp(join(candidateOut, "live", candidateId), join(p.config.folder, candidateId), { recursive: true });
+    await holdWorker(join(p.config.folder, candidateId, "worker.js"), phase, gate);
+    p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  }
+  let attemptHeld = false;
+  let recoveryPreparations = 0;
+  fileGate.beforeWrite = async (path, data) => {
+    if (!String(path).startsWith(join(p.config.folder, "status.json.")) || typeof data !== "string") return;
+    const record = JSON.parse(data) as { id: string; state: string };
+    if (record.id !== p.oldId || record.state !== "running") return;
+    if (phase === "status" && !attemptHeld) {
+      attemptHeld = true;
+      held.release();
+      await releaseAttempt.ready;
+    } else {
+      // Recovery is a different acknowledgement. Hold its publication until
+      // the CLI has consumed this attempt's sticky refusal, including when
+      // the attempted build is the unchanged accepted worker itself.
+      recoveryPreparations += 1;
+      await releaseRecovery.ready;
+    }
+  };
+  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  await held.ready;
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  if (recovery === "before rollback") p.events.slotDisappeared("invalid-key");
+  releaseAttempt.release();
+  await writeFile(gate, "release");
+  const result = await pushed;
+  expect(result.code, JSON.stringify({ result, logs: p.logs })).toBe(1);
+  expect(result.stderr).toMatch(/page index.*reinstall/);
+  expect(result.stdout).not.toContain("Running deck");
+  const refused = await readStatus(p.config.folder);
+  expect(refused?.state).toBe("refused");
+  expect(refused?.id).toBe(attemptedId);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  if (recovery === "after refusal") {
+    const invalidRechecked = barrier();
+    fileGate.beforeRead = path => { if (String(path) === join(p.config.folder, "current")) invalidRechecked.release(); return Promise.resolve(); };
+    await writeFile(join(p.config.folder, "invalid-scan"), "sentinel");
+    await invalidRechecked.ready;
+    expect(await readStatus(p.config.folder)).toEqual(refused);
+    expect(recoveryPreparations).toBe(0);
+    p.events.slotDisappeared("invalid-key");
+  }
+  releaseRecovery.release();
+  // A scan checks profile faults before reading current. Crossing this read
+  // proves that the post-refusal compatible cache was considered, without a
+  // delay that assumes how quickly workers or filesystem watchers run.
+  const rechecked = barrier();
+  fileGate.beforeRead = path => { if (String(path) === join(p.config.folder, "current")) rechecked.release(); return Promise.resolve(); };
+  await writeFile(join(p.config.folder, "recovery-scan"), "sentinel");
+  await rechecked.ready;
+  const reconfirmed = await readStatus(p.config.folder);
+  if (phase !== "status") expect(p.logs.filter(line => line.includes("LIFECYCLE_HELD"))).toHaveLength(1);
+  expect(p.images.some(output => svg(output.image).includes("CANDIDATE"))).toBe(false);
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+  p.events.slotDisappeared(p.slot.slot);
+  await writeFile(counter, (await readFile(counter, "utf8")).replace('"CANDIDATE"', '"RECOVERED"').replace("String(taps)", '"RECOVERED"'));
+  const hidden = await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "10"]);
+  const status = await readStatus(p.config.folder);
+  expect(hidden.code, JSON.stringify({ hidden, refused, reconfirmed, status, logs: p.logs })).toBe(0);
+  expect(reconfirmed?.state).toBe("running");
+  expect(reconfirmed?.id).toBe(p.oldId);
+  // Independent atomic records can share millisecond timestamp precision;
+  // their distinct states and the serialized scan establish publication order.
+  expect((reconfirmed?.at ?? "") >= (refused?.at ?? prior?.at ?? "")).toBe(true);
+  expect(recoveryPreparations).toBeGreaterThan(0);
+  expect(status?.state).toBe("running");
+  expect(status?.id).not.toBe(p.oldId);
+  p.events.slotAppeared(p.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("RECOVERED"); });
+}, 30_000);
