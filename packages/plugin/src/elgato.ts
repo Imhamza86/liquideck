@@ -34,6 +34,14 @@ export type StreamDeck = typeof streamDeck;
 export const PAGE_SETTING = "pageIndex";
 
 /**
+ * The installed action setting carrying the generated profile's layout key.
+ * Only a slot whose key matches this shell's profile can route by its index.
+ *
+ * @internal
+ */
+export const PROFILE_KEY_SETTING = "profileKey";
+
+/**
  * The one thing the surface does to a visible key: set its image.
  *
  * The SDK's `KeyAction` satisfies this; keeping only this shape means the
@@ -80,7 +88,7 @@ function coordinatesOf(event: WillAppearEvent): { readonly row: number; readonly
 
 /** A physical index authorizes routing only when its own saved settings attest to the required generated layout. */
 function pageOf(event: WillAppearEvent, expected: ProfileKey): number | undefined {
-  const installed: unknown = event.payload.settings["profileKey"];
+  const installed: unknown = event.payload.settings[PROFILE_KEY_SETTING];
   // A visible index alone says nothing about pages retained by an update.
   // Only settings returned by this appearance can attest to the generated
   // layout. Missing legacy evidence must never inherit the new shell's key.

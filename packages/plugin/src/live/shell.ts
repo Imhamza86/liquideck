@@ -304,11 +304,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let failedGeneration: { readonly source: DeckWorker; readonly id: string; readonly reason: string } | undefined;
   let activeId: string | undefined;
   /**
-   * The selected build is unmounted only for lack of compatible installed
-   * slots. Slot changes may then mount it without a push; a crashed, failed or
-   * otherwise refused deck stays down until the next push.
+   * What may mount the selected build again while no deck is mounted.
+   * `"slots"`: it lacks only compatible installed-slot evidence, so slot
+   * changes retry it. `"push"`: a crash, load or redraw failure left it down,
+   * and only the next push or pointer change retries it; slot evidence alone
+   * never lifts this. Undefined while mounted, or while the live folder is
+   * missing and its restoration will reselect the build.
    */
-  let awaitingProfile = false;
+  let waitingFor: "slots" | "push" | undefined;
   let missingImage: string | undefined;
   let stopped = false;
   /** Shutdown cancels a released SDK wait before joining the serialized lifecycle. */
@@ -348,7 +351,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // selected build when evidence arrives, rather than leaving its earlier
       // refusal forever or acknowledging an empty cache as a mounted profile.
       // Only a selection refused for slot evidence is reconsidered this way.
-      if (active === undefined && awaitingProfile) {
+      if (active === undefined && waitingFor === "slots") {
         observedCurrent = undefined;
         enqueue();
       }
@@ -361,7 +364,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       appearanceVersion += 1;
       // The last incompatible context may disappear after compatible slots
       // already arrived. Both event orders must wake an unmounted selection.
-      if (active === undefined && awaitingProfile) {
+      if (active === undefined && waitingFor === "slots") {
         observedCurrent = undefined;
         enqueue();
       }
@@ -489,7 +492,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       }
       acceptedBuilds.add(id);
       profileConfirmed = true;
-      awaitingProfile = false;
+      waitingFor = undefined;
       commit();
       // Request-response I/O follows atomic mount commitment; it introduces
       // no event gap between status publication and generation authority.
@@ -553,7 +556,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (stopped || source !== active || source !== accepted || activeId === undefined) return;
     retiring.add(source);
     failedGeneration = { source, id: activeId, reason: error.message };
-    awaitingProfile = false;
+    waitingFor = "push";
     active = undefined;
     accepted = undefined;
     activeId = undefined;
@@ -572,7 +575,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** A missing project is visible without core, including when the last deck's code is unavailable. */
   async function missing(): Promise<void> {
     observedCurrent = undefined;
-    awaitingProfile = false;
+    waitingFor = undefined;
     watcher?.close();
     watcher = undefined;
     retryWatcher();
@@ -633,10 +636,13 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     preparing = stage;
     let committed = false;
     const isCommitted = (): boolean => committed;
+    /** This attempt replays the accepted worker in place rather than staging a candidate. */
+    let reacknowledging = false;
     try {
       await validateBuild(id);
       validateAppearances();
       if (id === activeId && active?.healthy === true) {
+        reacknowledging = true;
         const current = active;
         let version = appearanceVersion;
         if (refusedProfile === current || !profileConfirmed) await current.replay([...appearances.values()]);
@@ -711,9 +717,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         active = previous?.healthy === true ? previous : undefined;
         accepted = active;
         activeId = active === undefined ? undefined : previousId;
-        // With no deck to restore, only refused slot evidence may be retried
-        // by later slot changes. Worker, build and redraw failures wait for a push.
-        awaitingProfile = active === undefined && error instanceof ProfileEvidenceError;
+        // Only refused slot evidence may be retried by later slot changes.
+        // Worker, build and redraw failures wait for the next push.
+        const evidence = error instanceof ProfileEvidenceError || stage.invalid;
+        waitingFor = active !== undefined ? undefined : evidence ? "slots" : "push";
         // Cleanup remains bounded and owned even if native termination fails;
         // its diagnostic cannot bypass the rejected request's bookkeeping.
         if (candidate !== undefined) await retire(candidate);
@@ -733,7 +740,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             const diagnostic = `The previous deck's redraw could not be confirmed: ${restorationError instanceof Error ? restorationError.message : String(restorationError)}`;
             options.log(diagnostic);
             reason = `${reason} ${diagnostic}`;
-            awaitingProfile = false;
+            waitingFor = "push";
             if (active === predecessor) {
               active = undefined;
               accepted = undefined;
@@ -758,9 +765,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // during preparation. Keep recovery attached to the accepted worker;
         // an already-compatible cache earns its own serialized replay/ack,
         // while an invalid cache must wait for compatible slot evidence.
+        // Only refused slot evidence re-arms recovery; a re-armed attempt can
+        // fail that way again only after a fresh SDK appearance. Any other
+        // failure would retry without end, so it waits for the next push, and
+        // when the accepted worker itself failed to reacknowledge in place,
+        // slot changes no longer retry it either.
         if (active !== undefined && activeId !== undefined && !profileConfirmed) {
-          refusedProfile = active;
-          if (appearances.size > 0 && [...appearances.values()].every(validIndex)) {
+          refusedProfile = reacknowledging && !evidence ? undefined : active;
+          if (evidence && appearances.size > 0 && [...appearances.values()].every(validIndex)) {
             profileFault = { worker: active, id: activeId, reason: PROFILE_REFUSAL };
             enqueue();
           }
@@ -807,8 +819,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // request remains pending for activation; an incompatible request is fully
     // handled here and must not overwrite a later successful current mount.
     if (appearances.size === 0 && !profileConfirmed && active === undefined) {
-      // The selected build waits here for installed slots, not for a push.
-      awaitingProfile = true;
+      // The selected build waits here for installed slots, unless a failure
+      // already left it down until the next push.
+      if (waitingFor !== "push") waitingFor = "slots";
       const changed = current !== observedCurrent;
       observedCurrent = current;
       const request = await readJson<PushRequest>(join(options.folder, "request.json"));
@@ -820,8 +833,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // shell's own answer, authorizes another refusal publication.
         if (answer?.id !== requested || answer.at < request.at) {
           let reason = NO_APPEARANCES;
-          try { await validateBuild(requested); }
-          catch (error) {
+          try {
+            await validateBuild(requested);
+            // This compatible push is pending only installed slots now.
+            waitingFor = "slots";
+          } catch (error) {
             reason = error instanceof Error ? error.message : String(error);
             observedRequest = `${request.id}:${request.at}`;
           }

@@ -25,7 +25,7 @@ import type { DeckDescription } from "@liquideck/core";
 import { profileLayout } from "@liquideck/stream-deck-app";
 import { zipSync } from "fflate";
 
-import { PAGE_SETTING } from "./elgato.js";
+import { PAGE_SETTING, PROFILE_KEY_SETTING } from "./elgato.js";
 import type { ProfileKey } from "./live/live-folder.js";
 
 /**
@@ -128,7 +128,7 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
     Name: options.plugin.actionName,
     Plugin: { Name: options.plugin.name, UUID: options.plugin.uuid, Version: options.plugin.version },
     Resources: null,
-    Settings: { [PAGE_SETTING]: pageIndex, profileKey: { deviceType: device.type, pageCount: layout.pages.length, name: options.name } satisfies ProfileKey },
+    Settings: { [PAGE_SETTING]: pageIndex, [PROFILE_KEY_SETTING]: { deviceType: device.type, pageCount: layout.pages.length, name: options.name } satisfies ProfileKey },
     State: 0,
     States: [KEY_STATE],
     UUID: options.plugin.actionUuid,

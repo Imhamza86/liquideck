@@ -1825,18 +1825,27 @@ it("restores profile recovery after a refused push whose response cannot be publ
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
 }, 30_000);
 
+/**
+ * Wrap the real worker so each start logs WORKER_STARTED, a start fails with
+ * SENTINEL_LOAD_FAILURE while `<root>/crash-trigger` reads "fail-load", and a
+ * running worker throws SENTINEL_CRASH while it reads "crash". All are
+ * ordinary worker behaviour: a log message and an uncaught error.
+ */
+async function crashableWorker(worker: string, root: string): Promise<void> {
+  const trigger = join(root, "crash-trigger");
+  await writeFile(trigger, "calm");
+  const code = await readFile(worker, "utf8");
+  await writeFile(worker, `
+    import { parentPort as startPort } from 'node:worker_threads';
+    import { readFileSync as crashRead } from 'node:fs';
+    startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_STARTED' });
+    if (crashRead(${JSON.stringify(trigger)}, 'utf8') === 'fail-load') throw new Error('SENTINEL_LOAD_FAILURE');
+    setInterval(() => { if (crashRead(${JSON.stringify(trigger)}, 'utf8') === 'crash') throw new Error('SENTINEL_CRASH'); }, 10);
+    ${code}`);
+}
+
 it("keeps a crashed deck down across slot changes until the next push", async () => {
-  const p = await installed(async (worker, root) => {
-    const trigger = join(root, "crash-trigger");
-    await writeFile(trigger, "calm");
-    const code = await readFile(worker, "utf8");
-    await writeFile(worker, `
-      import { parentPort as startPort } from 'node:worker_threads';
-      import { readFileSync as crashRead } from 'node:fs';
-      startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_STARTED' });
-      setInterval(() => { if (crashRead(${JSON.stringify(trigger)}, 'utf8') === 'crash') throw new Error('SENTINEL_CRASH'); }, 10);
-      ${code}`);
-  });
+  const p = await installed(crashableWorker);
   const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
   expect(started()).toBe(1);
   await writeFile(join(p.root, "crash-trigger"), "crash");
@@ -1885,4 +1894,345 @@ it("does not acknowledge in-place profile recovery when the SDK rejects its repl
   });
   // Running is never published for a replay whose picture the SDK did not accept.
   expect(written).not.toContain("running");
+}, 30_000);
+
+it("keeps a deck that crashed after its slots disappeared down when installed slots return", async () => {
+  const p = await installed(crashableWorker);
+  const mark = p.logs.length;
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  // An incompatible appearance revokes profile confirmation and is refused.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  // Every slot disappears, then the accepted deck crashes.
+  p.events.slotDisappeared("invalid-key");
+  p.events.slotDisappeared(p.slot.slot);
+  await writeFile(join(p.root, "crash-trigger"), "crash");
+  await until(async () => { expect((await readStatus(p.config.folder))?.reason).toContain("SENTINEL_CRASH"); });
+  await writeFile(join(p.root, "crash-trigger"), "calm");
+  // Requests for absent builds are refused by the serialized scan queue, so
+  // each refusal proves every scan queued before it has finished.
+  const first = "e".repeat(64);
+  await request(p.config.folder, first);
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: first, state: "refused" }); });
+  p.events.slotAppeared(p.slot);
+  const second = "f".repeat(64);
+  await request(p.config.folder, second);
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: second, state: "refused" }); });
+  expect(started()).toBe(1);
+  // The unchanged selection was already refused; no scan republished it as missing slots.
+  expect(p.logs.slice(mark).filter(line => line.includes("No installed slots"))).toEqual([]);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  // The next push of the selected build is what mounts a fresh worker.
+  const next = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+  });
+  expect(started()).toBe(2);
+}, 30_000);
+
+/** Wrap the real worker so each start logs WORKER_STARTED and its "replayed" barrier is withheld while `<root>/replay-trigger` reads "drop". */
+async function replayDroppingWorker(worker: string, root: string): Promise<void> {
+  const trigger = join(root, "replay-trigger");
+  await writeFile(trigger, "pass");
+  const code = await readFile(worker, "utf8");
+  await writeFile(worker, `
+    import { parentPort as replayPort } from 'node:worker_threads';
+    import { readFileSync as replayRead } from 'node:fs';
+    const replayPost = replayPort.postMessage.bind(replayPort);
+    replayPost({ type: 'log', level: 'info', line: 'WORKER_STARTED' });
+    replayPort.postMessage = message => {
+      if (message.type === 'replayed' && replayRead(${JSON.stringify(trigger)}, 'utf8') === 'drop') return;
+      replayPost(message);
+    };
+    ${code}`);
+}
+
+it("waits for the next push after an in-place profile reacknowledgement times out, without retrying on slot changes", async () => {
+  const p = await installed(replayDroppingWorker);
+  const timeouts = (): number => p.logs.filter(line => line.includes("did not answer replayed")).length;
+  await writeFile(join(p.root, "replay-trigger"), "drop");
+  // A transient incompatible appearance is refused; its disappearance asks
+  // the accepted worker to replay in place, and that replay never answers.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  p.events.slotDisappeared("invalid-key");
+  await until(() => { expect(timeouts()).toBe(1); });
+  // A page flip is not a push.
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotAppeared(p.slot);
+  // A request for an absent build is refused by the serialized scan queue,
+  // after every scan queued by the timeout's rollback and by the page flip.
+  const absent = "f".repeat(64);
+  await request(p.config.folder, absent);
+  await expect.poll(async () => (await readStatus(p.config.folder))?.id, { timeout: 40_000 }).toBe(absent);
+  expect(timeouts()).toBe(1);
+  // The next push reacknowledges the same worker once its replay answers.
+  await writeFile(join(p.root, "replay-trigger"), "pass");
+  const next = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+  });
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 90_000);
+
+/** The selected deck's status, for waits on a specific outcome. */
+async function statusOf(folder: string) { return readStatus(folder); }
+
+/** Pack a changed label as a second build in the installed live folder, without selecting it. */
+async function candidateBuild(p: Awaited<ReturnType<typeof installed>>, label: string): Promise<string> {
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", JSON.stringify(label)));
+  const candidateOut = join(p.root, `candidate-${label}`);
+  await packDeck({ deckModule: p.module, outDir: candidateOut, profileName: p.config.profileKey.name });
+  const candidateId = await readCurrent(join(candidateOut, "live"));
+  if (candidateId === undefined) throw new Error("Pack must select its build.");
+  await cp(join(candidateOut, "live", candidateId), join(p.config.folder, candidateId), { recursive: true });
+  return candidateId;
+}
+
+/** Crash the attached deck and wait until its failure is the published status. */
+async function crash(p: Awaited<ReturnType<typeof installed>>): Promise<void> {
+  await writeFile(join(p.root, "crash-trigger"), "crash");
+  await until(async () => { expect((await statusOf(p.config.folder))?.reason).toContain("SENTINEL_CRASH"); });
+  await writeFile(join(p.root, "crash-trigger"), "calm");
+}
+
+/** Refuse an incompatible appearance, then remove every installed slot, leaving the profile unconfirmed. */
+async function revokeAndHide(p: Awaited<ReturnType<typeof installed>>): Promise<void> {
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  p.events.slotDisappeared("invalid-key");
+  p.events.slotDisappeared(p.slot.slot);
+}
+
+/** Publish a request for an absent build and wait for its refusal, which follows every scan queued before it. */
+async function settled(folder: string, id: string): Promise<void> {
+  await request(folder, id);
+  await until(async () => { expect(await statusOf(folder)).toMatchObject({ id, state: "refused" }); });
+}
+
+it("keeps a deck that failed to load down across slot changes until the next push", async () => {
+  const p = await installed(crashableWorker);
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  await crash(p);
+  await writeFile(join(p.root, "crash-trigger"), "fail-load");
+  const failed = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
+    expect(response).toMatchObject({ id: p.oldId, requestAt: failed.at, state: "refused" });
+    expect(response?.reason).toContain("SENTINEL_LOAD_FAILURE");
+  });
+  expect(started()).toBe(2);
+  await writeFile(join(p.root, "crash-trigger"), "calm");
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotAppeared(p.slot);
+  await settled(p.config.folder, "f".repeat(64));
+  expect(started()).toBe(2);
+  const next = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+  });
+  expect(started()).toBe(3);
+}, 30_000);
+
+it("mounts the selected build once the transient incompatible slot that refused it is gone, with no deck to restore", async () => {
+  const p = await installed(crashableWorker);
+  await crash(p);
+  const gate = join(p.root, "release-mounted");
+  cleanup.push(() => writeFile(gate, "release"));
+  await holdWorker(join(p.config.folder, p.oldId, "worker.js"), "mounted", gate);
+  const held = barrier();
+  p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  const attempt = await request(p.config.folder, p.oldId);
+  await held.ready;
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  p.events.slotDisappeared("invalid-key");
+  await writeFile(gate, "release");
+  // The push keeps its refusal; no later slot event arrives, yet the now
+  // compatible cache must earn its own mount instead of staying refused.
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: attempt.at, state: "refused" });
+    expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" });
+  });
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">1<"); });
+}, 30_000);
+
+it("reselects a crashed deck when its removed live folder is restored and installed slots return", async () => {
+  const p = await installed(crashableWorker);
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  await revokeAndHide(p);
+  await crash(p);
+  const parked = `${p.config.folder}.parked`;
+  await rename(p.config.folder, parked);
+  await until(() => { expect(p.logs.some(line => line.includes("can't find its deck"))).toBe(true); });
+  await rename(parked, p.config.folder);
+  await until(async () => {
+    const status = await statusOf(p.config.folder);
+    expect(status).toMatchObject({ id: p.oldId, state: "refused" });
+    expect(status?.reason).toMatch(/No installed slots/);
+  });
+  p.events.slotAppeared(p.slot);
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
+  expect(started()).toBe(2);
+}, 30_000);
+
+it("keeps a deck whose redraw failed after a refused push down when installed slots return", async () => {
+  const p = await installed(replayDroppingWorker);
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  const candidateId = await candidateBuild(p, "CANDIDATE");
+  const gate = join(p.root, "release-mounted");
+  cleanup.push(() => writeFile(gate, "release"));
+  // Holding the candidate's replay means the predecessor is already detached.
+  await holdWorker(join(p.config.folder, candidateId, "worker.js"), "replayed", gate);
+  const held = barrier();
+  p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  await writeCurrent(p.config.folder, candidateId);
+  await request(p.config.folder, candidateId);
+  await held.ready;
+  // The candidate is refused for slot evidence, and every slot is gone. The
+  // restored predecessor then never confirms its redraw.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  p.events.slotDisappeared("invalid-key");
+  p.events.slotDisappeared(p.slot.slot);
+  await writeFile(join(p.root, "replay-trigger"), "drop");
+  await writeFile(gate, "release");
+  await until(async () => { expect((await statusOf(p.config.folder))?.reason).toMatch(/redraw could not be confirmed/); });
+  await writeFile(join(p.root, "replay-trigger"), "pass");
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  await settled(p.config.folder, "e".repeat(64));
+  p.events.slotAppeared(p.slot);
+  await settled(p.config.folder, "f".repeat(64));
+  expect(started()).toBe(1);
+  const next = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+  });
+  expect(started()).toBe(2);
+}, 60_000);
+
+it("does not reacknowledge a deck whose profile a push already reconfirmed after the fault was raised", async () => {
+  const p = await installed();
+  const running: string[] = [];
+  let armed = false;
+  const held = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = (path, data) => {
+    if (String(path).startsWith(join(p.config.folder, "status.json.")) && typeof data === "string") {
+      const status = JSON.parse(data) as { id: string; state: string; at: string };
+      if (status.state === "running") running.push(status.at);
+    }
+    return Promise.resolve();
+  };
+  // Hold the request's scan after its fault check, before it reads the request.
+  fileGate.beforeRead = async path => {
+    if (!armed || String(path) !== join(p.config.folder, "request.json")) return;
+    armed = false;
+    held.release();
+    await release.ready;
+  };
+  armed = true;
+  const unchanged = await request(p.config.folder, p.oldId);
+  await held.ready;
+  // A transient incompatible slot raises a profile fault for the next scan.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  p.events.slotDisappeared("invalid-key");
+  release.release();
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: unchanged.at, state: "running" });
+  });
+  await settled(p.config.folder, "f".repeat(64));
+  // The push's own acknowledgement reconfirmed the compatible cache; the
+  // queued fault scan finds nothing left to acknowledge.
+  expect(running).toHaveLength(1);
+}, 30_000);
+
+it("answers a request with the fresh outcome published before the shell could read that request", async () => {
+  const p = await installed(crashableWorker);
+  await revokeAndHide(p);
+  // The producer's request time precedes the crash outcome, which is
+  // published before the request itself.
+  const at = new Date().toISOString();
+  await crash(p);
+  await writeJson(join(p.config.folder, "request.json"), { id: p.oldId, at } satisfies PushRequest);
+  await until(async () => {
+    const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
+    expect(response).toMatchObject({ id: p.oldId, requestAt: at, state: "refused" });
+    expect(response?.reason).toContain("SENTINEL_CRASH");
+  });
+}, 30_000);
+
+it("answers a request published while the same scan was mounting its build", async () => {
+  const p = await installed();
+  const candidateId = await candidateBuild(p, "CANDIDATE");
+  // The producer's request time precedes the mount's acknowledgement.
+  const at = new Date().toISOString();
+  let acknowledging = false;
+  let reads = 0;
+  fileGate.beforeWrite = (path, data) => {
+    if (String(path).startsWith(join(p.config.folder, "status.json.")) && typeof data === "string") {
+      const status = JSON.parse(data) as { id: string; state: string };
+      if (status.id === candidateId && status.state === "running") acknowledging = true;
+    }
+    return Promise.resolve();
+  };
+  fileGate.beforeRead = async path => {
+    if (!acknowledging || String(path) !== join(p.config.folder, "request.json")) return;
+    reads += 1;
+    // The acknowledgement's own answer found no request. Publish it before
+    // the same scan reads requests after mounting.
+    if (reads === 2) await writeJson(join(p.config.folder, "request.json"), { id: candidateId, at } satisfies PushRequest);
+  };
+  await writeCurrent(p.config.folder, candidateId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: at, state: "running" });
+  });
+  expect(reads).toBeGreaterThanOrEqual(2);
+}, 30_000);
+
+it("never answers a request with an outcome older than that request", async () => {
+  const p = await installed();
+  const responses: { readonly at: string; readonly requestAt: string }[] = [];
+  let newer: PushRequest | undefined;
+  fileGate.beforeWrite = async (path, data) => {
+    if (typeof data !== "string") return;
+    if (String(path).startsWith(join(p.config.folder, "response.json."))) responses.push(JSON.parse(data) as { at: string; requestAt: string });
+    if (newer !== undefined || !String(path).startsWith(join(p.config.folder, "status.json."))) return;
+    const status = JSON.parse(data) as { id: string; state: string; at: string };
+    if (status.id !== p.oldId || status.state !== "refused") return;
+    // A producer publishes a strictly newer request for the same build while
+    // this older refusal is still being written.
+    while (new Date().toISOString() <= status.at) await new Promise(resolve => setImmediate(resolve));
+    newer = { id: p.oldId, at: new Date().toISOString() };
+    await writeJson(join(p.config.folder, "request.json"), newer);
+  };
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  // The newer request is answered by its own, later refusal.
+  await until(async () => {
+    expect(newer).toBeDefined();
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: newer?.at, state: "refused" });
+  });
+  expect(responses.length).toBeGreaterThan(0);
+  for (const response of responses) expect(response.at >= response.requestAt).toBe(true);
+}, 30_000);
+
+it("refuses a compatible push before installed slots once, and later scans keep that answer", async () => {
+  const p = await installed(crashableWorker);
+  const mark = p.logs.length;
+  await revokeAndHide(p);
+  await crash(p);
+  const pending = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
+    expect(response).toMatchObject({ id: p.oldId, requestAt: pending.at, state: "refused" });
+    expect(response?.reason).toMatch(/No installed slots/);
+  });
+  // The compatible push now waits for slots, so any slot change rescans it.
+  p.events.slotDisappeared("never-appeared");
+  await settled(p.config.folder, "f".repeat(64));
+  expect(p.logs.slice(mark).filter(line => line.includes("No installed slots"))).toHaveLength(1);
 }, 30_000);

@@ -1,5 +1,5 @@
 ---
-"@liquideck/plugin": patch
+"@liquideck/plugin": minor
 ---
 
 Validate the profile key returned in installed slot settings before acknowledging
