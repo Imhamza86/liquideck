@@ -439,6 +439,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * between this check, the rename and the in-memory generation commitment.
    * A valid cache change asks for another replay instead of acknowledging a
    * snapshot whose new slots have not finished drawing.
+   *
+   * Status publication is the mount authority; the request response is not.
+   * Once committed, a failure to publish the response is logged and the
+   * acknowledgement still succeeds, so it can neither undo the mount nor
+   * drive post-commit cleanup.
    */
   async function acknowledge(id: string, worker: DeckWorker, version: number, commit: () => void): Promise<boolean> {
     const destination = join(options.folder, "status.json");
@@ -463,7 +468,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       commit();
       // Request-response I/O follows atomic mount commitment; it introduces
       // no event gap between status publication and generation authority.
-      await answerRequest(status);
+      try { await answerRequest(status); }
+      catch (error) { options.log(`The deck is running, but its push response could not be published: ${String(error)}`); }
       return true;
     } finally {
       // A successful rename consumed the temporary path. Cleanup must not add
@@ -586,7 +592,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (difference !== undefined) throw new Error(`${difference}; the deck needs a reinstall.`);
   }
 
-  /** Until acknowledgement commits, the previous worker remains recoverable with its own state. */
+  /**
+   * Until acknowledgement commits, the previous worker remains recoverable with
+   * its own state. After commit, only a predecessor detached by this activation
+   * is retired; re-acknowledging the active worker never stops it.
+   */
   async function activate(id: string): Promise<void> {
     let candidate: DeckWorker | undefined;
     const previous = active;
@@ -738,7 +748,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // Retirement is outside rollback: status publication committed the new
     // generation. New input/output already belongs to its successor. Ownership
     // starts before the grace wait so shutdown can cancel it and join cleanup.
-    if (isCommitted() && previous !== undefined) {
+    // Post-commit cleanup never retires the active worker: only a predecessor
+    // this activation detached is retired, never one re-acknowledged in place.
+    if (isCommitted() && predecessorDetached && previous !== undefined) {
       retiring.add(previous);
       await previous.settle(shutdown.signal);
       await retire(previous);

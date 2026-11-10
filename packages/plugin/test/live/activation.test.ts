@@ -8,7 +8,7 @@ import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { PROTOCOL, readCurrent, readJson, readStatus, type PushRequest, type PushResponse } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, type PushRequest, type PushResponse } from "../../src/live/live-folder.js";
 import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { packDeck } from "../../src/pack/pack-deck.js";
@@ -1691,4 +1691,87 @@ it.each(["changed", "unchanged"] as const)("preserves a %s push refusal when aut
   expect(later?.id).toBe(request?.id);
   expect((later?.at ?? "") > (request?.at ?? "")).toBe(true);
   expect((await readStatus(p.config.folder))?.state).toBe("running");
+}, 30_000);
+
+/**
+ * Publish one producer request record directly, so a response-path condition
+ * cannot also break the producer's own polling. The shell sees the same
+ * `{ id, at }` record that push publishes after selecting current.
+ */
+async function request(folder: string, id: string): Promise<PushRequest> {
+  const record: PushRequest = { id, at: new Date().toISOString() };
+  await writeJson(join(folder, "request.json"), record);
+  return record;
+}
+
+/** A directory at the response path makes every read and replacement of that record fail with real I/O errors. */
+async function blockResponse(folder: string): Promise<() => Promise<void>> {
+  await mkdir(join(folder, "response.json"));
+  return () => rm(join(folder, "response.json"), { recursive: true, force: true });
+}
+
+it("keeps the active deck running when an unchanged push's response cannot be published after its running status", async () => {
+  // The gate file exists, so a stop is never held; LIFECYCLE_HELD only reports that the worker was told to stop.
+  const p = await installed(async (worker, root) => { await writeFile(join(root, "stop-gate"), "open"); await holdWorker(worker, "stopped", join(root, "stop-gate")); });
+  const unblock = await blockResponse(p.config.folder);
+  const faulted = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    const status = await readStatus(p.config.folder);
+    expect(status?.id).toBe(p.oldId);
+    expect(status?.state).toBe("running");
+    expect((status?.at ?? "") >= faulted.at).toBe(true);
+  });
+  // A later request is served by the same serialized scan queue, so its answer
+  // proves the faulted activation, including any post-commit cleanup, finished.
+  await unblock();
+  const later = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: later.at, state: "running" });
+  });
+  expect(p.logs.filter(line => line.includes("LIFECYCLE_HELD"))).toEqual([]);
+  expect(p.logs.some(line => line.includes("response") && line.includes("EISDIR"))).toBe(true);
+  const status = await readStatus(p.config.folder);
+  expect(status?.id).toBe(p.oldId);
+  expect(status?.state).toBe("running");
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  // The original worker still owns its count: the second tap reads 2, not a fresh worker's 1.
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+}, 30_000);
+
+it("retires only the real predecessor when a changed push's response cannot be published after commit, without rolling back", async () => {
+  const p = await installed(async (worker, root) => { await writeFile(join(root, "stop-gate"), "open"); await holdWorker(worker, "stopped", join(root, "stop-gate")); });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", "`C${taps}`"));
+  const candidateOut = join(p.root, "candidate");
+  await packDeck({ deckModule: p.module, outDir: candidateOut, profileName: p.config.profileKey.name });
+  const candidateId = await readCurrent(join(candidateOut, "live"));
+  if (candidateId === undefined) throw new Error("Pack must select its build.");
+  expect(candidateId).not.toBe(p.oldId);
+  await cp(join(candidateOut, "live", candidateId), join(p.config.folder, candidateId), { recursive: true });
+  const unblock = await blockResponse(p.config.folder);
+  // Push selects current before publishing its request; replicate that order.
+  await writeCurrent(p.config.folder, candidateId);
+  const faulted = await request(p.config.folder, candidateId);
+  await until(async () => {
+    const status = await readStatus(p.config.folder);
+    expect(status?.id).toBe(candidateId);
+    expect(status?.state).toBe("running");
+    expect((status?.at ?? "") >= faulted.at).toBe(true);
+  });
+  await unblock();
+  const later = await request(p.config.folder, candidateId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: later.at, state: "running" });
+  });
+  // The predecessor, and only it, was stopped; the committed candidate was neither rolled back nor replaced.
+  expect(p.logs.filter(line => line.includes("LIFECYCLE_HELD"))).toHaveLength(1);
+  expect(p.logs.some(line => line.includes("response") && line.includes("EISDIR"))).toBe(true);
+  expect(await readCurrent(p.config.folder)).toBe(candidateId);
+  expect((await readStatus(p.config.folder))?.id).toBe(candidateId);
+  expect(svg(p.images.at(-1)?.image)).toContain("C0");
+  p.events.keyDown(p.slot.slot);
+  p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("C1"); });
 }, 30_000);
