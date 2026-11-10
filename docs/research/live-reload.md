@@ -13,8 +13,8 @@ and `findings/04`, finding 08 (`findings/08-device-checks.md`, which lives on th
 Install the plugin once. After that, the installed plugin runs whatever deck the
 project last built.
 
-- **Split the plugin in two.** The installed *shell* owns the Elgato SDK. The
-  *deck build* (core, the surface and the user's deck, bundled together) goes
+- **Split the plugin in two.** The installed _shell_ owns the Elgato SDK. The
+  _deck build_ (core, the surface and the user's deck, bundled together) goes
   into a new folder under the project's `dist/live/` on every build.
 - **One worker thread per deck build.** The shell starts a new build in a fresh
   `worker_threads` worker and replays the visible slots to it. The successful
@@ -39,15 +39,15 @@ the same changes at more cost.
 
 ## 1. What a user does today
 
-| # | Step | Cost |
-|---|---|---|
-| 1 | The agent finishes the change and checks it in the simulator (`pnpm run dev`) and the tests. | No hardware. |
-| 2 | The agent runs `pnpm run build:deck`, which is `liquideck-plugin pack src/deck.ts`. It bundles the plugin and the deck with esbuild, generates the profile, writes the manifest with a build number based on the pack time, and zips `dist/com.liquideck.plugin.streamDeckPlugin`. | 0.85 s wall-clock for the sample deck on this machine. |
-| 3 | `docs/process.md` says to install only when the user asks to put the deck on hardware. So the agent either asks or runs the printed `open "<…>.streamDeckPlugin"`. | One round trip with the user, if the agent asks. |
-| 4 | The Stream Deck app comes to the front and shows a sheet. On a first install the sheet is "Are you sure you want to install "LiquiDeck" plugin?" (finding 08, after #170). Over an installed copy, commit 9b1f56c says the higher build number makes the app "offer Update". The wording of that sheet and its click count were never recorded in a finding: **unknown**. | **1 click by a person**, at least. The app takes focus. |
-| 5 | The app stops the old plugin, installs the new one and starts it. On a fresh install the device was reported connected about 0.2 s after start, and the app moved the device to profile page 0 about 4.9 s after that (finding 08). For an update, **unknown**. | About 5 s on a fresh install. |
-| 6 | **Whether the app replaces the installed profile on an update is unknown.** If it keeps the old one, a page added by this change never reaches the device. The runtime then logs "no page has that name" once per slot and stays where it is (finding 08). That is a silent stale deck. | Possibly a broken deck with no sign on the device. |
-| 7 | UI state is lost, because the process is new. Any run in flight is killed with its process. The device may land on page 0 instead of the page the user was on: **unknown** for updates. | Every change resets the deck. |
+| #   | Step                                                                                                                                                                                                                                                                                                                                                                      | Cost                                                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 1   | The agent finishes the change and checks it in the simulator (`pnpm run dev`) and the tests.                                                                                                                                                                                                                                                                              | No hardware.                                            |
+| 2   | The agent runs `pnpm run build:deck`, which is `liquideck-plugin pack src/deck.ts`. It bundles the plugin and the deck with esbuild, generates the profile, writes the manifest with a build number based on the pack time, and zips `dist/com.liquideck.plugin.streamDeckPlugin`.                                                                                        | 0.85 s wall-clock for the sample deck on this machine.  |
+| 3   | `docs/process.md` says to install only when the user asks to put the deck on hardware. So the agent either asks or runs the printed `open "<…>.streamDeckPlugin"`.                                                                                                                                                                                                        | One round trip with the user, if the agent asks.        |
+| 4   | The Stream Deck app comes to the front and shows a sheet. On a first install the sheet is "Are you sure you want to install "LiquiDeck" plugin?" (finding 08, after #170). Over an installed copy, commit 9b1f56c says the higher build number makes the app "offer Update". The wording of that sheet and its click count were never recorded in a finding: **unknown**. | **1 click by a person**, at least. The app takes focus. |
+| 5   | The app stops the old plugin, installs the new one and starts it. On a fresh install the device was reported connected about 0.2 s after start, and the app moved the device to profile page 0 about 4.9 s after that (finding 08). For an update, **unknown**.                                                                                                           | About 5 s on a fresh install.                           |
+| 6   | **Whether the app replaces the installed profile on an update is unknown.** If it keeps the old one, a page added by this change never reaches the device. The runtime then logs "no page has that name" once per slot and stays where it is (finding 08). That is a silent stale deck.                                                                                   | Possibly a broken deck with no sign on the device.      |
+| 7   | UI state is lost, because the process is new. Any run in flight is killed with its process. The device may land on page 0 instead of the page the user was on: **unknown** for updates.                                                                                                                                                                                   | Every change resets the deck.                           |
 
 Every change costs a person's click, a focus steal, seconds and the deck's
 state; for a page change nobody can yet say whether it works at all.
@@ -70,16 +70,16 @@ the page names in order, whether any dial or strip layer is used, and the
 profile name. Call those four the **profile key**. Decks with the same profile
 key run on the same installed profile; everything else about a deck is code.
 
-| Change | Profile key changes? |
-|---|---|
-| A key's drawing, its style, its motion | No |
-| An action's code, or a new action. The plugin has one Stream Deck action; a deck's actions are its own code, run through the world, so a deck never needs a new manifest action. | No |
-| A source, or a new source. A new secret goes into the store with `liquideck-secrets` and is read at fetch time. | No |
-| The layout of a page: moving, adding or removing a key, or adding a cascade | No |
-| A dial's flow or picture, while some dial or strip layer is already used | No |
-| The first dial or strip layer, or removing the last | **Yes** |
-| A page added, removed, renamed or reordered | **Yes** |
-| A new device, or a new profile name (`--name`, or the `package.json` name) | **Yes** |
+| Change                                                                                                                                                                           | Profile key changes? |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| A key's drawing, its style, its motion                                                                                                                                           | No                   |
+| An action's code, or a new action. The plugin has one Stream Deck action; a deck's actions are its own code, run through the world, so a deck never needs a new manifest action. | No                   |
+| A source, or a new source. A new secret goes into the store with `liquideck-secrets` and is read at fetch time.                                                                  | No                   |
+| The layout of a page: moving, adding or removing a key, or adding a cascade                                                                                                      | No                   |
+| A dial's flow or picture, while some dial or strip layer is already used                                                                                                         | No                   |
+| The first dial or strip layer, or removing the last                                                                                                                              | **Yes**              |
+| A page added, removed, renamed or reordered                                                                                                                                      | **Yes**              |
+| A new device, or a new profile name (`--name`, or the `package.json` name)                                                                                                       | **Yes**              |
 
 ### Route A: `streamdeck link` once, then `streamdeck restart` after each build
 
@@ -98,7 +98,7 @@ folder.
   relink: **unknown**.
 - **What it needs.** `@elgato/cli` in every user project (a new package, needing
   Mike's approval). Removing the installed copy first with `streamdeck unlink
-  -d`, which orphans its profile with "?" keys (finding 04); whether a relink then
+-d`, which orphans its profile with "?" keys (finding 04); whether a relink then
   adds a second "copy" is **unknown**, as is whether `link` needs developer mode.
   Linked plugins start with `--inspect` (finding 04), so end users would run with
   a debugger port open. And `stagePlugin` deletes and rewrites the linked folder,
@@ -313,7 +313,7 @@ visible key, and the old deck's images are still on the device.
   content hash, with `build.json` `{ protocol, profileKey }`. `current` names the
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
-  profileKey, at }`. Retain the accepted current/previous pair. Only earlier
+profileKey, at }`. Retain the accepted current/previous pair. Only earlier
   acknowledged builds with no producer or pending-selection ownership are
   cleanup candidates; a directory's mere presence proves no obsolescence. An
   unchanged deck gets the same id, so pushing it again is a no-op.
@@ -363,7 +363,7 @@ deep-link fallback (tickets 2 to 4).
 - A command-level test running `push` as a subprocess with no shell: exit 2 and
   its message.
 - A UAT running the worker under `node --no-global-search-paths
-  --enable-source-maps` with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, the app's flags
+--enable-source-maps` with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, the app's flags
   and environment per finding 04.
 - `pnpm run check` and `pnpm run build:docs` exit 0.
 
@@ -500,14 +500,14 @@ work, including any unknown not enumerated separately in the inherited table.
 them in one sitting of about 15 minutes, in this order, on a build of ticket 1
 made from a scratch project under `~/Documents`:
 
-| # | Unknown today | Smallest check |
-|---|---|---|
-| U3 | Can a plugin started by the app read a project under `~/Documents` (macOS privacy controls), and under `~/Development`? | Install the pack. Does the deck draw, or does a privacy prompt or the "can't find its deck" picture appear? If it draws, repeat from `~/Development` only when it didn't. |
-| U4 | Does watching the live folder fire inside the app-launched plugin? | `push` a label change. It exits 0 when it does. |
-| U7 | How long does it take from `push` to the key changing on the device? | Time the same push on the camera. |
-| U6 | Does `showAlert()` show over a plugin-set image, and does the image come back afterwards? | `push` a change that adds a page. Watch the keys, and check that they still work after the alert. |
-| U1 | When a higher-build `.streamDeckPlugin` is opened over an installed one whose profile pages changed: which sheets appear, how many clicks do they take, and is the profile **replaced**, added as a **copy**, or **kept**? | `open` the installable that the refused push printed. Count the sheets, then read the profile list and swipe through the pages. |
-| U2 | After that update, which page does the device land on, and does the deck follow it? | Same step: note the page shown and whether a press works. |
+| #   | Unknown today                                                                                                                                                                                                              | Smallest check                                                                                                                                                            |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U3  | Can a plugin started by the app read a project under `~/Documents` (macOS privacy controls), and under `~/Development`?                                                                                                    | Install the pack. Does the deck draw, or does a privacy prompt or the "can't find its deck" picture appear? If it draws, repeat from `~/Development` only when it didn't. |
+| U4  | Does watching the live folder fire inside the app-launched plugin?                                                                                                                                                         | `push` a label change. It exits 0 when it does.                                                                                                                           |
+| U7  | How long does it take from `push` to the key changing on the device?                                                                                                                                                       | Time the same push on the camera.                                                                                                                                         |
+| U6  | Does `showAlert()` show over a plugin-set image, and does the image come back afterwards?                                                                                                                                  | `push` a change that adds a page. Watch the keys, and check that they still work after the alert.                                                                         |
+| U1  | When a higher-build `.streamDeckPlugin` is opened over an installed one whose profile pages changed: which sheets appear, how many clicks do they take, and is the profile **replaced**, added as a **copy**, or **kept**? | `open` the installable that the refused push printed. Count the sheets, then read the profile list and swipe through the pages.                                           |
+| U2  | After that update, which page does the device land on, and does the deck follow it?                                                                                                                                        | Same step: note the page shown and whether a press works.                                                                                                                 |
 
 U1 matters even if ticket 1 never ships: if the app keeps the old profile on an
 update, today's reinstall path is silently broken for page changes. Route A's

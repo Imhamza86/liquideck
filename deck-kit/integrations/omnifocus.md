@@ -15,17 +15,17 @@ running OmniFocus or a plugged-in deck it says so.
 
 ## Route table
 
-| Route | Kind | Name | At least | Role |
-| --- | --- | --- | --- | --- |
-| macts | npm | `@macts/cli` | 0.2.0 | design time: the `macts` command, server and keys |
-| macts | npm | `@macts/omnifocus-server` | 0.2.0 | design time: lets the server serve OmniFocus |
-| macts | npm | `@macts/omnifocus` | 0.2.0 | runtime library: the OmniFocus HTTP client |
-| macts | npm | `@macts/sdk` | 0.2.0 | runtime library: re-exports every app client |
-| ofocus | npm | `@ofocus/sdk` | 0.8.0 | runtime library: in-process OmniJS client |
-| ofocus | npm | `ofocus` | 0.7.0 | design time: the `ofocus` command |
-| ofocus | npm | `@ofocus/cli` | 0.7.0 | design time: the same command as `ofocus-cli` |
-| ofocus | npm | `@ofocus/mcp` | 0.5.3 | design time: MCP server over OmniFocus |
-| hand-written | command | `osascript` | - | last resort: AppleScript or OmniJS from the project |
+| Route        | Kind    | Name                      | At least | Role                                                |
+| ------------ | ------- | ------------------------- | -------- | --------------------------------------------------- |
+| macts        | npm     | `@macts/cli`              | 0.2.0    | design time: the `macts` command, server and keys   |
+| macts        | npm     | `@macts/omnifocus-server` | 0.2.0    | design time: lets the server serve OmniFocus        |
+| macts        | npm     | `@macts/omnifocus`        | 0.2.0    | runtime library: the OmniFocus HTTP client          |
+| macts        | npm     | `@macts/sdk`              | 0.2.0    | runtime library: re-exports every app client        |
+| ofocus       | npm     | `@ofocus/sdk`             | 0.8.0    | runtime library: in-process OmniJS client           |
+| ofocus       | npm     | `ofocus`                  | 0.7.0    | design time: the `ofocus` command                   |
+| ofocus       | npm     | `@ofocus/cli`             | 0.7.0    | design time: the same command as `ofocus-cli`       |
+| ofocus       | npm     | `@ofocus/mcp`             | 0.5.3    | design time: MCP server over OmniFocus              |
+| hand-written | command | `osascript`               | -        | last resort: AppleScript or OmniJS from the project |
 
 Every package in the table is published under the MIT license, read on
 2026-11-02 from the registry (`npm view <package> license`) and from the
@@ -215,7 +215,7 @@ name and `completed`.
 **For opening the app.** `openItem(id)` activates OmniFocus and opens one
 task, project, folder or tag by id (it opens an `omnifocus:///` URL for the
 item). That serves the cascade, which knows the task it shows. There is no
-call that opens a perspective such as Forecast, so opening on a *state* is
+call that opens a perspective such as Forecast, so opening on a _state_ is
 route 3 here too. `focusOn(name)` narrows the window to a project or
 folder and is not that.
 

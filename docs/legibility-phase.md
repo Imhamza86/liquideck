@@ -296,14 +296,14 @@ in every key.
 
 A user project has one place for each part, named after what goes in it:
 
-| Place | What goes there | Who writes it |
-| --- | --- | --- |
-| `src/sources/` | Sources, feeds and their actions | curator |
-| `src/state/` | The deck's UI state | designer |
-| `src/keys/` | Keys, dials, the strip layer and containers, one design per file | designer |
-| `src/roles.ts` | The roles controls name | designer |
-| `src/style.ts` | The deck's style by look and role | designer |
-| `src/deck.ts` | The pages, what sits where, the dials and the strip; the one module that places controls | designer |
+| Place          | What goes there                                                                          | Who writes it |
+| -------------- | ---------------------------------------------------------------------------------------- | ------------- |
+| `src/sources/` | Sources, feeds and their actions                                                         | curator       |
+| `src/state/`   | The deck's UI state                                                                      | designer      |
+| `src/keys/`    | Keys, dials, the strip layer and containers, one design per file                         | designer      |
+| `src/roles.ts` | The roles controls name                                                                  | designer      |
+| `src/style.ts` | The deck's style by look and role                                                        | designer      |
+| `src/deck.ts`  | The pages, what sits where, the dials and the strip; the one module that places controls | designer      |
 
 `test/` may import anything. A key imports the sources and actions it
 reads and fires; no source imports a key. Deck-kit's roles say which
@@ -347,7 +347,7 @@ Three definitions (Mike's two roles and a reader):
 - The **reader** is the reading test's subject, read-only. A subagent's
   tools are fixed in its frontmatter when it is dispatched, not by the
   prompt it is given, so the reader is its own definition with `tools:
-  Read, Grep, Glob`, an allowlist that denies every other tool by
+Read, Grep, Glob`, an allowlist that denies every other tool by
   omission. It gives a file and line with every prediction, so a wrong
   answer points at the place that misread.
 

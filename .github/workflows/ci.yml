@@ -33,6 +33,8 @@ jobs:
         run: pnpm run build
       - name: Lint
         run: pnpm run check:lint
+      - name: Markdown formatting
+        run: pnpm run check:md-format
       - name: Type-check packages, including tests
         run: pnpm -r --parallel --aggregate-output check:types
       - name: Type-check workspace scripts

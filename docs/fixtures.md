@@ -397,6 +397,7 @@ are exact about what they stop.
    local port (`::1:5173`), which the sandbox refuses, and allowing it
    (`allowLocalBinding`) would also let a command connect to every local
    port, 8372 among them, so it stays refused.
+
 4. **The scorer runs a run's code only in a sealed child**
    (`scripts/evals/sealed-runner.ts`, `seal.ts`, `scoring-child.ts`).
    Loading the deck runs its modules' code and the project's
@@ -436,6 +437,7 @@ are exact about what they stop.
    hard link that could hold the contents of a file outside the run, is
    left out, and so is a file over 128 KiB or one that would take the kept
    code over 1 MiB. `score.ts` prints each file left out and why.
+
 5. **Only the run's settings load.** Both sessions are started with
    `--setting-sources user`, which under the run's configuration directory is
    the run's own, `--strict-mcp-config` and the frozen deck-kit as the one
@@ -497,6 +499,7 @@ What these do not stop:
   Code does not let one replace its profile, and `sandbox-exec` cannot be
   nested inside it. Apple Events, `lsopen`, a pseudo-terminal, local ports
   and every host but the registry are closed.
+
 - **A symbolic link in the project** can name any path; a command reading
   through one is refused by path as it would be directly, a hard link to a
   file outside what a command may read is refused when it is made (EPERM),
