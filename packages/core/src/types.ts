@@ -133,7 +133,7 @@ export interface MissingSecret {
  * @public
  */
 export interface Reading<Data> {
-  /** The data, with every open expected change laid over it in the order the presses made them. */
+  /** The data, with every open expected change laid over it in the order the effects were performed. */
   readonly value: Data | undefined;
   /**
    * The last refresh failed, or a feed is not connected. If the first fetch
@@ -142,7 +142,7 @@ export interface Reading<Data> {
    * is pending, `stale` is `false`.
    */
   readonly stale: boolean;
-  /** An expected change is laid over the data: a press said what its action will change, and no report fetched after the action finished has replaced it yet. */
+  /** An expected change is laid over the data: an action performed, by a press or by `perform`, said what it will change, and no report fetched after the action finished has replaced it yet. */
   readonly expected: boolean;
   /**
    * The secret the source could not be fetched or connected without, while

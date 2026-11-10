@@ -497,9 +497,26 @@ describe("reading a source and performing effects without a key", () => {
   it("rejects a page the deck lacks, and a different action with a name the deck already fires, performing none", async () => {
     const live = await startDeck(deck(), { at: AT });
     await expect(live.perform(showPage("nowhere"))).rejects.toThrow('shows the page "nowhere", but no page has that name');
-    const impostor = defineActions({ complete: action((_id: string) => undefined) }).complete;
+    const impostor = defineActions({ complete: action<string>(() => undefined) }).complete;
     await live.key(0, 0).tap();
     await expect(live.perform([nudge(), impostor("x")])).rejects.toThrow("different action with that name");
     expect(live.fired).toEqual([{ action: "complete", payload: "task-1" }]);
+  });
+
+  // Bug (#257): an unknown page was refused when its effect's turn came, after the effects before it had run.
+  it("rejects an action then a page the deck lacks with nothing in fired", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await expect(live.perform([nudge(), showPage("nowhere")])).rejects.toThrow("The mount's perform shows the page");
+    expect(live.fired).toEqual([]);
+    expect(live.page).toBe("first");
+  });
+
+  it("performs a message, changing UI state a key shows", async () => {
+    const taps = state({ initial: 0, on: { add: (n: number) => n + 1 } });
+    const shown = key({ read: (view) => view.state(taps), show: (n) => label(String(n)) });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, shown)])] }), { at: AT });
+    expect(live.key(0, 0).texts).toEqual(["0"]);
+    await live.perform(taps.add());
+    expect(live.key(0, 0).texts).toEqual(["1"]);
   });
 });

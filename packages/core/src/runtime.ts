@@ -122,10 +122,14 @@ export interface ShownControl {
 }
 
 /**
- * A running deck, as a surface drives it.
+ * A running deck: what a surface drives through control inputs and draws
+ * frames from, and what a host may ask of it without a control (a source's
+ * reading, effects to perform).
  *
  * An input may throw a refusal (UI state made while pressing, a press that
- * shows a page no page has, a page the device named that the deck lacks).
+ * shows a page no page has, a page the device named that the deck lacks,
+ * two different actions under one name, a source or feed whose name another
+ * of the deck already has).
  * A test rethrows it to its author; a surface on the device logs it and
  * goes on.
  *
@@ -224,35 +228,40 @@ export interface MountedDeck {
    */
   pageShown(name: string): void;
   /**
-   * A source's reading now, exactly what `view.data(source)` gives a key
-   * that reads it: the data with open expected changes laid over it, whether
-   * it is stale, whether a change is expected, and the secret it lacks. The
+   * A source's reading now, exactly what {@link View.data} gives a key that
+   * reads it: the data with open expected changes laid over it, whether it
+   * is stale, whether a change is expected, and the secret it lacks. The
    * first ask starts the source, whoever asks first (a key's read or this),
-   * so the deck fetches or connects once.
+   * so the deck fetches or connects once. Once started, the source is
+   * fetched on its cadence, or kept connected, until `stop`, whether or not
+   * a key reads it.
    *
-   * @typeParam Data - The source's data.
+   * @typeParam Data - The source's data; for a feed, its kept events, each stamped.
    * @param source - The source or feed, whether or not any key reads it.
-   * @returns Its reading.
+   * @returns The reading at the deck clock. On the first ask, before the
+   * source has answered, `value` is `undefined` and `stale` is `false`.
+   * @throws Error when another source or feed of the deck already has the source's name.
    *
    * @example
    * ```ts
    * const reading = running.read(tasks);
-   * if (reading.stale) console.log("tasks has not answered");
+   * if (reading.stale) console.log("tasks: the last refresh failed");
    * ```
    */
   read<Data>(source: Source<Data>): Reading<Data>;
   /**
    * Perform effects as a press does: the same checks, in the same order,
    * then each effect in turn. An action starts a run, a message changes UI
-   * state, and a page is shown. A refusal (two different actions with one
-   * name, or a page no page has) throws and performs none of the effects.
+   * state, and a page is shown. A refusal (a different action under a name
+   * the deck already fires, or a page no page has) throws before any effect
+   * is performed, so none of the effects is.
    *
    * @param effects - What a press would give: one effect, a list, or nothing.
    * @throws Error when a press with these effects would be refused.
    *
    * @example
    * ```ts
-   * running.perform([openUrl("omnifocus:///inbox"), showPage("home")]);
+   * running.perform([openUrl("https://example.com/inbox"), showPage("home")]);
    * ```
    */
   perform(effects: Effects): void;
@@ -1206,15 +1215,12 @@ class Running {
 
   // ------------------------------------------------------------ performing
 
-  /** Perform one `Do`: start a run, send a message, or show a page. */
+  /** Perform one `Do` that `performEffects` has already checked: start a run, send a message, or show a page. */
   private performEffect(effect: Do): void {
     const target: DoTarget = doTarget(effect);
     if (target.kind === "action") this.startRun(target, effect);
     else if (target.kind === "message") this.sendMessage(target.state as StateDefinition, target.handler, effect);
-    else {
-      this.refuseUnknownPage(target.page, "A press");
-      this.showPage(target.page);
-    }
+    else this.showPage(target.page);
   }
 
   private showPage(name: string): void {
@@ -1242,7 +1248,11 @@ class Running {
    * mount's `perform` both come here.
    */
   private performEffects(effects: readonly Do[], what: string): void {
-    for (const effect of effects) this.claimActionName(effect, what);
+    for (const effect of effects) {
+      this.claimActionName(effect, what);
+      const target = doTarget(effect);
+      if (target.kind === "page") this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
+    }
     for (const effect of effects) this.performEffect(effect);
   }
 

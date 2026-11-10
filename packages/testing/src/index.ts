@@ -95,7 +95,7 @@ export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Servin
 }
 
 /**
- * An action a press fired; the test deck records it and runs nothing.
+ * An action a press or `perform` fired; the test deck records it and runs nothing.
  *
  * @public
  */
@@ -103,7 +103,7 @@ export interface Fired {
   /** The action's name, its key in its group. */
   readonly action: string;
   /**
-   * The payload the press gave the action, untyped because `fired` lists
+   * The payload the effect gave the action, untyped because `fired` lists
    * every action of the deck; compare it with `toEqual`. Absent for an
    * action given none.
    */
@@ -197,7 +197,7 @@ export interface TestDeck {
   flipTo(page: string): Promise<void>;
   /** The device was replugged: every control shows again, every polled source is fetched again and every feed connected again. */
   replug(): Promise<void>;
-  /** Every action presses fired so far, in order; none of them ran. */
+  /** Every action fired so far, by a press or by `perform`, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /**
    * Every line the deck itself logged so far, in order, each one whole and
@@ -261,7 +261,9 @@ export interface TestDeck {
   /**
    * A source's reading now, exactly what a key that reads it gets from
    * `view.data`: its data with open expected changes laid over it, whether
-   * it is stale, whether a change is expected, and the missing secret. The
+   * it is stale, whether a change is expected, and the missing secret; see
+   * {@link @liquideck/core#View.data}. A source the test has not served reads
+   * `value: undefined` and `stale: false`. The
    * source need not be read by any key of the deck, so a test of a source
    * and its actions needs no key. The first read starts the source, as a
    * key's would, and the deck then sees what the test served.
@@ -269,6 +271,8 @@ export interface TestDeck {
    * @typeParam Data - The source's data.
    * @param source - The polled source or feed.
    * @returns The reading, once what the first read started has settled.
+   * Rejects with an `Error` when another source or feed of the deck has the
+   * source's name.
    *
    * @example
    * ```ts
@@ -287,8 +291,8 @@ export interface TestDeck {
    *
    * @param effects - What a press would give: one effect, a list, or nothing.
    * @returns A promise that resolves once what the effects set off has
-   * settled. Rejects, performing none of them, for what a press would
-   * refuse: a different action with a name the deck already fires, or a
+   * settled. Rejects, performing none of the effects, for what a press would
+   * refuse: a different action under a name the deck already fires, or a
    * page the deck lacks.
    *
    * @example
