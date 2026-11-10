@@ -1,0 +1,780 @@
+# Kept sources: world data the deck keeps itself
+
+**Proposal, 2026-11-10; design only.** [The source-plumbing research](source-plumbing.md#r-deck-owned-records-44-source-lines-80-with-what-they-bring)
+found one gap that belongs to the framework: storage for the part of the world
+only the deck knows about. Its recommendation was a framework-kept "record",
+declared with a name, a shape and a starting value; read through `view.data`
+like a source; changed by an action whose expected change and write are one
+statement; kept across a replug and a plugin restart; held in memory by the
+test deck. This document designs that concept so an implementation ticket can
+follow without more product questions. Nothing here is accepted. The proposed
+API is collected in [its own section](#9-proposed-public-api) and goes to the
+product lead, then API review, before any ticket.
+
+The short answer:
+
+- **Name: a kept source** (`defineKeptSource`, `KeptSource<Data>`). "Record"
+  collides with TypeScript's `Record` and with the test deck's recording
+  world. "Store" contradicts the model's "there is no global store".
+  [The names weighed](#1-the-name) are listed below.
+- **It is a kind of source, not a fourth concept.** A key reads it exactly as
+  it reads a fetched source, so the curator can swap one for the other without
+  touching a key. It differs only in where its truth comes from: the deck's
+  own writes, not a fetch.
+- **It lives in `~/.local/state/liquideck/<profile>/<name>.json`**, one JSON
+  file per kept source, outside the plugin, the project and `dist/`. The
+  location and format are documented for other tools, which only read. It
+  survives a replug, a plugin restart, a push and a reinstall. Runs do not.
+- **The expected change is the write.** An action's `expect` on a kept source
+  is written when the deck performs the action, at the press. It is taken
+  back if the run fails or is superseded before writing the kept source
+  itself. A run writes mid-run, with values only it knows, through its
+  context's `write`, and reads through `read`.
+- **All six of 032's records fit** with no loss of power. What stays in deck
+  code is checking the world: is the `caffeinate` pid alive, has the sun loop
+  ticked lately, did Do Not Disturb really turn on.
+
+## Evidence
+
+| Evidence | Location |
+| --- | --- |
+| The model and its vocabulary | `BRIEF.md`, "The model"; `docs/legibility-phase.md`, "Data: sources and actions"; `docs/research/paradigm-simplification.md` §4–5 |
+| Why a kept source is wanted, and what it would remove | `docs/research/source-plumbing.md`, cause R and proposed concept 1 |
+| The current surface | `packages/core/etc/core.api.md` (`Source`, `Feed`, `Reading`, `ActionOptions.expect`, `RunContext`, `FetchContext`, `World`), `packages/testing/etc/testing.api.md` (`TestDeck`, `serving`) |
+| How expected changes behave today | `packages/core/src/runtime.ts` (module comment; `supersede`, `failRunWith`, `dropOverlays`) |
+| Where the plugin keeps things today | `packages/plugin/src/live/live-folder.ts`, `build-deck.ts`, `shell.ts`, `pack/pack-deck.ts`; `packages/secrets/src/user-secrets.ts` |
+| The 032 deck's records, read-only | the operator's `scratch/reports/whole-deck-032-evidence/project/src/sources/{system,focus,govee,mac,audio}.ts` and `test/{world,focus.test,govee.test,audio.test}.tsx` |
+
+## 1. The name
+
+The thing is world data that no app holds, so the deck holds it. A key reads
+it like any data. What sets it apart is that the deck keeps it rather than
+fetching it. The BRIEF already draws that line in the opposite direction: data
+"comes back after a replug, fetched again rather than held". So the name should
+say *source* (what a key reads) and *kept* (how it differs).
+
+**Proposed: kept source.** `defineKeptSource({ name, shape, initial })` makes
+a `KeptSource<Data>`, which is a `Source<Data>`. In prose: "the focus timer is
+a kept source", "what is kept for `focus`".
+
+| Name weighed | Why it lost |
+| --- | --- |
+| record (`defineRecord`, `Record<Data>`) | It shadows TypeScript's global `Record`, which every deck uses (`Readonly<Record<Secret, string>>` is in core's own surface), so `import { Record }` would break code. It also collides with the test deck's *recording* world and the prose "records each run". |
+| store | The model says "there is no global store", and "store" was kept out of the model because it suggests one place for all business data. Here each concern gets its own shape. It also collides with `SecretStore` and with the verb on keys ("store goveeApiKey"). An agent who knows Redux would put UI state in it. |
+| state, persistent state | It is data, not UI state. Calling it state blurs the line the model is built on: UI state never owes the world anything, and this data is exactly what the deck owes the world. |
+| memory, remembered | The BRIEF uses "remember" for UI state ("anything else the deck must remember"). "In memory" is how the test deck holds it, which is the opposite of durable. |
+| note | Apple Notes (032 has a `newNote` action), deck projects' `notes/` folder, and "note that" in prose. |
+| ledger, journal, log | All suggest a history of entries. A kept source holds one current value. |
+| register | Collides with "registration" (cause D of the plumbing audit), and its everyday meaning is obscure. |
+| owned source | "Owner" is UI state's word. An owner's state ends when the owner leaves the deck, and this data has to outlive the deck. |
+| saved, persisted, local source | These name how or where it is kept, not what it is. |
+| held source | "Hold" is a press (`hold`, `HOLD_MS`). |
+
+The chosen name's cost: a feed's `keep` ("how many of the latest events the
+deck keeps") also uses *keep*, and those events are lost at a restart. The two
+TSDoc comments must say which one survives.
+
+## 2. What it is: a kind of source
+
+A deck reader needs three answers: what does a key read, who writes it, and
+does it last? For a kept source:
+
+- **A key reads it with `view.data(focus)` and gets a `Reading`**: `value`,
+  `stale`, `expected`, plus `missingSecret`, which is always `undefined` here.
+  That is the same as any source, so nothing changes for the designer, the
+  style, a container's `shows` or the reader of a key file. This decides the
+  question. Whether data is fetched or kept is the curator's choice, and it can
+  change without touching a key. If Govee gains a cloud timer, the lights-off
+  timer becomes a polled source. If night mode moves into a macOS Focus, as
+  paradigm-simplification §5 describes, it becomes a polled source. Keys see
+  no difference either way.
+- **Only actions write it**, through the expected change or the run's
+  `write`. A UI state message cannot write it, so UI state still owes the
+  world nothing. A press cannot return a write directly either, so an
+  exclusive group keeps working as a cancellation domain: pausing still
+  aborts the start's wait.
+- **It lasts**: past a replug, a restart and a push, which is the reason it
+  exists.
+
+It is not a fourth part of the model. The BRIEF's three things stay three:
+data, UI state and the clock. A kept source is data whose world is the deck.
+It is not a feed either: a feed's data is a list of stamped events, while a
+kept source holds one value.
+
+It needs its own definer and type, as feeds do. Its spec has no `fetch`,
+`cadenceMs` or `secrets` and does have `initial`, and only a kept source may
+be passed to `write`. Adding an `initial`-instead-of-`fetch` mode to
+`defineSource` would be a mode inside one definer, and the shape-follows-
+what-it-is rule already gave feeds their own definer for the same reason.
+
+It lives in `src/sources/` beside the actions that write it, and the curator
+writes it, like every other source.
+
+## 3. Where it lives
+
+**One JSON file per kept source:**
+
+```
+~/.local/state/liquideck/<profile name>/<kept source name>.json
+```
+
+- **`~/.local/state`** is the XDG *state* directory, defined as data that
+  should persist between restarts but is not configuration. That matches.
+  The path is fixed and does not follow `$XDG_STATE_HOME`. The plugin runs
+  with the Stream Deck app's environment, not the user's shell, so honouring
+  the variable would put the plugin and a shell prompt in different places.
+  The secret store makes the same choice for `~/.config/liquideck/secrets`.
+- **Not the project's `dist/live/`.** That is build output: a clean build
+  removes it, and its builds are content-addressed and pruned. A clean build
+  must not stop the user's focus timer.
+- **Not the project folder.** It is the user's git repository or dotfiles,
+  and a dotfiles manager would sync or commit a timer's end time.
+- **Not `~/Library/Application Support`.** Agents working on decks are barred
+  from that tree, and a shell prompt should not need a path with a space in it.
+- **`<profile name>`** is the deck's profile name, the one the Stream Deck
+  app lists (the project's `package.json` name by default), reduced to a safe
+  file name as the packer already does (`safeFileName`). It stays the same
+  across pushes and reinstalls, and two projects packed in turn do not read
+  each other's timers.
+- **`<kept source name>`** is the kept source's `name`. So the name follows
+  the secret-name rule: 1 to 64 letters and digits, starting with a letter. It
+  is then a safe file name and one another tool can type. All six of 032's
+  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`.
+
+**The file holds the data, and only the data**, as the shape describes it:
+`{"endsAt":"2026-11-02T11:05:00.000Z"}`. Dates are ISO 8601 strings in UTC,
+and an optional field left `undefined` is omitted. Each save replaces the
+whole file with a same-directory rename, as `writeJson` already does, so a
+reader never sees a partial file.
+
+**Documented for other tools, read-only.** The deck-kit curator teaching and
+the plugin's README name the path and format, so a shell prompt can show the
+focus timer with
+`jq -r .endsAt ~/.local/state/liquideck/my-deck/focus.json`. Other tools only
+read it. The deck reads the file when it mounts and never watches it, so an
+outside write is ignored until the next restart, and the deck's next save
+overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
+
+**What survives what:**
+
+| Event | Runs | Kept data |
+| --- | --- | --- |
+| Replug | Keep running in the same worker | Held in memory and not read again |
+| Plugin restart (app quit, crash, login, reboot) | Gone | Loaded from the file at mount |
+| Push | The predecessor's runs are aborted after the existing one-second grace | Handed over (below) |
+| Reinstall (`pack`, then open the `.streamDeckPlugin`) | Gone | Loaded, because the file is outside the plugin and `dist/` |
+| `dist/` deleted or rebuilt clean | No change | Kept |
+| Profile renamed | Gone | Starts fresh in a new folder; the old one is left on disk |
+| Plugin uninstalled | Gone | Left on disk |
+| Simulator page | Run by the page | In memory for the page's life ([question 3](#10-open-questions-for-the-product-lead)) |
+| Test deck | Recorded, never run | In memory for the test |
+
+**Push hand-over.** The shell mounts the new build while the old one is still
+attached, and commits only on the new build's "running" acknowledgement.
+Before that the new worker receives no input, so it never writes. The old
+worker may still write until it is detached. So kept data has one holder at a
+time, the attached generation:
+
+1. The candidate reads what is kept when it mounts, so its replay draws real
+   data.
+2. At commitment, the shell detaches the predecessor, and from then on the
+   predecessor's writes are dropped and logged.
+3. The new holder reads the files again. Any value that changed since step 1
+   redraws its controls.
+
+A refused candidate never held anything, so the running deck's kept data is
+untouched. This is the one part of the design that needs a shell change. It is
+also the one that goes wrong silently if skipped: a predecessor's last sun tick
+would be lost or overwritten.
+
+**Runs do not survive a restart, and kept data does.** A focus timer started
+before a restart still counts down, shows `done` at its end, then shows
+stopped. But the start's run is gone, so Do Not Disturb is not turned off and
+the flash and chime do not play. Paradigm-simplification §5 already called the
+same outcome for the lights-off timer "the honest state". Resuming owed work
+after a restart is a separate concept. It is listed under
+[open questions](#10-open-questions-for-the-product-lead), not designed here.
+
+## 4. Writes
+
+There are two ways to write, because 032 needs both. Some changes are known at
+the press, such as pausing with 17:42 left. Others are known only mid-run: the
+`caffeinate` pid, the mic level read from the system, each sun tick.
+
+### The expected change is the write
+
+An action's `expect` returns `focus.patch(change)` exactly as for any source.
+For a kept source the deck does more than lay the change over the data:
+
+1. **At the press**, when the deck performs the action, it applies `change` to
+   what is kept, holds the result and saves it, before handing the run to the
+   world. Every reader sees it at once, and it is durable from that moment.
+2. **If the run works**, nothing more happens. The change is already kept.
+3. **If the run fails, or is superseded in an exclusive group, before it has
+   written this kept source itself**, the deck takes the change back. It
+   writes the value from just before the press, unless something else wrote
+   the kept source in the meantime. In that case the later write is newer
+   truth and stays.
+4. **If the deck stops** (a push, a quit), nothing is taken back. The runtime
+   already ignores the outcome of runs once it has stopped
+   (`if (this.stopped) return` in `runtime.ts`). The press's change stays kept.
+
+From a key's point of view this matches the overlay rule for fetched sources:
+shown from the press, gone if the action fails. The difference is that the
+change is real and lasting from the start, so a long run (a 25-minute focus
+wait) does not leave the timer existing only in memory.
+
+`Reading.expected` is `true` while a take-back is still possible: from the
+press until the run works, fails, is superseded or writes the kept source
+itself. A run writing the kept source *is* its report. A fetched source must
+wait for a report fetched after the run finished, because a report already in
+flight could predate the write. A kept source has no such report in flight.
+
+This is how 032's double statements become one. `pauseFocus` and
+`cancelLightsTimer` wrote in their runs and stated the same value again in
+`expect` (`src/sources/focus.ts:98-99`, `src/sources/govee.ts:637`). Now the
+`expect` is the write, and the run does nothing else.
+
+### Writing mid-run
+
+`RunContext` gains `read` and `write`, both properties like `after`, so a run
+can destructure them:
+
+```ts
+setFollowSun: action(async (on: boolean, { secrets, now, after, write }) => {
+  if (on) await followSun({ now, after, write }, clientOf(secrets.goveeApiKey));
+}, { expect: (on) => sun.patch(() => ({ on, tickedAt: undefined })) }),
+
+// in followSun, after each tick that reached a light:
+await write(sun, () => ({ on: true, tickedAt: at }));
+```
+
+- **`write(kept, change)`** applies `change` to what is kept at that moment,
+  holds the result and saves it. It resolves once the save has settled. It
+  rejects when `change` throws or the result is outside the shape, and then
+  nothing is written. A failed save does not reject it (see §5).
+- **`read(kept)`** resolves to what is kept now, including changes already
+  written by presses. That includes the press of this very run: by step 1 its
+  expected change is already kept. A run that needs the value from before its
+  own press must not also `expect` a change to it, and writes mid-run instead
+  (`stopAwake` in §8).
+- **`FetchContext` gains the same `read`**, so a polled source can depend on
+  kept data. `mac` falls back to the believed Do Not Disturb, and `awake`
+  checks the kept pid against `ps`. A fetch cannot write.
+
+### Order
+
+- Writes to one kept source apply in the order the deck makes them. Presses
+  apply in input order. A run's writes apply in the order it awaits them, each
+  change against what is kept at that moment, so read-modify-write needs no
+  lock.
+- Saves of one kept source go one at a time, each replacing the whole file.
+  When writes come faster than saves, the deck saves the latest value and
+  skips the ones in between. The file is always one complete value, but
+  another tool may never see some intermediate values.
+- No order holds between different kept sources, or between a kept write and a
+  world call in the same run. A run that needs "write, then call" awaits the
+  write.
+- A take-back is a write: it is ordered and saved like any other.
+
+The known edge is two non-exclusive runs that change one kept source and then
+fail in reverse order. The first failure takes back its change. The second
+then finds that something wrote since, so it leaves its own change in place,
+even though its run failed. Exclusive groups, which every 032 timer already
+uses, cannot hit this. A deck that changes one kept source from several
+non-exclusive actions can.
+
+## 5. Staleness and failure
+
+A kept source is never stale merely because time passed. Nothing about it
+goes out of date by itself. It is stale only when what the deck shows may not
+be what is kept.
+
+| Situation | `value` | `stale` | What else happens |
+| --- | --- | --- | --- |
+| Loading, the first milliseconds after mount | `undefined` | `false` | A `read` waits; a press's change applies once loaded |
+| Never kept (no file) | `initial` | `false` | No file is written until the first write |
+| Loaded | what is kept | `false` | |
+| The file is not JSON, or its data is outside the shape | `initial` | `false` | Set aside and logged once (§6) |
+| The file cannot be read (permissions, I/O) | `undefined` | `true` | Logged once per reason; read again at each replug and before each write |
+| The last save failed (disk full, permissions) | what the deck holds | `true` | Logged once per reason; saved again at the next write and at each replug |
+| A press's change awaiting its run | the change applied | as above | `expected: true` |
+
+`missingSecret` is always `undefined`, since a kept source declares no
+secrets.
+
+Two decisions sit inside that table:
+
+- **An unreadable file never shows `initial`.** Showing "stopped" when the
+  truth is unknown would be the zero the source did not report, which the
+  model forbids. While the file is unreadable, a write cannot be applied: the
+  change function needs data, and writing anyway would overwrite what could
+  not be read. So a press whose expected change targets an unreadable kept
+  source is refused before its run starts, and logged as
+  `startFocus was not performed: focus could not be read: …`. A mid-run
+  `write` rejects. Both try the load again first, so a passing problem heals
+  itself.
+- **A failed save does not fail the action.** The deck holds the new value and
+  shows it, marked stale, because a restart would lose it. Failing the action
+  instead would mean a full disk stops the focus timer from starting. Staleness
+  says "do not fully trust this", which is the existing meaning.
+
+## 6. Shape changes between deck versions
+
+A push can change a kept source's shape. The shape check is strict
+(`additionalProperties: false`, `packages/core/src/schema.ts`). So kept data
+from the old version fits the new shape only when the change was adding an
+optional field. Removing a field, adding a required one or narrowing a
+`oneOf` all make the old data unfit.
+
+**Proposed rule (hard pivot): kept data outside the current shape is set
+aside, and the kept source starts at `initial`.** The deck logs it once
+(`focus: what was kept does not fit its shape; starting from its initial
+value`). It renames the file to `<name>.set-aside.json`, replacing an earlier
+one, so a hand edit or the last value is not lost silently. The renaming
+happens at the first write, not at load, so a refused push changes nothing on
+disk.
+
+There are no migrations, no version field and no `migrate` hook. A changed
+shape means a changed meaning, and the pre-1.0 rule is to replace rather than
+keep compatibility paths. When a deck truly needs a value carried over, the
+author can still do it: give the new shape an optional field, write it, and
+drop the old field in a later push. A kept source that is renamed or removed
+leaves its old file on disk. The framework does not sweep files it no longer
+declares, because another tool may still read them.
+
+## 7. The test deck
+
+The test deck holds kept sources in memory, starts each at its `initial`, and
+applies their writes. Applying writes is a deck job, not a world job, so it
+does not break "the test deck runs no action and fetches nothing".
+
+| A test wants to | It writes |
+| --- | --- |
+| Start with what was kept | Nothing: each kept source starts at `initial`. 032's `serving(focus, FOCUS_STOPPED)`, `serving(sun, SUN_OFF)` and `serving(lightsTimer, LIGHTS_TIMER_OFF)` go |
+| Start with something else kept, as after a restart mid-timer | `startDeck(deck, { at, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] })`: serving a kept source sets what is kept at start |
+| See a press's write | Nothing new. The deck applies the expected change at the press, so `key.shows` reflects it, and the run stays open and recorded in `fired` |
+| See what is kept directly | Concept 2's reading member (`live.reading(focus)` in the source-plumbing proposal). It covers kept sources, so no separate member is needed |
+| Fail the run | `failRun(pauseFocus, "…")`: the change is taken back, as live |
+| Stand in for a mid-run write (a sun tick) | `serve(sun, { on: true, tickedAt })`: like any source, it settles as worked the open runs that expect `sun`, then sets what is kept |
+| See a stale kept source | `fail(focus, "disk full")`: stale, with the last value held, until the next `serve` |
+| See that kept data survives a replug | `replug()`: kept data is untouched; only fetched sources are fetched again |
+
+`emit` and `disconnect` refuse a kept source with a `TypeError`, as they refuse
+a polled source today.
+
+**Run logic that reads or writes kept data** (the mic level, the sun loop's
+ticks) is tested as 032 tests it now: the logic takes its world as parameters,
+and the run passes `read` and `write` from its context. The stand-in shrinks
+from a hand-written in-memory `Records` store (about ten lines per test file)
+to whatever the test needs:
+
+```ts
+let kept = { level: 60 };
+const write = (_: unknown, change: (data: typeof kept) => typeof kept) => { kept = change(kept); return Promise.resolve(); };
+```
+
+A testing-library helper for this would go against
+[the decision to leave the seam](source-plumbing.md#s-and-t1-test-seams-and-client-stand-ins-37-source-257-test).
+
+**How it fits concept 2.** Concept 2 is a reading member and a way to deliver
+effects without a key. With it, a curator tests a kept source as a source:
+deliver `pauseFocus(42_000)`, then check that `live.reading(focus).value` is
+`{ endsAt: undefined, pausedLeftMs: 42_000 }`. No probe deck and no invented
+key text are needed. Kept sources add no member to concept 2. They are one
+more reason to settle its member's name for every source, not only polled
+ones.
+
+## 8. Power check against 032
+
+For each record, this section gives what the deck writes with the proposal,
+and what stays deck code.
+
+| 032 record | Kept source (shape, `initial`) | Writes | Stays in deck code | Power lost |
+| --- | --- | --- | --- | --- |
+| Focus timer (`focus.json`) | `focus` `{ "endsAt?": "date", "pausedLeftMs?": "integer" }`, both `undefined` | `startFocus`, `pauseFocus` and `resetFocus` by `expect`, in one exclusive group | `focusStatus` and `leftMs`, now pure on `view.now` | None |
+| Follow-the-sun (`sun.json`) | `sun` `{ on: "boolean", "tickedAt?": "date" }`, off | `setFollowSun` by `expect`; each tick by `write` | Whether the loop is alive: `on && (expected \|\| ticked within 15 min)`, pure on the reading and `view.now` | None |
+| Lights-off timer (`lights-timer.json`) | `lightsTimer` `{ "offAt?": "date" }`, `undefined` | `setLightsTimer` and `cancelLightsTimer` by `expect` | Whether it is still set: `offAt > now`, pure | None |
+| Which `caffeinate` is the deck's (`awake.json`) | `awakeProcess` `{ "pid?": "integer", "endsAt?": "date" }`, both `undefined` | `keepAwake` and `stopAwake` by `write`, since the pid exists only after the spawn | The `awake` polled source: its fetch reads `awakeProcess` and asks `ps` whether the pid is a live `caffeinate` | None |
+| Believed Do Not Disturb (`dnd.json`) | `dndSet` `{ "on?": "boolean" }`, `undefined` | `setDnd` by `expect`, taken back if the Shortcut fails | `mac`'s fetch: the Assertions file first, then `read(dndSet)` | None |
+| Mic level to restore (`mic.json`) | `micLevel` `{ "level?": "integer" }`, `undefined` | Mute, by `write` of the level the run just read from the system | Mute reads the system level; unmute reads `read(micLevel)` with the 75 default; `micTurn` keeps runs in order | None |
+
+What each needs, in turn:
+
+**Focus timer.** This is the case the design is shaped around:
+
+```ts
+export const focus = defineKeptSource({
+  name: "focus",
+  shape: { "endsAt?": "date", "pausedLeftMs?": "integer" },
+  initial: { endsAt: undefined, pausedLeftMs: undefined },
+});
+
+export const { startFocus, pauseFocus, resetFocus } = defineActions(
+  { exclusive: true },
+  {
+    startFocus: action(
+      async ({ endsAt }: { readonly endsAt: Date }, { now, after }) => {
+        await turnDndOn(exec); // a failure takes the timer back: it never started
+        await after(endsAt.getTime() - now.getTime());
+        return [setDnd(false), flashDesk(), playSound("Glass")];
+      },
+      {
+        expect: ({ endsAt }) => [
+          focus.patch(() => ({ endsAt, pausedLeftMs: undefined })),
+          dndSet.patch(() => ({ on: true })),
+          mac.patch((data) => ({ ...data, dnd: true })),
+        ],
+      },
+    ),
+    pauseFocus: action((_left: number) => undefined, {
+      expect: (left) => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: Math.round(left) })),
+    }),
+    resetFocus: action(() => undefined, {
+      expect: () => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: undefined })),
+    }),
+  },
+);
+```
+
+These go: the `Records` store and its file I/O, `focusNow` and its decoding,
+the `FocusRecord` type that restated the shape, the 5 s `FOCUS_CADENCE_MS`
+and the tests that wait for it, `expectRecord`, the `store` seam field, and
+the double writes. One behaviour changes. 032 wrote the record only after Do
+Not Disturb turned on. Now the change is kept from the press and taken back if
+turning Do Not Disturb on fails, so a key shows the same thing as before. The
+difference is that a crash between the press and that failure leaves a running
+timer. The `(_left: number) => undefined` run is the price of an action that
+changes nothing outside the deck ([question 5](#10-open-questions-for-the-product-lead)).
+
+**Follow-the-sun.** 032's `sunNow` checked the tick against `new Date()`, the
+wall clock, inside a fetch, so its tests needed a hand-driven clock. The model
+says the deck's clock is its one time. With a kept source, the check moves to
+a pure helper beside the source, `sunIsOn(reading, now)`, which a key calls
+with `view.now`. While the loop's run is open and has not yet ticked,
+`expected` is true. That is exactly when the loop is running and has not
+written yet, which covers the test deck too, where it never ticks. After a
+restart the run is gone, `expected` is false, and the key reads off once the
+last tick is 15 minutes old. That is 032's behaviour, now on the deck clock.
+
+**Lights-off timer.** `setLightsTimer` keeps `offAt` from the press. Its run
+waits, then switches every light off. If the switch-off fails, the run fails
+and `offAt` is taken back. 032's clearing write at the end becomes
+unnecessary: a key shows the timer set while `offAt > view.now`. After a
+restart mid-timer, the lights stay on and the key stops showing the timer at
+`offAt`, as paradigm-simplification §5 accepted.
+
+**Which `caffeinate` is the deck's.** The pid is known only after the spawn,
+so both actions write mid-run:
+
+```ts
+keepAwake: action(async ({ endsAt }: { readonly endsAt?: Date | undefined }, { now, read, write }) => {
+  await stopOurs(await read(awakeProcess));
+  const pid = spawnCaffeinate(endsAt, now);
+  await write(awakeProcess, () => ({ pid, endsAt }));
+}, { expect: ({ endsAt }) => awake.patch(() => ({ on: true, endsAt })) }),
+```
+
+`stopAwake` reads the pid, kills it, then writes `{}`, all in its run. If it
+also `expect`ed `awakeProcess.patch(() => ({}))`, its own press would have
+cleared the pid before the run could read it (§4, "Writing mid-run"). Its
+`expect` stays on the polled `awake`, as in 032. The `awake` source remains a
+polled source on a cadence, because only `ps` can say whether the pid is still
+a live `caffeinate`. That check is the world's truth and stays deck code, as
+the source-plumbing research predicted.
+
+**Believed Do Not Disturb.** `setDnd`'s `expect` keeps `{ on }` in `dndSet`
+beside the overlay on `mac`. If the Shortcut fails, both are taken back. The
+`mac` fetch reads the Assertions file and falls back to
+`(await read(dndSet)).on`. Writing mid-run after the Shortcut, as 032 does,
+also works. The design does not force either.
+
+**Mic level to restore.** This needs both reads and writes inside a run:
+
+```ts
+async function setMicMuted(muted: boolean, { read, write }: Pick<RunContext<never>, "read" | "write">) {
+  if (muted) {
+    const level = await inputLevel(exec);
+    if (level > 0) await write(micLevel, () => ({ level }));
+    await setInputLevel(exec, 0);
+  } else {
+    await setInputLevel(exec, (await read(micLevel)).level ?? DEFAULT_MIC_LEVEL);
+  }
+}
+```
+
+**Summary.** All six fit without loss. The estimate in the source-plumbing
+research (about 80 lines: 44 R source lines, four cadences, about four seam
+fields, `expectRecord` and about 26 test stand-in lines) holds, less about
+three lines for the empty runs. The design also removes three wall-clock reads
+(`new Date()` in the `sun`, `lightsTimer` and `awake` fetches), which went
+against the model's one-clock rule.
+
+## 9. Proposed public API
+
+**Proposed, not accepted.** These are signatures and doc wording for API
+review. No aliases, no second spelling, no mode beside these.
+
+### `@liquideck/core`
+
+```ts
+/**
+ * A kept source as its author writes it, for {@link defineKeptSource}.
+ *
+ * @typeParam Shape - The shape of the data, inferred from `shape` so that
+ * `initial`, an expected change and `write` are checked against it.
+ *
+ * @public
+ */
+export interface KeptSourceSpec<Shape extends DataShape> {
+  /**
+   * The kept source's name: 1 to 64 letters and digits, starting with a
+   * letter. Unique within a deck among every source, feed and kept source:
+   * `mountDeck` refuses two with one name. It also names the file the
+   * plugin keeps the data in, so renaming it starts from `initial`.
+   */
+  readonly name: string;
+  /**
+   * The shape of the data. A write outside it is refused. Data kept by an
+   * earlier version of the deck that no longer fits is set aside, and the
+   * kept source starts from `initial`.
+   */
+  readonly shape: Shape;
+  /** The data before anything has been kept: a stopped timer, no level saved. */
+  readonly initial: DataOf<Shape>;
+}
+
+/**
+ * World data the deck keeps itself, because no app holds it: when a timer
+ * ends, which process is the deck's, a level to restore. A key reads it
+ * with `view.data` like any source. Only actions change it: an action's
+ * expected change (`patch`) is written at the press, and a run writes with
+ * its context's `write`. It survives a replug, a plugin restart and a
+ * push, and is never fetched, so it has no cadence and no secrets. Stale
+ * only when what the deck holds may not be what is kept: it could not be
+ * read, or the last save failed.
+ *
+ * The plugin keeps each in
+ * `~/.local/state/liquideck/<profile name>/<name>.json`, the data as JSON
+ * with dates as ISO strings, replaced whole on each save. Other tools may
+ * read it; the deck reads it only when it starts.
+ *
+ * @typeParam Data - The data kept.
+ *
+ * @public
+ */
+export interface KeptSource<Data> extends Source<Data> {
+  /**
+   * What an action changes this kept source to. The deck writes the change
+   * when it performs the action, at the press, before the run starts. It
+   * takes the change back, writing the value from before the press, if the
+   * run fails or is superseded in an exclusive group before the run has
+   * written this kept source itself, unless something else wrote it in
+   * the meantime. Until then, readings are `expected`. Nothing is taken
+   * back when the deck stops.
+   *
+   * @param change - The kept data in, the kept data out; pure.
+   * @returns The expected change, for an action's `expect`.
+   */
+  patch(change: (data: Data) => Data): ExpectedChange;
+  /** Carries the kept data's type and marks a kept source; never set. */
+  readonly __kept?: Data;
+}
+
+/**
+ * Define a kept source: world data the deck keeps itself.
+ *
+ * @example
+ * ```ts
+ * export const focus = defineKeptSource({
+ *   name: "focus",
+ *   shape: { "endsAt?": "date" },
+ *   initial: { endsAt: undefined },
+ * });
+ * export const { startFocus } = defineActions({
+ *   startFocus: action((_: { endsAt: Date }) => undefined, {
+ *     expect: ({ endsAt }) => focus.patch(() => ({ endsAt })),
+ *   }),
+ * });
+ * ```
+ *
+ * @param spec - Its name, shape and initial data.
+ * @returns The kept source, for `view.data`, an action's `expect`, and a
+ * run's or fetch's `read` and a run's `write`.
+ * @throws RangeError for a malformed name or shape, or an `initial`
+ * outside the shape.
+ *
+ * @public
+ */
+export function defineKeptSource<const Shape extends DataShape>(spec: KeptSourceSpec<Shape>): KeptSource<DataOf<Shape>>;
+```
+
+`RunContext<Secret>` gains:
+
+```ts
+  /**
+   * What a kept source holds now, including changes presses have already
+   * written (this run's own included). Waits for the kept data to load.
+   * Rejects when it could not be read. A property, like `after`.
+   */
+  readonly read: <Data>(source: KeptSource<Data>) => Promise<Data>;
+  /**
+   * Change a kept source from inside the run: `change` is applied to what
+   * is kept at that moment, and the result is held and saved. Resolves
+   * once the save has settled; a failed save leaves the value held and
+   * the kept source stale, and does not reject. Rejects when `change`
+   * throws or its result is outside the shape, writing nothing. Writing
+   * the kept source ends the take-back of this run's own expected change
+   * to it.
+   */
+  readonly write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => Promise<void>;
+```
+
+`FetchContext<Secret>` gains the same `read`, with the same doc. A fetch
+cannot write.
+
+`World` gains two members, and `fetch` gains the deck's `read`. A kept
+source's saves reach outside the deck, so they belong to the port through
+which the deck reaches the world, and the recording world can implement them:
+
+```ts
+  /**
+   * What is kept for a kept source, as plain JSON (dates as ISO strings),
+   * or `undefined` when nothing has been kept. The deck reads its data from
+   * it by the kept source's shape. Rejects when it cannot be read.
+   */
+  kept(source: KeptSource<unknown>): Promise<unknown>;
+  /**
+   * Keep a kept source's data, as plain JSON, replacing what was kept.
+   * Rejects when it could not be kept; the deck then holds the value and
+   * marks the kept source stale.
+   */
+  keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
+  /** As today, with the deck's `read` for the fetch's context. */
+  fetch(source: Source<unknown>, deck: { readonly read: FetchContext<never>["read"] }): Promise<unknown>;
+```
+
+`LiveWorldOptions` gains where the live world keeps data:
+
+```ts
+  /**
+   * Where kept sources are kept, by name. Left out, in memory for the
+   * world's life, which is what a preview wants.
+   */
+  readonly kept?: KeptStorage;
+
+/**
+ * Where a live world keeps its kept sources' data: one JSON text per kept
+ * source, by name. The plugin keeps them in files under
+ * `~/.local/state/liquideck/<profile name>/`.
+ *
+ * @public
+ */
+export interface KeptStorage {
+  /** The text kept under `name`, or `undefined` when none was. Rejects when it cannot be read. */
+  read(name: string): Promise<string | undefined>;
+  /** Replace the text kept under `name`, all at once. Rejects when it could not be kept. */
+  write(name: string, text: string): Promise<void>;
+}
+```
+
+Converting JSON to and from the shape (ISO strings and `Date`s, omitted
+optional fields) stays inside core. It is the
+[shape reader](source-plumbing.md#recommendation) the source-plumbing research
+held back, used here internally only, so `"date"` keeps its single public
+meaning.
+
+### `@liquideck/testing`
+
+No new member. The changed meanings:
+
+- `serving(kept, data)` in `StartDeckOptions.data` sets what is kept at
+  start. Left out, a kept source starts at `initial`.
+- `serve(kept, data)` sets what is kept, after settling as worked the open
+  runs that expect it.
+- `fail(kept, message)` makes it stale, as a failed read or save does, until
+  the next `serve`.
+- `emit` and `disconnect` refuse a kept source.
+- `replug` leaves kept data alone.
+- Concept 2's reading member, when it lands, covers kept sources.
+
+### `@liquideck/plugin` and `@liquideck/stream-deck-app`
+
+No public API. The worker passes `kept: keptFiles(profileName)`, an internal
+`KeptStorage` over the folder above, to `liveWorld`. The shell carries the
+holder hand-over (§3) through the worker protocol, which is internal.
+`PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
+installed shell must be reinstalled.
+
+### Elsewhere, when it lands
+
+- **BRIEF.md, "Data"**: "It comes from a source, which fetches it on a
+  cadence … or, for what only the deck knows, a kept source, which the deck's
+  actions write and the deck keeps across a restart." The test deck sentence
+  stays true.
+- **`World`'s module comment**: "A deck changes the world only by performing
+  an action's run, or by keeping a kept source's data …".
+- **Places**: `made-in-its-place` learns that `defineKeptSource` belongs in
+  `src/sources/`.
+- **Deck-kit**: `the-model` and the curator role teach kept sources, the
+  expected change being the write, the path for other tools, and that a pid or
+  liveness check stays in a fetch. This changes the instrument: it needs the
+  scenario's instrument log updated before the next baseline, and scores after
+  it are not comparable with 032.
+
+## 10. Open questions for the product lead
+
+1. **The name.** Is it *kept source* (`defineKeptSource`)? *Recommendation:*
+   yes, for the reasons in §1. API review will judge it either way.
+2. **The location and its key.** Use
+   `~/.local/state/liquideck/<profile name>/`, keyed by profile name, fixed,
+   not following `$XDG_STATE_HOME`. The alternatives are one shared folder,
+   which is simpler for a shell prompt but lets two decks share a `focus`, or
+   keying by project path, which survives a profile rename but not moving the
+   project. *Recommendation:* the profile name, as proposed.
+3. **The simulator.** Should a browser preview keep data in memory, or share
+   the plugin's files through the dev server? Sharing would let the preview
+   and the plugin overwrite each other, since neither re-reads.
+   *Recommendation:* memory. A preview starts from `initial` on each load.
+4. **Other tools: read-only?** The proposal documents the file for reading
+   and ignores outside writes until a restart. Letting a shell command
+   *set* the focus timer would need the deck to watch the file. That is a
+   second way to write, outside actions and their exclusive groups.
+   *Recommendation:* read-only now; revisit when a deck asks.
+5. **An action with no run.** Three of 032's writes (`pauseFocus`,
+   `resetFocus`, `cancelLightsTimer`) are actions whose run does nothing; they
+   exist to write and to abort their group's run. `action((_: number) => undefined, { expect })`
+   says that plainly. An `action({ expect })` form would save a line each, but
+   it adds a second way to make an action. *Recommendation:* keep the run
+   required.
+6. **Shape mismatch: start from `initial`.** The proposal sets old data aside
+   and starts fresh, with no migrations. The alternative is to show it stale
+   and undefined until a write, which leaves a key broken until someone
+   presses it. *Recommendation:* start from `initial`, as proposed.
+7. **Take-back, or write on success?** The proposal writes at the press and
+   takes the change back on failure. Writing only when the run succeeds is
+   simpler, but a 25-minute run would hold its timer in memory only, and a
+   restart would lose it. *Recommendation:* write at the press, with
+   take-back.
+8. **Owed work after a restart.** Runs do not survive a restart, so a focus
+   timer's end does not turn Do Not Disturb off if the plugin restarted
+   mid-timer. That was already true in 032. Resuming owed work is a separate
+   concept, perhaps a kept source that names the action due at a time.
+   *Recommendation:* a parking-lot issue, not part of this ticket.
+
+## Limits
+
+- **One deck's evidence.** The six records are from whole-deck run 032,
+  written by one agent from one ask. A deck with a kept list that grows, such
+  as a log of coffees, would test the whole-file save and has no size limit
+  here.
+- **Not built, not measured.** Nothing in this document was implemented or
+  run. The line estimates are the source-plumbing research's, adjusted by
+  reading. They are not a forecast of any score.
+- **The push hand-over is designed from the shell's code**
+  (`packages/plugin/src/live/shell.ts`), not tried. A ticket must prove it
+  with the emulated app, which can push and restart: a write in the
+  predecessor after commitment is dropped, and the successor shows the last
+  value the predecessor kept.
+- No hardware, live app, real account or OmniFocus was touched, and no
+  evaluation or model call was made.
