@@ -192,6 +192,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
+   * @throws Error after `stop`, when the press has effects to perform.
    */
   keyUp(row: number, column: number): void;
   /**
@@ -204,6 +205,7 @@ export interface MountedDeck {
    * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
    *
    * @param number - The dial, 1 to 6 from the left.
+   * @throws Error after `stop`, when the press has effects to perform.
    */
   dialUp(number: DialNumber): void;
   /**
@@ -211,6 +213,7 @@ export interface MountedDeck {
    *
    * @param number - The dial, 1 to 6 from the left.
    * @param ticks - How far, in detents: positive clockwise.
+   * @throws Error after `stop`, when the turn has effects to perform.
    */
   dialTurn(number: DialNumber, ticks: number): void;
   /**
@@ -218,6 +221,7 @@ export interface MountedDeck {
    * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
+   * @throws Error after `stop`, when the tap has effects to perform.
    */
   touch(slice: DialNumber): void;
   /**
@@ -240,7 +244,7 @@ export interface MountedDeck {
    * @param source - The source or feed, whether or not any key reads it.
    * @returns The reading at the deck clock. On the first ask, before the
    * source has answered, `value` is `undefined` and `stale` is `false`.
-   * @throws Error when another source or feed of the deck already has the source's name.
+   * @throws Error when another source or feed of the deck already has the source's name, or after `stop`.
    *
    * @example
    * ```ts
@@ -253,8 +257,10 @@ export interface MountedDeck {
    * Perform effects as a press does: the same checks, in the same order,
    * then each effect in turn. An action starts a run, a message changes UI
    * state, and a page is shown. A refusal (a different action under a name
-   * the deck already fires, or a page no page has) throws before any effect
-   * is performed, so none of the effects is, and the set claims no action name.
+   * the deck already fires, or a page the deck lacks) throws before any
+   * effect is performed, so none of them is, and none of their action names
+   * counts against a later press. After `stop` every set is refused, an empty
+   * one too.
    *
    * @param effects - What a press would give: one effect, a list, or nothing.
    * @throws Error when a press with these effects would be refused, or after `stop`.
@@ -307,6 +313,9 @@ export interface MountedDeck {
    * Signal abort to every open run and close every connection. Does not
    * wait for action executions to settle: `openRuns` continues to count
    * them until the world reports their outcomes.
+   *
+   * A stopped deck refuses what would start something: `read`, `perform`
+   * and a press with effects throw.
    */
   stop(): void;
 }
@@ -457,6 +466,12 @@ const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
   `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
     name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
   }`;
+
+/** The action the deck first saw fire under a name, and where, so a different action under that name is refused and says who fired the first. */
+interface ClaimedAction {
+  readonly target: ActionTarget;
+  readonly where: string;
+}
 
 /** Whether effects are a list rather than one `Do`. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
@@ -679,7 +694,7 @@ class Running {
   }
 
   /** The action each name stands for, and where it was first seen fired. */
-  private readonly actionsByName = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+  private readonly actionsByName = new Map<string, ClaimedAction>();
 
   /**
    * Record that `effect` fires its action, if it is one, under that action's
@@ -1263,8 +1278,8 @@ class Running {
    * @throws Error naming the refusal.
    */
   private admit(effects: readonly Do[], what: string): void {
-    if (this.stopped) throw new Error(`The deck has stopped, so ${what} starts nothing.`);
-    const fresh = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+    if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
+    const fresh = new Map<string, ClaimedAction>();
     for (const effect of effects) {
       const target = doTarget(effect);
       if (target.kind === "action") {
@@ -1613,7 +1628,10 @@ class Running {
       dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
       touch: (slice) => { self.touch(slice); },
       pageShown: (name) => { self.pageShown(name); },
-      read: (source) => self.view(undefined).data(source),
+      read: (source) => {
+        if (self.stopped) throw new Error("The deck has stopped, so it reads nothing.");
+        return self.view(undefined).data(source);
+      },
       perform: (effects) => { self.performEffects(effectsOf(effects), "the mount's perform"); },
       appeared: (control) => {
         const id = controlId(control);

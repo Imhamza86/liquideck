@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { MissingSecretError, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, key, mountDeck, openUrl, page, showPage, state, type Reading, type View, type World } from "../../src/index.js";
+import { MissingSecretError, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineSource, key, mountDeck, openUrl, page, showPage, state, type Reading, type View, type World } from "../../src/index.js";
 import { MONDAY, flush, label, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
 const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
@@ -234,8 +234,8 @@ describe("effects the deck admits (#257)", () => {
     const recording = recordingWorld();
     const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world });
     running.stop();
-    expect(() => { running.perform(openApp("b")); }).toThrow("stopped");
-    expect(() => { tap(running, 0, 0); }).toThrow("stopped");
+    expect(() => { running.perform(openApp("b")); }).toThrow("The deck has stopped");
+    expect(() => { tap(running, 0, 0); }).toThrow("The deck has stopped");
     expect(recording.runs).toEqual([]);
     expect(running.openRuns).toBe(0);
   });
@@ -245,5 +245,73 @@ describe("effects the deck admits (#257)", () => {
     const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
     running.read(counter);
     expect(() => running.read(twin)).toThrow('Two sources or feeds are named "counter"');
+  });
+});
+
+describe("effects and reads at the edges (#257)", () => {
+  const sameName = () => defineActions({ openApp: action<string>(() => undefined) }).openApp;
+  const { launch } = defineActions({ launch: action<string>(() => undefined) });
+  const otherLaunch = () => defineActions({ launch: action<string>(() => undefined) }).launch;
+
+  it("drops a run's follow-on effects that fire a different action under a name the deck already fires", async () => {
+    const recording = recordingWorld();
+    const logged: string[] = [];
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    tap(running, 0, 0);
+    recording.runs[0]?.work(sameName()("b"));
+    await flush();
+    expect(recording.runs).toHaveLength(1);
+    expect(logged).toEqual([expect.stringContaining("different action with that name")]);
+  });
+
+  it("records a name a run's follow-on effects claim: a later different action under it is refused", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world });
+    tap(running, 0, 0);
+    recording.runs[0]?.work(launch("b"));
+    await flush();
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["openApp", "launch"]);
+    expect(() => { running.perform(otherLaunch()("c")); }).toThrow("The run of openApp fires an action named \"launch\"");
+  });
+
+  it("refuses two different actions under one name in one set, performing nothing", () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    expect(() => { running.perform([openApp("a"), sameName()("b")]); }).toThrow("different action with that name");
+    expect(recording.runs).toEqual([]);
+  });
+
+  it("starts nothing from a run that settles after stop", async () => {
+    const recording = recordingWorld();
+    const logged: string[] = [];
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    tap(running, 0, 0);
+    running.stop();
+    recording.runs[0]?.work(launch("b"));
+    await flush();
+    expect(recording.runs).toHaveLength(1);
+    expect(logged).toEqual([]);
+  });
+
+  it("starts a feed no key reads, once", async () => {
+    const quiet = defineFeed({ name: "quiet", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    running.read(quiet);
+    running.read(quiet);
+    await flush();
+    expect(recording.connected).toEqual([quiet]);
+  });
+
+  it("throws on read after stop, not an empty reading that looks like a source waiting", () => {
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    running.stop();
+    expect(() => running.read(counter)).toThrow("The deck has stopped, so it reads nothing");
+  });
+
+  it("refuses an empty set after stop, as every set", () => {
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    running.stop();
+    expect(() => { running.perform(undefined); }).toThrow("The deck has stopped, so the mount's perform does nothing");
   });
 });

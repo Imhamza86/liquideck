@@ -8,3 +8,11 @@ gives the reading a key's `view.data` sees, starting the source on the first ask
 and `MountedDeck.perform(effects)` runs effects through the same path a press does.
 The test deck wraps them as `read` and `perform`, so a test of a source and its actions
 no longer needs a deck of keys to observe the source or fire the action.
+
+Three behaviours of the deck that already existed change with the shared path:
+
+- A press with effects after `stop` now throws, instead of starting a run nothing aborts.
+- A press that shows a page no page has is refused before any of its effects, where its
+  earlier effects used to start first.
+- A run whose follow-on effects show a page no page has is logged and the whole set dropped,
+  where it used to show the missing page and draw every key blank.

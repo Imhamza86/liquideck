@@ -262,8 +262,10 @@ export interface TestDeck {
    * A source's reading now, exactly what a key that reads it gets from
    * `view.data`: its data with open expected changes laid over it, whether
    * it is stale, whether a change is expected, and the missing secret; see
-   * {@link @liquideck/core#View.data}. A source the test has not served reads
-   * `value: undefined` and `stale: false`. The
+   * {@link @liquideck/core#View.data}. A polled source the test has not served
+   * reads `value: undefined` and `stale: false`, or `stale: true` with its
+   * `missingSecret` when a secret it declares is in `missingSecrets`; a feed
+   * with no events emitted reads `value: []` once connected. The
    * source need not be read by any key of the deck, so a test of a source
    * and its actions needs no key. The first read starts the source, as a
    * key's would, and the deck then sees what the test served.
