@@ -1,4 +1,5 @@
 /** Activation must validate the slot cache at its asynchronous handoff boundaries, before acknowledging a replacement. */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,8 +8,10 @@ import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { PROTOCOL, readCurrent, readStatus } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readJson, readStatus, type PushRequest, type PushResponse } from "../../src/live/live-folder.js";
+import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
+import { packDeck } from "../../src/pack/pack-deck.js";
 
 /** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
 const fileGate = vi.hoisted<{
@@ -66,7 +69,7 @@ function command(root: string, args: string[]): Promise<{ code: number | null; s
 }
 
 /** The recording seam has no SDK, hardware, app installation or source access. */
-async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>) {
+async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>, packFixture?: (deckModule: string, outDir: string) => Promise<unknown>) {
   // Retain generated project sources inside the worktree's ignored test area.
   const temporary = new URL("../../../../temp/", import.meta.url).pathname;
   await mkdir(temporary, { recursive: true });
@@ -79,7 +82,11 @@ async function installed(beforeShell?: (path: string, root: string) => Promise<v
   await prepare?.(root);
   const module = join(root, "src/deck.ts");
   const out = join(root, "out");
-  expect((await command(root, ["pack", module, "--out", out])).code).toBe(0);
+  // Pack and push must share their worker entry path for content identity.
+  // Existing subprocess cases keep the consumed CLI; an in-process producer
+  // uses the corresponding real source pack, with no shell or worker double.
+  if (packFixture === undefined) expect((await command(root, ["pack", module, "--out", out])).code).toBe(0);
+  else await packFixture(module, out);
   const config = JSON.parse(await readFile(join(out, "com.liquideck.plugin.sdPlugin/bin/live.json"), "utf8")) as { folder: string; profileKey: { deviceType: number; pageCount: number; name: string } };
   const oldId = await readCurrent(config.folder);
   if (oldId === undefined) throw new Error("Pack must select its first build.");
@@ -1596,4 +1603,92 @@ it.each([
   expect(status?.id).not.toBe(p.oldId);
   p.events.slotAppeared(p.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("RECOVERED"); });
+}, 30_000);
+
+
+it.each(["changed", "unchanged"] as const)("preserves a %s push refusal when automatic recovery finishes before the producer reads its answer", async kind => {
+  const p = await installed(undefined, undefined, (deckModule, outDir) => packDeck({ deckModule, outDir, profileName: "Sentinel" }));
+  const counter = join(p.root, "src/keys/counter.tsx");
+  let attemptedId = p.oldId;
+  const held = barrier();
+  const releaseAttempt = barrier();
+  const producerReading = barrier();
+  const releaseProducer = barrier();
+  const recovered = barrier();
+  const gate = join(p.root, "release-before-request-read");
+  cleanup.push(async () => { releaseAttempt.release(); releaseProducer.release(); await writeFile(gate, "release"); });
+  if (kind === "changed") {
+    await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"CANDIDATE"'));
+    const candidateOut = join(p.root, "candidate");
+    await packDeck({ deckModule: p.module, outDir: candidateOut, profileName: p.config.profileKey.name });
+    const candidateId = await readCurrent(join(candidateOut, "live"));
+    if (candidateId === undefined) throw new Error("Pack must select its build.");
+    attemptedId = candidateId;
+    await cp(join(candidateOut, "live", candidateId), join(p.config.folder, candidateId), { recursive: true });
+    await holdWorker(join(p.config.folder, candidateId, "worker.js"), "mounted", gate);
+    p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  }
+  // Only the public producer's asynchronous chain is paused. The real shell
+  // may publish refusal and complete automatic recovery without any held I/O.
+  const producer = new AsyncLocalStorage<boolean>();
+  let requestPrepared = false;
+  let attemptHeld = false;
+  let recoveryPrepared = false;
+  const refusals: { readonly id: string; readonly at: string }[] = [];
+  fileGate.beforeWrite = async (path, data) => {
+    if (String(path).startsWith(join(p.config.folder, "request.json."))) requestPrepared = true;
+    if (!String(path).startsWith(join(p.config.folder, "status.json.")) || typeof data !== "string") return;
+    const status = JSON.parse(data) as { id: string; state: string; at: string };
+    if (status.state === "refused") refusals.push(status);
+    if (status.id !== p.oldId || status.state !== "running") return;
+    if (kind === "unchanged" && !attemptHeld) {
+      attemptHeld = true;
+      held.release();
+      await releaseAttempt.ready;
+    } else if (refusals.length > 0) recoveryPrepared = true;
+  };
+  fileGate.beforeRead = async path => {
+    if (producer.getStore() === true && requestPrepared && (String(path) === join(p.config.folder, "status.json") || String(path) === join(p.config.folder, "response.json"))) {
+      producerReading.release();
+      await releaseProducer.ready;
+    }
+    // Recovery acknowledgement committed before the next scan's current read.
+    if (producer.getStore() !== true && recoveryPrepared && String(path) === join(p.config.folder, "current")) recovered.release();
+  };
+  const pushed = producer.run(true, () => pushDeck({ deckModule: p.module, outDir: p.out, profileName: p.config.profileKey.name, timeoutMs: 10_000 }));
+  await Promise.all([held.ready, producerReading.ready]);
+  const request = await readJson<PushRequest>(join(p.config.folder, "request.json"));
+  expect(request?.id).toBe(attemptedId);
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  p.events.slotDisappeared("invalid-key");
+  releaseAttempt.release();
+  await writeFile(gate, "release");
+  await recovered.ready;
+  const mounting = await readStatus(p.config.folder);
+  expect(mounting?.id).toBe(p.oldId);
+  expect(mounting?.state).toBe("running");
+  expect(refusals).toHaveLength(1);
+  expect(refusals[0]?.id).toBe(attemptedId);
+  expect((mounting?.at ?? "") >= (refusals[0]?.at ?? "")).toBe(true);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  expect(p.images.some(output => svg(output.image).includes("CANDIDATE"))).toBe(false);
+  if (kind === "changed") expect(p.logs.filter(line => line.includes("LIFECYCLE_HELD"))).toHaveLength(1);
+  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
+  releaseProducer.release();
+  const result = await pushed;
+  expect(result.code, JSON.stringify({ result, mounting, refusals, logs: p.logs })).toBe(1);
+  expect(result.message).toMatch(/page index.*reinstall/);
+  expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: attemptedId, requestAt: request?.at, at: refusals[0]?.at, state: "refused" });
+  expect(result.message).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
+  expect(result.message).toContain(`open "${join(p.out, "com.liquideck.plugin.streamDeckPlugin")}"`);
+  expect((await readFile(join(p.out, "com.liquideck.plugin.streamDeckPlugin"))).byteLength).toBeGreaterThan(0);
+  expect(await readStatus(p.config.folder)).toEqual(mounting);
+  // A new request for the same refused build has its own identity and may now
+  // succeed. An earlier refusal must not poison it, including unchanged code.
+  expect((await pushDeck({ deckModule: p.module, outDir: p.out, profileName: p.config.profileKey.name, timeoutMs: 10_000 })).code).toBe(0);
+  const later = await readJson<PushRequest>(join(p.config.folder, "request.json"));
+  expect(later?.id).toBe(request?.id);
+  expect((later?.at ?? "") > (request?.at ?? "")).toBe(true);
+  expect((await readStatus(p.config.folder))?.state).toBe("running");
 }, 30_000);

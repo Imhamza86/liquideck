@@ -19,7 +19,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type ProfileKey, type PushRequest } from "./live-folder.js";
+import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type ProfileKey, type PushRequest, type PushResponse } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
 import { Transmission } from "./transmission.js";
@@ -305,8 +305,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   const isStopped = (): boolean => stopped;
   let observedCurrent: string | undefined;
   let observedRequest = "";
-  /** Only a fresh outcome published by this shell can satisfy a matching pointer/request pair. */
-  let answer: { readonly id: string; readonly at: string } | undefined;
+  /** A pointer outcome may precede its matching request notification; retain it until that scan can bind the exact request. */
+  let answer: LiveStatus | undefined;
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -410,11 +410,27 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       () => !stopped && missingImage === image && appearances.get(appearance.slot) === appearance);
   }
 
+  /**
+   * Preserve the first fresh outcome for the currently published exact request.
+   * Recovery may immediately change mounted status, but cannot revise that
+   * producer's refusal or success. The next request replaces this one fixed
+   * record; unrelated build storage and its ownership remain independent.
+   */
+  async function answerRequest(status: LiveStatus): Promise<void> {
+    const request = await readJson<PushRequest>(join(options.folder, "request.json"));
+    if (request?.id !== status.id || status.at < request.at) return;
+    const response = await readJson<PushResponse>(join(options.folder, "response.json"));
+    if (response?.id === request.id && response.requestAt === request.at && response.at >= request.at) return;
+    await writeJson(join(options.folder, "response.json"), { ...status, requestAt: request.at });
+  }
+
   /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
   async function refusalStatus(id: string, reason: string): Promise<void> {
     const at = new Date().toISOString();
-    await writeJson(join(options.folder, "status.json"), { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at });
-    answer = { id, at };
+    const status: LiveStatus = { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at };
+    await writeJson(join(options.folder, "status.json"), status);
+    answer = status;
+    await answerRequest(status);
   }
 
   /**
@@ -429,14 +445,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const temporary = `${destination}.${randomUUID()}.tmp`;
     let published = false;
     const at = new Date().toISOString();
+    const status: LiveStatus = { id, state: "running", protocol: PROTOCOL, profileKey: options.profileKey, at };
     try {
-      await writeFile(temporary, `${JSON.stringify({ id, state: "running", protocol: PROTOCOL, profileKey: options.profileKey, at }, null, 2)}\n`);
+      await writeFile(temporary, `${JSON.stringify(status, null, 2)}\n`);
       validateAppearances();
       if (isStopped() || active !== worker || !worker.healthy) throw new Error("The deck worker stopped before acknowledgement.");
       if (appearanceVersion !== version) return false;
       renameSync(temporary, destination);
       published = true;
-      answer = { id, at };
+      answer = status;
       if (latestAcceptedBuild !== id) {
         previousAcceptedBuild = latestAcceptedBuild;
         latestAcceptedBuild = id;
@@ -444,6 +461,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       acceptedBuilds.add(id);
       profileConfirmed = true;
       commit();
+      // Request-response I/O follows atomic mount commitment; it introduces
+      // no event gap between status publication and generation authority.
+      await answerRequest(status);
       return true;
     } finally {
       // A successful rename consumed the temporary path. Cleanup must not add
@@ -762,7 +782,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             observedRequest = `${request.id}:${request.at}`;
           }
           await refuse(requested, reason);
-        }
+        } else await answerRequest(answer);
       }
       return;
     }
@@ -785,7 +805,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (selected !== requested || answer?.id !== requested || answer.at < request.at) {
         await activate(requested);
         await reportFailure();
-      }
+      } else await answerRequest(answer);
     }
   }
 

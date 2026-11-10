@@ -13,7 +13,7 @@ import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/str
 import { afterEach, expect, it, vi } from "vitest";
 
 import { buildDeck } from "../../src/live/build-deck.js";
-import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, type PushResponse } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 
@@ -193,14 +193,16 @@ async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previo
   return selected;
 }
 
-/** Observe an actual fresh shell outcome before releasing the in-process push's controlled poll timer. */
+/** Mounted state can precede the producer's answer; release its controlled poll only after the exact request outcome is published. */
 async function answeredPush(p: Awaited<ReturnType<typeof installed>>, id: string, pushing: ReturnType<typeof pushDeck>) {
   await until(async () => {
     const request = await readJson<{ readonly id: string; readonly at: string }>(join(p.original.folder, "request.json"));
-    const status = await readStatus(p.original.folder);
+    const response = await readJson<PushResponse>(join(p.original.folder, "response.json"));
     expect(request?.id).toBe(id);
-    expect(status?.id).toBe(id);
-    expect((status?.at ?? "") >= (request?.at ?? "~")).toBe(true);
+    expect(response?.id).toBe(id);
+    expect(response?.protocol).toBe(PROTOCOL);
+    expect(response?.requestAt).toBe(request?.at);
+    expect((response?.at ?? "") >= (request?.at ?? "~")).toBe(true);
   });
   await vi.advanceTimersByTimeAsync(25);
   return pushing;

@@ -315,8 +315,13 @@ visible key, and the old deck's images are still on the device.
   content hash, with `build.json` `{ protocol, profileKey }`. `current` names the
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
-  profileKey, at }`. Retain the accepted current/previous pair. Only earlier
-  acknowledged builds with no producer or pending-selection ownership are
+  profileKey, at }` and describes the latest mount result. `request.json` is
+  `{ id, at }`; the one private `response.json` preserves its first outcome as
+  the status fields plus `requestAt`. Both id and exact request time must match,
+  and the outcome must be fresh. Automatic recovery may replace mounted status
+  without revising that request's refusal. The next request's answer replaces
+  this fixed record; it is not a journal. Retain the accepted current/previous
+  pair. Only earlier acknowledged builds with no producer or pending-selection ownership are
   cleanup candidates; a directory's mere presence proves no obsolescence. An
   unchanged deck gets the same id, so pushing it again is a no-op.
 - **Deck build** (`packages/plugin/src/live/deck-worker.ts`, the worker entry):
@@ -344,9 +349,12 @@ visible key, and the old deck's images are still on the device.
   installable. No self-contained mode, no flag.
 - **`push`**: `liquideck-plugin push <deck-module> [--out <dir>] [--timeout <s>]`,
   10 s by default. Builds the deck build, compares its key and protocol with
-  `status.json` and refuses as §3 says, else writes `current` and waits for
-  `status.json` to name the new id. Exits 0 running, 1 reinstall needed, 2 no
-  shell answered.
+  `status.json`, writes `current` when compatible, and publishes its exact
+  request. It waits for the matching fresh private response, independently of
+  later mounted status. An already-advertised unsupported protocol can only
+  diagnose reinstall through a fresh matching-build refused status; running,
+  stale, other-build and current-protocol status cannot use that diagnostic.
+  Exits 0 running, 1 reinstall needed, 2 no shell answered.
 - **Docs.** Rewrite "On hardware" in `docs/process.md` (install once, `push` after
   each change, the exit codes); add a `push:deck` script and a README line to
   `examples/sample-deck`; changesets for `@liquideck/plugin` (the new command) and

@@ -164,6 +164,10 @@ changes the wait. The sample project's script is `pnpm run push:deck`.
   from another project, or may not be running. A stale status file never
   counts as an answer.
 
+Each push retains its own outcome even when the shell has already recovered
+its previous worker and the current mount status says running again. That
+recovery does not turn the refused attempt into success.
+
 A replacement starts with initial UI state and fetches its sources again.
 The shell validates the actual slots through mount, replay, image acknowledgements
 and status preparation. The acknowledgement covers a finite initial replay;

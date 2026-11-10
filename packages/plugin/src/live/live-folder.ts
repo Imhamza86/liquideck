@@ -1,7 +1,8 @@
 /**
  * The on-disk agreement between pack, push and the installed shell.
- * Builds are immutable directories named by content. Status, selection and
- * private producer-ownership metadata live outside those hashed code bodies.
+ * Builds are immutable directories named by content. Mount status, the latest
+ * exact-request response, selection and private producer-ownership metadata
+ * live outside those hashed code bodies.
  * Published records and pointers are atomic; a reader sees no partial build.
  */
 import { randomUUID } from "node:crypto";
@@ -47,8 +48,10 @@ export interface BuildInfo {
   readonly profileKey: ProfileKey;
 }
 
-/** The shell's acknowledgement; its key describes the shell's required layout, even on refusal.
+/** The latest shell mount result; its key describes the shell's required layout, even on refusal.
  * Running additionally requires compatible settings returned by actual installed appearances.
+ * Automatic recovery may replace a refusal here; a push's own outcome belongs
+ * to its exact request response instead of the current mounted state.
  *
  * @internal
  */
@@ -72,6 +75,18 @@ export interface PushRequest {
   readonly id: string;
   /** The earliest acknowledgement this request will accept. */
   readonly at: string;
+}
+
+/**
+ * The first outcome for one exact push request, independent of later mount
+ * recovery. One fixed response file is replaced by the next request's answer;
+ * it is neither build history nor a status journal.
+ *
+ * @internal
+ */
+export interface PushResponse extends LiveStatus {
+  /** The exact request timestamp paired with `id`; acknowledgement freshness alone cannot identify a request. */
+  readonly requestAt: string;
 }
 
 /** An absent file is normal before the first pack or acknowledgement; other I/O failures remain failures.
