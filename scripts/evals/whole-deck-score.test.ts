@@ -1,5 +1,6 @@
 /** Prospective scoring binds actual observations before one mocked reader and recovers without producer replay. */
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -65,11 +66,15 @@ async function setup() {
 
 it("seals74actual parts, preserves original prepared reader scope, and dispatches only one counted sentinel reader", async () => {
   const { fixture, paths, scenario, scope, record, initial, file, answers } = await setup();
+  const executable = { path: join(fixture.dir, "synthetic-reader"), sha256: createHash("sha256").update("synthetic binary only").digest("hex") };
+  await writeFile(executable.path, "synthetic binary only");
   vi.mocked(runClaude).mockResolvedValueOnce({ code: 0, stdout: JSON.stringify({ structured_output: { answers }, session_id: "sentinel-session", modelUsage: { "claude-sonnet-5-5": {} }, total_cost_usd: 0.37 }), stderr: "sentinel native stderr" });
-  await inScoringZone(() => scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile }));
+  await inScoringZone(() => scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, executable }));
   const result = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
   expect(resultsProblems(result, scenario)).toEqual([]);
   expect(result["readingTest"]).toMatchObject({ answers, coverage: { original: { eligible: 70, observed: 67, scored: 0 }, rt23: { eligible: 4, observed: 4 } } });
+  expect(vi.mocked(runClaude).mock.calls[0]?.[1].executable).toEqual(executable);
+  expect(JSON.parse(await readFile(join(paths.reader, "dispatch-attempt.json"), "utf8"))).toMatchObject({ executable });
   const argv = vi.mocked(runClaude).mock.calls[0]?.[0] ?? [];
   expect(argv[argv.indexOf("--plugin-dir") + 1]).toBe(scope.pluginDir);
   const prompt = vi.mocked(runClaude).mock.calls[0]?.[1]?.input ?? "";
@@ -203,3 +208,15 @@ it("preserves a target edited during the sole native reader, retaining paid outp
   expect(await readFile(join(paths.reader, "native-output.json"), "utf8")).toBe(native);
   expect(runClaude).toHaveBeenCalledOnce(); expect(producers.open).toHaveBeenCalledOnce();
 }, 60_000);
+
+/** Pin admission precedes all project work and new evidence; even unrelated retained bytes survive refusal. */
+it("rejects a mismatched scoring executable before any attempt or producer artifact", async () => {
+  const { fixture, paths, scenario, record, initial, file } = await setup();
+  const executable = { path: join(fixture.dir, "synthetic-reader"), sha256: "0".repeat(64) };
+  await writeFile(executable.path, "synthetic binary only");
+  const before = await readdir(paths.dir); const readerBefore = await readdir(paths.reader); const resultBefore = await readFile(file);
+  await expect(scoreWholeDeck(paths, record, scenario, initial, file, { mappingFile: fixture.mappingFile, executable })).rejects.toThrow(/executable.*(?:sha|digest)/i);
+  expect(producers.open).not.toHaveBeenCalled(); expect(runClaude).not.toHaveBeenCalled();
+  expect(await readdir(paths.dir)).toEqual(before); expect(await readdir(paths.reader)).toEqual(readerBefore);
+  expect(await readFile(file)).toEqual(resultBefore);
+});

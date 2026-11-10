@@ -33,8 +33,10 @@
  */
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { CREDENTIAL_VARIABLES } from "./credentials.ts";
@@ -270,6 +272,25 @@ export function readerArgs(paths: RunPaths, model: string, schema: unknown, real
   ];
 }
 
+/** A study-owned executable identity; it selects runner code without changing session inputs. */
+export interface ClaudeExecutable {
+  /** Exact absolute executable path supplied by the study, never resolved through PATH. */
+  readonly path: string;
+  /** Expected SHA-256 of the executable bytes, checked at admission and again before spawn. */
+  readonly sha256: string;
+}
+
+/**
+ * Refuse a changed executable before admitting work or creating evidence.
+ * Callers with artifact lifecycles validate at their admission boundary;
+ * the runner repeats this check immediately before its own spawn.
+ */
+export async function assertClaudeExecutable(executable: ClaudeExecutable): Promise<void> {
+  if (!isAbsolute(executable.path)) throw new Error("The pinned Claude executable requires an absolute path.");
+  const sha256 = createHash("sha256").update(await readFile(executable.path)).digest("hex");
+  if (sha256 !== executable.sha256) throw new Error("The pinned Claude executable SHA-256 does not match the study pin.");
+}
+
 /** What a finished `claude` process wrote. */
 export interface ClaudeOutput {
   /** Its exit code. */
@@ -281,7 +302,9 @@ export interface ClaudeOutput {
 }
 
 /**
- * Run `claude` with a line on stdin.
+ * Run the explicitly pinned executable, or `claude` by default, with a line
+ * on stdin. An explicit pin changes only executable selection; its bytes
+ * must match before any process can start.
  *
  * @param args - The arguments.
  * @param options - Where it runs, with which environment, what it reads, and
@@ -289,12 +312,13 @@ export interface ClaudeOutput {
  * process by returning `false`.
  * @returns What it wrote.
  */
-export function runClaude(
+export async function runClaude(
   args: readonly string[],
-  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly onLine?: (line: string) => boolean },
+  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly executable?: ClaudeExecutable; readonly onLine?: (line: string) => boolean },
 ): Promise<ClaudeOutput> {
+  if (options.executable !== undefined) await assertClaudeExecutable(options.executable);
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("claude", [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(options.executable?.path ?? "claude", [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let pending = "";

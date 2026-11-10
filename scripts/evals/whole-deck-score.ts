@@ -11,6 +11,8 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
+import { assertClaudeExecutable } from "./claude.ts";
+import type { ClaudeExecutable } from "./claude.ts";
 import { dispatchReader, fillWholeDeck, judgeProject } from "./judge.ts";
 import { installPublicationFile, readPublicationFile } from "./immutable-file.ts";
 import { keepCode } from "./kept-code.ts";
@@ -57,9 +59,14 @@ function assertRunnerHealthy(runner: { readonly broken: string | undefined }): v
   if (runner.broken !== undefined) throw new Error(runner.broken);
 }
 
-/** One actual sealed observation/reader attempt, or retained-intent recovery; no retry/fallback mode exists. */
-export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenario: WholeDeckScenario, initial: WholeDeckResults, givenFile: string, options: { readonly mappingFile?: string; readonly answersFile?: string }): Promise<void> {
+/**
+ * One actual sealed observation/reader attempt, or retained-intent recovery; no retry/fallback mode exists.
+ * An optional study executable pin selects the native reader and must pass before attempt admission.
+ */
+export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenario: WholeDeckScenario, initial: WholeDeckResults, givenFile: string, options: { readonly mappingFile?: string; readonly answersFile?: string; readonly executable?: ClaudeExecutable }): Promise<void> {
   assertObserverCwd();
+  // Admission must not spend the sole attempt or create producer artifacts for a changed pin.
+  if (options.executable !== undefined) await assertClaudeExecutable(options.executable);
   const file = await wholeDeckResultsFile(paths, givenFile);
   if (scenario.study === undefined) throw new Error("The current whole-deck observation contract is required.");
   const pending = await readPublicationFile(join(paths.dir, "whole-deck-publication.json"));
@@ -127,7 +134,7 @@ export async function scoreWholeDeck(paths: RunPaths, record: RunRecord, scenari
       // Reader cost belongs only to the exact originally admitted target,
       // including its absence; edits cannot become a new publication input.
       if (await readPublicationFile(file) !== before) throw new Error("The admitted whole-deck result target changed before the reader call; original bytes are preserved.");
-      const dispatched = suppliedAnswers === undefined ? await dispatchReader(paths, scenario.model, prompt, READING_ANSWERS_SCHEMA, scope) : { reply: { answers: suppliedAnswers }, dispatch: `answers supplied from ${String(options.answersFile)}` };
+      const dispatched = suppliedAnswers === undefined ? await dispatchReader(paths, scenario.model, prompt, READING_ANSWERS_SCHEMA, scope, options) : { reply: { answers: suppliedAnswers }, dispatch: `answers supplied from ${String(options.answersFile)}` };
       const parsed = answers(dispatched.reply, instruments.questions.map((question) => question.id));
       const receipt = supplied === undefined
         ? { kind: "native", prompt: targetPrompt, output: await readFile(join(paths.reader, "native-output.json"), "utf8"), stderr: await readFile(join(paths.reader, "stderr.txt"), "utf8") }

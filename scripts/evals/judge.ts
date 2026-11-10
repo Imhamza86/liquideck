@@ -31,7 +31,8 @@ import type { LoadedDeck } from "../fixtures/deck.ts";
 import type { ProjectRunner } from "../fixtures/project-runner.ts";
 import { isRecord } from "../fixtures/scenario.ts";
 import { changedPaths } from "../fixtures/workdir.ts";
-import { readerArgs, readerReply, runClaude, sessionEnv } from "./claude.ts";
+import { assertClaudeExecutable, readerArgs, readerReply, runClaude, sessionEnv } from "./claude.ts";
+import type { ClaudeExecutable } from "./claude.ts";
 import { accuracy, scoreQuestion } from "./prediction.ts";
 import { installPublicationFile, readPublicationFile } from "./immutable-file.ts";
 import { checkReach } from "./reach.ts";
@@ -157,10 +158,12 @@ export function scoreQuestions(scenario: CountKeysScenario, located: Located, ob
  * @param model - The scenario's model.
  * @param prompt - The questions.
  * @param schema - The JSON Schema the reply must follow.
+ * @param options - Optional study executable identity, checked before any reader artifact is created.
  * @returns The reply as parsed JSON, and a line describing the dispatch for the results.
  * @throws Error when the dispatch fails or its reply cannot be read.
  */
-export async function dispatchReader(paths: RunPaths, model: string, prompt: string, schema: unknown, scope?: ReaderScope): Promise<{ reply: unknown; dispatch: string }> {
+export async function dispatchReader(paths: RunPaths, model: string, prompt: string, schema: unknown, scope?: ReaderScope, options: { readonly executable?: ClaudeExecutable } = {}): Promise<{ reply: unknown; dispatch: string }> {
+  if (options.executable !== undefined) await assertClaudeExecutable(options.executable);
   // A real current whole-deck run cannot fall back to the subject's broader
   // role. Synthetic count-key helper calls may have no run record at all.
   const recorded: unknown = await readFile(paths.record, "utf8").then((text) => { const value: unknown = JSON.parse(text); return value; }, (error: unknown) => {
@@ -182,14 +185,14 @@ export async function dispatchReader(paths: RunPaths, model: string, prompt: str
     // Native work is one attempt, even when it fails before a parseable
     // answer. Publication recovery consumes retained bytes, never this call.
     try {
-      await writeFile(join(paths.reader, "dispatch-attempt.json"), `${JSON.stringify({ contextSha256: scope.contextSha256, promptSha256: createHash("sha256").update(targetPrompt).digest("hex"), model, schema })}\n`, { flag: "wx" });
+      await writeFile(join(paths.reader, "dispatch-attempt.json"), `${JSON.stringify({ contextSha256: scope.contextSha256, promptSha256: createHash("sha256").update(targetPrompt).digest("hex"), model, schema, ...(options.executable === undefined ? {} : { executable: options.executable }) })}\n`, { flag: "wx" });
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("This whole-deck reader already has a retained dispatch attempt; another reader call is refused.", { cause: error });
       throw error;
     }
   }
   await writeFile(join(paths.reader, "prompt.md"), targetPrompt, scope === undefined ? undefined : { flag: "wx" });
-  const output = await runClaude(readerArgs(paths, model, schema, undefined, scope), { cwd: OBSERVER_CWD, env: { ...sessionEnv(paths.readerConfig, paths.readerHome), ...(scope === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }) }, input: targetPrompt }).catch(async (error: unknown) => {
+  const output = await runClaude(readerArgs(paths, model, schema, undefined, scope), { cwd: OBSERVER_CWD, env: { ...sessionEnv(paths.readerConfig, paths.readerHome), ...(scope === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }) }, input: targetPrompt, ...(options.executable === undefined ? {} : { executable: options.executable }) }).catch(async (error: unknown) => {
     if (scope !== undefined) await writeFile(join(paths.reader, "launch-error.json"), `${JSON.stringify({ error: why(error) })}\n`, { flag: "wx" });
     throw error;
   });
