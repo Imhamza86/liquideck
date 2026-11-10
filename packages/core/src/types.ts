@@ -30,12 +30,14 @@ export interface Do {
 export type Effects = Do | readonly Do[] | undefined;
 
 /**
- * The data a source delivers: what `view.data(source)` reads as the value of
- * its {@link Reading}, and what `source.patch` takes and returns. For a
- * {@link Feed} it is the stamped list of its events. Type-only: it exists so
- * a deck can name the data of a source it holds without writing its own
- * conditional type. To name the data a shape describes, use
- * {@link DataOf}.
+ * The data a source delivers: what {@link Reading}'s `value` holds once the
+ * source has reported (it is `undefined` before that), and what the change
+ * given to `source.patch` takes and returns. For a {@link Feed} it is the
+ * feed's last `keep` events, oldest first, each {@link Stamped} with when it
+ * arrived and its number. For a union of sources it is the union of their
+ * data. Use it to type a fixture, a test's report, or a function over a
+ * source's data, from the source a deck already holds. To name the data a
+ * shape describes, use {@link DataOf}.
  *
  * @example
  * ```ts
@@ -49,11 +51,11 @@ export type Effects = Do | readonly Do[] | undefined;
  * type Overdue = SourceData<typeof overdue>;
  * ```
  *
- * @typeParam Subject - The source, or feed, whose data to name.
+ * @typeParam Definition - The source or feed, as `typeof` the value `defineSource` or `defineFeed` returned.
  *
  * @public
  */
-export type SourceData<Subject extends Source<unknown>> = Subject extends Source<infer Data> ? Data : never;
+export type SourceData<Definition extends Source<unknown>> = Definition extends Source<infer Data> ? Data : never;
 
 /**
  * What an action expects a source's data to become, made by `source.patch`

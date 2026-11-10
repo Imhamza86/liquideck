@@ -35,6 +35,12 @@ describe("SourceData", () => {
     expectTypeOf<SourceData<Source<unknown>>>().toBeUnknown();
   });
 
+  it("is the union of their data for a union of sources", () => {
+    expectTypeOf<SourceData<typeof overdue | typeof arrivals>>().toEqualTypeOf<
+      SourceData<typeof overdue> | SourceData<typeof arrivals>
+    >();
+  });
+
   it("rejects something that is not a source", () => {
     // @ts-expect-error a string is not a source
     type FromString = SourceData<string>;
