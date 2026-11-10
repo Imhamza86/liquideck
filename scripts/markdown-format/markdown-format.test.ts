@@ -7,7 +7,7 @@
  * generated and reader records remain outside the selected maintained tree.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -105,13 +105,33 @@ function contents(root: string, paths: readonly string[]): Record<string, string
   return Object.fromEntries(paths.map((path) => [path, readFileSync(join(root, path), "utf8")]));
 }
 
+/**
+ * Directory holding the pnpm the test process itself can reach.
+ *
+ * The check scripts invoke `pnpm` under a deliberately stripped PATH. pnpm's
+ * location varies (a nodenv bin beside node locally, a setup-action directory
+ * in CI), so it is resolved from the inherited PATH and only that one
+ * directory is added, not the inherited PATH as a whole.
+ */
+function pnpmDirectory(): string {
+  for (const dir of (process.env["PATH"] ?? "").split(":")) {
+    try {
+      accessSync(join(dir, "pnpm"), constants.X_OK);
+      return dir;
+    } catch {
+      // Not in this directory; keep looking.
+    }
+  }
+  throw new Error("pnpm must be reachable on the test process PATH");
+}
+
 /** Native commands inherit only a toolchain and a per-test temp directory. */
 function run(root: string, name: string, script = commands()[name]) {
   if (script === undefined) {
     throw new Error(`Missing script ${name}: setup failure is not formatting RED`);
   }
   const env = {
-    PATH: `${join(ROOT, "node_modules/.bin")}:${dirname(process.execPath)}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    PATH: `${join(ROOT, "node_modules/.bin")}:${dirname(process.execPath)}:${pnpmDirectory()}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     TMPDIR: root,
     VITEST_MAX_WORKERS: "1",
   };
