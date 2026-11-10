@@ -129,8 +129,8 @@ export interface ShownControl {
  * An input, a `read` or a `perform` may throw a refusal (UI state made while
  * pressing, effects that show a page no page has, a page the device named
  * that the deck lacks, two different actions under one name, a source or
- * feed whose name another of the deck already has, effects or a read after
- * `stop`).
+ * feed whose name another of the deck already has, a press, effects or a read
+ * after `stop`).
  * A test rethrows it to its author; a surface on the device logs it and
  * goes on.
  *
@@ -194,7 +194,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
-   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
+   * @throws Error after `stop`, when the key has the `tap` (quick) or `hold` (held) this release performs, or an `up`, whatever it returns.
    */
   keyUp(row: number, column: number): void;
   /**
@@ -207,7 +207,7 @@ export interface MountedDeck {
    * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
    *
    * @param number - The dial, 1 to 6 from the left.
-   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
+   * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns.
    */
   dialUp(number: DialNumber): void;
   /**
@@ -215,7 +215,7 @@ export interface MountedDeck {
    *
    * @param number - The dial, 1 to 6 from the left.
    * @param ticks - How far, in detents: positive clockwise.
-   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
+   * @throws Error after `stop`, when the dial has a `turn`, whatever it returns.
    */
   dialTurn(number: DialNumber, ticks: number): void;
   /**
@@ -223,7 +223,7 @@ export interface MountedDeck {
    * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
-   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
+   * @throws Error after `stop`, when the strip layer draws and has a `tap`, or, with no layer drawing, the touched dial has a `tap`, whatever it returns.
    */
   touch(slice: DialNumber): void;
   /**
@@ -317,7 +317,7 @@ export interface MountedDeck {
    * them until the world reports their outcomes.
    *
    * Once stopped, the deck refuses `read`, every `perform` (an empty one
-   * too) and every press of a control that has one, even a press that gives
+   * too) and every input that reaches a press, even one that gives
    * no effects: each throws. `pageShown`, `advanceTo` and `frame` go on
    * working.
    */
@@ -1218,7 +1218,12 @@ class Running {
             this.changed();
             return;
           }
-          for (const effect of chained) this.performEffect(effect);
+          try {
+            for (const effect of chained) this.performEffect(effect);
+          } catch (error) {
+            // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it.
+            this.log(error instanceof Error ? error.message : String(error));
+          }
           this.changed();
         },
         (error: unknown) => {

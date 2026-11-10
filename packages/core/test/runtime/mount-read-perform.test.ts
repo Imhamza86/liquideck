@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { MissingSecretError, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineSource, key, mountDeck, openUrl, page, showPage, state, type Reading, type View, type World } from "../../src/index.js";
+import { MissingSecretError, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, dial, defineSource, key, mountDeck, openUrl, page, showPage, state, type Reading, type View, type World } from "../../src/index.js";
 import { MONDAY, flush, label, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
 const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
@@ -329,9 +329,66 @@ describe("a press after stop (#257)", () => {
     expect(() => { tap(running, 0, 0); }).toThrow("The deck has stopped");
   });
 
-  it("leaves pageShown, advanceTo and frame working", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+  it("leaves pageShown, advanceTo and frame working: the page, the clock and the frame change", () => {
+    const running = mountDeck(
+      defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, key({ show: () => label("a") }))]), page("second", [at(0, 0, key({ show: () => label("b") }))])] }),
+      { at: MONDAY, world: recordingWorld().world },
+    );
     running.stop();
-    expect(() => { running.pageShown("p"); running.advanceTo(new Date(MONDAY.getTime() + 60_000)); running.frame(); }).not.toThrow();
+    running.pageShown("second");
+    expect(running.page).toBe("second");
+    expect(running.frame().page).toBe("second");
+    running.advanceTo(new Date(MONDAY.getTime() + 60_000));
+    expect(running.clock.getTime()).toBe(MONDAY.getTime() + 60_000);
+  });
+
+  /** A deck with a key, and a dial 1 with a turn and a tap that fire actions. */
+  const withDial = () =>
+    mountDeck(
+      defineDeck({
+        device: STREAM_DECK_PLUS_XL,
+        pages: [page("p", [at(0, 0, key({ show: () => label("k"), down: openApp("d") }))])],
+        dials: { 1: dial({ show: () => label("d"), turn: () => openApp("t"), tap: openApp("s") }) },
+      }),
+      { at: MONDAY, world: recordingWorld().world },
+    );
+
+  it("throws on keyDown for a key with a down", () => {
+    const running = withDial();
+    running.stop();
+    expect(() => { running.keyDown(0, 0); }).toThrow("The deck has stopped");
+  });
+
+  it("throws on dialTurn for a dial with a turn", () => {
+    const running = withDial();
+    running.stop();
+    expect(() => { running.dialTurn(1, 1); }).toThrow("The deck has stopped");
+  });
+
+  it("throws on touch for a dial with a tap", () => {
+    const running = withDial();
+    running.stop();
+    expect(() => { running.touch(1); }).toThrow("The deck has stopped");
+  });
+
+  // Bug: a follow-on message whose handler threw escaped the run's then as an unhandled rejection.
+  it("logs and drops a run's follow-on message whose handler throws, with no unhandled rejection", async () => {
+    const boom = state({ initial: 0, on: { go: (): number => { throw new Error("handler exploded"); } } });
+    const recording = recordingWorld();
+    const logged: string[] = [];
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", listener);
+    try {
+      const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+      tap(running, 0, 0);
+      recording.runs[0]?.work([openApp("b"), boom.go()]);
+      await flush();
+      await flush();
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
+    expect(unhandled).toEqual([]);
+    expect(logged).toEqual([expect.stringContaining("handler exploded")]);
   });
 });
