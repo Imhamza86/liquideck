@@ -647,6 +647,9 @@ export interface Source<Data> {
 }
 
 // @public
+export type SourceData<Subject extends Source<unknown>> = Subject extends Source<infer Data> ? Data : never;
+
+// @public
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
     readonly cadenceMs?: number;
     fetch(context: FetchContext<Secret>): Promise<DataOf<Shape>>;

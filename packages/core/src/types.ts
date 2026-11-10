@@ -30,6 +30,32 @@ export interface Do {
 export type Effects = Do | readonly Do[] | undefined;
 
 /**
+ * The data a source delivers: what `view.data(source)` reads as the value of
+ * its {@link Reading}, and what `source.patch` takes and returns. For a
+ * {@link Feed} it is the stamped list of its events. Type-only: it exists so
+ * a deck can name the data of a source it holds without writing its own
+ * conditional type. To name the data a shape describes, use
+ * {@link DataOf}.
+ *
+ * @example
+ * ```ts
+ * const overdue = defineSource({
+ *   name: "overdue",
+ *   shape: { count: "integer" },
+ *   fetch: () => Promise.resolve({ count: 3 }),
+ * });
+ *
+ * // { readonly count: number }
+ * type Overdue = SourceData<typeof overdue>;
+ * ```
+ *
+ * @typeParam Subject - The source, or feed, whose data to name.
+ *
+ * @public
+ */
+export type SourceData<Subject extends Source<unknown>> = Subject extends Source<infer Data> ? Data : never;
+
+/**
  * What an action expects a source's data to become, made by `source.patch`
  * for `ActionOptions.expect`. The deck shows it until the world reports
  * again.
