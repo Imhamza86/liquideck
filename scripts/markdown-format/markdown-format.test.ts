@@ -29,6 +29,12 @@ afterEach(() => {
   }
 });
 
+/**
+ * Each test spawns the real formatter or package scripts one or more times.
+ * Slow CI runners need far more than Vitest's 5s default; the global timeout stays unchanged.
+ */
+const SUBPROCESS_TIMEOUT_MS = 30_000;
+
 /** Current maintained scope, used as fixture data rather than implementation selection. */
 const MAINTAINED = [
   "README.md", "deck-kit/README.md", "deck-kit/agents/curator.md", "deck-kit/agents/designer.md",
@@ -155,7 +161,7 @@ describe("maintained Markdown formatting", () => {
     const before = contents(root, MAINTAINED);
     expect(run(root, "check:md-format").status).toBe(0);
     expect(contents(root, MAINTAINED)).toEqual(before);
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 
   describe.each(["list", "table"])("%s normalization", (name) => {
     it.each(DRIFT_PATHS)("rejects drift read-only at %s, fixes explicitly and stays fixed", (path) => {
@@ -172,7 +178,7 @@ describe("maintained Markdown formatting", () => {
       expect(run(root, "check:md-format").status).toBe(0);
       expect(run(root, "fix:md-format").status).toBe(0);
       expect(readFileSync(join(root, path), "utf8")).toBe(after);
-    });
+    }, SUBPROCESS_TIMEOUT_MS);
   });
 
   it("keeps authored prose lines, frontmatter values, fenced source, links and quoted commands", () => {
@@ -194,7 +200,7 @@ describe("maintained Markdown formatting", () => {
     expect(run(root, "check:md-format").status).toBe(0);
     expect(run(root, "fix:md-format").status).toBe(0);
     expect(readFileSync(join(root, path), "utf8")).toBe(fixed);
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 
   it("excludes historical, generated, reader and owner records and non-Markdown source", () => {
     const root = workspace();
@@ -211,7 +217,7 @@ describe("maintained Markdown formatting", () => {
     expect(contents(root, paths)).toEqual(before);
     expect(run(root, "fix:md-format").status).toBe(0);
     expect(contents(root, paths)).toEqual(before);
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 
   it.each(["invalid-frontmatter", "unfinished-link"])("preserves %s as author text rather than inventing repairs", (name) => {
     const root = workspace();
@@ -224,7 +230,7 @@ describe("maintained Markdown formatting", () => {
     expect(readFileSync(join(root, path), "utf8")).toBe(before);
     expect(run(root, "fix:md-format").status).toBe(0);
     expect(readFileSync(join(root, path), "utf8")).toBe(before);
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 
   it("checks an EOF-spanning fence read-only and preserves its source when spelling out the EOF boundary", () => {
     const root = workspace();
@@ -238,7 +244,7 @@ describe("maintained Markdown formatting", () => {
     // stays byte-identical; an explicit closing fence changes no code body.
     expect(readFileSync(join(root, path), "utf8")).toBe(`${before}\`\`\`\n`);
     expect(run(root, "check:md-format").status).toBe(0);
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 
   it.each(["glob-file", "directory", "literal-file"])("never rewrites an out-of-selection target through a %s symlink", (kind) => {
     const relativeLink = kind === "glob-file" ? "docs/date-parsing.md" : kind === "directory" ? "deck-kit/integrations" : "README.md";
@@ -261,7 +267,7 @@ describe("maintained Markdown formatting", () => {
       expect(lstatSync(join(root, relativeLink)).isSymbolicLink()).toBe(true);
       expect(readlinkSync(join(root, relativeLink))).toBe(destination);
     }
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 
   it("rejects drift through the actual top-level check and workspace aggregation commands", () => {
     const root = workspace();
@@ -280,5 +286,5 @@ describe("maintained Markdown formatting", () => {
     expect(readFileSync(join(root, "docs/process.md"), "utf8")).toBe(before);
     expect(run(root, "fix:md-format").status).toBe(0);
     expect(run(root, "check:workspace").status).toBe(0);
-  });
+  }, SUBPROCESS_TIMEOUT_MS);
 });
