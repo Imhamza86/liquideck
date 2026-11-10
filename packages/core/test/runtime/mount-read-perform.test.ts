@@ -195,7 +195,7 @@ describe("a refused set of effects is refused whole", () => {
 describe("effects the deck admits (#257)", () => {
   const impostor = () => defineActions({ openApp: action<string>(() => undefined) }).openApp;
 
-  // Bug: a run's follow-on effects skipped the page check, so a run resolving to an unknown page showed it.
+  // Bug: a run's follow-on effects skipped the page check, so the effects ahead of an unknown page started, nothing was logged, and the refusal escaped the run's then as an unhandled rejection.
   it("drops a run's follow-on effects whole when one shows a page no page has, and logs why", async () => {
     const recording = recordingWorld();
     const logged: string[] = [];
@@ -313,5 +313,25 @@ describe("effects and reads at the edges (#257)", () => {
     const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
     running.stop();
     expect(() => { running.perform(undefined); }).toThrow("The deck has stopped, so the mount's perform does nothing");
+  });
+});
+
+describe("a press after stop (#257)", () => {
+  it("is silent for a key with no tap", () => {
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    running.stop();
+    expect(() => { tap(running, 0, 0); }).not.toThrow();
+  });
+
+  it("throws for a key whose function tap returns undefined", () => {
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: (): undefined => undefined })), { at: MONDAY, world: recordingWorld().world });
+    running.stop();
+    expect(() => { tap(running, 0, 0); }).toThrow("The deck has stopped");
+  });
+
+  it("leaves pageShown, advanceTo and frame working", () => {
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    running.stop();
+    expect(() => { running.pageShown("p"); running.advanceTo(new Date(MONDAY.getTime() + 60_000)); running.frame(); }).not.toThrow();
   });
 });

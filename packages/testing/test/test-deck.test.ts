@@ -526,6 +526,15 @@ describe("reading a source and performing effects without a key", () => {
     await expect(live.read(twin)).rejects.toThrow('Two sources or feeds are named "unread"');
   });
 
+  it("settles a perform: a message makes a key start reading a served source, and the key shows its data", async () => {
+    const start = state({ initial: false, on: { go: () => true } });
+    const reader = key({ read: (view) => (view.state(start) ? view.data(unread) : undefined), show: (reading) => label(reading?.value === undefined ? "idle" : String(reading.value.n)) });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, reader)])] }), { at: AT, data: [serving(unread, { n: 4 })] });
+    expect(live.key(0, 0).texts).toEqual(["idle"]);
+    await live.perform(start.go());
+    expect(live.key(0, 0).texts).toEqual(["4"]);
+  });
+
   it("performs a message, changing UI state a key shows", async () => {
     const taps = state({ initial: 0, on: { add: (n: number) => n + 1 } });
     const shown = key({ read: (view) => view.state(taps), show: (n) => label(String(n)) });

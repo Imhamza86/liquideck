@@ -129,7 +129,8 @@ export interface ShownControl {
  * An input, a `read` or a `perform` may throw a refusal (UI state made while
  * pressing, effects that show a page no page has, a page the device named
  * that the deck lacks, two different actions under one name, a source or
- * feed whose name another of the deck already has, effects after `stop`).
+ * feed whose name another of the deck already has, effects or a read after
+ * `stop`).
  * A test rethrows it to its author; a surface on the device logs it and
  * goes on.
  *
@@ -184,6 +185,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left. A place with no key does nothing.
+   * @throws Error after `stop`, when the key has a `down`.
    */
   keyDown(row: number, column: number): void;
   /**
@@ -192,7 +194,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
-   * @throws Error after `stop`, when the press has effects to perform.
+   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
    */
   keyUp(row: number, column: number): void;
   /**
@@ -205,7 +207,7 @@ export interface MountedDeck {
    * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
    *
    * @param number - The dial, 1 to 6 from the left.
-   * @throws Error after `stop`, when the press has effects to perform.
+   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
    */
   dialUp(number: DialNumber): void;
   /**
@@ -213,7 +215,7 @@ export interface MountedDeck {
    *
    * @param number - The dial, 1 to 6 from the left.
    * @param ticks - How far, in detents: positive clockwise.
-   * @throws Error after `stop`, when the turn has effects to perform.
+   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
    */
   dialTurn(number: DialNumber, ticks: number): void;
   /**
@@ -221,7 +223,7 @@ export interface MountedDeck {
    * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
-   * @throws Error after `stop`, when the tap has effects to perform.
+   * @throws Error after `stop`, when the control has a press for this input (`tap`, `hold` or `up`; for a dial `press` or `hold`; `turn`; a strip's `tap`), whatever it returns.
    */
   touch(slice: DialNumber): void;
   /**
@@ -314,8 +316,10 @@ export interface MountedDeck {
    * wait for action executions to settle: `openRuns` continues to count
    * them until the world reports their outcomes.
    *
-   * A stopped deck refuses what would start something: `read`, `perform`
-   * and a press with effects throw.
+   * Once stopped, the deck refuses `read`, every `perform` (an empty one
+   * too) and every press of a control that has one, even a press that gives
+   * no effects: each throws. `pageShown`, `advanceTo` and `frame` go on
+   * working.
    */
   stop(): void;
 }
@@ -1230,7 +1234,7 @@ class Running {
 
   // ------------------------------------------------------------ performing
 
-  /** Perform one `Do` that `performEffects` has already checked: start a run, send a message, or show a page. */
+  /** Perform one `Do` that `admit` has already passed (both the press path and a run's follow-on effects call it): start a run, send a message, or show a page. */
   private performEffect(effect: Do): void {
     const target: DoTarget = doTarget(effect);
     if (target.kind === "action") this.startRun(target, effect);
@@ -1273,7 +1277,9 @@ class Running {
    * with a different action the deck already fires (or one earlier in the
    * set). Only a set that passes records its action names, so a refused set
    * claims none. Every set of effects (a press's, `perform`'s, and what a run
-   * resolves to) is admitted here.
+   * resolves to) is admitted here. The stopped refusal is reached by presses
+   * and `perform`; a run's follow-on effects never reach it, because a run that
+   * settles after `stop` returns before admitting anything.
    *
    * @throws Error naming the refusal.
    */

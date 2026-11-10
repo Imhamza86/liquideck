@@ -14,5 +14,6 @@ Three behaviours of the deck that already existed change with the shared path:
 - A press with effects after `stop` now throws, instead of starting a run nothing aborts.
 - A press that shows a page no page has is refused before any of its effects, where its
   earlier effects used to start first.
-- A run whose follow-on effects show a page no page has is logged and the whole set dropped,
-  where it used to show the missing page and draw every key blank.
+- A run whose follow-on effects show a page no page has is logged and the whole set dropped.
+  Before, the effects ahead of the bad page started, nothing was logged, and the refusal escaped
+  the run's `then` as an unhandled rejection, which by Node's default crashes the plugin's deck worker.
