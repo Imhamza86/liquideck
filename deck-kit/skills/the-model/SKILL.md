@@ -219,11 +219,11 @@ own, shared by a group, or the deck's. Then put the `state(...)` call there.
 **The two refusals.** The deck refuses two mistakes when it starts, each
 with an error that names the fix:
 
-- *State made while drawing.* `state(...)` called inside `read`, `show`, a press or a container's
+- _State made while drawing._ `state(...)` called inside `read`, `show`, a press or a container's
   `shows` would make a new value every frame. The error reads: "state(...) was made while drawing the key
   at p 0,0, so it would be new every frame. Make it in the key's factory, a
   container's content, or at module scope."
-- *One stateful key placed twice.* One key object at two places, whose
+- _One stateful key placed twice._ One key object at two places, whose
   presses send a message to UI state, would make the two share that state
   by accident. It is refused when the deck starts if the presses are values,
   and otherwise at the first press that sends a message. The error reads:
@@ -362,7 +362,7 @@ a lights-off time: each is written to the world by an action and read back
 by a source. The deck's UI state holds none of them, so an unplug, a replug
 or a crash leaves nothing owed. Two controls that show the same thing read
 the same data and cannot disagree. Apply it before writing state. Ask:
-*if the deck is unplugged now, does the world need something undone?* If
+_if the deck is unplugged now, does the world need something undone?_ If
 yes, it is data.
 
 From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
@@ -453,16 +453,17 @@ typed as its values and a table keyed by it needs no cast.
 
 ## Where each thing lives in the project
 
-| Place | What | Whose |
-| --- | --- | --- |
-| `src/sources/` | sources, feeds and the actions that change what they read | the curator's |
-| `src/state/` | the deck's own UI state, read by more than one control | the designer's |
-| `src/keys/` | keys, dials, the strip layer, containers, and the components they draw with | the designer's |
-| `src/roles.ts`, `src/style.ts` | the roles and the deck's style | the designer's |
-| `src/deck.ts` | pages, placements, dials, the strip and the deck | the designer's |
-| `test/` | each role's tests, for what it wrote | both |
+| Place                          | What                                                                        | Whose          |
+| ------------------------------ | --------------------------------------------------------------------------- | -------------- |
+| `src/sources/`                 | sources, feeds and the actions that change what they read                   | the curator's  |
+| `src/state/`                   | the deck's own UI state, read by more than one control                      | the designer's |
+| `src/keys/`                    | keys, dials, the strip layer, containers, and the components they draw with | the designer's |
+| `src/roles.ts`, `src/style.ts` | the roles and the deck's style                                              | the designer's |
+| `src/deck.ts`                  | pages, placements, dials, the strip and the deck                            | the designer's |
+| `test/`                        | each role's tests, for what it wrote                                        | both           |
 
 The layer rule:
+
 - A source imports nothing from a key, the deck's state, the style or the
   deck.
 - A key may import the source and action definitions it reads and fires.

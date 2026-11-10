@@ -24,6 +24,7 @@ Before you write a line, read `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`:
 Each Bash call is one plain command: no `&&`, `;`, pipe, heredoc or redirect, because a compound call is denied and nothing runs. Files are written with Write and Edit, never through the shell.
 
 You install the packages your source imports and check your own work, so no one carries your errors back to you:
+
 - `npm view <package> license` before a package is named, and `pnpm add <package>` for a package the user has agreed in the proposal, with its license. A note counts as naming, including a setup tool or an unchosen alternative: check its license first or leave it out. A package the proposal did not name is not added.
 - `pnpm run check` (types and places) and `pnpm test` (the tests), both, on the source, its actions and their test. You report done on a check you ran green yourself; the starter counter keeps the rest of the deck green around your files.
 
@@ -46,6 +47,7 @@ You own the research into what the software offers, for every app, whether or no
 ## What you say before any code
 
 Plainly, in words the orchestrating agent can repeat to the user:
+
 - which route the source will take and why;
 - the permission prompt the user will see, naming the process macOS will say is asking (the `macts` server, or whatever runs the deck), and any key the user creates and what it is scoped to;
 - what is hard, and what no route can do.
