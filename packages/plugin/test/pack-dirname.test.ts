@@ -7,6 +7,8 @@
  * `ReferenceError: __dirname is not defined` once packed.
  *
  * @see https://nodejs.org/api/modules.html#__dirname
+ * @see https://nodejs.org/api/packages.html#determining-module-system
+ * @see https://nodejs.org/api/packages.html#syntax-detection
  * @see https://esbuild.github.io/api/#platform
  */
 import { execFile } from "node:child_process";
@@ -36,7 +38,7 @@ async function valueFrom(dependency: string, outDir: string): Promise<unknown> {
     await writeFile(deckModule, `import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from "@liquideck/core";
 // @ts-expect-error The fixture dependency has no types.
 import * as dependency from ${JSON.stringify(fixture(dependency))};
-export const marker = dependency as unknown as { value: unknown };
+export const marker = { value: (dependency as unknown as { value?: unknown }).value ?? (globalThis as { dirnameProbe?: unknown }).dirnameProbe };
 const label = key({ read: () => "x", show: (text: string) => ({ type: "text", x: 72, y: 72, children: [text] }) });
 export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, label)])] });
 `);
@@ -50,7 +52,7 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-describe("a bundled CommonJS dependency using __dirname", () => {
+describe("a bundled dependency's __dirname and __filename", () => {
   let outDir: string;
   beforeEach(async () => { outDir = await mkdtemp(join(tmpdir(), "liquideck-dirname-")); });
   afterEach(async () => { await rm(outDir, { recursive: true, force: true }); });
@@ -86,6 +88,37 @@ describe("a bundled CommonJS dependency using __dirname", () => {
 
   it("treats a .js file in a package with no type as CommonJS", async () => {
     expect(await valueFrom("vendor-js-cjs/reader.js", outDir)).toBe(fixture("vendor-js-cjs/reader.js"));
+  });
+
+  it("leaves a .js under a type: module package alone when nothing in its syntax says ESM", async () => {
+    expect(await valueFrom("vendor-esm-banner/reader.js", outDir)).toBe("undefined");
+  });
+
+  it("finds the type: module package.json above a file in a subdirectory with none of its own", async () => {
+    expect(await valueFrom("vendor-esm-banner/dist/esm/reader.js", outDir)).toBe("undefined");
+  });
+
+  it("treats a typeless-package .js with ESM syntax as ESM, as Node 24 does", async () => {
+    expect(await valueFrom("vendor-esm-typeless/reader.js", outDir)).toBe("aesm-branch");
+  });
+
+  it("treats CommonJS that merely looks like ESM (object keys, comment, template) as CommonJS", async () => {
+    expect(await valueFrom("vendor-cjs-lookalike/reader.js", outDir)).toBe(`${fixture("vendor-cjs-lookalike")}95${String("\nexport default 1;".length)}`);
+  });
+
+  it("treats a .cjs line starting with a dynamic import as CommonJS", async () => {
+    expect(await valueFrom("vendor-cjs-lookalike/dynamic.cjs", outDir)).toBe(`function,${fixture("vendor-cjs-lookalike")}`);
+  });
+
+  it("reports a syntax error in a rewritten dependency at the dependency's own location", async () => {
+    const failure = await valueFrom("vendor-syntax-error/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
+    expect(failure).toMatch(/vendor-syntax-error[\\/]reader\.cjs:3:/);
+    expect(failure).not.toContain("module-location");
+  });
+
+  it("keeps a rewritten dependency's line numbers in build errors", async () => {
+    const failure = await valueFrom("vendor-unresolved/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
+    expect(failure).toMatch(/vendor-unresolved[\\/]reader\.cjs:8:/);
   });
 
   it("fails naming the missing file when the file beside the dependency is absent", async () => {

@@ -21,8 +21,10 @@
  * copies, written from `fixtures/counter-only` by `pnpm run fix:starter`. Its
  * code is the fixture's, linted there; the copy belongs to no workspace
  * project, so nothing installs the framework beside it.
- * `packages/plugin/test/dirname-deck/vendor*` holds plain CommonJS stand-ins
- * for a dependency; they must stay CommonJS, which the type-aware rules reject.
+ * `packages/plugin/test/dirname-deck/vendor*` holds dependency stand-ins,
+ * CommonJS and ES modules, written the way untyped published packages are,
+ * which the type-aware rules reject. `.probe-*` there are the throwaway decks
+ * the pack test writes beside them while it runs.
  */
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
@@ -30,7 +32,7 @@ import tsdoc from "eslint-plugin-tsdoc";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/"]),
+  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/", "packages/plugin/test/dirname-deck/.probe-*/"]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
