@@ -144,10 +144,11 @@ export interface ShownControl {
  *   or one earlier in the same set;
  * - while an input finds its control and works out its press: what deck code
  *   there throws (a container's `shows` or `content` on the page showing, the
- *   strip layer's drawing for `touch`, the control's `read`, a press
- *   function), `state(...)` made in any of it (UI state made while drawing or
- *   pressing), or a source read there under a name another source or feed of
- *   the deck already has.
+ *   strip layer's drawing for `touch`, its style included, the control's
+ *   `read`, a press function), `state(...)` made in any of it but `content`
+ *   itself (UI state made while drawing or pressing; the function of the view
+ *   that `content` may return is drawing), or a source read there under a name
+ *   another source or feed of the deck already has.
  *
  * Thrown once the effects ahead of it have been performed; the effects after
  * it are not:
