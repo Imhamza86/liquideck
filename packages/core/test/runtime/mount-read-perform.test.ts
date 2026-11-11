@@ -383,17 +383,17 @@ describe("a run's follow-on message whose handler throws (#257)", () => {
     const listener = (reason: unknown) => { unhandled.push(reason); };
     process.on("unhandledRejection", listener);
     let running;
-    let before = 0;
     try {
       running = mountDeck(
         defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ show: () => label("x"), tap: openApp("a") }))]), page("q", [])] }),
         { at: MONDAY, world: recording.world, log: (line) => logged.push(line), changed: () => { changed += 1; } },
       );
       tap(running, 0, 0);
-      before = changed;
+      const before = changed;
       recording.runs[0]?.work([openApp("b"), boom.go(), showPage("q")]);
       await flush();
       await flush();
+      expect(changed).toBeGreaterThan(before);
     } finally {
       process.off("unhandledRejection", listener);
     }
@@ -401,6 +401,5 @@ describe("a run's follow-on message whose handler throws (#257)", () => {
     expect(recording.runs).toHaveLength(2); // a, and b which ran ahead of the throw
     expect(running.page).toBe("p"); // showPage("q") after the throw was dropped
     expect(logged).toEqual(["the run of openApp: handler exploded"]);
-    expect(changed).toBeGreaterThan(before);
   });
 });

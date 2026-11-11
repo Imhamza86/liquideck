@@ -89,8 +89,10 @@ export interface MountOptions {
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - a run's follow-on effects, refused or failing: the refusal, which names
-   *   the run, or `the run of <action>: <why>`, where `<why>` is the error a
-   *   follow-on message's handler threw.
+   *   the run, or `the run of <action>: <why>`, where `<why>` is what a
+   *   follow-on effect threw once the effects ahead of it ran (a message's
+   *   handler or its state's `expires`, an action's `expect`, a source name
+   *   clash in an expected change).
    *
    * Left out, the console's error stream.
    */
@@ -129,13 +131,38 @@ export interface ShownControl {
  * frames from, and what it may ask of the deck without a control (a
  * source's reading, effects to perform).
  *
- * An input, a `read` or a `perform` may throw a refusal (UI state made while
- * pressing, effects that show a page no page has, a page the device named
- * that the deck lacks, two different actions under one name, a source or
- * feed whose name another of the deck already has, a press, effects or a read
- * after `stop`).
- * A test rethrows it to its author; a surface on the device logs it and
- * goes on.
+ * ## What a press, `perform` or a run's follow-on effects can refuse or throw
+ *
+ * A press, `perform` and the effects a run resolves to all go through one
+ * path, which has two kinds of failure.
+ *
+ * Refused before any effect is performed, so none of the set is and none of
+ * its action names counts against a later set:
+ *
+ * - the deck has stopped, so every set is refused, an empty one too (a run
+ *   that settles after `stop` does nothing instead);
+ * - an effect shows a page no page has;
+ * - an effect fires a different action under a name the deck already fires,
+ *   or one earlier in the same set;
+ * - while a press is worked out: `state(...)` made in the press (UI state
+ *   made while pressing), or a press function that throws.
+ *
+ * Thrown once the effects ahead of it have been performed; the effects after
+ * it are not:
+ *
+ * - a message to a state that has no such message, or whose handler or
+ *   `expires` throws;
+ * - an action whose `expect` throws, or whose expected change names a source
+ *   whose name another source or feed of the deck already has (the action
+ *   starts no run).
+ *
+ * A test rethrows these to its author; a surface on the device logs them and
+ * goes on. A run's follow-on effects cannot throw to a caller: the first kind
+ * is logged and drops the whole set, the second is logged as
+ * `the run of <action>: <why>` (see {@link MountOptions.log}).
+ *
+ * `read` has its own refusals, listed on {@link MountedDeck.read}, and
+ * `pageShown` refuses a page the deck lacks.
  *
  * @public
  */
@@ -188,7 +215,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left. A place with no key does nothing.
-   * @throws Error after `stop`, when the key has a `down`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
+   * @throws Error after `stop`, when the key has a `down`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   keyDown(row: number, column: number): void;
   /**
@@ -197,7 +224,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
-   * @throws Error after `stop`, when the key has the press this release performs (its `tap`, or for a hold its `hold`, else `tap`), or an `up`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
+   * @throws Error after `stop`, when the key has the press this release performs (its `tap`, or for a hold its `hold`, else `tap`), or an `up`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   keyUp(row: number, column: number): void;
   /**
@@ -210,7 +237,7 @@ export interface MountedDeck {
    * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
    *
    * @param number - The dial, 1 to 6 from the left.
-   * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
+   * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   dialUp(number: DialNumber): void;
   /**
@@ -218,7 +245,7 @@ export interface MountedDeck {
    *
    * @param number - The dial, 1 to 6 from the left.
    * @param ticks - How far, in detents: positive clockwise.
-   * @throws Error after `stop`, when the dial has a `turn`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
+   * @throws Error after `stop`, when the dial has a `turn`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   dialTurn(number: DialNumber, ticks: number): void;
   /**
@@ -226,7 +253,7 @@ export interface MountedDeck {
    * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
-   * @throws Error after `stop`, when the strip layer draws and has a `tap`, or, with no layer drawing, the touched dial has a `tap`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
+   * @throws Error after `stop`, when the strip layer draws and has a `tap`, or, with no layer drawing, the touched dial has a `tap`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   touch(slice: DialNumber): void;
   /**
@@ -261,14 +288,12 @@ export interface MountedDeck {
   /**
    * Perform effects as a press does: the same checks, in the same order,
    * then each effect in turn. An action starts a run, a message changes UI
-   * state, and a page is shown. A refusal (a different action under a name
-   * the deck already fires, or a page the deck lacks) throws before any
-   * effect is performed, so none of them is, and none of their action names
-   * counts against a later press. After `stop` every set is refused, an empty
-   * one too.
+   * state, and a page is shown. What it refuses before any effect is
+   * performed, and what it throws after the effects ahead of it ran, is
+   * listed on {@link MountedDeck}.
    *
    * @param effects - What a press would give: one effect, a list, or nothing.
-   * @throws Error when a press with these effects would be refused, or after `stop`.
+   * @throws Error after `stop`, whatever the effects; for what it can throw otherwise, see {@link MountedDeck}.
    *
    * @example
    * ```ts

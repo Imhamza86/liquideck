@@ -292,9 +292,10 @@ export interface TestDeck {
    *
    * @param effects - What a press would give: one effect, a list, or nothing.
    * @returns A promise that resolves once what the effects set off has
-   * settled. Rejects, performing none of the effects, for what a press would
-   * refuse: a different action under a name the deck already fires, or a
-   * page the deck lacks.
+   * settled. Rejects for the same reasons the mounted deck's `perform` throws,
+   * listed on {@link @liquideck/core#MountedDeck}. A rejection before any
+   * effect is performed leaves none of them performed; one after some effects
+   * ran leaves the actions among them in `fired`.
    *
    * @example
    * ```ts
