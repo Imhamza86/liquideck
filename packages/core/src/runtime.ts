@@ -77,7 +77,7 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Where the deck logs, one whole line each, in one of four forms:
+   * Where the deck logs, one whole line each, in one of five forms:
    *
    * - a polled source's failed fetch or a feed's failed connection, once per
    *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
@@ -87,7 +87,10 @@ export interface MountOptions {
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
-   *   rejection said.
+   *   rejection said;
+   * - a run's follow-on effects, refused or failing: the refusal, which names
+   *   the run, or `the run of <action>: <why>`, where `<why>` is the error a
+   *   follow-on message's handler threw.
    *
    * Left out, the console's error stream.
    */
@@ -185,7 +188,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left. A place with no key does nothing.
-   * @throws Error after `stop`, when the key has a `down`.
+   * @throws Error after `stop`, when the key has a `down`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
    */
   keyDown(row: number, column: number): void;
   /**
@@ -194,7 +197,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
-   * @throws Error after `stop`, when the key has the `tap` (quick) or `hold` (held) this release performs, or an `up`, whatever it returns.
+   * @throws Error after `stop`, when the key has the press this release performs (its `tap`, or for a hold its `hold`, else `tap`), or an `up`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
    */
   keyUp(row: number, column: number): void;
   /**
@@ -207,7 +210,7 @@ export interface MountedDeck {
    * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
    *
    * @param number - The dial, 1 to 6 from the left.
-   * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns.
+   * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
    */
   dialUp(number: DialNumber): void;
   /**
@@ -215,7 +218,7 @@ export interface MountedDeck {
    *
    * @param number - The dial, 1 to 6 from the left.
    * @param ticks - How far, in detents: positive clockwise.
-   * @throws Error after `stop`, when the dial has a `turn`, whatever it returns.
+   * @throws Error after `stop`, when the dial has a `turn`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
    */
   dialTurn(number: DialNumber, ticks: number): void;
   /**
@@ -223,7 +226,7 @@ export interface MountedDeck {
    * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
-   * @throws Error after `stop`, when the strip layer draws and has a `tap`, or, with no layer drawing, the touched dial has a `tap`, whatever it returns.
+   * @throws Error after `stop`, when the strip layer draws and has a `tap`, or, with no layer drawing, the touched dial has a `tap`, whatever it returns. Before `stop` it throws when the press shows a page no page has, or fires a different action under a name the deck already fires.
    */
   touch(slice: DialNumber): void;
   /**
@@ -701,15 +704,15 @@ class Running {
   private readonly actionsByName = new Map<string, ClaimedAction>();
 
   /**
-   * Record that `effect` fires its action, if it is one, under that action's
-   * name. A name stands for one action: a different action with the same name
-   * is refused, whereas the same action again is fine.
+   * Check that `target`, an action fired at `where`, may stand for its name:
+   * a name stands for one action, so a different action under a name already
+   * claimed (in the deck or in `pending`) is refused, whereas the same action
+   * again is fine. A name not yet claimed is recorded in `pending`. This is the
+   * one copy of that rule: `admit` and `checkPresses` both call it.
    */
-  private claimActionName(effect: Do, where: string): void {
-    const target = doTarget(effect);
-    if (target.kind !== "action") return;
-    const known = this.actionsByName.get(target.name);
-    if (known === undefined) this.actionsByName.set(target.name, { target, where });
+  private claimActionName(target: ActionTarget, where: string, pending: Map<string, ClaimedAction>): void {
+    const known = this.actionsByName.get(target.name) ?? pending.get(target.name);
+    if (known === undefined) pending.set(target.name, { target, where });
     else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
   }
 
@@ -732,8 +735,8 @@ class Running {
       for (const press of presses) {
         if (press === undefined) continue;
         for (const effect of valueEffects(press)) {
-          this.claimActionName(effect, `${who.charAt(0).toLowerCase()}${who.slice(1)}`);
           const target = doTarget(effect);
+          if (target.kind === "action") this.claimActionName(target, `${who.charAt(0).toLowerCase()}${who.slice(1)}`, this.actionsByName);
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
       }
@@ -1221,8 +1224,8 @@ class Running {
           try {
             for (const effect of chained) this.performEffect(effect);
           } catch (error) {
-            // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it.
-            this.log(error instanceof Error ? error.message : String(error));
+            // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it. The effects ahead of the throwing one have already run; those after it are dropped.
+            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
           }
           this.changed();
         },
@@ -1294,9 +1297,7 @@ class Running {
     for (const effect of effects) {
       const target = doTarget(effect);
       if (target.kind === "action") {
-        const known = this.actionsByName.get(target.name) ?? fresh.get(target.name);
-        if (known === undefined) fresh.set(target.name, { target, where: what });
-        else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, what));
+        this.claimActionName(target, what, fresh);
       } else if (target.kind === "page") {
         this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
       }

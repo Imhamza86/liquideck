@@ -201,7 +201,7 @@ export interface TestDeck {
   readonly fired: readonly Fired[];
   /**
    * Every line the deck itself logged so far, in order, each one whole and
-   * in one of the four forms {@link @liquideck/core#MountOptions.log} gives,
+   * in one of the forms {@link @liquideck/core#MountOptions.log} gives,
    * such as `counts: recovered` or `complete failed: the app refused`. On
    * the device the plugin's log holds more, which never appears here: an action's console
    * output, since the test deck runs no action, and the surface's own lines

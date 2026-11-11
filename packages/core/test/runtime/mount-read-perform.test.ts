@@ -370,25 +370,37 @@ describe("a press after stop (#257)", () => {
     running.stop();
     expect(() => { running.touch(1); }).toThrow("The deck has stopped");
   });
+});
 
-  // Bug: a follow-on message whose handler threw escaped the run's then as an unhandled rejection.
-  it("logs and drops a run's follow-on message whose handler throws, with no unhandled rejection", async () => {
+describe("a run's follow-on message whose handler throws (#257)", () => {
+  // Bug: a follow-on message whose handler threw escaped the run's then as an unhandled rejection. Also guards two mutants: catching per effect (the effect after the throw still runs), and returning from the catch without calling changed().
+  it("logs it prefixed with the run, keeps the effects ahead of it, drops those after it, tells the surface, and leaves no unhandled rejection", async () => {
     const boom = state({ initial: 0, on: { go: (): number => { throw new Error("handler exploded"); } } });
     const recording = recordingWorld();
     const logged: string[] = [];
     const unhandled: unknown[] = [];
+    let changed = 0;
     const listener = (reason: unknown) => { unhandled.push(reason); };
     process.on("unhandledRejection", listener);
+    let running;
+    let before = 0;
     try {
-      const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+      running = mountDeck(
+        defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ show: () => label("x"), tap: openApp("a") }))]), page("q", [])] }),
+        { at: MONDAY, world: recording.world, log: (line) => logged.push(line), changed: () => { changed += 1; } },
+      );
       tap(running, 0, 0);
-      recording.runs[0]?.work([openApp("b"), boom.go()]);
+      before = changed;
+      recording.runs[0]?.work([openApp("b"), boom.go(), showPage("q")]);
       await flush();
       await flush();
     } finally {
       process.off("unhandledRejection", listener);
     }
     expect(unhandled).toEqual([]);
-    expect(logged).toEqual([expect.stringContaining("handler exploded")]);
+    expect(recording.runs).toHaveLength(2); // a, and b which ran ahead of the throw
+    expect(running.page).toBe("p"); // showPage("q") after the throw was dropped
+    expect(logged).toEqual(["the run of openApp: handler exploded"]);
+    expect(changed).toBeGreaterThan(before);
   });
 });

@@ -17,4 +17,4 @@ Three behaviours of the deck that already existed change with the shared path:
 - A run whose follow-on effects show a page no page has is logged and the whole set dropped.
   Before, the effects ahead of the bad page started, nothing was logged, and the refusal escaped
   the run's `then` as an unhandled rejection, which by Node's default crashes the plugin's deck worker.
-  A follow-on message whose handler throws is logged the same way, instead of escaping likewise.
+  A follow-on message whose handler throws is logged as `the run of <action>: <why>`, instead of escaping likewise; the effects ahead of it have already run, and those after it are dropped.
