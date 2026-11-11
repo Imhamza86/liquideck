@@ -160,3 +160,6 @@ docs/api/
 
 # Claude Code local configuration (auto-added)
 .claude/*.local.*
+
+# Throwaway decks the pack-dirname test writes while it runs
+packages/plugin/test/dirname-deck/.probe-*/

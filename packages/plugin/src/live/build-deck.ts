@@ -4,9 +4,11 @@
  * can be read. Describing runs in a disposable worker, never the CLI process.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compileFunction } from "node:vm";
 import { Worker } from "node:worker_threads";
 import type { DeckDescription } from "@liquideck/core";
 import { build, type Plugin } from "esbuild";
@@ -61,6 +63,106 @@ function entries(deckModule: string): Plugin {
   };
 }
 
+/**
+ * The `"type"` of the nearest `package.json` at or above a directory, or
+ * `undefined` when it has none (a typeless package, or no package). As in
+ * Node's package-scope lookup, the search stops at a `node_modules` directory,
+ * and a `package.json` that cannot be read as a file (a directory of that
+ * name, say) counts as absent.
+ */
+function packageType(dir: string, cache: Map<string, string | undefined>): string | undefined {
+  if (cache.has(dir)) return cache.get(dir);
+  let answer: string | undefined;
+  if (basename(dir) === "node_modules") {
+    answer = undefined;
+  } else {
+    let text: string | undefined;
+    try { text = readFileSync(join(dir, "package.json"), "utf8"); } catch { text = undefined; }
+    if (text === undefined) {
+      const parent = dirname(dir);
+      answer = parent === dir ? undefined : packageType(parent, cache);
+    } else {
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { parsed = undefined; } // esbuild reports an invalid package.json itself
+      const type = typeof parsed === "object" && parsed !== null && "type" in parsed ? parsed.type : undefined;
+      answer = typeof type === "string" ? type : undefined;
+    }
+  }
+  cache.set(dir, answer);
+  return answer;
+}
+
+/**
+ * Whether Node loads a file as CommonJS: `.cjs` always; `.js` by the
+ * `"type"` of its nearest `package.json`; and a `.js` in a package with no
+ * `"type"` as Node 24 does, by syntax detection, as ES module only when it
+ * does not compile as a CommonJS function body (an `import` or `export`
+ * statement, `import.meta`). Whatever the declared type, a file that does not
+ * compile as a CommonJS body is not one Node can load as CommonJS, so it is
+ * never claimed: esbuild bundles it exactly as it would without this plugin.
+ *
+ * @see https://nodejs.org/api/packages.html#determining-module-system
+ * @see https://nodejs.org/api/packages.html#syntax-detection
+ */
+function loadsAsCommonJs(file: string, source: string, cache: Map<string, string | undefined>): boolean {
+  const type = file.endsWith(".cjs") ? "commonjs" : packageType(dirname(file), cache);
+  if (type === "module") return false;
+  try {
+    compileFunction(source.replace(/^#!/, "//"), ["exports", "require", "module", "__filename", "__dirname"]);
+    return true;
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
+/**
+ * Give each CommonJS file in the bundle the `__dirname` and `__filename` Node
+ * would give it.
+ *
+ * The bundle is ESM, where those names do not exist, so a dependency that
+ * locates its own files through them (a native helper beside its wrapper, a
+ * data file) would throw once bundled. A file Node loads as CommonJS (see
+ * `loadsAsCommonJs`) whose text mentions either name has its module body
+ * wrapped in a function taking the two names as parameters, as Node's own
+ * module wrapper does, called with the absolute directory and path the file
+ * was read from on the packing machine. That is where the live build runs;
+ * the files stay where the package manager put them. A mention only in a
+ * comment or string wraps the file harmlessly.
+ *
+ * The dependency's text is otherwise untouched: the function opens on line 1
+ * and closes on a line added at the end, so every line number is kept, and
+ * only columns on line 1 move, by the width of the opening. A leading hashbang
+ * becomes a same-length `//` comment, a leading `"use strict"` stays the
+ * directive of the function body, and a top-level `return` stays legal.
+ * Reassigning a name writes the parameter, as it does under Node. A file that
+ * binds a name itself with a top-level `var` is wrapped, as Node does: the
+ * `var` redeclares the parameter and keeps its value. A top-level `let`,
+ * `const` or `class` of the name makes the body fail to compile, so Node cannot
+ * load the file; it is left as it is, and the bundle is no worse than without
+ * this plugin. A binding
+ * inside a function is that function's own. Under the wrapper, `arguments` is
+ * the wrapper's two values rather than Node's five, and `this` is the same
+ * `exports`. ES modules are untouched, as Node leaves the names
+ * undefined there, and their `import.meta.url`-derived paths are not
+ * rewritten: they resolve against the bundle. A dependency whose file is
+ * missing fails in its own read with the real path in the error.
+ */
+function moduleLocation(): Plugin {
+  const types = new Map<string, string | undefined>();
+  return {
+    name: "module-location",
+    setup(builder) {
+      builder.onLoad({ filter: /\.c?js$/, namespace: "file" }, async (args) => {
+        const source = await readFile(args.path, "utf8");
+        if (!/\b__(?:dirname|filename)\b/.test(source) || !loadsAsCommonJs(args.path, source, types)) return undefined;
+        const contents = `(function (__dirname, __filename) {${source.replace(/^#!/, "//")}\n}).call(this, ${JSON.stringify(dirname(args.path))}, ${JSON.stringify(args.path)});\n`;
+        return { contents, loader: "js", resolveDir: dirname(args.path) };
+      });
+    },
+  };
+}
+
 /** Describe without leaking top-level timers or module caches into pack/push. */
 function describe(path: string): Promise<DeckDescription> {
   return new Promise((resolveDescription, reject) => {
@@ -106,7 +208,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
       ],
       outdir: staging, bundle: true, splitting: true, platform: "node", format: "esm", target: "node24",
       jsx: "automatic", jsxImportSource: "@liquideck/core", banner: { js: REQUIRE_SHIM }, legalComments: "none", logLevel: "silent",
-      plugins: [entries(options.deckModule)],
+      plugins: [entries(options.deckModule), moduleLocation()],
     });
     const deck = await describe(join(staging, "describe.js"));
     await rm(join(staging, "describe.js"));
