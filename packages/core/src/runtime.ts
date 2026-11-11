@@ -57,7 +57,7 @@ import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
-import { expectedChangeInternals, sourceInternals, type FeedInternals } from "./source.js";
+import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
@@ -88,11 +88,12 @@ export interface MountOptions {
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
-   * - a run's follow-on effects, refused or failing: the refusal, which names
-   *   the run, or `the run of <action>: <why>`, where `<why>` is what a
-   *   follow-on effect threw once the effects ahead of it ran (a message's
-   *   handler or its state's `expires`, an action's `expect`, a source name
-   *   clash in an expected change).
+   * - a run's follow-on effects, refused or failing: the refusal as thrown,
+   *   before any of the set is performed (an unknown page, an action name
+   *   clash, an action's `expect` throwing, a source name clash in an
+   *   expected change), or `the run of <action>: <why>`, where `<why>` is what
+   *   a follow-on effect threw once the effects ahead of it ran (a message's
+   *   handler or its state's `expires`).
    *
    * Left out, the console's error stream.
    */
@@ -142,6 +143,10 @@ export interface ShownControl {
  * - an effect shows a page no page has;
  * - an effect fires a different action under a name the deck already fires,
  *   or one earlier in the same set;
+ * - an effect fires an action whose `expect` throws, or whose expected change
+ *   names a source whose name another source or feed of the deck already has
+ *   (or one an earlier effect of the set names), so no run starts, no expected
+ *   change is laid and no open run of an exclusive group is superseded;
  * - while an input finds its control and works out its press: what deck code
  *   there throws (a container's `shows` or `content` on the page showing, the
  *   strip layer's drawing for `touch`, its style included, the control's
@@ -154,11 +159,7 @@ export interface ShownControl {
  * it are not:
  *
  * - a message to a state that has no such message, or whose handler or
- *   `expires` throws;
- * - an action whose `expect` throws, or whose expected change names a source
- *   whose name another source or feed of the deck already has (the action
- *   starts no run, but for an action of an exclusive group the group's open
- *   runs have already been superseded).
+ *   `expires` throws.
  *
  * A test rethrows these to its author; a surface on the device logs them and
  * goes on. A run's follow-on effects cannot throw to a caller: the first kind
@@ -904,6 +905,20 @@ class Running {
   }
 
   /**
+   * Refuse a source whose name another source or feed of the deck already has
+   * (in the deck, or in `pending`, the names an unperformed set would add).
+   * This is the one copy of that rule: reading a source and admitting an
+   * expected change both call it, so neither leaves a name claimed by a source
+   * that was refused.
+   */
+  private refuseClashingName(source: Source<unknown>, pending?: Map<string, Source<unknown>>): void {
+    const named = this.sourceNames.get(source.name) ?? pending?.get(source.name);
+    if (named !== undefined && named !== source) {
+      throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
+    }
+  }
+
+  /**
    * What the deck knows of a source, starting its polling or connection the
    * first time it is asked. A source first read while drawing or pressing
    * is fetched or connected once that read is over, not at the next moment
@@ -914,10 +929,7 @@ class Running {
     let state = this.sourceStates.get(source);
     if (state === undefined) {
       const internals = sourceInternals(source);
-      const named = this.sourceNames.get(source.name);
-      if (named !== undefined && named !== source) {
-        throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
-      }
+      this.refuseClashingName(source);
       this.sourceNames.set(source.name, source);
       const created: SourceState = {
         source,
@@ -1168,7 +1180,11 @@ class Running {
 
   // ------------------------------------------------------------ runs
 
-  private startRun(target: ActionTarget, effect: Do): void {
+  /**
+   * Start a run of an admitted action. Everything that can refuse was decided
+   * by `admit`, which also worked out `expected`, so this only changes state.
+   */
+  private startRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const { hasPayload, payload } = doPayload(effect);
     if (target.group.exclusive) {
       for (const run of this.held) {
@@ -1176,8 +1192,7 @@ class Running {
       }
     }
     const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], finishedAt: undefined, controller: new AbortController() };
-    for (const expected of expectedChangesOf(target.expect?.(payload))) {
-      const { source, change } = expectedChangeInternals(expected);
+    for (const { source, change } of expected) {
       const overlay: Overlay = { run, source, change };
       run.overlays.push(overlay);
       const laid = this.overlays.get(source) ?? [];
@@ -1243,15 +1258,16 @@ class Running {
           if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
           const chained = effectsOf(next);
+          let admitted: (readonly ExpectedChangeInternals[])[];
           try {
-            this.admit(chained, `the run of ${run.action}`);
+            admitted = this.admit(chained, `the run of ${run.action}`);
           } catch (error) {
             this.log(error instanceof Error ? error.message : String(error));
             this.changed();
             return;
           }
           try {
-            for (const effect of chained) this.performEffect(effect);
+            this.performAdmitted(chained, admitted);
           } catch (error) {
             // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it. The effects ahead of the throwing one have already run; those after it are dropped.
             this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
@@ -1271,12 +1287,19 @@ class Running {
 
   // ------------------------------------------------------------ performing
 
-  /** Perform one `Do` that `admit` has already passed (both the press path and a run's follow-on effects call it): start a run, send a message, or show a page. */
-  private performEffect(effect: Do): void {
+  /**
+   * Perform one `Do` that `admit` has already passed (both the press path and a run's follow-on effects call it): start a run, send a message, or show a page. `expected` is what `admit` worked out for it.
+   */
+  private performEffect(effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const target: DoTarget = doTarget(effect);
-    if (target.kind === "action") this.startRun(target, effect);
+    if (target.kind === "action") this.startRun(target, effect, expected);
     else if (target.kind === "message") this.sendMessage(target.state as StateDefinition, target.handler, effect);
     else this.showPage(target.page);
+  }
+
+  /** Perform a set `admit` has passed, each effect with what `admit` worked out for it. */
+  private performAdmitted(effects: readonly Do[], expected: readonly (readonly ExpectedChangeInternals[])[]): void {
+    effects.forEach((effect, index) => { this.performEffect(effect, expected[index] ?? []); });
   }
 
   private showPage(name: string): void {
@@ -1304,34 +1327,49 @@ class Running {
    * mount's `perform` both come here.
    */
   private performEffects(effects: readonly Do[], what: string): void {
-    this.admit(effects, what);
-    for (const effect of effects) this.performEffect(effect);
+    this.performAdmitted(effects, this.admit(effects, what));
   }
 
   /**
-   * Check a set of effects whole, before any is performed: a stopped deck
-   * starts nothing, a page must exist, and an action may not share its name
-   * with a different action the deck already fires (or one earlier in the
-   * set). Only a set that passes records its action names, so a refused set
-   * claims none. Every set of effects (a press's, `perform`'s, and what a run
-   * resolves to) is admitted here. The stopped refusal is reached by presses
-   * and `perform`; a run's follow-on effects never reach it, because a run that
-   * settles after `stop` returns before admitting anything.
+   * Check a set of effects whole, before any is performed or any state
+   * changes: a stopped deck starts nothing, a page must exist, an action may
+   * not share its name with a different action the deck already fires (or one
+   * earlier in the set), its `expect` must not throw, and the sources its
+   * expected change names must not take a name another source or feed already
+   * has (or one an earlier effect of the set names). Only a set that passes
+   * records its action names, so a refused set claims none; nothing else is
+   * touched either, so a refusal leaves the runtime as it was. Every set of
+   * effects (a press's, `perform`'s, and what a run resolves to) is admitted
+   * here. The stopped refusal is reached by presses and `perform`; a run's
+   * follow-on effects never reach it, because a run that settles after `stop`
+   * returns before admitting anything.
    *
+   * @returns For each effect, the expected changes its action's `expect`
+   * gave (none for an effect that is not an action), worked out once so
+   * performing the set does not call `expect` again.
    * @throws Error naming the refusal.
    */
-  private admit(effects: readonly Do[], what: string): void {
+  private admit(effects: readonly Do[], what: string): (readonly ExpectedChangeInternals[])[] {
     if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
     const fresh = new Map<string, ClaimedAction>();
-    for (const effect of effects) {
+    const namedHere = new Map<string, Source<unknown>>();
+    const expected = effects.map((effect): readonly ExpectedChangeInternals[] => {
       const target = doTarget(effect);
-      if (target.kind === "action") {
-        this.claimActionName(target, what, fresh);
-      } else if (target.kind === "page") {
+      if (target.kind === "page") {
         this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
+        return [];
       }
-    }
+      if (target.kind !== "action") return [];
+      this.claimActionName(target, what, fresh);
+      const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
+      for (const { source } of changes) {
+        this.refuseClashingName(source, namedHere);
+        namedHere.set(source.name, source);
+      }
+      return changes;
+    });
     for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
+    return expected;
   }
 
   // ------------------------------------------------------------ containers
