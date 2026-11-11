@@ -12,9 +12,9 @@
  * @see https://esbuild.github.io/api/#platform
  */
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -24,7 +24,7 @@ import { buildDeck } from "../src/live/build-deck.js";
 
 const execFileAsync = promisify(execFile);
 
-const fixture = (name: string): string => fileURLToPath(new URL(`./dirname-deck/${name}`, import.meta.url));
+const fixture = (name: string): string => isAbsolute(name) ? name : fileURLToPath(new URL(`./dirname-deck/${name}`, import.meta.url));
 
 /**
  * Build a deck whose only job is to import one fixture dependency, and
@@ -78,9 +78,38 @@ describe("a bundled dependency's __dirname and __filename", () => {
     expect(await valueFrom("vendor-own-binding/var.cjs", outDir)).toBe(fixture("vendor-own-binding"));
   });
 
-  it("fails the build, as Node fails to load it, for a top-level const that redeclares __dirname", async () => {
-    const failure = await valueFrom("vendor-lexical/reader.cjs", outDir).then(() => "", (error: unknown) => String(error));
-    expect(failure).toMatch(/vendor-lexical[\\/]reader\.cjs:\d+:\d+: ERROR: .*already been declared/);
+  it("leaves a .cjs that declares its own __dirname unwrapped, as main does: Node cannot load it, and the bundle is no worse", async () => {
+    // Regression: wrapping it failed a build that bundled fine before ("__dirname has already been declared").
+    expect(await valueFrom("vendor-lexical/reader.cjs", outDir)).toBe("own");
+  });
+
+  it("leaves ESM syntax under a type: commonjs scope unwrapped, as main does", async () => {
+    // Regression: wrapping turned its top-level export into one inside a function ('Unexpected "export"').
+    expect(await valueFrom("vendor-commonjs-esm/reader.js", outDir)).toBe("esm");
+  });
+
+  it("gives top-level arguments the wrapper's two values, which pins a non-arrow wrapper", async () => {
+    expect(await valueFrom("vendor-arguments/reader.cjs", outDir)).toBe("2,string,string");
+  });
+
+  describe("a project's package scope stops at node_modules, as Node's does", () => {
+    let project: string;
+    beforeEach(async () => { project = await realpath(await mkdtemp(join(tmpdir(), "liquideck-scope-"))); });
+    afterEach(async () => { await rm(project, { recursive: true, force: true }); });
+
+    it("treats a file in a package with no package.json as CommonJS even in a type: module project", async () => {
+      const dep = join(project, "node_modules/dep");
+      await mkdir(dep, { recursive: true });
+      await writeFile(join(project, "package.json"), JSON.stringify({ type: "module" }));
+      await writeFile(join(dep, "side.js"), "globalThis.dirnameProbe = __dirname;\n");
+      expect(await valueFrom(join(dep, "side.js"), outDir)).toBe(dep);
+    });
+
+    it("skips a directory named package.json instead of failing the build, as Node does", async () => {
+      await mkdir(join(project, "package.json"), { recursive: true });
+      await writeFile(join(project, "reader.js"), "globalThis.dirnameProbe = __dirname;\n");
+      expect(await valueFrom(join(project, "reader.js"), outDir)).toBe(project);
+    });
   });
 
   it("leaves a name bound inside a function to that function", async () => {

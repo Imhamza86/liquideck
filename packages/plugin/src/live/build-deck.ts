@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
 import { Worker } from "node:worker_threads";
@@ -63,21 +63,30 @@ function entries(deckModule: string): Plugin {
   };
 }
 
-/** The `"type"` of the nearest `package.json` at or above a directory, or `undefined` when it has none (a typeless package, or no package). */
+/**
+ * The `"type"` of the nearest `package.json` at or above a directory, or
+ * `undefined` when it has none (a typeless package, or no package). As in
+ * Node's package-scope lookup, the search stops at a `node_modules` directory,
+ * and a `package.json` that cannot be read as a file (a directory of that
+ * name, say) counts as absent.
+ */
 function packageType(dir: string, cache: Map<string, string | undefined>): string | undefined {
   if (cache.has(dir)) return cache.get(dir);
-  let text: string | undefined;
-  try { text = readFileSync(join(dir, "package.json"), "utf8"); }
-  catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
   let answer: string | undefined;
-  if (text === undefined) {
-    const parent = dirname(dir);
-    answer = parent === dir ? undefined : packageType(parent, cache);
+  if (basename(dir) === "node_modules") {
+    answer = undefined;
   } else {
-    let parsed: unknown;
-    try { parsed = JSON.parse(text); } catch { parsed = undefined; } // esbuild reports an invalid package.json itself
-    const type = typeof parsed === "object" && parsed !== null && "type" in parsed ? parsed.type : undefined;
-    answer = typeof type === "string" ? type : undefined;
+    let text: string | undefined;
+    try { text = readFileSync(join(dir, "package.json"), "utf8"); } catch { text = undefined; }
+    if (text === undefined) {
+      const parent = dirname(dir);
+      answer = parent === dir ? undefined : packageType(parent, cache);
+    } else {
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { parsed = undefined; } // esbuild reports an invalid package.json itself
+      const type = typeof parsed === "object" && parsed !== null && "type" in parsed ? parsed.type : undefined;
+      answer = typeof type === "string" ? type : undefined;
+    }
   }
   cache.set(dir, answer);
   return answer;
@@ -88,16 +97,16 @@ function packageType(dir: string, cache: Map<string, string | undefined>): strin
  * `"type"` of its nearest `package.json`; and a `.js` in a package with no
  * `"type"` as Node 24 does, by syntax detection, as ES module only when it
  * does not compile as a CommonJS function body (an `import` or `export`
- * statement, `import.meta`).
+ * statement, `import.meta`). Whatever the declared type, a file that does not
+ * compile as a CommonJS body is not one Node can load as CommonJS, so it is
+ * never claimed: esbuild bundles it exactly as it would without this plugin.
  *
  * @see https://nodejs.org/api/packages.html#determining-module-system
  * @see https://nodejs.org/api/packages.html#syntax-detection
  */
 function loadsAsCommonJs(file: string, source: string, cache: Map<string, string | undefined>): boolean {
-  if (file.endsWith(".cjs")) return true;
-  const type = packageType(dirname(file), cache);
+  const type = file.endsWith(".cjs") ? "commonjs" : packageType(dirname(file), cache);
   if (type === "module") return false;
-  if (type === "commonjs") return true;
   try {
     compileFunction(source.replace(/^#!/, "//"), ["exports", "require", "module", "__filename", "__dirname"]);
     return true;
@@ -127,10 +136,11 @@ function loadsAsCommonJs(file: string, source: string, cache: Map<string, string
  * becomes a same-length `//` comment, a leading `"use strict"` stays the
  * directive of the function body, and a top-level `return` stays legal.
  * Reassigning a name writes the parameter, as it does under Node. A file that
- * binds a name itself is wrapped all the same, because that is what Node does:
- * a top-level `var` redeclares the parameter and keeps its value, and a
- * top-level `let`, `const` or `class` fails the build with esbuild's
- * duplicate-declaration error, as Node fails to load such a file. A binding
+ * binds a name itself with a top-level `var` is wrapped, as Node does: the
+ * `var` redeclares the parameter and keeps its value. A top-level `let`,
+ * `const` or `class` of the name makes the body fail to compile, so Node cannot
+ * load the file; it is left as it is, and the bundle is no worse than without
+ * this plugin. A binding
  * inside a function is that function's own. Under the wrapper, `arguments` is
  * the wrapper's two values rather than Node's five, and `this` is the same
  * `exports`. ES modules are untouched, as Node leaves the names
