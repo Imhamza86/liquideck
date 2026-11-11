@@ -131,10 +131,8 @@ export interface ShownControl {
  * frames from, and what it may ask of the deck without a control (a
  * source's reading, effects to perform).
  *
- * ## What a press, `perform` or a run's follow-on effects can refuse or throw
- *
- * A press, `perform` and the effects a run resolves to all go through one
- * path, which has two kinds of failure.
+ * What a press, `perform` or a run's follow-on effects can refuse or throw:
+ * all three go through one path, which has two kinds of failure.
  *
  * Refused before any effect is performed, so none of the set is and none of
  * its action names counts against a later set:
@@ -144,8 +142,12 @@ export interface ShownControl {
  * - an effect shows a page no page has;
  * - an effect fires a different action under a name the deck already fires,
  *   or one earlier in the same set;
- * - while a press is worked out: `state(...)` made in the press (UI state
- *   made while pressing), or a press function that throws.
+ * - while an input finds its control and works out its press: what deck code
+ *   there throws (a container's `shows` or `content` on the page showing, the
+ *   strip layer's drawing for `touch`, the control's `read`, a press
+ *   function), `state(...)` made in any of it (UI state made while drawing or
+ *   pressing), or a source read there under a name another source or feed of
+ *   the deck already has.
  *
  * Thrown once the effects ahead of it have been performed; the effects after
  * it are not:
@@ -154,7 +156,8 @@ export interface ShownControl {
  *   `expires` throws;
  * - an action whose `expect` throws, or whose expected change names a source
  *   whose name another source or feed of the deck already has (the action
- *   starts no run).
+ *   starts no run, but for an action of an exclusive group the group's open
+ *   runs have already been superseded).
  *
  * A test rethrows these to its author; a surface on the device logs them and
  * goes on. A run's follow-on effects cannot throw to a caller: the first kind
@@ -224,7 +227,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
-   * @throws Error after `stop`, when the key has the press this release performs (its `tap`, or for a hold its `hold`, else `tap`), or an `up`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
+   * @throws Error after `stop`, when the key has the press this release performs (its `tap`, or for a hold its `hold`, else `tap`), or an `up`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}. The press and the `up` are two sets, admitted in turn: a refused `up` leaves the press's effects performed, and a press that throws leaves `up` unperformed.
    */
   keyUp(row: number, column: number): void;
   /**
