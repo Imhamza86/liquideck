@@ -206,7 +206,7 @@ describe("what the layout refuses", () => {
 
   it("refuses a press function that shows a page no page has, when pressed", () => {
     const running = mount(oneKey(key({ show: () => null, tap: (): Do => showPage("nowhere") })));
-    expect(() => { tap(running, 0, 0); }).toThrow('A press shows the page "nowhere"');
+    expect(() => { tap(running, 0, 0); }).toThrow('The key at p 0,0 shows the page "nowhere"');
   });
 
   it("refuses a page the device shows that the deck lacks", () => {

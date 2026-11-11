@@ -54,8 +54,10 @@ import {
   type Connection,
   type Deck,
   type DialNumber,
+  type Effects,
   type Feed,
   type MountedDeck,
+  type Reading,
   type RunRequest,
   type ShownControl,
   type Source,
@@ -93,7 +95,7 @@ export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Servin
 }
 
 /**
- * An action a press fired; the test deck records it and runs nothing.
+ * An action a press or `perform` fired; the test deck records it and runs nothing.
  *
  * @public
  */
@@ -101,7 +103,7 @@ export interface Fired {
   /** The action's name, its key in its group. */
   readonly action: string;
   /**
-   * The payload the press gave the action, untyped because `fired` lists
+   * The payload the effect gave the action, untyped because `fired` lists
    * every action of the deck; compare it with `toEqual`. Absent for an
    * action given none.
    */
@@ -195,11 +197,11 @@ export interface TestDeck {
   flipTo(page: string): Promise<void>;
   /** The device was replugged: every control shows again, every polled source is fetched again and every feed connected again. */
   replug(): Promise<void>;
-  /** Every action presses fired so far, in order; none of them ran. */
+  /** Every action fired so far, by a press or by `perform`, in order; none of them ran. */
   readonly fired: readonly Fired[];
   /**
    * Every line the deck itself logged so far, in order, each one whole and
-   * in one of the four forms {@link @liquideck/core#MountOptions.log} gives,
+   * in one of the forms {@link @liquideck/core#MountOptions.log} gives,
    * such as `counts: recovered` or `complete failed: the app refused`. On
    * the device the plugin's log holds more, which never appears here: an action's console
    * output, since the test deck runs no action, and the surface's own lines
@@ -256,6 +258,52 @@ export interface TestDeck {
    * Rejects with a TypeError for a polled source.
    */
   disconnect(feed: Feed<unknown>): Promise<void>;
+  /**
+   * A source's reading now, exactly what a key that reads it gets from
+   * `view.data`: its data with open expected changes laid over it, whether
+   * it is stale, whether a change is expected, and the missing secret; see
+   * {@link @liquideck/core#View.data}. A polled source the test has not served
+   * reads `value: undefined` and `stale: false`, or `stale: true` with its
+   * `missingSecret` when a secret it declares is in `missingSecrets`; a feed
+   * with no events emitted reads `value: []` once connected. The
+   * source need not be read by any key of the deck, so a test of a source
+   * and its actions needs no key. The first read starts the source, as a
+   * key's would, and the deck then sees what the test served.
+   *
+   * @typeParam Data - The source's data; for a feed, its kept events, each stamped.
+   * @param source - The polled source or feed.
+   * @returns The reading, after waiting for what the call started to settle.
+   * Rejects with an `Error` when another source or feed of the deck has the
+   * source's name.
+   *
+   * @example
+   * ```ts
+   * const deck = await startDeck(myDeck, { at: AT, data: [serving(tasks, { overdue: 2 })] });
+   * expect((await deck.read(tasks)).value).toEqual({ overdue: 2 });
+   * ```
+   */
+  read<Data>(source: Source<Data>): Promise<Reading<Data>>;
+  /**
+   * Perform effects as a press does, with no control to press: the same
+   * checks, then each effect in turn. An action is recorded in `fired` and
+   * stays open with its expected change laid over the data, like a pressed
+   * key's, until `failRun` or the source reports; a message changes UI
+   * state; a page is shown.
+   *
+   * @param effects - What a press would give: one effect, a list, or nothing.
+   * @returns A promise that resolves once what the effects set off has
+   * settled. Rejects for the same reasons the mounted deck's `perform` throws,
+   * listed on {@link @liquideck/core#MountedDeck}. A rejection before any
+   * effect is performed leaves none of them performed; one after some effects
+   * ran leaves the actions among them in `fired`.
+   *
+   * @example
+   * ```ts
+   * await deck.perform(complete("task-1"));
+   * expect(deck.fired).toEqual([{ action: "complete", payload: "task-1" }]);
+   * ```
+   */
+  perform(effects: Effects): Promise<void>;
   /**
    * The oldest open run of this action fails; its expected change drops.
    *
@@ -655,6 +703,12 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       await act(() => { world.serve(source, data); });
     },
     fail: (source, message) => act(() => { world.fail(source, message); }),
+    read: async (source) => {
+      running.read(source);
+      await settle(running, world);
+      return running.read(source);
+    },
+    perform: (effects) => act(() => { running.perform(effects); }),
     emit: async (feed, event) => {
       world.refusePolled(feed, "emit");
       await settleExpecting(feed);

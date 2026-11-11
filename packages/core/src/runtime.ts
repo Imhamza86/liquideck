@@ -77,7 +77,7 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Where the deck logs, one whole line each, in one of four forms:
+   * Where the deck logs, one whole line each, in one of five forms:
    *
    * - a polled source's failed fetch or a feed's failed connection, once per
    *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
@@ -87,7 +87,12 @@ export interface MountOptions {
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
-   *   rejection said.
+   *   rejection said;
+   * - a run's follow-on effects, refused or failing: the refusal, which names
+   *   the run, or `the run of <action>: <why>`, where `<why>` is what a
+   *   follow-on effect threw once the effects ahead of it ran (a message's
+   *   handler or its state's `expires`, an action's `expect`, a source name
+   *   clash in an expected change).
    *
    * Left out, the console's error stream.
    */
@@ -122,12 +127,46 @@ export interface ShownControl {
 }
 
 /**
- * A running deck, as a surface drives it.
+ * A running deck: what a surface drives through control inputs and draws
+ * frames from, and what it may ask of the deck without a control (a
+ * source's reading, effects to perform).
  *
- * An input may throw a refusal (UI state made while pressing, a press that
- * shows a page no page has, a page the device named that the deck lacks).
- * A test rethrows it to its author; a surface on the device logs it and
- * goes on.
+ * What a press, `perform` or a run's follow-on effects can refuse or throw:
+ * all three go through one path, which has two kinds of failure.
+ *
+ * Refused before any effect is performed, so none of the set is and none of
+ * its action names counts against a later set:
+ *
+ * - the deck has stopped, so every set is refused, an empty one too (a run
+ *   that settles after `stop` does nothing instead);
+ * - an effect shows a page no page has;
+ * - an effect fires a different action under a name the deck already fires,
+ *   or one earlier in the same set;
+ * - while an input finds its control and works out its press: what deck code
+ *   there throws (a container's `shows` or `content` on the page showing, the
+ *   strip layer's drawing for `touch`, its style included, the control's
+ *   `read`, a press function), `state(...)` made in any of it but `content`
+ *   itself (UI state made while drawing or pressing; the function of the view
+ *   that `content` may return is drawing), or a source read there under a name
+ *   another source or feed of the deck already has.
+ *
+ * Thrown once the effects ahead of it have been performed; the effects after
+ * it are not:
+ *
+ * - a message to a state that has no such message, or whose handler or
+ *   `expires` throws;
+ * - an action whose `expect` throws, or whose expected change names a source
+ *   whose name another source or feed of the deck already has (the action
+ *   starts no run, but for an action of an exclusive group the group's open
+ *   runs have already been superseded).
+ *
+ * A test rethrows these to its author; a surface on the device logs them and
+ * goes on. A run's follow-on effects cannot throw to a caller: the first kind
+ * is logged and drops the whole set, the second is logged as
+ * `the run of <action>: <why>` (see {@link MountOptions.log}).
+ *
+ * `read` has its own refusals, listed on {@link MountedDeck.read}, and
+ * `pageShown` refuses a page the deck lacks.
  *
  * @public
  */
@@ -180,6 +219,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left. A place with no key does nothing.
+   * @throws Error after `stop`, when the key has a `down`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   keyDown(row: number, column: number): void;
   /**
@@ -188,6 +228,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
+   * @throws Error after `stop`, when the key has the press this release performs (its `tap`, or for a hold its `hold`, else `tap`), or an `up`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}. The press and the `up` are two sets, admitted in turn: a refused `up` leaves the press's effects performed, and a press that throws leaves `up` unperformed.
    */
   keyUp(row: number, column: number): void;
   /**
@@ -200,6 +241,7 @@ export interface MountedDeck {
    * A dial came up: a press when it was down for less than `HOLD_MS`, else a hold.
    *
    * @param number - The dial, 1 to 6 from the left.
+   * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   dialUp(number: DialNumber): void;
   /**
@@ -207,6 +249,7 @@ export interface MountedDeck {
    *
    * @param number - The dial, 1 to 6 from the left.
    * @param ticks - How far, in detents: positive clockwise.
+   * @throws Error after `stop`, when the dial has a `turn`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   dialTurn(number: DialNumber, ticks: number): void;
   /**
@@ -214,6 +257,7 @@ export interface MountedDeck {
    * while it draws, else that dial's `tap`.
    *
    * @param slice - The dial whose slice was touched, 1 to 6 from the left.
+   * @throws Error after `stop`, when the strip layer draws and has a `tap`, or, with no layer drawing, the touched dial has a `tap`, whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
    */
   touch(slice: DialNumber): void;
   /**
@@ -223,6 +267,44 @@ export interface MountedDeck {
    * @throws Error when no page of the deck has that name.
    */
   pageShown(name: string): void;
+  /**
+   * A source's reading now, exactly what {@link View.data} gives a key that
+   * reads it: the data with open expected changes laid over it, whether it
+   * is stale, whether a change is expected, and the secret it lacks. The
+   * first ask starts the source, whoever asks first (a key's read or this),
+   * so the deck fetches or connects once. Once started, the source is
+   * fetched on its cadence, or kept connected, until `stop`, whether or not
+   * a key reads it.
+   *
+   * @typeParam Data - The source's data; for a feed, its kept events, each stamped.
+   * @param source - The source or feed, whether or not any key reads it.
+   * @returns The reading at the deck clock. On the first ask, before the
+   * source has answered, `value` is `undefined` and `stale` is `false`.
+   * @throws Error when another source or feed of the deck already has the source's name, or after `stop`.
+   *
+   * @example
+   * ```ts
+   * const reading = running.read(tasks);
+   * if (reading.stale) console.log("tasks: the last refresh failed");
+   * ```
+   */
+  read<Data>(source: Source<Data>): Reading<Data>;
+  /**
+   * Perform effects as a press does: the same checks, in the same order,
+   * then each effect in turn. An action starts a run, a message changes UI
+   * state, and a page is shown. What it refuses before any effect is
+   * performed, and what it throws after the effects ahead of it ran, is
+   * listed on {@link MountedDeck}.
+   *
+   * @param effects - What a press would give: one effect, a list, or nothing.
+   * @throws Error after `stop`, whatever the effects; for what it can throw otherwise, see {@link MountedDeck}.
+   *
+   * @example
+   * ```ts
+   * running.perform([openUrl("https://example.com/inbox"), showPage("home")]);
+   * ```
+   */
+  perform(effects: Effects): void;
   /**
    * A control came into view on the device; its image is in the next frame
    * whether or not it changed.
@@ -265,6 +347,11 @@ export interface MountedDeck {
    * Signal abort to every open run and close every connection. Does not
    * wait for action executions to settle: `openRuns` continues to count
    * them until the world reports their outcomes.
+   *
+   * Once stopped, the deck refuses `read`, every `perform` (an empty one
+   * too) and every input that reaches a press, even one that gives
+   * no effects: each throws. `pageShown`, `advanceTo` and `frame` go on
+   * working.
    */
   stop(): void;
 }
@@ -415,6 +502,12 @@ const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
   `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
     name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
   }`;
+
+/** The action the deck first saw fire under a name, and where, so a different action under that name is refused and says who fired the first. */
+interface ClaimedAction {
+  readonly target: ActionTarget;
+  readonly where: string;
+}
 
 /** Whether effects are a list rather than one `Do`. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);
@@ -637,18 +730,18 @@ class Running {
   }
 
   /** The action each name stands for, and where it was first seen fired. */
-  private readonly actionsByName = new Map<string, { readonly target: ActionTarget; readonly where: string }>();
+  private readonly actionsByName = new Map<string, ClaimedAction>();
 
   /**
-   * Record that `effect` fires its action, if it is one, under that action's
-   * name. A name stands for one action: a different action with the same name
-   * is refused, whereas the same action again is fine.
+   * Check that `target`, an action fired at `where`, may stand for its name:
+   * a name stands for one action, so a different action under a name already
+   * claimed (in the deck or in `pending`) is refused, whereas the same action
+   * again is fine. A name not yet claimed is recorded in `pending`. This is the
+   * one copy of that rule: `admit` and `checkPresses` both call it.
    */
-  private claimActionName(effect: Do, where: string): void {
-    const target = doTarget(effect);
-    if (target.kind !== "action") return;
-    const known = this.actionsByName.get(target.name);
-    if (known === undefined) this.actionsByName.set(target.name, { target, where });
+  private claimActionName(target: ActionTarget, where: string, pending: Map<string, ClaimedAction>): void {
+    const known = this.actionsByName.get(target.name) ?? pending.get(target.name);
+    if (known === undefined) pending.set(target.name, { target, where });
     else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
   }
 
@@ -671,8 +764,8 @@ class Running {
       for (const press of presses) {
         if (press === undefined) continue;
         for (const effect of valueEffects(press)) {
-          this.claimActionName(effect, `${who.charAt(0).toLowerCase()}${who.slice(1)}`);
           const target = doTarget(effect);
+          if (target.kind === "action") this.claimActionName(target, `${who.charAt(0).toLowerCase()}${who.slice(1)}`, this.actionsByName);
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
       }
@@ -1151,13 +1244,18 @@ class Running {
           this.finishRun(run);
           const chained = effectsOf(next);
           try {
-            for (const effect of chained) this.claimActionName(effect, `the run of ${run.action}`);
+            this.admit(chained, `the run of ${run.action}`);
           } catch (error) {
             this.log(error instanceof Error ? error.message : String(error));
             this.changed();
             return;
           }
-          for (const effect of chained) this.performEffect(effect);
+          try {
+            for (const effect of chained) this.performEffect(effect);
+          } catch (error) {
+            // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it. The effects ahead of the throwing one have already run; those after it are dropped.
+            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
+          }
           this.changed();
         },
         (error: unknown) => {
@@ -1173,15 +1271,12 @@ class Running {
 
   // ------------------------------------------------------------ performing
 
-  /** Perform one `Do`: start a run, send a message, or show a page. */
+  /** Perform one `Do` that `admit` has already passed (both the press path and a run's follow-on effects call it): start a run, send a message, or show a page. */
   private performEffect(effect: Do): void {
     const target: DoTarget = doTarget(effect);
     if (target.kind === "action") this.startRun(target, effect);
     else if (target.kind === "message") this.sendMessage(target.state as StateDefinition, target.handler, effect);
-    else {
-      this.refuseUnknownPage(target.page, "A press");
-      this.showPage(target.page);
-    }
+    else this.showPage(target.page);
   }
 
   private showPage(name: string): void {
@@ -1199,9 +1294,44 @@ class Running {
       const it = read === undefined ? (undefined as It) : read(view);
       return effectsOf(typeof press === "function" ? press(it, view) : press);
     });
-    // All are checked before any is performed, so a refused press does nothing.
-    for (const effect of effects) this.claimActionName(effect, what);
+    this.performEffects(effects, what);
+  }
+
+  /**
+   * Perform a press's effects in order. All are checked before any is
+   * performed, so a refused press does nothing. This is the one path from
+   * effects to runs, messages and page changes: a control's press and the
+   * mount's `perform` both come here.
+   */
+  private performEffects(effects: readonly Do[], what: string): void {
+    this.admit(effects, what);
     for (const effect of effects) this.performEffect(effect);
+  }
+
+  /**
+   * Check a set of effects whole, before any is performed: a stopped deck
+   * starts nothing, a page must exist, and an action may not share its name
+   * with a different action the deck already fires (or one earlier in the
+   * set). Only a set that passes records its action names, so a refused set
+   * claims none. Every set of effects (a press's, `perform`'s, and what a run
+   * resolves to) is admitted here. The stopped refusal is reached by presses
+   * and `perform`; a run's follow-on effects never reach it, because a run that
+   * settles after `stop` returns before admitting anything.
+   *
+   * @throws Error naming the refusal.
+   */
+  private admit(effects: readonly Do[], what: string): void {
+    if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
+    const fresh = new Map<string, ClaimedAction>();
+    for (const effect of effects) {
+      const target = doTarget(effect);
+      if (target.kind === "action") {
+        this.claimActionName(target, what, fresh);
+      } else if (target.kind === "page") {
+        this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
+      }
+    }
+    for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
   }
 
   // ------------------------------------------------------------ containers
@@ -1539,6 +1669,11 @@ class Running {
       dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
       touch: (slice) => { self.touch(slice); },
       pageShown: (name) => { self.pageShown(name); },
+      read: (source) => {
+        if (self.stopped) throw new Error("The deck has stopped, so it reads nothing.");
+        return self.view(undefined).data(source);
+      },
+      perform: (effects) => { self.performEffects(effectsOf(effects), "the mount's perform"); },
       appeared: (control) => {
         const id = controlId(control);
         self.hidden.delete(id);

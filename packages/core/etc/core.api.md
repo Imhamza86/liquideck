@@ -490,6 +490,8 @@ export interface MountedDeck {
     readonly openRuns: number;
     readonly page: string;
     pageShown(name: string): void;
+    perform(effects: Effects): void;
+    read<Data>(source: Source<Data>): Reading<Data>;
     replugged(): void;
     stop(): void;
     readonly stripLayer: ShownControl;

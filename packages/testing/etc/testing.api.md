@@ -7,7 +7,9 @@
 import { Action } from '@liquideck/core';
 import { Deck } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
+import { Effects } from '@liquideck/core';
 import { Feed } from '@liquideck/core';
+import { Reading } from '@liquideck/core';
 import { ShownControl } from '@liquideck/core';
 import { Source } from '@liquideck/core';
 
@@ -73,6 +75,8 @@ export interface TestDeck {
     key(row: number, column: number): TestKey;
     readonly logged: readonly string[];
     readonly page: string;
+    perform(effects: Effects): Promise<void>;
+    read<Data>(source: Source<Data>): Promise<Reading<Data>>;
     replug(): Promise<void>;
     serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
     readonly strip: TestStrip;
