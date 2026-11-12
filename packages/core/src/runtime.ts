@@ -244,10 +244,10 @@ export interface MountedDeck {
    * whatever changed since. In a container's area the control is the
    * showing, so a release in the same showing finishes the key pressed though
    * the content has since built it anew or laid another key there. Where
-   * another control sits by now, or nothing sits there now, or the down found nothing to press, or its
-   * `read` threw, the release performs nothing. A release with no down (its
-   * down came before the deck started, or was already released) is a tap of the key there now, given
-   * what it reads now.
+   * another control sits by now, or nothing sits there now, or the down found
+   * nothing to press, or its `read` threw, the release performs nothing. A
+   * release with no down (its down came before the deck started, or was
+   * already released) is a tap of the key there now, given what it reads now.
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
