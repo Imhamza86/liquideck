@@ -50,7 +50,7 @@
 import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { isMoving } from "./draw/motion.js";
+import { isMoving, poseSignature } from "./draw/motion.js";
 import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
@@ -622,8 +622,10 @@ interface Cell {
 interface Rendered {
   readonly styled: Node | null;
   readonly layer: Node | null;
-  /** The moment animations were evaluated at, or `undefined` for a still tree. */
+  /** The moment a moving tree was evaluated at, or `undefined` for a still tree. */
   readonly at: number | undefined;
+  /** Where a still tree's animations rested at the clock; empty for a moving tree. */
+  readonly rest: string;
   readonly image: string;
 }
 
@@ -1772,13 +1774,16 @@ class Running {
       const last = this.rendered.get(id);
       const moves = isMoving(styled, now) || isMoving(layer, now);
       const at = moves ? movingAt : undefined;
+      // A still tree is drawn where motion rests its animations at the clock (a finished
+      // one-shot at its second end); it is redrawn when they rest elsewhere than last time.
+      const rest = moves ? "" : poseSignature(styled, now) + "|" + poseSignature(layer, now);
       let image: string;
-      if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
+      if (last?.styled === styled && last.layer === layer && last.at === at && last.rest === rest) image = last.image;
       else {
-        const moment = at === undefined ? undefined : new Date(at);
+        const moment = new Date(at ?? this.clock);
         const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
         image = svgDataUrl(svg);
-        this.rendered.set(id, { styled, layer, at, image });
+        this.rendered.set(id, { styled, layer, at, rest, image });
       }
       if (this.hidden.has(id)) continue;
       if (this.resend.has(id) || last?.image !== image) {

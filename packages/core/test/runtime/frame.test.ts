@@ -157,6 +157,64 @@ describe("a frame", () => {
   });
 });
 
+/** The SVG a frame drew for the key at 0,0, decoded from its data URL. */
+const drawnKey = (frame: { readonly changed: readonly { readonly control: Control; readonly image: string }[] }): string => {
+  const image = frame.changed.find(({ control }) => control.kind === "key")?.image ?? "";
+  return new TextDecoder().decode(Uint8Array.from(atob(image.slice(image.indexOf(",") + 1)), (c) => c.charCodeAt(0)));
+};
+
+/** The `g` an animation was drawn as, in the SVG of a key showing only it. */
+const poseOf = (animation: Node): string => {
+  const svg = drawnKey(mount(oneKey(key({ show: () => animation }))).frame());
+  return /<g[^>]*>/u.exec(svg)?.[0] ?? "";
+};
+
+/** Ten seconds before the deck clock: a one-shot started then, lasting a second, has finished. */
+const LONG_AGO = new Date(MONDAY.getTime() - 10_000);
+
+/**
+ * @see draw/motion.ts: a one-shot holds its first end until `start`, then its
+ * second end; a periodic animation holds its first end before `start`; with
+ * neither `period` nor `duration` it holds its first end.
+ */
+describe("a still tree", () => {
+  const finished = { type: "animate", start: LONG_AGO, duration: 1_000, children: [label("x")] } as const;
+
+  it("draws a finished one-shot slide at its second end (#327)", () => {
+    expect(poseOf({ ...finished, translate: [[0, 0], [0, 100]] })).toBe('<g transform="translate(0 100)">');
+  });
+
+  it("draws a finished one-shot rotation, scale and opacity at their second ends", () => {
+    expect(poseOf({ ...finished, rotate: [0, 90] })).toBe('<g transform="rotate(90 72 72)">');
+    expect(poseOf({ ...finished, scale: [1, 2] })).toBe('<g transform="translate(72 72) scale(2) translate(-72 -72)">');
+    expect(poseOf({ ...finished, opacity: [1, 0.25] })).toBe('<g opacity="0.25">');
+  });
+
+  it("draws a finished zero-length one-shot at its second end", () => {
+    expect(poseOf({ ...finished, duration: 0, translate: [[0, 0], [0, 100]] })).toBe('<g transform="translate(0 100)">');
+  });
+
+  it("draws a one-shot that has not started, one that never starts, a periodic one before its start, and a motionless one at their first ends", () => {
+    const slide = { translate: [[0, 0], [0, 100]], children: [label("x")] } as const;
+    const soon = new Date(MONDAY.getTime() + 60_000);
+    const first = '<g transform="translate(0 0)">';
+    expect(poseOf({ type: "animate", start: soon, duration: 1_000, ...slide })).toBe(first);
+    expect(poseOf({ type: "animate", duration: 1_000, ...slide })).toBe(first);
+    expect(poseOf({ type: "animate", start: soon, period: 1_000, ...slide })).toBe(first);
+    expect(poseOf({ type: "animate", ...slide })).toBe(first);
+  });
+
+  it("redraws a one-shot that ran its whole course between two frames, though no frame saw it move", () => {
+    const soon = new Date(MONDAY.getTime() + 60_000);
+    const running = mount(oneKey(key({ show: () => ({ type: "animate", start: soon, duration: 1_000, translate: [[0, 0], [0, 100]], children: [label("x")] }) })));
+    expect(drawnKey(running.frame())).toContain("translate(0 0)");
+    running.advanceTo(new Date(soon.getTime() + 10_000));
+    const next = running.frame();
+    expect(next.moving).toBe(false);
+    expect(drawnKey(next)).toContain("translate(0 100)");
+  });
+});
+
 describe("a key's presses", () => {
   const pressing = () => {
     const recording = recordingWorld();

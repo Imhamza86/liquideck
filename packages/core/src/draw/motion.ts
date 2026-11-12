@@ -76,3 +76,18 @@ export function isMoving(tree: Node | null, now: Date): boolean {
   if (tree.type === "animate" && progressAt(tree, now).moving) return true;
   return (tree.children ?? []).some((child) => typeof child !== "string" && isMoving(child, now));
 }
+
+/**
+ * Where every animation in a tree rests or moves at a moment, as one string:
+ * what tells a still tree whose animations have since settled elsewhere from
+ * the one drawn before, though neither was moving when it was drawn.
+ *
+ * @param tree - A finished tree, or `null`.
+ * @param now - The deck clock.
+ * @returns The animations' progress in tree order; equal strings draw equal.
+ */
+export function poseSignature(tree: Node | null, now: Date): string {
+  if (tree === null) return "";
+  const own = tree.type === "animate" ? `${String(progressAt(tree, now).at)};` : "";
+  return own + (tree.children ?? []).map((child) => (typeof child === "string" ? "" : poseSignature(child, now))).join("");
+}
