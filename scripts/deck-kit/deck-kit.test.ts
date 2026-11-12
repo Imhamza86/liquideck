@@ -327,10 +327,19 @@ describe("what deck-kit teaches about text colour and a list of effects", () => 
     expect(skill).toMatch(/label, a smaller size or dimming/i);
   });
 
-  it("build-a-key says a list of effects starts each and does not wait, and that a later step which must wait is the run's follow-on", async () => {
+  it("build-a-key says a list of effects starts each and does not wait, and that a later step which must wait is the action's follow-on, given with whenWorked", async () => {
     const skill = (await readPlugin(ROOT)).markdown.get(`${PLUGIN_DIR}/skills/build-a-key/SKILL.md`) ?? "";
     expect(skill).toMatch(/does not wait for the one before/i);
-    expect(skill).toMatch(/run returns the follow-on/i);
+    expect(skill).toMatch(/that action's follow-on, given with `whenWorked`/i);
+  });
+
+  it("teaches one way for a step to wait on a run: the follow-on, never a run that returns a message passed in its payload", async () => {
+    const { markdown } = await readPlugin(ROOT);
+    for (const skill of ["the-model", "build-a-key"]) {
+      const text = markdown.get(`${PLUGIN_DIR}/skills/${skill}/SKILL.md`) ?? "";
+      expect(text).toMatch(/whenWorked/);
+      expect(text).not.toMatch(/follow-on is returned by the run|run returns the follow-on/i);
+    }
   });
 });
 

@@ -268,7 +268,7 @@ export const cascadeRow = container({
         return [
           key({ show: () => <Words text={task.title} /> }),
           key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
-          key({ show: () => word("Open", GREY), tap: [openTask(task.id), cascade.close()] }),
+          key({ show: () => word("Open", GREY), tap: openTask(task.id).whenWorked(cascade.close()) }),
           key({ show: () => word("Back", GREY), tap: touching(chosen.back()) }),
         ];
       }
@@ -296,13 +296,32 @@ they change, with `defineActions`, which names each by its key.
   own failures: the plugin's log on the device, the browser's console in
   the simulator. Write what helps debug the run; never a secret's value.
 - What it resolves to is performed next, once the run has worked. That is how
-  an action chains one from another group, and how a step that must wait for
-  the run (ending a mode after a key press has worked) is done: a list of
-  effects in a press starts each without waiting, so the follow-on is returned
-  by the run.
+  an action chains one from another group.
 - A group's options are given once: `secrets` for every action in it, and
   `exclusive: true`, under which a run of any action in the group aborts the
   run before it.
+
+**A step that waits for a run.** A list of effects in a press starts each in
+turn and does not wait for the one before. A step that must wait until an
+action's run has worked, such as ending a mode once the keys that leave a call
+were sent, is that action's follow-on, given by the press with `whenWorked`.
+The cascade's Open closes the row once the task has opened, and keeps it when
+OmniFocus cannot open it:
+
+From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
+
+```tsx
+          key({ show: () => word("Open", GREY), tap: openTask(task.id).whenWorked(cascade.close()) }),
+```
+
+The follow-on is performed once the run has worked, after what the run
+resolves to. It is dropped when the run fails, when another run of an
+exclusive group aborts it, and when the press is refused, so the run never
+starts. It holds what a press holds: messages, `showPage`, and actions, each
+of which starts its own run. The key gives it, so the action stays the
+curator's and knows nothing of the key's UI state. A test works the run with
+`live.workRun(action)`, or by serving the source it expects a change of; a
+follow-on's actions appear in `fired` after the action they waited on.
 
 **Expected changes.** An action that changes data a source reads says what
 it expects the data to become: `action(run, { expect: (payload) =>
