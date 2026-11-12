@@ -245,7 +245,7 @@ export interface MountedDeck {
    * decided on release.
    *
    * @param number - The dial, 1 to 6 from the left.
-   * @throws Error when the dial has a `press` or `hold`, what finding it or its `read` throws, as listed on {@link MountedDeck}.
+   * @throws Error what finding the dial throws, and, when it has a `press` or `hold`, what its `read` throws, as listed on {@link MountedDeck}.
    */
   dialDown(number: DialNumber): void;
   /**
@@ -1379,7 +1379,7 @@ class Running {
    * no down, what it reads now.
    */
   private readAtRelease<It>(atDown: { readonly control: Key | Dial; readonly it: unknown } | undefined, control: Key | Dial, read: ((view: View) => It) | undefined, what: string): It {
-    return atDown !== undefined && atDown.control === control ? (atDown.it as It) : this.readForPress(read, what);
+    return atDown?.control === control ? (atDown.it as It) : this.readForPress(read, what);
   }
 
   /**
