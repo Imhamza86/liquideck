@@ -170,6 +170,11 @@ on the test deck through a first failure before any value and the first success
 after it. deck-kit's vocabulary check now also refuses "scenario", "persona"
 and "measurement".
 
+The integrations guide also gains entries for Music, System Events and Govee,
+recording the routes run 032's deck needed and the gaps found in the `macts`
+clients (no Music getters, no key to press, no appearance operation) and in
+the available Govee packages.
+
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
