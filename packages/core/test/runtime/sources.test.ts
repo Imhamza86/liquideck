@@ -171,6 +171,28 @@ describe("when a polled source is next fetched", () => {
     expect(running.nextFetch(lamp)).toBeUndefined();
   });
 
+  it("is the clock itself between the read that starts a source and its first fetch, which goes out once the read is over", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });
+    running.advanceTo(later(1_500));
+    running.read(counts);
+    expect(running.nextFetch(counts)).toEqual(later(1_500));
+    await flush();
+    expect(recording.fetched).toEqual([lamp, counts]);
+    expect(running.nextFetch(counts)).toBeUndefined();
+  });
+
+  it("is exact, not on the beat: one cadence after where the clock stood when the fetch failed", async () => {
+    const recording = recordingWorld();
+    const failing: World = { ...recording.world, fetch: () => Promise.reject(new Error("the lamp is unplugged")) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: failing, log: () => undefined });
+    await flush();
+    running.advanceTo(later(5_000));
+    running.advanceTo(later(5_001));
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(10_001));
+  });
+
   it("does not start a source the deck has not read", async () => {
     const recording = recordingWorld();
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });

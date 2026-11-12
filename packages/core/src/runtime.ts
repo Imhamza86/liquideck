@@ -331,20 +331,26 @@ export interface MountedDeck {
    */
   advanceTo(moment: Date): void;
   /**
-   * When something next falls due: an expiry, an `after`, a poll or a reconnection.
+   * When something next falls due: an expiry, an `after`, a polled source's
+   * next fetch (see `nextFetch`) or a reconnection.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
   nextDue(): Date | undefined;
   /**
-   * When the deck next fetches a polled source: one cadence after its last
-   * fetch answered, the source's own `cadenceMs` or the default. Moving
-   * the clock there with `advanceTo` fetches it.
+   * When the deck next fetches a polled source: one cadence after where the
+   * deck clock stood when its last fetch answered or failed, the cadence
+   * being the source's {@link SourceSpec.cadenceMs}, or 30 s when it names
+   * none. The moment is exact, not snapped to the beat, as
+   * {@link MountedDeck.clock} is. Moving the clock there with `advanceTo`
+   * fetches it.
    *
    * @param source - The polled source.
-   * @returns The moment of its next fetch; `undefined` while a fetch of it
-   * is in flight, for a source no read has started, for a feed, and after
-   * `stop`. Asking does not start the source.
+   * @returns The moment of its next fetch: the clock itself between the
+   * read that starts the source and its first fetch, which goes out once
+   * that read is over. `undefined` while a fetch of it is in flight, for a
+   * source no read has started, for a feed, and after `stop`. Asking does
+   * not start the source.
    */
   nextFetch(source: Source<unknown>): Date | undefined;
   /**
