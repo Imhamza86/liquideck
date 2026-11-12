@@ -65,6 +65,7 @@ export interface StartDeckOptions {
 // @public
 export interface TestDeck {
     advance(ms: number): Promise<void>;
+    advanceToNextFetch(source: Source<unknown>): Promise<void>;
     dial(number: DialNumber): TestDial;
     disconnect(feed: Feed<unknown>): Promise<void>;
     emit<Event>(feed: Feed<Event>, event: NoInfer<Event>): Promise<void>;
