@@ -7,33 +7,30 @@
  * record changes as its actions expect.
  */
 import type { Do } from "@liquideck/core";
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
+import { startDeck } from "@liquideck/testing";
+import { describe, expect } from "vitest";
 import deck from "../src/deck.js";
 import { notifications } from "../src/sources/notifications.js";
 import { completeTask, omnifocus, openTask } from "../src/sources/omnifocus.js";
 import { focus, pauseFocus, startFocus } from "../src/sources/focus.js";
 import { LISTS } from "./data.js";
+import { MORNING, test } from "./world.js";
 
-/** The deck on a weekday morning, with OmniFocus answering the test lists. */
-const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
 
 describe("the sources, read through the deck", () => {
-  it("reads the lists served, not stale and with no change expected", async () => {
-    const live = await started();
+  test("reads the lists served, not stale and with no change expected", async ({ live }) => {
     const reading = await live.read(omnifocus);
     expect(reading.value).toEqual(LISTS);
     expect(reading.stale).toBe(false);
     expect(reading.expected).toBe(false);
   });
 
-  it("reads nothing, not stale, before OmniFocus first answers", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+  test("reads nothing, not stale, before OmniFocus first answers", async () => {
+    const live = await startDeck(deck, { at: MORNING });
     expect(await live.read(omnifocus)).toMatchObject({ value: undefined, stale: false });
   });
 
-  it("keeps a notification with its number when one arrives", async () => {
-    const live = await started();
+  test("keeps a notification with its number when one arrives", async ({ live }) => {
     await live.emit(notifications, { title: "Build", message: "passed", level: "info" });
     const reading = await live.read(notifications);
     expect(reading.value).toHaveLength(1);
@@ -42,8 +39,7 @@ describe("the sources, read through the deck", () => {
 });
 
 describe("the actions, performed through the deck", () => {
-  it("completing a task fires the action and hides the task from the lists at once", async () => {
-    const live = await started();
+  test("completing a task fires the action and hides the task from the lists at once", async ({ live }) => {
     await live.perform(completeTask("a"));
     expect(live.fired).toEqual([{ action: "completeTask", payload: "a" }]);
 
@@ -52,8 +48,7 @@ describe("the actions, performed through the deck", () => {
     expect(reading.value?.pastDue.map((each) => each.id)).toEqual(["b"]);
   });
 
-  it("puts the task back when OmniFocus refuses", async () => {
-    const live = await started();
+  test("puts the task back when OmniFocus refuses", async ({ live }) => {
     await live.perform(completeTask("a"));
     await live.failRun(completeTask, "OmniFocus is not running");
 
@@ -62,8 +57,7 @@ describe("the actions, performed through the deck", () => {
     expect(reading.value?.pastDue.map((each) => each.id)).toEqual(["a", "b"]);
   });
 
-  it("performs a list of effects in order, and an empty press as nothing", async () => {
-    const live = await started();
+  test("performs a list of effects in order, and an empty press as nothing", async ({ live }) => {
     await live.perform([openTask("a"), completeTask("b")]);
     await live.perform(undefined);
     expect(live.fired).toEqual([
@@ -72,8 +66,7 @@ describe("the actions, performed through the deck", () => {
     ]);
   });
 
-  it("starts the focus timer: the record reads as the start expects, and a pause replaces it", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(focus, { endsAt: undefined, pausedLeftMs: undefined })] });
+  test("starts the focus timer: the record reads as the start expects, and a pause replaces it", async ({ live }) => {
     const endsAt = new Date("2026-11-02T11:05");
     await live.perform(startFocus({ endsAt }));
     expect((await live.read(focus)).value).toEqual({ endsAt, pausedLeftMs: undefined });
@@ -82,8 +75,7 @@ describe("the actions, performed through the deck", () => {
     expect((await live.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: 60_000 });
   });
 
-  it("refuses a value that is not an effect, and performs none of the list before it", async () => {
-    const live = await started();
+  test("refuses a value that is not an effect, and performs none of the list before it", async ({ live }) => {
     await expect(live.perform([completeTask("a"), "not an effect" as unknown as Do])).rejects.toThrow();
     expect(live.fired).toEqual([]);
   });
