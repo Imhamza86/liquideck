@@ -3,8 +3,10 @@
  * project's `src/` and import the bundle. Installed packages stay native
  * Node modules, with their own resolution, module identity and file globals.
  *
- * Kept-source admission supports record initial data only; arrays and scalars
- * are refused with the source identity and unsupported shape.
+ * Kept-source admission supports record initial data only. Public source faces
+ * expose no kind signal: a settled empty array produces feed-shaped evidence
+ * (and fails kept-kind admission), while a non-empty array fails the unexpected
+ * Reading check. Source-named shape errors cannot be guaranteed for arrays.
  *
  * Importing the bundle runs the project's code here: every module's
  * top-level code, and whatever it imports from the project's
@@ -84,9 +86,9 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     `  const live = await inspectStart(probe, { at: "2026-11-02T10:40" });`,
     // Kept loads settle asynchronously. An unanswered poll stays unanswered
     // through this idempotent read; no serve, retry or clock step is introduced.
-    // An initial array already identifies a feed, even if its mapping gives
-    // no retention. It must reach feed evidence and the kind/retention check;
-    // the kept-data shape diagnostic belongs only to the separate load below.
+    // Settled arrays use feed-compatible evidence because public source faces
+    // cannot distinguish them from kept arrays. Mapping kind checks still
+    // refuse an incompatible kept source; array diagnostics cannot promise its name.
     `  if (keep === null && !Array.isArray(reading?.value)) {`,
     `    const initial = reading?.value === undefined ? (await live.read(source)).value : reading.value;`,
     `    if (initial !== undefined) {`,

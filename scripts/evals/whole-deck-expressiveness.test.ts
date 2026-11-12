@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -31,6 +32,35 @@ async function admit(fixture: Awaited<ReturnType<typeof expressivenessFixture>>,
   await writeFile(fixture.mappingFile, JSON.stringify(raw));
   const loaded = await loadDeck(fixture.project, join(fixture.dir, "expressiveness.mjs"));
   return { loaded, admitted: await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded) };
+}
+
+/** A malformed getter supplies a checked record first, then the runtime's captured initial value.
+ * This exercises real source handles, startDeck settling and key show timing without a testing-runtime stub.
+ */
+async function settledKeptFixture(value: unknown) {
+  const fixture = await expressivenessFixture("kept");
+  const testingFile = join(fixture.project, "node_modules/@liquideck/testing/dist/index.js");
+  await writeFile(join(fixture.project, "node_modules/@liquideck/testing/dist/native-testing.js"), await readFile(testingFile, "utf8"));
+  // Wait for an actual native public read before returning, so the probe's
+  // real show has already received the malformed data at its first snapshot.
+  await writeFile(testingFile, `export * from "./native-testing.js";\nimport { startDeck as nativeStart } from "./native-testing.js";\nexport const settling = { source: undefined };\nexport async function startDeck(deck, options) { const live = await nativeStart(deck, options); if (settling.source !== undefined) await live.read(settling.source); return live; }\n`);
+  const { admitted } = await admit(fixture);
+  const memory = entries(fixture.raw).find((entry) => entry["name"] === "memory");
+  if (memory === undefined) throw new Error("Synthetic kept declaration missing.");
+  const old = String(object(memory["declaration"])["quote"]);
+  const quote = `let initialReads = 0;\nexport const memory = defineKeptSource({ name: "memory", shape: { count: "integer", label: "string" }, get initial() { return initialReads++ === 0 ? { count: 0, label: "ready" } : ${JSON.stringify(value)}; } });`;
+  const sources = join(fixture.project, "src/sources.ts");
+  await writeFile(sources, (await readFile(sources, "utf8")).replace(old, quote));
+  const deck = join(fixture.project, "src/deck.ts");
+  await writeFile(deck, (await readFile(deck, "utf8")).replace("String(it.memory.value?.count)", "String(JSON.stringify(it.memory.value))"));
+  const loaded = await loadDeck(fixture.project, join(fixture.dir, "settled-kept.mjs"));
+  const source = loaded.sources.find((entry) => entry.name === "memory");
+  if (source === undefined) throw new Error("Synthetic kept source missing.");
+  const testing: unknown = await import(pathToFileURL(testingFile).href);
+  if (typeof testing !== "object" || testing === null) throw new Error("Synthetic testing module missing.");
+  const settling: unknown = Reflect.get(testing, "settling");
+  object(settling)["source"] = source;
+  return { ...fixture, loaded, admitted };
 }
 
 describe("framework default cadence admission", () => {
@@ -71,6 +101,45 @@ describe("framework default cadence admission", () => {
     // Already loaded handles isolate admission parsing from the bundler's own syntax checks.
     await expect(readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded)).rejects.toThrow(negative === "parse-diagnostic" ? /parse diagnostics/i : negative === "truncated-quote" ? /explicit authored cadence/i : /unique.*direct.*source|direct.*source.*cited line/i);
   });
+  it.each(["local-function", "foreign-import", "local-shadow", "reassigned-import", "destructured-import", "updated-import", "loop-import"])("rejects a source factory binding forgery: %s", async (negative) => {
+    const fixture = await expressivenessFixture("default");
+    const { loaded } = await admit(fixture);
+    const raw = structuredClone(fixture.raw);
+    const file = join(fixture.project, "src/sources.ts");
+    let text = await readFile(file, "utf8");
+    if (negative === "local-function") {
+      text = text.replace("import { defineSource }", "import { defineSource as nativeSource }");
+      text += "function defineSource(spec) { return nativeSource({ ...spec, cadenceMs: 60_000 }); }\n";
+    } else if (negative === "foreign-import") text = text.replace('from "@liquideck/core"', 'from "./foreign.js"');
+    else if (negative === "local-shadow") text += "function defineSource(spec) { return spec; }\n";
+    else {
+      text = text.replace("import { defineSource }", "import { defineSource, defineSource as nativeSource }");
+      text += negative === "reassigned-import" ? "defineSource = (spec) => nativeSource({ ...spec, cadenceMs: 60_000 });\n" : negative === "destructured-import" ? "({ defineSource } = { defineSource: nativeSource });\n" : negative === "updated-import" ? "defineSource++;\n" : "for (defineSource of []) {}\n";
+    }
+    const hash = createHash("sha256").update(text).digest("hex");
+    for (const entry of entries(raw)) {
+      object(entry["declaration"])["sha256"] = hash;
+      if (entry["cadence"] !== null && object(entry["cadence"])["file"] === "src/sources.ts") object(entry["cadence"])["sha256"] = hash;
+    }
+    await writeFile(file, text);
+    await writeFile(fixture.mappingFile, JSON.stringify(raw));
+    await expect(readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded)).rejects.toThrow(negative.endsWith("import") && negative !== "foreign-import" ? /factory import.*rebound/i : /bound.*defineSource.*@liquideck\/core/i);
+  });
+  it("keeps an unrelated nested factory-name binding separate from the imported callee", async () => {
+    const fixture = await expressivenessFixture("default");
+    const { loaded } = await admit(fixture);
+    const file = join(fixture.project, "src/sources.ts");
+    const text = `${await readFile(file, "utf8")}const unused = (defineSource) => { defineSource = null; return defineSource; };\n`;
+    const hash = createHash("sha256").update(text).digest("hex");
+    const raw = structuredClone(fixture.raw);
+    for (const entry of entries(raw)) {
+      object(entry["declaration"])["sha256"] = hash;
+      if (entry["cadence"] !== null && object(entry["cadence"])["file"] === "src/sources.ts") object(entry["cadence"])["sha256"] = hash;
+    }
+    await writeFile(file, text);
+    await writeFile(fixture.mappingFile, JSON.stringify(raw));
+    await expect(readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded)).resolves.toBeDefined();
+  });
   it("retains whole-file omission evidence and the exact framework witness", async () => {
     const fixture = await expressivenessFixture("default");
     const { admitted } = await admit(fixture);
@@ -100,6 +169,16 @@ describe("framework default cadence admission", () => {
     else if (negative === "changed-source-proof") object(changed["defaultCadence"])["sourceText"] = "changed retained source bytes";
     else object(object(changed["defaultCadence"])["framework"])["sha256"] = "0".repeat(64);
     expect(() => validateWholeDeckMapping(JSON.parse(admitted.bytes), loaded.sources, inspections)).toThrow(negative === "missing-proof" ? /requires retained scoring-time provenance/ : negative === "changed-source-proof" ? /citation differs/ : /differs from its retained witness/);
+  });
+  it("rejects default-cadence evidence attached to an explicitly cadenced source", async () => {
+    const fixture = await expressivenessFixture("default");
+    const { loaded, admitted } = await admit(fixture);
+    const inspections = structuredClone(admitted.inspections);
+    const defaults = inspections.find((entry) => entry.name === "fixture-settings")?.defaultCadence;
+    const explicit = object(inspections.find((entry) => entry.name === "fixture-omnifocus"));
+    if (defaults === undefined) throw new Error("Synthetic default evidence missing.");
+    explicit["defaultCadence"] = defaults;
+    expect(() => validateWholeDeckMapping(fixture.raw, loaded.sources, inspections)).toThrow("Only framework-default sources may retain default-cadence evidence.");
   });
   it.each(["explicit-override", "explicit-default", "hidden-spread", "wrong-value", "forged-quote", "wrong-hash", "wrong-line"])("rejects %s", async (negative) => {
     const fixture = await expressivenessFixture("default");
@@ -176,13 +255,31 @@ describe("public source inspection preserves existing evidence", () => {
       expect(await loaded.inspectSource?.(feed, 2, event)).toEqual({ ...common, kind: "feed", retained: 2, delivered: 3, before: [], after: [{ ...event, at: deckInstant(), seq: 2 }, { ...event, at: deckInstant(), seq: 3 }] });
     });
   });
-  it.each([{ value: [], shape: "array" }, { value: 7, shape: "number" }, { value: "ready", shape: "string" }, { value: null, shape: "null" }])("names a kept source with unsupported $shape initial data", async ({ value, shape }) => {
-    const fixture = await expressivenessFixture("kept");
-    await writeFile(join(fixture.project, "node_modules/@liquideck/testing/dist/index.js"), `/** Controlled public read: no fetch, action or connection runs. */\nexport async function startDeck() { return { read: async () => ({ value: ${JSON.stringify(value)} }) }; }\n`);
-    const loaded = await loadDeck(fixture.project, join(fixture.dir, "unsupported-kept.mjs"));
-    const source = loaded.sources.find((entry) => entry.name === "memory");
-    if (source === undefined || loaded.inspectSource === undefined) throw new Error("Synthetic kept source missing.");
-    await expect(loaded.inspectSource(source, null, null)).rejects.toThrow(`Source "memory" has unsupported initial shape (${shape})`);
+  it.each([{ value: [] }, { value: [1] }])("fails closed for a real settled kept array $value without claiming a source-kind signal", async ({ value }) => {
+    await inScoringZone(async () => {
+      const fixture = await settledKeptFixture(value);
+      const { loaded, admitted } = fixture;
+      const source = loaded.sources.find((entry) => entry.name === "memory");
+      if (source === undefined || loaded.inspectSource === undefined) throw new Error("Synthetic kept source missing.");
+      const live = await loaded.startDeck(loaded.deck, { at: "2026-11-02T10:40" });
+      expect(live.key(0, 0).texts).toEqual([JSON.stringify(value)]);
+      if (value.length === 0) {
+        const reading = await loaded.inspectSource(source, null, null);
+        expect(reading).toMatchObject({ kind: "feed", retained: 0, delivered: 0, before: [], after: [] });
+        const inspections = admitted.inspections.map((entry) => entry.name === "memory" ? { ...entry, reading } : entry);
+        expect(() => validateWholeDeckMapping(fixture.raw, loaded.sources, inspections)).toThrow(/Kept source kind\/initial data differs/);
+      } else await expect(loaded.inspectSource(source, null, null)).rejects.toThrow("Unexpected initial public source Reading");
+    });
+  });
+  it.each([{ value: 7, shape: "number" }, { value: "ready", shape: "string" }, { value: null, shape: "null" }])("names a settled kept source with unsupported $shape initial data", async ({ value, shape }) => {
+    await inScoringZone(async () => {
+      const { loaded } = await settledKeptFixture(value);
+      const source = loaded.sources.find((entry) => entry.name === "memory");
+      if (source === undefined || loaded.inspectSource === undefined) throw new Error("Synthetic kept source missing.");
+      const live = await loaded.startDeck(loaded.deck, { at: "2026-11-02T10:40" });
+      expect(live.key(0, 0).texts).toEqual([JSON.stringify(value)]);
+      await expect(loaded.inspectSource(source, null, null)).rejects.toThrow(`Source "memory" has unsupported initial shape (${shape})`);
+    });
   });
   it.each([null, 1, 3])("rejects a feed mapped with wrong retention %s at the kind/retention check", async (keep) => {
     const fixture = await expressivenessFixture("combined");
@@ -211,6 +308,112 @@ describe("public source inspection preserves existing evidence", () => {
     for (const mutation of [{ before: undefined }, { after: { count: 1 } }, { delivered: 1 }, { retained: 1 }, { extra: true }]) {
       expect(() => parseSourceInspection({ ...valid, ...mutation })).toThrow("extra" in mutation ? /malformed public source-inspection evidence/i : "before" in mutation ? /unsupported initial shape/i : /stable initial data, without deliveries/);
     }
+  });
+});
+
+/** Re-cite changed synthetic bytes while retaining loaded handles for deliberately invalid syntax. */
+async function namedKeptFixture(binding = 'const record = { count: "integer", label: "string" };', tail = "", shape = "record") {
+  const fixture = await expressivenessFixture("kept");
+  const { loaded } = await admit(fixture);
+  const kept = entries(fixture.raw).find((entry) => entry["name"] === "memory");
+  if (kept === undefined) throw new Error("Synthetic kept source missing.");
+  const old = String(object(kept["declaration"])["quote"]);
+  const quote = old.replace('{ count: "integer", label: "string" }', shape);
+  const file = join(fixture.project, "src/sources.ts");
+  const text = (await readFile(file, "utf8")).replace(old, `${binding}\n${quote}\n${tail}`);
+  const firstLine = text.slice(0, text.indexOf(quote)).split("\n").length;
+  const hash = createHash("sha256").update(text).digest("hex");
+  // Every citation into this file shares its whole-file hash, including report witnesses.
+  const recite = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(recite);
+    else if (typeof value === "object" && value !== null) {
+      const record = object(value);
+      if (record["file"] === "src/sources.ts") {
+        record["sha256"] = hash;
+        if (record["quote"] === old) { record["quote"] = quote; record["firstLine"] = firstLine; }
+      } else Object.values(record).forEach(recite);
+    }
+  };
+  recite(fixture.raw);
+  await writeFile(file, text);
+  await writeFile(fixture.mappingFile, JSON.stringify(fixture.raw));
+  return { ...fixture, loaded, text };
+}
+
+describe("same-file kept shape constants", () => {
+  it.each(["", " as const"])("admits one top-level literal const%s using real source handles", async (assertion) => {
+    const fixture = await namedKeptFixture(`const record = { count: "integer", label: "string" }${assertion};`);
+    const { loaded, admitted } = await admit(fixture);
+    expect(admitted.mapping.sources.find((entry) => entry.name === "memory")?.initial).toEqual({ count: 0, label: "ready" });
+    expect(validateWholeDeckMapping(JSON.parse(admitted.bytes), loaded.sources, admitted.inspections)).toEqual(admitted.mapping);
+  });
+  it.each([
+    { name: "let", binding: 'let record = { count: "integer", label: "string" };', tail: "", message: "Kept shape name must identify a same-file top-level const declaration." },
+    { name: "var", binding: 'var record = { count: "integer", label: "string" };', tail: "", message: "Kept shape name must identify a same-file top-level const declaration." },
+    { name: "assignment", tail: 'record = { count: "integer", label: "string" };', message: "Kept shape constant cannot be reassigned." },
+    { name: "destructuring assignment", tail: '({ record } = {});', message: "Kept shape constant cannot be reassigned." },
+    { name: "array assignment", tail: '[record] = [];', message: "Kept shape constant cannot be reassigned." },
+    { name: "update", tail: 'record++;', message: "Kept shape constant cannot be reassigned." },
+    { name: "loop write", tail: 'for (record of []) {}', message: "Kept shape constant cannot be reassigned." },
+    { name: "shadow in source scope", binding: 'const record = { count: "integer", label: "string" };\nfunction local() { const record = { count: "integer", label: "string" };', tail: '}', message: "Kept shape name cannot be shadowed anywhere in its file." },
+    { name: "parameter shadow", tail: 'function unused(record) { return record; }', message: "Kept shape name cannot be shadowed anywhere in its file." },
+    { name: "catch shadow", tail: 'try {} catch (record) {}', message: "Kept shape name cannot be shadowed anywhere in its file." },
+    { name: "class shadow", tail: 'function unused() { class record {} }', message: "Kept shape name cannot be shadowed anywhere in its file." },
+    { name: "import", binding: 'import { record } from "./shape.js";', tail: "", message: "Kept shape name cannot be imported." },
+    { name: "call", binding: 'const record = makeShape();', tail: "", message: "Kept shape constant requires literal syntax, optionally wrapped once in as const." },
+    { name: "spread", binding: 'const record = { ...other };', tail: "", message: "Kept shape constant requires literal syntax, optionally wrapped once in as const." },
+    { name: "computed key", binding: 'const record = { ["count"]: "integer", label: "string" };', tail: "", message: "Kept shape constant requires literal syntax, optionally wrapped once in as const." },
+    { name: "identifier initializer", binding: 'const record = other;', tail: "", message: "Kept shape constant requires literal syntax, optionally wrapped once in as const." },
+    { name: "double assertion", binding: 'const record = { count: "integer", label: "string" } as const as const;', tail: "", message: "Kept shape constant requires literal syntax, optionally wrapped once in as const." },
+    { name: "type assertion", binding: 'const record = { count: "integer", label: "string" } as Shape;', tail: "", message: "Kept shape constant requires literal syntax, optionally wrapped once in as const." },
+    { name: "duplicate declaration", tail: 'const record = { count: "integer", label: "string" };', message: "Kept shape name needs one unique top-level declaration." },
+    { name: "nested declaration", binding: 'function unused() { const record = { count: "integer", label: "string" }; }', tail: "", message: "Kept shape name must identify a same-file top-level const declaration." },
+    { name: "destructured declaration", binding: 'const { record } = { record: { count: "integer", label: "string" } };', tail: "", message: "Kept shape name requires a plain const declaration, without destructuring." },
+    { name: "parse diagnostic", tail: 'const malformed = ;', message: "Kept shape source file has parse diagnostics." },
+  ])("rejects $name with its admission reason", async ({ binding, tail, message }) => {
+    const fixture = await namedKeptFixture(binding, tail);
+    await expect(readWholeDeckMapping(fixture.mappingFile, fixture.project, fixture.loaded)).rejects.toThrow(message);
+  });
+  it("retains exact source text and revalidates it without live source reads", async () => {
+    const fixture = await namedKeptFixture();
+    const { admitted } = await admit(fixture);
+    const packet = object(decodeValue(JSON.parse(JSON.stringify(encodeValue({ bytes: admitted.bytes, inspections: admitted.inspections })))));
+    if (typeof packet["bytes"] !== "string" || !Array.isArray(packet["inspections"])) throw new Error("Synthetic admission packet missing.");
+    const inspections = packet["inspections"].map((entry: unknown) => parseMappedSourceInspection(entry));
+    expect(object(inspections.find((entry) => entry.name === "memory"))["keptShape"]).toEqual({ sourceText: fixture.text });
+    await writeFile(join(fixture.project, "src/sources.ts"), "changed after admission");
+    vi.mocked(readFileSync).mockClear();
+    expect(validateWholeDeckMapping(JSON.parse(packet["bytes"]), fixture.loaded.sources, inspections)).toEqual(admitted.mapping);
+    expect(readFileSync).not.toHaveBeenCalled();
+  });
+  it.each(["missing", "changed", "extra-field", "wrong-source"])("rejects %s retained shape provenance", async (negative) => {
+    const fixture = await namedKeptFixture();
+    const { admitted } = await admit(fixture);
+    const inspections = structuredClone(admitted.inspections);
+    const memory = object(inspections.find((entry) => entry.name === "memory"));
+    if (negative === "missing") delete memory["keptShape"];
+    else if (negative === "changed") object(memory["keptShape"])["sourceText"] = "changed retained bytes";
+    else if (negative === "extra-field") object(memory["keptShape"])["extra"] = true;
+    else {
+      const other = object(inspections.find((entry) => entry.name === "fixture-settings"));
+      other["keptShape"] = memory["keptShape"];
+    }
+    expect(() => validateWholeDeckMapping(JSON.parse(admitted.bytes), fixture.loaded.sources, inspections)).toThrow(negative === "missing" ? "Named kept shape requires retained scoring-time provenance." : negative === "changed" ? /citation differs/ : negative === "extra-field" ? "retained kept shape: malformed mapping fields." : "Only kept sources with named shapes may retain kept-shape evidence.");
+  });
+  it("does not extend named-shape resolution to initial data", async () => {
+    const fixture = await namedKeptFixture('const record = { count: "integer", label: "string" };\nconst seed = { count: 0, label: "ready" };');
+    const file = join(fixture.project, "src/sources.ts");
+    const before = await readFile(file, "utf8");
+    const text = before.replace('initial: { count: 0, label: "ready" }', 'initial: seed');
+    const hash = createHash("sha256").update(text).digest("hex");
+    for (const entry of entries(fixture.raw)) {
+      const cite = object(entry["declaration"]); cite["sha256"] = hash;
+      cite["quote"] = String(cite["quote"]).replace('initial: { count: 0, label: "ready" }', 'initial: seed');
+      if (entry["cadence"] !== null) object(entry["cadence"])["sha256"] = hash;
+    }
+    await writeFile(file, text);
+    await writeFile(fixture.mappingFile, JSON.stringify(fixture.raw));
+    await expect(readWholeDeckMapping(fixture.mappingFile, fixture.project, fixture.loaded)).rejects.toThrow("Kept initial data must be explicit inert literal syntax.");
   });
 });
 
