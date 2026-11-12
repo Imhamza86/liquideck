@@ -265,13 +265,18 @@ export function renderMaterial(
       "No ticket supplied; ask for intent rather than inventing it.",
     "## Selection",
     `Teaching: ${material.selection.teaching.length === 0 ? "none" : "required"}`,
+    "Teaching paths:",
+    ...material.selection.teaching.map((path) => `- ${path}`),
     "Research candidates (read each for proposed API or concepts; a path alone is not a design verdict):",
     ...material.selection.design.map((path) => `- ${path}`),
     "## Deck-kit diff",
     fenced(material.teachingDiff || "No deck-kit change.", "diff"),
     "## Research diff",
     fenced(material.designDiff || "No research candidate.", "diff"),
-    ...material.deleted.map((path) => `- ${path} (deleted)`),
+    "## Deleted teaching files",
+    ...(material.deleted.length === 0
+      ? ["None."]
+      : material.deleted.map((path) => `- ${path} (deleted)`)),
     "## Files at head",
     ...[...material.files].map(
       ([path, text]) => `### ${path}\n\n${fenced(numbered(text), "text")}`,

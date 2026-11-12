@@ -162,6 +162,64 @@ describe("committed review material", () => {
     expect(calls.some((call) => call[0] === "fetch")).toBe(false);
   });
 
+  it("keeps a move out of deck-kit in teaching while counting the rename only once", () => {
+    const { tools, calls } = repository(["BRIEF.md", "docs/moved.md"], [], 1);
+    const distinctLists: Tools = {
+      ...tools,
+      git: (...args) => {
+        if (args[0] === "diff" && args.includes("--name-only")) {
+          calls.push(args);
+          return args.includes("--find-renames")
+            ? "docs/moved.md\0"
+            : "deck-kit/old.md\0docs/moved.md\0";
+        }
+        return tools.git(...args);
+      },
+    };
+    const material = gatherMaterial(distinctLists, { pr: 41 });
+    expect(material?.selection).toEqual({
+      teaching: ["deck-kit/old.md"],
+      design: [],
+    });
+    expect(material?.deleted).toEqual(["deck-kit/old.md"]);
+    expect(calls).toContainEqual([
+      "diff",
+      "--name-only",
+      "--find-renames",
+      "-z",
+      "base-sha...head-sha",
+    ]);
+    expect(calls).toContainEqual([
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "-z",
+      "base-sha...head-sha",
+    ]);
+  });
+
+  it("lists teaching paths and gives deleted teaching files their own section", () => {
+    const { tools } = repository(
+      ["BRIEF.md", "deck-kit/new.md"],
+      ["deck-kit/old.md", "deck-kit/new.md"],
+    );
+    const rendered = renderMaterial(
+      gatherMaterial(tools, { base: "base", head: "head" }),
+      "trial",
+    );
+    const sections = new Map(
+      [
+        ...rendered.matchAll(/^## ([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm),
+      ].map((match) => [match[1], match[2] ?? ""]),
+    );
+    expect(sections.get("Selection")).toContain("- deck-kit/old.md");
+    expect(sections.get("Selection")).toContain("- deck-kit/new.md");
+    expect(sections.get("Deleted teaching files")).toContain(
+      "- deck-kit/old.md (deleted)",
+    );
+    expect(sections.get("Research diff")).not.toContain("deck-kit/old.md");
+  });
+
   it("keeps deletions in the teaching diff without attempting to read their head blob", () => {
     const { tools } = repository(["BRIEF.md"], ["deck-kit/old.md"]);
     expect(

@@ -320,7 +320,19 @@ It leaves a pending review on the pull request for Mike and never approves on
 its own. `docs/api-review.md` has what it checks and why it runs where it
 does.
 
-### Teaching and design review
+## Changesets
+
+Every user-visible change to a published package carries a changeset:
+
+```bash
+pnpm changeset
+```
+
+Pick `patch` or `minor`. Never `major`: every package stays in 0.x until Mike
+deliberately cuts 1.0, and the `no-1.0` workflow fails any pull request whose
+changesets declare a `major` release.
+
+## Teaching and design review
 
 Before a pull request merges, any change under `deck-kit/` needs a teaching
 review, and a new or changed `docs/research/` document that proposes an API or
@@ -345,18 +357,6 @@ reviews. Keep API, code and teaching/design drafts separate: Mike submits or
 discards one pending review before the next is posted, so no draft is replaced
 by a different review.
 
-## Changesets
-
-Every user-visible change to a published package carries a changeset:
-
-```bash
-pnpm changeset
-```
-
-Pick `patch` or `minor`. Never `major`: every package stays in 0.x until Mike
-deliberately cuts 1.0, and the `no-1.0` workflow fails any pull request whose
-changesets declare a `major` release.
-
 ## Merging: the supervisor sign-off
 
 Branch protection on `main` requires two status checks on a pull request's
@@ -364,8 +364,40 @@ head commit: `ci` and `supervisor-sign-off`. CI reports on its own. The
 sign-off is a commit status that only the orchestrating agent sets, so nothing
 merges before it has signed off.
 
-To sign off pull request `<n>`, the supervisor first runs the API review
-(above) if the pull request changed any `etc/*.api.md` report, and then runs:
+Before any review workflow posts on pull request `<n>`, the supervisor reads
+pending drafts with:
+
+```bash
+gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews
+```
+
+Inspect all `PENDING` entries, retaining the body text. Any existing draft must
+be submitted or discarded by Mike before the next workflow posts, including
+when API review follows teaching/design review or code review. If the read
+fails, fields are absent or 100 reviews are returned, stop: draft coverage is
+uncertain. A changed `headRefOid` requires reviews at the new head.
+
+Markers of the form `<!-- code-review:v1 finding:<reviewer>-NNN part:… -->`
+identify the source by reviewer id: `api-reviewer`, `teaching-reviewer`,
+`design-reviewer` or the other code-review reviewer names. A shared marker prefix
+alone does not establish the source. Some bodies do not expose their inline
+comment markers; treat those as unknown and preserve the draft. All pending
+drafts block the next post, so incomplete provenance never permits replacement.
+
+To sign off, finish the applicable reviews at the current head, in order:
+
+1. Complete any required code review, following the same draft gate before it
+   posts. Wait for Mike to submit or discard its draft before continuing.
+2. Run `/api-review <n>` when an `etc/*.api.md` report changed. Wait for Mike to
+   submit or discard that draft before the next review posts.
+3. Run `/teaching-design-review <n>` for a `deck-kit/` change, a research proposal,
+   or both, as the section above specifies. Wait for Mike to handle its draft too.
+
+A missing verdict, blocked post or required review requesting changes prevents
+sign-off unless Mike explicitly resolves that requirement. Repeat the pending
+check before each posting workflow; never rely on the poster's shared ownership
+marker to preserve another review. Once all required reviews are complete and
+their drafts handled, run:
 
 ```bash
 gh workflow run supervisor-sign-off --repo mike-north/liquideck -f pr=<n>
