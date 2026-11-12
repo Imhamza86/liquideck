@@ -9,5 +9,12 @@ A release decides from what the control showed when it went down. A key's
 push-to-talk mic goes live on `down`, and its `tap` mutes only a mic that was
 already live. Data that changes between the down and the release for any
 other reason, such as a fetch that lands, does not reach the release either.
-A release with no down, or where another key now sits, still reads at the
-release. The view a press is handed is the view at the press.
+A key a container lays keeps its reading too, while the container shows the
+same item, even when content that is a function of the view builds the key
+anew. A release with no down, or where another key now sits, still reads at
+the release. The view a press is handed is the view at the press.
+
+When a control's `read` throws as it goes down, the press is refused there,
+once, and its release does nothing. A surface logs one line for the press,
+"A key going down was refused" or "A dial going down was refused", where a
+key with only a `tap` used to log its refusal as it came up.

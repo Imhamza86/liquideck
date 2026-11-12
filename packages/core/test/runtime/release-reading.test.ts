@@ -16,7 +16,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, dial, key, mountDeck, page, showPage, state, type Deck, type Reading } from "../../src/index.js";
+import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, container, defineActions, defineDeck, defineSource, dial, key, mountDeck, page, showPage, state, type Deck, type Key, type Message, type Reading } from "../../src/index.js";
 import { MONDAY, flush, label, recordingWorld, type RecordingWorld } from "./helpers.js";
 
 /** A polled source: one number, fetched every 30 s by default. */
@@ -182,3 +182,251 @@ describe("a key with no down, whose data did not change between its down and its
   });
 });
 
+
+describe("a key a container builds from the view, whose keys are built anew when what they read changes", () => {
+  /** A container over 0,0 that always shows one item, and builds its key from the level each time the level changes. */
+  const levelRow = (keyFor: (reading: Reading<{ readonly n: number }>) => Key) =>
+    container({ area: { rows: 1, columns: 1 }, shows: () => "level", content: () => (view) => [keyFor(view.data(level))] });
+
+  /** A key built from a reading the container took, as a list's keys are built from their items. */
+  const builtFrom = (reading: Reading<{ readonly n: number }>) =>
+    key({ read: () => reading, show: (it) => label(word(it)), tap: (it) => saw(`tap ${word(it)}`), up: (it) => saw(`up ${word(it)}`) });
+
+  it("gives tap and up what the key read at down, though a fetch landing before the release built the key anew", async () => {
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, levelRow(builtFrom))])] }));
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(["3"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap none", "up none"]);
+  });
+
+  it("gives tap what the key read at down, though the key's own down changed what the container reads", () => {
+    const live = state({ initial: false, on: { goLive: () => true } });
+    const talk = container({
+      area: { rows: 1, columns: 1 },
+      shows: () => "mic",
+      content: () => (view) => {
+        const now = view.state(live);
+        return [key({ read: () => now, show: (it) => label(it ? "live" : "muted"), down: (it) => (it ? [] : live.goLive()), tap: (it) => saw(`tap ${it ? "live" : "muted"}`) })];
+      },
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, talk)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["live"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap muted"]);
+  });
+
+  it("gives the key at the release what it reads at the release when the container shows another item, since it was not the key pressed", () => {
+    const shown = state({ initial: "first", on: { next: () => "second" } });
+    const turns = container({
+      area: { rows: 1, columns: 1 },
+      shows: (view) => view.state(shown),
+      content: (item) => [key({ read: () => `${item}'s reading`, show: () => label(item), down: item === "first" ? shown.next() : [], tap: (it) => saw(it) })],
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, turns)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["second"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["second's reading"]);
+  });
+});
+
+describe("a press whose read throws at the down", () => {
+  /** A read that works until the test breaks it, so the deck draws and the press then fails to read. */
+  const breakable = () => {
+    const at = { broken: false };
+    const read = () => {
+      if (at.broken) throw new Error("no reading");
+      return "ok";
+    };
+    return { at, read };
+  };
+
+  it("is refused once, at the down: a key with only a tap does nothing at its release", () => {
+    const { at: reading, read } = breakable();
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ read, show: () => label("k"), tap: (it) => saw(it), up: (it) => saw(it) }))])] }));
+    reading.broken = true;
+    expect(() => { running.keyDown(0, 0); }).toThrow("no reading");
+    expect(() => { running.keyUp(0, 0); }).not.toThrow();
+    expect(seen(world)).toEqual([]);
+  });
+
+  it("is refused once, at the down: a dial does nothing at its release", () => {
+    const { at: reading, read } = breakable();
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 3: dial({ read, show: () => label("d"), press: (it) => saw(it) }) } }));
+    reading.broken = true;
+    expect(() => { running.dialDown(3); }).toThrow("no reading");
+    expect(() => { running.dialUp(3); }).not.toThrow();
+    expect(seen(world)).toEqual([]);
+  });
+
+  it("does not stop the next press, which reads afresh at its own down", () => {
+    const { at: reading, read } = breakable();
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ read, show: () => label("k"), tap: (it) => saw(it) }))])] }));
+    reading.broken = true;
+    expect(() => { running.keyDown(0, 0); }).toThrow("no reading");
+    running.keyUp(0, 0);
+    reading.broken = false;
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["ok"]);
+  });
+});
+
+describe("a control with only some of its presses keeps its reading for the ones it has", () => {
+  it("gives a key with only up what it read at down", async () => {
+    const onlyUp = key({ read: (view) => view.data(level), show: (reading) => label(word(reading)), up: (reading) => saw(`up ${word(reading)}`) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, onlyUp)])] }));
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["up none"]);
+  });
+
+  it("gives a key with only hold what it read at down", async () => {
+    const onlyHold = key({ read: (view) => view.data(level), show: (reading) => label(word(reading)), hold: (reading) => saw(`hold ${word(reading)}`) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, onlyHold)])] }));
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    advance(running, HOLD_MS);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["hold none"]);
+  });
+
+  it("gives a dial with only hold what it read at down", async () => {
+    const onlyHold = dial({ read: (view) => view.data(level), show: (reading) => label(word(reading)), hold: (reading) => saw(`hold ${word(reading)}`) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 4: onlyHold } }));
+    running.dialDown(4);
+    world.answer(level, { n: 3 });
+    await flush();
+    advance(running, HOLD_MS);
+    running.dialUp(4);
+    expect(seen(world)).toEqual(["hold none"]);
+  });
+});
+
+describe("a second down with no up between", () => {
+  it("replaces the first down's reading with its own", async () => {
+    const { running, world } = mount();
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap 3", "up 3"]);
+  });
+
+  it("drops the first down's reading though it found no key to read, so the release reads afresh", async () => {
+    const twoPages = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, levelKey)]), page("second", [])] });
+    const { running, world } = mount(twoPages);
+    running.keyDown(0, 0);
+    running.perform(showPage("second"));
+    world.answer(level, { n: 3 });
+    await flush();
+    running.keyDown(0, 0);
+    running.perform(showPage("first"));
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap 3", "up 3"]);
+  });
+});
+
+describe("a release on another page than its down, where the same key sits", () => {
+  it("is given what the key read at down, since it is the key pressed", () => {
+    // A key placed on two pages has presses that are values, so what it read shows only in whether reading succeeds: here it fails on the second page.
+    const shared = key({
+      read: (view) => {
+        if (view.page === "second") throw new Error("read on the second page");
+        return view.page;
+      },
+      show: () => label("shared"),
+      tap: saw("tapped"),
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, shared)]), page("second", [at(0, 0, shared)])] }));
+    running.keyDown(0, 0);
+    running.perform(showPage("second"));
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tapped"]);
+  });
+});
+
+describe("a dial turned while it is held", () => {
+  it("gives its release what it read at down, before the turn changed it", () => {
+    const count = state({ initial: 0, on: { add: (n: number, { payload }: Message<number>) => n + payload } });
+    const counted = dial({
+      read: (view) => view.state(count),
+      show: (n) => label(String(n)),
+      turn: (ticks) => count.add(ticks),
+      press: (n) => saw(`press ${String(n)}`),
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 5: counted } }));
+    running.dialDown(5);
+    running.dialTurn(5, 2);
+    expect(running.dial(5).texts).toEqual(["2"]);
+    running.dialUp(5);
+    expect(seen(world)).toEqual(["press 0"]);
+  });
+});
+
+describe("the view a release is handed", () => {
+  it("is the view at the release, beside what the key read at down", async () => {
+    const both = key({
+      read: (view) => view.data(level),
+      show: (reading) => label(word(reading)),
+      tap: (reading, view) => saw(`read ${word(reading)}, view ${word(view.data(level))}`),
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, both)])] }));
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["read none, view 3"]);
+  });
+});
+
+describe("a dial's second down with no up between", () => {
+  it("drops the first down's reading though finding the dial throws, so the release reads afresh", () => {
+    const count = state({ initial: 0, on: { add: (n: number) => n + 1 } });
+    const broken = state({ initial: false, on: { set: (_: boolean, { payload }: Message<boolean>) => payload } });
+    // A container whose `shows` throws while `broken` is set, so finding any control on the page throws then.
+    const fragile = container({
+      area: { rows: 1, columns: 1 },
+      shows: (view) => {
+        if (view.state(broken)) throw new Error("cannot show");
+        return undefined;
+      },
+      content: () => [],
+    });
+    const counted = dial({ read: (view) => view.state(count), show: (n) => label(String(n)), press: (n) => saw(`press ${String(n)}`) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, fragile)])], dials: { 6: counted } }));
+    running.dialDown(6);
+    running.perform([count.add(), broken.set(true)]);
+    expect(() => { running.dialDown(6); }).toThrow("cannot show");
+    running.perform(broken.set(false));
+    running.dialUp(6);
+    expect(seen(world)).toEqual(["press 1"]);
+  });
+});
+
+describe("a key's down and its release", () => {
+  it("are handed the one reading, read once at the down", () => {
+    const handed: unknown[] = [];
+    const once = key({
+      read: () => ({ fresh: true }),
+      show: () => label("k"),
+      down: (it) => { handed.push(it); return []; },
+      tap: (it) => { handed.push(it); return []; },
+      up: (it) => { handed.push(it); return []; },
+    });
+    const { running } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, once)])] }));
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(handed).toHaveLength(3);
+    expect(handed[1]).toBe(handed[0]);
+    expect(handed[2]).toBe(handed[0]);
+  });
+});

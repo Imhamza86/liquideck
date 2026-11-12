@@ -35,7 +35,10 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * data can still tell at release what it showed: a push-to-talk mic goes
  * live on `down`, and its `tap` mutes only a mic that was already live. A
  * release with no down, or one where another key now sits, is given what
- * the key reads at the release.
+ * the key reads at the release. A key a container lays is the key pressed
+ * for as long as the container shows the same item, though content that is
+ * a function of the view builds it anew. When `read` throws at the down, the
+ * press is refused there, and its release does nothing.
  *
  * A key whose presses send a message to UI state, or are functions (which
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
