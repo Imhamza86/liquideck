@@ -1,14 +1,14 @@
 /**
  * The deck's style over finished trees: `recolor` paints every colour but
  * black, `recolorWhite` paints only white, `dim` multiplies the root's
- * opacity, and `defineStyle` hands each finished tree, its role and the
+ * opacity, `recolorWhiteText` paints only white text and leaves every shape, and `defineStyle` hands each finished tree, its role and the
  * frame's look to the deck's table, leaving the strip as drawn when it gives
  * no `strip`.
  */
 import { describe, expect, it } from "vitest";
 
 import { defineRoles } from "../../src/roles.js";
-import { Animate, defineStyle, dim, recolor, recolorWhite, type Node } from "../../src/draw/index.js";
+import { Animate, defineStyle, dim, recolor, recolorWhite, recolorWhiteText, type Node } from "../../src/draw/index.js";
 import { styleFunctions } from "../../src/draw/style.js";
 import type { View } from "../../src/types.js";
 
@@ -50,6 +50,59 @@ describe("recolorWhite", () => {
     expect(warm.children?.[4]).toStrictEqual({ type: "text", x: 72, y: 72, fill: "#ffd9a0", children: ["20:00"] });
     expect(warm.children?.[3]).toStrictEqual(tree.children?.[3]);
     expect(warm.children?.[0]).toStrictEqual(tree.children?.[0]);
+  });
+});
+
+describe("recolorWhiteText", () => {
+  const picture: Node = {
+    type: "g",
+    children: [
+      { type: "circle", cx: 72, cy: 60, r: 43, stroke: "#FFFFFF", fill: "#fff" },
+      { type: "text", x: 72, y: 72, fill: "#FFFFFF", children: ["20:00"] },
+      { type: "text", x: 72, y: 100, fill: "#5e5ce6", children: ["Mon"] },
+      { type: "g", opacity: 0.5, children: [{ type: "text", x: 72, y: 120, fill: "#ffffff", children: [{ type: "tspan", fill: "#fff", children: ["nested"] }] }, { type: "rect", width: 4, height: 4, fill: "#ffffff" }] },
+    ],
+  };
+
+  it("paints white text, however white is written, and leaves white shapes alone", () => {
+    const warm = recolorWhiteText(picture, "#ffd9a0");
+    expect(warm.children?.[0]).toStrictEqual(picture.children?.[0]);
+    expect(warm.children?.[1]).toStrictEqual({ type: "text", x: 72, y: 72, fill: "#ffd9a0", children: ["20:00"] });
+  });
+
+  it("leaves non-white text alone", () => {
+    expect(recolorWhiteText(picture, "#ffd9a0").children?.[2]).toStrictEqual(picture.children?.[2]);
+  });
+
+  it("reaches text and its tspans inside nested parts, and leaves the shapes there", () => {
+    const nested = recolorWhiteText(picture, "#ffd9a0").children?.[3];
+    expect(nested).toStrictEqual({
+      type: "g",
+      opacity: 0.5,
+      children: [
+        { type: "text", x: 72, y: 120, fill: "#ffd9a0", children: [{ type: "tspan", fill: "#ffd9a0", children: ["nested"] }] },
+        { type: "rect", width: 4, height: 4, fill: "#ffffff" },
+      ],
+    });
+  });
+
+  it("composes with recolorWhite: text first, then shapes, gives each its own colour", () => {
+    const both = recolorWhite(recolorWhiteText(picture, "#ffd9a0"), "#00ff00");
+    expect(both.children?.[0]).toStrictEqual({ type: "circle", cx: 72, cy: 60, r: 43, stroke: "#00ff00", fill: "#00ff00" });
+    expect(both.children?.[1]).toStrictEqual({ type: "text", x: 72, y: 72, fill: "#ffd9a0", children: ["20:00"] });
+  });
+
+  it("leaves the tree it was given unchanged", () => {
+    const before = structuredClone(picture);
+    recolorWhiteText(picture, "#ffd9a0");
+    expect(picture).toStrictEqual(before);
+  });
+});
+
+describe("recolorWhite on a picture with white shapes and white text (the problem recolorWhiteText solves)", () => {
+  it("repaints the shapes too", () => {
+    const picture: Node = { type: "g", children: [{ type: "circle", cx: 1, cy: 1, r: 1, fill: "#fff" }, { type: "text", x: 0, y: 0, fill: "#fff", children: ["a"] }] };
+    expect(recolorWhite(picture, "#ffd9a0").children?.[0]).toMatchObject({ fill: "#ffd9a0" });
   });
 });
 
