@@ -12,7 +12,6 @@
  * @see ../../../../docs/kept-sources.md
  */
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,8 +65,26 @@ describe("keptHome", () => {
     expect(keptHome({ HOME: "/Users/someone" })).toBe("/Users/someone");
   });
 
-  it.each([["unset", undefined], ["empty", ""], ["relative", "someone"]])("is the user's home folder when HOME is %s, never a folder under the working directory", (_, home) => {
-    expect(keptHome({ HOME: home })).toBe(homedir());
+  // The same three cases, with the same wording, as the secret store's
+  // folder in @liquideck/secrets (test/worker-home.test.ts).
+  it.each([
+    ["empty", "", /HOME is empty/],
+    ["relative", "relative/home", /HOME is the relative path "relative\/home"/],
+    ["not set", undefined, /HOME is not set/],
+  ])("refuses a HOME that is %s, saying which it saw and what to set, rather than guessing a folder", (_label, home, seen) => {
+    expect(() => keptHome({ HOME: home })).toThrow(seen);
+    expect(() => keptHome({ HOME: home })).toThrow(/Set HOME to the absolute path/);
+  });
+});
+
+describe("keptFiles with no folder", () => {
+  it("refuses every read and write with the reason, and keeps nothing", async () => {
+    const why = new Error("The kept-data store cannot find its folder: HOME is empty.");
+    const files = keptFiles(why);
+    files.hold();
+    await expect(files.storage.read("count")).rejects.toThrow(why.message);
+    await expect(files.storage.write("count", '{"n":1}')).rejects.toThrow(why.message);
+    await files.release();
   });
 });
 
@@ -136,18 +153,20 @@ describe("keptFiles", () => {
     await saving;
   });
 
-  it("refuses a kept source whose name differs from another's only by case, which would share its file", async () => {
+  it("removes a save's stray temporary file when it is handed the folder, before it reads or writes", async () => {
     const path = await folder();
+    await mkdir(path);
+    await writeFile(join(path, "count.json"), '{"n":1}');
+    await writeFile(join(path, "count.json.0b5e1c7a-stray.tmp"), '{"n":2}');
+    await writeFile(join(path, "notes.txt"), "not a save");
     const files = keptFiles(path);
+    const reading = files.storage.read("count");
+    const writing = files.storage.write("count", '{"n":3}');
     files.hold();
-    await files.storage.write("focus", '{"n":1}');
-    const refusal = 'the kept sources "focus" and "Focus" differ only by case, so they would share one file; rename one of them';
-    await expect(files.storage.read("Focus")).rejects.toThrow(refusal);
-    await expect(files.storage.write("Focus", '{"n":2}')).rejects.toThrow(refusal);
-    await expect(files.storage.write("Focus.set-aside", "{}")).rejects.toThrow(refusal);
-    expect(await readFile(join(path, "focus.json"), "utf8")).toBe('{"n":1}');
-    await files.storage.write("focus.set-aside", "{}");
-    expect(await files.storage.read("focus")).toBe('{"n":1}');
+    expect(await reading).toBe('{"n":1}');
+    await writing;
+    expect((await readdir(path)).sort()).toEqual(["count.json", "notes.txt"]);
+    expect(await readFile(join(path, "count.json"), "utf8")).toBe('{"n":3}');
   });
 
   it("rejects a read the file system refuses, rather than reporting nothing kept", async () => {

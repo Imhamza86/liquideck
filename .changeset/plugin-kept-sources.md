@@ -9,8 +9,11 @@ by the profile name, so a renamed profile starts from `initial`. During a
 push, kept data passes from the old build to the new one when the new one is
 accepted: the old build's later writes are refused and logged, and the new
 build loads the last value the old one kept, so a push shows loading
-briefly. Two kept sources whose names differ only by case are refused, since
-a Mac's disk would give them one file.
+briefly. An old build that is stopped mid-save leaves no temporary file
+behind: the new build removes it before it loads. When the deck's
+environment has a missing, empty or relative `HOME`, kept sources read as
+unavailable and the deck logs which it saw and what to set; nothing is
+written anywhere, as the secret store also refuses such a `HOME`.
 
 Reinstall the plugin once after updating (`pack`, then open the
 `.streamDeckPlugin`): its shell now hands kept data over during a push, so a

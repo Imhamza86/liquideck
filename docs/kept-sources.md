@@ -28,9 +28,14 @@ The plugin keeps each kept source in one file:
 ~/.local/state/liquideck/<profile name>/<kept source name>.json
 ```
 
-- `~` is the home folder the plugin's environment names. The path is
-  fixed: it does not follow `$XDG_STATE_HOME`, because the plugin runs with
-  the Stream Deck app's environment, not the user's shell.
+- `~` is the home folder the plugin's environment names in `HOME`. The
+  path is fixed: it does not follow `$XDG_STATE_HOME`, because the plugin
+  runs with the Stream Deck app's environment, not the user's shell. When
+  `HOME` is not set, is empty or is a relative path, there is no folder:
+  the deck's kept sources read as unavailable (no value, stale), and the
+  deck logs, for example,
+  `count: could not be read: The kept-data store cannot find its folder: HOME is empty. Set HOME to the absolute path of the home folder the deck should keep its data under, in the environment the deck runs in.`
+  Nothing is written anywhere. The secret store follows the same rule.
 - `<profile name>` is the deck's profile name, the one the Stream Deck app
   lists (the project's `package.json` name by default). It is reduced to a
   file name as the packer reduces it: each run of characters other than
@@ -39,9 +44,9 @@ The plugin keeps each kept source in one file:
 - `<kept source name>` is the kept source's `name`: 1 to 64 letters and
   digits, starting with a letter. A Mac's disk ignores case by default, so
   two kept sources whose names differ only by case, such as `focus` and
-  `Focus`, would share a file. The plugin refuses the second one it meets:
-  it reads as stale, and the deck logs
-  `Focus: could not be read: the kept sources "focus" and "Focus" differ only by case, so they would share one file; rename one of them`.
+  `Focus`, would share a file. The deck refuses such a pair, in the test
+  deck, the simulator and the plugin alike:
+  `Two sources or feeds are named "focus" and "Focus", which differ only by case. Give each source and feed a name that differs in more than case.`
 
 The folder is outside the project and its `dist/`, so a clean build, a
 push and a reinstall all leave it alone.
@@ -109,11 +114,14 @@ way have finished, so it shows the last value the old build kept. So a push
 shows loading briefly: until the files load, which takes moments, keys
 reading a kept source show their loading state. A press made meanwhile that
 changes a kept source waits, its reading `expected`, and applies once the
-data has loaded, never to `initial`. The old build is stopped only once it
-has let go, within its one-second grace after the push. An old build that
-cannot answer is stopped when that grace ends, the new build then takes the
-files, and the plugin logs
+data has loaded, never to `initial`. The old build's one-second grace after
+the push waits for it to let go, so a save it had under way finishes before
+it is stopped. The grace is still the limit: an old build that cannot
+answer, or whose save takes longer than the grace, is stopped when it ends,
+and the plugin logs
 `The replaced deck did not confirm it let go of its kept data: <why>`. A
+save cut short that way is lost: the new build loads the value kept before
+it, and removes the save's leftover temporary file before it loads. A
 refused push changes nothing: the old build keeps the data, and its writes
 still save.
 

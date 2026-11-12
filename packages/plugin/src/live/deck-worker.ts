@@ -5,7 +5,8 @@
  * sockets that ignored their abort signals.
  * The deck's kept sources live in files under the home folder this worker's
  * environment names, keyed by the profile name the shell starts it with; the
- * shell's `hold` and `release` decide which build may use them.
+ * shell's `hold` and `release` decide which build may use them. A missing,
+ * empty or relative `HOME` leaves them unavailable rather than guessing a folder.
  * This entry is bundled with the deck and the one shared core, never the SDK.
  */
 import { parentPort, workerData } from "node:worker_threads";
@@ -92,9 +93,15 @@ port.on("message", (message: ToWorker) => {
 
 try {
   // The profile name the shell checked against this build keys its kept-data
-  // folder, under the home folder this worker's environment names.
+  // folder, under the home folder this worker's environment names. With no
+  // absolute HOME there is no folder: the deck still mounts, and its kept
+  // sources read as unavailable, logging why.
   if (!isWorkerStart(workerData)) throw new Error("The deck worker was started without its profile name.");
-  const files = keptFiles(keptFolder(keptHome(process.env), workerData.profileName));
+  const { profileName } = workerData;
+  let folder: string | Error;
+  try { folder = keptFolder(keptHome(process.env), profileName); }
+  catch (error) { folder = error instanceof Error ? error : new Error(String(error)); }
+  const files = keptFiles(folder);
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {

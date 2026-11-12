@@ -48,7 +48,10 @@ const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
  * because a worker thread started with its own environment has that
  * environment's `HOME` in `process.env` while `os.homedir()` still names the
  * process's real home folder; reading the latter would let a run under a
- * temporary `HOME` reach the user's own secrets.
+ * temporary `HOME` reach the user's own secrets. The plugin's kept-data
+ * store follows the same rule for its folder (`keptHome` in the plugin's
+ * `live/kept-files.ts`), so both stores of one deck resolve the same home,
+ * or both refuse.
  *
  * @throws Error when `HOME` is missing, empty or not an absolute path. The
  * message says which of the three was seen and what to set. The store has no
