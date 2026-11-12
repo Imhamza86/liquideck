@@ -26,6 +26,8 @@ What it shows, and which skill explains it:
 | `src/roles.ts`, `src/style.ts`             | the deck style, a table by look and role                                                  | `draw-a-key`               |
 | `src/deck.ts`                              | pages, placements, a dial, the strip and the style                                        | `build-a-key`              |
 | `test/omnifocus.test.ts`                   | a source's fetch logic, on a stand-in for the client's call                               | `build-a-key`              |
+| `test/sources.test.ts`                     | a source read, and an action performed, through the test deck with no key                 | `build-a-key`              |
+| `test/data.ts`                             | test data typed by the source it is served to                                             | `the-model`                |
 | `test/`                                    | the rest: the test deck, with data served, presses, the clock, failed runs, the style     | `build-a-key`              |
 
 The sources import `@ofocus/sdk` and Node's own modules, as a real deck's would.

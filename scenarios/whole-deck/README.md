@@ -147,3 +147,12 @@ Source aliases still bundle, and no global require or computed-require support
 is added. Synthetic NodeNext/native controls and sealed recording tests establish
 the regression and repair without a study execution, model call, seal change or
 change to grading, observations, reader material, questions or denominators.
+
+### Instrument change: 2026-11-11 — deck-kit teaches reading and performing
+
+deck-kit's `the-model` and `build-a-key` skills and its example deck now teach
+the source-reading and testing API merged since run 032: `SourceData` names a
+source's data, and a test reads a source and performs an action through the
+test deck (`read`, `perform`) instead of pressing a key that happens to carry
+it. No seal permission, observation criterion, grading rule, reader material,
+question or denominator changes, and no frozen study is executed or rescored.
