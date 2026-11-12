@@ -2905,3 +2905,34 @@ it("answers a push whose request is first seen after its selected deck crashed w
   });
   expect(await statusOf(p.config.folder)).toMatchObject({ id: candidateId, state: "running" });
 }, 30_000);
+
+it("mounts the selected build that waits for slot evidence when a request for another build is refused after compatible slots arrive", async () => {
+  // Regression: the refusal of a request for a build that is not the selection
+  // was applied to the selection, which then waited for a push instead of the
+  // slot evidence that had arrived while the request was being read.
+  const p = await installed(undefined, undefined, undefined, false);
+  const other = "b".repeat(64);
+  // The selection is refused for slot evidence: an incompatible slot is present.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  const held = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  fileGate.beforeRead = async path => {
+    if (String(path) !== join(p.config.folder, other, "build.json")) return;
+    held.release();
+    await release.ready;
+  };
+  const pushed = await request(p.config.folder, other);
+  await held.ready;
+  // Compatible evidence arrives while the other build's metadata is read.
+  p.events.slotDisappeared("invalid-key");
+  p.events.slotAppeared(p.slot);
+  release.release();
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: other, requestAt: pushed.at, state: "refused" });
+  });
+  // No push for the selection: the slot evidence alone must mount it.
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">0<"); });
+}, 30_000);
