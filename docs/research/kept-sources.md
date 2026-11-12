@@ -374,7 +374,7 @@ does not break "the test deck runs no action and fetches nothing".
 `emit` and `disconnect` refuse a kept source with a `TypeError`, as they refuse
 a polled source today.
 
-**As built, two rows read differently.** Both were accepted on review:
+**As built, two rows read differently:**
 
 - **`serve` on a kept source is a write through the deck's own `write`.** The
   test deck performs a stand-in action, never recorded in `fired`, whose run
