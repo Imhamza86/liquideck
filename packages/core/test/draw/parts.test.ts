@@ -53,6 +53,20 @@ describe("Ring", () => {
     expect(nodes(ring).filter((node) => node.type === "tspan")).toHaveLength(2);
   });
 
+  it("draws a label ending in a newline at the size of the same label without it (#306)", () => {
+    // fitText drops whitespace after the last word, so "Foo\n" is one line and the ring needs no room for a second.
+    const plain = Ring({ color: "#0a84ff", text: "4m", label: "Foo", glow: 1 });
+    const trailing = Ring({ color: "#0a84ff", text: "4m", label: "Foo\n", glow: 1 });
+    expect(trailing).toStrictEqual(plain);
+  });
+
+  it("still makes room for two lines when the newline is between words", () => {
+    const one = Ring({ color: "#0a84ff", text: "4m", label: "Foo Bar", glow: 1 });
+    const two = Ring({ color: "#0a84ff", text: "4m", label: "Foo\nBar", glow: 1 });
+    const circle = (tree: Node) => nodes(tree).find((node) => node.type === "circle" && node.fill === "none");
+    expect(circle(two)).not.toEqual(circle(one));
+  });
+
   it("makes equal trees from equal props", () => {
     expect(Ring({ color: "#8e8e93", text: "25:00", label: "focus", glow: 0 })).toStrictEqual(Ring({ color: "#8e8e93", text: "25:00", label: "focus", glow: 0, breathe: undefined }));
   });

@@ -19,7 +19,7 @@
 
 /**
  * A colour as CSS hex: `#rgb` or `#rrggbb`, either with an alpha digit or
- * pair. `recolor` and `recolorWhite` recognise black and white only at full
+ * pair. `recolor`, `recolorWhite` and `recolorWhiteText` recognise black and white only at full
  * alpha (`#000`, `#000f`, `#000000`, `#000000ff`, and the same for white),
  * in any case. The type does not check what follows the `#`: any other
  * string reaches the SVG attribute, XML-escaped, as written.

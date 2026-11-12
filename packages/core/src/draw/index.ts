@@ -10,7 +10,7 @@ export type { AnimateNode, Child, Children, Color, Easing, ElementNode, Intrinsi
 export type { Component } from "../jsx-runtime.js";
 export type { IconName } from "./icons.js";
 export { Animate, Breathe, Icon, Lines, Ring, Words } from "./parts.js";
-export { dim, recolor, recolorWhite } from "./restyle.js";
+export { dim, recolor, recolorWhite, recolorWhiteText } from "./restyle.js";
 export { defineStyle, type Style, type StyleSpec } from "./style.js";
 export { projectTree, type TreeMotion, type TreeProjection } from "./projection.js";
 export { keySvg, svgDataUrl } from "./svg.js";

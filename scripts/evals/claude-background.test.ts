@@ -1,5 +1,6 @@
 /** Sealed print sessions must join permitted background work without changing their input or reader policy. */
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
@@ -7,12 +8,12 @@ import { afterEach, expect, it } from "vitest";
 import { agentSessionEnv, runClaude, sessionEnv } from "./claude.ts";
 import { runPaths } from "./run-dir.ts";
 
-/** Synthetic children live in this checkout and never resolve the installed Claude executable. */
+/** Synthetic children live in a temporary directory, never in the checkout other tests copy or scan, and never resolve the installed Claude executable. */
 const temporary: string[] = [];
 
 /** A fake print child models the documented idle cutoff, including a successful parent and lost background artifact. */
 async function fakePrint() {
-  const dir = await mkdtemp(join(import.meta.dirname, "fake-print-"));
+  const dir = await mkdtemp(join(tmpdir(), "fake-print-"));
   temporary.push(dir);
   const binary = join(dir, "claude");
   await writeFile(binary, `#!${process.execPath}
@@ -85,4 +86,15 @@ it("allows a print child without background tasks to finish normally", async () 
   expect(output.code).toBe(0);
   expect(output.stdout).not.toContain('"task_id"');
   expect(JSON.parse(await readFile(join(dir, "finished.json"), "utf8"))).toEqual({ input: "no tasks", args: ["-p", "--no-tasks"] });
+});
+
+/**
+ * Regression: a fake print child once lived inside scripts/evals, so another
+ * test copying that directory could find it mid-removal and fail (ENOENT).
+ * Scratch children must stay outside every directory the other tests read.
+ */
+it("keeps its scratch children outside the checkout's scripts", async () => {
+  const { dir } = await fakePrint();
+  expect(dir.startsWith(`${import.meta.dirname}/`)).toBe(false);
+  expect(dir.startsWith(`${tmpdir()}/`)).toBe(true);
 });

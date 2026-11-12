@@ -27,6 +27,8 @@
  * service"; the `.js` files fail `no-undef` on the CommonJS globals; and one
  * is a deliberate syntax error. `.probe-*` there are the throwaway decks the
  * pack test writes beside them while it runs.
+ * `scratch/` holds a contributor's throwaway files. Git ignores it, so lint
+ * skips it too: `pnpm run check` covers only what the repository tracks.
  */
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
@@ -34,7 +36,7 @@ import tsdoc from "eslint-plugin-tsdoc";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/", "packages/plugin/test/dirname-deck/.probe-*/"]),
+  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/", "packages/plugin/test/dirname-deck/.probe-*/", "scratch/"]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,

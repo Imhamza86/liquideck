@@ -573,6 +573,9 @@ export function recolor(tree: Node, color: Color): Node;
 export function recolorWhite(tree: Node, color: Color): Node;
 
 // @public
+export function recolorWhiteText(tree: Node, color: Color): Node;
+
+// @public
 export function Ring(props: {
     readonly color: Color;
     readonly text: string;
