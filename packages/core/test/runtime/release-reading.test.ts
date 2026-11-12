@@ -283,11 +283,11 @@ describe("a key a container builds from the view, whose keys are built anew when
   });
 
   it("gives the key at the release what it reads at the release when the container closed and showed the same item again, since that is another showing", () => {
-    const shown = state({ initial: "a", on: { close: () => undefined, open: () => "a" } });
+    const open = state({ initial: true, on: { close: () => false, reopen: () => true } });
     let showings = 0;
     const reopening = container({
       area: { rows: 1, columns: 1 },
-      shows: (view) => view.state(shown),
+      shows: (view) => (view.state(open) ? "a" : undefined),
       content: (item) => {
         showings += 1;
         const showing = showings;
@@ -296,9 +296,9 @@ describe("a key a container builds from the view, whose keys are built anew when
     });
     const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, reopening)])] }));
     running.keyDown(0, 0);
-    running.perform(shown.close());
+    running.perform(open.close());
     expect(running.key(0, 0).texts).toEqual([]);
-    running.perform(shown.open());
+    running.perform(open.reopen());
     expect(running.key(0, 0).texts).toEqual(["showing 2"]);
     running.keyUp(0, 0);
     expect(seen(world)).toEqual(["showing 2 of a"]);
