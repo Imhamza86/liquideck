@@ -18,17 +18,20 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
 /** Shell-to-worker messages, including the activation barrier and graceful stop.
  * An open-run query is ordered behind previously forwarded input on the same
  * port; its id identifies that fresh sample rather than a cached idle report.
+ * `hold` hands the committed build the deck's kept-data files, and `release`
+ * takes them from its detached predecessor, which answers `released` once its
+ * saves under way have finished.
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "hold" | "release" | "stop" };
 /** Worker-to-shell lifecycle and log messages accompany the command/reply seam.
  * An open-run reply contains only the correlation id and the current scalar
  * count of unsettled action executions, never action or runtime objects.
  *
  * @internal
  */
-export type FromWorker = AppCommand | { readonly type: "mounted" | "replayed" | "stopped" } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+export type FromWorker = AppCommand | { readonly type: "mounted" | "replayed" | "released" | "stopped" } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
 
 /** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
  *

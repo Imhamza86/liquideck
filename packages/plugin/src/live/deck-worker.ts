@@ -3,8 +3,13 @@
  * action executions a bounded opportunity to settle before stopping. Stopping
  * aborts runs and closes feeds; termination then reclaims even user timers and
  * sockets that ignored their abort signals.
+ * The deck's kept sources live in files under the home folder this worker's
+ * environment names, keyed by the build's profile name; the shell's `hold`
+ * and `release` decide which build may use them.
  * This entry is bundled with the deck and the one shared core, never the SDK.
  */
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { parentPort } from "node:worker_threads";
 import { inspect } from "node:util";
 import { liveWorld } from "@liquideck/core";
@@ -12,11 +17,15 @@ import { userSecrets } from "@liquideck/secrets";
 import { hostDeck, type AppListeners, type HostedDeck, type StreamDeckApp } from "@liquideck/stream-deck-app";
 import { routeConsole } from "../deck-console.js";
 import { loadDeckModule } from "../deck-module.js";
+import { keptFiles, keptFolder, type KeptFiles } from "./kept-files.js";
+import type { BuildInfo } from "./live-folder.js";
 import { deliver, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
 
 if (parentPort === null) throw new Error("The deck runtime must run in a worker.");
 const port = parentPort;
 const send = (message: FromWorker): void => { port.postMessage(message); };
+/** This build's kept-data files, once its profile name is read at mount. */
+let kept: KeptFiles | undefined;
 let listeners: AppListeners | undefined;
 let hosted: HostedDeck | undefined;
 let nextId = 0;
@@ -61,6 +70,8 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
+  else if (message.type === "hold") kept?.hold();
+  else if (message.type === "release") void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     const beforeReplay = scheduleVersion;
@@ -83,6 +94,12 @@ port.on("message", (message: ToWorker) => {
 });
 
 try {
+  // The build's profile name keys its kept-data folder. The home folder is the
+  // one this worker's environment names: `os.homedir()` reads the process's
+  // environment, which a worker given its own does not change.
+  const build = JSON.parse(await readFile(new URL("./build.json", import.meta.url), "utf8")) as BuildInfo;
+  const files = keptFiles(keptFolder(process.env["HOME"] ?? homedir(), build.profileKey.name));
+  kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
     // Hosting already accepts the timer seam. Observe completed draws here,
@@ -97,6 +114,6 @@ try {
       }, ms);
       return () => { clearTimeout(timer); };
     },
-    world: liveWorld({ secrets: userSecrets }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
+    world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }

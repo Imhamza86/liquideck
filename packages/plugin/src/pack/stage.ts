@@ -42,12 +42,6 @@ export async function filesUnder(dir: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => relative(dir, join(entry.parentPath, entry.name)));
 }
 
-/** A file name the profile can be saved under inside the plugin. */
-export function safeFileName(name: string): string {
-  const safe = name.replaceAll(/[^A-Za-z0-9._() -]+/g, "-").trim();
-  return safe === "" ? "liquideck" : safe;
-}
-
 /** A staged `.sdPlugin` folder, ready for the bundled code. */
 export interface Stage {
   /** The folder, `<outDir>/<PLUGIN_UUID>.sdPlugin`. */

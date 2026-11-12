@@ -73,6 +73,14 @@ const RUN_SETTLE_MS = 1_000;
 /** Milliseconds between fresh samples while executions remain open; sampling never extends the grace deadline. */
 const RUN_REPORT_MS = 10;
 
+/**
+ * Milliseconds a committed replacement waits for its detached predecessor to
+ * let go of the kept-data files, finishing the saves it already started. An
+ * unresponsive predecessor must not keep its successor's kept sources from
+ * loading.
+ */
+const RELEASE_MS = 2_000;
+
 /** An index is routable only after the SDK adapter confirms its generated layout. */
 const PROFILE_REFUSAL = `The installed slot has no valid physical page index or matching profile layout; the deck needs a reinstall. ${PROFILE_RECOVERY}`;
 
@@ -113,7 +121,7 @@ class DeckWorker {
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
       if (message.type === "failed") this.fail(new Error(message.reason));
-      else if (message.type === "mounted" || message.type === "replayed" || message.type === "stopped") this.barriers.get(message.type)?.resolve();
+      else if (message.type === "mounted" || message.type === "replayed" || message.type === "released" || message.type === "stopped") this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
         const report = this.runReport;
         if (report === undefined) return;
@@ -151,6 +159,27 @@ class DeckWorker {
 
   /** Send only seam data, never an SDK object or a core marker. */
   send(message: ToWorker): void { this.worker.postMessage(message); }
+
+  /** Hand this committed generation the deck's kept-data files: its kept sources load from them now. */
+  hold(): void {
+    if (!this.healthy) return;
+    try { this.send({ type: "hold" }); }
+    catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /**
+   * Take the kept-data files from this detached generation: its later writes
+   * are refused, and this resolves once its saves already under way have
+   * finished, or after a bounded wait. It never rejects; a predecessor that
+   * cannot answer is logged, and its successor holds the files regardless.
+   */
+  async release(): Promise<void> {
+    try {
+      const released = this.wait("released", RELEASE_MS);
+      this.send({ type: "release" });
+      await released;
+    } catch (error) { this.log(`The replaced deck did not confirm it let go of its kept data: ${error instanceof Error ? error.message : String(error)}`); }
+  }
 
   /** Replaying is separate from mounting: a bad mount never touches the device. */
   async replay(appearances: readonly SlotAppearance[]): Promise<void> {
@@ -667,6 +696,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const isCommitted = (): boolean => committed;
     /** This attempt replays the accepted worker in place rather than staging a candidate. */
     let reacknowledging = false;
+    /** The detached predecessor letting go of the kept-data files, from commitment on. */
+    let released: Promise<void> | undefined;
     try {
       await validateBuild(id);
       validateAppearances();
@@ -733,6 +764,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           missingImage = undefined;
           preparing = undefined;
           committed = true;
+          // From commitment, the predecessor's kept-data writes are refused.
+          if (previous?.healthy === true) released = previous.release();
           releasePreparedOutput(stage, mounting);
         });
       }
@@ -826,11 +859,21 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // starts before the grace wait so shutdown can cancel it and join cleanup.
     // Post-commit cleanup never retires the active worker: only a predecessor
     // this activation detached is retired, never one re-acknowledged in place.
+    // Kept data has one holder, the committed generation. It is handed over
+    // only once the predecessor's saves under way have finished, so the
+    // successor loads the predecessor's last kept value. The predecessor's
+    // grace runs meanwhile: letting go of files does not wait on its runs.
+    const committedCandidate = isCommitted() ? candidate : undefined;
+    const handOver = committedCandidate === undefined ? undefined : (async () => {
+      await released;
+      if (active === committedCandidate) committedCandidate.hold();
+    })();
     if (isCommitted() && predecessorDetached && previous !== undefined) {
       retiring.add(previous);
       await previous.settle(shutdown.signal);
       await retire(previous);
     }
+    await handOver;
     if (isCommitted() && active === candidate) {
       const obsolete = [...acceptedBuilds].filter(known => known !== latestAcceptedBuild && known !== previousAcceptedBuild);
       for (const removed of await pruner.prune(obsolete)) acceptedBuilds.delete(removed);
