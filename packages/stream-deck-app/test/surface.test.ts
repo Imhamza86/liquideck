@@ -36,12 +36,12 @@ import {
 } from "../src/index.js";
 import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
-import { between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
+import { FAKE_TIME_START, between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
 
-/** A world that records runs and answers nothing. */
+/** A world that records runs and answers nothing; it has nothing kept and accepts keeping. */
 function recording(): { readonly world: World; readonly fired: string[] } {
   const fired: string[] = [];
   return {
@@ -53,6 +53,8 @@ function recording(): { readonly world: World; readonly fired: string[] } {
       },
       fetch: () => new Promise(() => undefined),
       connect: () => new Promise(() => undefined),
+      load: () => Promise.resolve(undefined),
+      keep: () => Promise.resolve(),
     },
   };
 }
@@ -260,7 +262,7 @@ describe("presses", () => {
     reading.broken = true;
     app.tap({ row: 0, column: 0 });
     time.flush();
-    expect(logged).toEqual(["A key going down was refused: no reading"]);
+    expect(logged).toEqual(["A key going down failed: no reading"]);
   });
 
   it("log a key's down that throws once, at the down, and still perform its tap at the release", () => {
@@ -274,7 +276,7 @@ describe("presses", () => {
     const { time, app, logged, fired } = host(deck);
     app.tap({ row: 0, column: 0 });
     time.flush();
-    expect(logged).toEqual(["A key going down was refused: down failed"]);
+    expect(logged).toEqual(["A key going down failed: down failed"]);
     expect(fired).toHaveLength(1);
   });
 
@@ -301,6 +303,71 @@ describe("frames", () => {
     expect(new Set(moving.map((call) => call.image)).size).toBe(4);
   });
 
+  // Question #328: a one-shot animation that starts after a delay, with nothing
+  // else due (no expiry, timer, poll or connection), must wake the surface at
+  // its start. Before then the tree holds its first end and is still.
+  it("wake when a delayed animation starts moving, with nothing else due, and draw frames from then on", () => {
+    /** A beat 5 s after install has settled, so the start is on the beat and well after the first frame. */
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const { time, app } = host(oneKey(key({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 2_000, rotate: [0, 90], children: [label("x")] }) })), {});
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1 + FRAME_MS * 4);
+    const moving = app.imageCommands.slice(before);
+    expect(moving.length).toBeGreaterThanOrEqual(4);
+    expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
+  });
+
+  it("wake a strip layer at its delayed animation start when nothing else is due", () => {
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [])],
+      strip: stripLayer({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("layer")] }) }),
+    });
+    const { time, app } = host(deck);
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1);
+    const drawn = app.imageCommands.slice(before);
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.every((call) => call.kind === "slice")).toBe(true);
+  });
+
+  it("wake for an animation before a later expiry", () => {
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const note = state({ initial: "initial", on: { set: () => "set" }, expires: (value) => (value === "set" ? new Date(startsAt + 1_000) : undefined) });
+    const deck = oneKey(key({
+      read: (view) => view.state(note),
+      show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("x")] }),
+      tap: note.set(),
+    }));
+    const { time, app } = host(deck);
+    app.tap({ row: 0, column: 0 });
+    time.flush();
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1);
+    expect(app.imageCommands.slice(before).map((call) => call.slot)).toEqual([app.slotAt(KEY_0_0)]);
+  });
+
+  // Question #328: a zero-length one-shot changes the pose at its start (first end to second end),
+  // though it never moves, so its start must wake the surface to draw the new pose.
+  it("wake at the start of a zero-length one-shot animation, and draw the pose it jumps to", () => {
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const { time, app } = host(oneKey(key({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("x")] }) })), {});
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1 + FRAME_MS);
+    const drawn = app.imageCommands.slice(before);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]?.slot).toBe(app.slotAt(KEY_0_0));
+  });
+
   it("wake for what next falls due when nothing moves, and draw it then", () => {
     /** When the note set by the tap expires: 5 s after the tap, once the test knows when that is. */
     let expiresAt = 0;
@@ -322,7 +389,7 @@ describe("frames", () => {
   it("draw when the world answers, which the deck tells the surface", async () => {
     let answer: (data: { n: number }) => void = () => undefined;
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const world: World = { perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined) };
+    const world: World = { perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined), load: () => Promise.resolve(undefined), keep: () => Promise.resolve() };
     const { time, app } = host(oneKey(key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)) })), { world });
     const before = app.imageCommands.length;
     answer({ n: 7 });

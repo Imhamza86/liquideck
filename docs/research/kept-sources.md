@@ -139,7 +139,10 @@ writes it, like every other source.
 - **`<kept source name>`** is the kept source's `name`. So the name follows
   the secret-name rule: 1 to 64 letters and digits, starting with a letter. It
   is then a safe file name and one another tool can type. All six of 032's
-  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`.
+  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`. As
+  built, each capital letter in it is written as `_` and the letter in lower
+  case (`lights_timer.json`), so names that differ only by case keep two
+  files on a disk that ignores case.
 
 **The file holds the data, and only the data**, as the shape describes it:
 `{"endsAt":"2026-11-02T11:05:00.000Z"}`. Dates are ISO 8601 strings in UTC,
@@ -181,6 +184,20 @@ time, the attached generation:
    predecessor's writes are dropped and logged.
 3. The new holder reads the files again. Any value that changed since step 1
    redraws its controls.
+
+**As built, the candidate waits instead of reading twice.** A build's kept
+data starts unheld, and its reads wait until the shell hands it the files at
+commitment, after the predecessor has finished the saves it had under way.
+So only one build ever reads or writes the files, and no second read is
+needed, but a push shows loading briefly: keys that read a kept source replay
+with no value, and a press that changes one waits, `expected`, until the data
+has loaded. The predecessor's one-second grace also waits for it to let go,
+so a save it had under way finishes before it is stopped. The grace stays the
+bound: a predecessor that cannot answer, or whose save outlasts the grace, is
+stopped when it ends, which cuts that save short and can leave its temporary
+file. One blocked in a synchronous call, which stopping cannot cut short, is
+handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
+temporary file before it reads, and loads the value kept before the save.
 
 A refused candidate never held anything, so the running deck's kept data is
 untouched. This is the one part of the design that needs a shell change. It is
@@ -268,6 +285,12 @@ await write(sun, () => ({ on: true, tickedAt: at }));
   apply in input order. A run's writes apply in the order it awaits them, each
   change against what is kept at that moment, so read-modify-write needs no
   lock.
+- As built, a press that changes kept data still loading waits for it, and
+  so does a run's write made while an earlier press of its exclusive group,
+  or one that changes the same kept source, still waits. The write lands
+  after that press and before any later one, so presses and writes together
+  keep input order; if that press supersedes the write's run, the write is
+  dropped.
 - Saves of one kept source go one at a time, each replacing the whole file.
   When writes come faster than saves, the deck saves the latest value and
   skips the ones in between. The file is always one complete value, but
@@ -362,6 +385,37 @@ does not break "the test deck runs no action and fetches nothing".
 
 `emit` and `disconnect` refuse a kept source with a `TypeError`, as they refuse
 a polled source today.
+
+**As built, two rows read differently:**
+
+- **`serve` on a kept source is a write through the deck's own `write`.** The
+  test deck performs a stand-in action, never recorded in `fired`, whose run
+  writes the data. So ordering, the end of a take-back and coalesced saves go
+  exactly as for a live mid-run write. The data is kept first, and only then
+  are the open runs that expect the kept source settled as worked; data
+  outside the shape is refused as the deck's `write` refuses it, with nothing
+  settled. Before the deck has read the kept source, the test deck cannot
+  tell it is one, so the data is what the deck reads first, as `serving` sets
+  it at the start.
+- **`fail` on a kept source takes effect at the deck's next save or read**,
+  not at once. A full disk or an unreadable file is found only when the deck
+  touches it, so a test of `fail(focus, "disk full")` sees the key go stale at
+  the next press, take-back or replug that saves. Until then the held value
+  shows as it was.
+
+**As built, names are case-sensitive, and two kept sources whose names
+differ only by case keep separate data** in the test deck, the simulator and
+the device alike. `focus` and `Focus` are two kept sources, as two polled
+sources named `CPU` and `cpu` are two sources.
+
+_Note, 2026-11-12._ An earlier build of this design refused a pair of
+source names that differ only by case, because on macOS's default volume,
+which ignores case, `focus.json` and `Focus.json` are one file. The deck can
+only refuse a name when it first reads that source, and a kept source changed
+only by actions is first read at a press, so which of the two was refused,
+and which one's data the file then held, depended on the order of presses in
+each session. The check is gone: names stay case-sensitive everywhere, and a
+`KeptStore` keeps each name in its own place whatever its own case rules.
 
 **Run logic that reads or writes kept data** (the mic level, the sun loop's
 ticks) is tested as 032 tests it now: the logic takes its world as parameters,
@@ -577,8 +631,8 @@ export interface KeptSource<Data> extends Source<Data> {
    * @returns The expected change, for an action's `expect`.
    */
   patch(change: (data: Data) => Data): ExpectedChange;
-  /** Carries the kept data's type and marks a kept source; never set. */
-  readonly __kept?: Data;
+  /** Carries the kept data's type and brands a kept source; never set. */
+  readonly [keptBrand]: Data;
 }
 
 /**
@@ -639,11 +693,11 @@ which the deck reaches the world, and the recording world can implement them:
 
 ```ts
   /**
-   * What is kept for a kept source, as plain JSON (dates as ISO strings),
-   * or `undefined` when nothing has been kept. The deck reads its data from
-   * it by the kept source's shape. Rejects when it cannot be read.
+   * Load what is kept for a kept source, as plain JSON (dates as ISO
+   * strings), or `undefined` when nothing has been kept. The deck reads its
+   * data from it by the kept source's shape. Rejects when it cannot be read.
    */
-  kept(source: KeptSource<unknown>): Promise<unknown>;
+  load(source: KeptSource<unknown>): Promise<unknown>;
   /**
    * Keep a kept source's data, as plain JSON, replacing what was kept.
    * Rejects when it could not be kept; the deck then holds the value and
@@ -651,7 +705,7 @@ which the deck reaches the world, and the recording world can implement them:
    */
   keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
   /** As today, with the deck's `read` for the fetch's context. */
-  fetch(source: Source<unknown>, deck: { readonly read: FetchContext<never>["read"] }): Promise<unknown>;
+  fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
 ```
 
 `LiveWorldOptions` gains where the live world keeps data:
@@ -661,7 +715,7 @@ which the deck reaches the world, and the recording world can implement them:
    * Where kept sources are kept, by name. Left out, in memory for the
    * world's life, which is what a preview wants.
    */
-  readonly kept?: KeptStorage;
+  readonly kept?: KeptStore;
 
 /**
  * Where a live world keeps its kept sources' data: one JSON text per kept
@@ -670,7 +724,7 @@ which the deck reaches the world, and the recording world can implement them:
  *
  * @public
  */
-export interface KeptStorage {
+export interface KeptStore {
   /** The text kept under `name`, or `undefined` when none was. Rejects when it cannot be read. */
   read(name: string): Promise<string | undefined>;
   /** Replace the text kept under `name`, all at once. Rejects when it could not be kept. */
@@ -690,10 +744,10 @@ No new member. The changed meanings:
 
 - `serving(kept, data)` in `StartDeckOptions.data` sets what is kept at
   start. Left out, a kept source starts at `initial`.
-- `serve(kept, data)` sets what is kept, after settling as worked the open
-  runs that expect it.
-- `fail(kept, message)` makes it stale, as a failed read or save does, until
-  the next `serve`.
+- `serve(kept, data)` sets what is kept, then settles as worked the open
+  runs that expect it (as built, see §7).
+- `fail(kept, message)` makes it stale, as a failed read or save does, from
+  the deck's next save or read, until the next `serve` (as built, see §7).
 - `emit` and `disconnect` refuse a kept source.
 - `replug` leaves kept data alone.
 - Concept 2's reading member, when it lands, covers kept sources.
@@ -701,7 +755,7 @@ No new member. The changed meanings:
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
 No public API. The worker passes `kept: keptFiles(profileName)`, an internal
-`KeptStorage` over the folder above, to `liveWorld`. The shell carries the
+`KeptStore` over the folder above, to `liveWorld`. The shell carries the
 holder hand-over (§3) through the worker protocol, which is internal.
 `PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
 installed shell must be reinstalled.

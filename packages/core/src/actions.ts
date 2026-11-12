@@ -13,7 +13,7 @@
  * {@link doTarget}, and a `Do`'s follow-on through {@link doFollowOn},
  * neither of which is part of the authoring API.
  */
-import type { ActionDo, Do, Effects, ExpectedChange } from "./types.js";
+import type { ActionDo, Do, Effects, ExpectedChange, KeptSource } from "./types.js";
 
 /**
  * What an action's `run` is given.
@@ -35,6 +35,74 @@ export interface RunContext<Secret extends string> {
    * method, so a run can take it apart from the context: `(_, { after })`.
    */
   readonly after: (ms: number, options?: { readonly exact?: boolean }) => Promise<void>;
+  /**
+   * What a kept source holds now, including changes presses have already
+   * written (this run's own included). Waits for the kept data to load.
+   * When it could not be read, the deck reads it once more first, and
+   * rejects if that read fails too. Rejects with a TypeError for a source
+   * that is not a kept source, and with an Error for a kept source whose name
+   * another source or feed of the deck already has, on every read or write of
+   * it. A property, like `after`.
+   *
+   * @example
+   * ```ts
+   * unmute: action(async (_: undefined, { read }) => {
+   *   await setInputLevel((await read(micLevel)).level ?? 75);
+   * }),
+   * ```
+   */
+  readonly read: <Data>(source: KeptSource<Data>) => Promise<Data>;
+  /**
+   * Change a kept source from inside the run: `change` is applied to what
+   * is kept at that moment, and the result is held and saved. Resolves
+   * once the save has settled; a failed save leaves the value held and
+   * the kept source stale, and does not reject. Writing the kept source
+   * ends the take-back of this run's own expected change to it. A
+   * property, like `after`.
+   *
+   * Writes keep input order with presses and with each other. A write made
+   * while a press that came before it still waits, either a press of this
+   * run's exclusive group or one that changes the same kept source, or while
+   * an earlier write to the same kept source is still held, waits as well:
+   * unless it is dropped (below), it lands after that press or write, and
+   * before any later press of the run's exclusive group or that changes the
+   * same kept source.
+   *
+   * A write is dropped, so that it never lands over a newer press or after
+   * the deck stopped: nothing is applied or saved. That happens when
+   * `signal` has aborted, because the run was superseded in its exclusive
+   * group or the deck stopped; when the run has worked or failed before the
+   * write is applied: one made after that, or one still waiting for its kept
+   * source to load when the run settles; and when a press of the run's
+   * exclusive group arrived before the write, waits, and is then performed.
+   * A held write that is not dropped lands as made, even if its run has
+   * worked or failed meanwhile. A dropped write
+   * rejects with the abort's reason when `signal` has aborted, and
+   * otherwise with an Error saying that the deck stopped, that the run has
+   * ended, or that it was superseded.
+   *
+   * A write also rejects, writing nothing, when `change` throws or its
+   * result is outside the shape, when the kept source could not be read,
+   * and, with a TypeError, for a source that is not a kept source, and,
+   * with an Error, for a kept source whose name another source or feed of
+   * the deck already has, on every read or write of it.
+   *
+   * The deck logs each rejected write once:
+   * `<kept source>: a write from the run of <action> was dropped: <why>`
+   * or `<kept source>: a write from the run of <action> failed: <why>`.
+   * Code that awaits the write sees the rejection, and must catch it where
+   * nothing else would, as in a timer's callback. A write nothing awaits,
+   * such as one the run fires and forgets or one from a callback it left
+   * behind, is never reported as an unhandled rejection, so it cannot end
+   * the deck.
+   *
+   * @example
+   * ```ts
+   * // after each tick of the follow-the-sun loop that reached a light
+   * await write(sun, () => ({ on: true, tickedAt: at }));
+   * ```
+   */
+  readonly write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => Promise<void>;
 }
 
 /**
@@ -82,8 +150,10 @@ export interface ActionOptions<Payload> {
    * The change to the data the run makes when it works, made with
    * `Source.patch`. It is laid over the data from the press until the first
    * report fetched after the run finished, and dropped at once if the run
-   * fails or is superseded in an exclusive group. Left out, the deck shows
-   * the world's data unchanged while the run is open.
+   * fails or is superseded in an exclusive group. For a kept source it is
+   * written at the press instead, and taken back if the run fails or is
+   * superseded (see `KeptSource.patch`). Left out, the deck shows the
+   * world's data unchanged while the run is open.
    *
    * @param payload - What the action was called with.
    * @returns One expected change, or several for several sources.
