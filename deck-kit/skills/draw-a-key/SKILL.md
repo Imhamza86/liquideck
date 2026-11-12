@@ -197,10 +197,13 @@ in a test, so a reader of the code can say what the key shows:
   words once (`"en-US"` for a deck labelled in English) and use it for
   every date.
 - **Short enough to fit.** A label is one line (a `Ring`'s takes a second
-  only after a `\n`): it holds 11 characters at its full size, shrinks to
-  fit up to 20, and is then cut with `…`. `Words` text at its normal size
-  holds 6 characters a line before it shrinks. Prefer the
-  word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
+  only after a `\n`). Text is fitted by the width of its glyphs, not by a
+  count of characters: capitals, `m` and `w` are wide, `i` and `l` narrow,
+  so a label shrinks to fit and is then cut with `…` by its letters. Text
+  you draw yourself is cut the same way by `fitLine(text, { width, fontSize })`;
+  `fitLine("Design review: deck layouts", { width: 100, fontSize: 16 })` is
+  `"Design rev…"`, and text that fits is returned unchanged. Never cut at a
+  character count. Prefer the word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
   the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only
   when the design asks for it, the year only when it is not this year, and
   never seconds.
@@ -212,7 +215,7 @@ From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
 const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/** When a task is due, in a label's 11 characters, against the deck's clock: today, tomorrow, a weekday this week, else the date. */
+/** When a task is due, in a label's width, against the deck's clock: today, tomorrow, a weekday this week, else the date. */
 const dueLabel = (due: Date | undefined, now: Date): string => {
   if (due === undefined) return "no date";
   if (within(due, days(now))) return "today";
