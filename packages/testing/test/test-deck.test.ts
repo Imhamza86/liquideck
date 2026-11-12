@@ -205,6 +205,38 @@ describe("a run and its expected change", () => {
     expect(live.fired).toEqual([{ action: "nudge" }, { action: "complete", payload: "task-2" }]);
   });
 
+  it("workRun resolves once what the follow-on set off has settled: a key the follow-on's message turns to a source the deck had not fetched shows what is served", async () => {
+    // Bug: workRun settled before the run's outcome reached the deck, so a source the follow-on brought into view was fetched only after workRun resolved, and the key still showed "…".
+    const tally = defineSource({ name: "tally", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    const shown = state({ initial: false, on: { show: () => true } });
+    const tallyKey = key({
+      read: (view) => (view.state(shown) ? view.data(tally).value?.n : "hidden"),
+      show: (n) => label(n === undefined ? "…" : String(n)),
+    });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, tallyKey)])] }), { at: AT, data: [serving(tally, { n: 7 })] });
+    await live.perform(nudge().whenWorked(shown.show()));
+    expect(live.key(0, 0).texts).toEqual(["hidden"]);
+    await live.workRun(nudge);
+    expect(live.key(0, 0).texts).toEqual(["7"]);
+  });
+
+  it("workRun resolves when the deck refuses the follow-on, and logs it as the follow-on's", async () => {
+    const { strict } = defineActions({ strict: action(() => undefined, { expect: () => { throw new Error("expect refused"); } }) });
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.perform(nudge().whenWorked(strict()));
+    await expect(live.workRun(nudge)).resolves.toBeUndefined();
+    expect(live.fired).toEqual([{ action: "nudge" }]);
+    expect(live.logged).toEqual(["the follow-on of nudge: expect refused"]);
+  });
+
+  it("workRun resolves when a message of the follow-on has a handler that throws, and logs it as the follow-on's", async () => {
+    const broken = state({ initial: 0, on: { bump: (): number => { throw new Error("the handler broke"); } } });
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.perform(nudge().whenWorked(broken.bump()));
+    await expect(live.workRun(nudge)).resolves.toBeUndefined();
+    expect(live.logged).toEqual(["the follow-on of nudge: the handler broke"]);
+  });
+
   it("workRun leaves the expected change laid over the data until the source's next fetch", async () => {
     const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
     await live.key(0, 0).tap();

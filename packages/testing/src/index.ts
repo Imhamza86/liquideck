@@ -811,6 +811,8 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       const run = open().find((each) => each.request.action === action.actionName);
       if (run === undefined) throw new Error(`No run of ${action.actionName} is open to work.`);
       run.work();
+      // The deck performs what a worked run set off once the run's outcome reaches it, a step later, so let it arrive before settling what it asks for.
+      await flush();
       await settle(running, world);
     },
   };

@@ -6,12 +6,12 @@
  * deck's meeting mode and plays a chime. The source that leaves knows
  * nothing of the mode. Each expected value is written from the contract:
  * a run works when the test deck settles it (here, when the source it
- * expects a change of reports), fails on `failRun`, is never started when
+ * expects a change of reports, or on `workRun`), fails on `failRun`, is never started when
  * its press is refused, and is aborted when a later run of its exclusive
  * group starts; `fired` lists every action in the order it started.
  *
  * @see ../../core/src/actions.ts `ActionDo.whenWorked`: what a follow-on is and when it is performed.
- * @see ../src/index.ts `TestDeck.fired`, `TestDeck.serve`, `TestDeck.failRun`.
+ * @see ../src/index.ts `TestDeck.fired`, `TestDeck.serve`, `TestDeck.failRun`, `TestDeck.workRun`.
  * @see ../../../deck-kit/skills/the-model/SKILL.md "Actions, and what they expect".
  */
 import { join } from "node:path";
@@ -37,6 +37,14 @@ describe("a follow-on on an action's Do", () => {
     // The app reports the user out of the call: the run has worked.
     await live.serve(calls, { inCall: false });
     expect(live.key(0, 0).texts).toEqual(["ended"]);
+  });
+
+  it("is performed, and the deck shows what it changed, once workRun works the run", async () => {
+    const live = await startDeck(deck, { at: AT });
+    await live.key(0, 0).tap();
+    await live.workRun(leave);
+    expect(live.key(0, 0).texts).toEqual(["ended"]);
+    expect(live.fired).toEqual([{ action: "leave" }, { action: "chime" }]);
   });
 
   it("is not performed when the run fails", async () => {
