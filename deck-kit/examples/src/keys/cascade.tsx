@@ -37,6 +37,9 @@ const dueLabel = (due: Date | undefined, now: Date): string => {
 };
 
 /** A press in the cascade keeps it open another 20 s. */
+/** The grey of Open and Back: this example design's own choice, not its palette's text colour. */
+const GREY: Color = "#8e8e93";
+
 const touching = (...effects: readonly Do[]) => [...effects, cascade.touch()];
 
 export const cascadeRow = container({
@@ -54,8 +57,8 @@ export const cascadeRow = container({
         return [
           key({ show: () => <Words text={task.title} /> }),
           key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
-          key({ show: () => word("Open", "#8e8e93"), tap: [openTask(task.id), cascade.close()] }),
-          key({ show: () => word("Back", "#8e8e93"), tap: touching(chosen.back()) }),
+          key({ show: () => word("Open", GREY), tap: [openTask(task.id), cascade.close()] }),
+          key({ show: () => word("Back", GREY), tap: touching(chosen.back()) }),
         ];
       }
       return tasks.slice(0, 9).map((each) =>

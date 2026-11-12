@@ -241,7 +241,11 @@ hold, down, up })`:
   no `hold` does its `tap` on a hold, so a key with only a `tap` runs it on a
   hold too; to make a hold do nothing, give `hold: []`. A key with only a
   `hold` does nothing on a tap. A press is an action (`openForecast()`), a
-  message (`cascade.ring(list)`), a list of them in order, or nothing. It
+  message (`cascade.ring(list)`), a list of them, or nothing. A list starts
+  each action in turn and does not wait for the one before to finish, so a
+  step that must wait for another's result is not a later item of the list:
+  the first action's run returns the follow-on, and the deck performs
+  it once the run has worked (`the-model` says how). It
   may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
 - **Which gesture opens an app.** A key that shows something opens its app
   on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
@@ -418,7 +422,7 @@ export const test = base.extend<{ live: TestDeck }>({
   data. An unserved polled source reads `value: undefined`, not stale; a
   feed reads `value: []` once connected, then its stamped events.
 - **Performing an action.** `await live.perform(effects)` does what a press
-  would give, with no control to press: one effect, a list in order, or
+  would give, with no control to press: one effect, a list (which starts each and does not wait for the one before), or
   `undefined`. The action is recorded in `fired` and its expected change is
   laid over the data, so a test of an action does not press a key that
   happens to carry it. It rejects for the reasons the mounted deck's
