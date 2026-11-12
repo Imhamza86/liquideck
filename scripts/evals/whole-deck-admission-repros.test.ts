@@ -20,7 +20,7 @@ import type { WholeDeckFamily } from "./whole-deck-data.ts";
 import { createWholeDeckFixture } from "./whole-deck-fixture.ts";
 import { mappedWholeDeckReport, readWholeDeckMapping, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
 import type { DataPath } from "./whole-deck-translation.ts";
-import { observeWholeDeck, WHOLE_DECK_PARTS } from "./whole-deck-observer.ts";
+import { observeWholeDeck, observeWholeDeckQuestions, WHOLE_DECK_PARTS } from "./whole-deck-observer.ts";
 import { inScoringZone } from "./truth.ts";
 import * as declaredClock from "./truth.ts";
 import { decodeValue, encodeValue } from "./wire.ts";
@@ -426,14 +426,28 @@ it("observes authored lowercase page IDs without forced renaming or a false RT23
   mapping["pages"] = { Work: "work", Home: "home" };
   mapping["layout"] = { file: "src/deck.ts", firstLine: 1, quote: changed.trimEnd(), sha256: createHash("sha256").update(changed).digest("hex") };
   await writeFile(lower.mappingFile, JSON.stringify(mapping));
+  // Only RT21 (the start page) and RT23 (the Work ring) depend on page names.
   const observed = await inScoringZone(async () => {
     const actual = await loadDeck(lower.project, join(lower.dir, "lowercase.mjs"));
     const admitted = await readWholeDeckMapping(lower.mappingFile, lower.project, actual);
-    return observeWholeDeck(actual, admitted);
+    return observeWholeDeckQuestions(actual, admitted, ["RT21", "RT23"]);
   });
-  expect(observed.questions.flatMap((question) => question.parts)).toHaveLength(74);
-  expect(observed.questions.find((question) => question.id === "RT23")?.parts.every((part) => part.status === "observed")).toBe(true);
-  expect(observed.questions.find((question) => question.id === "RT21")?.traces[0]?.snapshot.page).toBe("home");
+  expect(observed.flatMap((question) => question.parts)).toHaveLength(WHOLE_DECK_PARTS.filter((part) => part.question === "RT21" || part.question === "RT23").length);
+  expect(observed.find((question) => question.id === "RT23")?.parts.every((part) => part.status === "observed")).toBe(true);
+  expect(observed.find((question) => question.id === "RT21")?.traces[0]?.snapshot.page).toBe("home");
+});
+
+it("observes only the named questions, each as the full walk does, and refuses an unknown or repeated one", async () => {
+  const admitted = await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded);
+  const observed = await inScoringZone(() => observeWholeDeckQuestions(loaded, admitted, ["RT13", "RT21"]));
+  expect(observed.map((question) => question.id)).toEqual(["RT13", "RT21"]);
+  for (const question of observed) {
+    expect(question.parts.map((part) => part.id).sort()).toEqual(WHOLE_DECK_PARTS.filter((part) => part.question === question.id).map((part) => part.id).sort());
+    expect(question.traces[0]?.event).toEqual({ op: "start", at: question.id === "RT13" ? "2026-11-02T13:35:00" : "2026-11-07T10:00:00" });
+  }
+  await expect(observeWholeDeckQuestions(loaded, admitted, ["RT24"])).rejects.toThrow(/Unknown whole-deck question RT24/);
+  await expect(observeWholeDeckQuestions(loaded, admitted, ["RT00"])).rejects.toThrow(/Unknown/);
+  await expect(observeWholeDeckQuestions(loaded, admitted, ["RT05", "RT05"])).rejects.toThrow(/once/);
 });
 
 it("control: keeps a record's expected end across real polling cadence and replug without running bodies", async () => {
@@ -567,16 +581,17 @@ it("serves context clocks from each observer question's startup rather than a re
   await inScoringZone(async () => {
     const actual = await loadDeck(contextual.project, join(contextual.dir, "contexts.mjs"));
     const admitted = await readWholeDeckMapping(contextual.mappingFile, contextual.project, actual);
-    const observed = await observeWholeDeck(actual, admitted);
     const expected: Readonly<Record<string, string>> = { RT13: "2026-11-02T13:35:00", RT14: "2026-11-02T11:27:00", RT21: "2026-11-07T10:00:00" };
+    // The three questions that start at a time other than the default one.
+    const observed = await observeWholeDeckQuestions(actual, admitted, Object.keys(expected));
     for (const [id, time] of Object.entries(expected)) {
-      const question = observed.questions.find((entry) => entry.id === id);
+      const question = observed.find((entry) => entry.id === id);
       if (question === undefined) throw new Error("context question missing");
       const events = question.traces.map((trace) => trace.event).filter((event) => event.op === "serve" && event.source === "fixture-calendar");
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({ op: "serve", value: { startedAt: new Date(time), readAt: new Date(time) } });
     }
-    const advanced = observed.questions.find((entry) => entry.id === "RT14");
+    const advanced = observed.find((entry) => entry.id === "RT14");
     expect(advanced?.traces.filter((trace) => trace.event.op === "advance").map((trace) => trace.event)).toEqual([{ op: "advance", ms: 180_000 }, { op: "advance", ms: 3_900_000 }]);
     // No accepted question re-serves Calendar or Music after a hold/advance;
     // their one delivered startup/read context therefore remains unchanged.
