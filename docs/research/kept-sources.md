@@ -182,9 +182,9 @@ time, the attached generation:
 3. The new holder reads the files again. Any value that changed since step 1
    redraws its controls.
 
-**As built, the candidate waits instead of reading twice.** This was accepted
-on review. A build's kept data starts unheld, and its reads wait until the
-shell hands it the files at commitment, after the predecessor has finished
+**As built, the candidate waits instead of reading twice.** A build's kept
+data starts unheld, and its reads wait until the shell hands it the files at
+commitment, after the predecessor has finished
 the saves it had under way. So only one build ever reads or writes the files,
 and no second read is needed, but a push shows loading briefly: keys that read
 a kept source replay with no value, and a press that changes one waits,
