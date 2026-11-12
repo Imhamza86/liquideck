@@ -65,6 +65,30 @@ describe("the focus timer", () => {
     expect(restarted.key(0, 3).texts).toContain("10:00");
   });
 
+  // On a timer kept from before a restart, with no run open: a reset aborts
+  // the open runs of its group and the test deck takes their writes back, so
+  // after a press of the deck's own, the record would clear without reset's
+  // expected change, and the test would not see it.
+  test("resets a kept timer on a hold: the record clears and the key reads the set length", async () => {
+    const endsAt = new Date("2026-11-02T11:00");
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    expect(restarted.key(0, 3).texts).toContain("20:00");
+
+    await restarted.key(0, 3).hold();
+    expect(restarted.fired).toEqual([{ action: "resetFocus" }]);
+    expect((await restarted.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(restarted.key(0, 3).texts).toContain("25:00");
+    expect(restarted.dial(6).texts).toEqual(["focus 25:00"]);
+  });
+
+  test("starts stopped when nothing has been kept: a stopped timer is where it starts", async () => {
+    const fresh = await startDeck(deck, { at: MORNING });
+
+    expect((await fresh.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(fresh.key(0, 3).texts).toContain("25:00");
+    expect(fresh.dial(6).texts).toEqual(["focus 25:00"]);
+  });
+
   test("takes the end time back when the start fails", async ({ live }) => {
     await live.key(0, 3).tap();
     await live.failRun(startFocus, "the chime could not be scheduled");
