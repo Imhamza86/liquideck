@@ -19,6 +19,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { manifestVersion } from "../src/manifest.js";
 import { packDeck } from "../src/pack/pack-deck.js";
 import type { PackDeckResult } from "../src/pack/pack-deck.js";
+import { useTemporaryHome } from "./temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 const WHOLE_DECK = new URL("../../../fixtures/acceptance-deck/src/deck.ts", import.meta.url).pathname;
 

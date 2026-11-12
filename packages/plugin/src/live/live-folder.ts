@@ -14,11 +14,12 @@ import type { DeckDescription } from "@liquideck/core";
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
  * Installed appearances must carry their generated profile key as well as a
  * physical page index. Earlier fixed shells cannot learn this validation, fresh
- * open-run reports or bounded retirement merely by replacing deck code.
+ * open-run reports, bounded retirement or the hand-over of kept data between
+ * a push's two builds merely by replacing deck code.
  *
  * @internal
  */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 /** Recovery for a retained generated profile; an update install cannot establish replacement.
  *
@@ -191,8 +192,16 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
   await atomicWrite(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-/** Write through an unguessable sibling, cleaning it even when publication fails. */
-async function atomicWrite(path: string, contents: string): Promise<void> {
+/** Write through an unguessable sibling, cleaning it even when publication fails.
+ * The rename is atomic within one folder, so a reader sees the old file or
+ * the new one, never a partial one.
+ *
+ * @param path - The file to replace or create; its folder must exist.
+ * @param contents - The file's whole text.
+ *
+ * @internal
+ */
+export async function atomicWrite(path: string, contents: string): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, contents);

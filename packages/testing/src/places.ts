@@ -57,7 +57,8 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   `src/style.ts` or `src/deck.ts`, not even a type.
  * - `made-in-its-place`: these functions of `@liquideck/core` are taken
  *   only where their responsibility lives: `defineSource`, `defineFeed`,
- *   `defineActions`, `action` and `openUrl` in `src/sources/`; `key`, `dial`,
+ *   `defineKeptSource`, `defineActions`, `action` and `openUrl` in
+ *   `src/sources/`; `key`, `dial`,
  *   `stripLayer` and `container` in `src/keys/`; `state` in `src/state/`
  *   or `src/keys/`; `defineRoles` in `src/roles.ts`; `defineStyle` in
  *   `src/style.ts`; `defineDeck` and `page` in `src/deck.ts`. Every other
@@ -166,9 +167,9 @@ const DESIGNER_PLACES: readonly PlacePath[] = ["src/state/", "src/keys/", "src/r
  */
 const PLACED_FUNCTIONS: readonly { readonly names: readonly string[]; readonly places: readonly PlacePath[]; readonly remedy: string }[] = [
   {
-    names: ["defineSource", "defineFeed"],
+    names: ["defineSource", "defineFeed", "defineKeptSource"],
     places: ["src/sources/"],
-    remedy: "A source or a feed is written in src/sources/, one file per app; a key imports it and reads it with view.data(...).",
+    remedy: "A source, a feed or a kept source is written in src/sources/, one file per app; a key imports it and reads it with view.data(...).",
   },
   {
     names: ["defineActions", "action"],

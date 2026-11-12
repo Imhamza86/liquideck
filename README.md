@@ -7,6 +7,7 @@ read by agents only.
 - `BRIEF.md`: how the project is run, and the model a deck is written in: data, UI state and the clock.
 - `docs/legibility-phase.md`: the legibility phase's design: the standard a deck's code is held to, the architecture of a user project, deck-kit, and how an eval run is scored.
 - `docs/fixtures.md`: fixtures, scenarios and eval runs, with their formats and commands.
+- `docs/kept-sources.md`: where the deck keeps a kept source's data, in what form, how other tools may read it, and what survives a restart, a push and a reinstall.
 - `docs/research/`: how the programming model was assessed and chosen, kept as history.
 - `docs/process.md`: the commands behind a ticket, from branch to `main`.
 - `packages/`: the framework. A deck depends on `@liquideck/core`, and its tests on `@liquideck/testing`. `examples/sample-deck` is a user project, written in JSX.

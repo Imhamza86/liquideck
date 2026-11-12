@@ -126,6 +126,15 @@ describe("checkPlaces", () => {
   });
 
   describe("made-in-its-place", () => {
+    it("reports a kept source made outside src/sources/, and accepts one made there", async () => {
+      const violations = await violationsWith({
+        "src/keys/focus.tsx": 'import { defineKeptSource } from "@liquideck/core";\nvoid defineKeptSource;\n',
+        "src/sources/focus.ts": 'import { defineKeptSource } from "@liquideck/core";\nvoid defineKeptSource;\n',
+      });
+      expect(brief(violations)).toEqual(["src/keys/focus.tsx:1 made-in-its-place imports defineKeptSource from @liquideck/core"]);
+      expect(violations[0]?.remedy).toMatch(/^A source, a feed or a kept source is written in src\/sources\//);
+    });
+
     it("reports a source, a feed or an action made outside src/sources/", async () => {
       const violations = await violationsWith({
         "src/keys/launch.tsx": 'import { action, defineActions as actions, defineFeed, defineSource } from "@liquideck/core";\nvoid [action, actions, defineFeed, defineSource];\n',
@@ -137,7 +146,7 @@ describe("checkPlaces", () => {
         "src/keys/launch.tsx:1 made-in-its-place imports defineSource from @liquideck/core",
       ]);
       expect(violations[0]?.remedy).toBe("Actions are written beside the source whose data they change, in src/sources/; a key imports the action and returns it from a press.");
-      expect(violations[3]?.remedy).toMatch(/^A source or a feed is written in src\/sources\//);
+      expect(violations[3]?.remedy).toMatch(/^A source, a feed or a kept source is written in src\/sources\//);
     });
 
     it("reports a control made outside src/keys/, and UI state made outside src/state/ and src/keys/", async () => {
