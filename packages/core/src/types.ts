@@ -148,6 +148,8 @@ export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
   readonly __event?: Event;
 }
 
+declare const keptBrand: unique symbol;
+
 /**
  * World data the deck keeps itself, because no app holds it: when a timer
  * ends, which process is the deck's, a level to restore. Made by
@@ -175,8 +177,8 @@ export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
  * ```ts
  * export const focus = defineKeptSource({
  *   name: "focus",
- *   shape: { "endsAt?": "date" },
- *   initial: { endsAt: undefined },
+ *   shape: { "endsAt?": "date", "pausedLeftMs?": "integer" },
+ *   initial: { endsAt: undefined, pausedLeftMs: undefined },
  * });
  * // A key: read: (view) => view.data(focus).value?.endsAt
  * ```
@@ -208,8 +210,8 @@ export interface KeptSource<Data> extends Source<Data> {
    * @returns The expected change, for an action's `expect`.
    */
   patch(change: (data: Data) => Data): ExpectedChange;
-  /** Carries the kept data's type and marks a kept source; never set. */
-  readonly __kept?: Data;
+  /** Carries the kept data's type and brands a kept source as made by `defineKeptSource`, so a polled source or feed is not one; never set. */
+  readonly [keptBrand]: Data;
 }
 
 /**
@@ -256,7 +258,11 @@ export interface Reading<Data> {
    * press or by `perform`, said what it will change, and no report fetched
    * after the action finished has replaced it yet. For a kept source, the
    * change is already kept, and could still be taken back: its run has not
-   * worked, failed, been superseded or written the kept source itself.
+   * worked, failed, been superseded or written the kept source itself. It
+   * is also `true` while a press that changes it waits to start, for the
+   * kept data to load or behind an earlier press that waits; nothing is
+   * kept for that press yet, and if the kept data cannot be read the press
+   * is not performed.
    */
   readonly expected: boolean;
   /**

@@ -56,6 +56,7 @@ export function opKey(list: List, op: Op, armed: Armed) {
     role: roles.omnifocus,
     show: ({ task, isArmed }) =>
       task === undefined ? (
+        // The dark grey of an empty key is this example design's own choice.
         <Words text={word} color="#3a3a3c" label={label} glow={0} />
       ) : (
         <Words text={isArmed ? `${word}?` : word} color={color} label={label} glow={isArmed ? 1 : 0.6} />

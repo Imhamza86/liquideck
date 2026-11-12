@@ -23,13 +23,20 @@
  * `initial`, or at what the test serves it from the start. A press's change
  * to a kept source is kept at the press, as on the device, and taken back
  * when the test fails the run. Keeping it is the deck's job, not the
- * world's, so the test deck still runs no action.
+ * world's, so the test deck still runs no action of the deck's. Two things
+ * differ from a polled source. `serve` on a kept source the deck has read
+ * is a write through the deck's own `write`, made by a stand-in action
+ * the test deck performs and never records in `fired`, so ordering, a
+ * take-back's end and saves go as for a run's mid-run write. And `fail` on
+ * a kept source takes effect at the deck's next save or read of it, as a
+ * full disk or an unreadable file would, not at once.
  *
  * The recording world answers the deck as a real one would, with what the
  * test said. A polled source's fetch answers the data the test last served
  * (or fails, after `fail`), so the deck sees a change at its next fetch: one
  * still open is answered at once, and otherwise the deck fetches again one
- * cadence later (`advance`) or when the device is replugged (`replug`). A
+ * cadence later, the moment `advanceToNextFetch` moves the deck clock to, or
+ * when the device is replugged (`replug`). A
  * fetch of a source nothing served stays open until the test serves it, so
  * the source reads as `undefined`, not stale. A feed's connection delivers
  * the events the test emits, and the deck connects again after `disconnect`
@@ -199,14 +206,43 @@ export interface TestDeck {
   /** The touch strip: what the strip layer shows over the dials' slices, and a tap anywhere on it. */
   readonly strip: TestStrip;
   /**
-   * Move the deck clock; expiries, fetches and reconnections fall due on
-   * the way, on the beat.
+   * Move the deck clock; what falls due on the way happens: an expiry or
+   * an `after` on the beat, unless its moment was made exact (an expiry
+   * through {@link @liquideck/core#exact}, an `after` given
+   * `{ exact: true }`), and a fetch or a reconnection at its exact moment.
    *
    * @param ms - How far to move the deck clock, in milliseconds; 0 or less
    * leaves it where it is.
    * @returns A promise that resolves once what fell due on the way has settled.
    */
   advance(ms: number): Promise<void>;
+  /**
+   * Move the deck clock to the moment the deck next fetches a polled
+   * source, one cadence after its last fetch answered or failed, whatever
+   * cadence the source names. What falls due on the way happens, as with
+   * `advance`, and the fetch answers what the test last served, or fails
+   * as `fail` said, so the deck shows it. Unlike `replug`,
+   * no other source is fetched out of turn, and a control shows something
+   * new only when what it reads changed.
+   *
+   * @param source - The polled source.
+   * @returns A promise that resolves once the fetch's answer reached the
+   * deck. Rejects with a TypeError for a feed the deck has connected, which
+   * has no fetch to move to. Rejects with an Error when the source has no
+   * fetch scheduled: its fetch is still open because nothing served it
+   * (`serve` answers that one at once), or nothing in the deck has read it
+   * yet. A feed nothing has read yet rejects with this Error too, not the
+   * TypeError, since the test deck learns a source is a feed only when the
+   * deck connects it.
+   *
+   * @example
+   * ```ts
+   * await deck.serve(tasks, { overdue: 3 });
+   * await deck.advanceToNextFetch(tasks);
+   * expect(deck.key(0, 0).texts).toEqual(["3"]);
+   * ```
+   */
+  advanceToNextFetch(source: Source<unknown>): Promise<void>;
   /**
    * The device flipped to a page, as a swipe or a profile switch does; the
    * deck shows it.
@@ -235,13 +271,17 @@ export interface TestDeck {
    * A polled source reports new data: every open run that expects a change
    * to it settles as worked, and the source's fetches answer the data from
    * now on. A fetch still open is answered at once; otherwise the deck sees
-   * the data at its next fetch, one cadence later (`advance`) or after a
-   * `replug`.
+   * the data at its next fetch, one cadence later (`advanceToNextFetch`) or
+   * after a `replug`.
    *
-   * For a kept source it stands in for a run's mid-run write: every open
-   * run that expects a change to it settles as worked, then the data is
-   * kept, at once. Before the deck has read the kept source, it is what
-   * the deck reads first.
+   * For a kept source the deck has read, it stands in for a run's mid-run
+   * write, and goes through the deck's own `write`: the data is kept at
+   * once, then every open run that expects a change to it settles as
+   * worked. It also ends a `fail`, so reading and saving work again. Before
+   * the deck has read the kept source, the test deck cannot yet tell it is
+   * one: the data is what the deck reads first, as `serving` sets it at the
+   * start, so data outside the shape is not refused here; the deck starts
+   * the kept source from its `initial` and logs why.
    *
    * @example
    * ```ts
@@ -251,9 +291,13 @@ export interface TestDeck {
    * @param source - The polled source or kept source.
    * @param data - What its fetches answer now, or what is kept now.
    * @returns A promise that resolves once what was answered reached the
-   * deck. Rejects with a TypeError for a feed, whose events are emitted,
-   * and for a kept source when the data is outside its shape, keeping
-   * what it held.
+   * deck. Rejects with a TypeError for a feed the deck has connected,
+   * whose events are emitted. A feed nothing has read yet is not refused,
+   * because the test deck learns a source is a feed only when the deck
+   * connects it: the promise resolves and the data served is never shown.
+   * For a kept source the deck has read, rejects as the deck's `write`
+   * does, with an Error naming what is outside the shape, keeping what it
+   * held and settling no run.
    */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
   /**
@@ -273,8 +317,11 @@ export interface TestDeck {
    * @param source - The polled source or kept source.
    * @param message - Why the fetch failed, as the deck logs it.
    * @returns A promise that resolves once a failure answered reached the
-   * deck. Rejects with a TypeError for a feed, whose connection drops with
-   * `disconnect`.
+   * deck. Rejects with a TypeError for a feed the deck has connected,
+   * whose connection drops with `disconnect`. A feed nothing has read yet
+   * is not refused, because the test deck learns a source is a feed only
+   * when the deck connects it: the promise resolves and the feed is not
+   * marked stale; use `disconnect` for a feed.
    */
   fail(source: Source<unknown>, message: string): Promise<void>;
   /**
@@ -538,13 +585,13 @@ class RecordingWorld implements World {
     });
   }
 
-  kept(source: KeptSource<unknown>): Promise<unknown> {
+  load(source: KeptSource<unknown>): Promise<unknown> {
     this.kinds.set(source, "kept");
     this.asked += 1;
     const answers = this.answersFor(source);
     if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
     // What a world keeps is plain JSON: dates as ISO strings, an undefined field left out.
-    return Promise.resolve(answers.served ? (JSON.parse(JSON.stringify(answers.data)) as unknown) : undefined);
+    return Promise.resolve(answers.served && answers.data !== undefined ? (JSON.parse(JSON.stringify(answers.data)) as unknown) : undefined);
   }
 
   keep(source: KeptSource<unknown>, data: unknown): Promise<void> {
@@ -556,7 +603,7 @@ class RecordingWorld implements World {
   }
 
   /** Whether the deck has read this source as a kept source. */
-  isKept(source: Source<unknown>): boolean {
+  isKept(source: Source<unknown>): source is KeptSource<unknown> {
     return this.kinds.get(source) === "kept";
   }
 
@@ -564,6 +611,11 @@ class RecordingWorld implements World {
   private missingOf(who: string, secrets: readonly string[]): MissingSecretError | undefined {
     const name = secrets.find((secret) => this.missingSecrets.has(secret));
     return name === undefined ? undefined : new MissingSecretError(who, { name, howToStore: HOW_TO_STORE_IN_A_TEST });
+  }
+
+  /** Whether the deck asked for a fetch of this source that the test has not answered. */
+  hasOpenFetch(source: Source<unknown>): boolean {
+    return (this.answers.get(source)?.open.length ?? 0) > 0;
   }
 
   /** Whether the deck has connected this source, which makes it a feed. */
@@ -590,6 +642,11 @@ class RecordingWorld implements World {
     answers.data = data;
     answers.failing = undefined;
     for (const fetch of answers.open.splice(0)) fetch.resolve(data);
+  }
+
+  /** A kept source's reading and saving work again, from what was kept before the failure. */
+  heal(source: KeptSource<unknown>): void {
+    this.answersFor(source).failing = undefined;
   }
 
   fail(source: Source<unknown>, message: string): void {
@@ -789,6 +846,18 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       tap: () => act(() => { running.touch(1); }),
     }),
     advance: (ms) => act(() => { running.advanceTo(new Date(running.clock.getTime() + ms)); }),
+    advanceToNextFetch: async (source) => {
+      if (world.isFeed(source)) throw new TypeError(`${source.name} is a feed, so it is connected rather than fetched; emit its events, or disconnect it.`);
+      const next = running.nextFetch(source);
+      if (next === undefined) {
+        throw new Error(
+          world.hasOpenFetch(source)
+            ? `${source.name} has no fetch scheduled: its fetch is still open, since nothing served it. Serve it, and the open fetch answers at once.`
+            : `${source.name} has no fetch scheduled: nothing in the deck has read it yet. A polled source is fetched once a key or read reads it; a feed is connected instead, and has no fetch to move to.`,
+        );
+      }
+      await act(() => { running.advanceTo(next); });
+    },
     flipTo: (page) => act(() => { running.pageShown(page); }),
     replug: () => act(() => { running.replugged(); }),
     get fired() {
@@ -799,16 +868,19 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
     },
     serve: async (source, data) => {
       world.refuseFeed(source, "emit its events");
-      await settleExpecting(source);
       if (!world.isKept(source)) {
+        await settleExpecting(source);
         await act(() => { world.serve(source, data); });
         return;
       }
-      // Serving a kept source clears a failure first, so the write's save works.
-      world.serve(source, running.read(source).value);
+      // Serving a kept source heals a failure first, so the write's read and
+      // save work; the write then keeps the data, or refuses it with nothing
+      // settled, and only a kept write settles the runs that expect it.
+      world.heal(source);
       await new Promise<void>((resolve, reject) => {
         running.perform(STAND_IN({ source, data, done: (error) => { if (error === undefined) resolve(); else reject(error); } }));
       });
+      await settleExpecting(source);
       await settle(running, world);
     },
     fail: (source, message) => act(() => { world.fail(source, message); }),

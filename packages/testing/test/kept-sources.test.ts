@@ -83,6 +83,17 @@ describe("a kept source on the test deck (§7)", () => {
     expect(running.key(0, 0).texts).toEqual(["paused 42000 expected"]);
   });
 
+  it("takes a superseded run's change back before the superseding press applies its own", async () => {
+    const taps = defineKeptSource({ name: "taps", shape: { count: "integer" }, initial: { count: 0 } });
+    const { add } = defineActions({ exclusive: true }, { add: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
+    const running = await startDeck(deck, { at: AT });
+    await running.read(taps);
+    await running.perform(add());
+    await running.perform(add());
+    // With no take-back the second press would count from 1, and keep 2.
+    expect(await running.read(taps)).toMatchObject({ value: { count: 1 }, expected: true });
+  });
+
   it("delivers effects with no key, and read sees what is kept", async () => {
     const running = await startDeck(deck, { at: AT });
     await running.perform(pauseFocus(42_000));
@@ -108,7 +119,9 @@ describe("a kept source on the test deck (§7)", () => {
 
   it("refuses to serve data outside the kept source's shape, and keeps what it held", async () => {
     const running = await startDeck(deck, { at: AT });
-    await expect(running.serve(focus, { endsAt: undefined, pausedLeftMs: 1.5 })).rejects.toThrow(/\$\.pausedLeftMs: expected an integer, got 1\.5/);
+    const refused = running.serve(focus, { endsAt: undefined, pausedLeftMs: 1.5 });
+    await expect(refused).rejects.toThrow("focus: a write outside its shape was refused: $.pausedLeftMs: expected an integer, got 1.5");
+    await expect(refused).rejects.not.toBeInstanceOf(TypeError);
     expect(running.key(0, 0).texts).toEqual(["stopped"]);
   });
 
@@ -122,6 +135,46 @@ describe("a kept source on the test deck (§7)", () => {
     await running.serve(focus, { endsAt: undefined, pausedLeftMs: 5_000 });
     expect(running.key(0, 0).texts).toEqual(["paused 5000"]);
     expect(running.logged).toEqual(["focus: could not be kept: disk full", "focus: recovered"]);
+  });
+
+  it("serve heals a kept source failed before the deck first read it", async () => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: ENDS, pausedLeftMs: undefined })] });
+    const unread = defineKeptSource({ name: "unread", shape: { n: "integer" }, initial: { n: 0 } });
+    await running.fail(unread, "permission denied");
+    expect((await running.read(unread)).stale).toBe(true);
+    await running.serve(unread, { n: 7 });
+    expect(await running.read(unread)).toEqual({ value: { n: 7 }, stale: false, expected: false, missingSecret: undefined });
+    expect(running.logged).toEqual(["unread: could not be read: permission denied", "unread: recovered"]);
+  });
+
+  it("serve before the deck has read a kept source sets what the deck reads first", async () => {
+    const unread = defineKeptSource({ name: "unread", shape: { n: "integer" }, initial: { n: 0 } });
+    const running = await startDeck(deck, { at: AT });
+    await running.serve(unread, { n: 7 });
+    expect((await running.read(unread)).value).toEqual({ n: 7 });
+  });
+
+  it("serve before the deck has read a kept source does not refuse data outside the shape: the deck starts from initial and logs why", async () => {
+    const unread = defineKeptSource({ name: "unread", shape: { n: "integer" }, initial: { n: 0 } });
+    const running = await startDeck(deck, { at: AT });
+    await running.serve(unread, { n: 1.5 });
+    expect((await running.read(unread)).value).toEqual({ n: 0 });
+    expect(running.logged).toEqual(["unread: what was kept does not fit its shape ($.n: expected an integer, got 1.5); starting from its initial value"]);
+  });
+
+  it("starts a kept source served outside its shape from the start at initial, and logs why", async () => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: undefined, pausedLeftMs: 1.5 })] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect(running.logged).toEqual(["focus: what was kept does not fit its shape ($.pausedLeftMs: expected an integer, got 1.5); starting from its initial value"]);
+  });
+
+  it("a refused serve leaves the open runs that expect the kept source open", async () => {
+    const running = await startDeck(deck, { at: AT });
+    await running.key(0, 0).tap();
+    await expect(running.serve(focus, { endsAt: undefined, pausedLeftMs: 1.5 })).rejects.toThrow(/pausedLeftMs/);
+    expect(running.key(0, 0).texts).toEqual(["running expected"]);
+    await running.failRun(startFocus, "no");
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
   });
 
   it("fail before the deck reads a kept source makes it unreadable: no value, stale", async () => {

@@ -3,11 +3,11 @@
  * form. Expectations come from `docs/research/kept-sources.md` §3 (the file
  * holds the data and only the data, dates as ISO strings, an undefined
  * optional field omitted), §6 (data that no longer fits is set aside at the
- * first write) and §9 (`LiveWorldOptions.kept`, `KeptStorage`).
+ * first write) and §9 (`LiveWorldOptions.kept`, `KeptStore`).
  */
 import { describe, expect, it } from "vitest";
 
-import { action, defineActions, defineKeptSource, defineSource, liveWorld, mountDeck, type KeptStorage } from "../../src/index.js";
+import { action, defineActions, defineKeptSource, defineSource, liveWorld, mountDeck, type KeptStore } from "../../src/index.js";
 import { MONDAY, flush, onePage } from "./helpers.js";
 
 const focus = defineKeptSource({
@@ -18,12 +18,12 @@ const focus = defineKeptSource({
 
 const { start } = defineActions({ start: action<Date>(() => undefined, { expect: (endsAt) => focus.patch(() => ({ endsAt, pausedLeftMs: undefined })) }) });
 
-/** A storage that holds text in memory, records each write, and can be told to fail. */
+/** A store that holds text in memory, records each write, and can be told to fail. */
 function storage(initial: Readonly<Record<string, string>> = {}) {
   const texts = new Map(Object.entries(initial));
   const writes: [string, string][] = [];
   const failing: { read: string | undefined } = { read: undefined };
-  const kept: KeptStorage = {
+  const kept: KeptStore = {
     read: (name) => (failing.read === undefined ? Promise.resolve(texts.get(name)) : Promise.reject(new Error(failing.read))),
     write: (name, text) => {
       writes.push([name, text]);
@@ -42,7 +42,7 @@ async function mounted(world: ReturnType<typeof liveWorld>, lines: string[] = []
   return running;
 }
 
-describe("a live world with a KeptStorage", () => {
+describe("a live world with a KeptStore", () => {
   it("keeps the data and only the data, as JSON, with dates as ISO strings and an undefined field omitted", async () => {
     const kept = storage();
     const running = await mounted(liveWorld({ kept: kept.kept }));
@@ -73,6 +73,15 @@ describe("a live world with a KeptStorage", () => {
     running.perform(start(new Date("2026-11-02T11:30:00.000Z")));
     await flush();
     expect(kept.writes.filter(([name]) => name === "focus.set-aside")).toHaveLength(1);
+  });
+
+  it("never sets aside text that fits the shape, leaving an earlier set-aside as it was", async () => {
+    const kept = storage({ focus: '{"pausedLeftMs":42000}', "focus.set-aside": '{"running":true}' });
+    const running = await mounted(liveWorld({ kept: kept.kept }));
+    running.perform(start(new Date("2026-11-02T11:05:00.000Z")));
+    await flush();
+    expect(kept.writes).toEqual([["focus", '{"endsAt":"2026-11-02T11:05:00.000Z"}']]);
+    expect(kept.texts.get("focus.set-aside")).toBe('{"running":true}');
   });
 
   it("starts from initial when the text is not JSON, says so, and sets the text aside", async () => {
@@ -107,7 +116,7 @@ describe("a live world with a KeptStorage", () => {
   });
 });
 
-describe("a live world with no KeptStorage", () => {
+describe("a live world with no KeptStore", () => {
   it("keeps kept data in memory for the world's life, which a preview wants", async () => {
     const world = liveWorld();
     const first = await mounted(world);

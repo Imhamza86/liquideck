@@ -14,6 +14,11 @@ stale; both are logged once per reason. Kept data that no longer fits its
 shape starts from `initial`, is logged, and is set aside at the first
 write.
 
-`World` gains `kept` and `keep`, and `World.fetch` now takes the deck's
-`read`. `liveWorld({ kept })` takes a `KeptStorage`; with none, the world
-keeps kept data in memory for its life.
+A press waits to start while kept data it changes loads, and presses keep
+their input order. A run's `write` made after its `signal` aborts (it was
+superseded, or the deck stopped), or after the run settled, is dropped and
+rejects.
+
+`World` gains `load` and `keep`, and `World.fetch` now takes the deck's
+`read` as `reads`. `liveWorld({ kept })` takes a `KeptStore`; with none, the
+world keeps kept data in memory for its life.

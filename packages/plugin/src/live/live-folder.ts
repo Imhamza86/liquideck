@@ -9,6 +9,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import type { DeckDescription } from "@liquideck/core";
+
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
  * Installed appearances must carry their generated profile key as well as a
  * physical page index. Earlier fixed shells cannot learn this validation, fresh
@@ -36,6 +38,67 @@ export interface ProfileKey {
   readonly pageCount: number;
   /** The profile name the manifest declares. */
   readonly name: string;
+}
+
+/** The one definition of a deck's installed profile key.
+ * The generated profile stamps it into every placement and the build records it
+ * for the shell, so the two can only agree when they come from here.
+ *
+ * @param deck - The deck whose physical layout the profile fixes.
+ * @param name - The profile name the manifest declares.
+ * @returns The key identifying that layout.
+ * @throws When the deck cannot be described by a valid key (no pages), so pack and push fail at the command line
+ * instead of installing a shell that refuses to start.
+ *
+ * @internal
+ */
+export function profileKeyOf(deck: DeckDescription, name: string): ProfileKey {
+  const key = { deviceType: deck.device.type, pageCount: deck.pages.length, name };
+  if (!isProfileKey(key)) {
+    throw new Error(`The deck has ${String(deck.pages.length)} pages; a deck needs at least one page to have an installable profile.`);
+  }
+  return key;
+}
+
+/** The configuration pack fixes into the installed shell as `bin/live.json`.
+ *
+ * @internal
+ */
+export interface ShellConfig {
+  /** Absolute live folder written by pack. */
+  readonly folder: string;
+  /** The profile this shell requires. */
+  readonly profileKey: ProfileKey;
+}
+
+/** Validate the installed shell's configuration once, where it is read at startup.
+ *
+ * @param raw - The parsed contents of `bin/live.json`.
+ * @returns The configuration with a well-formed profile key.
+ * @throws When the folder or profile key is malformed, naming the file and the remedy.
+ *
+ * @internal
+ */
+export function parseShellConfig(raw: unknown): ShellConfig {
+  const { folder, profileKey } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  if (typeof folder !== "string" || !isProfileKey(profileKey)) {
+    throw new TypeError(`bin/live.json is malformed (folder: ${JSON.stringify(folder)}, profileKey: ${JSON.stringify(profileKey)}); pack and install the deck again.`);
+  }
+  return { folder, profileKey };
+}
+
+/** Whether untrusted installed configuration is a well-formed profile key: an integer device type,
+ * a positive integer page count and a string name. The shell's own key is checked once with this
+ * where it is fixed at startup; appearances are then compared against it without re-validating it.
+ *
+ * @internal
+ */
+export function isProfileKey(value: unknown): value is ProfileKey {
+  if (typeof value !== "object" || value === null) return false;
+  const { deviceType, pageCount, name } = value as Record<string, unknown>;
+  return typeof deviceType === "number" && Number.isInteger(deviceType)
+    && typeof pageCount === "number" && Number.isInteger(pageCount) && pageCount >= 1
+    && typeof name === "string";
 }
 
 /** Metadata carried by every immutable deck build.
@@ -209,7 +272,7 @@ export async function readStatus(folder: string): Promise<LiveStatus | undefined
 export function profileDifference(installed: ProfileKey, candidate: ProfileKey): string | undefined {
   if (installed.deviceType !== candidate.deviceType) return "this change targets another device";
   if (installed.name !== candidate.name) return "this change changes the profile name";
-  if (!Number.isInteger(installed.pageCount) || installed.pageCount < 1 || !Number.isInteger(candidate.pageCount) || candidate.pageCount < 1) return "this profile has no valid physical page count; reinstall the index-based profile";
+  if (!isProfileKey(installed) || !isProfileKey(candidate)) return "this profile has no valid physical page count; reinstall the index-based profile";
   if (candidate.pageCount > installed.pageCount) return "this change adds profile pages";
   if (candidate.pageCount < installed.pageCount) return "this change removes profile pages";
   return undefined;

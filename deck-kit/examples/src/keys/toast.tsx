@@ -16,6 +16,7 @@ const SHOW_MS = 3_000;
 const SLIDE_MS = 300;
 
 const LEVELS = {
+  // The info background grey is this example design's own choice.
   info: { background: "#3a3a3c", stays: false },
   urgent: { background: "#ff3b30", stays: true },
 } as const;

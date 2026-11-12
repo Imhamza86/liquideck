@@ -10,7 +10,7 @@
  *
  * - {@link liveWorld} performs runs, fetches and connects for real, reading
  *   the secrets a group or source declares from a secret store, and keeps
- *   kept sources where its {@link KeptStorage} says, in memory without one.
+ *   kept sources where its {@link KeptStore} says, in memory without one.
  * - The test deck mounts a recording world (`@liquideck/testing`), which
  *   records each run and settles it when the test says, answers each fetch
  *   with the data the test last served, delivers over each connection
@@ -63,11 +63,13 @@ export interface Connection {
 }
 
 /**
- * Where a deck's runs, fetches and connections go.
+ * Where a deck's runs, fetches, connections and kept data go.
  *
  * Payloads and data are erased to `unknown` at this boundary: the world
  * carries them between the deck and reality without knowing their types,
- * and the deck checks what comes back against each source's shape.
+ * and the deck checks what comes back against each source's shape. Kept
+ * data crosses it as plain JSON, with dates as ISO strings, and the deck
+ * reads it back by the kept source's shape.
  *
  * @public
  */
@@ -88,14 +90,14 @@ export interface World {
    * Fetch a polled source's data once.
    *
    * @param source - The polled source.
-   * @param deck - The deck's `read` of kept sources, for the fetch's context.
+   * @param reads - The deck's `read` of kept sources, for the fetch's context.
    * @returns The data, which the deck checks against the source's shape.
    * Rejects when the fetch fails, with a {@link MissingSecretError} when a
    * secret the source declares is not stored, which the deck reports on
    * the source's reading. Data outside the shape counts as a failed fetch
    * too; either way the deck keeps the last data, marked stale.
    */
-  fetch(source: Source<unknown>, deck: { readonly read: FetchContext<never>["read"] }): Promise<unknown>;
+  fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
   /**
    * Hold a feed's connection open, delivering events through
    * `connection.emit`. The source counts as connected from this call until
@@ -110,8 +112,8 @@ export interface World {
    */
   connect(source: Feed<unknown>, connection: Connection): Promise<void>;
   /**
-   * What is kept for a kept source, as plain JSON (dates as ISO strings),
-   * or `undefined` when nothing has been kept. The deck reads its data from
+   * Load what is kept for a kept source, as plain JSON (dates as ISO
+   * strings), or `undefined` when nothing has been kept. The deck reads its data from
    * it by the kept source's shape, when the kept source is first read and,
    * while it could not be read, before each write and at a replug.
    *
@@ -119,7 +121,7 @@ export interface World {
    * @returns What is kept. Rejects when it cannot be read; the deck then
    * shows no value, marked stale.
    */
-  kept(source: KeptSource<unknown>): Promise<unknown>;
+  load(source: KeptSource<unknown>): Promise<unknown>;
   /**
    * Keep a kept source's data, as plain JSON, replacing what was kept. The
    * deck asks for one save of a kept source at a time.
@@ -146,7 +148,7 @@ export interface World {
  * @example
  * ```ts
  * const texts = new Map<string, string>();
- * const kept: KeptStorage = {
+ * const kept: KeptStore = {
  *   read: (name) => Promise.resolve(texts.get(name)),
  *   write: (name, text) => { texts.set(name, text); return Promise.resolve(); },
  * };
@@ -155,18 +157,21 @@ export interface World {
  *
  * @public
  */
-export interface KeptStorage {
+export interface KeptStore {
   /**
    * The text kept under a name.
    *
-   * @param name - A kept source's name, or a name with `.set-aside` after it.
+   * @param name - A kept source's name: 1 to 64 letters and digits,
+   * starting with a letter, safe to use unchanged as a file name or a key.
    * @returns The text, or `undefined` when none was kept. Rejects when it cannot be read.
    */
   read(name: string): Promise<string | undefined>;
   /**
    * Replace the text kept under a name, all at once, so a reader never sees part of it.
    *
-   * @param name - A kept source's name, or a name with `.set-aside` after it.
+   * @param name - A kept source's name: 1 to 64 letters and digits,
+   * starting with a letter, safe to use unchanged as a file name or a key;
+   * or that name with `.set-aside` after it.
    * @param text - The whole text.
    * @returns A promise that settles when the text is kept. Rejects when it could not be kept.
    */
@@ -188,11 +193,11 @@ export interface LiveWorldOptions {
    * world's life, which is what a preview wants: each new world starts
    * every kept source from its `initial`.
    */
-  readonly kept?: KeptStorage;
+  readonly kept?: KeptStore;
 }
 
-/** A storage that keeps text in memory, for a world made without one. */
-function memoryStorage(): KeptStorage {
+/** A store that keeps text in memory, for a world made without one. */
+function memoryStore(): KeptStore {
   const texts = new Map<string, string>();
   return {
     read: (name) => Promise.resolve(texts.get(name)),
@@ -235,20 +240,21 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
 /**
  * The world as it is: runs are performed, polled sources are fetched and
  * feeds connected, each with the secrets it declares read from the
- * store.
+ * store, and kept sources' data is kept in the options' `KeptStore`, or in
+ * memory for the world's life without one.
  *
  * When a polled source's fetch fails, the world's `fetch` rejects and the
  * world logs nothing itself; the deck reports the failure once per reason,
  * and once more when the source recovers.
  *
- * @param options - The secret store.
+ * @param options - The secret store, and where kept sources' data is kept.
  * @returns A world for `mountDeck`.
  *
  * @public
  */
 export function liveWorld(options: LiveWorldOptions = {}): World {
   const store = options.secrets ?? NO_SECRETS;
-  const storage = options.kept ?? memoryStorage();
+  const keptStore = options.kept ?? memoryStore();
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
   /** Text read for a kept source that does not fit its shape, by name, set aside at its next write. */
@@ -260,7 +266,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       const next = await request.run(request.payload, { ...request.context, secrets });
       return next ?? undefined;
     },
-    async fetch(source, deck) {
+    async fetch(source, reads) {
       const internals = sourceInternals(source);
       if (internals.kind !== "polled") throw new TypeError(`${source.name} is a feed; only a polled source is fetched.`);
       let live = lives.get(source);
@@ -274,7 +280,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
         });
         lives.set(source, live);
       }
-      const event = await live.refresh(deck);
+      const event = await live.refresh(reads);
       if (event.type === "failure") {
         throw event.missingSecret === undefined ? new Error(event.message) : new MissingSecretError(source.name, event.missingSecret);
       }
@@ -286,9 +292,9 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       const secrets = await secretsFor(store, internals.secrets, source.name);
       await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });
     },
-    async kept(source) {
+    async load(source) {
       const { schema } = keptInternals(source);
-      const text = await storage.read(source.name);
+      const text = await keptStore.read(source.name);
       if (text === undefined) return undefined;
       let json: unknown;
       try {
@@ -308,10 +314,10 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       keptInternals(source);
       const setAside = unfit.get(source.name);
       if (setAside !== undefined) {
-        await storage.write(`${source.name}.set-aside`, setAside);
+        await keptStore.write(`${source.name}.set-aside`, setAside);
         unfit.delete(source.name);
       }
-      await storage.write(source.name, JSON.stringify(data));
+      await keptStore.write(source.name, JSON.stringify(data));
     },
   };
 }

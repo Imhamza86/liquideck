@@ -363,6 +363,23 @@ does not break "the test deck runs no action and fetches nothing".
 `emit` and `disconnect` refuse a kept source with a `TypeError`, as they refuse
 a polled source today.
 
+**As built, two rows read differently.** Both were accepted on review:
+
+- **`serve` on a kept source is a write through the deck's own `write`.** The
+  test deck performs a stand-in action, never recorded in `fired`, whose run
+  writes the data. So ordering, the end of a take-back and coalesced saves go
+  exactly as for a live mid-run write. The data is kept first, and only then
+  are the open runs that expect the kept source settled as worked; data
+  outside the shape is refused as the deck's `write` refuses it, with nothing
+  settled. Before the deck has read the kept source, the test deck cannot
+  tell it is one, so the data is what the deck reads first, as `serving` sets
+  it at the start.
+- **`fail` on a kept source takes effect at the deck's next save or read**,
+  not at once. A full disk or an unreadable file is found only when the deck
+  touches it, so a test of `fail(focus, "disk full")` sees the key go stale at
+  the next press, take-back or replug that saves. Until then the held value
+  shows as it was.
+
 **Run logic that reads or writes kept data** (the mic level, the sun loop's
 ticks) is tested as 032 tests it now: the logic takes its world as parameters,
 and the run passes `read` and `write` from its context. The stand-in shrinks
@@ -577,8 +594,8 @@ export interface KeptSource<Data> extends Source<Data> {
    * @returns The expected change, for an action's `expect`.
    */
   patch(change: (data: Data) => Data): ExpectedChange;
-  /** Carries the kept data's type and marks a kept source; never set. */
-  readonly __kept?: Data;
+  /** Carries the kept data's type and brands a kept source; never set. */
+  readonly [keptBrand]: Data;
 }
 
 /**
@@ -639,11 +656,11 @@ which the deck reaches the world, and the recording world can implement them:
 
 ```ts
   /**
-   * What is kept for a kept source, as plain JSON (dates as ISO strings),
-   * or `undefined` when nothing has been kept. The deck reads its data from
-   * it by the kept source's shape. Rejects when it cannot be read.
+   * Load what is kept for a kept source, as plain JSON (dates as ISO
+   * strings), or `undefined` when nothing has been kept. The deck reads its
+   * data from it by the kept source's shape. Rejects when it cannot be read.
    */
-  kept(source: KeptSource<unknown>): Promise<unknown>;
+  load(source: KeptSource<unknown>): Promise<unknown>;
   /**
    * Keep a kept source's data, as plain JSON, replacing what was kept.
    * Rejects when it could not be kept; the deck then holds the value and
@@ -651,7 +668,7 @@ which the deck reaches the world, and the recording world can implement them:
    */
   keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
   /** As today, with the deck's `read` for the fetch's context. */
-  fetch(source: Source<unknown>, deck: { readonly read: FetchContext<never>["read"] }): Promise<unknown>;
+  fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
 ```
 
 `LiveWorldOptions` gains where the live world keeps data:
@@ -661,7 +678,7 @@ which the deck reaches the world, and the recording world can implement them:
    * Where kept sources are kept, by name. Left out, in memory for the
    * world's life, which is what a preview wants.
    */
-  readonly kept?: KeptStorage;
+  readonly kept?: KeptStore;
 
 /**
  * Where a live world keeps its kept sources' data: one JSON text per kept
@@ -670,7 +687,7 @@ which the deck reaches the world, and the recording world can implement them:
  *
  * @public
  */
-export interface KeptStorage {
+export interface KeptStore {
   /** The text kept under `name`, or `undefined` when none was. Rejects when it cannot be read. */
   read(name: string): Promise<string | undefined>;
   /** Replace the text kept under `name`, all at once. Rejects when it could not be kept. */
@@ -690,10 +707,10 @@ No new member. The changed meanings:
 
 - `serving(kept, data)` in `StartDeckOptions.data` sets what is kept at
   start. Left out, a kept source starts at `initial`.
-- `serve(kept, data)` sets what is kept, after settling as worked the open
-  runs that expect it.
-- `fail(kept, message)` makes it stale, as a failed read or save does, until
-  the next `serve`.
+- `serve(kept, data)` sets what is kept, then settles as worked the open
+  runs that expect it (as built, see §7).
+- `fail(kept, message)` makes it stale, as a failed read or save does, from
+  the deck's next save or read, until the next `serve` (as built, see §7).
 - `emit` and `disconnect` refuse a kept source.
 - `replug` leaves kept data alone.
 - Concept 2's reading member, when it lands, covers kept sources.
@@ -701,7 +718,7 @@ No new member. The changed meanings:
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
 No public API. The worker passes `kept: keptFiles(profileName)`, an internal
-`KeptStorage` over the folder above, to `liveWorld`. The shell carries the
+`KeptStore` over the folder above, to `liveWorld`. The shell carries the
 holder hand-over (§3) through the worker protocol, which is internal.
 `PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
 installed shell must be reinstalled.

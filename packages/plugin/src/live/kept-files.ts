@@ -22,7 +22,7 @@
  */
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { KeptStorage } from "@liquideck/core";
+import type { KeptStore } from "@liquideck/core";
 
 import { safeFileName } from "../file-name.js";
 import { atomicWrite } from "./live-folder.js";
@@ -51,7 +51,7 @@ export function keptFolder(home: string, profileName: string): string {
  */
 export interface KeptFiles {
   /** The storage to give `liveWorld`, one `<name>.json` file per name. */
-  readonly storage: KeptStorage;
+  readonly storage: KeptStore;
   /** This worker's build is now the committed one: reads may proceed, and writes are saved. */
   hold(): void;
   /**
@@ -79,7 +79,7 @@ export function keptFiles(folder: string): KeptFiles {
   const saving = new Set<Promise<void>>();
   const fileOf = (name: string): string => join(folder, `${name}.json`);
 
-  const storage: KeptStorage = {
+  const storage: KeptStore = {
     async read(name) {
       if (state === "waiting") await holding;
       try {

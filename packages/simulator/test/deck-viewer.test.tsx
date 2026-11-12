@@ -40,7 +40,7 @@ const nowhere: World = {
   perform: () => Promise.resolve(undefined),
   fetch: () => new Promise(() => undefined),
   connect: () => new Promise(() => undefined),
-  kept: () => new Promise(() => undefined),
+  load: () => new Promise(() => undefined),
   keep: () => Promise.resolve(),
 };
 
@@ -523,9 +523,11 @@ describe("the deck viewer's kept sources", () => {
     viewer.time.advance(1_000);
   }
 
-  // The page's live world has no kept storage (design §3 and question 3): it
-  // holds kept data in memory for the page's life, and a reload starts over.
-  it("holds kept data in memory for the page's life, as the page's live world does: a press writes it, and a new page starts from initial", async () => {
+  // The page mounts the viewer on a live world with no kept store (design §3
+  // and question 3), so it holds kept data in memory for the page's life and
+  // a reload starts over. This covers the viewer on such a memory-backed
+  // world; the page's own choice of world is in src/page/main.ts.
+  it("holds kept data in memory on a live world with no kept store: a press writes it, and a new viewer starts from initial", async () => {
     const first = installed(counting(), undefined, liveWorld());
     await settle(first);
     expect(textOn(first.key(0, 0))).toBe("0");

@@ -209,7 +209,7 @@ describe("an expected change", () => {
         return next.promise;
       },
       connect: () => new Promise(() => undefined),
-      kept: () => Promise.resolve(undefined),
+      load: () => Promise.resolve(undefined),
       keep: () => Promise.resolve(),
     };
     const toggle = key({ read: (view) => view.data(light), show: ({ value, expected }) => label(`${String(value?.on)}${expected ? " expected" : ""}`), tap: setOn(true) });
