@@ -36,7 +36,7 @@ export interface PushResult {
  *
  * @param options - The deck build inputs and maximum acknowledgement wait.
  * @returns The command exit code and outcome for the agent.
- * @throws Error when a build cannot be bundled or described, or publication fails.
+ * @throws Error when a build cannot be bundled or described, the deck has no pages, or publication fails.
  *
  * @internal
  */

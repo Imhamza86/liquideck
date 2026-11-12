@@ -19,7 +19,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type ProfileKey, type PushRequest, type PushResponse } from "./live-folder.js";
+import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
 import { deckEnvironment } from "./deck-path.js";
@@ -29,11 +29,7 @@ import { Transmission } from "./transmission.js";
  *
  * @internal
  */
-export interface ShellOptions {
-  /** Absolute live folder written by pack. */
-  readonly folder: string;
-  /** The profile required by this shell; SDK slot settings must independently attest to that layout. */
-  readonly profileKey: ProfileKey;
+export interface ShellOptions extends ShellConfig {
   /** Where deck logs and refusals go. */
   readonly log: (line: string) => void;
   /** Worker environment; absent on hardware so the app's environment is inherited. A deck's `PATH` is replaced either way. */
