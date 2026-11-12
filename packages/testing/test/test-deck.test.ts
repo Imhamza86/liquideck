@@ -544,3 +544,90 @@ describe("reading a source and performing effects without a key", () => {
     expect(live.key(0, 0).texts).toEqual(["1"]);
   });
 });
+
+describe("a release reads what the control showed at down", () => {
+  /** A mic: whether it is live. */
+  const mic = defineSource({ name: "mic", shape: { live: "boolean" }, fetch: () => Promise.resolve({ live: false }) });
+  const { goLive, heard } = defineActions({
+    /** Makes the mic live, and expects it live until the mic reports again. */
+    goLive: action(() => undefined, { expect: () => mic.patch(() => ({ live: true })) }),
+    /** Records what a press was handed, as its payload. */
+    heard: action<string>(() => undefined),
+  });
+
+  /** A reading of the mic as a word. */
+  const micWord = (reading: Reading<{ readonly live: boolean }>): string => (reading.value === undefined ? "unknown" : reading.value.live ? "live" : "muted");
+
+  /** A key whose down makes the mic live, changing the data its own read takes; its tap, hold and up record what they were handed. */
+  const talk = key({
+    read: (view) => view.data(mic),
+    show: (reading) => label(micWord(reading)),
+    down: (reading) => (reading.value?.live === true ? [] : goLive()),
+    tap: (reading) => heard(`tap ${micWord(reading)}`),
+    hold: (reading) => heard(`hold ${micWord(reading)}`),
+    up: (reading) => heard(`up ${micWord(reading)}`),
+  });
+
+  const talkDeck = () => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, talk)])] });
+
+  it("gives tap and up the reading from down, though the down's own action changed the data", async () => {
+    const live = await startDeck(talkDeck(), { at: AT, data: [serving(mic, { live: false })] });
+    await live.key(0, 0).tap();
+    expect(live.key(0, 0).texts).toEqual(["live"]);
+    expect(live.fired).toEqual([{ action: "goLive" }, { action: "heard", payload: "tap muted" }, { action: "heard", payload: "up muted" }]);
+  });
+
+  it("gives hold and up the reading from down, though the down's own action changed the data", async () => {
+    const live = await startDeck(talkDeck(), { at: AT, data: [serving(mic, { live: false })] });
+    await live.key(0, 0).hold();
+    expect(live.fired).toEqual([{ action: "goLive" }, { action: "heard", payload: "hold muted" }, { action: "heard", payload: "up muted" }]);
+  });
+
+  it("gives a key whose down changed nothing what it read, as before", async () => {
+    const live = await startDeck(talkDeck(), { at: AT, data: [serving(mic, { live: true })] });
+    await live.key(0, 0).tap();
+    await live.key(0, 0).hold();
+    expect(live.fired).toEqual([
+      { action: "heard", payload: "tap live" },
+      { action: "heard", payload: "up live" },
+      { action: "heard", payload: "hold live" },
+      { action: "heard", payload: "up live" },
+    ]);
+  });
+
+  it("gives a key with no down what it read, when its data did not change between down and up", async () => {
+    const plain = key({ read: (view) => view.data(mic), show: (reading) => label(micWord(reading)), tap: (reading) => heard(`tap ${micWord(reading)}`), hold: (reading) => heard(`hold ${micWord(reading)}`) });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, plain)])] }), { at: AT, data: [serving(mic, { live: true })] });
+    await live.key(0, 0).tap();
+    await live.key(0, 0).hold();
+    expect(live.fired).toEqual([{ action: "heard", payload: "tap live" }, { action: "heard", payload: "hold live" }]);
+  });
+
+  it("gives a dial's press the reading from down, and its hold the reading from down though what it reads expired during the hold", async () => {
+    /** Armed for a tenth of a second after the key's tap: shorter than a hold. */
+    const armed = state<Date | undefined, { arm: (_: Date | undefined, message: { readonly now: Date }) => Date }>({
+      initial: undefined,
+      on: { arm: (_, message) => message.now },
+      expires: (at) => (at === undefined ? undefined : new Date(at.getTime() + 100)),
+    });
+    const arm = key({ show: () => label("arm"), tap: armed.arm() });
+    const fire = dial({
+      read: (view) => (view.state(armed) === undefined ? "safe" : "armed"),
+      show: (it) => label(it),
+      press: (it) => heard(`press ${it}`),
+      hold: (it) => heard(`hold ${it}`),
+    });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, arm)])], dials: { 1: fire } }), { at: AT });
+    await live.key(0, 0).tap();
+    await live.dial(1).press();
+    await live.dial(1).hold();
+    expect(live.dial(1).texts).toEqual(["safe"]);
+    await live.key(0, 0).tap();
+    await live.dial(1).hold();
+    expect(live.fired).toEqual([
+      { action: "heard", payload: "press armed" },
+      { action: "heard", payload: "hold armed" },
+      { action: "heard", payload: "hold armed" },
+    ]);
+  });
+});
