@@ -13,6 +13,10 @@ import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type Profil
 import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { ownDeadlines } from "./owned-deadlines.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const cli = new URL("../../dist/cli.js", import.meta.url).pathname;

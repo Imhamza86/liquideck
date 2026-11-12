@@ -16,6 +16,10 @@ import { buildDeck } from "../../src/live/build-deck.js";
 import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, type PushResponse } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 /** Hold only a chosen publication/removal I/O boundary; real filesystem operations and watching still run. */
 const pruningGate = vi.hoisted<{ beforeRemove: (path: unknown) => Promise<void> }>(() => ({ beforeRemove: () => Promise.resolve() }));

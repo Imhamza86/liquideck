@@ -6,6 +6,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { buildDeck } from "../../src/live/build-deck.js";
 import { PROTOCOL, readJson, writeJson, type PushRequest } from "../../src/live/live-folder.js";
 import { pushDeck } from "../../src/live/push.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 /** Publish synthetic shell records after request publication, before the producer starts polling. */
 const outcomeGate = vi.hoisted<{ publish: (folder: string, request: PushRequest) => Promise<void> }>(() => ({ publish: () => Promise.resolve() }));

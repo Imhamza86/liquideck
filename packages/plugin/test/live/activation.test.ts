@@ -15,6 +15,10 @@ import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { ownDeadlines } from "./owned-deadlines.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 /** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
 const fileGate = vi.hoisted<{
