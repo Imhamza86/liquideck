@@ -12,6 +12,7 @@ import { buildDeck } from "../../src/live/build-deck.js";
 import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
 import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
+import { ownDeadlines } from "./owned-deadlines.js";
 
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
@@ -363,6 +364,9 @@ it("a stale push request must not replace the newer build selected by pack", asy
 
 it.each(["removed while running", "absent at startup"] as const)("a missing live folder %s must recover when restored", async (order) => {
   const p = await project();
+  // The shell re-arms its folder watcher on a five-second retry; deliver it
+  // when the folder is back instead of waiting it out.
+  const retries = ownDeadlines(5_000, cleanup);
   const parked = join(p.root, "parked-live");
   let app = p.app;
   if (order === "absent at startup") {
@@ -387,8 +391,12 @@ it.each(["removed while running", "absent at startup"] as const)("a missing live
   });
   const priorStatus = await readStatus(parked);
   const before = app.imageCommands.length;
+  // Startup may refuse before the installed slots are known and alert the keys
+  // that appear meanwhile; only an alert caused by the restoration is wrong.
+  const alertsBefore = app.alerts.length;
   await rename(parked, p.options.folder);
   await until(async () => {
+    retries.expire();
     const restored = await readStatus(p.options.folder);
     expect(restored?.state).toBe("running");
     expect(restored?.id).toBe(p.oldId);
@@ -398,7 +406,7 @@ it.each(["removed while running", "absent at startup"] as const)("a missing live
   expect(app.imageCommands.length - before).toBe(42);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(app.pageRequests).toEqual([]);
-  expect(app.alerts).toEqual([]);
+  expect(app.alerts.slice(alertsBefore)).toEqual([]);
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
   expect((await readStatus(p.options.folder))?.state).toBe("running");
 }, 30_000);
