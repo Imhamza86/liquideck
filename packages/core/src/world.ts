@@ -145,8 +145,9 @@ export interface World {
  * `Focus` never share a file, even on a volume that ignores case. A renamed
  * profile starts again from each kept source's `initial`. When what was kept
  * no longer fits a kept source's shape, the live world writes it under the
- * encoded name with `.set-aside` added, at the first write, replacing an earlier one,
- * before the new data.
+ * name with `.set-aside` after it, at the first write, replacing an earlier
+ * one, before the new data. The plugin encodes that name like any other, so
+ * `Focus`'s is kept in `_focus.set-aside.json`.
  *
  * @example
  * ```ts
