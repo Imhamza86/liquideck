@@ -59,20 +59,31 @@ size and divide by 1000 for a line's width. Some common advances are:
 | `…`                                         | 1000                            |
 
 The [Helvetica Bold AFM widths](https://github.com/foliojs/pdfkit/blob/master/lib/font/data/Helvetica-Bold.afm)
-give the other advances (`WX`). Most capitals, `m` and `w` are wide, and
-`I`, `i` and `l` narrow, so a character count cannot predict fit. A glyph
-outside the measured set, including emoji, `◉`, `✋` and arrows, counts
-1000 units: one full font size. A glyph is one user-perceived character,
-so an emoji made of several code points still counts once.
+are the source of the advances (`WX`) for core's fixed set: printable ASCII,
+Latin-1 letters and symbols (including non-breaking space), `Œ`, `œ`, and
+`…`, `—`, `–`, `‘`, `’`, `“`, `”`, `•`, `€`. Forms with non-enclosing
+combining marks use their measured base's advance, with the spacing-mark
+limitation below; `ď`, `ľ` and `ť` instead have their own advances.
+Any glyph outside that set counts 1000 units, one full font size, even if
+the AFM lists an advance for it. This includes emoji, `◉`, `✋` and arrows.
+A glyph is one user-perceived character, so an emoji made of several code
+points still counts once. Most capitals, `m` and `w` are wide, and `I`,
+`i` and `l` narrow, so a character count cannot predict fit.
 
-| Text                                            | Width (px) | Height (px)                                |
-| ----------------------------------------------- | ---------- | ------------------------------------------ |
-| Label below `Ring`, `Icon` or `Words`           | 120.96     | 17; 37.4 for a `Ring` label with two lines |
-| `Words` without a label                         | 120.96     | 120.96                                     |
-| `Words` with a label                            | 120.96     | 95.04                                      |
-| Inside a `Ring` with no label or one label line | 61.632     | 61.632                                     |
-| Inside a `Ring` with two label lines            | 52.416     | 52.416                                     |
-| Each line of `Lines`                            | 176        | 80 for the block; 64 with a bar            |
+| Text                                            | Width (px) | Height (px)                     | Line limit                        |
+| ----------------------------------------------- | ---------- | ------------------------------- | --------------------------------- |
+| `Icon` or `Words` label                         | 120.96     | 17                              | 1                                 |
+| `Ring` label                                    | 120.96     | 17; 37.4 for two lines          | 1; up to 2 after `\n`             |
+| `Words` without a label                         | 120.96     | 120.96                          | `maxLines`, within the height     |
+| `Words` with a label                            | 120.96     | 95.04                           | `maxLines`, within the height     |
+| Inside a `Ring` with no label or one label line | 61.632     | 61.632                          | 1                                 |
+| Inside a `Ring` with two label lines            | 52.416     | 52.416                          | 1                                 |
+| Each line of `Lines`                            | 176        | 80 for the block; 64 with a bar | One per nonempty entry in `lines` |
+
+Multiline text's baselines are 1.2 font sizes apart. `Words` takes
+`maxLines` of 1, 2 or 3, with 3 as the default; the box's height at the
+chosen size can allow fewer. A `Ring` label asks for a second line with
+`\n`; whitespace after its last word, including a trailing `\n`, adds no line.
 
 A label's font size runs from 17 down to 10 px. `Words` uses 32 down to
 12 px normally, 56 down to 14 for `size="large"`, and 20 down to 10 for
@@ -109,13 +120,17 @@ is not black, so a tinted or grey background would be both. Draw it dimmed
 with an `opacity` on a group around it, so a test reads it as dimmed. A
 test asserts its look through its projection (`build-a-key`, step 6).
 
-For text you draw yourself, use `cutLine(text, { width, fontSize })` with the
-width left by the margins and the `fontSize` of the `<text>` drawing it.
+For text you draw yourself, import `cutLine` from `@liquideck/core` and use
+`cutLine(text, { width, fontSize })` with the width left by the margins and
+the `fontSize` of the `<text>` drawing it.
 It neither wraps nor shrinks: it cuts between glyphs, mid-word if needed,
 and returns text that fits as written, less trailing whitespace. Draw with
 `fontWeight="bold"` at that same size to match the Helvetica Bold advances;
-another size may overflow or cut short. Never cut at a character count,
-because the glyphs have different widths. For example,
+Arial Bold, the font family's fallback, has the same advances glyph for
+glyph. Another size may overflow or cut short. Spacing combining marks after
+a measured letter add no width to the measure but can take space when drawn,
+so text with them can overflow even when returned uncut. Never cut at a
+character count, because the glyphs have different widths. For example,
 `cutLine("Polish copper lamps tonight", { width: 100, fontSize: 16 })`
 is `"Polish cop…"`. A negative or non-finite width, or a zero, negative or
 non-finite font size, throws `RangeError`.

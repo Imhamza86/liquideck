@@ -46,6 +46,14 @@ describe("advanceUnits", () => {
     expect(advanceUnits("\u00A0")).toBe(278);
   });
 
+  it("ignores a spacing combining mark after a measured letter", () => {
+    // a has advance 556; the spacing mark ः (Unicode Mc) currently adds no advance.
+    // Ten base letters therefore total 10 × 556 = 5560, with or without that mark.
+    // This pins a limitation of the width rule, not a claim about the mark's rendered width.
+    expect(advanceUnits("a".repeat(10))).toBe(5560);
+    expect(advanceUnits("aः".repeat(10))).toBe(5560);
+  });
+
   it("counts an accented letter as its base letter", () => {
     // C 722 + a 556 + f 333 + e 556 (é is e with an accent, which adds nothing)
     expect(advanceUnits("Café")).toBe(2167);

@@ -214,11 +214,16 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
  * The measure uses Adobe's published advances for Helvetica Bold. Core gives
  * every `<text>` the family `Helvetica, Arial, sans-serif`, on keys and strip
  * slices alike; draw with `fontWeight="bold"` to match the measure.
+ * Arial Bold, the family's fallback, has the same advances glyph for glyph.
  * Measured glyphs are printable ASCII, Latin-1 letters and symbols (including
  * non-breaking space), `Œ`, `œ`, and the punctuation `…`, `—`, `–`, `‘`, `’`,
  * `“`, `”`, `•`, `€`. Accented forms of those letters use their base letter's
- * advance, except `ď`, `ľ` and `ť`, which have their own advances. Any other
- * glyph counts one font size wide: emoji, flags, CJK, arrows, and sequences
+ * advance, except `ď`, `ľ` and `ť`, which have their own advances.
+ * Non-enclosing combining marks after a measured character add no width.
+ * This includes spacing marks (`\p{Mc}`), such as the mark in `aः`: ten
+ * `aः` measure the same as ten `a`. A spacing mark can take space when drawn,
+ * so such text may be returned uncut and still overflow the given width.
+ * Other glyphs count one font size wide: emoji, flags, CJK, arrows, and sequences
  * with emoji presentation or enclosing marks (such as keycaps) do so too.
  *
  * When not even one glyph fits beside `…`, the result is `…` alone; it is
@@ -239,8 +244,12 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
  * font size and kept, so split lines first.
  * @param box - Width and font size in device pixels, both finite; width must
  * be at least 0 and fontSize above 0. Use the fontSize of the `<text>` drawing
- * the line: drawing at another size may overflow or cut short. A key is 144 px
- * wide and a strip slice 200 px; subtract the drawing's margins from that width.
+ * the line: drawing at another size may overflow or cut short. Read geometry
+ * from `deviceFacts(device)`: a key uses `keyImageSize`, a dial's slice uses
+ * `strip.sliceWidth`, and a strip layer uses `strip.sliceWidth * strip.slices`.
+ * On the + XL these widths are 144, 200 and 1200 px respectively; the whole
+ * strip is 100 px high (`strip.sliceHeight`). Subtract the drawing's margins
+ * from the width of the surface it draws on.
  * @returns The line without trailing whitespace if it fits, otherwise its longest
  * leading run of glyphs that fits with `…` after it, with whitespace before `…` dropped.
  * Empty text is returned as it is when the dimensions are valid.

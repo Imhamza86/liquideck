@@ -103,6 +103,17 @@ describe("cutLine and lineSize", () => {
     expect(lineSize("a very long strip line indeed", 176, 40, 14)).toBe(14);
   });
 
+  it("keeps spacing marks uncut when only their base letters fill the measured width", () => {
+    // Ten a advances are 10 × 556 = 5560 units: 5560 × 16 / 1000 = 88.96 px.
+    // The Mc mark ः adds no measured width, even though it can occupy space when rendered.
+    const marked = "aः".repeat(10);
+    expect(cutLine("a".repeat(10), { width: 88.96, fontSize: 16 })).toBe("a".repeat(10));
+    expect(cutLine(marked, { width: 88.96, fontSize: 16 })).toBe(marked);
+    // At 88.95 px the base letters no longer fit. Eight plus … are 8 × 556 + 1000 = 5448;
+    // nine plus … are 6004, above the line's 5559.375 units, so eight marked letters remain.
+    expect(cutLine(marked, { width: 88.95, fontSize: 16 })).toBe(`${"aः".repeat(8)}…`);
+  });
+
   it("cuts a line too long at its size", () => {
     // At 14, 176 px is 12571 units; the line is 13227. Its prefix "a very long strip line ind"
     // is 11504, and with … 12504 ≤ 12571 (one more glyph, e, gives 13060).

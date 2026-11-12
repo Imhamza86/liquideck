@@ -270,8 +270,12 @@ Core now fits `Words`, `Lines`, `Ring` and labels by Helvetica Bold glyph
 advances, so sizes and cut points differ from run 033's framework.
 deck-kit's `draw-a-key` replaces character capacities with text boxes and
 font-size ranges in pixels for labels, `Words`, `Ring` and `Lines`. It gives
-common advances, links to the source AFM widths and describes the full-font-size
-fallback for other glyphs. Most capitals, `m` and `w` are wide while `I`,
+common advances and links to the source AFM widths, while naming core's fixed
+measured set and explaining that other glyphs count one font size even if the
+AFM lists them. The table gives each box's line limit and the text's spacing
+of 1.2 font sizes between baselines. `Words` defaults to three lines, lowered
+by `maxLines` or the available height; a `Ring` label takes a second line
+only when asked with `\n`. Most capitals, `m` and `w` are wide while `I`,
 `i` and `l` are narrow. `Words` and labels shrink, wrap at
 spaces and keep the allowed lines; when more lines are needed at the
 smallest size, glyphs are removed from the end of the last kept line to
@@ -280,12 +284,15 @@ leave room for `…`. That cut may remove several words. At the label's
 `"Polish copper lamps…"`; `cutLine` instead keeps
 `"Polish copper lamps to…"` at that width and size.
 
-Beside custom components, the skill teaches `cutLine(text, { width,
-fontSize })` for text a deck draws itself: it cuts between glyphs without
-wrapping or shrinking, keeps text that fits less trailing whitespace, and
-tells decks to draw it bold at the same font size used for cutting. It says
-never to cut at a character count and names the dimensions that `cutLine`
-refuses with `RangeError`. The example cuts `"Polish copper lamps tonight"`
+Beside custom components, the skill teaches importing `cutLine` from
+`@liquideck/core` for text a deck draws itself. `cutLine(text, { width,
+fontSize })` cuts between glyphs without wrapping or shrinking, keeps
+text that fits less trailing whitespace, and
+tells decks to draw it bold at the same font size used for cutting. It names
+Arial Bold as the fallback with the same advances and notes that spacing
+combining marks can add drawn width the measure ignores, so text returned
+uncut can still overflow. It says never to cut at a character count and
+names the dimensions that `cutLine` refuses with `RangeError`. The example cuts `"Polish copper lamps tonight"`
 to `"Polish cop…"` at width 100 and font size 16. The meter and toast now
 cut their text to the width left by their margins, with tested cuts and
 verbatim drawing excerpts. The meter text and toast message change from
