@@ -258,6 +258,8 @@ hold, down, up })`:
   mutes only a mic that was already live, and a hold mutes. Use `down` only
   when something must happen before the release can be told apart, as going
   live does; anything that can wait belongs in `tap` or `hold`.
+  A release belongs to the key that went down: if another key sits there
+  by then (a `down` showed another page, say), the release does nothing.
 - **Which gesture opens an app.** A key that shows something opens its app
   on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
   in the cascade, and its hold opens OmniFocus. A key whose only job is to

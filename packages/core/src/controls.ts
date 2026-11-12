@@ -33,17 +33,23 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * release: by the `down`'s own action and what it expects, a fetch that
  * landed, a message, or the clock. So a key whose `down` changes its own
  * data can still tell at release what it showed: a push-to-talk mic goes
- * live on `down`, and its `tap` mutes only a mic that was already live. A
- * release with no down, or one where another key now sits, is the press of
- * the key there now, given what it reads at the release. In a container's
- * area, a release while the container is still in the same showing (it has
- * not closed, nor turned to another item) finishes the press of the key
+ * live on `down`, and its `tap` mutes only a mic that was already live.
+ *
+ * A release belongs to the control that went down: when another control sits
+ * at the place by the release, or the down found nothing to press there, the
+ * release performs nothing. The cost is that a key whose `down` shows another
+ * page cannot make the key at that place on the new page act on the same
+ * release; the user presses that key afresh. A key placed on two pages is
+ * one control on both. In a container's area the control is the container's
+ * showing, from its opening for an item to its closing: while the same
+ * showing covers the place, the release finishes the press of the key
  * pressed, on that key's own reading, though the content has since built the
- * key anew or laid another key there. A press there on a key with no
- * presses, or on a cell the showing leaves empty, has nothing to finish, so
- * its release does nothing, whatever key the showing lays there by then.
- * When `read` throws at the down, the press is refused there, and the
- * release of that key does nothing: no `tap`, `hold` or `up`.
+ * key anew or laid another key there. Nothing to press is a place with no
+ * key, a cell the showing leaves empty, or a key with no `down`, `tap`,
+ * `hold` or `up`. When `read` throws at the down, the press is refused there,
+ * and its release performs nothing: no `tap`, `hold` or `up`. Only a release
+ * with no down (the key went down before the deck started) reads afresh: it
+ * is a tap of the key there now, given what it reads at the release.
  *
  * A key whose presses send a message to UI state, or are functions (which
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
@@ -85,16 +91,18 @@ export interface KeySpec<It> {
    */
   readonly hold?: Press<It>;
   /**
-   * The key went down. A tap or hold still arrives on release, given the
-   * same reading as this, from before anything this does changes the data.
+   * The key went down. Its tap or hold arrives on release, given the same
+   * reading as this, from before anything this does changes the data. When
+   * this brings another control to the place (it shows another page, or opens
+   * or closes a container there), the release performs nothing.
    */
   readonly down?: Press<It>;
   /**
    * The key came up, after its `tap` or `hold`, given what they are given:
-   * what `read` returned at the down, or, on a release with no down or where
-   * another key or another showing of a container now sits, what the key
-   * there reads at the release. A release whose down's `read` threw
-   * performs no `up`.
+   * what `read` returned at the down, or, on a release with no down, what
+   * the key reads at the release. A release that performs nothing performs no
+   * `up` either: one where another control sits by then, or whose down's
+   * `read` threw.
    */
   readonly up?: Press<It>;
 }
@@ -115,10 +123,14 @@ export interface Key {
  *
  * `press` and `hold` are given what `read` returned when the dial went down,
  * the slice the user pressed, even when the data changed before the release
- * (a fetch that landed, a message, the clock). A release with no down is
- * given what the dial reads at the release. When `read` throws at the down,
- * the press is refused there, and its release does nothing: no `press` or
- * `hold`. `turn` and `tap` are given what it reads as they happen.
+ * (a fetch that landed, a message, the clock). `turn` and `tap` are given
+ * what it reads as they happen.
+ *
+ * A release belongs to the dial's down: a dial is one control on every page,
+ * so its release performs the press its down read, or nothing when that
+ * `read` threw, which refused the press there. Only a release with no down
+ * (the dial went down before the deck started) reads afresh: it is a press
+ * given what the dial reads at the release.
  *
  * @typeParam It - What `read` returns: `show`, `turn` and the presses are
  * given it. Without `read`, it is `undefined`.

@@ -9,16 +9,22 @@ A release decides from what the control showed when it went down. A key's
 push-to-talk mic goes live on `down`, and its `tap` mutes only a mic that was
 already live. Data that changes between the down and the release for any
 other reason, such as a fetch that lands, does not reach the release either.
-In a container's area, a release while the container is still in the same
-showing (it has not closed, nor turned to another item) finishes the press of
-the key pressed, on that key's own reading, even when content that is a
-function of the view has since built the key anew or laid another key there.
-A press there on a key with no presses, or on a cell the showing leaves
-empty, has nothing to finish, so its release does nothing, though the
-content has laid a key with a `tap` there since.
-A release with no down, or where another key or another showing of a
-container now sits, is the press of the key there now, read at the release.
 The view a press is handed is the view at the press.
+
+A release belongs to the control that went down. When another control sits
+at the place by the release, or the down found nothing to press there, the
+release performs nothing, so a release never performs a key the user did not
+press: not the key on a page the `down` showed, not a list item a fetch laid
+on an empty place, and not a key a container uncovered or covered. A key
+whose `down` shows another page therefore cannot make the key at that place
+on the new page act on the same release; the user presses it afresh. A key
+placed on two pages is one control on both. In a container's area the
+control is the container's showing, from its opening for an item to its
+closing: a release in the same showing finishes the press of the key
+pressed, on that key's own reading, even when content that is a function of
+the view has since built the key anew or laid another key there. Only a
+release with no down, whose down came before the deck started, is a tap of
+the key there now, read at the release.
 
 When a control's `read` throws as it goes down, the press is refused there,
 once, and the release of that control does nothing, a key's `up` included. A
