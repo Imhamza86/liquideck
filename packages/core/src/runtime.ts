@@ -90,8 +90,9 @@ export interface MountOptions {
    *   rejection said;
    * - a run's follow-on effects, refused or failing:
    *   `the run of <action>: <why>`, where `<why>` is the refusal as
-   *   thrown (an unknown page or an action name clash, worded "A follow-on
-   *   effect ...", an action's `expect` throwing or returning an expected
+   *   thrown (an unknown page, or an action name clash with a name the
+   *   deck already fires, which starts with the earlier claimer, or one in the
+   *   set itself, worded "A follow-on effect ...", an action's `expect` throwing or returning an expected
    *   change no source's `patch` made, a source name clash in an expected
    *   change), before any of the set is performed, or what a follow-on effect threw
    *   once the effects ahead of it ran (a message's handler or its state's
@@ -165,9 +166,9 @@ export interface ShownControl {
  *   `expires` throws.
  *
  * A test rethrows these to its author; a surface on the device logs them and
- * goes on. A run's follow-on effects cannot throw to a caller: the first kind
- * is logged and drops the whole set, the second is logged as
- * `the run of <action>: <why>` (see {@link MountOptions.log}).
+ * goes on. A run's follow-on effects cannot throw to a caller: both kinds are
+ * logged as `the run of <action>: <why>`, the first dropping the whole set
+ * (see {@link MountOptions.log}).
  *
  * `read` has its own refusals, listed on {@link MountedDeck.read}, and
  * `pageShown` refuses a page the deck lacks.
@@ -749,10 +750,10 @@ class Running {
    * again is fine. A name not yet claimed is recorded in `pending`. This is the
    * one copy of that rule: `admit` and `checkPresses` both call it.
    */
-  private claimActionName(target: ActionTarget, where: string, pending: Map<string, ClaimedAction>): void {
+  private claimActionName(target: ActionTarget, where: string, pending: Map<string, ClaimedAction>, refusedAs: string = where): void {
     const known = this.actionsByName.get(target.name) ?? pending.get(target.name);
     if (known === undefined) pending.set(target.name, { target, where });
-    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
+    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, refusedAs));
   }
 
   private refuseUnknownPage(name: string, who: string): void {
@@ -1269,7 +1270,7 @@ class Running {
           const chained = effectsOf(next);
           let admitted: readonly AdmittedEffect[];
           try {
-            admitted = this.admit(chained, "a follow-on effect");
+            admitted = this.admit(chained, "a follow-on effect", `the run of ${run.action}`);
           } catch (error) {
             this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
             this.changed();
@@ -1353,12 +1354,16 @@ class Running {
    * follow-on effects never reach it, because a run that settles after `stop`
    * returns before admitting anything.
    *
+   * `claimedAs` is how the deck remembers who claimed each action name, and
+   * `what` how a refusal names this set; they differ when the log line already
+   * names the run, so the refusal need not.
+   *
    * @returns Each effect with the expected changes its action's `expect`
    * gave (none for an effect that is not an action), worked out once so
    * performing the set does not call `expect` again.
    * @throws Error naming the refusal; what the author's `expect` threw, as it threw it.
    */
-  private admit(effects: readonly Do[], what: string): readonly AdmittedEffect[] {
+  private admit(effects: readonly Do[], what: string, claimedAs: string = what): readonly AdmittedEffect[] {
     if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
     const fresh = new Map<string, ClaimedAction>();
     const namedHere = new Map<string, Source<unknown>>();
@@ -1369,7 +1374,7 @@ class Running {
         return { effect, expected: [] };
       }
       if (target.kind !== "action") return { effect, expected: [] };
-      this.claimActionName(target, what, fresh);
+      this.claimActionName(target, claimedAs, fresh, what);
       const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
       for (const { source } of changes) {
         this.refuseClashingName(source, namedHere);

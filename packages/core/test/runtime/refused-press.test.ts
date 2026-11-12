@@ -168,8 +168,9 @@ describe("a refused run's follow-on set is logged in one form", () => {
     const s = scenario("a run's follow-on effects", () => [other()], [hold()]);
     tap(s.running, 1, 0);
     await s.deliver();
-    expect(s.logged).toHaveLength(1);
-    expect(s.logged[0]).toMatch(/^the run of chain: The key at .* fires an action named "hold", and a follow-on effect fires a different action with that name\. /);
+    expect(s.logged).toEqual([
+      'the run of chain: The key at p 1,0 fires an action named "hold", and a follow-on effect fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.',
+    ]);
     expect(performed(s.world)).toEqual(["hold", "chain"]);
   });
 });
