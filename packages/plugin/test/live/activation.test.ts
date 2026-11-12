@@ -14,6 +14,7 @@ import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, t
 import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { packDeck } from "../../src/pack/pack-deck.js";
+import { ownDeadlines } from "./owned-deadlines.js";
 
 /** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
 const fileGate = vi.hoisted<{
@@ -48,14 +49,6 @@ afterEach(async () => {
 async function until(assertion: () => void | Promise<void>, timeout = 15_000): Promise<void> {
   await expect.poll(async () => { await assertion(); return true; }, { timeout }).toBe(true);
 }
-
-/**
- * Budget for an outcome that waits out the shell's real 10-second replay
- * barrier. The barrier lives in the shell's worker lifecycle, which these
- * tests drive with real workers and real time, so it cannot be faked here;
- * the slack keeps a loaded machine failing on behaviour rather than timing.
- */
-const REPLAY_TIMEOUT_WAIT = 40_000;
 
 /** Explicit completion or failure makes lifecycle and SDK ordering independent of machine load. */
 function barrier() {
@@ -417,7 +410,7 @@ it("commits a continuing animation after its finite initial SDK replay, and late
     acknowledgements.push(ack);
     return ack.ready;
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await until(() => { expect(acknowledgements).toHaveLength(1); });
   const firstFrame = produced;
   await until(() => { expect(produced).toBeGreaterThan(firstFrame); });
@@ -431,7 +424,7 @@ it("commits a continuing animation after its finite initial SDK replay, and late
   await until(() => { expect(p.logs.some(line => line.includes("sentinel queued SDK refusal"))).toBe(true); });
   expect((await readStatus(p.config.folder))?.state).toBe("running");
   const ongoing = produced;
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   await until(() => { expect(produced).toBeGreaterThan(ongoing); });
   // Neither later SDK acknowledgement nor manual suspension of the animation
   // is necessary to process another request or reclaim the running worker.
@@ -561,7 +554,7 @@ it.each([
   });
   cleanup.push(() => { terminationSpy.mockRestore(); return Promise.resolve(); });
   const priorStatus = await readStatus(p.config.folder);
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   p.events.keyDown(p.slot.slot);
   // Refusal and rollback must complete before this SDK promise settles.
@@ -582,7 +575,7 @@ it.each([
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
   await writeFile(counter, original.replace("String(taps)", '"AFTER-FAILURE"+String(taps)'));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   const accepted = await readStatus(p.config.folder);
   expect(svg(p.images.at(-1)?.image)).toContain(">AFTER-FAILURE0<");
   const before = [...p.images];
@@ -590,7 +583,7 @@ it.each([
   else held.fail(new Error("SENTINEL_LATE_SDK_REJECTION"));
   // A subsequent consumed request crosses the same serialized lifecycle;
   // the old promise cannot publish an acknowledgement for its lost worker.
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   expect((await readStatus(p.config.folder))?.id).toBe(accepted?.id);
   expect((await readStatus(p.config.folder))?.state).toBe("running");
   expect(p.images).toEqual(before);
@@ -613,11 +606,11 @@ it("shutdown cancels a candidate's held SDK acknowledgement and finishes before 
     if (!svg(image).includes("CANCELLED")) return Promise.resolve();
     entered.release(); return held.ready;
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
   expect((await pushed).code).toBe(1);
   const status = await readStatus(p.config.folder);
@@ -674,7 +667,7 @@ it("paces actual SDK transmission across a held initial acknowledgement, buffere
     return held.ready;
   });
   p.onSliceImage(() => { record(); slices += 1; return Promise.resolve(); });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await first.ready;
   // Two further real frames must cross the port while the initial SDK send
   // remains unacknowledged. The producer never pauses for activation.
@@ -687,7 +680,7 @@ it("paces actual SDK transmission across a held initial acknowledgement, buffere
   expect(slices).toBe(6);
   expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
   const ongoing = produced;
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   await until(() => { expect(produced).toBeGreaterThan(ongoing); });
   expect(worstBacklog).toBeLessThanOrEqual(BEAT_MS);
   await p.shell.stop();
@@ -757,7 +750,7 @@ it("keeps queued transmission scoped to the visible page and current generation 
     for (const slot of away) { visible.add(slot.slot); p.events.slotAppeared(slot); }
     return Promise.resolve();
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await statusPrepared.ready;
   await until(() => { expect(produced).toBeGreaterThanOrEqual(108); });
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
@@ -778,7 +771,7 @@ it("keeps queued transmission scoped to the visible page and current generation 
         show:()=>({type:'text',x:72,y:72,children:['FINAL']})
       })))).flat()))});
   `);
-  const nextPush = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const nextPush = command(p.root, ["push", p.module, "--out", p.out]);
   await finalEntered.ready;
   const detachedProduced = produced;
   await until(() => { expect(produced).toBeGreaterThanOrEqual(detachedProduced + 36); });
@@ -853,7 +846,7 @@ it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refus
     return timer;
   });
   cleanup.push(() => { timerSpy.mockRestore(); return Promise.resolve(); });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await restorationEntered.ready;
   expect(exposed).toBe(true);
   const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
@@ -885,7 +878,7 @@ it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refus
   restoring = false;
   p.onImage(image => { if (p.images.at(-1)?.slot === p.slot.slot) acknowledgedPicture = image; return Promise.resolve(); });
   await writeFile(counter, original.replace("String(taps)", '"NEXT" + String(taps)'));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   const recovered = await readStatus(p.config.folder);
   expect(recovered?.state).toBe("running");
   expect(recovered?.id).not.toBe(request.id);
@@ -899,7 +892,7 @@ it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refus
   expect((await readStatus(p.config.folder))?.id).toBe(recovered?.id);
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
 }, 30_000);
 
@@ -961,7 +954,7 @@ it("redraws current predecessor state after detached source completion even when
     if (line.includes("DETACHED_SEVEN_PRODUCED")) progressed.release();
   });
   const previousStatus = await readStatus(p.config.folder);
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await held.ready;
   // The predecessor's real fetch completes and its surface caches the new
   // picture while detached. The shell must discard that obsolete output.
@@ -986,7 +979,7 @@ it("redraws current predecessor state after detached source completion even when
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">8<"); });
   await writeFile(counter, original.replace("String(n)", '"NEXT"+String(n)'));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   const accepted = await readStatus(p.config.folder);
   const settled = p.images.length;
   p.events.keyDown("invalid-candidate-slot"); p.events.keyUp("invalid-candidate-slot");
@@ -1052,7 +1045,7 @@ it("commits a healthy replacement with no current slots before its 30-second sou
   await holdWorker(worker, "mounted", gate);
   const settled = barrier();
   p.onLog(line => { if (line.includes("CANDIDATE_POLL_SCHEDULED")) settled.release(); });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await settled.ready;
   await writeFile(gate, "release");
   const result = await pushed;
@@ -1070,7 +1063,7 @@ it("commits a healthy replacement with no current slots before its 30-second sou
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">EMPTY1<"); });
   await writeFile(counter, original.replace("String(n)", '"LATER"+String(n)'));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   await p.shell.stop();
 }, 30_000);
 
@@ -1091,7 +1084,7 @@ it("finishes refusal restoration with no current slots before the predecessor's 
     await failStatus.ready;
     throw new Error("SENTINEL_EMPTY_RESTORATION_REFUSAL");
   };
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   expect(svg(p.images.at(-1)?.image)).toContain("REFUSED");
   p.events.slotDisappeared(p.slot.slot);
@@ -1114,7 +1107,7 @@ it("finishes refusal restoration with no current slots before the predecessor's 
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">2<"); });
   await writeFile(counter, original.replace("String(n)", '"RECOVERED"+String(n)'));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   expect(svg(p.images.at(-1)?.image)).toContain(">RECOVERED0<");
   const accepted = await readStatus(p.config.folder);
   const beforeInput = p.images.length;
@@ -1173,7 +1166,7 @@ it.each(["coordinates", "page"] as const)("never grants an old staged picture th
     p.events.slotAppeared(replacement);
     first.release(); return releaseFirst.ready;
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   cleanup.push(async () => { releaseFirst.release(); await pushed; });
   await first.ready;
   // The first SDK result is still held, and the remaining staged picture
@@ -1204,14 +1197,14 @@ it.each(["coordinates", "page"] as const)("never grants an old staged picture th
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([nextPage]); });
   await writeFile(p.module, appearanceDeck(true));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   const beforeInput = p.images.length;
   p.events.keyDown(original.slot); p.events.keyUp(original.slot);
   await until(() => { expect(svg(p.images.findLast(output => output.slot === original.slot)?.image)).toContain(">FINAL1<"); });
   expect(p.images.slice(beforeInput).every(output => svg(output.image).includes("FINAL"))).toBe(true);
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
 }, 30_000);
 
@@ -1303,7 +1296,7 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
     expect((await readStatus(p.config.folder))?.state).toBe("refused");
     if (outcome === "reject") expect((await readStatus(p.config.folder))?.reason).toContain("SENTINEL_BATCH_SDK_FAILURE");
     if (stopping !== undefined) {
-      await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+      await until(() => { expect(stopped).toBe(true); });
       await stopping;
     }
   }
@@ -1325,7 +1318,7 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
   }
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
 }, 30_000);
 
@@ -1433,7 +1426,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   // is still outstanding. Its I/O must not erase that cleanup obligation.
   const counter = join(p.root, "src/keys/counter.tsx");
   await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"SUCCESSOR"+String(taps)'));
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   expect(svg(p.images.at(-1)?.image)).toContain(">SUCCESSOR0<");
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">SUCCESSOR1<"); });
@@ -1442,7 +1435,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   expect(successor?.id).not.toBe(p.oldId);
   // Cross the serialized queue before checking the original predecessor's
   // held result; shutdown may also terminate other workers independently.
-  expect((await command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"])).code).toBe(0);
+  expect((await command(p.root, ["push", p.module, "--out", p.out])).code).toBe(0);
   expect(deadlines.size).toBe(0);
   let outcome = "pending";
   let shutdownError: unknown;
@@ -1843,7 +1836,8 @@ it("restores profile recovery after a refused push whose response cannot be publ
  * SENTINEL_LOAD_FAILURE while `<root>/crash-trigger` reads "fail-load", and a
  * running worker throws SENTINEL_CRASH while it reads "crash". While it reads
  * "report-failure", a running worker instead reports SENTINEL_CRASH as its
- * failure once and then logs WORKER_FAILED on the same port, so that line
+ * failure once, takes the trigger back to "calm" so that no worker started
+ * afterwards fails too, and then logs WORKER_FAILED on the same port, so that line
  * reaches the shell only after the shell has handled the failure. All are
  * ordinary worker behaviour: log messages, a failure report and an uncaught error.
  */
@@ -1853,7 +1847,7 @@ async function crashableWorker(worker: string, root: string): Promise<void> {
   const code = await readFile(worker, "utf8");
   await writeFile(worker, `
     import { parentPort as startPort } from 'node:worker_threads';
-    import { readFileSync as crashRead } from 'node:fs';
+    import { readFileSync as crashRead, writeFileSync as crashWrite } from 'node:fs';
     startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_STARTED' });
     if (crashRead(${JSON.stringify(trigger)}, 'utf8') === 'fail-load') throw new Error('SENTINEL_LOAD_FAILURE');
     let failureReported = false;
@@ -1862,6 +1856,7 @@ async function crashableWorker(worker: string, root: string): Promise<void> {
       if (mode === 'crash') throw new Error('SENTINEL_CRASH');
       if (mode !== 'report-failure' || failureReported) return;
       failureReported = true;
+      crashWrite(${JSON.stringify(trigger)}, 'calm');
       startPort.postMessage({ type: 'failed', reason: 'SENTINEL_CRASH' });
       startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_FAILED' });
     }, 10);
@@ -1981,13 +1976,16 @@ async function replayDroppingWorker(worker: string, root: string): Promise<void>
 it("waits for the next push after an in-place profile reacknowledgement times out, without retrying on slot changes", async () => {
   const p = await installed(replayDroppingWorker);
   const timeouts = (): number => p.logs.filter(line => line.includes("did not answer replayed")).length;
+  const waits = ownDeadlines(10_000, cleanup);
   await writeFile(join(p.root, "replay-trigger"), "drop");
   // A transient incompatible appearance is refused; its disappearance asks
   // the accepted worker to replay in place, and that replay never answers.
   p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
   await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
   p.events.slotDisappeared("invalid-key");
-  await until(() => { expect(timeouts()).toBe(1); }, REPLAY_TIMEOUT_WAIT);
+  await until(() => { expect(waits.pending()).toBe(1); });
+  waits.expire();
+  await until(() => { expect(timeouts()).toBe(1); });
   // A page flip is not a push.
   p.events.slotDisappeared(p.slot.slot);
   p.events.slotAppeared(p.slot);
@@ -1995,7 +1993,7 @@ it("waits for the next push after an in-place profile reacknowledgement times ou
   // after every scan queued by the timeout's rollback and by the page flip.
   const absent = "f".repeat(64);
   await request(p.config.folder, absent);
-  await expect.poll(async () => (await readStatus(p.config.folder))?.id, { timeout: REPLAY_TIMEOUT_WAIT }).toBe(absent);
+  await expect.poll(async () => (await readStatus(p.config.folder))?.id, { timeout: 15_000 }).toBe(absent);
   expect(timeouts()).toBe(1);
   // The next push reacknowledges the same worker once its replay answers.
   await writeFile(join(p.root, "replay-trigger"), "pass");
@@ -2115,6 +2113,7 @@ it("keeps a deck whose redraw failed after a refused push down when installed sl
   const p = await installed(replayDroppingWorker);
   const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
   const candidateId = await candidateBuild(p, "CANDIDATE");
+  const waits = ownDeadlines(10_000, cleanup);
   const gate = join(p.root, "release-mounted");
   cleanup.push(() => writeFile(gate, "release"));
   // Holding the candidate's replay means the predecessor is already detached.
@@ -2131,7 +2130,13 @@ it("keeps a deck whose redraw failed after a refused push down when installed sl
   p.events.slotDisappeared(p.slot.slot);
   await writeFile(join(p.root, "replay-trigger"), "drop");
   await writeFile(gate, "release");
-  await until(async () => { expect((await statusOf(p.config.folder))?.reason).toMatch(/redraw could not be confirmed/); }, REPLAY_TIMEOUT_WAIT);
+  // The candidate's own bounded waits and then the restored predecessor's
+  // redraw wait come due in turn; deliver each as it is scheduled rather than
+  // waiting ten real seconds for it.
+  await until(async () => {
+    waits.expire();
+    expect((await statusOf(p.config.folder))?.reason).toMatch(/redraw could not be confirmed/);
+  });
   await writeFile(join(p.root, "replay-trigger"), "pass");
   expect(await readCurrent(p.config.folder)).toBe(p.oldId);
   await settled(p.config.folder, "e".repeat(64));

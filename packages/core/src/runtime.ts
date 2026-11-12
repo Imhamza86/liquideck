@@ -467,6 +467,13 @@ interface SourceState {
   everConnected: boolean;
   /** For a polled source: when the next fetch is due; `undefined` while one is in flight. */
   nextPollAt: number | undefined;
+  /**
+   * For a polled source: the fetch whose answer counts, the newest one out.
+   * A replug fetches again while an older fetch may be out; that older fetch
+   * is superseded and its answer is dropped, so one answer never schedules
+   * the next fetch while another is open. `undefined` while none is out.
+   */
+  openFetch: object | undefined;
   /** For a feed: the connection the world holds open. */
   connection: AbortController | undefined;
   nextConnectAt: number | undefined;
@@ -515,11 +522,29 @@ interface TakeBack {
  * whose changes apply one after another.
  */
 interface WaitingPress {
+  /** Where its press falls in the deck's order of events. */
+  readonly arrivedAt: number;
   readonly target: ActionTarget;
   readonly effect: Do;
   readonly expected: readonly ExpectedChangeInternals[];
   /** The kept sources its changes target, each once. */
   readonly kept: readonly SourceState[];
+}
+
+/**
+ * A run's write held back because a later press of the run's exclusive
+ * group was waiting for kept data when the write was made. In input order
+ * that press came first: if it is performed it supersedes the run, so the
+ * write is dropped; if it is refused, the write is applied as made.
+ */
+interface HeldWrite {
+  readonly run: Run;
+  /** Where the write falls in the deck's order of events. */
+  readonly calledAt: number;
+  /** Apply the write now, unless its run was aborted or the deck stopped meanwhile. */
+  readonly apply: () => void;
+  /** Drop the write, logging why and rejecting it with `why`. */
+  readonly drop: (why: Error) => void;
 }
 
 /** One run as the deck holds it. */
@@ -693,7 +718,8 @@ export function heldRuns(deck: MountedDeck): number {
  * @throws Error with the deck's refusals: a deck with no page, placements
  * off the grid or overlapping (but a container over keys), a dial or strip
  * layer placed on a page, two pages with one name, two sources or feeds
- * with one name (refused when the second is first read: at mount for every
+ * with one name or with names that differ only by case (refused when the
+ * second is first read: at mount for every
  * one a control reads while the first frame draws, later for one read only
  * after other data arrived), a page that `start` or a
  * press value names but no page has, a key placed twice whose presses
@@ -724,7 +750,7 @@ class Running {
   /** Where each placed key sits, as `page row,column`, in page order. */
   private readonly places = new Map<Key, string[]>();
   private readonly sourceStates = new Map<Source<unknown>, SourceState>();
-  /** The source or feed each name has been read as, so two with one name are refused. */
+  /** The source or feed each name has been read as, keyed by the name in lower case, so two whose names differ only by case are refused. */
   private readonly sourceNames = new Map<string, Source<unknown>>();
   private readonly overlays = new Map<Source<unknown>, Overlay[]>();
   private readonly values = new Map<StateDefinition, StateEntry>();
@@ -734,6 +760,8 @@ class Running {
   private readonly held = new Set<Run>();
   /** Presses waiting to start, in input order. */
   private readonly waitingPresses: WaitingPress[] = [];
+  /** Writes held behind a waiting press of their run's exclusive group, in the order they were made. */
+  private readonly heldWrites: HeldWrite[] = [];
   private readonly timers = new Set<Timer>();
   private readonly keyDrawings = new WeakMap<Key, Drawing>();
   private readonly dialDrawings = new Map<DialNumber, Drawing>();
@@ -1033,16 +1061,23 @@ class Running {
 
   /**
    * Refuse a source whose name another source or feed of the deck already has
-   * (in the deck, or in `pending`, the names an unperformed set would add).
-   * This is the one copy of that rule: reading a source and admitting an
-   * expected change both call it, so neither leaves a name claimed by a source
-   * that was refused.
+   * (in the deck, or in `pending`, the names an unperformed set would add),
+   * ignoring case: a kept source's name names its file, and two names that
+   * differ only by case are one file on a volume that ignores case. Both maps
+   * are keyed by the name in lower case. This is the one copy of that rule:
+   * reading a source and admitting an expected change both call it, so
+   * neither leaves a name claimed by a source that was refused.
    */
   private refuseClashingName(source: Source<unknown>, pending?: Map<string, Source<unknown>>): void {
-    const named = this.sourceNames.get(source.name) ?? pending?.get(source.name);
-    if (named !== undefined && named !== source) {
+    const folded = foldedName(source.name);
+    const named = this.sourceNames.get(folded) ?? pending?.get(folded);
+    if (named === undefined || named === source) return;
+    if (named.name === source.name) {
       throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
     }
+    throw new Error(
+      `Two sources or feeds are named ${JSON.stringify(named.name)} and ${JSON.stringify(source.name)}, which differ only by case. Give each source and feed a name that differs in more than case.`,
+    );
   }
 
   /**
@@ -1057,7 +1092,7 @@ class Running {
     if (state === undefined) {
       const internals = sourceInternals(source);
       this.refuseClashingName(source);
-      this.sourceNames.set(source.name, source);
+      this.sourceNames.set(foldedName(source.name), source);
       const created: SourceState = {
         source,
         value: undefined,
@@ -1068,6 +1103,7 @@ class Running {
         seq: 1,
         everConnected: false,
         nextPollAt: internals.kind === "polled" ? this.clock : undefined,
+        openFetch: undefined,
         connection: undefined,
         nextConnectAt: internals.kind === "feed" ? this.clock : undefined,
         backoffMs: 1_000,
@@ -1197,7 +1233,9 @@ class Running {
 
   /**
    * Fetch a polled source once through the world. The next fetch is due one
-   * cadence after this one answers, so a slow fetch is never doubled. Data
+   * cadence after this one answers, so a slow fetch is never doubled. A
+   * fetch superseded by a newer one of the same source (a replug) answers to
+   * nobody: only the newest fetch's answer counts and schedules. Data
    * outside the source's shape is a failed fetch: the source keeps its last
    * data, marked stale, and the log says what was outside. A failure is
    * logged once, again only when its reason changes, and a recovery is logged
@@ -1208,6 +1246,8 @@ class Running {
     const internals = sourceInternals(state.source);
     if (internals.kind !== "polled") return;
     state.nextPollAt = undefined;
+    const thisFetch = {};
+    state.openFetch = thisFetch;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
     const failed = (why: string, missingSecret?: MissingSecret) => {
@@ -1218,7 +1258,8 @@ class Running {
     };
     this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
-        if (this.stopped) return;
+        if (this.stopped || state.openFetch !== thisFetch) return;
+        state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         const violations = schemaViolations(schemaFor(state.source.shape), data);
         if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
@@ -1229,7 +1270,8 @@ class Running {
         this.changed();
       },
       (error: unknown) => {
-        if (this.stopped) return;
+        if (this.stopped || state.openFetch !== thisFetch) return;
+        state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         this.changed();
@@ -1302,7 +1344,7 @@ class Running {
         if (state.kept.status === "unreadable") this.load(state);
         else if (state.kept.saveFailure !== undefined && state.kept.status === "loaded") void this.save(state);
       } else if (internals.kind === "polled") {
-        // Fetched again even with a fetch in flight: one that hangs on the old connection would otherwise end polling for good.
+        // Fetched again even with a fetch in flight, which the new fetch supersedes: one that hangs on the old connection would otherwise end polling for good.
         state.nextPollAt = this.clock;
       } else {
         const connection = state.connection;
@@ -1324,14 +1366,15 @@ class Running {
    */
   private startRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
+    const arrivedAt = this.nextInOrder();
     if (kept.length === 0 && this.waitingPresses.length === 0) {
-      this.startLoadedRun(target, effect, expected);
+      this.startLoadedRun(arrivedAt, target, effect, expected);
       return;
     }
     // A press whose kept data has not loaded starts once it has, so a run
     // never reads kept data its own press has not written. A later press
     // that must follow it waits behind it, so presses keep input order.
-    this.waitingPresses.push({ target, effect, expected, kept });
+    this.waitingPresses.push({ arrivedAt, target, effect, expected, kept });
     for (const state of kept) {
       if (state.kept !== undefined) state.kept.pressesWaiting += 1;
       this.bumpSource(state);
@@ -1361,7 +1404,36 @@ class Running {
         if (state.kept !== undefined) state.kept.pressesWaiting -= 1;
         this.bumpSource(state);
       }
-      this.startLoadedRun(press.target, press.effect, press.expected);
+      this.startLoadedRun(press.arrivedAt, press.target, press.effect, press.expected);
+    }
+    this.releaseHeldWrites();
+  }
+
+  /**
+   * Whether a write a run makes now must wait: a press of the run's
+   * exclusive group arrived before it and still waits for kept data, so
+   * whether that press supersedes the run is not yet known.
+   */
+  private contested(run: Run, calledAt: number): boolean {
+    return run.target.group.exclusive && this.waitingPresses.some((press) => press.target.group === run.target.group && press.arrivedAt < calledAt);
+  }
+
+  /** Apply, in the order they were made, the held writes no waiting press contests any more. */
+  private releaseHeldWrites(): void {
+    for (const held of [...this.heldWrites]) {
+      if (this.contested(held.run, held.calledAt)) continue;
+      this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
+      held.apply();
+    }
+  }
+
+  /** A press of an exclusive group is performed: drop the writes its group's runs made after it arrived. */
+  private dropHeldWrites(group: GroupInternals, arrivedAt: number): void {
+    for (const held of [...this.heldWrites]) {
+      if (held.run.target.group !== group || held.calledAt < arrivedAt) continue;
+      this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
+      const { signal } = held.run.controller;
+      held.drop(signal.aborted ? abortError(signal) : new Error(`${held.run.action} was superseded by another run of its group.`));
     }
   }
 
@@ -1371,7 +1443,7 @@ class Running {
    * or falls outside its shape. Each change to a kept source is written
    * now, with what it would take back.
    */
-  private startLoadedRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
+  private startLoadedRun(arrivedAt: number, target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     if (this.stopped) return;
     const unreadable = expected.map(({ source }) => this.sourceState(source)).find((state) => state.kept !== undefined && state.kept.status !== "loaded");
     if (unreadable !== undefined) {
@@ -1397,6 +1469,7 @@ class Running {
       values.set(state, next.value);
     }
     for (const each of superseded) this.supersede(each);
+    if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
     const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], takeBacks: [], finishedAt: undefined, controller: new AbortController() };
     for (const [state, next] of values) {
       const hold = state.kept;
@@ -1483,7 +1556,7 @@ class Running {
     };
     let asked: Promise<unknown>;
     try {
-      asked = this.world.load(state.source as KeptSource<unknown>);
+      asked = this.world.load(hold.internals.source);
     } catch (error) {
       asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
@@ -1542,41 +1615,69 @@ class Running {
    * and end the run's own take-back of that kept source. A write from a run
    * that is no longer open, or whose deck has stopped, is dropped: it would
    * otherwise land over a newer press's change, or after a push over what
-   * the next build holds.
+   * the next build holds. A write made while a later press of the run's
+   * exclusive group waits for kept data is held until that press is
+   * performed, which drops it, or refused, which applies it.
+   *
+   * A dropped write is logged, and its promise rejects for code that awaits
+   * it; nothing else sees the rejection, since a write a run left behind
+   * (a callback, a timer, a write it never awaited) has nothing to catch it.
    */
   private writeKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const state = this.keptState(source);
-      const ended = () => {
-        if (run.controller.signal.aborted) return abortError(run.controller.signal);
-        if (this.stopped || run.status !== "open") return new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
-        return undefined;
-      };
-      const early = ended();
-      if (early !== undefined) {
-        reject(early);
+    const calledAt = this.nextInOrder();
+    // `void` is a write's promised value: a write resolves to nothing.
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+    const { promise: written, resolve, reject } = Promise.withResolvers<void>();
+    const settled = new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
+    const drop = (why: Error) => {
+      this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`);
+      written.catch(() => undefined);
+      reject(why);
+    };
+    /** Why a write is dropped now: the abort's reason, the deck's stop, or, unless `held`, the run having settled. */
+    const ended = (held: boolean): Error | undefined => {
+      if (run.controller.signal.aborted) return abortError(run.controller.signal);
+      if (this.stopped) return new Error("The deck stopped.");
+      if (!held && run.status !== "open") return settled;
+      return undefined;
+    };
+    let state: SourceState;
+    try {
+      state = this.keptState(source);
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return written;
+    }
+    const apply = (held: boolean) => {
+      const late = ended(held);
+      if (late !== undefined) {
+        drop(late);
         return;
       }
-      this.whenLoaded(state, () => {
-        const late = ended();
-        if (late !== undefined) {
-          reject(late);
-          return;
-        }
-        if (state.kept?.status !== "loaded") {
-          reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
-          return;
-        }
-        const next = this.keptChange(state, state.value, change);
-        if ("refused" in next) {
-          reject(new Error(`${source.name}: ${next.refused}`));
-          return;
-        }
-        for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
-        void this.keepValue(state, next.value).then(resolve);
-        if (!this.stopped) this.changed();
-      });
+      if (state.kept?.status !== "loaded") {
+        reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
+        return;
+      }
+      const next = this.keptChange(state, state.value, change);
+      if ("refused" in next) {
+        reject(new Error(`${source.name}: ${next.refused}`));
+        return;
+      }
+      for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
+      void this.keepValue(state, next.value).then(resolve);
+      if (!this.stopped) this.changed();
+    };
+    const early = ended(false);
+    if (early !== undefined) {
+      drop(early);
+      return written;
+    }
+    this.whenLoaded(state, () => {
+      const late = ended(false);
+      if (late === undefined && this.contested(run, calledAt)) this.heldWrites.push({ run, calledAt, apply: () => { apply(true); }, drop });
+      else apply(false);
     });
+    return written;
   }
 
   /** Hold a kept source's new value and save it; a write. Resolves once the save that covers it has settled. */
@@ -1614,7 +1715,7 @@ class Running {
     hold.saving = true;
     let saving: Promise<void>;
     try {
-      saving = this.world.keep(state.source as KeptSource<unknown>, keptJson(state.value));
+      saving = this.world.keep(hold.internals.source, keptJson(state.value));
     } catch (error) {
       saving = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
@@ -1830,7 +1931,7 @@ class Running {
       const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
       for (const { source } of changes) {
         this.refuseClashingName(source, namedHere);
-        namedHere.set(source.name, source);
+        namedHere.set(foldedName(source.name), source);
       }
       return { effect, expected: changes };
     });
@@ -2142,6 +2243,7 @@ class Running {
   private stop(): void {
     this.stopped = true;
     for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
+    for (const held of this.heldWrites.splice(0)) held.drop(new Error("The deck stopped."));
     for (const state of this.sourceStates.values()) state.connection?.abort(new Error("The deck stopped."));
     this.timers.clear();
   }
@@ -2203,6 +2305,11 @@ class Running {
 }
 
 /** An action's expected changes, as a list. */
+/** A source's name as the deck compares it with another's: in lower case, so names that differ only by case are one. */
+function foldedName(name: string): string {
+  return name.toLowerCase();
+}
+
 function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P[] {
   return patches === undefined ? [] : Array.isArray(patches) ? (patches as readonly P[]) : [patches as P];
 }

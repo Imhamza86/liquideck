@@ -137,6 +137,16 @@ describe("a kept source on the test deck (§7)", () => {
     expect(running.logged).toEqual(["focus: could not be kept: disk full", "focus: recovered"]);
   });
 
+  it("a refused serve still ends a fail: the next save works", async () => {
+    const running = await startDeck(deck, { at: AT });
+    await running.key(0, 0).tap();
+    await running.fail(focus, "disk full");
+    await expect(running.serve(focus, { endsAt: undefined, pausedLeftMs: 1.5 })).rejects.toThrow(/pausedLeftMs/);
+    await running.key(0, 0).hold();
+    expect(running.key(0, 0).texts).toEqual(["paused 42000 expected"]);
+    expect(running.logged).toEqual([]);
+  });
+
   it("serve heals a kept source failed before the deck first read it", async () => {
     const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: ENDS, pausedLeftMs: undefined })] });
     const unread = defineKeptSource({ name: "unread", shape: { n: "integer" }, initial: { n: 0 } });
@@ -212,5 +222,14 @@ describe("a kept source on the test deck (§7)", () => {
     await first.key(0, 0).tap();
     const second = await startDeck(deck, { at: AT });
     expect(second.key(0, 0).texts).toEqual(["stopped"]);
+  });
+});
+
+describe("kept source names on the test deck (§9 KeptSourceSpec.name)", () => {
+  it("refuses a deck that reads two kept sources whose names differ only by case, as the device would", async () => {
+    const Focus = defineKeptSource({ name: "Focus", shape: { n: "integer" }, initial: { n: 0 } });
+    const both = key({ read: (view) => [view.data(focus), view.data(Focus)], show: () => label("x") });
+    const clashing = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, both)])] });
+    await expect(startDeck(clashing, { at: AT })).rejects.toThrow('Two sources or feeds are named "focus" and "Focus", which differ only by case.');
   });
 });

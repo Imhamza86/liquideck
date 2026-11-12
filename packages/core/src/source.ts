@@ -37,9 +37,11 @@ export interface FeedInternals {
   connect(context: { emit(event: unknown): void; readonly signal: AbortSignal; readonly secrets: Readonly<Record<string, string>> }): Promise<void>;
 }
 
-/** What the runtime needs of a kept source: its compiled shape and the data before anything was kept. */
+/** What the runtime needs of a kept source: the kept source itself, its compiled shape and the data before anything was kept. */
 export interface KeptInternals {
   readonly kind: "kept";
+  /** The kept source these belong to, held as one so the runtime can hand it to the world without asserting its brand. */
+  readonly source: KeptSource<unknown>;
   readonly schema: ObjectSchema;
   readonly initial: unknown;
 }
@@ -108,7 +110,7 @@ function sourceFace<Data>(name: string, shape: DataShape, secrets: readonly stri
  * @public
  */
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck, ignoring case: `mountDeck` refuses two sources, feeds or kept sources with one name, or with names that differ only by case. */
   readonly name: string;
   /** The shape of the data each fetch resolves to; data outside it is a failed fetch. */
   readonly shape: Shape;
@@ -129,7 +131,8 @@ export interface SourceSpec<Shape extends DataShape, Secret extends string = nev
    * failure leaves the last data in place, marked stale. The live world
    * runs it only when every declared secret is stored.
    *
-   * @param context - The secrets the source declares, by name.
+   * @param context - The secrets the source declares, by name, and `read`,
+   * for kept data the fetch depends on.
    * @returns The data, as the shape describes it.
    */
   fetch(context: FetchContext<Secret>): Promise<DataOf<Shape>>;
@@ -162,7 +165,7 @@ export interface ConnectContext<Shape extends DataShape, Secret extends string =
  * @public
  */
 export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck, ignoring case: `mountDeck` refuses two sources, feeds or kept sources with one name, or with names that differ only by case. */
   readonly name: string;
   /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
   readonly shape: Shape;
@@ -289,8 +292,10 @@ export function defineFeed<const Shape extends DataShape, const Secret extends s
 export interface KeptSourceSpec<Shape extends DataShape> {
   /**
    * The kept source's name: 1 to 64 letters and digits, starting with a
-   * letter. Unique within a deck among every source, feed and kept source:
-   * `mountDeck` refuses two with one name. It also names the file the
+   * letter. Unique within a deck among every source, feed and kept source,
+   * ignoring case: `mountDeck` refuses two with one name, and two whose
+   * names differ only by case, because on macOS's default volume, which
+   * ignores case, they would be one file. It also names the file the
    * plugin keeps the data in, so renaming it starts from `initial`.
    */
   readonly name: string;
@@ -298,9 +303,16 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * The shape of the data. A write outside it is refused. Data kept by an
    * earlier version of the deck that no longer fits is set aside, and the
    * kept source starts from `initial`; the deck logs that it did, and why.
+   * The plugin sets it aside beside the kept file, as
+   * `<name>.set-aside.json`, at the first write, replacing an earlier one.
    */
   readonly shape: Shape;
-  /** The data before anything has been kept: a stopped timer, no level saved. */
+  /**
+   * The data before anything has been kept, and what the deck starts from
+   * when what was kept no longer fits `shape`: a stopped timer, no level
+   * saved. It must fit `shape`, whole numbers in `integer` fields
+   * included; `defineKeptSource` throws a RangeError otherwise.
+   */
   readonly initial: DataOf<Shape>;
 }
 
@@ -342,6 +354,6 @@ export function defineKeptSource<const Shape extends DataShape>(spec: KeptSource
     throw new RangeError(`Kept source ${JSON.stringify(spec.name)} has an initial value outside its shape: ${violations.join("; ")}`);
   }
   const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape, []) as KeptSource<DataOf<Shape>>;
-  sources.set(source, { kind: "kept", schema, initial: spec.initial });
+  sources.set(source, { kind: "kept", source, schema, initial: spec.initial });
   return source;
 }

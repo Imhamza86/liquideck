@@ -94,7 +94,7 @@ export interface ExpectedChange {
  * @public
  */
 export interface Source<Data> {
-  /** The source's name, as it appears in logs. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. */
+  /** The source's name, as it appears in logs. Unique within a deck, ignoring case: `mountDeck` refuses two sources, feeds or kept sources with one name, or with names that differ only by case. */
   readonly name: string;
   /** The shape of its data, exactly as the source was defined with it, for tools that make data. */
   readonly shape: DataShape;
@@ -167,15 +167,19 @@ declare const keptBrand: unique symbol;
  * The plugin keeps each in
  * `~/.local/state/liquideck/<profile name>/<name>.json`, the data as JSON
  * with dates as ISO strings and an undefined optional field left out,
- * replaced whole on each save. The folder is keyed by the deck's profile
- * name, so a renamed profile starts again from `initial`, and the old
- * folder is left on disk. Other tools may read the file; the deck reads it
- * only when a build of it is accepted, as the plugin starts or at a push,
- * and never watches it, so its next save overwrites an outside edit. At a
- * push the new build reads the file once the old build has let go of it,
- * so a push shows loading briefly: keys that read the kept source show no
- * value yet, and a press that changes it waits until it has loaded. The
- * test deck and the browser simulator keep it in memory.
+ * replaced whole on each save. `<profile name>` is the profile name with
+ * each run of other characters than letters, digits, `.`, `_`, `(`, `)`,
+ * space and `-` replaced by `-`: a deck packed as `@me/deck` keeps `focus`
+ * in `~/.local/state/liquideck/-me-deck/focus.json`. The folder is keyed by
+ * the deck's profile name, so a renamed profile starts again from
+ * `initial`, and the old folder is left on disk. Other tools may read the
+ * file; the deck reads the file only when one of its builds is accepted,
+ * as the plugin starts or at a push, and never watches it, so the deck's
+ * next save overwrites an outside edit. At a push the new build reads the
+ * file once the old build has let go of it, so a push shows loading
+ * briefly: keys that read the kept source show no value yet, and a press
+ * that changes it waits until it has loaded. The test deck and the browser
+ * simulator keep it in memory.
  *
  * @example
  * ```ts
@@ -209,6 +213,10 @@ export interface KeptSource<Data> extends Source<Data> {
    *   }),
    * });
    * ```
+   *
+   * If `change` throws or returns data outside the shape, the press is not
+   * performed: nothing is kept, no run starts, and the deck logs
+   * `<action> was not performed: <kept source>: <why>`.
    *
    * @param change - The kept data in, the kept data out; pure.
    * @returns The expected change, for an action's `expect`.
@@ -247,7 +255,13 @@ export interface MissingSecret {
  * @public
  */
 export interface Reading<Data> {
-  /** The data, with every open expected change laid over it in the order the effects were performed. */
+  /**
+   * The data, with every open expected change laid over it in the order the
+   * effects were performed. For a kept source, `undefined` until what is
+   * kept has loaded (and while it cannot be read), then what is kept, its
+   * `initial` when nothing is; a press's change is already kept in it
+   * rather than laid over it.
+   */
   readonly value: Data | undefined;
   /**
    * The last refresh failed, or a feed is not connected. If the first fetch
@@ -310,8 +324,10 @@ export interface View {
   /**
    * What the deck last heard from a source. If the first fetch fails,
    * `value` is still `undefined` and `stale` is `true`. While the first
-   * fetch is pending, `stale` is `false`. The control decides how to draw
-   * both the absence of data and its freshness.
+   * fetch is pending, `stale` is `false`. A kept source reads `undefined`
+   * while what is kept loads, not stale, and no value, stale, when it
+   * cannot be read. The control decides how to draw both the absence of
+   * data and its freshness.
    */
   data<Data>(source: Source<Data>): Reading<Data>;
   /** A piece of UI state's value, for the owner this control belongs to. */

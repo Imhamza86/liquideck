@@ -539,6 +539,15 @@ describe("the deck viewer's kept sources", () => {
     await settle(reloaded);
     expect(textOn(reloaded.key(0, 0))).toBe("0");
   });
+
+  it("refuses a deck that reads two kept sources whose names differ only by case, as the device would", () => {
+    const Tally = defineKeptSource({ name: "Tally", shape: { n: "integer" }, initial: { n: 0 } });
+    const clashing = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("a", [at(0, 0, key({ read: (view) => [view.data(tally), view.data(Tally)], show: () => <Words text="x" /> }))])],
+    });
+    expect(() => installed(clashing, undefined, liveWorld())).toThrow('Two sources or feeds are named "tally" and "Tally", which differ only by case.');
+  });
 });
 
 describe("the deck viewer in a window narrower than the device", () => {

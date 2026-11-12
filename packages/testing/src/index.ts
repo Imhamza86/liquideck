@@ -277,7 +277,8 @@ export interface TestDeck {
    * For a kept source the deck has read, it stands in for a run's mid-run
    * write, and goes through the deck's own `write`: the data is kept at
    * once, then every open run that expects a change to it settles as
-   * worked. It also ends a `fail`, so reading and saving work again. Before
+   * worked. It ends a `fail` first, so reading and saving work again, and
+   * the failure stays ended even when the data is then refused. Before
    * the deck has read the kept source, the test deck cannot yet tell it is
    * one: the data is what the deck reads first, as `serving` sets it at the
    * start, so data outside the shape is not refused here; the deck starts
@@ -297,7 +298,7 @@ export interface TestDeck {
    * connects it: the promise resolves and the data served is never shown.
    * For a kept source the deck has read, rejects as the deck's `write`
    * does, with an Error naming what is outside the shape, keeping what it
-   * held and settling no run.
+   * held and settling no run; a `fail` it ended stays ended.
    */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
   /**
