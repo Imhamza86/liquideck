@@ -186,8 +186,15 @@ one `test/world.ts` fixture (Vitest's `test.extend`), so a test takes `{ live }`
 and calls `startDeck` only for a different world. A key that only shows a
 source returns its reading directly. The curator does not validate values the
 deck's own code built, and a source names a cadence only when the design gives
-a reason, so a test waits for a fetch with `live.replug()` and no cadence
-constant is imported.
+a reason, so no cadence constant is imported.
+
+The test deck gains `advanceToNextFetch(source)`, which moves the deck clock to a
+source's next scheduled fetch whatever its cadence (the mounted deck's new
+`nextFetch(source)` says when that is). deck-kit's `build-a-key` and `arc`
+skills, the designer's guide and the examples use it wherever a test waits for
+a fetch, in place of advancing by an imported cadence, as run 032 did, or
+replugging, which passes even when the scheduled fetch never happens.
+`replug()` is taught only as the device being replugged.
 
 The curator's guidance and the integrations guide also say that a deck's `PATH`
 now holds the system directories followed by `/opt/homebrew/bin`,

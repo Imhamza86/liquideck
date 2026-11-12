@@ -15,7 +15,8 @@
 import { describe, expect, it } from "vitest";
 
 import { STREAM_DECK_PLUS_XL, at, defineDeck, defineFeed, defineSource, key, liveWorld, mountDeck, oneOf, page, state, type Reading, type View, type World } from "../../src/index.js";
-import { MONDAY, flush, label, later, oneKey, recordingWorld, storeWith, tap } from "./helpers.js";
+import { DEFAULT_CADENCE_MS } from "../../src/source-client.js";
+import { MONDAY, flush, label, later, oneKey, onePage, recordingWorld, storeWith, tap } from "./helpers.js";
 
 /** A key that shows a reading: its value as JSON and whether it is stale. */
 const reading = (read: (view: View) => Reading<unknown>) =>
@@ -121,6 +122,107 @@ describe("a polled source", () => {
     expect(changed).toBe(0);
     await flush();
     expect(changed).toBe(1);
+  });
+});
+
+describe("when a polled source is next fetched", () => {
+  /** A source fetched every five seconds. */
+  const lamp = defineSource({ name: "lamp", cadenceMs: 5_000, shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
+  /** A source that names no cadence, so the deck's default applies. */
+  const counts = defineSource({ name: "counts", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+
+  it("is one cadence after the last fetch answered, the source's own or the default", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(counts)))), { at: MONDAY, world: recording.world });
+    running.advanceTo(later(2_000));
+    recording.answer(lamp, { on: true });
+    recording.answer(counts, { n: 1 });
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(7_000));
+    expect(running.nextFetch(counts)).toEqual(later(2_000 + DEFAULT_CADENCE_MS));
+  });
+
+  it("is the moment the deck fetches it, so advancing there fetches it", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });
+    recording.answer(lamp, { on: true });
+    await flush();
+    const next = running.nextFetch(lamp);
+    expect(next).toBeDefined();
+    if (next === undefined) return;
+    running.advanceTo(new Date(next.getTime() - 1));
+    expect(recording.fetched).toEqual([lamp]);
+    running.advanceTo(next);
+    expect(recording.fetched).toEqual([lamp, lamp]);
+  });
+
+  it("is undefined while a fetch is in flight, for a source the deck has not read, for a feed, and after stop", async () => {
+    const recording = recordingWorld();
+    const pushed = defineFeed({ name: "pushed", keep: 1, shape: { n: "integer" }, connect: () => Promise.resolve() });
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(pushed)))), { at: MONDAY, world: recording.world });
+    await flush();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    expect(running.nextFetch(counts)).toBeUndefined();
+    expect(running.nextFetch(pushed)).toBeUndefined();
+    recording.answer(lamp, { on: true });
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(5_000));
+    running.stop();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+  });
+
+  it("is the clock itself from the read that starts a source until the caller next awaits, when its first fetch goes out on its own", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });
+    running.advanceTo(later(1_500));
+    running.read(counts);
+    const next = running.nextFetch(counts);
+    expect(next).toEqual(later(1_500));
+    // That moment is not after the clock, so moving there does nothing.
+    if (next !== undefined) running.advanceTo(next);
+    expect(recording.fetched).toEqual([lamp]);
+    await flush();
+    expect(recording.fetched).toEqual([lamp, counts]);
+    expect(running.nextFetch(counts)).toBeUndefined();
+  });
+
+  it("is exact, not on the beat: one cadence after where the clock stood when the fetch failed", async () => {
+    const recording = recordingWorld();
+    const failing: World = { ...recording.world, fetch: () => Promise.reject(new Error("the lamp is unplugged")) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: failing, log: () => undefined });
+    await flush();
+    running.advanceTo(later(5_000));
+    running.advanceTo(later(5_001));
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(10_001));
+  });
+
+  it("agrees with nextDue after stop: no source's fetch, nor a feed's reconnection, is due once the deck stopped", async () => {
+    const recording = recordingWorld();
+    let connects = 0;
+    // A connection that ends at once, so the deck has a reconnection due a second later.
+    const world: World = { ...recording.world, connect: () => { connects += 1; return Promise.resolve(); } };
+    const dropping = defineFeed({ name: "dropping", keep: 1, shape: { n: "integer" }, connect: () => Promise.resolve() });
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(dropping)))), { at: MONDAY, world, log: () => undefined });
+    recording.answer(lamp, { on: true });
+    await flush();
+    expect(running.nextDue()).toEqual(later(1_000));
+
+    running.stop();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    expect(running.nextDue()).toBeUndefined();
+    running.advanceTo(later(60_000));
+    await flush();
+    expect(recording.fetched).toEqual([lamp]);
+    expect(connects).toBe(1);
+  });
+
+  it("does not start a source the deck has not read", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });
+    running.nextFetch(counts);
+    await flush();
+    expect(recording.fetched).toEqual([lamp]);
   });
 });
 
