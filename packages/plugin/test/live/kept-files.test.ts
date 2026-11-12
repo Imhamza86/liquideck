@@ -3,7 +3,9 @@
  * builds. Expectations come from `docs/research/kept-sources.md` §3: the
  * folder `~/.local/state/liquideck/<profile name>/`, the profile name reduced
  * as the packer reduces it; one `<name>.json` per kept source, replaced
- * whole by a same-folder rename; one holder at a time, the committed build,
+ * whole by a same-folder rename, with each capital letter in the name written
+ * as `_` and the letter in lower case, so names that differ only by case keep
+ * separate files on a volume that ignores case; one holder at a time, the committed build,
  * whose successor reads only after the predecessor's writes have stopped.
  * The guide that documents the storage location gives the same path, and
  * says a renamed profile starts from `initial`.
@@ -17,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RELEASED, keptFiles, keptFolder, keptHome } from "../../src/live/kept-files.js";
+import { RELEASED, keptFileStem, keptFiles, keptFolder, keptHome } from "../../src/live/kept-files.js";
 
 const cleanup: string[] = [];
 afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -88,6 +90,45 @@ describe("keptFiles with no folder", () => {
   });
 });
 
+/** Read a file name back into the kept-data name, by the rule the guide states: `__` is `_`, and `_` before a letter is that letter as a capital. */
+function nameOf(stem: string): string {
+  return stem.replace(/_(_|[a-z])/g, (_match, next: string) => (next === "_" ? "_" : next.toUpperCase()));
+}
+
+describe("keptFileStem", () => {
+  const longest = `Z${"aB3".repeat(21)}`;
+  it.each<[string, string]>([
+    ["focus", "focus"],
+    ["Focus", "_focus"],
+    ["FOCUS", "_f_o_c_u_s"],
+    ["lightsTimer", "lights_timer"],
+    ["a1B2", "a1_b2"],
+    ["count.set-aside", "count.set-aside"],
+    ["Count.set-aside", "_count.set-aside"],
+    // Names with the escape character in them; no kept source's name has one, but the rule still keeps them apart.
+    ["_", "__"],
+    ["_a", "__a"],
+    ["a_b", "a__b"],
+    ["a__B", "a_____b"],
+    [longest, `_z${"a_b3".repeat(21)}`],
+  ])("keeps %j as %j, which reads back as the same name", (name, stem) => {
+    expect(keptFileStem(name)).toBe(stem);
+    expect(nameOf(stem)).toBe(name);
+  });
+
+  it("gives every name in the table its own file name, even compared ignoring case", () => {
+    const names = ["focus", "Focus", "FOCUS", "fOcus", "_focus", "a", "A", "_a", "__a", "a_b", "aB", "a_B", "count.set-aside", "Count.set-aside", longest, longest.toLowerCase()];
+    const stems = names.map((name) => keptFileStem(name).toLowerCase());
+    expect(new Set(stems).size).toBe(names.length);
+  });
+
+  it("fits the longest legal name's every file, a save's temporary one included, in one file name of 255 bytes", () => {
+    expect(longest).toHaveLength(64);
+    const temporary = `${keptFileStem(`${longest}.set-aside`)}.json.${"0".repeat(36)}.tmp`;
+    expect(Buffer.byteLength(temporary)).toBeLessThanOrEqual(255);
+  });
+});
+
 describe("keptFiles", () => {
   it("reads nothing for a name never kept", async () => {
     const files = keptFiles(await folder());
@@ -104,6 +145,29 @@ describe("keptFiles", () => {
     expect(await readFile(join(path, "count.json"), "utf8")).toBe('{"n":2}');
     expect(await files.storage.read("count")).toBe('{"n":2}');
     expect(await readdir(path)).toEqual(["count.json"]);
+  });
+
+  it("keeps two names that differ only by case in two files that differ in more than case, each with its own data", async () => {
+    const path = await folder();
+    const files = keptFiles(path);
+    files.hold();
+    await files.storage.write("focus", '{"n":1}');
+    await files.storage.write("Focus", '{"label":"hello"}');
+    await files.storage.write("Focus.set-aside", '{"old":true}');
+    const names = await readdir(path);
+    // A volume that ignores case sees these names lower-cased: still three files.
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(3);
+    expect(names.sort()).toEqual(["_focus.json", "_focus.set-aside.json", "focus.json"]);
+    expect(await files.storage.read("focus")).toBe('{"n":1}');
+    expect(await files.storage.read("Focus")).toBe('{"label":"hello"}');
+  });
+
+  it("keeps a name with capitals in the file the guide names for it", async () => {
+    const path = await folder();
+    const files = keptFiles(path);
+    files.hold();
+    await files.storage.write("lightsTimer", '{"on":true}');
+    expect(await readFile(join(path, "lights_timer.json"), "utf8")).toBe('{"on":true}');
   });
 
   it("keeps a set-aside name beside it as <name>.set-aside.json", async () => {
@@ -167,6 +231,18 @@ describe("keptFiles", () => {
     await writing;
     expect((await readdir(path)).sort()).toEqual(["count.json", "notes.txt"]);
     expect(await readFile(join(path, "count.json"), "utf8")).toBe('{"n":3}');
+  });
+
+  it("lets reads proceed in a build released before it ever held the files", async () => {
+    const path = await folder();
+    await mkdir(path);
+    await writeFile(join(path, "count.json"), '{"n":1}');
+    const files = keptFiles(path);
+    await files.release();
+    const read = files.storage.read("count");
+    expect(await settled(read)).toBe(true);
+    expect(await read).toBe('{"n":1}');
+    await expect(files.storage.write("count", '{"n":2}')).rejects.toThrow(RELEASED);
   });
 
   it("rejects a read the file system refuses, rather than reporting nothing kept", async () => {

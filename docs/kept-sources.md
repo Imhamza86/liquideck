@@ -42,11 +42,11 @@ The plugin keeps each kept source in one file:
   letters, digits, `.`, `_`, `(`, `)`, space and `-` becomes `-`, so
   `@me/deck` keeps its data in `-me-deck`.
 - `<kept source name>` is the kept source's `name`: 1 to 64 letters and
-  digits, starting with a letter. A Mac's disk ignores case by default, so
-  two kept sources whose names differ only by case, such as `focus` and
-  `Focus`, would share a file. The deck refuses such a pair, in the test
-  deck, the simulator and the plugin alike:
-  `Two sources or feeds are named "focus" and "Focus", which differ only by case. Give each source and feed a name that differs in more than case.`
+  digits, starting with a letter, with each capital letter written as `_`
+  and the letter in lower case, so `focus` keeps its data in `focus.json`,
+  `Focus` in `_focus.json` and `lightsTimer` in `lights_timer.json`. Names
+  are case-sensitive, and a Mac's disk ignores case by default, so this
+  keeps two kept sources whose names differ only by case in two files.
 
 The folder is outside the project and its `dist/`, so a clean build, a
 push and a reinstall all leave it alone.
@@ -119,8 +119,10 @@ the push waits for it to let go, so a save it had under way finishes before
 it is stopped. The grace is still the limit: an old build that cannot
 answer, or whose save takes longer than the grace, is stopped when it ends,
 and the plugin logs
-`The replaced deck did not confirm it let go of its kept data: <why>`. A
-save cut short that way is lost: the new build loads the value kept before
+`The replaced deck did not confirm it let go of its kept data: <why>`. One
+that is blocked in a call that stopping cannot cut short gives up the data
+two seconds after the push is accepted, though it has not yet exited; it
+runs no more deck code. A save cut short that way is lost: the new build loads the value kept before
 it, and removes the save's leftover temporary file before it loads. A
 refused push changes nothing: the old build keeps the data, and its writes
 still save.

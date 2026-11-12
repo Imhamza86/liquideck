@@ -2,9 +2,12 @@
  * Where the plugin keeps a deck's kept sources, and who may write there.
  *
  * Each kept source is one JSON file,
- * `~/.local/state/liquideck/<profile name>/<kept source name>.json`, outside
- * the project and its `dist/`, so a restart, a reinstall or a clean build
- * loads what was kept. The folder is keyed by the profile name, reduced as
+ * `~/.local/state/liquideck/<profile name>/<file name>.json`, outside the
+ * project and its `dist/`, so a restart, a reinstall or a clean build loads
+ * what was kept. The file name is the kept source's name with each capital
+ * letter written as `_` and the letter in lower case (and `_` as `__`), so
+ * names that differ only by case, which are two kept sources, never share a
+ * file on a volume that ignores case. The folder is keyed by the profile name, reduced as
  * the packer reduces it, so a renamed profile starts every kept source from
  * its `initial` in a new folder and leaves the old one on disk. The path is
  * fixed under the home folder the environment names, and does not follow
@@ -80,7 +83,7 @@ export function keptFolder(home: string, profileName: string): string {
  * @internal
  */
 export interface KeptFiles {
-  /** The storage to give `liveWorld`, one `<name>.json` file per name. */
+  /** The storage to give `liveWorld`, one `<file name>.json` file per name, named by {@link keptFileStem}. */
   readonly storage: KeptStore;
   /**
    * This worker's build is now the committed one: once any stray temporary
@@ -101,7 +104,28 @@ export interface KeptFiles {
  */
 export const RELEASED = "another build of the deck holds its kept data now";
 
-/** Whether a file in a kept-data folder is a save's temporary file, `<name>.json.<id>.tmp`. */
+/**
+ * The file name, without `.json`, that a kept-data name is kept under: each
+ * capital letter A to Z becomes `_` and the letter in lower case, and `_`
+ * becomes `__`; every other character stays. So `focus` stays `focus`,
+ * `Focus` becomes `_focus` and `lightsTimer` becomes `lights_timer`.
+ *
+ * Two different names never get one file name, even on a volume that
+ * ignores case: the result has no capital letters, and reading it back is
+ * unambiguous (`__` is `_`, and `_` before a letter is that letter as a
+ * capital). It covers every name `KeptStore` is given: a kept source's
+ * name, which has no `_`, and that name with `.set-aside` after it.
+ *
+ * @param name - A kept-data name, as `KeptStore` is given it.
+ * @returns The file name for it, without `.json`.
+ *
+ * @internal
+ */
+export function keptFileStem(name: string): string {
+  return name.replace(/[A-Z_]/g, (character) => (character === "_" ? "__" : `_${character.toLowerCase()}`));
+}
+
+/** Whether a file in a kept-data folder is a save's temporary file, `<file name>.json.<id>.tmp`. */
 const SAVE_IN_PROGRESS = /\.json\.[^/]+\.tmp$/;
 
 /**
@@ -126,7 +150,7 @@ export function keptFiles(folder: string | Error): KeptFiles {
     if (folder instanceof Error) throw folder;
     return folder;
   };
-  const fileOf = (name: string): string => join(located(), `${name}.json`);
+  const fileOf = (name: string): string => join(located(), `${keptFileStem(name)}.json`);
 
   const storage: KeptStore = {
     async read(name) {
@@ -154,7 +178,7 @@ export function keptFiles(folder: string | Error): KeptFiles {
       state = "holding";
       // A predecessor stopped mid-save leaves its temporary file; only the
       // holder writes here, so any such file is stray once it is handed over.
-      void sweep(folder).finally(markReady);
+      void sweep(folder).then(markReady, markReady);
     },
     async release() {
       const held = state !== "waiting";
