@@ -53,6 +53,20 @@ describe("Ring", () => {
     expect(nodes(ring).filter((node) => node.type === "tspan")).toHaveLength(2);
   });
 
+  it("draws a label ending in a newline at the size of the same label without it (#306)", () => {
+    // fitText drops whitespace after the last word, so "Foo\n" is one line and the ring needs no room for a second.
+    const plain = Ring({ color: "#0a84ff", text: "4m", label: "Foo", glow: 1 });
+    const trailing = Ring({ color: "#0a84ff", text: "4m", label: "Foo\n", glow: 1 });
+    expect(trailing).toStrictEqual(plain);
+  });
+
+  it("still makes room for two lines when the newline is between words", () => {
+    const one = Ring({ color: "#0a84ff", text: "4m", label: "Foo Bar", glow: 1 });
+    const two = Ring({ color: "#0a84ff", text: "4m", label: "Foo\nBar", glow: 1 });
+    const circle = (tree: Node) => nodes(tree).find((node) => node.type === "circle" && node.fill === "none");
+    expect(circle(two)).not.toEqual(circle(one));
+  });
+
   it("makes equal trees from equal props", () => {
     expect(Ring({ color: "#8e8e93", text: "25:00", label: "focus", glow: 0 })).toStrictEqual(Ring({ color: "#8e8e93", text: "25:00", label: "focus", glow: 0, breathe: undefined }));
   });
@@ -82,6 +96,57 @@ describe("Words", () => {
     const [shown] = textsOf(Words({ text: "This task title is far too long to fit on a single key at any size at all" }));
     expect(shown?.endsWith("…")).toBe(true);
     expect("This task title is far too long to fit on a single key at any size at all".startsWith(shown?.slice(0, -1).trim() ?? "?")).toBe(true);
+  });
+
+  describe("maxLines", () => {
+    const LONG = "This task title is far too long to fit on a single key at any size at all";
+
+    /** The lines the words are drawn on: one per `tspan`, or one when there are none. */
+    const linesOf = (tree: Node): readonly string[] => {
+      const spans = nodes(tree).filter((node) => node.type === "tspan");
+      if (spans.length > 0) return spans.map((span) => (span.children ?? []).filter((child): child is string => typeof child === "string").join(""));
+      return textsOf(tree);
+    };
+
+    // At the smallest size (12) a line holds 16 glyphs, so the text wraps as
+    // "This task title" / "is far too long" / "to fit on a" / "single key at" …
+    // and is cut after `maxLines` lines, the last one ending in `…`.
+    it.each([
+      [1, ["This task title…"]],
+      [2, ["This task title", "is far too long…"]],
+      [3, ["This task title", "is far too long", "to fit on a…"]],
+    ] as const)("cuts text that needs more than %i lines to exactly those lines, the last ending in …", (maxLines, expected) => {
+      expect(linesOf(Words({ text: LONG, maxLines }))).toEqual(expected);
+    });
+
+    it.each([1, 2, 3] as const)("leaves text that fits on %i lines as it was written", (maxLines) => {
+      expect(linesOf(Words({ text: "Renew passport", maxLines })).join(" ")).toBe("Renew passport");
+    });
+
+    it("allows three lines when left out", () => {
+      expect(linesOf(Words({ text: LONG }))).toEqual(linesOf(Words({ text: LONG, maxLines: 3 })));
+    });
+
+    // Two lines hold this only at 12, where a line has 16 glyphs; at 13 a line
+    // has 15 and the words need three. Cutting it would put a `…` on text that fits.
+    it("shrinks text to the smallest size before cutting it, and does not cut text that fits there", () => {
+      expect(linesOf(Words({ text: "Pay the electric bill today", maxLines: 2 }))).toEqual(["Pay the electric", "bill today"]);
+    });
+
+    // A trailing newline starts no further line, so under one line "Foo" is whole.
+    it("does not count a trailing newline as a line (a trailing newline cut Foo to Foo…)", () => {
+      expect(linesOf(Words({ text: "Foo\n", maxLines: 1 }))).toEqual(["Foo"]);
+    });
+
+    it.each([0, 4, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "2", null, true])("refuses %s, which is not 1, 2 or 3", (maxLines) => {
+      expect(() => Words({ text: "Tasks", maxLines: maxLines as 1 })).toThrow(RangeError);
+    });
+
+    it("shows the refused value so a string and a number differ", () => {
+      expect(() => Words({ text: "Tasks", maxLines: "2" as unknown as 1 })).toThrow('got "2".');
+      expect(() => Words({ text: "Tasks", maxLines: null as unknown as 1 })).toThrow("got null.");
+      expect(() => Words({ text: "Tasks", maxLines: 4 as unknown as 1 })).toThrow("got 4.");
+    });
   });
 
   it("puts its label beneath its text", () => {

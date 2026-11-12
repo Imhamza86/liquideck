@@ -12,6 +12,7 @@ import { buildDeck } from "../../src/live/build-deck.js";
 import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
 import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
+import { ownDeadlines } from "./owned-deadlines.js";
 
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
@@ -363,6 +364,9 @@ it("a stale push request must not replace the newer build selected by pack", asy
 
 it.each(["removed while running", "absent at startup"] as const)("a missing live folder %s must recover when restored", async (order) => {
   const p = await project();
+  // The shell re-arms its folder watcher on a five-second retry; deliver it
+  // when the folder is back instead of waiting it out.
+  const retries = ownDeadlines(5_000, cleanup);
   const parked = join(p.root, "parked-live");
   let app = p.app;
   if (order === "absent at startup") {
@@ -387,8 +391,12 @@ it.each(["removed while running", "absent at startup"] as const)("a missing live
   });
   const priorStatus = await readStatus(parked);
   const before = app.imageCommands.length;
+  // Startup may refuse before the installed slots are known and alert the keys
+  // that appear meanwhile; only an alert caused by the restoration is wrong.
+  const alertsBefore = app.alerts.length;
   await rename(parked, p.options.folder);
   await until(async () => {
+    retries.expire();
     const restored = await readStatus(p.options.folder);
     expect(restored?.state).toBe("running");
     expect(restored?.id).toBe(p.oldId);
@@ -398,7 +406,7 @@ it.each(["removed while running", "absent at startup"] as const)("a missing live
   expect(app.imageCommands.length - before).toBe(42);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(app.pageRequests).toEqual([]);
-  expect(app.alerts).toEqual([]);
+  expect(app.alerts.slice(alertsBefore)).toEqual([]);
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
   expect((await readStatus(p.options.folder))?.state).toBe("running");
 }, 30_000);
@@ -649,4 +657,68 @@ it("starts a deck with the production PATH: the system directories, then the use
   await until(async () => {
     expect(await readFile(join(p.home, "path.out"), "utf8")).toBe(`/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${p.home}/.local/bin:${p.home}/.cargo/bin`);
   });
+}, 30_000);
+
+/**
+ * The secret store follows the `HOME` of the environment the shell starts the
+ * deck worker with. These run the whole path a deck's secret takes: the shell
+ * hands `deckEnvironment(env)` to the worker, the worker builds its live world
+ * on the user's secret store, and the deck's source reads the secret it
+ * declares. The temporary HOME holds a sentinel; the probe's name is not one
+ * any real secret has, so a store that looked in the real home folder would
+ * find nothing and no real secret is read.
+ */
+const SECRET_SENTINEL = "SENTINEL302";
+const SECRET_PROBE = "shellHome302Probe";
+
+/** A one-key deck: the key shows what its source fetched, `stale` while the fetch fails. */
+function secretDeck(declares: readonly string[]): string {
+  return `import { defineDeck, defineSource, page, at, key } from "@liquideck/core";
+    const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
+    const probe = defineSource({
+      name: "probe",
+      cadenceMs: 60000,
+      secrets: ${JSON.stringify(declares)},
+      shape: { value: "string" },
+      fetch: async ({ secrets }) => ({ value: ${declares.length > 0 ? `secrets.${SECRET_PROBE}` : '"no secret"'} }),
+    });
+    export default defineDeck({ device: 13, pages: [page("Home", [
+      at(0, 0, key({ read: view => view.data(probe), show: ({ value, stale }) => text(value === undefined ? (stale ? "stale" : "waiting") : value.value) })),
+    ])] });
+`;
+}
+
+it("a deck's source reads its secret from the HOME the shell starts the worker with", async () => {
+  const folder = join(tmpdir(), `shell-home-${String(process.pid)}-${String(Date.now())}`);
+  await mkdir(join(folder, ".config/liquideck/secrets"), { recursive: true });
+  cleanup.push(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, ".config/liquideck/secrets", SECRET_PROBE), `${SECRET_SENTINEL}\n`);
+  const p = await project(undefined, {
+    liveData: true,
+    prepare: root => writeFile(join(root, "src/deck.ts"), secretDeck([SECRET_PROBE])),
+    shell: { env: { HOME: folder, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+  });
+  const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
+  await until(() => { expect(image(p.app, slot)).toContain(SECRET_SENTINEL); });
+}, 30_000);
+
+it("with no HOME in the worker's environment a deck that declares a secret fails saying so, and one that declares none still mounts", async () => {
+  const noHome = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  const lines: string[] = [];
+  const declaring = await project(undefined, {
+    liveData: true,
+    log: (line) => { lines.push(line); },
+    prepare: root => writeFile(join(root, "src/deck.ts"), secretDeck([SECRET_PROBE])),
+    shell: { env: noHome },
+  });
+  const slot = declaring.app.slotAt({ kind: "key", row: 0, column: 0 });
+  await until(() => { expect(image(declaring.app, slot)).toContain("stale"); });
+  expect(lines.join("\n")).toMatch(/probe: .*HOME is not set/);
+
+  const free = await project(undefined, {
+    liveData: true,
+    prepare: root => writeFile(join(root, "src/deck.ts"), secretDeck([])),
+    shell: { env: noHome },
+  });
+  await until(() => { expect(image(free.app, free.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain("no secret"); });
 }, 30_000);

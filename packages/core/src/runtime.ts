@@ -467,6 +467,13 @@ interface SourceState {
   everConnected: boolean;
   /** For a polled source: when the next fetch is due; `undefined` while one is in flight. */
   nextPollAt: number | undefined;
+  /**
+   * For a polled source: the fetch whose answer counts, the newest one out.
+   * A replug fetches again while an older fetch may be out; that older fetch
+   * is superseded and its answer is dropped, so one answer never schedules
+   * the next fetch while another is open. `undefined` while none is out.
+   */
+  openFetch: object | undefined;
   /** For a feed: the connection the world holds open. */
   connection: AbortController | undefined;
   nextConnectAt: number | undefined;
@@ -1068,6 +1075,7 @@ class Running {
         seq: 1,
         everConnected: false,
         nextPollAt: internals.kind === "polled" ? this.clock : undefined,
+        openFetch: undefined,
         connection: undefined,
         nextConnectAt: internals.kind === "feed" ? this.clock : undefined,
         backoffMs: 1_000,
@@ -1197,7 +1205,9 @@ class Running {
 
   /**
    * Fetch a polled source once through the world. The next fetch is due one
-   * cadence after this one answers, so a slow fetch is never doubled. Data
+   * cadence after this one answers, so a slow fetch is never doubled. A
+   * fetch superseded by a newer one of the same source (a replug) answers to
+   * nobody: only the newest fetch's answer counts and schedules. Data
    * outside the source's shape is a failed fetch: the source keeps its last
    * data, marked stale, and the log says what was outside. A failure is
    * logged once, again only when its reason changes, and a recovery is logged
@@ -1208,6 +1218,8 @@ class Running {
     const internals = sourceInternals(state.source);
     if (internals.kind !== "polled") return;
     state.nextPollAt = undefined;
+    const thisFetch = {};
+    state.openFetch = thisFetch;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
     const failed = (why: string, missingSecret?: MissingSecret) => {
@@ -1218,7 +1230,8 @@ class Running {
     };
     this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
-        if (this.stopped) return;
+        if (this.stopped || state.openFetch !== thisFetch) return;
+        state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         const violations = schemaViolations(schemaFor(state.source.shape), data);
         if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
@@ -1229,7 +1242,8 @@ class Running {
         this.changed();
       },
       (error: unknown) => {
-        if (this.stopped) return;
+        if (this.stopped || state.openFetch !== thisFetch) return;
+        state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         this.changed();
@@ -1302,7 +1316,7 @@ class Running {
         if (state.kept.status === "unreadable") this.load(state);
         else if (state.kept.saveFailure !== undefined && state.kept.status === "loaded") void this.save(state);
       } else if (internals.kind === "polled") {
-        // Fetched again even with a fetch in flight: one that hangs on the old connection would otherwise end polling for good.
+        // Fetched again even with a fetch in flight, which the new fetch supersedes: one that hangs on the old connection would otherwise end polling for good.
         state.nextPollAt = this.clock;
       } else {
         const connection = state.connection;
