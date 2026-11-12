@@ -152,6 +152,9 @@ it("refuses a two-page shell over the retained one-page profile, then runs after
   // than merely observing the earlier no-slots startup refusal.
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: current.config.profileKey.name, timeoutMs: 10_000 })).code).toBe(1);
   const refused = await state(current.config.folder, "refused");
+  // The refusal names incompatible installed slots, not missing ones.
+  expect(refused?.reason).toMatch(/no valid physical page index or matching profile layout/);
+  expect(refused?.reason).not.toMatch(/No installed slots/);
   expect(refused?.reason).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
   expect(p.sdk.images).toHaveLength(before);
   expect(p.sdk.switchToProfile).not.toHaveBeenCalled();
@@ -183,6 +186,9 @@ it.each(["retained renamed profile", "legacy index-only profile"] as const)("ref
   // than merely observing the earlier no-slots startup refusal.
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: current.config.profileKey.name, timeoutMs: 10_000 })).code).toBe(1);
   const refused = await state(current.config.folder, "refused");
+  // The refusal names incompatible installed slots, not missing ones.
+  expect(refused?.reason).toMatch(/no valid physical page index or matching profile layout/);
+  expect(refused?.reason).not.toMatch(/No installed slots/);
   expect(refused?.reason).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
   expect(p.sdk.images).toEqual([]);
   expect(p.sdk.switchToProfile).not.toHaveBeenCalled();
