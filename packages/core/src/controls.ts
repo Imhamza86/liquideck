@@ -39,9 +39,11 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * area, a release while the container is still in the same showing (it has
  * not closed, nor turned to another item) finishes the press of the key
  * pressed, on that key's own reading, though the content has since built the
- * key anew or laid another key there. When `read` throws at the down, the
- * press is refused there, and the release of that key does nothing: no
- * `tap`, `hold` or `up`.
+ * key anew or laid another key there. A press there on a key with no
+ * presses, or on a cell the showing leaves empty, has nothing to finish, so
+ * its release does nothing, whatever key the showing lays there by then.
+ * When `read` throws at the down, the press is refused there, and the
+ * release of that key does nothing: no `tap`, `hold` or `up`.
  *
  * A key whose presses send a message to UI state, or are functions (which
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
@@ -87,7 +89,13 @@ export interface KeySpec<It> {
    * same reading as this, from before anything this does changes the data.
    */
   readonly down?: Press<It>;
-  /** The key came up: on every release of a press whose down could read, after its `tap` or `hold`, given what `read` returned at the down. */
+  /**
+   * The key came up, after its `tap` or `hold`, given what they are given:
+   * what `read` returned at the down, or, on a release with no down or where
+   * another key or another showing of a container now sits, what the key
+   * there reads at the release. A release whose down's `read` threw
+   * performs no `up`.
+   */
   readonly up?: Press<It>;
 }
 

@@ -150,6 +150,63 @@ describe("a release whose place holds another key than at its down", () => {
   });
 });
 
+describe("a release where a container's showing and a key placed beneath it changed places since the down", () => {
+  it("is the press of the placed key a contained key's down uncovered, given what that key reads at the release", () => {
+    const open = state({ initial: true, on: { close: () => false } });
+    const closing = key({ read: () => "closing's reading", show: () => label("close"), down: open.close(), tap: (it) => saw(it) });
+    const menu = container({ area: { rows: 1, columns: 1 }, shows: (view) => (view.state(open) ? "menu" : undefined), content: () => [closing] });
+    const beneath = key({ read: () => "beneath's reading", show: () => label("beneath"), tap: (it) => saw(it) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, beneath), at(0, 0, menu)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["beneath"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["beneath's reading"]);
+  });
+
+  it("is the press of the contained key at the place when the placed key's down opened a container over it, given what that key reads at the release", () => {
+    const open = state({ initial: false, on: { open: () => true } });
+    const opening = key({ read: () => "opening's reading", show: () => label("open"), down: open.open(), tap: (it) => saw(it) });
+    const choice = key({ read: () => "choice's reading", show: () => label("choice"), tap: (it) => saw(it) });
+    const menu = container({ area: { rows: 1, columns: 1 }, shows: (view) => (view.state(open) ? "menu" : undefined), content: () => [choice] });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, opening), at(0, 0, menu)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["choice"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["choice's reading"]);
+  });
+});
+
+describe("a release where nothing sits since the down", () => {
+  it("does nothing when a contained key's down closed its container with nothing placed beneath", () => {
+    const open = state({ initial: true, on: { close: () => false } });
+    const closing = key({ read: () => "closing's reading", show: () => label("close"), down: open.close(), tap: (it) => saw(it), up: (it) => saw(`up ${it}`) });
+    const menu = container({ area: { rows: 1, columns: 1 }, shows: (view) => (view.state(open) ? "menu" : undefined), content: () => [closing] });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, menu)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual([]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
+  });
+
+  it("does nothing when a contained key's down showed a page with nothing at that place", () => {
+    const leaving = key({ read: () => "leaving's reading", show: () => label("go"), down: showPage("empty"), tap: (it) => saw(it), up: (it) => saw(`up ${it}`) });
+    const box = container({ area: { rows: 1, columns: 1 }, shows: () => "box", content: () => [leaving] });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, box)]), page("empty", [])] }));
+    running.keyDown(0, 0);
+    expect(running.page).toBe("empty");
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
+  });
+
+  it("does nothing when a placed key's down showed a page with nothing at that place", () => {
+    const leaving = key({ read: () => "leaving's reading", show: () => label("go"), down: showPage("empty"), tap: (it) => saw(it), up: (it) => saw(`up ${it}`) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, leaving)]), page("empty", [])] }));
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
+  });
+});
+
 describe("a release with no down", () => {
   it("is a tap given what the key reads at the release", async () => {
     const { running, world } = await mountedAt(6);
@@ -219,6 +276,35 @@ describe("a key a container builds from the view, whose keys are built anew when
     expect(seen(world)).toEqual(["tap muted"]);
   });
 
+  it("gives tap what the key's own read of the view returned at down, though its down rebuilt it and the view now reads otherwise", () => {
+    const live = state({ initial: false, on: { goLive: () => true } });
+    const talk = container({
+      area: { rows: 1, columns: 1 },
+      shows: () => "mic",
+      content: () => (view) => {
+        const shown = view.state(live) ? "live" : "muted";
+        return [key({ read: (now) => now.state(live), show: () => label(shown), down: (it) => (it ? [] : live.goLive()), tap: (it) => saw(`tap ${it ? "live" : "muted"}`) })];
+      },
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, talk)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["live"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap muted"]);
+  });
+
+  it("gives the pressed key's tap what its read of the view returned at down, though the content laid another key there since", () => {
+    const editing = state({ initial: false, on: { edit: () => true } });
+    const viewing = key({ read: (view) => view.state(editing), show: () => label("view"), down: editing.edit(), tap: (it) => saw(`view tap ${it ? "editing" : "viewing"}`) });
+    const edit = key({ read: () => "edit's reading", show: () => label("edit"), tap: (it) => saw(it) });
+    const note = container({ area: { rows: 1, columns: 1 }, shows: () => "note", content: () => (view) => [view.state(editing) ? edit : viewing] });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, note)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["edit"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["view tap viewing"]);
+  });
+
   it("gives the key at the release what it reads at the release when the container shows another item, since it was not the key pressed", () => {
     const shown = state({ initial: "first", on: { next: () => "second" } });
     const turns = container({
@@ -258,6 +344,35 @@ describe("a key a container builds from the view, whose keys are built anew when
     expect(running.key(0, 0).texts).toEqual([]);
     running.keyUp(0, 0);
     expect(seen(world)).toEqual(["leaving's reading"]);
+  });
+
+  it("does nothing at the release when the key pressed has nothing to press, though the content laid a key with a tap there since", () => {
+    const armed = state({ initial: false, on: { arm: () => true } });
+    const display = key({ read: () => "display's reading", show: () => label("display") });
+    const fire = key({ read: () => "fire's reading", show: () => label("fire"), tap: (it) => saw(`tap ${it}`), up: (it) => saw(`up ${it}`) });
+    const panel = container({ area: { rows: 1, columns: 1 }, shows: () => "panel", content: () => (view) => [view.state(armed) ? fire : display] });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, panel)])] }));
+    running.keyDown(0, 0);
+    running.perform(armed.arm());
+    expect(running.key(0, 0).texts).toEqual(["fire"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
+    // The next press is of the key laid there now.
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap fire's reading", "up fire's reading"]);
+  });
+
+  it("does nothing at the release of a press on a cell the showing left empty, though a fetch laid a key there since", async () => {
+    const item = key({ read: (view) => view.data(level), show: (reading) => label(word(reading)), tap: (reading) => saw(`tap ${word(reading)}`), up: (reading) => saw(`up ${word(reading)}`) });
+    const list = container({ area: { rows: 1, columns: 1 }, shows: () => "list", content: () => (view) => (view.data(level).value === undefined ? [] : [item]) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, list)])] }));
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(["3"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
   });
 
   it("gives the key at the release what it reads at the release when another page's container, showing the same item, now sits there", async () => {

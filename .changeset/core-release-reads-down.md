@@ -13,6 +13,9 @@ In a container's area, a release while the container is still in the same
 showing (it has not closed, nor turned to another item) finishes the press of
 the key pressed, on that key's own reading, even when content that is a
 function of the view has since built the key anew or laid another key there.
+A press there on a key with no presses, or on a cell the showing leaves
+empty, has nothing to finish, so its release does nothing, though the
+content has laid a key with a `tap` there since.
 A release with no down, or where another key or another showing of a
 container now sits, is the press of the key there now, read at the release.
 The view a press is handed is the view at the press.
