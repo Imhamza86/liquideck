@@ -22,8 +22,10 @@ JSX, and proven on the test deck from `@liquideck/testing`.
   the deck; the counter is on the top-left key of its one page. It is the
   only module that places controls.
 
-`test/counter.test.tsx` starts the deck on the test deck, taps the counter
-and asserts on what it shows.
+`test/world.ts` is the world every test starts in: a fixture made with
+Vitest's `test.extend` that starts the deck headless and hands each test
+`{ live }`. `test/counter.test.tsx` takes `live`, taps the counter and
+asserts on what it shows.
 
 `pnpm run check` type-checks the project, checks that every module is in
 its place and no import crosses a rule between places (`pnpm run

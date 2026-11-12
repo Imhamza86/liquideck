@@ -1,25 +1,22 @@
 /**
  * The counter shows one more on each tap. Proven on the test deck: the deck
- * starts headless, the top-left key is tapped, and what it shows is read
- * back, as a tree and as its text.
+ * starts headless from `test/world.ts`, the top-left key is tapped, and what
+ * it shows is read back, as a tree and as its text.
  *
  * @see ../src/keys/counter.tsx
  */
 import { Words } from "@liquideck/core";
-import { startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect } from "vitest";
 
-import deck from "../src/deck.js";
+import { test } from "./world.js";
 
 describe("the counter", () => {
-  it("shows 0 before any tap", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+  test("shows 0 before any tap", ({ live }) => {
     expect(live.key(0, 0).shows).toEqual(<Words text="0" />);
     expect(live.key(0, 0).texts).toEqual(["0"]);
   });
 
-  it("shows 1 then 2 after two taps, and fires nothing", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+  test("shows 1 then 2 after two taps, and fires nothing", async ({ live }) => {
     await live.key(0, 0).tap();
     expect(live.key(0, 0).texts).toEqual(["1"]);
     await live.key(0, 0).tap();
