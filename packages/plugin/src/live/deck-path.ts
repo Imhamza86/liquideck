@@ -9,7 +9,7 @@
  * directories that do not exist stay in it.
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 /** The directories the app itself provides. They come first, so a system binary wins over a same-named user one. */
 const SYSTEM_DIRECTORIES: readonly string[] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -17,18 +17,19 @@ const SYSTEM_DIRECTORIES: readonly string[] = ["/usr/bin", "/bin", "/usr/sbin", 
 /**
  * The user tool directories for a home directory, in search order: Homebrew,
  * the traditional local prefix, then the user's own `~/.local/bin` and
- * `~/.cargo/bin`.
- *
- * @internal
+ * `~/.cargo/bin`. A home that is not an absolute path (an empty `HOME`, say)
+ * would make the last two relative, which a command lookup resolves against
+ * the worker's working directory, so they are left out.
  */
-export function userToolDirectories(home: string): readonly string[] {
-  return ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local/bin"), join(home, ".cargo/bin")];
+function userToolDirectories(home: string): readonly string[] {
+  const shared = ["/opt/homebrew/bin", "/usr/local/bin"];
+  return isAbsolute(home) ? [...shared, join(home, ".local/bin"), join(home, ".cargo/bin")] : shared;
 }
 
 /**
  * The `PATH` value a deck receives.
  *
- * @param home - The user's home directory, already resolved.
+ * @param home - The user's home directory, already resolved. Directories under it are left out when it is not absolute.
  * @param toolDirectories - Replaces the user tool directories; only tests pass it.
  * @internal
  */
@@ -38,8 +39,9 @@ export function deckPath(home: string, toolDirectories: readonly string[] = user
 
 /**
  * The environment for a deck worker: the given environment (the app's own
- * when absent) with `PATH` replaced by the deck's, and `HOME` resolved at
- * runtime.
+ * when absent) with `PATH` replaced by the deck's. The user directories on
+ * that `PATH` sit under the environment's `HOME`, or the operating system's
+ * home directory when it has none. `HOME` itself is passed through, never set.
  *
  * @internal
  */

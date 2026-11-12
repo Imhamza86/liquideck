@@ -627,3 +627,26 @@ it("runs the exact binary when a deck names an absolute path, even beside a same
   p.app.tap({ row: 0, column: 1 });
   await until(async () => { expect(await readFile(join(p.home, "exact.out"), "utf8")).toBe("from-absolute-path\n"); });
 }, 30_000);
+
+/**
+ * A deck started by a shell with no injected directories gets the production
+ * list. The temporary HOME stands in for the user's; no real tool is involved.
+ */
+it("starts a deck with the production PATH: the system directories, then the user tool directories under its HOME", async () => {
+  const deck = `import { defineDeck, page, at, key, defineActions, action } from "@liquideck/core";
+    import { writeFile } from "node:fs/promises";
+    import { join } from "node:path";
+    const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
+    const { report } = defineActions({
+      report: action(async () => { await writeFile(join(process.env.HOME, "path.out"), process.env.PATH); }),
+    });
+    export default defineDeck({ device: 13, pages: [page("Home", [
+      at(0, 0, key({ show: () => text("report"), tap: () => report() })),
+    ])] });
+`;
+  const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), deck) });
+  p.app.tap({ row: 0, column: 0 });
+  await until(async () => {
+    expect(await readFile(join(p.home, "path.out"), "utf8")).toBe(`/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${p.home}/.local/bin:${p.home}/.cargo/bin`);
+  });
+}, 30_000);
