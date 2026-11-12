@@ -203,6 +203,10 @@ a fetch, in place of advancing by an imported cadence, as run 032 did, or
 replugging, which passes even when the scheduled fetch never happens.
 `replug()` is taught only as the device being replugged.
 
+deck-kit's `draw-a-key` now teaches `Words`' `maxLines` prop (1 to 3), so a deck
+asks for the lines its design names instead of wrapping text by hand, which
+run 032's Meeting key did.
+
 The curator's guidance and the integrations guide also say that a deck's `PATH`
 now holds the system directories followed by `/opt/homebrew/bin`,
 `/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin`, so a tool there is run by
