@@ -21,14 +21,12 @@ function commands(text: string): string[] {
 }
 
 describe("teaching/design review instructions", () => {
-  it("clears only this PR's work area before initializing the record", async () => {
-    const lines = commands(await readFile(SKILL, "utf8"));
-    const deletion = "rm -rf scratch/teaching-design-review/pr-<n>/work";
-    const clear = lines.indexOf(deletion);
-    const init = lines.findIndex((line) => line.includes("review-init.mjs"));
-    expect(clear).toBeGreaterThan(-1);
-    expect(init).toBeGreaterThan(clear);
-    expect(lines.filter((line) => /\brm\b/.test(line))).toEqual([deletion]);
+  it("joins the PR-wide area without clearing or posting another reviewer's findings", async () => {
+    const text = await readFile(SKILL, "utf8");
+    expect(text).toContain("scratch/pr-review/pr-<n>/work");
+    expect(text).toContain("docs/review-posting.md");
+    expect(commands(text).some((line) => /\brm\b/.test(line))).toBe(false);
+    expect(text).not.toContain("post-review.mjs");
   });
 
   it("gives the runner the three commands that produce teaching check evidence", async () => {
@@ -49,22 +47,28 @@ describe("teaching/design review instructions", () => {
     expect(examples).toBeGreaterThan(structural);
   });
 
-  it("reads pending drafts with porcelain before posting and stops on any draft", async () => {
-    const text = await readFile(SKILL, "utf8");
-    const lines = commands(text);
-    const pending = lines.findIndex(
-      (line) => line.startsWith("gh pr view <n>") && line.includes("reviews"),
+  it("compares raw and merged counts before one post, and preserves foreign drafts", async () => {
+    const text = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
     );
+    const lines = commands(text);
+    const compare = lines.findIndex((line) => line.includes("prepare-post.ts"));
     const post = lines.findIndex(
       (line) => line.includes("post-review.mjs") && !line.includes("--dry-run"),
     );
-    expect(pending).toBeGreaterThan(-1);
-    expect(post).toBeGreaterThan(pending);
-    expect(text).toContain("Any pending review blocks posting");
+    expect(compare).toBeGreaterThan(-1);
+    expect(post).toBeGreaterThan(compare);
+    expect(text).toContain("rawCount");
+    expect(text).toContain("mergedCount");
+    expect(text).toContain("foreign pending review stops the post");
+    expect(text).toContain(
+      "gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews",
+    );
     expect(lines.some((line) => /\bgh api\b/.test(line))).toBe(false);
   });
 
-  it("makes all applicable reviews and draft sequencing prerequisites to sign-off", async () => {
+  it("gates merging on current clean verdicts and CI, never on submitting a draft", async () => {
     const text = await readFile(
       new URL("../../docs/process.md", import.meta.url),
       "utf8",
@@ -75,10 +79,9 @@ describe("teaching/design review instructions", () => {
         ?.split("## Release")[0] ?? "";
     expect(signoff).toContain("/api-review <n>");
     expect(signoff).toContain("/teaching-design-review <n>");
-    expect(signoff).toContain("submitted or discarded by Mike");
-    expect(signoff.indexOf("/teaching-design-review <n>")).toBeLessThan(
-      signoff.indexOf("gh workflow run supervisor-sign-off"),
-    );
+    expect(signoff).toContain("CI is green");
+    expect(signoff).toContain("may remain pending at merge");
+    expect(signoff).not.toMatch(/wait.*Mike|submitted or discarded by Mike/i);
   });
 
   it.each(["teaching-reviewer", "design-reviewer"])(

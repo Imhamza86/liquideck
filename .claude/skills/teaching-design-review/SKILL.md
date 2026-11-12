@@ -8,7 +8,7 @@ user-invocable: true
 
 Argument: a pull request number in `mike-north/liquideck`. `--dry-run` saves
 Markdown without posting. This review judges teaching and proposed concepts;
-[API review](../api-review/SKILL.md) still covers public API reports separately.
+[API review](../api-review/SKILL.md) still covers public API reports with its own criteria; all applicable specialist findings share one pending post.
 A clean verdict is not API approval or permission to merge.
 
 ## 1. Gather committed material and select
@@ -142,21 +142,15 @@ receipts for a proposed API; it requires the evidence its proposal cites. An
 acknowledged device observation still owed is assessed under `design-unverified`
 in the design definition, not mistaken for a claimed test result.
 
-### Initialize only in record mode
+### Join the shared area in record mode
 
-With a clean matching checkout, clear this PR's work area before initialization:
-
-```bash
-rm -rf scratch/teaching-design-review/pr-<n>/work
-node "$SCRIPTS/review-init.mjs" --work-area scratch/teaching-design-review/pr-<n>/work --worktree "$WORKTREE" --repo mike-north/liquideck --pr <n>
-```
-
-Run these from the original repository root. Compare the initializer's `headSha`
-with the material's `Head`; a mismatch means start at step 1, clearing this work
-area again before initialization. Never override its head. Initialization does
-not clear findings and cleanup leaves them behind, so this deletion prevents
-mixing heads. It deletes nothing but this PR's work area; evidence and Markdown
-remain beside it. Dry-run mode does not initialize a work area.
+Follow `docs/review-posting.md` to select the complete specialist set and initialize
+`scratch/pr-review/pr-<n>/work` once per head. Reuse that area and API findings
+already recorded at the same head. The shared procedure owns clearing the old
+head before the first reviewer records; this skill never clears another reviewer's
+findings. It also owns the one combined posting step. Dry-run mode does not
+initialize an area. Keep this skill's material, check receipts and Markdown in
+its existing directory outside the shared work area.
 
 ## 4. Dispatch each selected reviewer
 
@@ -177,55 +171,21 @@ Use ids `teaching-reviewer` and `design-reviewer`. Save each returned Markdown
 outside the work area. If either stops on a revision mismatch and supplies no
 verdict, skip step 5 and report the review incomplete in step 6. Do not infer a
 clean verdict from an absent record. A new attempt starts with fresh material
-and independent readings, never the previous findings. API review remains a
-separate responsibility; it cannot substitute for either selected review.
+and independent readings, never the previous findings. API review retains its own responsibility and records alongside these reviewers;
+it cannot substitute for either selected review.
 
-## 5. Record mode only: merge, inspect and leave pending
+## 5. Record mode only: one combined post
 
-Before posting, read the PR's head and reviews with porcelain, saving full bodies
-so hidden markers remain visible:
+Follow `docs/review-posting.md` after every applicable specialist has recorded
+an explicit verdict in the shared area. Complete API capture too when required,
+or preserve an incomplete result until the separate API skill has recorded.
+Post once, never once per skill. Raw and merged finding counts are compared
+before every post; if they differ, the full raw list is included in the body.
 
-```bash
-gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews > scratch/teaching-design-review/pr-<n>/pending.json
-```
-
-Read every `reviews` entry whose `state` is `PENDING`. **Any pending review blocks posting**,
-including an earlier teaching/design draft: Mike must submit or discard it
-before another draft is posted. A failed read, missing fields or 100 returned
-reviews makes coverage uncertain; stop rather than infer there is no draft.
-Also stop if `headRefOid` differs from the reviewed head.
-
-Where a body exposes `<!-- code-review:v1 finding:<reviewer>-NNN part:… -->`,
-the id identifies the source: `api-reviewer-NNN` is API review;
-`teaching-reviewer-NNN` or `design-reviewer-NNN` belongs here; other reviewer
-prefixes belong to their code review. Read all exposed marker ids rather than
-accepting the shared `code-review:v1` prefix. Bodies may omit inline-comment
-markers, including a review with only general findings; classify that origin as
-unknown. This does not weaken the gate: no pending draft is replaced, whatever
-its source. The poster can reject an unmarked draft but can replace another
-workflow's wholly marked one, so this check is required before invoking it.
-
-Mike handles a draft before the next workflow posts, including when API review
-runs after this one. The sign-off procedure in `docs/process.md` applies this
-ordering to every review. Never delete a pending review or ask the poster to
-force replacement.
-
-```bash
-node "$SCRIPTS/merge-findings.mjs" --work-area scratch/teaching-design-review/pr-<n>/work -o scratch/teaching-design-review/pr-<n>/merged.sarif.json
-node "$SCRIPTS/render-review.mjs" --sarif scratch/teaching-design-review/pr-<n>/merged.sarif.json --format markdown
-node "$SCRIPTS/post-review.mjs" --sarif scratch/teaching-design-review/pr-<n>/merged.sarif.json --repo mike-north/liquideck --pr <n> --dry-run
-node "$SCRIPTS/post-review.mjs" --sarif scratch/teaching-design-review/pr-<n>/merged.sarif.json --repo mike-north/liquideck --pr <n>
-node "$SCRIPTS/review-cleanup.mjs" --work-area scratch/teaching-design-review/pr-<n>/work
-```
-
-Run each separately and inspect its result. The poster leaves a **pending**
-review, never an approval, submitted review or status. An invalid anchor (exit 3)
-is a posting error: preserve the results, stop and report it; do not feed that
-finding back into either reviewer. Head drift (exit 4) requires fresh material
-and independent reviews from step 1. A partial post (exit 5) means report what
-landed and stop; a foreign draft (exit 6) means stop and tell Mike. Never use
-`--force-recreate` or another posting route. Clean up only after a successful post,
-preserving findings and evidence when a failure needs inspection.
+The shared procedure checks pending reviews before posting. An untouched
+pipeline-owned draft is replaceable at a new head. A foreign or edited draft
+stops posting: save the file and tell the supervisor. Neither skill bypasses
+that check or forces replacement of a human draft. Code review is unchanged.
 
 ## 6. Report the result
 
@@ -238,10 +198,10 @@ Otherwise give each verdict, counts by severity (excluding `teaching-verdict`
 and `design-verdict` summary records), selection reasons and missing evidence.
 Combined verdict is **changes requested** if either requests changes, otherwise
 **clean**. Say where Markdown was saved, whether posting was blocked, or that one
-review is pending for Mike. Neither this skill nor its reviewers approve, edit,
-merge or set a status. The supervisor does not sign off while a required review
-requests changes unless Mike says to. A push invalidates the head's review;
-gather and review again before merge.
+review is pending for Mike. Neither this skill nor its reviewers approve, edit, merge or set a status.
+Sign-off requires every applicable raw verdict clean at the current head and
+green CI. A review may remain pending at merge; draft submission is not a gate.
+A push invalidates that head's review: gather and review again before merge.
 
 For an offline historical trial, step 1 accepts
 `node scripts/teaching-design-review/material.ts --base <revision> --head <revision>`.
