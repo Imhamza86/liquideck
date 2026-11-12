@@ -393,3 +393,19 @@ describe("describeDeck", () => {
     expect(describeDeck(onePage()).stripLayer).toBe(false);
   });
 });
+
+
+describe("waking after an end rest", () => {
+  it("rounds a fractional dwell up when reporting its next due Date, never waking before travel", () => {
+    // A Date has whole milliseconds. Waking at 1,500 would still be in the
+    // 1,500.5 ms rest and would report that same due Date again forever.
+    const tree: Node = { type: "animate", period: 8000, dwell: 1500.5, translate: [[0, 0], [-100, 0]], children: [label("x")] };
+    const running = mountDeck(oneKey(key({ show: () => tree })), { at: new Date(0), world: recordingWorld().world });
+    running.frame();
+    expect(running.nextDue()?.getTime()).toBe(1501);
+    running.advanceTo(new Date(1500));
+    expect(running.nextDue()?.getTime()).toBe(1501);
+    running.advanceTo(new Date(1501));
+    expect(running.frame().moving).toBe(true);
+  });
+});

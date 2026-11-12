@@ -21,7 +21,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
+import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -701,4 +701,129 @@ it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued bl
   events.keyDown("key"); events.keyUp("key"); time.advance(BEAT_MS);
   expect(hosted.deck.key(0, 0).texts).toEqual(["1"]);
   hosted.stop();
+});
+
+/** End rests must quiet the physical output queue while still scheduling the next travel. */
+describe("scrolling text at the surface", () => {
+  it.each([
+    ["key", 5750, 2875, "-67.84"],
+    ["slice", 3750, 1875, "-12.8"],
+  ] as const)(
+    "sends no %s images during either 1.5-second rest and wakes without another event",
+    (kind, period, endAt, overflow) => {
+      // W advances 944/1000 em. At size 20, ten Ws are 188.8 px wide:
+      // key overflow is 188.8 − 120.96 = 67.84; slice overflow is 188.8 − 176 = 12.8.
+      // At 50 px/s, travel rounds up to 1,375 ms and 375 ms respectively.
+      const title = "WWWWWWWWWW";
+      const deck =
+        kind === "key"
+          ? oneKey(key({ show: () => Words({ text: title, scroll: true }) }))
+          : defineDeck({
+              device: STREAM_DECK_PLUS_XL,
+              pages: [page("p", [])],
+              dials: {
+                1: dial({
+                  show: () => Lines({ lines: [title], scroll: true }),
+                }),
+              },
+            });
+      const { time, app, hosted } = host(deck);
+      const cycle = Math.ceil(time.now() / period) * period;
+      time.advance(cycle - time.now());
+      const first = app.imageCommands.length;
+      time.advance(1499);
+      expect(app.imageCommands).toHaveLength(first);
+      time.advance(1 + 4 * FRAME_MS);
+      expect(app.imageCommands.slice(first)).toHaveLength(4);
+      expect(
+        app.imageCommands
+          .slice(first)
+          .every((command) => command.kind === kind),
+      ).toBe(true);
+      time.advance(cycle + endAt - time.now());
+      const second = app.imageCommands.length;
+      const image = app.imageCommands.at(-1)?.image ?? "";
+      const svg = Buffer.from(
+        image.slice(image.indexOf(",") + 1),
+        "base64",
+      ).toString("utf8");
+      expect(svg).toContain(`translate(${overflow} 0)`);
+      time.advance(1499);
+      expect(app.imageCommands).toHaveLength(second);
+      time.advance(1 + 4 * FRAME_MS);
+      expect(app.imageCommands.slice(second)).toHaveLength(4);
+      hosted.stop();
+      expect(time.pending()).toBe(0);
+    },
+  );
+
+  it("wakes for each end change even when dwell fills both halves and there is no moving frame", () => {
+    const tree: Node = {
+      type: "animate",
+      period: 8000,
+      dwell: 5000,
+      translate: [
+        [0, 0],
+        [-100, 0],
+      ],
+      children: [label("ends")],
+    };
+    const { time, app, hosted } = host(oneKey(key({ show: () => tree })));
+    const cycle = Math.ceil(time.now() / 8000) * 8000;
+    time.advance(cycle - time.now());
+    const before = app.imageCommands.length;
+    time.advance(3999);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(before + 1);
+    time.advance(3999);
+    expect(app.imageCommands).toHaveLength(before + 1);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(before + 2);
+    hosted.stop();
+  });
+
+  it.each([27, 36])(
+    "keeps %i scrolling keys and six scrolling slices inside the shared frame budget",
+    (count) => {
+      // Thirty Ws make both parts travel longer than the one-second active window.
+      // 33 moving controls use 16 fps: 528 images/s. All 42 use 8 fps: 336 images/s.
+      const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+      const placements = Array.from({ length: count }, (_, index) =>
+        at(
+          Math.floor(index / 9),
+          index % 9,
+          key({ show: () => Words({ text: title, scroll: true }) }),
+        ),
+      );
+      const scrollingDial = () =>
+        dial({ show: () => Lines({ lines: [`${title}WWW`], scroll: true }) });
+      const deck = defineDeck({
+        device: STREAM_DECK_PLUS_XL,
+        pages: [page("p", placements)],
+        dials: {
+          1: scrollingDial(),
+          2: scrollingDial(),
+          3: scrollingDial(),
+          4: scrollingDial(),
+          5: scrollingDial(),
+          6: scrollingDial(),
+        },
+      });
+      const { time, app, hosted } = host(deck, { maxBacklogMs: BEAT_MS });
+      // Thirty Ws on a key: overflow 445.44 at 50 px/s → 9000 ms travel.
+      // Thirty-three Ws on a slice: overflow 447.04 → the same 9000 ms travel.
+      // Both periods are 21000 ms, so all controls leave the rest together.
+      const cycle = Math.ceil(time.now() / 21000) * 21000;
+      time.advance(cycle + 1500 - time.now());
+      const before = app.imageCommands.length;
+      time.advance(1000);
+      const frames = count + 6 <= 33 ? 16 : 8;
+      expect(app.imageCommands.slice(before)).toHaveLength(
+        (count + 6) * frames,
+      );
+      expect((count + 6) * frames).toBeLessThanOrEqual(IMAGES_PER_SECOND);
+      hosted.stop();
+    },
+  );
 });

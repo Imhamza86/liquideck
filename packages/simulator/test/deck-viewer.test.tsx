@@ -31,7 +31,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, dial, key, liveWorld, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, dial, key, liveWorld, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 
@@ -476,12 +476,14 @@ describe("the deck viewer", () => {
     const moving = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(1, 1, spinning)])] }));
     const first = moving.time.delays()[0];
     if (first === undefined) throw new Error("Animation must schedule a draw");
-    // A complete physical frame may delay the first animation tick, but it
-    // must fit within the same beat that bounds every full device frame.
-    expect(first).toBeGreaterThanOrEqual(FRAME_MS);
+    // The physical install frame has 36 keys and six slices: its 42 images
+    // consume ceil(42 / 540 * 1000) = 78 ms. Motion then returns to the
+    // clock's next frame at 125 ms, rather than adding 62.5 ms of drift.
+    const physicalFrameMs = Math.ceil(42 * 1000 / IMAGES_PER_SECOND);
+    expect(first).toBe(physicalFrameMs);
     expect(first).toBeLessThanOrEqual(BEAT_MS);
     moving.time.advance(first);
-    expect(moving.time.delays()).toEqual([FRAME_MS]);
+    expect(moving.time.delays()).toEqual([2 * FRAME_MS - physicalFrameMs]);
     const still = installed(twoPages());
     expect(still.time.delays()).toEqual([]);
   });

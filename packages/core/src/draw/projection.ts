@@ -33,6 +33,8 @@ import type { Color, Node } from "./tree.js";
 export interface TreeMotion {
   /** A periodic animation's period, in milliseconds. */
   readonly period?: number;
+  /** The rest at each end of a periodic animation, in milliseconds, exactly as declared. */
+  readonly dwell?: number;
   /** When it starts, on the beat. */
   readonly start?: Date;
   /** A one-shot animation's length, in milliseconds. */
@@ -133,6 +135,7 @@ export function projectTree(tree: Node | null): TreeProjection {
   if (animation?.type === "animate") {
     moves = {
       ...(animation.period === undefined ? {} : { period: animation.period }),
+      ...(animation.dwell === undefined ? {} : { dwell: animation.dwell }),
       ...(animation.start === undefined ? {} : { start: animation.start }),
       ...(animation.duration === undefined ? {} : { duration: animation.duration }),
     };

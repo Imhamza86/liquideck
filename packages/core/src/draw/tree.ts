@@ -152,6 +152,18 @@ export interface AnimateNode {
   readonly duration?: number | undefined;
   /** A periodic animation's period, in milliseconds: there and back once a period. */
   readonly period?: number | undefined;
+  /**
+   * How long a periodic animation holds each end, in milliseconds within
+   * its period: first end, travel to the second, second end, travel back.
+   * It is not moving during either hold, so a control with no other motion
+   * needs no new images then. Each travel takes `(period - 2 * dwell) / 2`.
+   * Left out, zero, negative or non-finite, it counts as 0. A finite value
+   * at least half the period counts as half: it holds the first end for
+   * half the period and the second for the other half, jumping between
+   * them without travel. Timing never throws. Ignored without a positive
+   * `period`, including on a one-shot animation.
+   */
+  readonly dwell?: number | undefined;
   /** How it moves between its ends. Left out, `"linear"`. */
   readonly easing?: Easing | undefined;
   /** From one angle to another, in degrees clockwise, about the centre of the box drawn into. */

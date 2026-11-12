@@ -429,8 +429,11 @@ export interface MountedDeck {
   /**
    * When something next falls due: an expiry, an `after`, the next beat
    * while a container on the page showing reads the clock in its `shows`,
-   * a polled source's next fetch (see `nextFetch`) or a reconnection. After
-   * `stop` no source's fetch or reconnection is due, as `nextFetch` says.
+   * a polled source's next fetch (see `nextFetch`), a reconnection, or when
+   * an animation holding an end next travels or changes ends. A fractional
+   * animation wake-up rounds up to the next whole millisecond a `Date` can
+   * represent, so it never wakes before the rest ends. After `stop` no
+   * source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
@@ -1158,7 +1161,7 @@ class Running {
 
   /**
    * The earliest moment after the exact clock at which an animation in the
-   * trees last drawn starts. It reads those trees and runs no deck code, so
+   * trees last drawn starts, leaves a rest or jumps between held ends. It reads those trees and runs no deck code, so
    * asking when the surface should next draw never runs a `show` or a style.
    */
   private nextAnimationStart(): number | undefined {
@@ -2615,7 +2618,9 @@ class Running {
       advanceTo: (moment) => { self.advanceTo(moment); },
       nextDue: () => {
         const next = earliest(self.nextDue(), self.nextAnimationStart());
-        return next === undefined ? undefined : new Date(next);
+        // Dates store whole milliseconds. Round a fractional end rest upward
+        // so its wake-up cannot remain inside the rest it is meant to leave.
+        return next === undefined ? undefined : new Date(Math.ceil(next));
       },
       nextFetch: (source) => {
         const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;

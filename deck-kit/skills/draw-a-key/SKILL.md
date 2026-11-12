@@ -44,6 +44,9 @@ deck style relies on:
   wants a title on one or two lines, set it, and the text is cut with `…`
   past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
+- `scroll` on `Words` or `Lines` keeps long text readable over time instead
+  of cutting it. Fitting text stays still; the label beneath `Words` keeps
+  its usual fitting.
 - `Animate` and `Breathe`: motion (below).
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
@@ -102,6 +105,63 @@ itself cut with `…`.
 It caps the size at 40 px for one line, or 30 for several, reduced further
 by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
+
+Use `scroll` when the whole title should become readable while the control
+stays on screen, such as a track title. `Words` then takes one line and
+shrinks no smaller than 32, 20 or 14 px for `size="large"`, `"normal"` or
+`"small"`; `maxLines` must be 1 or left out. `Lines` keeps one shared size,
+shrinking no smaller than 20 px for width, though the block's height can
+require a smaller size. Each line still too wide scrolls independently.
+Both parts move at 2.5 font sizes a second, with travel rounded up to the
+beat, and rest for 1.5 seconds at each end. No new images are sent during
+a rest unless something else changes. These are fixed values of the parts.
+Motion follows the deck clock's zero, so a new title may appear partway
+through its scroll and changing it does not restart the motion.
+
+Keep the ordinary cut for a compact label or a title whose important words
+should be visible together; `maxLines={2}` allows two lines before cutting.
+`scroll` does not scroll the label beneath `Words`. For text drawn with
+positioned SVG, use `cutLine` as described below.
+
+From [`src/keys/scrolling.tsx`](../../examples/src/keys/scrolling.tsx):
+
+```tsx
+export function titleKey(title: string, artist: string) {
+  return key({ show: () => <Words text={title} label={artist} scroll /> });
+}
+```
+
+From [`src/keys/scrolling.tsx`](../../examples/src/keys/scrolling.tsx):
+
+```tsx
+export function trackDial(lines: readonly string[]) {
+  return dial({ show: () => <Lines lines={lines} scroll /> });
+}
+```
+
+A scrolling control's test asserts the whole text and that `moves` is
+present. It need not advance time to read the title, or restate the period
+computed from the width rule. Advancing time changes the rendered position,
+while `shows` remains the same declared picture.
+
+From [`test/scrolling.test.tsx`](../../examples/test/scrolling.test.tsx):
+
+```tsx
+  expect(live.key(0, 0).shows).toEqual(
+    <Words text={TITLE} label={ARTIST} scroll />,
+  );
+  expect(live.dial(1).shows).toEqual(
+    <Lines lines={[TITLE, ARTIST, "2:14 / 6:08"]} scroll />,
+  );
+  expect(projectTree(live.key(0, 0).shows)).toMatchObject({
+    texts: [TITLE, ARTIST],
+    moves: expect.anything(),
+  });
+  expect(projectTree(live.dial(1).shows)).toMatchObject({
+    texts: [TITLE, ARTIST, "2:14 / 6:08"],
+    moves: expect.anything(),
+  });
+```
 
 A row of tasks shows each title on two lines at most, with its due date
 beneath:

@@ -16,15 +16,17 @@
  *   gradient `halo`, in the part's colour, at the glow as its opacity. A
  *   glow of 0 draws no halo.
  * - **Text.** Text is fitted to its box (./fit.ts) by the widths of Helvetica Bold's
- *   glyphs, and centred on a line
+ *   glyphs, and either cut with `…` or, where a part takes `scroll`, scrolled.
+ *   Text is centred on a line
  *   by offsetting its baseline by {@link BASELINE_OFFSET} of the font size,
  *   not by `dominant-baseline`, which the Stream Deck app may ignore.
  * - **Values.** A part is pure and leaves off what was not given, so two
  *   calls with equal props make equal trees.
  */
-import { snapToBeat } from "../clock.js";
+import { beatAtOrAfter, snapToBeat } from "../clock.js";
 import { STREAM_DECK_PLUS_XL, deviceFacts } from "../device.js";
 import { LINE_HEIGHT, breakLines, cutLine, fitText, lineSize, type FittedText } from "./fit.js";
+import { advanceUnits } from "./glyph-widths.js";
 import { ICON_CANVAS, iconShapes, type IconName } from "./icons.js";
 import { flattenChildren, type AnimateNode, type Child, type Children, type Color, type Easing, type Node } from "./tree.js";
 
@@ -94,6 +96,18 @@ const WORD_SIZES: Readonly<Record<"large" | "normal" | "small", { readonly max: 
   normal: { max: 32, min: 12 },
   small: { max: 20, min: 10 },
 };
+
+/** The smallest moving text readable on a key, by the part's authored size. */
+const WORD_SCROLL_SIZES = { large: 32, normal: 20, small: 14 } as const;
+
+/** A slice's lines shrink no further for width before a long line scrolls. */
+const SLICE_SCROLL_SIZE = 20;
+
+/** A scrolling line holds each end long enough to read the words there. */
+const SCROLL_DWELL_MS = 1500;
+
+/** The reading speed, in font sizes per second, shared by keys and slices. */
+const SCROLL_SPEED = 2.5;
 
 /** A label beneath a part: its largest and smallest font size. */
 const LABEL_SIZE = { max: 17, min: 10 } as const;
@@ -188,6 +202,60 @@ function separateLines(fitted: FittedText, x: number, cy: number, fill: Color): 
   const gap = fontSize * LINE_HEIGHT;
   const top = cy - ((lines.length - 1) * gap) / 2;
   return lines.flatMap((line, index) => textBlock({ lines: [line], fontSize }, x, top + index * gap, fill));
+}
+
+/**
+ * Whole lines, each centred when it fits and start-anchored when it must
+ * scroll. The image edge clips a moving line; the part owns no clip path.
+ * Each line has its own overflow and therefore its own beat-rounded travel
+ * time, but every period is phased from the deck clock's zero.
+ *
+ * @param fitted - Complete lines and their shared font size.
+ * @param width - The readable width inside the image margins.
+ * @param x - The block's horizontal centre.
+ * @param cy - The block's vertical centre.
+ * @param fill - The text's colour.
+ * @returns The lines, with motion only around those wider than the box.
+ */
+function scrollingLines(
+  fitted: FittedText,
+  width: number,
+  x: number,
+  cy: number,
+  fill: Color,
+): readonly Node[] {
+  const { fontSize, lines } = fitted;
+  const gap = fontSize * LINE_HEIGHT;
+  const top = cy - ((lines.length - 1) * gap) / 2;
+  return lines.flatMap((text, index): readonly Node[] => {
+    const [line] = textBlock(
+      { lines: [text], fontSize },
+      x,
+      top + index * gap,
+      fill,
+    );
+    if (line?.type !== "text") {
+      return [];
+    }
+    const overflow = (advanceUnits(text) * fontSize) / 1000 - width;
+    if (overflow <= 1e-9) {
+      return [line];
+    }
+    const travel = beatAtOrAfter((overflow / (SCROLL_SPEED * fontSize)) * 1000);
+    return [
+      {
+        type: "animate",
+        translate: [
+          [0, 0],
+          [-round(overflow), 0],
+        ],
+        period: 2 * travel + 2 * SCROLL_DWELL_MS,
+        dwell: SCROLL_DWELL_MS,
+        easing: "linear",
+        children: [{ ...line, x: round(x - width / 2), textAnchor: "start" }],
+      },
+    ];
+  });
 }
 
 /**
@@ -311,14 +379,17 @@ export function Icon(props: {
  * the font at 56, 32 or 20 device pixels for `"large"`, `"normal"` and
  * `"small"` (the smallest it shrinks to is 14, 12 and 10), and is
  * `"normal"` when left out. `glow` is 0 to 1, clamped, and 0 when left out.
- * `maxLines` is the most lines the text may take: 1, 2 or 3, and 3 when
- * left out. A `\n` in `text` starts a new line, which counts toward
+ * Without `scroll`, `maxLines` is the most lines the text may take: 1, 2
+ * or 3, and 3 when left out. A `\n` in `text` starts a new line, which counts toward
  * `maxLines`; whitespace after the last word starts none, so `"Foo\n"`
  * takes one line. The text shrinks before it is cut: text that needs more lines
  * than `maxLines` even at the smallest size is cut to exactly `maxLines`
  * lines, the last ending in `…`, and text that fits is drawn as written.
+ * With `scroll`, the text takes one line and may move instead of being
+ * cut; the label keeps its usual fitting.
  * @returns The words, for a key.
- * @throws RangeError when `maxLines` is not 1, 2 or 3.
+ * @throws RangeError when `maxLines` is not 1, 2 or 3, or when `scroll` is
+ * true with a `maxLines` of 2 or 3.
  *
  * @public
  */
@@ -329,12 +400,33 @@ export function Words(props: {
   readonly glow?: number | undefined;
   readonly size?: "large" | "normal" | "small" | undefined;
   readonly maxLines?: 1 | 2 | 3 | undefined;
+  /**
+   * Keep the main text on one line, shrinking no smaller than 32, 20 or
+   * 14 device pixels for `"large"`, `"normal"` or `"small"`. If it still
+   * does not fit, slide from its start to its end and back at 2.5 font
+   * sizes a second, with travel rounded up to the beat and a 1.5-second
+   * rest at each end. Text that fits stands still. Motion follows the
+   * deck clock's zero, so changing text does not restart it. The label is
+   * fitted as usual. Left out or false, text wraps and is cut with `…`.
+   */
+  readonly scroll?: boolean | undefined;
 }): Node {
   const given: unknown = props.maxLines;
-  const maxLines = given === undefined ? 3 : given;
+  const maxLines =
+    given === undefined ? (props.scroll === true ? 1 : 3) : given;
   if (maxLines !== 1 && maxLines !== 2 && maxLines !== 3) {
-    const shown = typeof maxLines === "string" ? JSON.stringify(maxLines) : typeof maxLines === "number" || typeof maxLines === "boolean" || maxLines === null ? String(maxLines) : `a ${typeof maxLines}`;
+    const shown =
+      typeof maxLines === "string"
+        ? JSON.stringify(maxLines)
+        : typeof maxLines === "number" ||
+            typeof maxLines === "boolean" ||
+            maxLines === null
+          ? String(maxLines)
+          : `a ${typeof maxLines}`;
     throw new RangeError(`Words takes maxLines of 1, 2 or 3; got ${shown}.`);
+  }
+  if (props.scroll === true && maxLines !== 1) {
+    throw new RangeError("Words with scroll takes at most one line; maxLines must be 1 or left out.");
   }
   const color = props.color ?? WHITE;
   const glow = clampGlow(props.glow ?? 0);
@@ -342,15 +434,41 @@ export function Words(props: {
   const sizes = WORD_SIZES[props.size ?? "normal"];
   const height = KEY_SIZE * (labelled ? 0.66 : 0.84);
   const cy = labelled ? KEY_SIZE * 0.42 : KEY_SIZE / 2;
-  const fitted = fitText(props.text, { width: KEY_TEXT_WIDTH, height, maxLines, maxSize: sizes.max, minSize: sizes.min });
+  const text = props.text.trimEnd();
+  const fitted =
+    props.scroll === true
+      ? {
+          lines: [text],
+          fontSize: lineSize(
+            text,
+            KEY_TEXT_WIDTH,
+            sizes.max,
+            WORD_SCROLL_SIZES[props.size ?? "normal"],
+          ),
+        }
+      : fitText(props.text, {
+          width: KEY_TEXT_WIDTH,
+          height,
+          maxLines,
+          maxSize: sizes.max,
+          minSize: sizes.min,
+        });
+  const words =
+    props.scroll === true
+      ? scrollingLines(fitted, KEY_TEXT_WIDTH, KEY_SIZE / 2, cy, color)
+      : textBlock(fitted, KEY_SIZE / 2, cy, color);
   return {
     type: "g",
-    children: [...halo(color, glow, KEY_SIZE / 2, KEY_SIZE / 2), ...textBlock(fitted, KEY_SIZE / 2, cy, color), ...labelBlock(props.label, KEY_SIZE * 0.86, 1)],
+    children: [
+      ...halo(color, glow, KEY_SIZE / 2, KEY_SIZE / 2),
+      ...words,
+      ...labelBlock(props.label, KEY_SIZE * 0.86, 1),
+    ],
   };
 }
 
 /**
- * A strip slice's lines of text, centred and sized to fit, with an optional
+ * A strip slice's lines of text, fitted or scrolled, with an optional
  * tint behind them and a bar beneath, 0 to 1. White unless a colour is
  * given; the bar is in the colour, else the tint, else white.
  *
@@ -369,6 +487,17 @@ export function Lines(props: {
   readonly color?: Color | undefined;
   readonly tint?: Color | undefined;
   readonly bar?: number | undefined;
+  /**
+   * Scroll lines too wide for the slice instead of cutting them. The lines
+   * shrink together no smaller than 20 device pixels for width (the block's
+   * height can require a smaller size). Each line still too wide slides
+   * from its start to its end and back at 2.5 font sizes a second, with
+   * travel rounded up to the beat and a 1.5-second rest at each end.
+   * Fitting lines stand still. Motion follows the deck clock's zero;
+   * changing text does not restart it. Left out or false, overlong lines
+   * are cut with `…`.
+   */
+  readonly scroll?: boolean | undefined;
 }): Node {
   const { width, height } = SLICE_SIZE;
   const color = props.color ?? WHITE;
@@ -376,19 +505,69 @@ export function Lines(props: {
   const barred = props.bar !== undefined;
   const textHeight = height * (barred ? 0.64 : 0.8);
   const textWidth = width * 0.88;
-  const byHeight = textHeight / (1 + Math.max(0, lines.length - 1) * LINE_HEIGHT);
+  const byHeight =
+    textHeight / (1 + Math.max(0, lines.length - 1) * LINE_HEIGHT);
   const maxSize = Math.min(lines.length <= 1 ? 40 : 30, byHeight);
-  const fontSize = Math.min(...lines.map((line) => lineSize(line, textWidth, maxSize, 12)), Math.floor(maxSize));
-  const fitted: FittedText = { lines: lines.map((line) => cutLine(line, { width: textWidth, fontSize })), fontSize };
-  const tint: readonly Node[] = props.tint === undefined ? [] : [{ type: "rect", width, height, fill: props.tint, opacity: TINT_OPACITY }];
+  const fontSize = Math.min(
+    ...lines.map((line) =>
+      lineSize(
+        props.scroll === true ? line.trimEnd() : line,
+        textWidth,
+        maxSize,
+        props.scroll === true ? SLICE_SCROLL_SIZE : 12,
+      ),
+    ),
+    Math.floor(maxSize),
+  );
+  const fitted: FittedText = {
+    lines: lines.map((line) =>
+      props.scroll === true
+        ? line.trimEnd()
+        : cutLine(line, { width: textWidth, fontSize }),
+    ),
+    fontSize,
+  };
+  const tint: readonly Node[] =
+    props.tint === undefined
+      ? []
+      : [
+          {
+            type: "rect",
+            width,
+            height,
+            fill: props.tint,
+            opacity: TINT_OPACITY,
+          },
+        ];
   const bar: readonly Node[] =
     props.bar === undefined
       ? []
       : [
-          { type: "rect", x: 16, y: 84, width: 168, height: 6, rx: 3, fill: TRACK },
-          { type: "rect", x: 16, y: 84, width: round(168 * Math.min(1, Math.max(0, props.bar))), height: 6, rx: 3, fill: props.color ?? props.tint ?? WHITE },
+          {
+            type: "rect",
+            x: 16,
+            y: 84,
+            width: 168,
+            height: 6,
+            rx: 3,
+            fill: TRACK,
+          },
+          {
+            type: "rect",
+            x: 16,
+            y: 84,
+            width: round(168 * Math.min(1, Math.max(0, props.bar))),
+            height: 6,
+            rx: 3,
+            fill: props.color ?? props.tint ?? WHITE,
+          },
         ];
-  return { type: "g", children: [...tint, ...separateLines(fitted, width / 2, barred ? height * 0.4 : height / 2, color), ...bar] };
+  const cy = barred ? height * 0.4 : height / 2;
+  const words =
+    props.scroll === true
+      ? scrollingLines(fitted, textWidth, width / 2, cy, color)
+      : separateLines(fitted, width / 2, cy, color);
+  return { type: "g", children: [...tint, ...words, ...bar] };
 }
 
 /**

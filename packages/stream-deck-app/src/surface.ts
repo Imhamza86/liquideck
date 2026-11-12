@@ -237,7 +237,10 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // Core still decides which pictures change; the surface paces their actual
     // transmission, including physical slots with no corresponding core frame.
     nextDrawAt = now() + sentImages * 1_000 / IMAGES_PER_SECOND;
-    const next = frame.moving ? now() + FRAME_MS : running.nextDue()?.getTime();
+    // Keep motion on the clock's frame grid. Budget debt can delay one draw;
+    // counting a fresh frame from that delay would accumulate drift and
+    // miss beats when all controls move at the lower frame rate.
+    const next = frame.moving ? (Math.floor(now() / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
     if (next !== undefined) schedule(Math.max(0, next - now()));
   }
 

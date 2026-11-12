@@ -318,3 +318,22 @@ not apply to that run.
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
+
+
+### Instrument change: 2026-11-12 — scrolling text on keys and slices
+
+Core's `Words` and `Lines` now accept `scroll`. `draw-a-key` explains when
+complete text should scroll and when a compact cut is preferable. It gives
+the fixed scroll sizes (32, 20 and 14 px on keys; 20 px for slice width),
+2.5 font sizes per second with travel rounded up to the beat, and a
+1.5-second rest at each end. A key label remains fitted; a slice's long
+lines move independently at a shared size. Motion follows the deck clock's
+zero, so a changed title does not restart it. The scrolling examples are
+compiled and tested, and their excerpts are checked verbatim. Tests assert
+complete text and declared motion without advancing the clock or restating
+the computed period; fitting text has no motion.
+
+The speed and rest still need tuning from a device check. This change is
+later than whole-deck run 033 and does not apply to it. Historical entries,
+grading rules, sealed inputs and results remain unchanged; no run
+accompanies this change.
