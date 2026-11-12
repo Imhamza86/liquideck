@@ -128,7 +128,7 @@ export function recordingWorld(): RecordingWorld {
         connected.push(source);
         return new Promise(() => undefined);
       },
-      kept: (source) => {
+      load: (source) => {
         keptReads.set(source.name, (keptReads.get(source.name) ?? 0) + 1);
         if (failing.read !== undefined) return Promise.reject(new Error(failing.read));
         return Promise.resolve(stored.get(source.name));

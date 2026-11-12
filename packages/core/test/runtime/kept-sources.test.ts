@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { action, defineActions, defineKeptSource, defineSource, key, mountDeck, type KeptSource, type Reading, type RunContext, type View, type World } from "../../src/index.js";
+import { action, defineActions, defineFeed, defineKeptSource, defineSource, key, mountDeck, type KeptSource, type Reading, type RunContext, type View, type World } from "../../src/index.js";
 import { MONDAY, flush, label, oneKey, onePage, recordingWorld, tap } from "./helpers.js";
 
 /** The focus timer the design is shaped around (§8). */
@@ -65,7 +65,7 @@ describe("what a key reads (§2, §5)", () => {
   });
 
   it("reads undefined and not stale while what is kept loads", () => {
-    const pending: World = { ...recordingWorld().world, kept: () => new Promise(() => undefined) };
+    const pending: World = { ...recordingWorld().world, load: () => new Promise(() => undefined) };
     const { deck, seen } = reading(focus);
     mountDeck(deck, { at: MONDAY, world: pending });
     expect(seen.last).toEqual({ value: undefined, stale: false, expected: false, missingSecret: undefined });
@@ -296,7 +296,7 @@ describe("a run's read and write (§4)", () => {
     const recording = recordingWorld();
     recording.stored.set("taps", { count: 4 });
     const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
-    const reaching: World = { ...recording.world, fetch: (_source, deck) => { read = deck.read; return new Promise(() => undefined); } };
+    const reaching: World = { ...recording.world, fetch: (_source, reads) => { read = reads.read; return new Promise(() => undefined); } };
     const running = mountDeck(onePage(), { at: MONDAY, world: reaching });
     running.read(polled);
     await flush();
@@ -396,5 +396,344 @@ describe("shape changes between deck versions (§6)", () => {
     await flush();
     expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
     expect(lines).toEqual(['focus: what was kept does not fit its shape ($.endsAt: expected a date, got "half past ten"); starting from its initial value']);
+  });
+});
+
+/** A world whose reads of what is kept wait until the test lets them go, each with what was stored then. */
+function heldReads() {
+  const recording = recordingWorld();
+  const waiting: (() => void)[] = [];
+  const world: World = {
+    ...recording.world,
+    load: (source) => new Promise((resolve, reject) => {
+      waiting.push(() => { recording.world.load(source).then(resolve, reject); });
+    }),
+  };
+  return { recording, world, release: () => { for (const go of waiting.splice(0)) go(); } };
+}
+
+describe("presses while what is kept loads (§4, Order)", () => {
+  it("holds a press until the kept data loads, shows it expected meanwhile, then applies its change to what was loaded", async () => {
+    const { recording, world, release } = heldReads();
+    recording.stored.set("taps", { count: 4 });
+    const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(taps);
+    running.perform(bump());
+    await flush();
+    expect(running.read(taps)).toMatchObject({ value: undefined, expected: true });
+    expect(recording.runs).toEqual([]);
+    release();
+    await flush();
+    expect(running.read(taps)).toMatchObject({ value: { count: 5 }, expected: true });
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["bump"]);
+    expect(recording.stored.get("taps")).toEqual({ count: 5 });
+  });
+
+  it("starts a press that changes two kept sources once, after both have loaded", async () => {
+    const { recording, world, release } = heldReads();
+    const { both } = defineActions({ both: action(() => undefined, { expect: () => [taps.patch(({ count }) => ({ count: count + 1 })), focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined }))] }) });
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(taps);
+    running.read(focus);
+    running.perform(both());
+    release();
+    await flush();
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["both"]);
+    expect(running.read(taps).value).toEqual({ count: 1 });
+    expect(running.read(focus).value).toEqual({ endsAt: ENDS });
+  });
+
+  it("applies presses in input order in an exclusive group when the earlier press waits for its kept data", async () => {
+    const { recording, world, release } = heldReads();
+    const { a, b } = defineActions(
+      { exclusive: true },
+      {
+        a: action(() => new Promise<undefined>(() => undefined), { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }),
+        b: action(() => new Promise<undefined>(() => undefined)),
+      },
+    );
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(taps);
+    running.perform(a());
+    running.perform(b());
+    await flush();
+    expect(recording.runs).toEqual([]);
+    release();
+    await flush();
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["a", "b"]);
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(true);
+    expect(recording.runs[1]?.request.context.signal.aborted).toBe(false);
+    // b superseded a, so a's change is taken back.
+    expect(running.read(taps).value).toEqual({ count: 0 });
+  });
+
+  it("applies two presses' changes to one kept source in input order when the first also waits on another", async () => {
+    const recording = recordingWorld();
+    let releaseFocus = (): void => undefined;
+    const world: World = {
+      ...recording.world,
+      load: (source) => source.name === "focus" ? new Promise((resolve) => { releaseFocus = () => { resolve(undefined); }; }) : recording.world.load(source),
+    };
+    const { first, second } = defineActions({
+      first: action(() => undefined, { expect: () => [taps.patch(() => ({ count: 1 })), focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined }))] }),
+      second: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count * 10 })) }),
+    });
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(taps);
+    running.read(focus);
+    await flush();
+    running.perform(first());
+    running.perform(second());
+    await flush();
+    expect(recording.runs).toEqual([]);
+    releaseFocus();
+    await flush();
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["first", "second"]);
+    expect(running.read(taps).value).toEqual({ count: 10 });
+  });
+
+  it("does not hold a press that shares neither group nor kept source with a waiting press", async () => {
+    const { recording, world, release } = heldReads();
+    const { waits } = defineActions({ waits: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
+    const { other } = defineActions({ other: action(() => undefined) });
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(taps);
+    running.perform(waits());
+    running.perform(other());
+    await flush();
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["other"]);
+    release();
+    await flush();
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["other", "waits"]);
+  });
+
+  it("lets a run's write and read made during the load wait for it, and the load does not overwrite the write", async () => {
+    const { recording, world, release } = heldReads();
+    recording.stored.set("taps", { count: 4 });
+    const { go } = defineActions({ go: action(() => undefined) });
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(taps);
+    running.perform(go());
+    const { read, write } = recording.runs[0]?.request.context as RunContext<never>;
+    const writing = write(taps, ({ count }) => ({ count: count + 1 }));
+    const reading = read(taps);
+    release();
+    await writing;
+    await expect(reading).resolves.toEqual({ count: 5 });
+    expect(running.read(taps).value).toEqual({ count: 5 });
+  });
+});
+
+describe("a press whose change is refused (§4, §9 MountOptions.log)", () => {
+  const { start, outside, throws } = defineActions(
+    { exclusive: true },
+    {
+      start: action(() => new Promise<undefined>(() => undefined), { expect: () => taps.patch(() => ({ count: 5 })) }),
+      outside: action(() => undefined, { expect: () => taps.patch(() => ({ count: 1.5 })) }),
+      throws: action(() => undefined, { expect: () => taps.patch(() => { throw new Error("no count"); }) }),
+    },
+  );
+
+  it.each([
+    ["outside", outside(), "outside was not performed: taps: a write outside its shape was refused: $.count: expected an integer, got 1.5"],
+    ["throws", throws(), "throws was not performed: taps: no count"],
+  ] as const)("is not performed when its change %s: no run, nothing written, and its group's open run left alone", async (_, press, line) => {
+    const recording = recordingWorld();
+    const lines: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (each) => lines.push(each) });
+    running.read(taps);
+    await flush();
+    running.perform(start());
+    await flush();
+    running.perform(press);
+    await flush();
+    expect(lines).toEqual([line]);
+    expect(recording.runs.map((run) => run.request.action)).toEqual(["start"]);
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(false);
+    expect(running.read(taps)).toMatchObject({ value: { count: 5 }, expected: true });
+    expect(recording.saves.map((save) => save.data)).toEqual([{ count: 5 }]);
+  });
+
+  it("writes nothing when its second change is refused after its first was accepted", async () => {
+    const recording = recordingWorld();
+    const lines: string[] = [];
+    const { half } = defineActions({ half: action(() => undefined, { expect: () => [focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined })), taps.patch(() => ({ count: 1.5 }))] }) });
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (each) => lines.push(each) });
+    running.read(taps);
+    running.read(focus);
+    await flush();
+    running.perform(half());
+    await flush();
+    expect(recording.runs).toEqual([]);
+    expect(recording.saves).toEqual([]);
+    expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(lines).toEqual(["half was not performed: taps: a write outside its shape was refused: $.count: expected an integer, got 1.5"]);
+  });
+});
+
+describe("take-backs (§4)", () => {
+  const { add } = defineActions({ exclusive: true }, { add: action<number>(() => new Promise<undefined>(() => undefined), { expect: (n) => taps.patch(({ count }) => ({ count: count + n })) }) });
+
+  it("takes a superseded run's change back before the superseding press applies its own", async () => {
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(taps);
+    await flush();
+    running.perform(add(1));
+    running.perform(add(1));
+    await flush();
+    // With no take-back the second press would count from 1, and keep 2.
+    expect(running.read(taps)).toMatchObject({ value: { count: 1 }, expected: true });
+    expect(recording.stored.get("taps")).toEqual({ count: 1 });
+  });
+
+  it("restores the earlier value when a press of the group that does not touch the kept source supersedes, and ends expected", async () => {
+    const recording = recordingWorld();
+    const { add: addOne, other } = defineActions(
+      { exclusive: true },
+      { add: action(() => new Promise<undefined>(() => undefined), { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }), other: action(() => undefined) },
+    );
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(taps);
+    await flush();
+    running.perform(addOne());
+    expect(running.read(taps)).toMatchObject({ value: { count: 1 }, expected: true });
+    running.perform(other());
+    await flush();
+    expect(running.read(taps)).toMatchObject({ value: { count: 0 }, expected: false });
+    expect(recording.stored.get("taps")).toEqual({ count: 0 });
+  });
+
+  it("chains two changes to one kept source in one press, and a failed run takes both back", async () => {
+    const recording = recordingWorld();
+    const { twice } = defineActions({ twice: action(() => undefined, { expect: () => [taps.patch(({ count }) => ({ count: count + 1 })), taps.patch(({ count }) => ({ count: count + 10 }))] }) });
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(taps);
+    await flush();
+    running.perform(twice());
+    expect(running.read(taps).value).toEqual({ count: 11 });
+    recording.runs[0]?.fail("no");
+    await flush();
+    expect(running.read(taps)).toMatchObject({ value: { count: 0 }, expected: false });
+    expect(recording.stored.get("taps")).toEqual({ count: 0 });
+  });
+});
+
+describe("a write after its run has ended (§4, §9 RunContext.write)", () => {
+  it("drops a superseded run's write, rejecting with the abort reason, so it never overwrites the newer press", async () => {
+    const recording = recordingWorld();
+    const { set } = defineActions({ exclusive: true }, { set: action<number>(() => new Promise<undefined>(() => undefined), { expect: (n) => taps.patch(() => ({ count: n })) }) });
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(taps);
+    await flush();
+    running.perform(set(1));
+    running.perform(set(2));
+    await flush();
+    const { write } = recording.runs[0]?.request.context as RunContext<never>;
+    await expect(write(taps, () => ({ count: 99 }))).rejects.toThrow("set was superseded by another run of its group.");
+    await flush();
+    expect(running.read(taps).value).toEqual({ count: 2 });
+    expect(recording.stored.get("taps")).toEqual({ count: 2 });
+  });
+
+  it("drops a write made after the deck stopped", async () => {
+    const recording = recordingWorld();
+    const { go } = defineActions({ go: action(() => new Promise<undefined>(() => undefined)) });
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(taps);
+    await flush();
+    running.perform(go());
+    running.stop();
+    const { write } = recording.runs[0]?.request.context as RunContext<never>;
+    await expect(write(taps, () => ({ count: 99 }))).rejects.toThrow("The deck stopped.");
+    await flush();
+    expect(recording.saves).toEqual([]);
+  });
+
+  it("drops a write made after its run has worked", async () => {
+    const recording = recordingWorld();
+    const { go } = defineActions({ go: action(() => undefined) });
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(taps);
+    await flush();
+    running.perform(go());
+    recording.runs[0]?.work();
+    await flush();
+    const { write } = recording.runs[0]?.request.context as RunContext<never>;
+    await expect(write(taps, () => ({ count: 99 }))).rejects.toThrow("taps: the run of go has ended, so its write was dropped");
+    expect(running.read(taps).value).toEqual({ count: 0 });
+    expect(recording.saves).toEqual([]);
+  });
+
+  it("drops a write that waits for the load when its run is superseded meanwhile", async () => {
+    const { recording, world, release } = heldReads();
+    const { set } = defineActions({ exclusive: true }, { set: action<number>(() => new Promise<undefined>(() => undefined), { expect: (n) => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: n })) }) });
+    const running = mountDeck(onePage(), { at: MONDAY, world });
+    running.read(focus);
+    release();
+    await flush();
+    running.perform(set(1));
+    running.read(taps);
+    const { write } = recording.runs[0]?.request.context as RunContext<never>;
+    const writing = write(taps, () => ({ count: 99 }));
+    running.perform(set(2));
+    release();
+    await expect(writing).rejects.toThrow("set was superseded by another run of its group.");
+    expect(running.read(taps).value).toEqual({ count: 0 });
+  });
+});
+
+describe("unreadable kept data (§5)", () => {
+  it("reads a kept source that could not be read again at a replug, and recovers", async () => {
+    const recording = recordingWorld();
+    recording.failing.read = "permission denied";
+    recording.stored.set("taps", { count: 3 });
+    const lines: string[] = [];
+    const running = mountDeck(reading(taps).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    await flush();
+    recording.failing.read = undefined;
+    running.replugged();
+    await flush();
+    expect(recording.keptReads.get("taps")).toBe(2);
+    expect(running.read(taps)).toMatchObject({ value: { count: 3 }, stale: false });
+    expect(lines).toEqual(["taps: could not be read: permission denied", "taps: recovered"]);
+  });
+
+  it("rejects a run's read and write while the kept source cannot be read, and writes nothing", async () => {
+    const recording = recordingWorld();
+    recording.failing.read = "permission denied";
+    const { go } = defineActions({ go: action(() => undefined) });
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(taps);
+    await flush();
+    running.perform(go());
+    const { read, write } = recording.runs[0]?.request.context as RunContext<never>;
+    await expect(read(taps)).rejects.toThrow("taps could not be read: permission denied");
+    await expect(write(taps, () => ({ count: 1 }))).rejects.toThrow("taps could not be read: permission denied");
+    expect(recording.saves).toEqual([]);
+  });
+});
+
+describe("KeptSource is a brand (§9)", () => {
+  it("does not take a polled source or a feed where a kept source is asked for", () => {
+    const polled = defineSource({ name: "polled", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
+    const feed = defineFeed({ name: "feed", shape: { id: "string" }, keep: 1, connect: () => Promise.resolve() });
+    const check = (context: RunContext<never>, world: World) => {
+      // @ts-expect-error a polled source is not a kept source, so a run cannot read it.
+      void context.read(polled);
+      // @ts-expect-error a polled source is not a kept source, so a run cannot write it.
+      void context.write(polled, (data) => data);
+      // @ts-expect-error a feed is not a kept source.
+      void context.read(feed);
+      // @ts-expect-error a polled source is not a kept source, so a world does not load it.
+      void world.load(polled);
+      const asKept = (source: KeptSource<{ readonly on: boolean }>) => source;
+      // @ts-expect-error a polled source is not assignable to a kept source.
+      void asKept(polled);
+      void context.read(taps);
+      void context.write(taps, ({ count }) => ({ count: count + 1 }));
+    };
+    expect(check).toBeTypeOf("function");
   });
 });

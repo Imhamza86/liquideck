@@ -54,7 +54,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { doPayload, doTarget, type ActionTarget, type DoTarget, type GroupInternals, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
 import { isMoving } from "./draw/motion.js";
@@ -490,7 +490,7 @@ interface KeptHold {
   readonly waiting: (() => void)[];
   /** The take-backs still possible, one per open press that changed it; the reading is expected while any is. */
   readonly takeBacks: Set<TakeBack>;
-  /** How many presses wait for its data to load before their runs start; the reading is expected while any does. */
+  /** How many presses that change it wait to start, for kept data to load or behind an earlier press; the reading is expected while any does. */
   pressesWaiting: number;
   /** Whether a save is in flight; saves of one kept source go one at a time. */
   saving: boolean;
@@ -498,13 +498,28 @@ interface KeptHold {
   queued: { readonly settled: Promise<void>; readonly settle: () => void } | undefined;
 }
 
-/** A press's change to a kept source that may still be taken back. */
+/** A press's change to a kept source that may still be taken back: one per kept source the press changed, however many changes it made to it. */
 interface TakeBack {
   readonly state: SourceState;
   /** The value from just before the press. */
   readonly before: unknown;
   /** The count of writes just after the press, so a later write by anything else is seen. */
   readonly writesAt: number;
+}
+
+/**
+ * A press admitted but not yet started, because kept data it changes has not
+ * loaded or an earlier press it must follow is still waiting. Presses start
+ * in input order wherever the order matters: within an exclusive group,
+ * where the later press supersedes the earlier, and on each kept source,
+ * whose changes apply one after another.
+ */
+interface WaitingPress {
+  readonly target: ActionTarget;
+  readonly effect: Do;
+  readonly expected: readonly ExpectedChangeInternals[];
+  /** The kept sources its changes target, each once. */
+  readonly kept: readonly SourceState[];
 }
 
 /** One run as the deck holds it. */
@@ -717,6 +732,8 @@ class Running {
   private readonly openScopes = new Set<ContentScope>();
   /** Executions still unsettled (including aborted ones), or runs with a held expected change. */
   private readonly held = new Set<Run>();
+  /** Presses waiting to start, in input order. */
+  private readonly waitingPresses: WaitingPress[] = [];
   private readonly timers = new Set<Timer>();
   private readonly keyDrawings = new WeakMap<Key, Drawing>();
   private readonly dialDrawings = new Map<DialNumber, Drawing>();
@@ -1307,29 +1324,44 @@ class Running {
    */
   private startRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
-    const loading = kept.filter((state) => state.kept?.status !== "loaded");
-    if (loading.length === 0) {
+    if (kept.length === 0 && this.waitingPresses.length === 0) {
       this.startLoadedRun(target, effect, expected);
       return;
     }
-    // The press's change applies once its kept data has loaded, so its run
-    // starts then: a run never reads kept data its own press has not written.
-    let remaining = loading.length;
-    for (const state of loading) {
+    // A press whose kept data has not loaded starts once it has, so a run
+    // never reads kept data its own press has not written. A later press
+    // that must follow it waits behind it, so presses keep input order.
+    this.waitingPresses.push({ target, effect, expected, kept });
+    for (const state of kept) {
       if (state.kept !== undefined) state.kept.pressesWaiting += 1;
       this.bumpSource(state);
     }
-    for (const state of loading) {
-      this.whenLoaded(state, () => {
-        remaining -= 1;
-        if (remaining > 0) return;
-        for (const each of loading) {
-          if (each.kept !== undefined) each.kept.pressesWaiting -= 1;
-          this.bumpSource(each);
-        }
-        this.startLoadedRun(target, effect, expected);
-        if (!this.stopped) this.changed();
-      });
+    for (const state of kept) if (state.kept?.status === "unreadable") this.load(state);
+    this.startWaitingPresses();
+  }
+
+  /**
+   * Start each waiting press, in input order, whose kept data has loaded or
+   * could not be read, and which follows no press still waiting in its
+   * exclusive group or on one of its kept sources.
+   */
+  private startWaitingPresses(): void {
+    const blockedGroups = new Set<GroupInternals>();
+    const blockedKept = new Set<SourceState>();
+    for (const press of [...this.waitingPresses]) {
+      const follows = (press.target.group.exclusive && blockedGroups.has(press.target.group)) || press.kept.some((state) => blockedKept.has(state));
+      const loading = press.kept.some((state) => state.kept?.status === "loading");
+      if (follows || loading) {
+        blockedGroups.add(press.target.group);
+        for (const state of press.kept) blockedKept.add(state);
+        continue;
+      }
+      this.waitingPresses.splice(this.waitingPresses.indexOf(press), 1);
+      for (const state of press.kept) {
+        if (state.kept !== undefined) state.kept.pressesWaiting -= 1;
+        this.bumpSource(state);
+      }
+      this.startLoadedRun(press.target, press.effect, press.expected);
     }
   }
 
@@ -1347,26 +1379,26 @@ class Running {
       return;
     }
     const { hasPayload, payload } = doPayload(effect);
-    if (target.group.exclusive) {
-      for (const run of this.held) {
-        if (run.target.group === target.group && run.status === "open") this.supersede(run);
-      }
-    }
-    const writes: { readonly state: SourceState; readonly next: unknown }[] = [];
+    const superseded = target.group.exclusive ? [...this.held].filter((run) => run.target.group === target.group && run.status === "open") : [];
+    // Each change applies to what is kept once the runs this press
+    // supersedes are taken back, and is checked before anything is
+    // superseded or written: a press refused here leaves everything as it was.
+    const after = new Map(this.takeBackWrites(superseded).map(({ state, value }) => [state, value]));
     const values = new Map<SourceState, unknown>();
     for (const { source, change } of expected) {
       const state = this.sourceState(source);
       if (state.kept === undefined) continue;
-      const next = this.keptChange(state, values.has(state) ? values.get(state) : state.value, change);
+      const value = values.has(state) ? values.get(state) : after.has(state) ? after.get(state) : state.value;
+      const next = this.keptChange(state, value, change);
       if ("refused" in next) {
         this.log(`${target.name} was not performed: ${source.name}: ${next.refused}`);
         return;
       }
       values.set(state, next.value);
-      writes.push({ state, next: next.value });
     }
+    for (const each of superseded) this.supersede(each);
     const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], takeBacks: [], finishedAt: undefined, controller: new AbortController() };
-    for (const { state, next } of writes) {
+    for (const [state, next] of values) {
       const hold = state.kept;
       if (hold === undefined) continue;
       const before = state.value;
@@ -1445,11 +1477,13 @@ class Running {
     const settled = () => {
       this.bumpSource(state);
       for (const waiting of hold.waiting.splice(0)) waiting();
-      if (!this.stopped) this.changed();
+      if (this.stopped) return;
+      this.startWaitingPresses();
+      this.changed();
     };
     let asked: Promise<unknown>;
     try {
-      asked = this.world.kept(state.source);
+      asked = this.world.load(state.source as KeptSource<unknown>);
     } catch (error) {
       asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
@@ -1503,11 +1537,32 @@ class Running {
     });
   }
 
-  /** A run's `write`: apply a change to what is kept at that moment, keep it, and end the run's own take-back of that kept source. */
+  /**
+   * A run's `write`: apply a change to what is kept at that moment, keep it,
+   * and end the run's own take-back of that kept source. A write from a run
+   * that is no longer open, or whose deck has stopped, is dropped: it would
+   * otherwise land over a newer press's change, or after a push over what
+   * the next build holds.
+   */
   private writeKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run): Promise<void> {
     return new Promise((resolve, reject) => {
       const state = this.keptState(source);
+      const ended = () => {
+        if (run.controller.signal.aborted) return abortError(run.controller.signal);
+        if (this.stopped || run.status !== "open") return new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
+        return undefined;
+      };
+      const early = ended();
+      if (early !== undefined) {
+        reject(early);
+        return;
+      }
       this.whenLoaded(state, () => {
+        const late = ended();
+        if (late !== undefined) {
+          reject(late);
+          return;
+        }
         if (state.kept?.status !== "loaded") {
           reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
           return;
@@ -1559,7 +1614,7 @@ class Running {
     hold.saving = true;
     let saving: Promise<void>;
     try {
-      saving = this.world.keep(state.source, keptJson(state.value));
+      saving = this.world.keep(state.source as KeptSource<unknown>, keptJson(state.value));
     } catch (error) {
       saving = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
@@ -1586,11 +1641,29 @@ class Running {
 
   /** A run failed or was superseded: take back each change its press wrote, unless something else wrote that kept source since. */
   private takeBack(run: Run): void {
-    for (const takeBack of [...run.takeBacks]) {
-      const hold = takeBack.state.kept;
-      this.endTakeBack(run, takeBack);
-      if (hold?.writes === takeBack.writesAt) void this.keepValue(takeBack.state, takeBack.before);
+    const writes = this.takeBackWrites([run]);
+    for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
+    for (const { state, value } of writes) void this.keepValue(state, value);
+  }
+
+  /**
+   * The writes that taking back these runs, in turn, would make, without
+   * making them: each run's change to a kept source goes back to the value
+   * from before its press when nothing else has written that kept source
+   * since. Each write it plans counts as one, as `keepValue` counts it.
+   */
+  private takeBackWrites(runs: readonly Run[]): readonly { readonly state: SourceState; readonly value: unknown }[] {
+    const writes = new Map<SourceState, number>();
+    const planned: { readonly state: SourceState; readonly value: unknown }[] = [];
+    for (const run of runs) {
+      for (const { state, before, writesAt } of run.takeBacks) {
+        const count = writes.get(state) ?? state.kept?.writes;
+        if (count !== writesAt) continue;
+        planned.push({ state, value: before });
+        writes.set(state, count + 1);
+      }
     }
+    return planned;
   }
 
   /** A run worked: its press's changes stay kept and can no longer be taken back. */

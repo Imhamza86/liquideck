@@ -53,8 +53,13 @@ export interface RunContext<Secret extends string> {
    * the kept source stale, and does not reject. Rejects when `change`
    * throws or its result is outside the shape, writing nothing, and when
    * the kept source could not be read. Writing the kept source ends the
-   * take-back of this run's own expected change to it. A property, like
-   * `after`.
+   * take-back of this run's own expected change to it.
+   *
+   * Once `signal` aborts, because the run was superseded in its exclusive
+   * group or the deck stopped, a write is dropped: nothing is applied or
+   * saved, and it rejects with the abort's reason, so a run that missed
+   * the abort never overwrites a newer press. A write made after the run
+   * has settled is dropped the same way. A property, like `after`.
    *
    * @example
    * ```ts

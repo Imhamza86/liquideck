@@ -404,7 +404,7 @@ export interface Intrinsics {
 
 // @public
 export interface KeptSource<Data> extends Source<Data> {
-    readonly __kept?: Data;
+    readonly [keptBrand]: Data;
     patch(change: (data: Data) => Data): ExpectedChange;
 }
 
@@ -416,7 +416,7 @@ export interface KeptSourceSpec<Shape extends DataShape> {
 }
 
 // @public
-export interface KeptStorage {
+export interface KeptStore {
     read(name: string): Promise<string | undefined>;
     write(name: string, text: string): Promise<void>;
 }
@@ -466,7 +466,7 @@ export function liveWorld(options?: LiveWorldOptions): World;
 
 // @public
 export interface LiveWorldOptions {
-    readonly kept?: KeptStorage;
+    readonly kept?: KeptStore;
     readonly secrets?: SecretStore;
 }
 
@@ -798,11 +798,9 @@ export function Words(props: {
 // @public
 export interface World {
     connect(source: Feed<unknown>, connection: Connection): Promise<void>;
-    fetch(source: Source<unknown>, deck: {
-        readonly read: FetchContext<never>["read"];
-    }): Promise<unknown>;
+    fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
     keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
-    kept(source: KeptSource<unknown>): Promise<unknown>;
+    load(source: KeptSource<unknown>): Promise<unknown>;
     perform(request: RunRequest): Promise<Effects | undefined>;
 }
 
