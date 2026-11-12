@@ -293,8 +293,8 @@ export function Icon(props: {
 }
 
 /**
- * Words fitted to the key: wrapped at spaces onto at most `maxLines` lines
- * (three unless told fewer), sized to the largest font that fits (capped by
+ * Words fitted to the key: wrapped at spaces and at each `\n` onto at most
+ * `maxLines` lines (three unless told fewer), sized to the largest font that fits (capped by
  * `size`), and cut with `…` when even the smallest does not, with an
  * optional label beneath. White unless a colour is given; a glow above 0
  * lights a halo in that colour.
@@ -311,7 +311,9 @@ export function Icon(props: {
  * `"small"` (the smallest it shrinks to is 14, 12 and 10), and is
  * `"normal"` when left out. `glow` is 0 to 1, clamped, and 0 when left out.
  * `maxLines` is the most lines the text may take: 1, 2 or 3, and 3 when
- * left out. The text shrinks before it is cut: text that needs more lines
+ * left out. A `\n` in `text` starts a new line, which counts toward
+ * `maxLines`; whitespace after the last word starts none, so `"Foo\n"`
+ * takes one line. The text shrinks before it is cut: text that needs more lines
  * than `maxLines` even at the smallest size is cut to exactly `maxLines`
  * lines, the last ending in `…`, and text that fits is drawn as written.
  * @returns The words, for a key.
