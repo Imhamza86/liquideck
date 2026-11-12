@@ -165,7 +165,12 @@ declare const keptBrand: unique symbol;
  * or a reinstall loses. The runs that were writing it do not survive a restart.
  *
  * The plugin keeps each in
- * `~/.local/state/liquideck/<profile name>/<name>.json`, the data as JSON
+ * `~/.local/state/liquideck/<profile name>/<file name>.json`, where
+ * `<file name>` is the name with each capital letter written as `_` and the
+ * letter in lower case, so names that differ only by case keep separate
+ * files on a volume that ignores case: `focus` is kept in `focus.json`,
+ * `Focus` in `_focus.json` and `micLevel` in `mic_level.json`. The file
+ * holds the data as JSON
  * with dates as ISO strings and an undefined optional field left out,
  * replaced whole on each save. `<profile name>` is the profile name with
  * each run of other characters than letters, digits, `.`, `_`, `(`, `)`,

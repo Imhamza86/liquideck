@@ -36,8 +36,9 @@ export interface RunContext<Secret extends string> {
    * What a kept source holds now, including changes presses have already
    * written (this run's own included). Waits for the kept data to load.
    * When it could not be read, the deck reads it once more first, and
-   * rejects if that read fails too. Rejects for a source that is not a kept
-   * source. A property, like `after`.
+   * rejects if that read fails too. Rejects with a TypeError for a source that is not a kept
+   * source, and when two sources share one name, which the deck refuses at a
+   * run's first read or write of the second. A property, like `after`.
    *
    * @example
    * ```ts
@@ -56,27 +57,30 @@ export interface RunContext<Secret extends string> {
    * property, like `after`.
    *
    * Writes keep input order with presses. A write made while a press that
-   * came before it still waits for kept data to load, either a press of
-   * this run's exclusive group or one that changes the same kept source,
-   * waits as well: it lands after that press, and before any press that
-   * came after the write.
+   * came before it still waits, either a press of this run's exclusive
+   * group or one that changes the same kept source, waits as well: unless
+   * it is dropped (below), it lands after that press, and before any later
+   * press of the run's exclusive group or that changes the same kept
+   * source.
    *
    * A write is dropped, so that it never lands over a newer press or after
    * the deck stopped: nothing is applied or saved. That happens when
    * `signal` has aborted, because the run was superseded in its exclusive
-   * group or the deck stopped; when the write is made after the run has
-   * worked or failed, including a write the run started but did not await
-   * before settling; and when a press of the run's exclusive group arrived
-   * before the write, waits for kept data, and is then performed. A write
-   * that waited only behind presses that are then refused lands as made,
-   * even if its run has worked or failed meanwhile. A dropped write
+   * group or the deck stopped; when the run has worked or failed before the
+   * write is applied: one made after that, or one still waiting for its kept
+   * source to load when the run settles; and when a press of the run's
+   * exclusive group arrived before the write, waits, and is then performed.
+   * A held write that is not dropped lands as made, even if its run has
+   * worked or failed meanwhile. A dropped write
    * rejects with the abort's reason when `signal` has aborted, and
    * otherwise with an Error saying that the deck stopped, that the run has
    * ended, or that it was superseded.
    *
    * A write also rejects, writing nothing, when `change` throws or its
-   * result is outside the shape, and when the kept source could not be
-   * read.
+   * result is outside the shape, when the kept source could not be read,
+   * and, with a TypeError, for a source that is not a kept source, and
+   * when two sources share one name, which the deck refuses at a run's
+   * first read or write of the second.
    *
    * The deck logs each rejected write once:
    * `<kept source>: a write from the run of <action> was dropped: <why>`

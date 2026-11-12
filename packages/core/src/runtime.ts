@@ -67,7 +67,7 @@ import { keptJson, readKept } from "./kept-data.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
-import { inPhase, stateDefinition, type ContentScope, type Phase, type StateDefinition } from "./state.js";
+import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
@@ -111,8 +111,9 @@ export interface MountOptions {
    *   {@link RunContext.write}), once per write:
    *   `<kept source>: a write from the run of <action> was dropped: <why>`
    *   or `<kept source>: a write from the run of <action> failed: <why>`,
-   *   where a drop's `<why>` is `the run of <action> has ended`, the
-   *   abort's reason or `The deck stopped.`, and a failure's is the message
+   *   where a drop's `<why>` is `the run of <action> has ended`,
+   *   `<action> was superseded by another run of its group.`, the abort's
+   *   reason or `The deck stopped.`, and a failure's is the message
    *   the write rejects with;
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
@@ -1499,6 +1500,14 @@ class Running {
    * press that came before it.
    */
   private startWaitingPresses(): void {
+    // A run started by the walk may write at once, behind a press later in
+    // the same walk: walk again until a pass starts nothing and applies nothing.
+    for (let progress = true; progress; ) progress = this.walkWaiting();
+  }
+
+  /** One pass of {@link startWaitingPresses} over a snapshot of what waits: whether it started a press or applied a held write. */
+  private walkWaiting(): boolean {
+    let progress = false;
     const blockedGroups = new Set<GroupInternals>();
     const blockedKept = new Set<SourceState>();
     const inOrder = [
@@ -1516,6 +1525,7 @@ class Running {
         }
         this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
         held.apply();
+        progress = true;
         continue;
       }
       const follows = (press.target.group.exclusive && blockedGroups.has(press.target.group)) || press.kept.some((state) => blockedKept.has(state));
@@ -1531,7 +1541,9 @@ class Running {
         this.bumpSource(state);
       }
       this.startLoadedRun(press.arrivedAt, press.target, press.effect, press.expected);
+      progress = true;
     }
+    return progress;
   }
 
   /**
