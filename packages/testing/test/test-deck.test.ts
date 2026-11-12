@@ -544,3 +544,109 @@ describe("reading a source and performing effects without a key", () => {
     expect(live.key(0, 0).texts).toEqual(["1"]);
   });
 });
+
+describe("moving to a source's next fetch", () => {
+  /** A source that names its own cadence, shorter than the default: lit while the lamp is on. */
+  const lamp = defineSource({ name: "lamp", cadenceMs: 5_000, shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: false }) });
+  /** A source that names a cadence longer than the default. */
+  const backlog = defineSource({ name: "backlog", cadenceMs: 120_000, shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+
+  /** The lamp's state on a key. */
+  const lampKey = key({ read: (view) => view.data(lamp), show: ({ value, stale }) => label(`${value === undefined ? "…" : value.on ? "on" : "off"}${stale ? " stale" : ""}`) });
+  /** The backlog's count on a key. */
+  const backlogKey = key({ read: (view) => view.data(backlog), show: ({ value }) => label(value === undefined ? "…" : String(value.n)) });
+
+  /** The overdue count, the lamp and the backlog, side by side: three sources fetched on three schedules. */
+  const threeSources = () => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, overdue), at(0, 1, lampKey), at(0, 2, backlogKey)])] });
+
+  const start = () =>
+    startDeck(threeSources(), { at: AT, data: [serving(counts, { overdue: 2 }), serving(lamp, { on: false }), serving(backlog, { n: 7 })] });
+
+  it("shows what a source with the default cadence was served, at its next fetch and not before", async () => {
+    const live = await start();
+    await live.serve(counts, { overdue: 5 });
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+
+    await live.advanceToFetch(counts);
+    expect(live.key(0, 0).texts).toEqual(["5"]);
+  });
+
+  it("shows what a source with its own cadence was served, at its own next fetch, before the others' fetches", async () => {
+    const live = await start();
+    await live.serve(lamp, { on: true });
+    await live.serve(counts, { overdue: 5 });
+    await live.serve(backlog, { n: 8 });
+
+    await live.advanceToFetch(lamp);
+    expect(live.key(0, 1).texts).toEqual(["on"]);
+    // Neither of the other sources has been fetched again yet: the lamp's fetch comes first.
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+    expect(live.key(0, 2).texts).toEqual(["7"]);
+  });
+
+  it("stops at the fetch, so a source with a longer cadence than others leaves them fetched on the way", async () => {
+    const live = await start();
+    await live.serve(counts, { overdue: 5 });
+    await live.serve(backlog, { n: 8 });
+
+    await live.advanceToFetch(backlog);
+    expect(live.key(0, 2).texts).toEqual(["8"]);
+    expect(live.key(0, 0).texts).toEqual(["5"]);
+  });
+
+  it("reaches each next fetch in turn", async () => {
+    const live = await start();
+    await live.serve(counts, { overdue: 5 });
+    await live.advanceToFetch(counts);
+    await live.serve(counts, { overdue: 6 });
+    expect(live.key(0, 0).texts).toEqual(["5"]);
+
+    await live.advanceToFetch(counts);
+    expect(live.key(0, 0).texts).toEqual(["6"]);
+  });
+
+  it("reaches the fetch after the clock already moved part of the way", async () => {
+    const live = await start();
+    await live.key(0, 0).hold();
+    await live.serve(counts, { overdue: 5 });
+
+    await live.advanceToFetch(counts);
+    expect(live.key(0, 0).texts).toEqual(["5"]);
+  });
+
+  it("shows a failure at the next fetch: stale, keeping the data", async () => {
+    const live = await start();
+    await live.fail(lamp, "the lamp is unplugged");
+
+    await live.advanceToFetch(lamp);
+    expect(live.key(0, 1).texts).toEqual(["off stale"]);
+    expect(live.logged).toEqual(["lamp: the lamp is unplugged"]);
+  });
+
+  it("does not redraw or refetch what a replug would: UI state and the other sources stay as they were", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 1).tap();
+    await live.serve(counts, { overdue: 5 });
+
+    await live.advanceToFetch(counts);
+    expect(live.key(0, 0).texts).toEqual(["5"]);
+    expect(live.key(0, 1).texts).toEqual(["1"]);
+  });
+
+  it("rejects a source with no fetch scheduled: one nothing served yet, whose fetch is still open", async () => {
+    const live = await startDeck(threeSources(), { at: AT, data: [serving(lamp, { on: false }), serving(backlog, { n: 7 })] });
+    expect(live.key(0, 0).texts).toEqual(["…"]);
+    await expect(live.advanceToFetch(counts)).rejects.toThrow(/counts.*serve/);
+  });
+
+  it("rejects a source no part of the deck has read, which the deck does not fetch", async () => {
+    const live = await start();
+    const unread = defineSource({ name: "unread", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
+    await expect(live.advanceToFetch(unread)).rejects.toThrow(/unread/);
+  });
+
+  it("rejects a feed with a TypeError, since a feed is connected rather than fetched", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await expect(live.advanceToFetch(pings)).rejects.toBeInstanceOf(TypeError);
+  });
+});

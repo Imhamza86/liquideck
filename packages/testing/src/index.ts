@@ -23,7 +23,8 @@
  * test said. A polled source's fetch answers the data the test last served
  * (or fails, after `fail`), so the deck sees a change at its next fetch: one
  * still open is answered at once, and otherwise the deck fetches again one
- * cadence later (`advance`) or when the device is replugged (`replug`). A
+ * cadence later, the moment `advanceToFetch` moves the deck clock to, or
+ * when the device is replugged (`replug`). A
  * fetch of a source nothing served stays open until the test serves it, so
  * the source reads as `undefined`, not stale. A feed's connection delivers
  * the events the test emits, and the deck connects again after `disconnect`
@@ -187,6 +188,29 @@ export interface TestDeck {
    */
   advance(ms: number): Promise<void>;
   /**
+   * Move the deck clock to the moment the deck next fetches a polled
+   * source, one cadence after its last fetch answered, whatever cadence
+   * the source names. What falls due on the way happens, on the beat, as
+   * with `advance`, and the fetch answers what the test last served, or
+   * fails as `fail` said, so the deck shows it. Nothing else is fetched
+   * out of turn and no control is drawn again, as a `replug` would.
+   *
+   * @param source - The polled source.
+   * @returns A promise that resolves once the fetch's answer reached the
+   * deck. Rejects with a TypeError for a feed, which is connected rather
+   * than fetched, and with an `Error` when the source has no fetch
+   * scheduled: its fetch is still open because nothing served it (`serve`
+   * answers that one at once), or no part of the deck has read it.
+   *
+   * @example
+   * ```ts
+   * await deck.serve(tasks, { overdue: 3 });
+   * await deck.advanceToFetch(tasks);
+   * expect(deck.key(0, 0).texts).toEqual(["3"]);
+   * ```
+   */
+  advanceToFetch(source: Source<unknown>): Promise<void>;
+  /**
    * The device flipped to a page, as a swipe or a profile switch does; the
    * deck shows it.
    *
@@ -214,8 +238,8 @@ export interface TestDeck {
    * A polled source reports new data: every open run that expects a change
    * to it settles as worked, and the source's fetches answer the data from
    * now on. A fetch still open is answered at once; otherwise the deck sees
-   * the data at its next fetch, one cadence later (`advance`) or after a
-   * `replug`.
+   * the data at its next fetch, one cadence later (`advanceToFetch`) or
+   * after a `replug`.
    *
    * @param source - The polled source.
    * @param data - What its fetches answer now.
@@ -496,6 +520,16 @@ class RecordingWorld implements World {
     return name === undefined ? undefined : new MissingSecretError(who, { name, howToStore: HOW_TO_STORE_IN_A_TEST });
   }
 
+  /** Whether the deck asked for a fetch of this source that the test has not answered. */
+  hasOpenFetch(source: Source<unknown>): boolean {
+    return (this.answers.get(source)?.open.length ?? 0) > 0;
+  }
+
+  /** Whether the deck has fetched this source, which makes it a polled one. */
+  wasFetched(source: Source<unknown>): boolean {
+    return this.kinds.get(source) === "polled";
+  }
+
   /** Whether the deck has connected this source, which makes it a feed. */
   isFeed(source: Source<unknown>): boolean {
     return this.kinds.get(source) === "feed";
@@ -689,6 +723,19 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       tap: () => act(() => { running.touch(1); }),
     }),
     advance: (ms) => act(() => { running.advanceTo(new Date(running.clock.getTime() + ms)); }),
+    advanceToFetch: async (source) => {
+      if (world.isFeed(source)) throw new TypeError(`${source.name} is a feed, so it is connected rather than fetched; emit its events, or disconnect it.`);
+      const next = running.nextFetch(source);
+      if (next === undefined) {
+        const why = world.hasOpenFetch(source)
+          ? "its fetch is still open, since nothing served it. Serve it, and the open fetch answers at once."
+          : world.wasFetched(source)
+            ? "the deck has not scheduled one."
+            : "no part of the deck has read it. Read it first, with a key or with read.";
+        throw new Error(`${source.name} has no fetch scheduled: ${why}`);
+      }
+      await act(() => { running.advanceTo(next); });
+    },
     flipTo: (page) => act(() => { running.pageShown(page); }),
     replug: () => act(() => { running.replugged(); }),
     get fired() {

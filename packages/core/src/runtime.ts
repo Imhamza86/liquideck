@@ -23,7 +23,8 @@
  *
  * - **The clock.** One `now` for the whole deck, read on the beat (the beat
  *   the clock is in). Expiries, `after`s, polls and reconnections happen
- *   on the way when the clock is advanced; `nextDue` says when the next is.
+ *   on the way when the clock is advanced; `nextDue` says when the next is,
+ *   and `nextFetch` when a polled source is next fetched.
  * - **Data.** What each source last reported, whether it is stale (and
  *   which secret is missing, when that is why), and the expected changes
  *   laid over it. An expected change lasts from the press
@@ -335,6 +336,17 @@ export interface MountedDeck {
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
   nextDue(): Date | undefined;
+  /**
+   * When the deck next fetches a polled source: one cadence after its last
+   * fetch answered, the source's own `cadenceMs` or the default. Moving
+   * the clock there with `advanceTo` fetches it.
+   *
+   * @param source - The polled source.
+   * @returns The moment of its next fetch; `undefined` while a fetch of it
+   * is in flight, for a source no read has started, for a feed, and after
+   * `stop`. Asking does not start the source.
+   */
+  nextFetch(source: Source<unknown>): Date | undefined;
   /**
    * The images that changed since the last frame, for the controls in view.
    *
@@ -1686,6 +1698,10 @@ class Running {
       advanceTo: (moment) => { self.advanceTo(moment); },
       nextDue: () => {
         const next = self.nextDue();
+        return next === undefined ? undefined : new Date(next);
+      },
+      nextFetch: (source) => {
+        const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;
         return next === undefined ? undefined : new Date(next);
       },
       frame: () => self.frame(),
