@@ -302,7 +302,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * The accepted deck and build a hand-over in progress has detached, until
    * the hand-over commits or rolls back. Its failure is neither the active
    * deck's nor a later request's: it is still reported and retired, whether
-   * the candidate then replaces it or is refused.
+   * the candidate then replaces it or is refused. Commitment ends it before
+   * the push is answered, so a failure of the predecessor while that answer
+   * is written can never replace the failure of the deck that succeeded it.
    */
   let detached: { readonly worker: DeckWorker; readonly id: string } | undefined;
   /** The generation whose running acknowledgement committed; it can never roll back to a predecessor. */
@@ -331,7 +333,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /**
    * The latest outcome of handling a selection or request. A pointer outcome
    * may precede its matching request notification; retain it until that scan
-   * can bind the exact request. A worker's later crash is never such an outcome.
+   * can bind the exact request. A worker's later crash is never such an
+   * outcome, so the answer is reused for a request only within the scan that
+   * produced it: a request first seen by a later scan is handled afresh, and
+   * is never told that a deck which has since crashed is running.
    */
   let answer: LiveStatus | undefined;
   let work = Promise.resolve();
@@ -574,7 +579,21 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await publishResponse(status);
   }
 
-  /** Own a failed accepted worker before detaching its surface, then report it before the next request. */
+  /**
+   * Take ownership of a failed worker and report its failure on the scan
+   * queue. Only two workers' failures are outcomes:
+   *
+   * - The accepted deck's failure detaches its surface and leaves the
+   *   selection down until the next push.
+   * - The failure of a predecessor detached by a hand-over in progress leaves
+   *   the hand-over to decide: if the candidate is refused, rollback finds the
+   *   predecessor unhealthy and the failure is reported as its status; if the
+   *   candidate is accepted, the failure is only logged.
+   *
+   * Either way the failed worker is retired. Any other worker's failure,
+   * such as a candidate's before commitment or a predecessor's after it,
+   * belongs to the activation that owns that worker.
+   */
   function workerFailed(error: Error, source: DeckWorker): void {
     if (stopped) return;
     if (source === detached?.worker) {
@@ -750,6 +769,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           missingImage = undefined;
           preparing = undefined;
           committed = true;
+          detached = undefined;
           releasePreparedOutput(stage, mounting);
         });
       }
@@ -848,7 +868,6 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // starts before the grace wait so shutdown can cancel it and join cleanup.
     // Post-commit cleanup never retires the active worker: only a predecessor
     // this activation detached is retired, never one re-acknowledged in place.
-    detached = undefined;
     if (isCommitted() && predecessorDetached && previous !== undefined) {
       retiring.add(previous);
       await previous.settle(shutdown.signal);
