@@ -616,13 +616,15 @@ export function checkQuotes(markdown: ReadonlyMap<string, string>, examples: Rea
 }
 
 /**
- * The word an agent under test must never read in deck-kit: "eval" or
- * "evals". Whole words only, so `evaluateScript` and "evaluate" are fine.
+ * The words an agent under test must never read in deck-kit, each singular
+ * or plural: "eval", "scenario", "persona" and "measurement". Whole words
+ * only, so `evaluateScript`, "evaluate", "measure" and "personal" are fine.
  */
-const MEASUREMENT_WORD = /\bevals?\b/i;
+const MEASUREMENT_WORDS = /\b(?:evals?|scenarios?|personas?|measurements?)\b/i;
 
 /**
- * Check that nothing the plugin hands a user's agent says it can be an eval.
+ * Check that nothing the plugin hands a user's agent says it can be an eval,
+ * or names the scenario, persona or measurement one is made of.
  * A real user's agent is never in one, and an agent told it might be acts on
  * it (it declined a look at real data "in this eval run"). A rule about tests
  * stays a rule about tests and checks; it does not name a measurement.
@@ -634,9 +636,9 @@ export function checkNoMeasurementWords(texts: ReadonlyMap<string, string>): Fin
   const findings: Finding[] = [];
   for (const [file, text] of texts) {
     const lines = text.split("\n");
-    const line = lines.findIndex((candidate) => MEASUREMENT_WORD.test(candidate));
+    const line = lines.findIndex((candidate) => MEASUREMENT_WORDS.test(candidate));
     if (line !== -1) {
-      findings.push({ file, problem: `line ${String(line + 1)} speaks of an eval; what an agent reads here is true of a real user's run, so say what is true for the user or leave it out` });
+      findings.push({ file, problem: `line ${String(line + 1)} speaks of an eval, a scenario, a persona or a measurement; what an agent reads here is true of a real user's run, so say what is true for the user or leave it out` });
     }
   }
   return findings;

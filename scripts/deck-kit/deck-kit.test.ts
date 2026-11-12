@@ -269,6 +269,18 @@ describe("checkNoMeasurementWords", () => {
   it("refuses an example file too", () => {
     expect(checkNoMeasurementWords(new Map([["deck-kit/examples/src/a.ts", "// eval mode only\n"]]))).toHaveLength(1);
   });
+
+  it("refuses the other words a measurement is named by: scenario, persona and measurement, singular or plural", () => {
+    for (const text of ["Each scenario starts here.", "the Scenarios", "a persona asks", "personas", "the measurement", "Measurements"]) {
+      const found = checkNoMeasurementWords(new Map([["deck-kit/a.md", `Fine.\n${text}\n`]]));
+      expect(problems(found), text).toHaveLength(1);
+      expect(problems(found)[0], text).toMatch(/line 2/);
+    }
+  });
+
+  it("lets through words that only contain them: measure, measured, personal", () => {
+    expect(checkNoMeasurementWords(new Map([["deck-kit/a.md", "measure the title; a measured width; a personal key"]]))).toEqual([]);
+  });
 });
 
 describe("checkExamplePlaces", () => {
