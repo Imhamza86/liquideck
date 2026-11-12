@@ -767,6 +767,7 @@ export function Words(props: {
     readonly label?: string | undefined;
     readonly glow?: number | undefined;
     readonly size?: "large" | "normal" | "small" | undefined;
+    readonly maxLines?: 1 | 2 | 3 | undefined;
 }): Node;
 
 // @public

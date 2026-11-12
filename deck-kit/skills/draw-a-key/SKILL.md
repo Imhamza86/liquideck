@@ -40,9 +40,23 @@ deck style relies on:
   is dim and 1 is lit; `breathe` is a period.
 - `Icon`: a named icon, with a label beneath and an optional mark above.
 - `Words`: text fitted to the key, wrapped to three lines at most, with an
-  optional label.
+  optional label. `maxLines` (1, 2 or 3) lowers that limit: when the design
+  wants a title on one or two lines, set it, and the text is cut with `…`
+  past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
 - `Animate` and `Breathe`: motion (below).
+
+A row of tasks shows each title on two lines at most, with its due date
+beneath:
+
+From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
+
+```tsx
+        key({
+          show: () => <Words text={each.title} maxLines={2} label={dueLabel(each.due, view.now)} />,
+          tap: touching(chosen.choose(each.id)),
+        }),
+```
 
 A picture the parts do not draw is a component of your own, written once
 and drawn by every control that needs it. Draw it on the key's black, with

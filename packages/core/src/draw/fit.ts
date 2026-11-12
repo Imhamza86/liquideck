@@ -146,14 +146,16 @@ function wrap(text: string, perLine: number): { readonly lines: readonly string[
  * @returns The lines and their font size.
  */
 export function fitText(text: string, box: TextBox): FittedText {
+  // Whitespace after the last word starts no line of its own: "Foo\n" is one line.
+  const trimmed = text.trimEnd();
   for (let fontSize = Math.floor(box.maxSize); fontSize > box.minSize; fontSize -= 1) {
-    const { lines, overlong } = wrap(text, glyphsPerLine(box.width, fontSize));
+    const { lines, overlong } = wrap(trimmed, glyphsPerLine(box.width, fontSize));
     if (!overlong && lines.length <= Math.min(box.maxLines, linesInHeight(box.height, fontSize))) return { lines, fontSize };
   }
   const fontSize = box.minSize;
   const perLine = glyphsPerLine(box.width, fontSize);
   const allowed = Math.min(box.maxLines, linesInHeight(box.height, fontSize));
-  const { lines } = wrap(text, perLine);
+  const { lines } = wrap(trimmed, perLine);
   const cut = lines.map((line) => truncate(line, perLine));
   if (cut.length <= allowed) return { lines: cut, fontSize };
   const last = cut[allowed - 1] ?? "";
