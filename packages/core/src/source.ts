@@ -1,6 +1,8 @@
 /**
  * Sources: definitions of how data reaches a deck. Polled sources fetch on
- * their own cadence; feeds hold a connection that pushes reports.
+ * their own cadence; feeds hold a connection that pushes reports; kept
+ * sources hold what only the deck knows, which its actions write and the
+ * world keeps across a restart.
  *
  * A source is a definition: it holds no data. A running deck holds what
  * each source last reported, so the same module run by two test decks gives
@@ -16,9 +18,10 @@
  * A default taken from the stack, as `state` takes one, would label the
  * same source differently in a test and on the device.
  */
-import { checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
+import { schemaFor, schemaViolations, type ObjectSchema } from "./schema.js";
+import { SECRET_NAME, checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
-import type { ExpectedChange, Feed, Source, Stamped } from "./types.js";
+import type { ExpectedChange, Feed, KeptSource, Source, Stamped } from "./types.js";
 
 /** What the runtime needs of a polled source: the compiled definition, which carries the fetch, cadence and secrets. */
 export interface PolledInternals {
@@ -34,8 +37,15 @@ export interface FeedInternals {
   connect(context: { emit(event: unknown): void; readonly signal: AbortSignal; readonly secrets: Readonly<Record<string, string>> }): Promise<void>;
 }
 
+/** What the runtime needs of a kept source: its compiled shape and the data before anything was kept. */
+export interface KeptInternals {
+  readonly kind: "kept";
+  readonly schema: ObjectSchema;
+  readonly initial: unknown;
+}
+
 /** What the runtime knows of a source beyond the authoring API. */
-export type SourceInternals = PolledInternals | FeedInternals;
+export type SourceInternals = PolledInternals | FeedInternals | KeptInternals;
 
 /** What an expected change carries for the runtime: its source and its change. */
 export interface ExpectedChangeInternals {
@@ -49,13 +59,13 @@ const expectedChanges = new WeakMap<object, ExpectedChangeInternals>();
 /**
  * The runtime's view of a source.
  *
- * @param source - A source made by `defineSource` or `defineFeed`.
+ * @param source - A source made by `defineSource`, `defineFeed` or `defineKeptSource`.
  * @returns Its internals.
- * @throws TypeError for an object no `define…Source` made.
+ * @throws TypeError for an object none of them made.
  */
 export function sourceInternals(source: Source<unknown>): SourceInternals {
   const found = sources.get(source);
-  if (found === undefined) throw new TypeError(`${JSON.stringify(source.name)} is not a source made by defineSource or defineFeed.`);
+  if (found === undefined) throw new TypeError(`${JSON.stringify(source.name)} is not a source made by defineSource, defineFeed or defineKeptSource.`);
   return found;
 }
 
@@ -98,7 +108,7 @@ function sourceFace<Data>(name: string, shape: DataShape, secrets: readonly stri
  * @public
  */
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. */
   readonly name: string;
   /** The shape of the data each fetch resolves to; data outside it is a failed fetch. */
   readonly shape: Shape;
@@ -152,11 +162,18 @@ export interface ConnectContext<Shape extends DataShape, Secret extends string =
  * @public
  */
 export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. */
   readonly name: string;
   /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
   readonly shape: Shape;
-  /** How many of the latest events the deck keeps, oldest dropped first; a whole number, at least 1. */
+  /**
+   * How many of the latest events the deck keeps, oldest dropped first; a
+   * whole number, at least 1. The deck keeps them in memory only: they
+   * survive a replug, and are lost at a push, a plugin restart and a
+   * reinstall, when the feed starts again from its next event. Data that
+   * must survive those is a kept source (`defineKeptSource`), which
+   * survives a replug, a push, a restart and a reinstall.
+   */
   readonly keep: number;
   /**
    * The names of the secrets the connection needs, such as an API key. Each
@@ -258,5 +275,73 @@ export function defineFeed<const Shape extends DataShape, const Secret extends s
     secrets: spec.secrets ?? [],
     connect: (context) => spec.connect(context),
   });
+  return source;
+}
+
+/**
+ * A kept source as its author writes it, for {@link defineKeptSource}.
+ *
+ * @typeParam Shape - The shape of the data, inferred from `shape` so that
+ * `initial`, an expected change and `write` are checked against it.
+ *
+ * @public
+ */
+export interface KeptSourceSpec<Shape extends DataShape> {
+  /**
+   * The kept source's name: 1 to 64 letters and digits, starting with a
+   * letter. Unique within a deck among every source, feed and kept source:
+   * `mountDeck` refuses two with one name. It also names the file the
+   * plugin keeps the data in, so renaming it starts from `initial`.
+   */
+  readonly name: string;
+  /**
+   * The shape of the data. A write outside it is refused. Data kept by an
+   * earlier version of the deck that no longer fits is set aside, and the
+   * kept source starts from `initial`; the deck logs that it did, and why.
+   */
+  readonly shape: Shape;
+  /** The data before anything has been kept: a stopped timer, no level saved. */
+  readonly initial: DataOf<Shape>;
+}
+
+/**
+ * Define a kept source: world data the deck keeps itself, because no app
+ * holds it. Actions write it, and it survives a replug, a plugin restart, a
+ * push and a reinstall; see {@link KeptSource} for what survives what, and
+ * where the plugin keeps it.
+ *
+ * @example
+ * ```ts
+ * export const focus = defineKeptSource({
+ *   name: "focus",
+ *   shape: { "endsAt?": "date" },
+ *   initial: { endsAt: undefined },
+ * });
+ * export const { startFocus } = defineActions({
+ *   startFocus: action((_: { endsAt: Date }) => undefined, {
+ *     expect: ({ endsAt }) => focus.patch(() => ({ endsAt })),
+ *   }),
+ * });
+ * ```
+ *
+ * @param spec - Its name, shape and initial data.
+ * @returns The kept source, for `view.data`, an action's `expect`, and a
+ * run's or fetch's `read` and a run's `write`.
+ * @throws RangeError for a malformed name or shape, or an `initial`
+ * outside the shape.
+ *
+ * @public
+ */
+export function defineKeptSource<const Shape extends DataShape>(spec: KeptSourceSpec<Shape>): KeptSource<DataOf<Shape>> {
+  if (!SECRET_NAME.test(spec.name)) {
+    throw new RangeError(`A kept source is named ${JSON.stringify(spec.name)}; its name is 1 to 64 letters and digits, starting with a letter, such as "focus", because it also names the file the data is kept in.`);
+  }
+  const schema = schemaFor(spec.shape);
+  const violations = schemaViolations(schema, spec.initial);
+  if (violations.length > 0) {
+    throw new RangeError(`Kept source ${JSON.stringify(spec.name)} has an initial value outside its shape: ${violations.join("; ")}`);
+  }
+  const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape, []) as KeptSource<DataOf<Shape>>;
+  sources.set(source, { kind: "kept", schema, initial: spec.initial });
   return source;
 }

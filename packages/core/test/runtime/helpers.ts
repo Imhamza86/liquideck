@@ -68,6 +68,18 @@ export interface RecordingWorld {
   /** Every connection asked for, in order; none ever settles. */
   readonly connected: Feed<unknown>[];
   /**
+   * What the world keeps for each kept source, by name, as plain JSON: what
+   * `kept` answers and `keep` replaces. A test puts what was kept before
+   * the deck mounts here.
+   */
+  readonly stored: Map<string, unknown>;
+  /** Every save the deck asked for, in order: the kept source's name and the plain JSON. */
+  readonly saves: { readonly source: string; readonly data: unknown }[];
+  /** How many times the deck asked what is kept, by kept source name. */
+  readonly keptReads: Map<string, number>;
+  /** Why reading what is kept fails, and why keeping fails; `undefined` while each works. */
+  readonly failing: { read: string | undefined; save: string | undefined };
+  /**
    * Answer every open fetch of a source with data, as the world would.
    *
    * @throws Error when no fetch of the source is open: the deck fetches again one cadence after an answer.
@@ -78,16 +90,25 @@ export interface RecordingWorld {
 /**
  * A world that records what the deck asks of it and answers only when the
  * test says: the runtime's own tests see the deck's side of each exchange.
+ * What it keeps for kept sources it holds in memory and answers at once.
  */
 export function recordingWorld(): RecordingWorld {
   const runs: RecordedRun[] = [];
   const fetched: Source<unknown>[] = [];
   const connected: Feed<unknown>[] = [];
   const open = new Map<Source<unknown>, ((data: unknown) => void)[]>();
+  const stored = new Map<string, unknown>();
+  const saves: { readonly source: string; readonly data: unknown }[] = [];
+  const keptReads = new Map<string, number>();
+  const failing: { read: string | undefined; save: string | undefined } = { read: undefined, save: undefined };
   return {
     runs,
     fetched,
     connected,
+    stored,
+    saves,
+    keptReads,
+    failing,
     answer: (source, data) => {
       const waiting = open.get(source) ?? [];
       if (waiting.length === 0) throw new Error(`No fetch of ${source.name} is open to answer.`);
@@ -106,6 +127,17 @@ export function recordingWorld(): RecordingWorld {
       connect: (source) => {
         connected.push(source);
         return new Promise(() => undefined);
+      },
+      kept: (source) => {
+        keptReads.set(source.name, (keptReads.get(source.name) ?? 0) + 1);
+        if (failing.read !== undefined) return Promise.reject(new Error(failing.read));
+        return Promise.resolve(stored.get(source.name));
+      },
+      keep: (source, data) => {
+        if (failing.save !== undefined) return Promise.reject(new Error(failing.save));
+        saves.push({ source: source.name, data });
+        stored.set(source.name, data);
+        return Promise.resolve();
       },
     },
   };

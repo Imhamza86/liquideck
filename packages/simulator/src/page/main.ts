@@ -5,7 +5,10 @@
  * dev server set up, mounts it in the live world, so the deck shows the
  * user's real data and its presses reach the user's real apps, and draws it
  * into the page. The sources read the secrets they declare by asking the
- * dev server, which reads the user's store. A deck the runtime refuses at
+ * dev server, which reads the user's store. The live world is given no
+ * kept-data storage, so the deck's kept sources are held in memory for the
+ * page's life and a reload starts each from its `initial`: a preview never
+ * shares, or overwrites, what the plugin keeps. A deck the runtime refuses at
  * mount is shown as its refusal, where an author looking at the page reads
  * it. A user project contributes only the deck; everything on this page
  * belongs to the simulator.

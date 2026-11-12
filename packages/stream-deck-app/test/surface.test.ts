@@ -41,7 +41,7 @@ import { between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } fr
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
 
-/** A world that records runs and answers nothing. */
+/** A world that records runs and answers nothing; it has nothing kept and accepts keeping. */
 function recording(): { readonly world: World; readonly fired: string[] } {
   const fired: string[] = [];
   return {
@@ -53,6 +53,8 @@ function recording(): { readonly world: World; readonly fired: string[] } {
       },
       fetch: () => new Promise(() => undefined),
       connect: () => new Promise(() => undefined),
+      kept: () => Promise.resolve(undefined),
+      keep: () => Promise.resolve(),
     },
   };
 }
@@ -290,7 +292,7 @@ describe("frames", () => {
   it("draw when the world answers, which the deck tells the surface", async () => {
     let answer: (data: { n: number }) => void = () => undefined;
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const world: World = { perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined) };
+    const world: World = { perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined), kept: () => Promise.resolve(undefined), keep: () => Promise.resolve() };
     const { time, app } = host(oneKey(key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)) })), { world });
     const before = app.imageCommands.length;
     answer({ n: 7 });

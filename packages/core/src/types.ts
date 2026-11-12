@@ -83,7 +83,8 @@ export interface ExpectedChange {
 
 /**
  * Where a deck's data comes from, made by `defineSource` (polled on a
- * cadence) or `defineFeed` (pushed to the deck). A source is a definition
+ * cadence), `defineFeed` (pushed to the deck) or `defineKeptSource` (kept
+ * by the deck itself, see {@link KeptSource}). A source is a definition
  * and holds no data: a running deck holds what each source last reported,
  * and a control reads it with `view.data(source)`. An action names the
  * change it expects to a source's data with `source.patch`.
@@ -93,7 +94,7 @@ export interface ExpectedChange {
  * @public
  */
 export interface Source<Data> {
-  /** The source's name, as it appears in logs. Unique within a deck: `mountDeck` refuses two sources or feeds with one name. */
+  /** The source's name, as it appears in logs. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. */
   readonly name: string;
   /** The shape of its data, exactly as the source was defined with it, for tools that make data. */
   readonly shape: DataShape;
@@ -135,13 +136,80 @@ export type Stamped<Event> = Event & { readonly at: Date; readonly seq: number }
 
 /**
  * A source that is pushed to rather than polled. Its data is the last
- * `keep` events, oldest first.
+ * `keep` events, oldest first. Those events are held in memory only: a
+ * replug keeps them, but a push, a plugin restart or a reinstall loses
+ * them, and the deck starts again from the next event. Data that must
+ * survive those is a {@link KeptSource}.
  *
  * @public
  */
 export interface Feed<Event> extends Source<readonly Stamped<Event>[]> {
   /** Carries the event's type; never set. */
   readonly __event?: Event;
+}
+
+/**
+ * World data the deck keeps itself, because no app holds it: when a timer
+ * ends, which process is the deck's, a level to restore. Made by
+ * `defineKeptSource`. A key reads it with `view.data` like any source. Only
+ * actions change it: an action's expected change (`patch`) is written at
+ * the press, and a run writes with its context's `write`. It is never
+ * fetched, so it has no cadence and no secrets. It is stale only when what
+ * the deck holds may not be what is kept: it could not be read, or the
+ * last save failed.
+ *
+ * What survives what: it survives a replug, a plugin restart, a push and a
+ * reinstall, unlike a {@link Feed}'s kept events, which a push, a restart
+ * or a reinstall loses. The runs that were writing it do not survive a restart.
+ *
+ * The plugin keeps each in
+ * `~/.local/state/liquideck/<profile name>/<name>.json`, the data as JSON
+ * with dates as ISO strings and an undefined optional field left out,
+ * replaced whole on each save. The folder is keyed by the deck's profile
+ * name, so a renamed profile starts again from `initial`, and the old
+ * folder is left on disk. Other tools may read the file; the deck reads it
+ * only when it starts and never watches it, so its next save overwrites an
+ * outside edit. The test deck and the browser simulator keep it in memory.
+ *
+ * @example
+ * ```ts
+ * export const focus = defineKeptSource({
+ *   name: "focus",
+ *   shape: { "endsAt?": "date" },
+ *   initial: { endsAt: undefined },
+ * });
+ * // A key: read: (view) => view.data(focus).value?.endsAt
+ * ```
+ *
+ * @typeParam Data - The data kept.
+ *
+ * @public
+ */
+export interface KeptSource<Data> extends Source<Data> {
+  /**
+   * What an action changes this kept source to. The deck writes the change
+   * when it performs the action, at the press, before the run starts. It
+   * takes the change back, writing the value from before the press, if the
+   * run fails or is superseded in an exclusive group before the run has
+   * written this kept source itself, unless something else wrote it in
+   * the meantime. Until then, readings are `expected`. Nothing is taken
+   * back when the deck stops.
+   *
+   * @example
+   * ```ts
+   * export const { pauseFocus } = defineActions({
+   *   pauseFocus: action((_left: number) => undefined, {
+   *     expect: (left) => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: left })),
+   *   }),
+   * });
+   * ```
+   *
+   * @param change - The kept data in, the kept data out; pure.
+   * @returns The expected change, for an action's `expect`.
+   */
+  patch(change: (data: Data) => Data): ExpectedChange;
+  /** Carries the kept data's type and marks a kept source; never set. */
+  readonly __kept?: Data;
 }
 
 /**
@@ -179,10 +247,17 @@ export interface Reading<Data> {
    * The last refresh failed, or a feed is not connected. If the first fetch
    * fails, `value` is still `undefined` and `stale` is `true`; having no
    * value does not imply that the source is healthy. While the first fetch
-   * is pending, `stale` is `false`.
+   * is pending, `stale` is `false`. A kept source is stale only when it
+   * could not be read, or the last save of what it holds failed.
    */
   readonly stale: boolean;
-  /** An expected change is laid over the data: an action performed, by a press or by `perform`, said what it will change, and no report fetched after the action finished has replaced it yet. */
+  /**
+   * An expected change is laid over the data: an action performed, by a
+   * press or by `perform`, said what it will change, and no report fetched
+   * after the action finished has replaced it yet. For a kept source, the
+   * change is already kept, and could still be taken back: its run has not
+   * worked, failed, been superseded or written the kept source itself.
+   */
   readonly expected: boolean;
   /**
    * The secret the source could not be fetched or connected without, while

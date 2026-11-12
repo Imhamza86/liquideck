@@ -10,7 +10,7 @@
  * The runtime reaches an action's run, expected change and group through
  * {@link doTarget}, which is not part of the authoring API.
  */
-import type { Do, Effects, ExpectedChange } from "./types.js";
+import type { Do, Effects, ExpectedChange, KeptSource } from "./types.js";
 
 /**
  * What an action's `run` is given.
@@ -32,6 +32,37 @@ export interface RunContext<Secret extends string> {
    * method, so a run can take it apart from the context: `(_, { after })`.
    */
   readonly after: (ms: number, options?: { readonly exact?: boolean }) => Promise<void>;
+  /**
+   * What a kept source holds now, including changes presses have already
+   * written (this run's own included). Waits for the kept data to load.
+   * Rejects when it could not be read, after trying again, or for a source
+   * that is not a kept source. A property, like `after`.
+   *
+   * @example
+   * ```ts
+   * unmute: action(async (_: undefined, { read }) => {
+   *   await setInputLevel((await read(micLevel)).level ?? 75);
+   * }),
+   * ```
+   */
+  readonly read: <Data>(source: KeptSource<Data>) => Promise<Data>;
+  /**
+   * Change a kept source from inside the run: `change` is applied to what
+   * is kept at that moment, and the result is held and saved. Resolves
+   * once the save has settled; a failed save leaves the value held and
+   * the kept source stale, and does not reject. Rejects when `change`
+   * throws or its result is outside the shape, writing nothing, and when
+   * the kept source could not be read. Writing the kept source ends the
+   * take-back of this run's own expected change to it. A property, like
+   * `after`.
+   *
+   * @example
+   * ```ts
+   * // after each tick of the follow-the-sun loop that reached a light
+   * await write(sun, () => ({ on: true, tickedAt: at }));
+   * ```
+   */
+  readonly write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => Promise<void>;
 }
 
 /**
@@ -77,8 +108,10 @@ export interface ActionOptions<Payload> {
    * The change to the data the run makes when it works, made with
    * `Source.patch`. It is laid over the data from the press until the first
    * report fetched after the run finished, and dropped at once if the run
-   * fails or is superseded in an exclusive group. Left out, the deck shows
-   * the world's data unchanged while the run is open.
+   * fails or is superseded in an exclusive group. For a kept source it is
+   * written at the press instead, and taken back if the run fails or is
+   * superseded (see `KeptSource.patch`). Left out, the deck shows the
+   * world's data unchanged while the run is open.
    *
    * @param payload - What the action was called with.
    * @returns One expected change, or several for several sources.

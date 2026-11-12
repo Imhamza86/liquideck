@@ -31,15 +31,17 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, at, defineDeck, dial, key, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, dial, key, liveWorld, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 
-/** A world nothing comes back from: runs resolve to nothing, fetches and connections stay open. */
+/** A world nothing comes back from: runs resolve to nothing, fetches, connections and kept-data reads stay open, and keeping is accepted. */
 const nowhere: World = {
   perform: () => Promise.resolve(undefined),
   fetch: () => new Promise(() => undefined),
   connect: () => new Promise(() => undefined),
+  kept: () => new Promise(() => undefined),
+  keep: () => Promise.resolve(),
 };
 
 /** The width of one strip slice on the + XL, in natural px: the swipe threshold. */
@@ -253,14 +255,14 @@ const twoPages = () =>
   });
 
 /** Mount a deck into a stand-in page, with the clock and timers in the test's hands. */
-function shown(deck: Deck, width = 1600) {
+function shown(deck: Deck, width = 1600, world: World = nowhere) {
   const doc = new FakeDocument();
   doc.documentElement.clientWidth = width;
   const root = doc.createElement("main");
   const time = fakeTime();
   const logged: string[] = [];
   const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
-    world: nowhere,
+    world,
     now: time.now,
     setTimer: time.setTimer,
     log: (line) => { logged.push(line); },
@@ -302,8 +304,8 @@ function shown(deck: Deck, width = 1600) {
 }
 
 /** {@link shown}, with the install played and the first frame drawn. */
-function installed(deck: Deck, width?: number) {
-  const viewer = shown(deck, width);
+function installed(deck: Deck, width?: number, world?: World) {
+  const viewer = shown(deck, width, world);
   viewer.time.flush();
   return viewer;
 }
@@ -503,6 +505,37 @@ describe("the deck viewer", () => {
     time.advance(1_000);
     expect(keyAt(0, 0).style["backgroundImage"]).toBe(before);
     expect(devicePage()).toBe("a");
+  });
+});
+
+describe("the deck viewer's kept sources", () => {
+  const tally = defineKeptSource({ name: "tally", shape: { n: "integer" }, initial: { n: 0 } });
+  const { bumpTally } = defineActions({ bumpTally: action(() => undefined, { expect: () => tally.patch(({ n }) => ({ n: n + 1 })) }) });
+  const counting = () =>
+    defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("a", [at(0, 0, key({ read: (view) => view.data(tally).value?.n, show: (n) => <Words text={n === undefined ? "loading" : String(n)} />, tap: bumpTally() }))])],
+    });
+
+  /** Let the world's promises settle, then move the clock a second on, past the image budget, so the redraw is drawn. */
+  async function settle(viewer: ReturnType<typeof installed>): Promise<void> {
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    viewer.time.advance(1_000);
+  }
+
+  // The page's live world has no kept storage (design §3 and question 3): it
+  // holds kept data in memory for the page's life, and a reload starts over.
+  it("holds kept data in memory for the page's life, as the page's live world does: a press writes it, and a new page starts from initial", async () => {
+    const first = installed(counting(), undefined, liveWorld());
+    await settle(first);
+    expect(textOn(first.key(0, 0))).toBe("0");
+    first.press(first.key(0, 0));
+    await settle(first);
+    expect(textOn(first.key(0, 0))).toBe("1");
+    first.viewer.stop();
+    const reloaded = installed(counting(), undefined, liveWorld());
+    await settle(reloaded);
+    expect(textOn(reloaded.key(0, 0))).toBe("0");
   });
 });
 
