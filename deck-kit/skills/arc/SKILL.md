@@ -23,7 +23,7 @@ Each fact has one place to live, the curator's source file: the shape and the
 actions where they are defined, and the cadence as an exported
 `<APP>_CADENCE_MS` that the source's `cadenceMs` reads. The designer imports
 what it needs from there and never restates a number. A test that waits for a
-fetch advances by the exported cadence, so it cannot disagree with the source.
+fetch uses `live.advanceToFetch(source)`, so it cannot disagree with the source.
 
 The contract is **settled** when the curator's source file is written and
 `pnpm run check` and `pnpm test` are green on it, and the designer starts the keys from that
