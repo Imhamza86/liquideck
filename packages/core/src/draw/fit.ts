@@ -5,20 +5,16 @@
  * word wrap or a character cut for a key.
  *
  * There is no font to measure against in a headless deck, nor in the
- * plugin, so widths are estimated: every glyph is taken as
- * {@link GLYPH_WIDTH_RATIO} of the font size, which holds for the bold sans
- * faces the Stream Deck app draws with. A glyph is a user-perceived
- * character, so an emoji or a flag counts once.
+ * plugin, so widths come from a table: each glyph counts its advance width
+ * in Helvetica Bold, and a glyph the table lacks counts one font size
+ * (./glyph-widths.ts). A glyph is a user-perceived character, so an emoji or
+ * a flag counts once.
  *
  * Words are never broken mid-word. A word too long for a line at the
  * smallest size is cut with `…`, so what a key shows is always the text as
  * written, or a prefix of it ending in `…`.
  */
-
-/**
- * The average width of a glyph relative to the font size.
- */
-export const GLYPH_WIDTH_RATIO = 0.6;
+import { advanceUnits, glyphUnits, graphemes } from "./glyph-widths.js";
 
 /**
  * The distance between two lines' baselines, as a multiple of the font size.
@@ -52,27 +48,18 @@ export interface FittedText {
   readonly fontSize: number;
 }
 
-const segmenter = new Intl.Segmenter();
-
 /**
- * A text's glyphs, as user-perceived characters.
+ * Whether a text of some advance fits a width at a font size. Compared in
+ * thousandths of the font size, so whole-number advances need no rounding;
+ * the epsilon absorbs a width that is a float product.
  *
- * @param text - Any text.
- * @returns Its graphemes in order.
- */
-function graphemes(text: string): readonly string[] {
-  return Array.from(segmenter.segment(text), (segment) => segment.segment);
-}
-
-/**
- * How many glyphs fit on one line of a width at a font size.
- *
- * @param width - The line's width, in pixels.
+ * @param units - The text's advance, in thousandths of the font size.
  * @param fontSize - The font size, in pixels.
- * @returns The number of glyphs, at least one.
+ * @param width - The line's width, in pixels.
+ * @returns Whether the text is no wider than the line.
  */
-function glyphsPerLine(width: number, fontSize: number): number {
-  return Math.max(1, Math.floor(width / (fontSize * GLYPH_WIDTH_RATIO)));
+function fits(units: number, fontSize: number, width: number): boolean {
+  return units * fontSize <= width * 1000 + 1e-6;
 }
 
 /**
@@ -87,16 +74,36 @@ function linesInHeight(height: number, fontSize: number): number {
 }
 
 /**
- * Cut a text to at most a number of glyphs, ending it in `…` when it was cut.
+ * The longest prefix of a text that, ending in `…`, fits a width at a font
+ * size. Always ends in `…`, and is `…` alone when not even one glyph fits
+ * beside it.
  *
  * @param text - One line of text.
- * @param glyphs - The most glyphs it may show, `…` included.
- * @returns The text, or its prefix and `…`.
+ * @param width - The widest it may be, in pixels.
+ * @param fontSize - The font size, in pixels.
+ * @returns The prefix and `…`.
  */
-function truncate(text: string, glyphs: number): string {
-  const all = graphemes(text);
-  if (all.length <= glyphs) return text;
-  return `${all.slice(0, Math.max(0, glyphs - 1)).join("").trimEnd()}${ELLIPSIS}`;
+function ellipsize(text: string, width: number, fontSize: number): string {
+  let kept = "";
+  let units = glyphUnits(ELLIPSIS);
+  for (const glyph of graphemes(text)) {
+    units += glyphUnits(glyph);
+    if (!fits(units, fontSize, width)) break;
+    kept += glyph;
+  }
+  return `${kept.trimEnd()}${ELLIPSIS}`;
+}
+
+/**
+ * Cut a text to a width, ending it in `…` when it was cut.
+ *
+ * @param text - One line of text.
+ * @param width - The widest it may be, in pixels.
+ * @param fontSize - The font size, in pixels.
+ * @returns The text as written when it fits, else its prefix and `…`.
+ */
+function truncate(text: string, width: number, fontSize: number): string {
+  return fits(advanceUnits(text), fontSize, width) ? text : ellipsize(text, width, fontSize);
 }
 
 /**
@@ -124,23 +131,24 @@ export function breakLines(text: string): number {
 }
 
 /**
- * Wrap text at spaces onto lines of at most a number of glyphs. A newline
- * in the text always starts a new line.
+ * Wrap text at spaces onto lines of at most a width. A newline in the text
+ * always starts a new line.
  *
  * @param text - The text to wrap.
- * @param perLine - The most glyphs a line may hold.
- * @returns The lines, and whether some word alone was too long for a line.
+ * @param width - The widest a line may be, in pixels.
+ * @param fontSize - The font size, in pixels.
+ * @returns The lines, and whether some word alone was too wide for a line.
  */
-function wrap(text: string, perLine: number): { readonly lines: readonly string[]; readonly overlong: boolean } {
+function wrap(text: string, width: number, fontSize: number): { readonly lines: readonly string[]; readonly overlong: boolean } {
   const lines: string[] = [];
   let overlong = false;
   for (const paragraph of text.split("\n")) {
     const words = paragraph.split(/\s+/u).filter((word) => word !== "");
     let line = "";
     for (const word of words) {
-      if (graphemes(word).length > perLine) overlong = true;
+      if (!fits(advanceUnits(word), fontSize, width)) overlong = true;
       const candidate = line === "" ? word : `${line} ${word}`;
-      if (line !== "" && graphemes(candidate).length > perLine) {
+      if (line !== "" && !fits(advanceUnits(candidate), fontSize, width)) {
         lines.push(line);
         line = word;
       } else {
@@ -172,17 +180,16 @@ function wrap(text: string, perLine: number): { readonly lines: readonly string[
 export function fitText(text: string, box: TextBox): FittedText {
   const trimmed = withoutTrailingSpace(text);
   for (let fontSize = Math.floor(box.maxSize); fontSize > box.minSize; fontSize -= 1) {
-    const { lines, overlong } = wrap(trimmed, glyphsPerLine(box.width, fontSize));
+    const { lines, overlong } = wrap(trimmed, box.width, fontSize);
     if (!overlong && lines.length <= Math.min(box.maxLines, linesInHeight(box.height, fontSize))) return { lines, fontSize };
   }
   const fontSize = box.minSize;
-  const perLine = glyphsPerLine(box.width, fontSize);
   const allowed = Math.min(box.maxLines, linesInHeight(box.height, fontSize));
-  const { lines } = wrap(trimmed, perLine);
-  const cut = lines.map((line) => truncate(line, perLine));
+  const { lines } = wrap(trimmed, box.width, fontSize);
+  const cut = lines.map((line) => truncate(line, box.width, fontSize));
   if (cut.length <= allowed) return { lines: cut, fontSize };
   const last = cut[allowed - 1] ?? "";
-  return { lines: [...cut.slice(0, allowed - 1), endWithEllipsis(last, perLine)], fontSize };
+  return { lines: [...cut.slice(0, allowed - 1), endWithEllipsis(last, box.width, fontSize)], fontSize };
 }
 
 /**
@@ -190,26 +197,36 @@ export function fitText(text: string, box: TextBox): FittedText {
  * the two would not fit.
  *
  * @param line - The last line kept.
- * @param perLine - The most glyphs a line may hold.
+ * @param width - The widest a line may be, in pixels.
+ * @param fontSize - The font size, in pixels.
  * @returns The line ending in `…`.
  */
-function endWithEllipsis(line: string, perLine: number): string {
-  if (line.endsWith(ELLIPSIS)) return line;
-  const all = graphemes(line);
-  const room = all.length < perLine ? all : all.slice(0, perLine - 1);
-  return `${room.join("").trimEnd()}${ELLIPSIS}`;
+function endWithEllipsis(line: string, width: number, fontSize: number): string {
+  return line.endsWith(ELLIPSIS) ? line : ellipsize(line, width, fontSize);
 }
 
 /**
- * Fit one line of text to a width at a given font size, cut with `…` when it is too long.
+ * A line of text cut to a width with `…`, by the widths the parts fit
+ * text with: Helvetica Bold's, with a glyph it does not know counted one
+ * font size wide. For text a deck draws itself; the parts fit their own.
  *
- * @param text - The line.
- * @param width - The widest it may be, in pixels.
- * @param fontSize - The font size it is drawn at, in pixels.
- * @returns The line, or its prefix and `…`.
+ * @example
+ * ```tsx
+ * <text x={left + 7} y={44} fontSize={16} fontWeight="bold" fill="#ffffff">
+ *   {fitLine(title, { width: blockWidth - 14, fontSize: 16 })}
+ * </text>
+ * ```
+ *
+ * @param text - One line of text.
+ * @param box - The widest the line may be and the font size it is drawn
+ * at, both in device pixels.
+ * @returns The text as written when it fits, otherwise its longest prefix
+ * that fits with `…` after it.
+ *
+ * @public
  */
-export function fitLine(text: string, width: number, fontSize: number): string {
-  return truncate(text, glyphsPerLine(width, fontSize));
+export function fitLine(text: string, box: { readonly width: number; readonly fontSize: number }): string {
+  return truncate(text, box.width, box.fontSize);
 }
 
 /**
@@ -222,6 +239,8 @@ export function fitLine(text: string, width: number, fontSize: number): string {
  * @returns The font size; `minSize` when even that is too large.
  */
 export function lineSize(text: string, width: number, maxSize: number, minSize: number): number {
-  const glyphs = Math.max(1, graphemes(text).length);
-  return Math.max(minSize, Math.min(Math.floor(maxSize), Math.floor(width / (glyphs * GLYPH_WIDTH_RATIO))));
+  const units = advanceUnits(text);
+  const widest = Math.floor(maxSize);
+  const byWidth = units === 0 ? widest : Math.floor((width * 1000 + 1e-6) / units);
+  return Math.max(minSize, Math.min(widest, byWidth));
 }

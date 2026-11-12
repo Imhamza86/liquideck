@@ -299,6 +299,12 @@ export type FieldKind = ScalarKind | "date" | OneOf<string> | DataShape | ListSh
 export type FieldValue<Kind extends FieldKind> = Kind extends OneOf<infer Value> ? Value : Kind extends "integer" | "number" ? number : Kind extends "string" ? string : Kind extends "boolean" ? boolean : Kind extends "date" ? Date : Kind extends readonly [infer Item extends DataShape] ? readonly DataOf<Item>[] : Kind extends DataShape ? DataOf<Kind> : never;
 
 // @public
+export function fitLine(text: string, box: {
+    readonly width: number;
+    readonly fontSize: number;
+}): string;
+
+// @public
 export interface Frame {
     readonly changed: readonly ControlImage[];
     readonly moving: boolean;

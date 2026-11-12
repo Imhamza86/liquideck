@@ -15,7 +15,8 @@
  * - **Glow.** A glow above 0 is a halo: a circle filled with the radial
  *   gradient `halo`, in the part's colour, at the glow as its opacity. A
  *   glow of 0 draws no halo.
- * - **Text.** Text is fitted to its box (./fit.ts), and centred on a line
+ * - **Text.** Text is fitted to its box (./fit.ts) by the widths of Helvetica Bold's
+ *   glyphs, and centred on a line
  *   by offsetting its baseline by {@link BASELINE_OFFSET} of the font size,
  *   not by `dominant-baseline`, which the Stream Deck app may ignore.
  * - **Values.** A part is pure and leaves off what was not given, so two
@@ -280,7 +281,7 @@ export function Icon(props: {
   const mark: readonly Node[] =
     props.mark === undefined || props.mark === ""
       ? []
-      : textBlock({ lines: [fitLine(props.mark, KEY_TEXT_WIDTH, 16)], fontSize: 16 }, cx, KEY_SIZE * 0.1, WHITE);
+      : textBlock({ lines: [fitLine(props.mark, { width: KEY_TEXT_WIDTH, fontSize: 16 })], fontSize: 16 }, cx, KEY_SIZE * 0.1, WHITE);
   return {
     type: "g",
     children: [
@@ -378,7 +379,7 @@ export function Lines(props: {
   const byHeight = textHeight / (1 + Math.max(0, lines.length - 1) * LINE_HEIGHT);
   const maxSize = Math.min(lines.length <= 1 ? 40 : 30, byHeight);
   const fontSize = Math.min(...lines.map((line) => lineSize(line, textWidth, maxSize, 12)), Math.floor(maxSize));
-  const fitted: FittedText = { lines: lines.map((line) => fitLine(line, textWidth, fontSize)), fontSize };
+  const fitted: FittedText = { lines: lines.map((line) => fitLine(line, { width: textWidth, fontSize })), fontSize };
   const tint: readonly Node[] = props.tint === undefined ? [] : [{ type: "rect", width, height, fill: props.tint, opacity: TINT_OPACITY }];
   const bar: readonly Node[] =
     props.bar === undefined
