@@ -217,6 +217,22 @@ now holds the system directories followed by `/opt/homebrew/bin`,
 `/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin`, so a tool there is run by
 name and one installed elsewhere by absolute path.
 
+deck-kit's curator, `the-model` and `build-a-key` now teach kept sources: world
+data no app holds, such as a focus timer's end time, is a `defineKeptSource`
+written by the action's expected change, never a record file the curator makes
+of its own, while data an app already holds stays a source of that app. The
+focus example moved onto one, with tests for what a test deck can show of it
+(a restart as the deck sees it, a replug, a start taken back, a save that
+fails). A run may read and write a kept source through its context (`read`,
+`write`); the test deck keeps kept data in memory and `live.read(source)` shows
+it. In the preview, kept data lasts for the page; the plugin keeps it across
+restarts and hands it over at a push. Owed work after a restart is not taught.
+
+A follow-on is admitted on its own after what the run resolves to; a refusal of
+either never drops the other, and the deck logs a refused follow-on as
+`the follow-on of <action>: …`. deck-kit's structural check also refuses wording
+that has a run return the step waiting on it.
+
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.

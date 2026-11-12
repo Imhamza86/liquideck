@@ -29,6 +29,15 @@ this form, every file of which type-checks.
   fields the keys will show, with their kinds), and a fetch. It names a
   cadence only when the design gives a reason (below).
   `defineFeed` is for data pushed rather than polled.
+- **A kept source, when no app holds the data.** Data that must outlast a
+  press and that no app holds, such as when a focus timer ends, is a
+  `defineKeptSource` with a name, a shape and the `initial` data, and no fetch
+  or cadence. Its actions say what they expect with `source.patch`, which is
+  also what is kept, written at the press. Do not write a record file of the
+  deck's own for it. When an app already holds the data (a task's due date,
+  whether Do Not Disturb is on), it stays a source of that app: a kept copy
+  would disagree with the app the moment the app changed it. The worked
+  example is `src/sources/focus.ts`.
 - **The name.** The name is the word the plugin's log, the test deck's
   `logged` and the deck's refusals use for the source: `omnifocus: OmniFocus
 is not running`. Write it, usually the export's own word. The deck cannot
@@ -476,6 +485,15 @@ export const test = base.extend<{ live: TestDeck }>({
   `live.advanceToNextFetch(source)` moves it to that source's next fetch.
   What falls due happens on the way: expiries and `after`s on the beat,
   fetches and reconnections at their exact moments.
+- **A kept source.** Start the deck as if data had been kept before it started
+  with `serving(source, data)`, as after a plugin restart, and read what the
+  keys show. `live.read(source)` sees what is kept. `live.fail(source, message)`
+  makes a save fail: the deck holds the value, marked stale, because a restart
+  would lose it. `live.replug()` leaves kept data as the deck holds it. The
+  test deck keeps the data in memory, so it shows a replug and a restart as the
+  deck sees them (the data read as the deck starts) but cannot restart the
+  plugin, push a build or reinstall; the TSDoc on `KeptSource` says what
+  survives those.
 - **Actions.** Every action is recorded in `live.fired` and none runs, so
   nothing real is touched. A recorded run stays open, with its expected
   change laid over the data. `live.failRun(action, message)` fails the
@@ -614,6 +632,34 @@ From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
 
     await live.dial(6).press();
     expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", textOpacity: 0.45 });
+  });
+```
+
+From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
+
+```ts
+  test("keeps the end time of a timer that was running before a restart", async () => {
+    const endsAt = new Date("2026-11-02T11:00");
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+
+    expect(restarted.key(0, 3).texts).toContain("20:00");
+    expect(restarted.dial(6).texts).toEqual(["focus 20:00"]);
+  });
+```
+
+A save that fails is shown stale:
+
+From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
+
+```ts
+  test("shows a start stale when its end time could not be kept, so a restart would lose it", async ({ live }) => {
+    await live.fail(focus, "the disk is full");
+    await live.key(0, 3).tap();
+
+    // The timer counts down from the value the deck holds, and the reading says it is not safely kept.
+    expect(live.key(0, 3).texts).toContain("25:00");
+    expect(await live.read(focus)).toMatchObject({ value: { endsAt: new Date("2026-11-02T11:05") }, stale: true });
+    expect(live.logged).toContainEqual(expect.stringContaining("focus: could not be kept: the disk is full"));
   });
 ```
 
