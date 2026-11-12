@@ -10,6 +10,7 @@ import { focusLength } from "../state/focus-length.js";
 import { Meter } from "./meter.js";
 
 const STATUS = {
+  // The stopped grey is this example design's own choice.
   stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
   running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
   paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },

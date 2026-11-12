@@ -644,6 +644,72 @@ export function checkNoMeasurementWords(texts: ReadonlyMap<string, string>): Fin
   return findings;
 }
 
+/**
+ * A grey that is neither black nor white: every channel mid-range and within
+ * a small spread. Such a colour on a text is a choice of the design, not the
+ * palette's text colour.
+ */
+const GREY_HEX = /#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\b/gi;
+
+/** What an example says, beside a grey, to mark it as its own design's choice. */
+const OWN_CHOICE = /\bthis example design's own\b/i;
+
+function isGrey(hex: RegExpMatchArray): boolean {
+  const channels = [hex[1], hex[2], hex[3]].map((channel) => Number.parseInt(channel ?? "0", 16));
+  return channels.every((channel) => channel >= 0x30 && channel <= 0xd0) && Math.max(...channels) - Math.min(...channels) <= 0x10;
+}
+
+/**
+ * Check that a grey in the example project is marked as that design's own
+ * choice. A design's palette sets the colour of every text it does not colour
+ * itself, so an agent that copies an example's grey words copies a choice the
+ * palette never made. A grey is marked by a comment on its line or the line
+ * before saying it is this example design's own.
+ *
+ * @param examples - The example project's files, keyed by path.
+ * @returns One finding per unmarked grey, naming its line.
+ */
+export function checkGreyIsMarked(examples: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of examples) {
+    if (!/\.tsx?$/.test(file) || file.includes("/test/")) continue;
+    const lines = text.split("\n");
+    lines.forEach((line, index) => {
+      if (![...line.matchAll(GREY_HEX)].some(isGrey)) return;
+      if (OWN_CHOICE.test(line) || OWN_CHOICE.test(lines[index - 1] ?? "")) return;
+      findings.push({ file, problem: `line ${String(index + 1)} draws a grey without saying it is this example design's own choice; a design's palette sets the colour of every text the design does not colour itself` });
+    });
+  }
+  return findings;
+}
+
+/**
+ * Check that a text which says a press may be "a list in order" also says the
+ * list does not wait. A list starts each action and moves on, so a step that
+ * must wait for the one before cannot be a later item of it; an agent that
+ * reads "in order" as "one after the other" ends a mode before its keys are
+ * sent.
+ *
+ * @param texts - Plugin markdown keyed by path.
+ * @returns One finding per mention that its paragraph leaves unqualified.
+ */
+export function checkListDoesNotWait(texts: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of texts) {
+    const lines = text.split("\n");
+    lines.forEach((line, index) => {
+      if (!/\ba list (?:of them )?in order\b/i.test(line)) return;
+      let end = index + 1;
+      while (end < lines.length && lines[end] !== "" && !/^\s*- /.test(lines[end] ?? "")) end += 1;
+      const paragraph = lines.slice(index, end).join(" ");
+      if (!/does not wait/i.test(paragraph)) {
+        findings.push({ file, problem: `line ${String(index + 1)} says "a list in order" without saying the list does not wait for each action to finish, or what to do when a later step must wait` });
+      }
+    });
+  }
+  return findings;
+}
+
 /** The plugin as read from disk. */
 export interface PluginFiles {
   readonly manifest: string | undefined;
@@ -772,6 +838,8 @@ export function checkPlugin(files: PluginFiles): Finding[] {
   findings.push(...checkReferences(files.markdown, (path) => files.paths.has(path)));
   findings.push(...checkQuotes(files.markdown, files.examples));
   findings.push(...checkNoMeasurementWords(new Map([...files.markdown, ...files.examples])));
+  findings.push(...checkGreyIsMarked(files.examples));
+  findings.push(...checkListDoesNotWait(files.markdown));
   return findings;
 }
 

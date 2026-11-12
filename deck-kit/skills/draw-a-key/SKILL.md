@@ -29,6 +29,8 @@ also be `"none"` or a gradient. A plain `string` is refused by `fill` and
 `stroke`, so a props type that says `string` does not compile. There is no canvas: anything the parts do not
 draw is drawn as shapes, and even a game is many small positioned shapes.
 
+**Text takes its colour from the design's palette.** A design's palette sets the colour of every text the design does not colour itself, so a text drawn with no colour is the palette's text colour, and the parts draw it that way. Show secondary text (an artist under a title, a count, a stale note) with a label, a smaller size or dimming, never with a colour the design did not name. A grey word in the examples is that example design's own choice, marked as such where it is drawn; copy the habit of leaving the colour out, not the grey.
+
 ## The parts
 
 Draw with the framework's parts first. They follow the paint conventions the
@@ -87,6 +89,7 @@ From [`src/keys/focus.tsx`](../../examples/src/keys/focus.tsx):
 
 ```tsx
 const STATUS = {
+  // The stopped grey is this example design's own choice.
   stopped: { color: "#8e8e93", label: "focus", lit: false, breathe: undefined },
   running: { color: "#5e5ce6", label: "focus", lit: true, breathe: undefined },
   paused: { color: "#5e5ce6", label: "paused", lit: false, breathe: undefined },
