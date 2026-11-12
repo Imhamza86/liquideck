@@ -138,7 +138,8 @@ and the deck logs why:
 focus: what was kept does not fit its shape ($.endsAt: expected a date, got "soon"); starting from its initial value
 ```
 
-At the first write, the old text is moved to `<name>.set-aside.json`,
+At the first write, the old text is moved to `<file name>.set-aside.json`
+(the kept file's name, as above, with `.set-aside` before `.json`),
 replacing an earlier one, so a hand edit or the last value is not lost.
 Nothing on disk changes until that write, so a push that is refused, or a
 version that is never used, leaves the file as it was. There are no

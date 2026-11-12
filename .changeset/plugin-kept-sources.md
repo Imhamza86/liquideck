@@ -3,10 +3,11 @@
 ---
 
 The plugin keeps each kept source in
-`~/.local/state/liquideck/<profile name>/<name>.json`, so its data survives
-a plugin restart, a push, a reinstall and a clean build. Each capital letter
-in the name is written as `_` and the letter in lower case (`Focus` in
-`_focus.json`), so two kept sources whose names differ only by case keep
+`~/.local/state/liquideck/<profile name>/<file name>.json`, so its data
+survives a plugin restart, a push, a reinstall and a clean build. In
+`<file name>`, each capital letter of the kept source's name is written as
+`_` and the letter in lower case (`Focus` in `_focus.json`, `micLevel` in
+`mic_level.json`), so two kept sources whose names differ only by case keep
 separate files even on a disk that ignores case. The folder is keyed by the
 profile name, so a renamed profile starts from `initial`. During a
 push, kept data passes from the old build to the new one when the new one is

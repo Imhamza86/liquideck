@@ -18,7 +18,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { emulateStreamDeckApp, profileLayout, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it } from "vitest";
 
@@ -146,7 +146,8 @@ const { bump, handOver, block, crash, leaveBehind, fireAndForget, blockNatively 
     return undefined;
   }),
   blockNatively: action((_: undefined) => {
-    execSync("/bin/sleep 4");
+    // Blocks this thread in a synchronous call until the release file exists (or the project is gone), however long the deck takes to let go.
+    execSync(${JSON.stringify(`while [ ! -e '${release}' ] && [ -d '${dirname(release)}' ]; do /bin/sleep 0.05; done`)});
     return undefined;
   }),
 });
@@ -558,6 +559,8 @@ it("hands the files over at the two-second bound when the old build is blocked i
   expect((await push(p)).code).toBe(0);
   await shows(running.app, "pushed 1");
   expect(running.logs).toContain("The replaced deck did not confirm it let go of its kept data: The deck worker did not answer released.");
+  // The old build's thread is blocked until here, so reaching the bound is not a matter of how long it happens to sleep.
+  await writeFile(p.release, "");
   running.app.tap({ row: 0, column: 0 });
   await shows(running.app, "pushed 2");
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
