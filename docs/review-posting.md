@@ -180,9 +180,15 @@ PR_AREA="scratch/pr-review/pr-<n>"
 jq -e '
   [.reviews[] | select(.state == "PENDING")] |
   if length != 1 then error("Expected one pending review")
+  elif (.[0].body | type) != "string" or (.[0].body | contains("<!-- code-review:v1") | not)
+  then error("Foreign pending review; keep the findings and tell the supervisor.")
   elif (.[0].body | contains("<!-- code-review:v1 finding:pr-review-pipeline part:1/1 -->") | not)
   then error("Pending code-review draft; keep the findings and tell the supervisor.")
   else true end' "$PR_AREA/pending.json" > /dev/null
+if [ ! -f "$PR_AREA/last-successful-post.json" ]; then
+  printf '%s\n' "Missing saved receipt: $PR_AREA/last-successful-post.json; stop before posting." >&2
+  exit 1
+fi
 jq -e --slurpfile pending "$PR_AREA/pending.json" '
   ($pending[0].reviews | map(select(.state == "PENDING")) | .[0]) as $draft |
   if (.reviewId | type) != "string" or .reviewId != $draft.id
@@ -282,9 +288,10 @@ the command requires one JSON plan with `mode == "dry-run"` and an array of
 On dry-run exit 3, read the plan's `demotions`, note them and continue to the live
 post only after that check passes. The normal poster retains those findings in
 the body's "Not posted inline" section; a symbol's unchanged head line need not
-block the API review. Inspect the full plan and record the demotions beside it. Exit 4 requires a new head's
-fresh material and reviews; exit 5 is a partial-post stop; exit 6 is a foreign-draft
-stop and archive. Unexpected command or validation failures also stop the attempt.
+block the API review. Inspect the full plan and record the demotions beside it.
+Exit 4 requires a new head's fresh material and reviews; exit 5 is a partial-post
+stop; exit 6 is a foreign-draft stop and archive. Unexpected command or validation
+failures also stop the attempt.
 
 If `post.sarif.json` equals the saved `previous-post.sarif.json` at the same head,
 report the existing completed review instead of posting the same results twice.

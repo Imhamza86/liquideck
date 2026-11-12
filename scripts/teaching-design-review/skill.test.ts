@@ -91,7 +91,7 @@ const specialistBody =
   "<!-- code-review:v1 finding:pr-review-pipeline part:1/1 -->\nSummary";
 
 /** Match the porcelain review shape without treating the current head as the saved draft's head. */
-function pendingFixture(body = specialistBody): string {
+function pendingFixture(body: string | null = specialistBody): string {
   return JSON.stringify({
     headRefOid: "b".repeat(40),
     reviews: [{ id: "PRR_saved", state: "PENDING", body }],
@@ -200,6 +200,30 @@ describe("teaching/design review instructions", () => {
     },
   );
 
+  it.each([
+    ["unmarked draft", "Human review"],
+    ["null body", null],
+  ])("identifies a foreign pending review (%s)", async (_name, body) => {
+    const result = await runPostingGuard("<<'COMPARE_BODY'", {
+      "pending.json": pendingFixture(body),
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain("READY_TO_POST");
+    expect(result.stderr).toMatch(/foreign pending review/i);
+    expect(result.stderr).not.toMatch(/pending code-review draft/i);
+  });
+
+  it("identifies a missing saved receipt before comparing summaries", async () => {
+    const result = await runPostingGuard("<<'COMPARE_BODY'", {
+      "pending.json": pendingFixture(),
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain("READY_TO_POST");
+    expect(result.stderr).toMatch(/missing saved receipt/i);
+    expect(result.stderr).not.toContain("Could not open");
+  });
+
+  // Control: a matching receipt remains valid when the draft belongs to an earlier head.
   it("accepts a matching receipt from the draft's previous head", async () => {
     const result = await runPostingGuard("<<'COMPARE_BODY'", {
       "pending.json": pendingFixture(),
@@ -259,6 +283,7 @@ describe("teaching/design review instructions", () => {
     expect(result.stderr).toMatch(/dry-run plan/i);
   });
 
+  // Controls: valid plans continue at exit 0 and exit 3 with demotions.
   it.each([0, 3])(
     "continues from a valid dry-run plan with exit %s",
     async (status) => {
