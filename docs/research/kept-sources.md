@@ -139,7 +139,10 @@ writes it, like every other source.
 - **`<kept source name>`** is the kept source's `name`. So the name follows
   the secret-name rule: 1 to 64 letters and digits, starting with a letter. It
   is then a safe file name and one another tool can type. All six of 032's
-  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`.
+  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`. As
+  built, each capital letter in it is written as `_` and the letter in lower
+  case (`lights_timer.json`), so names that differ only by case keep two
+  files on a disk that ignores case.
 
 **The file holds the data, and only the data**, as the shape describes it:
 `{"endsAt":"2026-11-02T11:05:00.000Z"}`. Dates are ISO 8601 strings in UTC,
@@ -192,7 +195,8 @@ has loaded. The predecessor's one-second grace also waits for it to let go,
 so a save it had under way finishes before it is stopped. The grace stays the
 bound: a predecessor that cannot answer, or whose save outlasts the grace, is
 stopped when it ends, which cuts that save short and can leave its temporary
-file. The shell logs it, and the successor takes the files, removes any such
+file. One blocked in a synchronous call, which stopping cannot cut short, is
+handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
 temporary file before it reads, and loads the value kept before the save.
 
 A refused candidate never held anything, so the running deck's kept data is

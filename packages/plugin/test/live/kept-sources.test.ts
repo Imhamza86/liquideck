@@ -26,6 +26,10 @@ import { packDeck } from "../../src/pack/pack-deck.js";
 import type { ProfileKey } from "../../src/live/live-folder.js";
 import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -55,17 +59,33 @@ interface DeckOptions {
    * are not.
    */
   readonly holdSavesUntil?: string;
+  /**
+   * Once a file exists at `when`, this build's worker reports that it failed
+   * and then blocks in a synchronous call for three seconds, which stopping
+   * the worker cannot cut short. The shell of the blocking process's id is
+   * written to `pid` first, so the test can tell when the block has ended.
+   */
+  readonly failAndBlock?: { readonly when: string; readonly pid: string };
+  /**
+   * When this build is loaded by the plugin's worker, whose home folder is
+   * `home`, it writes `file` and does not finish loading until `until`
+   * exists.
+   */
+  readonly onLoad?: { readonly home: string; readonly file: string; readonly until: string };
 }
 
 /**
- * A deck of four keys. The key at (0, 0) shows the count after a label and
+ * A deck of seven keys. The key at (0, 0) shows the count after a label and
  * adds one when tapped; it shows `loading` while the count loads, and
  * `unavailable` when it cannot be read. The key at (0, 1) starts a run that writes 100, then
  * waits for the file at `release` to exist and writes 200. The key at (0, 2)
  * blocks its worker until the file at `release` exists, so the worker
  * answers nothing meanwhile. The key at (0, 3) ends its worker, as a crash
  * does. The key at (0, 4) starts a run that works at once and leaves behind
- * a timer that writes 999 after it, unawaited.
+ * a timer that writes 999 after it, unawaited. The key at (0, 5) starts a
+ * run that writes 1.5, outside the shape, and does not await it. The key at
+ * (0, 6) blocks its worker in a synchronous call for four seconds, which
+ * stopping the worker cannot cut short.
  */
 function deckSource(label: string, release: string, options: DeckOptions = {}): string {
   const holdSaves = options.holdSavesUntil === undefined ? "" : ts`
@@ -79,13 +99,33 @@ fsPromises.rename = async (from, to) => {
 };
 syncBuiltinESMExports();
 `;
+  const failAndBlock = options.failAndBlock === undefined ? "" : ts`
+import { parentPort } from "node:worker_threads";
+
+if (parentPort !== null) {
+  const watching = setInterval(() => {
+    if (!existsSync(${JSON.stringify(options.failAndBlock.when)})) return;
+    clearInterval(watching);
+    parentPort.postMessage({ type: "failed", reason: "failed while handing over" });
+    execSync(${JSON.stringify(`echo $$ > ${options.failAndBlock.pid}; exec /bin/sleep 3`)});
+  }, 5);
+}
+`;
+  const onLoad = options.onLoad === undefined ? "" : ts`
+if (process.env["HOME"] === ${JSON.stringify(options.onLoad.home)}) {
+  writeFileSync(${JSON.stringify(options.onLoad.file)}, "");
+  while (!existsSync(${JSON.stringify(options.onLoad.until)})) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+`;
   return ts`
-import { existsSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, key, page } from "@liquideck/core";
 ${holdSaves}
 import { count } from "./sources/count.js";
-
-const { bump, handOver, block, crash, leaveBehind } = defineActions({
+${failAndBlock}
+${onLoad}
+const { bump, handOver, block, crash, leaveBehind, fireAndForget, blockNatively } = defineActions({
   bump: action((_: undefined) => undefined, { expect: () => count.patch(({ n }) => ({ n: n + 1 })) }),
   handOver: action(async (_: undefined, { write, signal }) => {
     await write(count, () => ({ n: 100 }));
@@ -101,6 +141,14 @@ const { bump, handOver, block, crash, leaveBehind } = defineActions({
     setTimeout(() => { void write(count, () => ({ n: 999 })); }, 50);
     return undefined;
   }),
+  fireAndForget: action((_: undefined, { write }) => {
+    void write(count, () => ({ n: 1.5 }));
+    return undefined;
+  }),
+  blockNatively: action((_: undefined) => {
+    execSync("/bin/sleep 4");
+    return undefined;
+  }),
 });
 
 const counter = key({
@@ -113,8 +161,10 @@ const handing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["han
 const blocking = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["block"] }), tap: block() });
 const crashing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["crash"] }), tap: crash() });
 const leaving = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["leave behind"] }), tap: leaveBehind() });
+const forgetting = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["fire and forget"] }), tap: fireAndForget() });
+const nativelyBlocking = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["block natively"] }), tap: blockNatively() });
 
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving)])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving), at(0, 5, forgetting), at(0, 6, nativelyBlocking)])] });
 `;
 }
 
@@ -445,14 +495,93 @@ it("gives the next build the files when the old build crashed before the push", 
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}'); });
 }, 30_000);
 
-it("refuses at mount a deck with two kept sources whose names differ only by case, and keeps nothing", async () => {
+it("keeps two kept sources whose names differ only by case in separate files, across a restart", async () => {
   const p = await keptProject();
   await writeFile(join(p.root, "src/sources/count.ts"), `${SOURCE}\nexport const Count = defineKeptSource({ name: "Count", shape: { n: "integer" }, initial: { n: 0 } });\n`);
-  await writeFile(p.deckModule, deckSource("count", p.release).replace("read: (view) => view.data(count),", "read: (view) => (view.data(Count), view.data(count)),").replace('import { count } from "./sources/count.js";', 'import { count, Count } from "./sources/count.js";'));
-  const packed = await packDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "kept-deck" });
-  const running = await start(p, packed.stageDir, packed.deck, { HOME: p.home, PATH }, false);
-  await until(() => { expect(running.logs.join("\n")).toContain('Two sources or feeds are named "Count" and "count", which differ only by case.'); });
+  await writeFile(p.deckModule, deckSource("count", p.release)
+    .replace("count.patch(({ n }) => ({ n: n + 1 }))", "[count.patch(({ n }) => ({ n: n + 1 })), Count.patch(({ n }) => ({ n: n + 10 }))]")
+    .replace('import { count } from "./sources/count.js";', 'import { count, Count } from "./sources/count.js";'));
+  const first = await install(p);
+  first.app.tap({ row: 0, column: 0 });
+  first.app.tap({ row: 0, column: 0 });
+  await shows(first.app, "count 2");
+  await until(async () => {
+    expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}');
+    expect(await text(join(p.state, "kept-deck/_count.json"))).toBe('{"n":20}');
+  });
+  // On a volume that ignores case these are still two files.
+  const names = await readdir(join(p.state, "kept-deck"));
+  expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(2);
+  await first.shell.stop();
+  const second = await start(p, first.stageDir, first.deck);
+  await shows(second.app, "count 2");
+  second.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/_count.json"))).toBe('{"n":30}'); });
+}, 30_000);
+
+it("logs a failed write a run never awaited, and the deck keeps running", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  await shows(running.app, "count 0");
+  running.app.tap({ row: 0, column: 5 });
+  await until(() => { expect(running.logs).toContain("[warn] count: a write from the run of fireAndForget failed: count: a write outside its shape was refused: $.n: expected an integer, got 1.5"); });
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 1");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  expect(running.logs.filter((line) => line.includes("exited") || line.includes("Unhandled"))).toEqual([]);
+}, 30_000);
+
+it("logs a write a run never awaited when HOME names no folder, so every kept source is unreadable, and the deck keeps running", async () => {
+  const p = await keptProject();
+  const running = await install(p, "kept-deck", { HOME: "", PATH });
+  await shows(running.app, "count unavailable");
+  running.app.tap({ row: 0, column: 5 });
+  await until(() => { expect(running.logs.some((line) => line.includes("count: a write from the run of fireAndForget failed: count could not be read: The kept-data store cannot find its folder: HOME is empty."))).toBe(true); });
+  running.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(running.logs.some((line) => line.includes("bump was not performed: count could not be read"))).toBe(true); });
+  expect(running.logs.filter((line) => line.includes("exited") || line.includes("Unhandled"))).toEqual([]);
   expect(existsSync(join(p.state, "kept-deck"))).toBe(false);
+}, 30_000);
+
+// The old build here is blocked in a synchronous call when the push is
+// accepted, which stopping it at its grace cannot cut short, so the
+// two-second bound on waiting for it to let go is reached, and the files
+// are handed over while its thread is still alive. It runs no more deck
+// code once it is stopped, so nothing it does can land after the hand-over.
+it("hands the files over at the two-second bound when the old build is blocked in a synchronous call, and logs it", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  running.app.tap({ row: 0, column: 6 });
+  await writeFile(p.deckModule, deckSource("pushed", p.release));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed 1");
+  expect(running.logs).toContain("The replaced deck did not confirm it let go of its kept data: The deck worker did not answer released.");
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "pushed 2");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+}, 30_000);
+
+it("hands the files over only once an old build that failed during the push has exited", async () => {
+  const p = await keptProject();
+  const failNow = join(p.root, "fail-now");
+  const pidFile = join(p.root, "blocked.pid");
+  await writeFile(p.deckModule, deckSource("count", p.release, { failAndBlock: { when: failNow, pid: pidFile } }));
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  // The new build, once the plugin's worker loads it, tells the old build to
+  // fail, and finishes loading only once the old build is blocked, so the
+  // old build has failed, with its thread still alive, before commitment.
+  await writeFile(p.deckModule, deckSource("pushed", p.release, { onLoad: { home: p.home, file: failNow, until: pidFile } }));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed 1");
+  // The successor loaded only after the old build's thread exited, which it
+  // could do only after its blocking call had ended.
+  const pid = Number((await readFile(pidFile, "utf8")).trim());
+  expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+  expect(running.logs.some((line) => line.includes("failed while handing over"))).toBe(true);
 }, 30_000);
 
 /**

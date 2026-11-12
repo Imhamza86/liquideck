@@ -76,9 +76,14 @@ const RUN_REPORT_MS = 10;
  * Milliseconds a committed replacement waits for its detached predecessor to
  * let go of the kept-data files, finishing the saves it already started. An
  * unresponsive predecessor must not keep its successor's kept sources from
- * loading. A detached predecessor is stopped at its run grace, whose exit
- * ends this wait sooner, so as the shell is wired this bound is a backstop
- * that no push reaches: it holds only for a predecessor that is not stopped.
+ * loading. A detached predecessor is stopped at its one-second run grace,
+ * and its exit usually ends this wait sooner. The bound is reached when its
+ * thread has not exited by then, as while it is blocked in a synchronous
+ * call that stopping cannot cut short: the files are then handed over before
+ * that thread exits, though it runs no more deck code once stopped. A
+ * predecessor that had already failed at commitment is not asked and not
+ * held to this bound: its files are handed over once its retirement has
+ * joined its thread, or given up, which can take up to about ten seconds.
  */
 const RELEASE_MS = 2_000;
 
@@ -201,7 +206,8 @@ class DeckWorker {
    * settled, so a save it had under way finishes before its stop. The grace
    * stays the bound: a generation whose loop is blocked, or whose save takes
    * longer than the grace, is still stopped when it ends, which cuts that
-   * save short and leaves its temporary file for the next holder to remove.
+   * save short and can leave its temporary file for the next holder to
+   * remove.
    *
    * @param shutdown - Ends the grace at once.
    * @param letGo - Resolves once the generation has let go of the kept-data
@@ -826,8 +832,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           detached = undefined;
           // From commitment, the predecessor's kept-data writes are refused.
           // A predecessor that already failed cannot answer; its files are
-          // handed over once its thread has exited, so a save it had issued
-          // cannot land after the successor's first read.
+          // handed over once its retirement has joined its thread, so a
+          // save it had issued cannot land after the successor's first read;
+          // a join that gives up, after about ten seconds, hands them over
+          // regardless.
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
           releasePreparedOutput(stage, mounting);
         });
