@@ -16,8 +16,13 @@
  * - **Outbound**, the surface asks for a `frame()`: the image of every
  *   control whose picture changed since the last frame, and whether
  *   anything is moving. The deck holds the frame budget: a still control is
- *   drawn once; a moving one on the frame tick, or on the beat when more
- *   trees move than the app's image queue takes at the frame rate.
+ *   drawn again only when its tree changes or its animations settle
+ *   elsewhere (a finished one-shot is drawn at its second end); a moving one
+ *   on the frame tick, or on the beat when more trees move than the app's
+ *   image queue takes at the frame rate. The cost of that: a control whose
+ *   motion settles is drawn one extra time, and every still control has its
+ *   tree walked twice per frame (once to ask whether it moves, once for where
+ *   its animations rest).
  *
  * What the running deck holds, and nothing else does:
  *
@@ -50,7 +55,7 @@
 import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { holdsAnimation, isMoving, nextMotionStart } from "./draw/motion.js";
+import { isMoving, nextMotionStart, poseSignature } from "./draw/motion.js";
 import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
@@ -544,13 +549,13 @@ interface ContainerInstance {
  */
 type ControlAt = { readonly kind: "placed"; readonly key: Key } | { readonly kind: "contained"; readonly showing: ContentScope };
 
-/** Whether two places hold the same control, as {@link ControlAt} says. */
 /** The earlier of two optional moments; `undefined` when neither is set. */
 function earliest(a: number | undefined, b: number | undefined): number | undefined {
   if (a === undefined) return b;
   return b === undefined || a <= b ? a : b;
 }
 
+/** Whether two places hold the same control, as {@link ControlAt} says. */
 function sameControl(a: ControlAt, b: ControlAt): boolean {
   switch (a.kind) {
     case "placed":
@@ -628,8 +633,10 @@ interface Cell {
 interface Rendered {
   readonly styled: Node | null;
   readonly layer: Node | null;
-  /** The moment animations were evaluated at, or `undefined` for a still tree. */
+  /** The moment a moving tree was evaluated at, or `undefined` for a still tree. */
   readonly at: number | undefined;
+  /** Where a still tree's animations rested at the clock; empty for a moving tree. */
+  readonly rest: string;
   readonly image: string;
 }
 
@@ -1798,15 +1805,17 @@ class Running {
       const id = controlId(control);
       const last = this.rendered.get(id);
       const moves = isMoving(styled, now) || isMoving(layer, now);
-      // A still tree holding an animation is drawn at the clock too: its animation may hold its second end.
-      const at = moves || holdsAnimation(styled) || holdsAnimation(layer) ? movingAt : undefined;
+      const at = moves ? movingAt : undefined;
+      // A still tree is drawn where motion rests its animations at the clock (a finished
+      // one-shot at its second end); it is redrawn when they rest elsewhere than last time.
+      const rest = moves ? "" : poseSignature(styled, now) + "|" + poseSignature(layer, now);
       let image: string;
-      if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
+      if (last?.styled === styled && last.layer === layer && last.at === at && last.rest === rest) image = last.image;
       else {
-        const moment = at === undefined ? undefined : new Date(at);
+        const moment = new Date(at ?? this.clock);
         const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
         image = svgDataUrl(svg);
-        this.rendered.set(id, { styled, layer, at, image });
+        this.rendered.set(id, { styled, layer, at, rest, image });
       }
       if (this.hidden.has(id)) continue;
       if (this.resend.has(id) || last?.image !== image) {

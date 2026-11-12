@@ -104,15 +104,16 @@ export function nextMotionStart(tree: Node | null, now: Date): number | undefine
 }
 
 /**
- * Whether a tree holds an `animate` node at all, moving or not. A tree that
- * does is drawn at the clock even while still, because a finished or just
- * started animation holds an end other than the first.
+ * Where every animation in a tree rests or moves at a moment, as one string:
+ * what tells a still tree whose animations have since settled elsewhere from
+ * the one drawn before, though neither was moving when it was drawn.
  *
  * @param tree - A finished tree, or `null`.
- * @returns True when some node in it is an `animate` node.
+ * @param now - The deck clock.
+ * @returns The animations' progress in tree order; equal strings draw equal.
  */
-export function holdsAnimation(tree: Node | null): boolean {
-  if (tree === null) return false;
-  if (tree.type === "animate") return true;
-  return (tree.children ?? []).some((child) => typeof child !== "string" && holdsAnimation(child));
+export function poseSignature(tree: Node | null, now: Date): string {
+  if (tree === null) return "";
+  const own = tree.type === "animate" ? `${String(progressAt(tree, now).at)};` : "";
+  return own + (tree.children ?? []).map((child) => (typeof child === "string" ? "" : poseSignature(child, now))).join("");
 }

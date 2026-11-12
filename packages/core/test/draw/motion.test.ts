@@ -1,12 +1,11 @@
 /**
- * When an animation next starts, and whether a tree holds one, read from a
- * finished tree against the deck clock. Moments are hand-written
- * milliseconds; the beat is {@link BEAT_MS} (125 ms) counted from the epoch.
+ * When an animation next starts, read from a finished tree against the deck
+ * clock. Moments are hand-written milliseconds; the beat is {@link BEAT_MS} (125 ms) counted from the epoch.
  */
 import { describe, expect, it } from "vitest";
 
 import { BEAT_MS, exact, type Node } from "../../src/index.js";
-import { holdsAnimation, nextMotionStart } from "../../src/draw/motion.js";
+import { nextMotionStart } from "../../src/draw/motion.js";
 
 /** A clock moment 10 beats (1 250 ms) after the epoch, on a beat. */
 const NOW = new Date(10 * BEAT_MS);
@@ -70,17 +69,5 @@ describe("nextMotionStart", () => {
 
   it("reads every child, not only the first", () => {
     expect(nextMotionStart(group(text, oneShot(3_000, 500)), NOW)).toBe(3_000);
-  });
-});
-
-describe("holdsAnimation", () => {
-  it("is false for no tree and for a tree without animation", () => {
-    expect(holdsAnimation(null)).toBe(false);
-    expect(holdsAnimation(group(text, group(text)))).toBe(false);
-  });
-
-  it("is true for an animation at the root, deep in the tree, and past a first child that has none", () => {
-    expect(holdsAnimation(oneShot(3_000, 500))).toBe(true);
-    expect(holdsAnimation(group(text, group(text, { type: "animate", children: [text] })))).toBe(true);
   });
 });
