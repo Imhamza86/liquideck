@@ -184,14 +184,14 @@ time, the attached generation:
 
 **As built, the candidate waits instead of reading twice.** A build's kept
 data starts unheld, and its reads wait until the shell hands it the files at
-commitment, after the predecessor has finished
-the saves it had under way. So only one build ever reads or writes the files,
-and no second read is needed, but a push shows loading briefly: keys that read
-a kept source replay with no value, and a press that changes one waits,
-`expected`, until the data has loaded. A predecessor that does not let go
-within two seconds is logged, and the successor takes the files regardless.
-The predecessor is stopped only after it has let go, so a save it had under
-way is never cut short.
+commitment, after the predecessor has finished the saves it had under way.
+So only one build ever reads or writes the files, and no second read is
+needed, but a push shows loading briefly: keys that read a kept source replay
+with no value, and a press that changes one waits, `expected`, until the data
+has loaded. The predecessor's one-second grace also waits for it to let go,
+so a save it had under way is never cut short. A predecessor that cannot
+answer is stopped at that grace, the shell logs it, and the successor then
+takes the files.
 
 A refused candidate never held anything, so the running deck's kept data is
 untouched. This is the one part of the design that needs a shell change. It is

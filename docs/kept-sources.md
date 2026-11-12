@@ -109,8 +109,10 @@ way have finished, so it shows the last value the old build kept. So a push
 shows loading briefly: until the files load, which takes moments, keys
 reading a kept source show their loading state. A press made meanwhile that
 changes a kept source waits, its reading `expected`, and applies once the
-data has loaded, never to `initial`. If the old build does not let go within
-two seconds, the new build takes the files anyway, and the plugin logs
+data has loaded, never to `initial`. The old build is stopped only once it
+has let go, within its one-second grace after the push. An old build that
+cannot answer is stopped when that grace ends, the new build then takes the
+files, and the plugin logs
 `The replaced deck did not confirm it let go of its kept data: <why>`. A
 refused push changes nothing: the old build keeps the data, and its writes
 still save.
