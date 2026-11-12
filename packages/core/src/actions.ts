@@ -57,13 +57,13 @@ export interface RunContext<Secret extends string> {
    * ends the take-back of this run's own expected change to it. A
    * property, like `after`.
    *
-   * Writes keep input order with presses. A write made while a press that
-   * came before it still waits, either a press of this run's exclusive
-   * group or one that changes the same kept source, or while an earlier write
-   * to the same kept source is still held, waits as well: unless
-   * it is dropped (below), it lands after that press, and before any later
-   * press of the run's exclusive group or that changes the same kept
-   * source.
+   * Writes keep input order with presses and with each other. A write made
+   * while a press that came before it still waits, either a press of this
+   * run's exclusive group or one that changes the same kept source, or while
+   * an earlier write to the same kept source is still held, waits as well:
+   * unless it is dropped (below), it lands after that press or write, and
+   * before any later press of the run's exclusive group or that changes the
+   * same kept source.
    *
    * A write is dropped, so that it never lands over a newer press or after
    * the deck stopped: nothing is applied or saved. That happens when
