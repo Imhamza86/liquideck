@@ -55,7 +55,9 @@ without an argument for choosing between them cannot guide implementation.
 
 Place every proposed responsibility in data, UI state or the clock, as
 `BRIEF.md` defines them. Count each added part, mode and second way to express an
-existing idea; ask what distinct job earns it. Trace every proposed name to the
+existing idea; ask what distinct job earns it. An added part, mode or second way
+to express an existing idea without a distinct job is an **important**
+`design-model` finding. Trace every proposed name to the
 existing vocabulary by meaning, not spelling, using the API reports and prior
 designs. A name that puts world data in UI state is wrong even if it sounds clear.
 
@@ -77,7 +79,9 @@ For **each** event, require a described test with its starting data and time,
 the event, and the expected picture, action or log. A plausible happy-path test
 does not prove a restart case. A design need not implement its tests yet, but
 must say how they expose its promises, including failure and late work where
-relevant. If an event cannot matter, require the reason rather than a ritual test.
+relevant. Even when an event cannot matter, require a described test that
+demonstrates that claim. The test must show why the event leaves the promised
+behaviour unchanged.
 
 ## Separate decisions from facts still owed (`design-questions`, `design-unverified`)
 

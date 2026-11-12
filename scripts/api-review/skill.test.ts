@@ -19,6 +19,17 @@ describe("the API review's shared capture and posting", () => {
     expect(text).not.toContain("post-review.mjs");
   });
 
+  it("skips a completed same-head API log instead of dispatching a duplicate verdict", async () => {
+    const text = await readFile(SKILL, "utf8");
+    const dispatch =
+      text.split("## 4.")[1]?.split("## 5.")[0]?.replace(/\s+/g, " ") ?? "";
+    expect(dispatch).toContain("same-head");
+    expect(dispatch).toContain("exactly one verdict");
+    expect(dispatch).toContain("api-verdict");
+    expect(dispatch).toContain("skip that reviewer");
+    expect(dispatch).toContain("more than one verdict");
+  });
+
   it("clears only once for a new head, before the first reviewer records", async () => {
     const text = await readFile(POSTING, "utf8");
     const clear = text.indexOf('rm -rf "$AREA"');

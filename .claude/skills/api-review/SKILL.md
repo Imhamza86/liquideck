@@ -52,7 +52,17 @@ install: its review remains read-only. Run the specialist skills sequentially.
 
 ## 4. Dispatch the reviewer
 
-Spawn the `api-reviewer` agent with a prompt of this shape (fill every placeholder):
+In record mode, inspect `findings/api-reviewer.sarif.json` in the validated
+same-head area before dispatch. If it holds exactly one verdict (`api-verdict`),
+skip that reviewer and reuse its complete log and saved Markdown; do not append
+another verdict. With more than one verdict, stop and report inconsistent
+records. A log without a verdict uses the shared interrupted-review retry,
+which archives the area and reruns every required reviewer with fresh material.
+Only dispatch when no log exists in the initialized area. Dry-run mode has no
+recorded log to reuse.
+
+When dispatch is needed, spawn the `api-reviewer` agent with a prompt of this
+shape (fill every placeholder):
 
 > Review the public API change of pull request <n> as `.claude/agents/api-reviewer.md` describes.
 > Material: `<absolute path to material.md>`. Repository root at the pull request's head: `<WORKTREE in record mode, or this checkout if its tree matches the head>`.
@@ -71,7 +81,8 @@ have recorded their verdicts. Do not post API findings separately.
 The shared procedure compares the raw SARIF finding count with the merged count
 before posting, and compares their finding-id sets too. If counts differ or an
 id is absent, the complete raw list goes in the body. It reads pending reviews,
-then relies on the normal poster's marker check on the body and every comment.
+compares the pending summary with its saved successful body, then relies on the
+normal poster's marker check on the body and every comment.
 On exit 6 it keeps the files and informs the supervisor. A pipeline-marked review
 may be replaced at a later head. Only the plugin's poster creates that one pending
 review; code review's operation is unchanged.

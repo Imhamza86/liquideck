@@ -129,8 +129,17 @@ findings on the same line are not lost.
 Run the specialist skills sequentially. Read pending reviews before posting,
 then use the normal poster. It permits replacement when the review body and
 every inline comment carry its marker. Otherwise exit 6 stops the post: keep
-the findings as a file and inform the supervisor. No personal comment tool or
-prior-body comparison is needed; the check establishes marker ownership.
+the findings as a file and inform the supervisor.
+
+Before each live post, compare the pending review's body with the saved body
+of the last successful post, normalizing only line endings and the one trailing
+output newline. Any difference stops the post: keep the findings as files and
+tell the supervisor. Save the posted body per head after every successful post,
+as the shared procedure describes.
+
+An edit inside a pipeline inline comment that keeps the marker is not detected.
+To keep a draft from being replaced, change its summary in any way, or add a
+comment.
 
 The merge gate is every applicable reviewer's clean verdict at the current head
 and green CI. The combined review may still be pending at merge. Mike submits

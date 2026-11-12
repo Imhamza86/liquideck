@@ -386,9 +386,17 @@ gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews
 Inspect pending review bodies for the pipeline marker, then use the normal
 poster. Its ownership check requires the marker in the review and every inline
 comment. An unmarked body or comment causes exit 6: preserve the complete
-findings as a file and inform the supervisor without another post. No personal
-comment tool or prior-body comparison is required. This check establishes
-marker ownership rather than content equality with an earlier draft.
+findings as a file and inform the supervisor without another post.
+
+Before each live post, compare the pending review's body with the saved body
+of the last successful post, normalizing only line endings and the one trailing
+output newline. Any difference stops the post: keep the findings as files and
+tell the supervisor. Save the posted body per head after every successful post,
+as the shared procedure describes.
+
+An edit inside a pipeline inline comment that keeps the marker is not detected.
+To keep a draft from being replaced, change its summary in any way, or add a
+comment.
 
 Sign off only when **every applicable reviewer's verdict is clean at the current
 head and CI is green**. Check each raw verdict, not only the merged summary;

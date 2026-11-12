@@ -154,8 +154,17 @@ its existing directory outside the shared work area.
 
 ## 4. Dispatch each selected reviewer
 
-Dispatch teaching first, then design, when selected. Both record into the same
-fresh work area so neither erases the other's findings. Fill this prompt:
+In record mode, inspect each selected reviewer's log in the validated same-head
+area before dispatch: `findings/teaching-reviewer.sarif.json` uses
+`teaching-verdict`, and `findings/design-reviewer.sarif.json` uses `design-verdict`.
+If the log holds exactly one verdict, skip that reviewer and reuse its complete
+log and saved Markdown; do not append another verdict. With more than one verdict,
+stop and report inconsistent records. A log without a verdict uses the shared
+interrupted-review retry below. Only dispatch reviewers whose logs do not yet
+exist in the initialized area. Dry-run mode has no recorded logs to reuse.
+
+Dispatch teaching first, then design, when selected and still needed. Both record
+into the same shared area so neither erases the other's findings. Fill this prompt:
 
 > Review <PR number> using `.claude/agents/<teaching-reviewer or design-reviewer>.md`.
 > Material: <absolute material path>. Repository: <absolute repository path>.
@@ -186,7 +195,8 @@ compared before every post; if counts differ or an id is absent, the full raw
 list is included in the body.
 
 The shared procedure checks pending reviews before posting. A
-pipeline-marked draft is replaceable at a new head. The normal poster checks the
+pipeline-marked draft is replaceable at a new head after its summary matches the
+saved successful body. The normal poster checks the
 review body and every inline comment; exit 6 stops posting, preserves the files
 and tells the supervisor. Neither skill bypasses that ownership check. Code review is unchanged.
 

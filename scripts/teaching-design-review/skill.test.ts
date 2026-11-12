@@ -1,9 +1,14 @@
 /**
  * Review instructions must preserve a fresh work area, executable evidence and
  * posting boundaries. These checks inspect the commands and finding examples
- * a runner will follow; they never start a reviewer or contact the host.
+ * a runner will follow and execute the body comparison with offline fixtures;
+ * they never start a reviewer or contact the host.
  */
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -70,19 +75,156 @@ describe("teaching/design review instructions", () => {
     expect(lines.some((line) => /\bgh api\b/.test(line))).toBe(false);
   });
 
-  it("uses the normal poster ownership gate without personal comment tooling", async () => {
+  it("uses the normal poster ownership gate without an override", async () => {
     const text = await readFile(
       new URL("../../docs/review-posting.md", import.meta.url),
       "utf8",
     );
-    expect(text).not.toContain(".claude/toolsmith");
-    expect(text).not.toContain("previous-plan.json");
     expect(text).toContain("isPendingReviewFullyOurs");
     expect(text).toContain("exit 6");
     expect(
       commands(text).some((line) => line.includes("--force-recreate")),
     ).toBe(false);
   });
+
+  it("continues from dry-run demotions to the normal post", async () => {
+    const text = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
+    );
+    const prose = text.replace(/\s+/g, " ");
+    expect(prose).toContain(
+      "On dry-run exit 3, read the plan's `demotions`, note them and continue to the live post",
+    );
+    expect(text).toContain("DRY_RUN_EXIT=$?");
+    expect(text).toContain("0|3)");
+    expect(prose).not.toContain(
+      "For exit 3 preserve the invalid-anchor evidence and report a posting error",
+    );
+  });
+
+  it("skips completed same-head teaching and design reviewers before dispatch", async () => {
+    const text = await readFile(SKILL, "utf8");
+    const dispatch =
+      text.split("## 4.")[1]?.split("## 5.")[0]?.replace(/\s+/g, " ") ?? "";
+    expect(dispatch).toContain("exactly one verdict");
+    expect(dispatch).toContain("skip that reviewer");
+    expect(dispatch).toContain("same-head");
+    expect(dispatch).toContain("teaching-verdict");
+    expect(dispatch).toContain("design-verdict");
+    expect(dispatch).toContain("more than one verdict");
+  });
+
+  it("archives the complete blocked PR area with posting files before later initialization", async () => {
+    const text = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
+    );
+    const archive =
+      text.split("### Archive a blocked post")[1]?.split("## ")[0] ?? "";
+    expect(archive).toContain("exit 6");
+    expect(archive.replace(/\s+/g, " ")).toContain(
+      "before any later initialization",
+    );
+    expect(archive).toContain("${BLOCKED_HEAD}");
+    expect(archive).toContain('mv "$PR_AREA" "$ARCHIVE/review"');
+    expect(archive).toContain("posting files");
+    expect(archive).not.toContain("rm -rf");
+  });
+
+  it("requires a distinct job for each added concept and a described test for every lifecycle event", async () => {
+    const text = (
+      await readFile(
+        new URL("../../.claude/agents/design-reviewer.md", import.meta.url),
+        "utf8",
+      )
+    ).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "without a distinct job is an **important** `design-model` finding",
+    );
+    expect(text).toContain(
+      "Even when an event cannot matter, require a described test that demonstrates that claim",
+    );
+    expect(text).not.toContain("rather than a ritual test");
+  });
+
+  it.each(["review-posting", "process", "api-review"])(
+    "%s explains summary protection and the inline-edit limit",
+    async (name) => {
+      const text = (
+        await readFile(
+          new URL(`../../docs/${name}.md`, import.meta.url),
+          "utf8",
+        )
+      ).replace(/\s+/g, " ");
+      expect(text).toContain(
+        "inline comment that keeps the marker is not detected",
+      );
+      expect(text).toContain("change its summary in any way, or add a comment");
+      expect(text).toContain("last successful post");
+      expect(text).toContain("Any difference stops the post");
+    },
+  );
+
+  it("saves the actual posted body per head only after a successful post", async () => {
+    const text = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
+    );
+    expect(text).toContain("posted-${HEAD_SHA}.json");
+    expect(text).toContain("last-successful-post.json");
+    expect(text).toContain("pending-after-post.json");
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "Save the posted body only after an entirely successful post",
+    );
+    const bodyCheck = text.indexOf("<<'COMPARE_BODY'");
+    const live = text.indexOf('post-review.mjs" --sarif', bodyCheck);
+    expect(bodyCheck).toBeGreaterThan(-1);
+    expect(live).toBeGreaterThan(bodyCheck);
+  });
+
+  it.each([
+    ["same body", "Summary\n", "Summary\n", 0],
+    ["transport line endings", "First\nSecond\n", "First\r\nSecond\r\n", 0],
+    ["summary edit", "Summary\n", "Edited summary\n", 1],
+    ["space edit", "Summary\n", "Summary \n", 1],
+    ["additional blank line", "Summary\n", "Summary\n\n", 1],
+    ["missing saved body", undefined, "Summary\n", 1],
+  ])(
+    "the documented body comparison handles %s",
+    async (_name, saved, pending, status) => {
+      const text = await readFile(
+        new URL("../../docs/review-posting.md", import.meta.url),
+        "utf8",
+      );
+      const script = /<<'COMPARE_BODY'\n([\s\S]*?)\nCOMPARE_BODY/.exec(
+        text,
+      )?.[1];
+      expect(script).toBeDefined();
+      if (script === undefined) {
+        return;
+      }
+      const root = mkdtempSync(join(tmpdir(), "review-body-"));
+      try {
+        const home = join(root, "home");
+        mkdirSync(home);
+        const savedPath = join(root, "saved.md");
+        const pendingPath = join(root, "pending.md");
+        if (saved !== undefined) {
+          writeFileSync(savedPath, saved);
+        }
+        writeFileSync(pendingPath, pending);
+        const result = spawnSync(
+          process.execPath,
+          ["--input-type=module", "-", savedPath, pendingPath],
+          { input: script, encoding: "utf8", env: { HOME: home } },
+        );
+        expect(result.status).toBe(status);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("archives the whole interrupted area and reruns every required reviewer at the same head", async () => {
     const posting = await readFile(
