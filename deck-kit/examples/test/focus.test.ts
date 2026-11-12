@@ -7,9 +7,11 @@
  * timer runs.
  */
 import { projectTree } from "@liquideck/core";
+import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect } from "vitest";
-import { test } from "./world.js";
-
+import deck from "../src/deck.js";
+import { focus, startFocus } from "../src/sources/focus.js";
+import { test, MORNING } from "./world.js";
 
 describe("the focus timer", () => {
   test("starts on a tap, and the key and dial 6 count down together", async ({ live }) => {
@@ -32,5 +34,52 @@ describe("the focus timer", () => {
 
     await live.dial(6).press();
     expect(projectTree(live.dial(6).shows)).toMatchObject({ texts: ["paused 25:00"], color: "#5e5ce6", textOpacity: 0.45 });
+  });
+
+  // A kept source survives a replug, a plugin restart, a push and a reinstall
+  // (TSDoc on `KeptSource`). The test deck shows the replug, and a restart as
+  // the deck sees one: what was kept is read when the deck starts. It cannot
+  // restart the plugin, push a build or reinstall, so those stay with the
+  // plugin's own tests.
+  test("keeps the end time across a replug", async ({ live }) => {
+    await live.key(0, 3).tap();
+    expect(live.key(0, 3).texts).toContain("25:00");
+
+    await live.replug();
+    await live.advance(60_000);
+    expect(live.key(0, 3).texts).toContain("24:00");
+    expect((await live.read(focus)).value).toEqual({ endsAt: new Date("2026-11-02T11:05"), pausedLeftMs: undefined });
+  });
+
+  test("keeps the end time of a timer that was running before a restart", async () => {
+    const endsAt = new Date("2026-11-02T11:00");
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+
+    expect(restarted.key(0, 3).texts).toContain("20:00");
+    expect(restarted.dial(6).texts).toEqual(["focus 20:00"]);
+  });
+
+  test("keeps a paused timer's time left across a restart", async () => {
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt: undefined, pausedLeftMs: 600_000 })] });
+
+    expect(restarted.key(0, 3).texts).toContain("10:00");
+  });
+
+  test("takes the end time back when the start fails", async ({ live }) => {
+    await live.key(0, 3).tap();
+    await live.failRun(startFocus, "the chime could not be scheduled");
+
+    expect((await live.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(live.key(0, 3).texts).toContain("25:00");
+  });
+
+  test("shows a start stale when its end time could not be kept, so a restart would lose it", async ({ live }) => {
+    await live.fail(focus, "the disk is full");
+    await live.key(0, 3).tap();
+
+    // The timer counts down from the value the deck holds, and the reading says it is not safely kept.
+    expect(live.key(0, 3).texts).toContain("25:00");
+    expect(await live.read(focus)).toMatchObject({ value: { endsAt: new Date("2026-11-02T11:05") }, stale: true });
+    expect(live.logged).toContainEqual(expect.stringContaining("focus: could not be kept: the disk is full"));
   });
 });

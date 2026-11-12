@@ -41,7 +41,7 @@ The view has three things in it:
     ``label={missingSecret ? `store ${missingSecret.name}` : label}``, so a
     person can tell a missing key from an app that stopped answering. A
     test starts the deck with `missingSecrets: ["mactsApiKey"]` to see it.
-  - Data comes back after a replug, fetched again, not held.
+  - A polled source's data comes back after a replug, fetched again, not held. A kept source's is held (below).
 - **UI state**, `view.state(state)`: anything else the deck must remember.
   Losing all of it on an unplug is acceptable. "Store" is not a word of the
   model: UI state is never business data.
@@ -373,9 +373,28 @@ the same data and cannot disagree. Apply it before writing state. Ask:
 _if the deck is unplugged now, does the world need something undone?_ If
 yes, it is data.
 
+Where the data lives depends on who holds it. If an app already holds it
+(OmniFocus holds a task's due date, Do Not Disturb holds whether it is on),
+it stays a source of that app, and the deck never keeps a copy. If no app
+holds it, such as when a focus timer ends, the deck keeps it itself: a kept
+source, `defineKeptSource({ name, shape, initial })`, written by actions and
+read like any source. The curator does not make a record file of its own for
+it.
+
 From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
 
 ```ts
+/** The timer's record, kept by the deck. A stopped timer is where it starts. */
+export const focus = defineKeptSource({ name: "focus", shape: record, initial: { endsAt: undefined, pausedLeftMs: undefined } });
+```
+
+The actions write it through their expected changes:
+
+From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
+
+```ts
+const expectRecord = (next: FocusRecord) => focus.patch(() => next);
+
 /** The chime, in a group of its own, so the timer's group can chain it. */
 export const { chime } = defineActions({
   chime: action(async () => {
@@ -386,19 +405,18 @@ export const { chime } = defineActions({
 export const { startFocus, pauseFocus, resetFocus } = defineActions(
   { exclusive: true },
   {
-    /** Start, or resume, until `endsAt`; at the end, chime. */
+    /** Start, or resume, until `endsAt`; at the end, chime. The press keeps the end time; the run only waits for it. */
     startFocus: action(
       async ({ endsAt }: { readonly endsAt: Date }, { now, after }) => {
-        await writeRecord({ endsAt, pausedLeftMs: undefined });
         await after(endsAt.getTime() - now.getTime());
         return chime();
       },
       { expect: ({ endsAt }) => expectRecord({ endsAt, pausedLeftMs: undefined }) },
     ),
-    pauseFocus: action((left: number) => writeRecord({ endsAt: undefined, pausedLeftMs: left }), {
+    pauseFocus: action((_left: number) => undefined, {
       expect: (left) => expectRecord({ endsAt: undefined, pausedLeftMs: left }),
     }),
-    resetFocus: action(() => writeRecord({ endsAt: undefined, pausedLeftMs: undefined }), {
+    resetFocus: action(() => undefined, {
       expect: () => expectRecord({ endsAt: undefined, pausedLeftMs: undefined }),
     }),
   },
@@ -458,6 +476,18 @@ nothing yet. It is stale while not connected, and it is empty again after a
 replug, because it has no past to fetch. A shape names each field's kind;
 `oneOf(...)` is a closed set of strings, so a status read from the world is
 typed as its values and a table keyed by it needs no cast.
+
+**A kept source** is `defineKeptSource({ name, shape, initial })`, for world
+data only the deck knows. It is never fetched, so it has no cadence and no
+secrets. An action changes it: its `expect` is written at the press and
+taken back if the run fails, and a run can also `write` it. A key reads it
+with `view.data` like any source, and sees `value`, `stale` and `expected`.
+Its `value` is `undefined` for a moment as the deck starts, while what is
+kept loads, so a key draws that as it draws any missing value. It survives a
+replug, a plugin restart, a push and a reinstall. A run does not survive a
+restart, so only the data is there afterwards. Use one only when no app
+holds the data; data an app holds stays a source of that app. The doc
+comments on `defineKeptSource` and `KeptSource` have the full contract.
 
 **Naming a source's data.** Never restate a source's shape as a type to
 type a fixture, the data a test serves, or a function over the data.
