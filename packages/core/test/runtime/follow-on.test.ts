@@ -2,7 +2,8 @@
  * A follow-on (`ActionDo.whenWorked`) as the runtime performs it: only
  * once the run has worked, after what the run resolves to and admitted apart
  * from it; checked for its pages and action names with the press that holds
- * it, at mount for a press that is a value and when pressed otherwise. Each expected
+ * it, at mount for a value press on a placed control and when pressed
+ * otherwise, but claiming its action names only once it is admitted. Each expected
  * value is written from the TSDoc of `ActionDo.whenWorked`, `Run`, and the
  * refusals listed on `MountedDeck` and `MountOptions.log`.
  *
@@ -106,7 +107,38 @@ describe("a run's follow-on", () => {
     recording.runs[0]?.work(showPage("nowhere"));
     await flush();
     expect(started()).toEqual(["openApp a", "launch c"]);
-    expect(logged).toEqual(['the run of openApp: A follow-on effect shows the page "nowhere", but no page has that name. The pages are "p".']);
+    expect(logged).toEqual(['the run of openApp: What the run resolved to shows the page "nowhere", but no page has that name. The pages are "p".']);
+  });
+
+  it("is performed when a message the run resolves to has a handler that throws: the run has worked, and the throw is logged as the run's", async () => {
+    const broken = state({ initial: 0, on: { bump: (): number => { throw new Error("the handler broke"); } } });
+    const { running, recording, started, logged } = deckWith(openApp("a").whenWorked(launch("c")));
+    tap(running, 0, 0);
+    recording.runs[0]?.work(broken.bump());
+    await flush();
+    expect(started()).toEqual(["openApp a", "launch c"]);
+    expect(logged).toEqual(["the run of openApp: the handler broke"]);
+  });
+
+  describe("never drops what the run resolves to over an action name it shares with it", () => {
+    /** Two different actions, each named chime, as two groups that each define one would make. */
+    const resultChime = defineActions({ chime: action<string>(() => undefined) }).chime;
+    const followOnChime = defineActions({ chime: action<string>(() => undefined) }).chime;
+
+    for (const [spelling, press] of [
+      ["a function", () => openApp("a").whenWorked(followOnChime("follow-on"))],
+      ["a value", openApp("a").whenWorked(followOnChime("follow-on"))],
+    ] as const) {
+      it(`in a press written as ${spelling}: the run's results come first and the follow-on is refused on its own`, async () => {
+        const { running, recording, started, logged } = deckWith(press);
+        tap(running, 0, 0);
+        recording.runs[0]?.work(resultChime("result"));
+        await flush();
+        expect(started()).toEqual(["openApp a", "chime result"]);
+        expect(logged).toHaveLength(1);
+        expect(logged[0]).toMatch(/^the follow-on of openApp: The run of openApp fires an action named "chime", and an effect of the follow-on fires a different action with that name\./);
+      });
+    }
   });
 
   it("waits for its run however long the run takes", async () => {
@@ -184,7 +216,7 @@ describe("a follow-on, checked when its press is admitted", () => {
 
   it("refuses a press written as a function whose follow-on shows a page no page has, before any run starts", () => {
     const { running, started } = deckOf(() => [launch("b"), openApp("a").whenWorked(showPage("nowhere"))]);
-    expect(() => { tap(running, 0, 0); }).toThrow('The key at p 0,0 shows the page "nowhere", but no page has that name.');
+    expect(() => { tap(running, 0, 0); }).toThrow('A follow-on in the key at p 0,0 shows the page "nowhere", but no page has that name.');
     expect(started()).toEqual([]);
   });
 
@@ -192,32 +224,35 @@ describe("a follow-on, checked when its press is admitted", () => {
     const recording = recordingWorld();
     const row = container({ area: { rows: 1, columns: 1 }, shows: () => "open", content: () => [key({ show: () => label("x"), tap: openApp("a").whenWorked(showPage("nowhere")) })] });
     const running = mountDeck(onePage(at(0, 0, row)), { at: MONDAY, world: recording.world });
-    expect(() => { tap(running, 0, 0); }).toThrow('shows the page "nowhere"');
+    expect(() => { tap(running, 0, 0); }).toThrow('A follow-on in the key at p 0,0 shows the page "nowhere"');
     expect(recording.runs).toEqual([]);
   });
 
   it("refuses a press whose follow-on, two deep, fires a different action under a name the deck already fires", () => {
     const other = defineActions({ launch: action<string>(() => undefined) }).launch;
     const { running, started } = deckOf(launch("x"), () => openApp("a").whenWorked(openApp("b").whenWorked(other("c"))));
-    expect(() => { tap(running, 0, 1); }).toThrow('fires an action named "launch"');
+    expect(() => { tap(running, 0, 1); }).toThrow('The key at p 0,0 fires an action named "launch", and a follow-on in the key at p 0,1 fires a different action with that name.');
     expect(started()).toEqual([]);
   });
 
-  it("leaves nothing behind when it refuses the press: no exclusive run is superseded and no action name of the follow-on is claimed", () => {
+  it("leaves nothing behind when it refuses the press: no exclusive run is superseded and no action name of the press or its follow-on is claimed", () => {
     const { leave, rejoin } = defineActions({ exclusive: true }, { leave: action(() => undefined), rejoin: action(() => undefined) });
     const { chime } = defineActions({ chime: action(() => undefined) });
     const otherChime = defineActions({ chime: action(() => undefined) }).chime;
+    const otherRejoin = defineActions({ rejoin: action(() => undefined) }).rejoin;
     const { recording, running, started } = deckOf(
       () => leave(),
       () => rejoin().whenWorked([chime(), showPage("nowhere")]),
       () => otherChime(),
+      () => otherRejoin(),
     );
     tap(running, 0, 0);
     expect(() => { tap(running, 0, 1); }).toThrow('shows the page "nowhere"');
     expect(recording.runs[0]?.request.context.signal.aborted).toBe(false);
-    // The refused press's follow-on claimed no name, so a different action named chime is still free to fire.
+    // The refused press claimed no name, its own or its follow-on's, so a different action named chime, and one named rejoin, are still free to fire.
     tap(running, 0, 2);
-    expect(started()).toEqual(["leave", "chime"]);
+    tap(running, 0, 3);
+    expect(started()).toEqual(["leave", "chime", "rejoin"]);
   });
 });
 
@@ -238,17 +273,27 @@ describe("a follow-on in a press that is a value, read at mount", () => {
     );
   });
 
-  it("refuses a follow-on that shows a page no page has", () => {
+  it("refuses a follow-on that shows a page no page has, naming the follow-on", () => {
     expect(() => mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a").whenWorked(showPage("nowhere")) })), { at: MONDAY, world: recordingWorld().world })).toThrow(
-      'shows the page "nowhere"',
+      'A follow-on in the key at p 0,0 shows the page "nowhere"',
     );
   });
 
   it("refuses a follow-on that fires a different action under a name the press already fires", () => {
     const other = defineActions({ openApp: action<string>(() => undefined) }).openApp;
     expect(() => mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a").whenWorked(other("b")) })), { at: MONDAY, world: recordingWorld().world })).toThrow(
-      'fires an action named "openApp"',
+      'The key at p 0,0 fires an action named "openApp", and a follow-on in the key at p 0,0 fires a different action with that name.',
     );
+  });
+
+  it("refuses two follow-ons, on different keys, that fire different actions under one name, whichever key is read first", () => {
+    const chimeA = defineActions({ chime: action(() => undefined) }).chime;
+    const chimeB = defineActions({ chime: action(() => undefined) }).chime;
+    const mount = (first: Do, second: Do) =>
+      mountDeck(onePage(at(0, 0, key({ show: () => label("x"), tap: first })), at(0, 1, key({ show: () => label("y"), tap: second }))), { at: MONDAY, world: recordingWorld().world });
+    expect(() => mount(openApp("a").whenWorked(chimeA()), openApp("b").whenWorked(chimeB()))).toThrow('fires an action named "chime"');
+    expect(() => mount(openApp("a").whenWorked(chimeA()), chimeB())).toThrow('fires an action named "chime"');
+    expect(() => mount(chimeB(), openApp("a").whenWorked(chimeA()))).toThrow('fires an action named "chime"');
   });
 
   it("accepts a key placed twice whose follow-on only fires actions and shows pages", () => {

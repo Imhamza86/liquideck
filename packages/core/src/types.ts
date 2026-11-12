@@ -42,21 +42,27 @@ export interface ActionDo extends Do {
    * The same action with a follow-on: effects performed once its run has
    * worked, right after what the run resolves to. They wait for the run,
    * where the later items of a list start at once, and they wait however
-   * long the run takes. A follow-on is dropped when the run fails, when the
+   * long the run takes. They wait for the run to work, not for what the run
+   * resolves to: when that is refused, or a message in it throws, the
+   * follow-on is still performed. A follow-on is dropped when the run fails, when the
    * run is superseded in an exclusive group, when the deck stops first, and
    * when the press that holds it is refused, since the run never starts. It
    * may hold anything a press may: messages, `showPage`, and actions, each of
    * which starts a run of its own once this one has worked.
    *
-   * It is checked twice. With the press that holds it, for the pages it
-   * shows and the action names it fires: a bad follow-on refuses the whole
-   * press before any run starts: at mount for a press that is a value on a
-   * placed control, and when it is pressed for one that is a function or
-   * sits in a container's content. Then, once the run has
-   * worked, it is admitted on its own, after what the run resolves to, so
-   * neither can drop the other: a refusal, or a message whose handler throws,
-   * is logged as `the follow-on of <action>: <why>`. A follow-on's actions
-   * appear in a test's `fired` once this run has worked, after this action.
+   * It is checked with the press that holds it, at any depth, for the pages
+   * it shows and the action names it fires. A bad follow-on refuses the whole
+   * press before any run starts, and leaves nothing behind: no run starts, no
+   * exclusive run is superseded, and none of the press's action names is
+   * claimed. A press that is a value on a placed key, dial or strip layer is
+   * checked at mount; one that is a function, or a value in a container's
+   * content, is checked when it is pressed. Once the run has worked, the
+   * follow-on is admitted on its own, after what the run resolves to: its
+   * actions' `expect` is worked out and its action names are claimed then. A
+   * refusal there, or a message handler or `expires` that throws, is logged
+   * as `the follow-on of <action>: <why>` and never drops what the run
+   * resolved to. A follow-on's actions appear in a test's `fired` once this
+   * run has worked, after this action.
    *
    * @example
    * ```ts
@@ -66,7 +72,8 @@ export interface ActionDo extends Do {
    * ```
    *
    * @param effects - The follow-on: one effect, a list in order, or nothing.
-   * A falsy value, as `cond && effect` gives, is nothing, as in a press.
+   * `undefined`, as `session && effect` gives for a `session` that may be
+   * `undefined`, is nothing, as in a press.
    * @returns A `Do` that performs the action and, once its run has worked,
    * the follow-on. It has no `whenWorked` of its own: a follow-on is given once.
    * @throws TypeError when an effect is a value that no action, UI state

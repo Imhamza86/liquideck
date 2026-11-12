@@ -114,7 +114,7 @@ export function action<Payload, Secret extends string = never>(run: Run<Payload,
 
 /**
  * Calling an action with its payload makes an {@link ActionDo}, a `Do`
- * that can carry a follow-on; an action whose run takes no payload (or
+ * that can be given a follow-on; an action whose run takes no payload (or
  * `void`) takes nothing.
  *
  * @public
@@ -247,8 +247,15 @@ function record<Made extends Do>(made: Made, kept: DoRecord): Made {
   return made;
 }
 
-/** Whether a value stands for no effects, as a press reads it: `undefined`, or a falsy value that `cond && effect` gives. */
-const isNothing = (value: unknown): value is undefined | false | null | "" | 0 => value === undefined || value === false || value === null || value === "" || value === 0;
+/** What a press, or a follow-on, reads as no effects: `undefined`, or a falsy value that `cond && effect` gives. */
+export type Nothing = undefined | false | null | "" | 0;
+
+/**
+ * Whether a value stands for no effects, as a press and `whenWorked` both
+ * read it. The one copy of that rule, so a press and a follow-on never
+ * disagree on what is nothing.
+ */
+export const isNothing = (value: unknown): value is Nothing => value === undefined || value === false || value === null || value === "" || value === 0;
 
 /** Whether `effects` is a list: `Array.isArray`, narrowed for a readonly list. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);

@@ -47,7 +47,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { doFollowOn, doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { doFollowOn, doPayload, doTarget, isNothing, type ActionTarget, type DoTarget, type Nothing, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
 import { isMoving } from "./draw/motion.js";
@@ -92,20 +92,25 @@ export interface MountOptions {
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
-   * - a run's follow-on effects (what the run resolves to), refused or
-   *   failing: `the run of <action>: <why>`, where `<why>` is the refusal as
-   *   thrown (an unknown page, or an action name clash with a name the
-   *   deck already fires, which starts with the earlier claimer, or one in the
-   *   set itself, worded "A follow-on effect ...", an action's `expect` throwing or returning an expected
-   *   change no source's `patch` made, a source name clash in an expected
-   *   change), before any of the set is performed, or what a follow-on effect threw
-   *   once the effects ahead of it ran (a message's handler or its state's
+   * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
+   *   where `<why>` is the refusal as thrown (an unknown page, or an action
+   *   name clash with a name the deck already fires, which starts with the
+   *   earlier claimer, or one in the set itself, worded "What the run resolved
+   *   to ...", an action's `expect` throwing or returning an expected change
+   *   no source's `patch` made, a source name clash in an expected change),
+   *   before any of the set is performed, or what an effect of it threw once
+   *   the effects ahead of it ran (a message's handler or its state's
    *   `expires`);
    * - the follow-on a run's `Do` was given with `whenWorked`, refused or
    *   failing once the run has worked: `the follow-on of <action>: <why>`,
-   *   with `<why>` as above (an effect of it is worded "An effect of the
-   *   follow-on ..."). It is admitted on its own, after what the run
-   *   resolves to, so neither drops the other.
+   *   where `<why>` is what its actions' `expect` refused (as in the form
+   *   above), a clash with a different action the deck came to fire under one
+   *   of its action names after its press was admitted, such as what the run
+   *   resolved to (worded "..., and an effect of the follow-on fires a
+   *   different action with that name"), or what an effect of it threw once
+   *   the effects ahead of it ran. Its pages were checked with the press that
+   *   held it, so they are never refused here. It is admitted on its own,
+   *   after what the run resolves to, so neither drops the other.
    *
    * Left out, the console's error stream.
    */
@@ -144,15 +149,14 @@ export interface ShownControl {
  * frames from, and what it may ask of the deck without a control (a
  * source's reading, effects to perform).
  *
- * What a press, `perform`, a run's follow-on effects (what the run
- * resolves to) or the follow-on its `Do` was given with `whenWorked` can
- * refuse or throw: all four go through one path, which has two kinds of
- * failure. A follow-on is checked with the set that holds it, whether the
- * press is a value or a function, for the pages it shows and the action
- * names it fires, at any depth (a value press's are checked at mount; see
- * {@link mountDeck}). Once its run has worked it is admitted again, on its
- * own and after what the run resolves to, so a refusal of either never drops
- * the other.
+ * What a press, `perform`, what a run resolves to, or the follow-on a
+ * run's `Do` was given with `whenWorked` can refuse or throw: all four go
+ * through one path, which has two kinds of failure. A follow-on is checked
+ * with the set that holds it, at any depth, for the pages it shows and the
+ * action names it fires (a value press on a placed key, dial or strip layer
+ * is checked at mount; see {@link mountDeck}). Its action names are claimed
+ * only once its run has worked, when it is admitted on its own, after what
+ * the run resolves to, so a refusal of either never drops the other.
  *
  * Refused before any effect is performed, so none of the set is and none of
  * its action names counts against a later set:
@@ -675,8 +679,7 @@ const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.
  * A press's effects as a list. Besides `undefined`, the nothing a condition
  * yields (`session && focusSession(id)`) is no effect too.
  */
-const effectsOf = (effects: Effects | false | null | "" | 0): readonly Do[] =>
-  effects === undefined || effects === false || effects === null || effects === "" || effects === 0 ? [] : isList(effects) ? effects : [effects];
+const effectsOf = (effects: Effects | Nothing): readonly Do[] => (isNothing(effects) ? [] : isList(effects) ? effects : [effects]);
 
 /** An abort's reason as the error `after` rejects with. */
 const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
@@ -743,13 +746,15 @@ export function heldRuns(deck: MountedDeck): number {
  * layer placed on a page, two pages with one name, two sources or feeds
  * with one name (refused when the second is first read: at mount for every
  * one a control reads while the first frame draws, later for one read only
- * after other data arrived), a page that `start`, a press value or a
- * follow-on in one names but no page has, a key placed twice whose presses,
- * follow-ons included, change UI state or are functions, two different
- * actions with one name (refused at mount among the presses that are values
- * and their follow-ons, and at the first press that fires the second among
- * those that are functions, their follow-ons included), and UI state made
- * while the first frame draws.
+ * after other data arrived), a page that `start`, or a press that is a
+ * value on a placed key, dial or strip layer (its follow-ons included),
+ * names but no page has, a key placed twice whose presses, follow-ons
+ * included, change UI state or are functions, two different actions with
+ * one name (refused at mount among the value presses of placed keys, dials
+ * and the strip layer and their follow-ons; a press that is a function, or
+ * a value in a container's content, is checked when it is pressed,
+ * follow-ons included, and refused at the first press that fires or holds
+ * the second), and UI state made while the first frame draws.
  *
  * @public
  */
@@ -917,24 +922,51 @@ class Running {
   }
 
   /**
+   * Check follow-ons, at any depth, for what can be decided before the run
+   * they wait on has worked: the pages they show, and the action names they
+   * fire against the names the deck already fires and those in `seen`. The
+   * names are checked, never claimed: a follow-on claims its names only when
+   * it is admitted, once its run has worked and after what the run resolved
+   * to, so what the run resolves to never loses a name to it.
+   *
+   * @param followOns - The follow-ons a set or a press holds.
+   * @param who - How a refusal names them: "a follow-on in" the set or press.
+   * @param seen - Names already met in this check, the set's own included; the follow-ons' names are added to it, so a clash among them is refused too.
+   * @throws Error naming the refusal, worded as the follow-on's.
+   */
+  private checkFollowOns(followOns: readonly Do[], who: string, seen: Map<string, ClaimedAction>): void {
+    for (const later of withFollowOns(followOns)) {
+      const target = doTarget(later);
+      if (target.kind === "page") this.refuseUnknownPage(target.page, `${who.charAt(0).toUpperCase()}${who.slice(1)}`);
+      else if (target.kind === "action") this.claimActionName(target, who, seen);
+    }
+  }
+
+  /**
    * What can be decided before anything runs: a value press naming an
    * unknown page, and one key placed twice whose presses could change UI
    * state. A press that is a value is read, the follow-ons of its actions
-   * too: it is refused when it, or a follow-on in it, sends a message, and
-   * its follow-ons' pages and action names are checked as its own are. A
-   * press that is a function cannot be read, so a key placed
+   * too: it is refused when it, or a follow-on in it, sends a message. Its
+   * own pages and action names are checked, and its names claimed; its
+   * follow-ons' pages and names are checked, against every value press's
+   * names and each other's, but not claimed (see `checkFollowOns`).
+   * A press that is a function cannot be read, so a key placed
    * twice may not have one: the refusal is decided here, at mount, never on
    * the device at press time.
    */
   private checkPresses(): void {
+    // Follow-ons are checked once every value press has claimed its own names, so a follow-on meets them whichever control is read first; their own names are only seen, never claimed (see checkFollowOns).
+    const followOns: { readonly effects: readonly Do[]; readonly who: string }[] = [];
     const check = (presses: readonly (Press<unknown> | undefined)[], who: string) => {
       for (const press of presses) {
-        if (press === undefined) continue;
-        for (const effect of valueEffects(press)) {
+        if (press === undefined || typeof press === "function") continue;
+        const effects = effectsOf(press);
+        for (const effect of effects) {
           const target = doTarget(effect);
           if (target.kind === "action") this.claimActionName(target, `${who.charAt(0).toLowerCase()}${who.slice(1)}`, this.actionsByName);
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
+        followOns.push({ effects: effects.flatMap((effect) => doFollowOn(effect)), who: `a follow-on in ${who.charAt(0).toLowerCase()}${who.slice(1)}` });
       }
     };
     for (const [placed, where] of this.places) {
@@ -953,6 +985,8 @@ class Running {
       check([spec.press, spec.hold, spec.tap], `Dial ${number}`);
     }
     if (this.spec.strip !== undefined) check([controlSpec(this.spec.strip).spec.tap], "The strip layer");
+    const seen = new Map<string, ClaimedAction>();
+    for (const { effects, who } of followOns) this.checkFollowOns(effects, who, seen);
   }
 
   // ------------------------------------------------------------ the clock
@@ -1433,7 +1467,7 @@ class Running {
           if (this.stopped) return;
           if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
-          this.performAfterRun(effectsOf(next), "a follow-on effect", `the run of ${run.action}`);
+          this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
           this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
           this.changed();
         },
@@ -1474,7 +1508,7 @@ class Running {
   // ------------------------------------------------------------ performing
 
   /**
-   * Perform one `Do` that `admit` has already passed (both the press path and a run's follow-on effects call it): start a run, send a message, or show a page. `expected` is what `admit` worked out for it.
+   * Perform one `Do` that `admit` has already passed (the press path, what a run resolves to and its follow-on all call it): start a run, send a message, or show a page. `expected` is what `admit` worked out for it.
    */
   private performEffect(effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const target: DoTarget = doTarget(effect);
@@ -1544,13 +1578,15 @@ class Running {
    * earlier in the set), its `expect` must not throw, and the sources its
    * expected change names must not take a name another source or feed already
    * has (or one an earlier effect of the set names). Every follow-on in the
-   * set, at any depth, is checked with it for its pages and action names;
-   * its `expect` waits until it is admitted itself. Only a set that passes
+   * set, at any depth, is checked with it for its pages and action names,
+   * which it does not claim; its names and its `expect` wait until it is
+   * admitted itself, once its run has worked. Only a set that passes
    * records its action names, so a refused set claims none; nothing else is
    * touched either, so a refusal leaves the runtime as it was. Every set of
    * effects (a press's, `perform`'s, and what a run resolves to) is admitted
-   * here. The stopped refusal is reached by presses and `perform`; a run's
-   * follow-on effects never reach it, because a run that settles after `stop`
+   * here, and so is a follow-on, on its own. The stopped refusal is reached
+   * by presses and `perform`; what a run resolves to and its follow-on never
+   * reach it, because a run that settles after `stop`
    * returns before admitting anything.
    *
    * `what` is how a refusal names this set; `claimedAs` is how the deck
@@ -1582,12 +1618,7 @@ class Running {
       }
       return { effect, expected: changes };
     });
-    // Every follow-on in the set, at any depth, is checked now for what can be decided before its run works: the pages it shows and the action names it fires, which it claims with the set. Its expected changes are worked out when it is admitted, once that run has worked.
-    for (const later of withFollowOns(effects.flatMap((effect) => doFollowOn(effect)))) {
-      const target = doTarget(later);
-      if (target.kind === "page") this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
-      else if (target.kind === "action") this.claimActionName(target, what, fresh);
-    }
+    this.checkFollowOns(effects.flatMap((effect) => doFollowOn(effect)), `a follow-on in ${what}`, new Map(fresh));
     for (const [name, claim] of fresh) this.actionsByName.set(name, { ...claim, where: claimedAs });
     return admitted;
   }
