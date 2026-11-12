@@ -25,7 +25,7 @@ in `@liquideck/core` has the full contract.
 The plugin keeps each kept source in one file:
 
 ```
-~/.local/state/liquideck/<profile name>/<kept source name>.json
+~/.local/state/liquideck/<profile name>/<file name>.json
 ```
 
 - `~` is the home folder the plugin's environment names in `HOME`. The

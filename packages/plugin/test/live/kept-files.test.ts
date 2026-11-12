@@ -56,7 +56,7 @@ describe("keptFolder", () => {
 
   it("is the path the guide documents, which says a renamed profile starts from initial", () => {
     const guide = readFileSync(new URL("../../../../docs/kept-sources.md", import.meta.url), "utf8");
-    expect(guide).toContain("~/.local/state/liquideck/<profile name>/<kept source name>.json");
+    expect(guide).toContain("~/.local/state/liquideck/<profile name>/<file name>.json");
     // Compared with its line breaks as spaces, so the guide may be wrapped anew.
     expect(guide.replaceAll(/\s+/g, " ")).toContain("**The folder is keyed by the profile name.** A renamed profile is a new folder: every kept source starts from its `initial` there");
   });

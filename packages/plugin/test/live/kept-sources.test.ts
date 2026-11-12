@@ -545,11 +545,12 @@ it("logs a write a run never awaited when HOME names no folder, so every kept so
 }, 30_000);
 
 // The old build here is blocked in a synchronous call when the push is
-// accepted, which stopping it at its grace cannot cut short, so the
-// two-second bound on waiting for it to let go is reached, and the files
-// are handed over while its thread is still alive. It runs no more deck
+// accepted, which stopping it at its grace cannot cut short, so the push
+// gives up waiting for it to let go instead of hanging, and the files are
+// handed over while its thread is still alive. The test pins that the push
+// completes and logs it within the push timeout, not the length of the bound. It runs no more deck
 // code once it is stopped, so nothing it does can land after the hand-over.
-it("hands the files over at the two-second bound when the old build is blocked in a synchronous call, and logs it", async () => {
+it("gives up waiting, hands the files over and logs it when the old build is blocked in a synchronous call, rather than hanging the push", async () => {
   const p = await keptProject();
   const running = await install(p);
   running.app.tap({ row: 0, column: 0 });
