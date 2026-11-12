@@ -13,8 +13,8 @@
  * @see https://reverse.put.as/wp-content/uploads/2011/09/Apple-Sandbox-Guide-v1.0.pdf for Seatbelt's profile language.
  */
 import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
@@ -269,8 +269,10 @@ describe("the seal's profile and environment", () => {
     await mkdir(run.project, { recursive: true });
     const work = await prepareSealedWork(run, "deck");
     const places = await sealedPlaces(work);
-    const home = homedir();
-    const root = fileURLToPath(new URL("../../", import.meta.url));
+    // The supervisor's home, for this check, is the folder that holds the repository: the check is about what is read under the place the
+    // supervisor lives in, and that place must contain the repository whatever `HOME` the suite runs under (a temporary `HOME` does not).
+    const root = `${await realpath(fileURLToPath(new URL("../../", import.meta.url)))}/`;
+    const home = dirname(root.slice(0, -1));
     const files = [places.node, join(root, "package.json"), ...CHILD_MODULES.map((module) => join(root, module))];
     const underHome = (path: string): boolean => path === home || path.startsWith(`${home}/`);
     const underRun = (path: string): boolean => path === run.dir || path.startsWith(`${run.dir}/`);
