@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { action, at, defineActions, defineSource, key, mountDeck, type Do, type Effects, type MountedDeck } from "../../src/index.js";
+import { action, at, defineActions, defineSource, key, mountDeck, showPage, type Do, type Effects, type MountedDeck } from "../../src/index.js";
 import { MONDAY, flush, label, onePage, recordingWorld, tap, type RecordingWorld } from "./helpers.js";
 
 const fetch = () => Promise.resolve({ n: 0 });
@@ -35,6 +35,9 @@ interface Scenario {
 
 /** The actions' names that reached the world, in order. */
 const performed = (world: RecordingWorld) => world.runs.map((run) => run.request.action);
+
+/** The name of the page `onePage` makes. */
+const PAGE = "p";
 
 const { mark } = defineActions({ mark: action(() => undefined) });
 
@@ -108,7 +111,7 @@ describe.each(deliveries)("a refused set delivered through %s", (delivery) => {
       const s = scenario(delivery, () => [first(), second()]);
       const thrown = await s.deliver();
       if (delivery === "a run's follow-on effects") {
-        expect(s.logged.some((line) => line.startsWith("the run of chain: ") && line.includes(refusal))).toBe(true);
+        expect(s.logged).toContain(`the run of chain: ${refusal}. Give each source and feed its own name.`);
       } else {
         expect(String(thrown)).toContain(refusal);
       }
@@ -148,5 +151,59 @@ describe.each(deliveries)("a refused set delivered through %s", (delivery) => {
       expect(performed(s.world)).not.toContain("mark");
       expect(performed(s.world)).not.toContain("refusing");
     });
+  });
+});
+
+describe("a refused run's follow-on set is logged in one form", () => {
+  it("names the run before an unknown page", async () => {
+    const s = scenario("a run's follow-on effects", () => [showPage("nope")]);
+    await s.deliver();
+    expect(s.logged).toEqual([`the run of chain: A follow-on effect shows the page "nope", but no page has that name. The pages are "${PAGE}".`]);
+    expect(performed(s.world)).toEqual(["chain"]);
+  });
+
+  it("names the run before an action name the deck already fires for a different action", async () => {
+    const { hold } = defineActions({ hold: action(() => undefined) });
+    const { hold: other } = defineActions({ hold: action(() => undefined) });
+    const s = scenario("a run's follow-on effects", () => [other()], [hold()]);
+    tap(s.running, 1, 0);
+    await s.deliver();
+    expect(s.logged).toHaveLength(1);
+    expect(s.logged[0]).toMatch(/^the run of chain: The key at .* fires an action named "hold", and a follow-on effect fires a different action with that name\. /);
+    expect(performed(s.world)).toEqual(["hold", "chain"]);
+  });
+});
+
+describe("a refused press or perform throws what the author's expect threw", () => {
+  class AuthorError extends Error {}
+  const thrownByExpect = new AuthorError("boom");
+  const { throwing, unpatched } = defineActions({
+    throwing: action(() => undefined, { expect: () => { throw thrownByExpect; } }),
+    unpatched: action(() => undefined, { expect: () => [{ source: "weather" }] }),
+  });
+
+  it.each(["a key", "perform"] as const)("rethrows the same error object from %s", (delivery) => {
+    const s = scenario(delivery, () => [throwing()]);
+    let caught: unknown;
+    try {
+      if (delivery === "a key") tap(s.running, 0, 0);
+      else s.running.perform([throwing()]);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(thrownByExpect);
+  });
+
+  it.each(["a key", "perform"] as const)("rethrows the TypeError for an expected change no patch made from %s", (delivery) => {
+    const s = scenario(delivery, () => [unpatched()]);
+    let caught: unknown;
+    try {
+      if (delivery === "a key") tap(s.running, 0, 0);
+      else s.running.perform([unpatched()]);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(TypeError);
+    expect((caught as Error).message).toBe('An expected change for "weather" was not made by its source\'s patch.');
   });
 });

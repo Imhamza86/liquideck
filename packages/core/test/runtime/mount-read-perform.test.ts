@@ -271,7 +271,7 @@ describe("effects and reads at the edges (#257)", () => {
     recording.runs[0]?.work(launch("b"));
     await flush();
     expect(recording.runs.map((run) => run.request.action)).toEqual(["openApp", "launch"]);
-    expect(() => { running.perform(otherLaunch()("c")); }).toThrow("The run of openApp fires an action named \"launch\"");
+    expect(() => { running.perform(otherLaunch()("c")); }).toThrow("A follow-on effect fires an action named \"launch\"");
   });
 
   it("refuses two different actions under one name in one set, performing nothing", () => {

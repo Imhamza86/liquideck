@@ -89,10 +89,11 @@ export interface MountOptions {
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - a run's follow-on effects, refused or failing:
-   *   `the run of <action>: <why>`, where `<why>` is the refusal (an unknown page, an action name
-   *   clash, an action's `expect` throwing or returning an expected change no
-   *   source's `patch` made, a source name clash in an expected change),
-   *   before any of the set is performed, or what a follow-on effect threw
+   *   `the run of <action>: <why>`, where `<why>` is the refusal as
+   *   thrown (an unknown page or an action name clash, worded "A follow-on
+   *   effect ...", an action's `expect` throwing or returning an expected
+   *   change no source's `patch` made, a source name clash in an expected
+   *   change), before any of the set is performed, or what a follow-on effect threw
    *   once the effects ahead of it ran (a message's handler or its state's
    *   `expires`).
    *
@@ -1268,9 +1269,9 @@ class Running {
           const chained = effectsOf(next);
           let admitted: readonly AdmittedEffect[];
           try {
-            admitted = this.admit(chained, `the run of ${run.action}`);
+            admitted = this.admit(chained, "a follow-on effect");
           } catch (error) {
-            this.log(error instanceof Error ? error.message : String(error));
+            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
             this.changed();
             return;
           }
@@ -1355,7 +1356,7 @@ class Running {
    * @returns Each effect with the expected changes its action's `expect`
    * gave (none for an effect that is not an action), worked out once so
    * performing the set does not call `expect` again.
-   * @throws Error naming the refusal and `what`.
+   * @throws Error naming the refusal; what the author's `expect` threw, as it threw it.
    */
   private admit(effects: readonly Do[], what: string): readonly AdmittedEffect[] {
     if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
@@ -1369,16 +1370,12 @@ class Running {
       }
       if (target.kind !== "action") return { effect, expected: [] };
       this.claimActionName(target, what, fresh);
-      try {
-        const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
-        for (const { source } of changes) {
-          this.refuseClashingName(source, namedHere);
-          namedHere.set(source.name, source);
-        }
-        return { effect, expected: changes };
-      } catch (error) {
-        throw new Error(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+      const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
+      for (const { source } of changes) {
+        this.refuseClashingName(source, namedHere);
+        namedHere.set(source.name, source);
       }
+      return { effect, expected: changes };
     });
     for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
     return admitted;
