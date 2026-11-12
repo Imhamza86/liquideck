@@ -92,6 +92,36 @@ describe("recolorWhiteText", () => {
     expect(both.children?.[1]).toStrictEqual({ type: "text", x: 72, y: 72, fill: "#ffd9a0", children: ["20:00"] });
   });
 
+  it("leaves text that takes its white from an enclosing g, and that g, as they were", () => {
+    const inherited: Node = { type: "g", fill: "#ffffff", children: [{ type: "text", x: 0, y: 0, children: ["inherited"] }] };
+    expect(recolorWhiteText(inherited, "#ffd9a0")).toStrictEqual(inherited);
+  });
+
+  it("keeps a translucent white, a near white and gradient-filled text", () => {
+    const kept: Node = {
+      type: "g",
+      children: [
+        { type: "text", x: 0, y: 0, fill: "#ffffff80", children: ["a"] },
+        { type: "text", x: 0, y: 0, fill: "#fffffe", children: ["b"] },
+        { type: "text", x: 0, y: 0, fill: "url(#sheen)", children: ["c"] },
+      ],
+    };
+    expect(recolorWhiteText(kept, "#ffd9a0")).toStrictEqual(kept);
+  });
+
+  it("repaints white written with a full alpha, short or long", () => {
+    const written: Node = { type: "g", children: [{ type: "text", x: 0, y: 0, fill: "#ffff", children: ["a"] }, { type: "text", x: 0, y: 0, fill: "#FFFFFFFF", children: ["b"] }] };
+    expect(recolorWhiteText(written, "#ffd9a0").children).toStrictEqual([
+      { type: "text", x: 0, y: 0, fill: "#ffd9a0", children: ["a"] },
+      { type: "text", x: 0, y: 0, fill: "#ffd9a0", children: ["b"] },
+    ]);
+  });
+
+  it("repaints a white stroke on text as it does a white fill", () => {
+    const outlined: Node = { type: "text", x: 0, y: 0, fill: "#5e5ce6", stroke: "#fff", children: ["a"] };
+    expect(recolorWhiteText(outlined, "#ffd9a0")).toStrictEqual({ type: "text", x: 0, y: 0, fill: "#5e5ce6", stroke: "#ffd9a0", children: ["a"] });
+  });
+
   it("leaves the tree it was given unchanged", () => {
     const before = structuredClone(picture);
     recolorWhiteText(picture, "#ffd9a0");

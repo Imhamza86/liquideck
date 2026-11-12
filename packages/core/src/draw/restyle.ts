@@ -56,9 +56,10 @@ const TEXT_TAGS: ReadonlySet<Node["type"]> = new Set(["text", "tspan"]);
  */
 function repaint(tree: Node, replace: (color: Color) => Color | undefined, where: (node: Node) => boolean = () => true): Node {
   const node: Record<string, unknown> = { ...tree };
+  const repainted = where(tree);
   for (const attribute of PAINT_ATTRIBUTES) {
     const paint: unknown = node[attribute];
-    if (where(tree) && isColor(paint)) {
+    if (repainted && isColor(paint)) {
       const next = replace(paint);
       if (next !== undefined) node[attribute] = next satisfies Paint;
     }
@@ -102,13 +103,18 @@ export function recolorWhite(tree: Node, color: Color): Node {
 }
 
 /**
- * A finished tree with its white text in another colour: the white paint of
- * every `text` and `tspan` becomes `color`. Shapes keep their paint, white or
- * not, as does text in any other colour, so a deck can warm its words and keep
- * its pictures. It is the text-only counterpart of {@link recolorWhite},
- * which repaints white shapes too; to give shapes their own colour as well,
- * apply this first and `recolorWhite` after, since `recolorWhite` also takes
- * any white text still left.
+ * A finished tree with its white text in another colour: white paint set on
+ * a `text` or `tspan` itself becomes `color`. Shapes keep their paint, white
+ * or not, and so does text in any other colour, so a style can warm a key's
+ * text and keep the white of its shapes (an icon, a ring, a bar). Text that
+ * takes its white from an enclosing `g` keeps it, and so does the `g`; the
+ * parts set their text's colour on the `text` node, so every part's white
+ * text changes. White is `#fff`, `#ffffff`, `#ffff` or `#ffffffff` in any
+ * case; a translucent or near white keeps its paint, as does gradient-filled
+ * text. It is the text-only counterpart of {@link recolorWhite}, which
+ * repaints white shapes too; to give shapes their own colour as well, apply
+ * this first and `recolorWhite` after, since `recolorWhite` also takes any
+ * white text still left.
  *
  * @example
  * ```ts
@@ -117,7 +123,7 @@ export function recolorWhite(tree: Node, color: Color): Node {
  *
  * @param tree - The finished tree.
  * @param color - The colour white text becomes.
- * @returns The restyled tree.
+ * @returns A new tree with the white text repainted; `tree` itself is left as it was.
  *
  * @public
  */

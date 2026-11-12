@@ -1,7 +1,7 @@
 /**
  * Warming a tree's white text leaves its shapes alone, as `draw-a-key` shows:
- * `recolorWhiteText(tree, "#ffd9a0")` repaints the words of a `Words` key and
- * not the white of a picture drawn beside them.
+ * `recolorWhiteText(tree, "#ffd9a0")` repaints the text of a `Words` key and
+ * not the white of a shape drawn beside it.
  */
 import { Icon, Words, recolorWhiteText, type Node } from "@liquideck/core";
 import { describe, expect, it } from "vitest";

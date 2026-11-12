@@ -291,8 +291,8 @@ role:
 - The style sees only the finished tree, never a key's props, so it couples
   to no key's prop names. It changes a tree with `recolor` (every paint but
   black and `none`), `recolorWhite` (white paint only), `recolorWhiteText`
-  (white text only, so a style can warm the words and keep every picture's
-  whites: `recolorWhiteText(tree, "#ffd9a0")`) and `dim` (a share of the
+  (white text only, so a style can warm a key's text and keep the white of its
+  shapes: `recolorWhiteText(tree, "#ffd9a0")`) and `dim` (a share of the
   opacity).
 - The style is itself a table by look and role.
 
