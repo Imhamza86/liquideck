@@ -12,12 +12,13 @@
  * @see ../../../../docs/kept-sources.md
  */
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { keptFiles, keptFolder } from "../../src/live/kept-files.js";
+import { RELEASED, keptFiles, keptFolder, keptHome } from "../../src/live/kept-files.js";
 
 const cleanup: string[] = [];
 afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -55,7 +56,18 @@ describe("keptFolder", () => {
   it("is the path the guide documents, which says a renamed profile starts from initial", () => {
     const guide = readFileSync(new URL("../../../../docs/kept-sources.md", import.meta.url), "utf8");
     expect(guide).toContain("~/.local/state/liquideck/<profile name>/<kept source name>.json");
-    expect(guide).toContain("**The folder is keyed by the profile name.** A renamed profile is a new\nfolder: every kept source starts from its `initial` there");
+    // Compared with its line breaks as spaces, so the guide may be wrapped anew.
+    expect(guide.replaceAll(/\s+/g, " ")).toContain("**The folder is keyed by the profile name.** A renamed profile is a new folder: every kept source starts from its `initial` there");
+  });
+});
+
+describe("keptHome", () => {
+  it("is the home folder the environment names", () => {
+    expect(keptHome({ HOME: "/Users/someone" })).toBe("/Users/someone");
+  });
+
+  it.each([["unset", undefined], ["empty", ""], ["relative", "someone"]])("is the user's home folder when HOME is %s, never a folder under the working directory", (_, home) => {
+    expect(keptHome({ HOME: home })).toBe(homedir());
   });
 });
 
@@ -104,7 +116,8 @@ describe("keptFiles", () => {
     files.hold();
     await files.storage.write("count", '{"n":100}');
     await files.release();
-    await expect(files.storage.write("count", '{"n":200}')).rejects.toThrow("another build of the deck holds its kept data now");
+    await expect(files.storage.write("count", '{"n":200}')).rejects.toThrow(RELEASED);
+    expect(RELEASED).toBe("another build of the deck holds its kept data now");
     expect(await readFile(join(path, "count.json"), "utf8")).toBe('{"n":100}');
   });
 
@@ -112,10 +125,29 @@ describe("keptFiles", () => {
     const path = await folder();
     const files = keptFiles(path);
     files.hold();
-    const saving = files.storage.write("count", '{"n":100}');
+    const order: string[] = [];
+    // A save does file system work, which finishes on a later turn than any
+    // promise that does none; a release that did not wait would come first.
+    const saving = files.storage.write("count", '{"n":100}').then(() => { order.push("saved"); });
     await files.release();
-    expect(await settled(saving)).toBe(true);
-    expect(await readFile(join(path, "count.json"), "utf8")).toBe('{"n":100}');
+    order.push("released");
+    expect(order).toEqual(["saved", "released"]);
+    expect(readFileSync(join(path, "count.json"), "utf8")).toBe('{"n":100}');
+    await saving;
+  });
+
+  it("refuses a kept source whose name differs from another's only by case, which would share its file", async () => {
+    const path = await folder();
+    const files = keptFiles(path);
+    files.hold();
+    await files.storage.write("focus", '{"n":1}');
+    const refusal = 'the kept sources "focus" and "Focus" differ only by case, so they would share one file; rename one of them';
+    await expect(files.storage.read("Focus")).rejects.toThrow(refusal);
+    await expect(files.storage.write("Focus", '{"n":2}')).rejects.toThrow(refusal);
+    await expect(files.storage.write("Focus.set-aside", "{}")).rejects.toThrow(refusal);
+    expect(await readFile(join(path, "focus.json"), "utf8")).toBe('{"n":1}');
+    await files.storage.write("focus.set-aside", "{}");
+    expect(await files.storage.read("focus")).toBe('{"n":1}');
   });
 
   it("rejects a read the file system refuses, rather than reporting nothing kept", async () => {

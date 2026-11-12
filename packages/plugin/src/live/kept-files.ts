@@ -20,12 +20,30 @@
  * under way have finished. So the successor loads the predecessor's last kept
  * value, and nothing the predecessor does afterwards overwrites it.
  */
-import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import type { KeptStore } from "@liquideck/core";
 
 import { safeFileName } from "../file-name.js";
-import { atomicWrite } from "./live-folder.js";
+import { atomicWrite, readOptional } from "./live-folder.js";
+
+/**
+ * The home folder kept data lives under: the one the environment names, when
+ * it names an absolute path. An unset, empty or relative `HOME` would put the
+ * folder under whatever the working directory is, so the user's home folder
+ * is used instead. `os.homedir()` reads the process's own environment, which
+ * a worker given its own does not change, so the environment is read first.
+ *
+ * @param env - The environment the deck runs with.
+ * @returns An absolute home folder.
+ *
+ * @internal
+ */
+export function keptHome(env: Readonly<Record<string, string | undefined>>): string {
+  const home = env["HOME"];
+  return home !== undefined && isAbsolute(home) ? home : homedir();
+}
 
 /**
  * The folder a profile's kept data lives in.
@@ -62,7 +80,10 @@ export interface KeptFiles {
 }
 
 /** Why a released build's write is refused; its deck logs it as `<name>: could not be kept: <why>`. */
-const RELEASED = "another build of the deck holds its kept data now";
+export const RELEASED = "another build of the deck holds its kept data now";
+
+/** What a set-aside name adds to its kept source's name; it is kept beside it. */
+const SET_ASIDE = ".set-aside";
 
 /**
  * Kept-data files in a folder, unheld until `hold`.
@@ -78,18 +99,31 @@ export function keptFiles(folder: string): KeptFiles {
   const holding = new Promise<void>((resolve) => { held = resolve; });
   const saving = new Set<Promise<void>>();
   const fileOf = (name: string): string => join(folder, `${name}.json`);
+  /** The kept source names used so far, by their lower case. */
+  const names = new Map<string, string>();
+  /**
+   * Refuse a name that differs from one already used only by case: on a
+   * volume that ignores case, as macOS's does by default, both would share
+   * one file and overwrite each other.
+   */
+  const claim = (name: string): void => {
+    const source = name.endsWith(SET_ASIDE) ? name.slice(0, -SET_ASIDE.length) : name;
+    const folded = source.toLowerCase();
+    const other = names.get(folded);
+    if (other === undefined) names.set(folded, source);
+    else if (other !== source) {
+      throw new Error(`the kept sources ${JSON.stringify(other)} and ${JSON.stringify(source)} differ only by case, so they would share one file; rename one of them`);
+    }
+  };
 
   const storage: KeptStore = {
     async read(name) {
+      claim(name);
       if (state === "waiting") await holding;
-      try {
-        return await readFile(fileOf(name), "utf8");
-      } catch (error: unknown) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-        throw error;
-      }
+      return readOptional(fileOf(name));
     },
     async write(name, text) {
+      claim(name);
       if (state === "waiting") await holding;
       if (state === "released") throw new Error(RELEASED);
       const save = mkdir(folder, { recursive: true }).then(() => atomicWrite(fileOf(name), text));

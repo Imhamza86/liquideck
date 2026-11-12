@@ -4,27 +4,24 @@
  * aborts runs and closes feeds; termination then reclaims even user timers and
  * sockets that ignored their abort signals.
  * The deck's kept sources live in files under the home folder this worker's
- * environment names, keyed by the build's profile name; the shell's `hold`
- * and `release` decide which build may use them.
+ * environment names, keyed by the profile name the shell starts it with; the
+ * shell's `hold` and `release` decide which build may use them.
  * This entry is bundled with the deck and the one shared core, never the SDK.
  */
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 import { inspect } from "node:util";
 import { liveWorld } from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
 import { hostDeck, type AppListeners, type HostedDeck, type StreamDeckApp } from "@liquideck/stream-deck-app";
 import { routeConsole } from "../deck-console.js";
 import { loadDeckModule } from "../deck-module.js";
-import { keptFiles, keptFolder, type KeptFiles } from "./kept-files.js";
-import type { BuildInfo } from "./live-folder.js";
-import { deliver, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
+import { keptFiles, keptFolder, keptHome, type KeptFiles } from "./kept-files.js";
+import { deliver, isWorkerStart, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
 
 if (parentPort === null) throw new Error("The deck runtime must run in a worker.");
 const port = parentPort;
 const send = (message: FromWorker): void => { port.postMessage(message); };
-/** This build's kept-data files, once its profile name is read at mount. */
+/** This build's kept-data files, made at mount. */
 let kept: KeptFiles | undefined;
 let listeners: AppListeners | undefined;
 let hosted: HostedDeck | undefined;
@@ -94,11 +91,10 @@ port.on("message", (message: ToWorker) => {
 });
 
 try {
-  // The build's profile name keys its kept-data folder. The home folder is the
-  // one this worker's environment names: `os.homedir()` reads the process's
-  // environment, which a worker given its own does not change.
-  const build = JSON.parse(await readFile(new URL("./build.json", import.meta.url), "utf8")) as BuildInfo;
-  const files = keptFiles(keptFolder(process.env["HOME"] ?? homedir(), build.profileKey.name));
+  // The profile name the shell checked against this build keys its kept-data
+  // folder, under the home folder this worker's environment names.
+  if (!isWorkerStart(workerData)) throw new Error("The deck worker was started without its profile name.");
+  const files = keptFiles(keptFolder(keptHome(process.env), workerData.profileName));
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {

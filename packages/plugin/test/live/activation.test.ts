@@ -1001,7 +1001,7 @@ it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay afte
   const p = await installed(undefined, root => pollingCounter(root));
   const workerPath = await preparedWorker(p);
   await observePolling(workerPath, "RAW");
-  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") } });
+  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") }, workerData: { profileName: p.config.profileKey.name } });
   cleanup.push(() => worker.terminate());
   const mounted = barrier();
   const checkpoint = barrier();

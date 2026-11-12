@@ -25,6 +25,27 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * @internal
  */
 export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "hold" | "release" | "stop" };
+/** What the shell starts a deck worker with, as its `workerData`: the profile
+ * name the shell checked against the build, which keys the folder the deck's
+ * kept data lives in.
+ *
+ * @internal
+ */
+export interface WorkerStart {
+  readonly profileName: string;
+}
+
+/** Whether a worker's `workerData` is a {@link WorkerStart}.
+ *
+ * @param value - The worker's `workerData`.
+ * @returns Whether it carries a profile name.
+ *
+ * @internal
+ */
+export function isWorkerStart(value: unknown): value is WorkerStart {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && typeof (value as Record<string, unknown>)["profileName"] === "string";
+}
+
 /** Worker-to-shell lifecycle and log messages accompany the command/reply seam.
  * An open-run reply contains only the correlation id and the current scalar
  * count of unsettled action executions, never action or runtime objects.

@@ -15,7 +15,7 @@
  *
  * @see ../../../../docs/research/kept-sources.md
  */
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,25 +46,55 @@ import { defineKeptSource } from "@liquideck/core";
 export const count = defineKeptSource({ name: "count", shape: { n: "integer" }, initial: { n: 0 } });
 `;
 
+/** What a deck build does beyond counting, for the hand-over cases. */
+interface DeckOptions {
+  /**
+   * While no file exists at this path, every rename of a kept-data file in
+   * this build's worker waits, so a save stays under way at the push. The
+   * worker's own file system calls are wrapped for this; the next build's
+   * are not.
+   */
+  readonly holdSavesUntil?: string;
+}
+
 /**
- * A deck of two keys. The key at (0, 0) shows the count after a label and
+ * A deck of four keys. The key at (0, 0) shows the count after a label and
  * adds one when tapped. The key at (0, 1) starts a run that writes 100, then
- * waits for the file at `release` to exist and writes 200.
+ * waits for the file at `release` to exist and writes 200. The key at (0, 2)
+ * blocks its worker until the file at `release` exists, so the worker
+ * answers nothing meanwhile. The key at (0, 3) ends its worker, as a crash
+ * does.
  */
-function deckSource(label: string, release: string): string {
+function deckSource(label: string, release: string, options: DeckOptions = {}): string {
+  const holdSaves = options.holdSavesUntil === undefined ? "" : ts`
+import { syncBuiltinESMExports } from "node:module";
+import fsPromises from "node:fs/promises";
+
+const rename = fsPromises.rename;
+fsPromises.rename = async (from, to) => {
+  while (!existsSync(${JSON.stringify(options.holdSavesUntil)})) await new Promise((resolve) => setTimeout(resolve, 10));
+  return rename(from, to);
+};
+syncBuiltinESMExports();
+`;
   return ts`
 import { existsSync } from "node:fs";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, key, page } from "@liquideck/core";
-
+${holdSaves}
 import { count } from "./sources/count.js";
 
-const { bump, handOver } = defineActions({
+const { bump, handOver, block, crash } = defineActions({
   bump: action((_: undefined) => undefined, { expect: () => count.patch(({ n }) => ({ n: n + 1 })) }),
   handOver: action(async (_: undefined, { write, signal }) => {
     await write(count, () => ({ n: 100 }));
     while (!existsSync(${JSON.stringify(release)}) && !signal.aborted) await new Promise((resolve) => setTimeout(resolve, 10));
     await write(count, () => ({ n: 200 }));
   }),
+  block: action((_: undefined) => {
+    while (!existsSync(${JSON.stringify(release)})) { /* the worker answers nothing until the file exists */ }
+    return undefined;
+  }),
+  crash: action((_: undefined) => { process.exit(1); }),
 });
 
 const counter = key({
@@ -74,8 +104,10 @@ const counter = key({
 });
 
 const handing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["hand over"] }), tap: handOver() });
+const blocking = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["block"] }), tap: block() });
+const crashing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["crash"] }), tap: crash() });
 
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing)])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing)])] });
 `;
 }
 
@@ -124,6 +156,11 @@ function image(app: EmulatedStreamDeckApp, column: number): string {
 /** Wait until the counter key shows `text`. */
 async function shows(app: EmulatedStreamDeckApp, text: string): Promise<void> {
   await until(() => { expect(image(app, 0)).toContain(`>${text}<`); });
+}
+
+/** Push the project's deck module as it now stands. */
+async function push(p: Project) {
+  return pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "kept-deck", timeoutMs: 10_000 });
 }
 
 /** Read a file's text, or `undefined` when there is none. */
@@ -235,7 +272,104 @@ it("hands kept data over at a push: a write in the predecessor after commitment 
   await shows(running.app, "pushed 100");
   // Within its one-second grace, the detached predecessor's run writes 200.
   await writeFile(p.release, "");
-  await until(() => { expect(running.logs.some((line) => line.startsWith("[warn] count: could not be kept: "))).toBe(true); });
+  await until(() => { expect(running.logs).toContain("[warn] count: could not be kept: another build of the deck holds its kept data now"); });
   expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":100}');
   expect(image(running.app, 0)).toContain(">pushed 100<");
+}, 30_000);
+
+it("hands over a save under way at the push: the successor loads it once it is kept, and no temporary file is left", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("count", p.release, { holdSavesUntil: saved }));
+  const running = await install(p);
+  // Each save waits at its rename. The first lets the file exist; the second
+  // is the save under way when the push is accepted.
+  running.app.tap({ row: 0, column: 0 });
+  await writeFile(saved, "");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  await rm(saved);
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 2");
+  await until(async () => { expect((await readdir(join(p.state, "kept-deck"))).some((name) => name.endsWith(".tmp"))).toBe(true); });
+  await writeFile(p.deckModule, deckSource("pushed", p.release));
+  expect((await push(p)).code).toBe(0);
+  // The successor is accepted, and waits for the files while the
+  // predecessor's save is still under way; the predecessor is not stopped
+  // until that save is kept, within its one-second grace.
+  expect(image(running.app, 0)).toContain(">pushed loading<");
+  await writeFile(saved, "");
+  await shows(running.app, "pushed 2");
+  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}');
+  expect(await readdir(join(p.state, "kept-deck"))).toEqual(["count.json"]);
+}, 30_000);
+
+it("leaves the files with the running build when a push is refused, and its writes still save", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  // A build the shell refuses: its module throws when the plugin's worker,
+  // whose home folder is the project's, loads it. Packing it does not.
+  await writeFile(p.deckModule, `if (process.env["HOME"] === ${JSON.stringify(p.home)}) throw new Error("broken in the worker");\n${deckSource("broken", p.release)}`);
+  const refused = await push(p);
+  expect(refused.code).not.toBe(0);
+  expect(refused.message).toMatch(/broken in the worker/);
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 2");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+  expect(running.logs.filter((line) => line.includes("could not be kept"))).toEqual([]);
+}, 30_000);
+
+it("hands the files on at each of two pushes in a row", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 1");
+  await writeFile(p.deckModule, deckSource("pushed", p.release));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed 1");
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "pushed 2");
+  await writeFile(p.deckModule, deckSource("again", p.release));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "again 2");
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "again 3");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}'); });
+  expect(running.logs.filter((line) => line.includes("could not be kept") || line.includes("did not confirm"))).toEqual([]);
+}, 45_000);
+
+it("hands the files over once an old build that cannot answer is stopped at its grace, logs it, and holds a press made meanwhile until they load", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  for (let tap = 0; tap < 3; tap += 1) running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}'); });
+  // The old build's worker now answers nothing until the release file exists.
+  running.app.tap({ row: 0, column: 2 });
+  await writeFile(p.deckModule, deckSource("pushed", p.release));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed loading");
+  // A press while the new build waits for the files is held, not run
+  // against initial and not dropped.
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "pushed 4");
+  expect(running.logs).toContain("The replaced deck did not confirm it let go of its kept data: The deck worker exited 1.");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":4}'); });
+  await writeFile(p.release, "");
+}, 30_000);
+
+it("gives the next build the files when the old build crashed before the push", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+  running.app.tap({ row: 0, column: 3 });
+  await until(() => { expect(running.logs.some((line) => line.includes("exited"))).toBe(true); });
+  await writeFile(p.deckModule, deckSource("pushed", p.release));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed 2");
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "pushed 3");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}'); });
 }, 30_000);
