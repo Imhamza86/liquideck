@@ -31,9 +31,6 @@ function answer<T>(output: CliOutput<T>): T {
   return output.data;
 }
 
-/** How often the deck fetches the three lists. The source and every test that waits for a fetch read it here. */
-export const OMNIFOCUS_CADENCE_MS = 30_000;
-
 /**
  * Only the task fields this source consumes. The client's id and name stay
  * derived, so changing either contract breaks the source or its fixtures.
@@ -84,10 +81,9 @@ export async function listsAt(now: Date, query: Query) {
   return lists;
 }
 
-/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
+/** The three lists, fetched at the deck's default cadence: nothing in the design asks for another. */
 export const omnifocus = defineSource({
   name: "omnifocus",
-  cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: () => listsAt(new Date(), queryTasks),
 });

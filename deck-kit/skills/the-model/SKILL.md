@@ -54,7 +54,11 @@ The view has three things in it:
   hours long comes out right.
 
 `read` is written first, because the rest of the key is typed from it. A
-key with no `read` has a `show` that takes nothing.
+key with no `read` has a `show` that takes nothing. A key that only shows a
+source returns its reading directly, `read: (view) => view.data(account)`
+(the key in `test/account.test.tsx`), and one that shows one piece of state
+returns that, `read: (view) => view.state(night).on`; it does not copy the
+reading into an object to return it.
 
 From [`src/keys/rings.tsx`](../../examples/src/keys/rings.tsx):
 
@@ -441,8 +445,8 @@ export const cascade = state({
 
 ## Sources
 
-The curator's. A source is `defineSource({ name, shape, cadenceMs, secrets,
-fetch })` for data the deck polls, or `defineFeed({ name, shape,
+The curator's. A source is `defineSource({ name, shape, secrets, fetch })`, with a
+`cadenceMs` only when the design gives a reason (the default is 30 s), for data the deck polls, or `defineFeed({ name, shape,
 keep, secrets, connect })` for data pushed to it. A feed's data is
 the last `keep` events, oldest first, each stamped with `at` and `seq`. It
 is `undefined` before the first connection and `[]` when connected with

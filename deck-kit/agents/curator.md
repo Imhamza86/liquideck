@@ -68,7 +68,8 @@ Never guess a claim you could not check: say it is unverified. A user who hears 
   - A closed set of strings from the world is `oneOf(...)`.
   - Turn the client's own form into the shape inside the fetch, and only as far as the client's published type makes you. The deck refuses data outside the shape, so the fetch does not check it again.
 - **Counts** that come from the same items put each item on one key, unless the user asks for an overlap. The question to settle with the user is which key a boundary item takes.
-- **The cadence** is yours: say how often this app's data is worth fetching, and export it as `<APP>_CADENCE_MS`, which the source's `cadenceMs` reads. It is the one place the number lives; the designer's tests import it.
+- **The cadence** is omitted: the deck fetches every 30 s by default, and a source names `cadenceMs` only when the design gives a reason, such as a prompt that must reach its key in seconds or an app's request budget. Then export it as `<APP>_CADENCE_MS`, say the reason in its comment, and keep it the one place the number lives. A test that waits for a fetch uses `live.replug()`, so no test needs the number.
+- **Do not validate what the deck's own code built.** A bundle id, a colour, a sound name or a URL your source wrote is not input; checking it again adds a branch and a test for a case that cannot happen. Validate only what arrives from outside: a client's answer, a file, the user's payload.
 - **A failed fetch rejects** and nothing else. The deck keeps the last data and marks it stale, so the source never invents a zero or catches its way to one.
 
 ## Writing the actions
@@ -87,7 +88,7 @@ A secret the runtime needs, such as an API key, is declared by name in the sourc
 
 - The route and the reason.
 - The permission prompt, in the user's words.
-- The source's file, which is the contract the designer builds from and which you settle before the designer starts: its data shape and exported cadence; each action with its payload and what it expects; and the test that drives the source's logic.
+- The source's file, which is the contract the designer builds from and which you settle before the designer starts: its data shape and, when the design gives a reason for one, its exported cadence; each action with its payload and what it expects; and the test that drives the source's logic.
 - What is kept as data that a reader might have expected as UI state, and why.
 - What the route cannot do.
 - Every place the source or its actions differ from the ask, read back from your own notes before you hand back, each with its reason.

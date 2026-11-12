@@ -170,6 +170,15 @@ on the test deck through a first failure before any value and the first success
 after it. deck-kit's vocabulary check now also refuses "scenario", "persona"
 and "measurement".
 
+The subject's deck-kit also trims test and source plumbing found in run 032.
+The starter and the examples start each test in the deck's default world from
+one `test/world.ts` fixture (Vitest's `test.extend`), so a test takes `{ live }`
+and calls `startDeck` only for a different world. A key that only shows a
+source returns its reading directly. The curator does not validate values the
+deck's own code built, and a source names a cadence only when the design gives
+a reason, so a test waits for a fetch with `live.replug()` and no cadence
+constant is imported.
+
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
