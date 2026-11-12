@@ -410,8 +410,10 @@ export interface TestDeck {
    */
   perform(effects: Effects): Promise<void>;
   /**
-   * The oldest open run of this action fails. Its expected change drops,
-   * the follow-on its `Do` was given (`whenWorked`) is dropped unperformed,
+   * The oldest open run of this action fails. Its expected change to a polled
+   * source or feed drops, and its change to a kept source is taken back, as
+   * on the device, unless something else wrote that source since. The
+   * follow-on its `Do` was given (`whenWorked`) is dropped unperformed,
    * and the deck logs `<action> failed: <message>`. A run the deck aborted
    * (superseded in an exclusive group) is not open, so it is passed over.
    *
@@ -426,7 +428,9 @@ export interface TestDeck {
    * The oldest open run of this action works, as it would when the world
    * did what it asked. The run resolves to nothing, since the test deck runs
    * no action, so only its follow-on (`whenWorked`) is performed; its
-   * expected change stays laid over the data until the source next reports.
+   * expected change to a polled source or feed stays laid over the data until
+   * the source next reports; a change to a kept source, kept at the press,
+   * stays kept and is no longer taken back.
    * A run the deck aborted (superseded in an exclusive group) is not open, so
    * it is passed over. A run that expects a change also works when that
    * source reports (`serve`, `emit`); one that expects none, such as

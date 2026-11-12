@@ -46,7 +46,9 @@ export interface ActionDo extends Do {
    * resolves to: when that is refused, or a message in it throws, the
    * follow-on is still performed. A follow-on is dropped when the run fails, when the
    * run is superseded in an exclusive group, when the deck stops first, and
-   * when the press that holds it is refused, since the run never starts. It
+   * when the press that holds it is refused, since the run never starts, or
+   * when it is not performed because kept data it changes could not be read,
+   * or its change to that data throws or falls outside the shape. It
    * may hold anything a press may: messages, `showPage`, and actions, each of
    * which starts a run of its own once this one has worked.
    *
@@ -63,7 +65,11 @@ export interface ActionDo extends Do {
    * since the press, what the run resolved to included, refuses it. A
    * refusal there, or a message handler or `expires` that throws, is logged
    * as `the follow-on of <action>: <why>` and never drops what the run
-   * resolved to. A follow-on's actions appear in a test's `fired` once this
+   * resolved to. An action in the follow-on whose change to kept data cannot
+   * be made is logged as a press's is,
+   * `<action> was not performed: <kept source>: <why>`, naming that action,
+   * and the rest of the follow-on goes on. Like a press's, its run may first
+   * wait for that data to load. A follow-on's actions appear in a test's `fired` once this
    * run has worked, after this action.
    *
    * @example

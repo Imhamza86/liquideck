@@ -107,8 +107,9 @@ export interface MountOptions {
    * - kept data that no longer fits its kept source's shape, which the deck
    *   resets:
    *   `<kept source>: what was kept does not fit its shape (<violations>); starting from its initial value`;
-   * - a press not performed because its change targets kept data that
-   *   could not be read, or its change to kept data throws or falls outside
+   * - an action not performed, whether a press, `perform`, what a run
+   *   resolves to or a follow-on fired it, because its change targets kept
+   *   data that could not be read, or its change to kept data throws or falls outside
    *   the shape:
    *   `<action> was not performed: <kept source> could not be read: <why>`,
    *   or `<action> was not performed: <kept source>: <why>`;
@@ -144,7 +145,9 @@ export interface MountOptions {
    *   effect of it threw once the effects ahead of it ran. Its pages were
    *   checked with the press that held it, so they are never refused here.
    *   It is admitted on its own, after what the run resolves to, so a
-   *   refusal of one never drops the other.
+   *   refusal of one never drops the other. An action in the follow-on whose
+   *   change to kept data cannot be made is logged in the kept-data form
+   *   above, naming that action, not as the follow-on of the run.
    *
    * Left out, the console's error stream.
    */
@@ -190,7 +193,10 @@ export interface ShownControl {
  * action names it fires (a value press on a placed key, dial or strip layer
  * is checked at mount; see {@link mountDeck}). Its action names are claimed
  * only once its run has worked, when it is admitted on its own, after what
- * the run resolves to, so a refusal of either never drops the other.
+ * the run resolves to, so a refusal of either never drops the other. An
+ * action whose change to kept data cannot be made is neither: it is not
+ * performed and is logged (see {@link MountOptions.log}), and the rest of its
+ * set goes on.
  *
  * Refused before any effect is performed, so none of the set is and none of
  * its action names counts against a later set:
