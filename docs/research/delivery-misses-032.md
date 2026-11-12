@@ -5,7 +5,7 @@ delivered 240 of its 255 checklist items. The other 15 were graded _changed_:
 the deck does something close to what was asked, but not the asked thing.
 None was graded missing. This document gives each of the 15 one cause: the
 framework, what deck-kit teaches, or the agent. For each framework or
-teaching cause it proposes a change sized as a ticket. Run 033 is graded on a
+teaching cause it proposes a change and its size. Run 033 is graded on a
 delivered checklist, so these 15 items count toward its result as much as
 the intent share does.
 
@@ -28,7 +28,7 @@ The short answer:
   G18-14, G18-18).
 - **Seven proposals** follow, in the order of items they would recover. The
   first recovers two items; each of the others recovers one. Four are
-  small. Three need design work before a ticket.
+  small. Three need design work before any code.
 
 The grading charged all 15 to the agent. That is not a contradiction: the
 grading asked whether the run proved an unavoidable limit, and in no case
@@ -257,9 +257,9 @@ grade, not delivery, and no proposal here repeats it.
 ## Proposed changes, in order of items recovered
 
 Each proposal names the items it would recover in 032's evidence. That is
-not a forecast for 033. Cost is the size of the ticket: **small** is one
+not a forecast for 033. Cost is the size of the change: **small** is one
 package and its tests, plus deck-kit's page; **medium** adds runtime
-behaviour and API review; **large** needs a design pass before a ticket.
+behaviour and API review; **large** needs a design pass before any code.
 Any new public API goes to API review first.
 
 ### 1. Release presses read what the key showed at down
@@ -318,7 +318,8 @@ Any new public API goes to API review first.
 - **Cost:** medium for the framework option (a new `Do` member, runtime
   bookkeeping on run completion, failure and supersession, tests, API
   review). Small for the teaching-only option, which keeps a designer's
-  message in a curator's payload. The choice is the product lead's.
+  message in a curator's payload. Choosing between the two is a design
+  decision to make before the work starts.
 
 ### 6. React to data and the clock
 
