@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 import { exact } from "../../src/clock.js";
-import { Animate, Breathe, Icon, Lines, Ring, Words, type Child, type Node } from "../../src/draw/index.js";
+import { Animate, Breathe, Icon, Lines, Ring, Words, cutLine, type Child, type Node } from "../../src/draw/index.js";
 import { BASELINE_OFFSET } from "../../src/draw/parts.js";
 import { textsOf } from "../../src/draw/texts.js";
 
@@ -73,6 +73,17 @@ describe("Ring", () => {
 });
 
 describe("Words", () => {
+  it("wraps a label at spaces before marking the omitted lines, unlike a cut single line", () => {
+    // The label is 120.96 px wide and reaches size 10: a line holds 12096 advance units.
+    // "Design review: deck" is 9615 units, so with … (1000) it fits; "layouts" starts another line.
+    // A single line can keep " la" too: 9615 + 278 + 278 + 556 + 1000 = 11727 fits,
+    // but one more glyph, y (556), would make 12283, beyond the line's 12096 units.
+    const words = Words({ text: "Title", label: "Design review: deck layouts" });
+    expect(textsOf(words)).toEqual(["Title", "Design review: deck…"]);
+    expect(texts(words).at(-1)).toMatchObject({ fontSize: 10 });
+    expect(cutLine("Design review: deck layouts", { width: 120.96, fontSize: 10 })).toBe("Design review: deck la…");
+  });
+
   it("is white unless given a colour, and in its colour when given one", () => {
     expect(texts(Words({ text: "Tasks" }))).toEqual([expect.objectContaining({ fill: "#ffffff" })]);
     expect(texts(Words({ text: "Ghostty", color: "#5e5ce6" }))).toEqual([expect.objectContaining({ fill: "#5e5ce6" })]);

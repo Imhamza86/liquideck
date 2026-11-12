@@ -266,17 +266,39 @@ no run accompanies this change, and no frozen study is executed or rescored.
 
 ### Instrument change: 2026-11-12 — fit text by glyph width
 
-deck-kit's `draw-a-key` now teaches that text fits by the width of its glyphs:
-capitals, `m` and `w` are wide, and `i` and `l` narrow. It replaces the fixed
-character capacities for labels and `Words` with fitting by width: a label
-shrinks, then is cut with `…` by its letters. For text a deck draws itself,
-it teaches `cutLine(text, { width, fontSize })` and says never to cut at a
-character count. The example cuts `"Design review: deck layouts"` to
-`"Design rev…"` at width 100 and font size 16; text that fits is returned as
-written, less trailing whitespace. The examples' new `cutLine` tests cover
-both outcomes using Helvetica Bold's glyph advances. The cascade title tests
-also explain their two-line expectations by those advances, and its due-label
-comment describes a label's width instead of an 11-character allowance.
+Core now fits `Words`, `Lines`, `Ring` and labels by Helvetica Bold glyph
+advances, so sizes and cut points differ from run 033's framework.
+deck-kit's `draw-a-key` replaces character capacities with text boxes and
+font-size ranges in pixels, and teaches that most capitals, `m` and `w` are
+wide while `I`, `i` and `l` are narrow. `Words` and labels shrink, wrap at
+spaces and keep the allowed lines; when more lines are needed at the
+smallest size, their last kept line ends in `…`, which may cut its last
+word. At the label's 120.96 px width and size 10,
+`"Design review: deck layouts"` shows
+`"Design review: deck…"`; `cutLine` instead keeps
+`"Design review: deck la…"` at that width and size.
 
-This teaching change is later than whole-deck run 033's commit, `d401f4a`,
-and does not apply to that run.
+Beside custom components, the skill teaches `cutLine(text, { width,
+fontSize })` for text a deck draws itself: it cuts between glyphs without
+wrapping or shrinking, keeps text that fits less trailing whitespace, and
+uses the bold face and font size the text is drawn in. It says never to
+cut at a character count. The example cuts `"Design review: deck layouts"`
+to `"Design rev…"` at width 100 and font size 16. The meter and toast now
+cut their text to the width left by their margins, with tested cuts and
+verbatim drawing excerpts; the date bullet keeps only date guidance.
+
+The cascade title test also changes its input from
+`"Prepare the quarterly planning review"` to
+`"Prepare the quarterly planning review for the board"`, and its expected
+title from `"Prepare the quarterly…"`, ending at a word, to
+`"Prepare the quarterly planning review fo…"`, ending mid-word on the
+second line. Its comments explain the two-line expectations by glyph
+advances, and the cascade's due-label comment describes a label's width
+instead of an 11-character allowance.
+
+This change is later than whole-deck run 033's commit, `d401f4a`, and does
+not apply to that run.
+
+Grading rules, observations and their criteria, seal permissions, the ask,
+reader material, questions, denominators and historical results are unchanged;
+no run accompanies this change, and no frozen study is executed or rescored.

@@ -77,6 +77,21 @@ describe("fitText", () => {
 });
 
 describe("cutLine and lineSize", () => {
+  it.each([-1, NaN, Infinity, -Infinity])("refuses an invalid width %s, including for empty text", (width) => {
+    expect(() => cutLine("Title", { width, fontSize: 16 })).toThrow(RangeError);
+    expect(() => cutLine("", { width, fontSize: 16 })).toThrow(RangeError);
+  });
+
+  it.each([0, -1, NaN, Infinity, -Infinity])("refuses an invalid font size %s, including for empty text", (fontSize) => {
+    expect(() => cutLine("Title", { width: 176, fontSize })).toThrow(RangeError);
+    expect(() => cutLine("", { width: 176, fontSize })).toThrow(RangeError);
+  });
+
+  it("accepts zero width, keeping empty text and marking nonempty text with …", () => {
+    expect(cutLine("", { width: 0, fontSize: 16 })).toBe("");
+    expect(cutLine("Title", { width: 0, fontSize: 16 })).toBe("…");
+  });
+
   it("sizes one line to its width, within the bounds", () => {
     // "bright 80": b 611 + r 389 + i 278 + g 611 + h 611 + t 333 + space 278 + 8 556 + 0 556 = 4223;
     // 176000 / 4223 = 41.7 → 41, capped at the largest size.

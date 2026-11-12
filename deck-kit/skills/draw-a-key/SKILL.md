@@ -1,6 +1,6 @@
 ---
 name: draw-a-key
-description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, cutting text to a width, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
 ---
 
 # Draw a key
@@ -46,6 +46,27 @@ deck style relies on:
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
 - `Animate` and `Breathe`: motion (below).
 
+Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
+add the advances in thousandths of the font size, then multiply by the font
+size and divide by 1000 for a line's width. Most capitals, `m` and `w` are
+wide, and `I`, `i` and `l` narrow, so a character count cannot predict fit.
+
+| Text                                  | Width (px) | Height (px)                                |
+| ------------------------------------- | ---------- | ------------------------------------------ |
+| Label below `Ring`, `Icon` or `Words` | 120.96     | 17; 37.4 for a `Ring` label with two lines |
+| `Words` without a label               | 120.96     | 120.96                                     |
+| `Words` with a label                  | 120.96     | 95.04                                      |
+
+A label's font size runs from 17 down to 10 px. `Words` uses 32 down to
+12 px normally, 56 down to 14 for `size="large"`, and 20 down to 10 for
+`size="small"`. These parts wrap at spaces. If text still needs more lines
+at the smallest size, they keep only the allowed lines and end the last
+kept line with `…`; making room for it may cut that line's last word.
+A word wider than a line is itself cut with `…`.
+A one-line label `"Design review: deck layouts"`
+therefore shows `"Design review: deck…"` at size 10, while a single-line cut
+at that width and size can keep `"Design review: deck la…"`.
+
 A row of tasks shows each title on two lines at most, with its due date
 beneath:
 
@@ -65,7 +86,17 @@ picture's colour: the deck style's `recolor` repaints every paint but
 black, and a test reads the picture's main colour as its first paint that
 is not black, so a tinted or grey background would be both. Draw it dimmed
 with an `opacity` on a group around it, so a test reads it as dimmed. A
-test asserts its look through its projection (`build-a-key`, step 6):
+test asserts its look through its projection (`build-a-key`, step 6).
+
+For text you draw yourself, use `cutLine(text, { width, fontSize })` with the
+width left by the margins and the `fontSize` of the `<text>` drawing it.
+It neither wraps nor shrinks: it cuts between glyphs, mid-word if needed,
+and returns text that fits as written, less trailing whitespace. Draw with
+`fontWeight="bold"` at that same size to match the Helvetica Bold advances;
+another size may overflow or cut short. Never cut at a character count,
+because the glyphs have different widths. For example,
+`cutLine("Design review: deck layouts", { width: 100, fontSize: 16 })`
+is `"Design rev…"`. The meter leaves 12 px at each side of its 200 px slice:
 
 From [`src/keys/meter.tsx`](../../examples/src/keys/meter.tsx):
 
@@ -75,8 +106,8 @@ export function Meter({ share, color, text, lit }: { readonly share: number; rea
     <g opacity={lit ? 1 : DIM}>
       <path d={arc(1)} stroke={color} opacity={TRACK} strokeWidth={10} strokeLinecap="round" fill="none" />
       {share > 0 && <path d={arc(Math.min(share, 1))} stroke={color} strokeWidth={10} strokeLinecap="round" fill="none" />}
-      <text x={100} y={96} textAnchor="middle" fontSize={18} fill="#ffffff">
-        {text}
+      <text x={100} y={96} textAnchor="middle" fontSize={18} fontWeight="bold" fill="#ffffff">
+        {cutLine(text, { width: 200 - 2 * 12, fontSize: 18 })}
       </text>
     </g>
   );
@@ -197,16 +228,10 @@ in a test, so a reader of the code can say what the key shows:
   words once (`"en-US"` for a deck labelled in English) and use it for
   every date.
 - **Short enough to fit.** A label is one line (a `Ring`'s takes a second
-  only after a `\n`). Text is fitted by the width of its glyphs, not by a
-  count of characters: capitals, `m` and `w` are wide, `i` and `l` narrow,
-  so a label shrinks to fit and is then cut with `…` by its letters. Text
-  you draw yourself is cut the same way by `cutLine(text, { width, fontSize })`;
-  `cutLine("Design review: deck layouts", { width: 100, fontSize: 16 })` is
-  `"Design rev…"`, and text that fits is returned as written, less trailing whitespace. Never cut at a
-  character count. Prefer the word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
-  the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only
-  when the design asks for it, the year only when it is not this year, and
-  never seconds.
+  only after a `\n`), in the text box above. Prefer the word a person would
+  say: `today`, `tomorrow`, a weekday (`Thu`) within the week, else the month
+  and day (`Nov 9`). Add the time (`5 PM`) only when the design asks for it,
+  the year only when it is not this year, and never seconds.
 
 From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
 
@@ -262,10 +287,10 @@ export const toast = stripLayer({
       <Animate translate={[[0, 0], [0, 100]]} start={leaves} duration={SLIDE_MS} easing="in">
         <rect width={1200} height={100} fill={background} />
         <text x={24} y={42} fontSize={30} fontWeight="bold" fill="#ffffff">
-          {latest.title}
+          {cutLine(latest.title, { width: 1200 - 2 * 24, fontSize: 30 })}
         </text>
-        <text x={24} y={80} fontSize={24} fill="#ffffff">
-          {latest.message}
+        <text x={24} y={80} fontSize={24} fontWeight="bold" fill="#ffffff">
+          {cutLine(latest.message, { width: 1200 - 2 * 24, fontSize: 24 })}
         </text>
       </Animate>
     );

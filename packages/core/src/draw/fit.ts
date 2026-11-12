@@ -208,34 +208,54 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
 /**
  * A line kept within a width: as written, less any trailing whitespace, when it fits;
  * otherwise cut between glyphs (grapheme clusters), mid-word if needed, and ended
- * in `…`, with any whitespace before the `…` dropped.
+ * in `…`, with any whitespace before the `…` dropped. It neither wraps nor shrinks.
  *
- * The measure uses Adobe's published advances for Helvetica Bold, the first
- * face named by key text (`Helvetica, Arial, sans-serif`). A glyph the width table
- * lacks (an emoji, a flag, a CJK character, `→`), or one drawn as an emoji
- * (a keycap such as `1️⃣`, or `©️`), counts one font size wide.
- * Draw with `fontWeight="bold"` to match the rule.
+ * The measure uses Adobe's published advances for Helvetica Bold. Core gives
+ * every `<text>` the family `Helvetica, Arial, sans-serif`, on keys and strip
+ * slices alike; draw with `fontWeight="bold"` to match the measure.
+ * Measured glyphs are printable ASCII, Latin-1 letters and symbols (including
+ * non-breaking space), `Œ`, `œ`, and the punctuation `…`, `—`, `–`, `‘`, `’`,
+ * `“`, `”`, `•`, `€`. Accented forms of those letters use their base letter's
+ * advance, except `ď`, `ľ` and `ť`, which have their own advances. Any other
+ * glyph counts one font size wide: emoji, flags, CJK, arrows, and sequences
+ * with emoji presentation or enclosing marks (such as keycaps) do so too.
+ *
  * When not even one glyph fits beside `…`, the result is `…` alone; it is
  * one font size wide, so it overflows a width narrower than the font size.
  *
  * @example
  * ```tsx
- * <text x={left + 7} y={44} fontSize={16} fontWeight="bold" fill="#ffffff">
- *   {cutLine(title, { width: blockWidth - 14, fontSize: 16 })}
+ * import { cutLine } from "@liquideck/core";
+ *
+ * const title = "Design review: deck layouts";
+ * const width = 200 - 2 * 12; // A strip slice is 200 px wide; leave 12 px at each side.
+ * <text x={12} y={44} fontSize={16} fontWeight="bold" fill="#ffffff">
+ *   {cutLine(title, { width, fontSize: 16 })}
  * </text>
  * ```
  *
  * @param text - One line. A `\n` does not break it: it is measured as one
  * font size and kept, so split lines first.
- * @param box - Width and font size in device pixels. Width must be at least 0
- * and fontSize above 0; neither is checked.
+ * @param box - Width and font size in device pixels, both finite; width must
+ * be at least 0 and fontSize above 0. Use the fontSize of the `<text>` drawing
+ * the line: drawing at another size may overflow or cut short. A key is 144 px
+ * wide and a strip slice 200 px; subtract the drawing's margins from that width.
  * @returns The line without trailing whitespace if it fits, otherwise its longest
  * leading run of glyphs that fits with `…` after it, with whitespace before `…` dropped.
- * Empty text is returned as it is.
+ * Empty text is returned as it is when the dimensions are valid.
+ * @throws RangeError when width is negative or non-finite, or fontSize is
+ * zero, negative or non-finite, including when text is empty.
  *
  * @public
  */
 export function cutLine(text: string, box: { readonly width: number; readonly fontSize: number }): string {
+  // Invalid authored geometry must not look like a genuine cut, even for an empty line.
+  if (!Number.isFinite(box.width) || box.width < 0) {
+    throw new RangeError(`cutLine needs a finite width of at least 0; got ${String(box.width)}.`);
+  }
+  if (!Number.isFinite(box.fontSize) || box.fontSize <= 0) {
+    throw new RangeError(`cutLine needs a finite font size above 0; got ${String(box.fontSize)}.`);
+  }
   return truncate(withoutTrailingSpace(text), box.width, box.fontSize);
 }
 
