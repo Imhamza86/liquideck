@@ -243,6 +243,17 @@ hold, down, up })`:
   `hold` does nothing on a tap. A press is an action (`openForecast()`), a
   message (`cascade.ring(list)`), a list of them in order, or nothing. It
   may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
+- `down` and `up` return effects too. `down` happens as the key goes down,
+  before the release says whether it is a tap or a hold; `up` happens on
+  every release, after the `tap` or `hold`. Every press of one push is handed
+  what `read` returned at the down, the picture the user pressed, even when
+  the data has changed since: by the `down`'s own action, a fetch that
+  landed, or the clock. So a key whose `down` changes its own data still
+  decides at release from what it showed before. The mic below goes live on
+  `down`, so the user is heard from the moment they press; on release, a tap
+  mutes only a mic that was already live, and a hold mutes. Use `down` only
+  when something must happen before the release can be told apart, as going
+  live does; anything that can wait belongs in `tap` or `hold`.
 - **Which gesture opens an app.** A key that shows something opens its app
   on a `hold`, and keeps its `tap` for the deck: a ring's tap opens its list
   in the cascade, and its hold opens OmniFocus. A key whose only job is to
@@ -252,9 +263,40 @@ hold, down, up })`:
 - `role` names the key's role for the deck's style. Leave it out when the
   deck has no style (`arc` says when it should).
 
+From [`src/keys/mic.tsx`](../../examples/src/keys/mic.tsx):
+
+```tsx
+export const micKey = key({
+  read: (view) => view.data(mic),
+  show: ({ value, stale }) =>
+    value?.live === true ? (
+      <Icon name="mic" color="#ff3b30" glow={1} label={stale ? "live (stale)" : "live"} />
+    ) : (
+      <Icon name="mic-slash" color="#ffffff" glow={0} label={value === undefined ? (stale ? "unavailable" : "…") : stale ? "muted (stale)" : "muted"} />
+    ),
+  down: ({ value }) => (value?.live === true ? [] : goLive()),
+  tap: ({ value }) => (value?.live === true ? mute() : []),
+  hold: mute(),
+});
+```
+
+Its test presses each case, a tap and a hold from muted and from live, and
+asserts what fired.
+
+From [`test/mic.test.tsx`](../../examples/test/mic.test.tsx):
+
+```tsx
+  it("stays live while held from live, and mutes on release", async () => {
+    const live = await startedWith(true);
+    await live.key(0, 0).hold();
+    expect(live.fired).toEqual([{ action: "mute" }]);
+  });
+```
+
 A dial is `dial({ read, role, show, turn, press, hold, tap })`. `turn` is
 handed the ticks, and `step(value, ticks, range)` keeps a number within a
-range. `show` draws the dial's own 200 × 100 slice of the strip, and `tap` is a tap on it. A strip layer is
+range. Like a key's release, `press` and `hold` are handed what the dial
+read when it went down. `show` draws the dial's own 200 × 100 slice of the strip, and `tap` is a tap on it. A strip layer is
 `stripLayer({ read, show, tap })`. While `show` returns a tree, it covers
 the strip and takes every tap on it.
 

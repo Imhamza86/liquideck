@@ -175,6 +175,13 @@ recording the routes run 032's deck needed and the gaps found in the `macts`
 clients (no Music getters, no key to press, no appearance operation) and in
 the available Govee packages.
 
+A key's release (`tap`, `hold`, `up`) and a dial's `press` and `hold` are now
+given what the control read when it went down, not a fresh read at release,
+so a key whose `down` changes its own data decides at release from what it
+showed. deck-kit's `build-a-key` teaches `down` and `up` beside `tap` and
+`hold`, with a push-to-talk mic as its example. This is the framework cause
+of run 032's G05-03 and G06-11.
+
 The subject's deck-kit also trims test and source plumbing found in run 032.
 The starter and the examples start each test in the deck's default world from
 one `test/world.ts` fixture (Vitest's `test.extend`), so a test takes `{ live }`
