@@ -717,7 +717,8 @@ const STAND_IN_RUN = async ({ source, data, done }: StandIn, { write }: { readon
  * The action the stand-in run belongs to. Its name has spaces, so no
  * deck's action, named by an identifier in `defineActions`, can clash with it.
  */
-const STAND_IN = defineActions({ "the test deck's serve": action(STAND_IN_RUN) })["the test deck's serve"];
+const STAND_IN_NAME = "the test deck's serve";
+const STAND_IN = defineActions({ [STAND_IN_NAME]: action(STAND_IN_RUN) })[STAND_IN_NAME];
 
 function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): ShownControl {
   return {
@@ -756,7 +757,16 @@ export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<
   const world = new RecordingWorld(new Set(options.missingSecrets));
   for (const { source, data } of options.data ?? []) world.serve(source, data);
   const logged: string[] = [];
-  const running = mountDeck(deck, { at: localTime(options.at), world, log: (line) => logged.push(line) });
+  // A refused `serve` rejects to the test, so the deck's line for the
+  // stand-in's failed write is the test deck's own, not the deck's.
+  const standInFailed = `: a write from the run of ${STAND_IN_NAME} failed: `;
+  const running = mountDeck(deck, {
+    at: localTime(options.at),
+    world,
+    log: (line) => {
+      if (!line.includes(standInFailed)) logged.push(line);
+    },
+  });
   const feed = (options.data ?? []).find(({ source }) => world.isFeed(source));
   if (feed !== undefined) {
     running.stop();

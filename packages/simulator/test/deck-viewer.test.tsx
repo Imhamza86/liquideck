@@ -540,13 +540,25 @@ describe("the deck viewer's kept sources", () => {
     expect(textOn(reloaded.key(0, 0))).toBe("0");
   });
 
-  it("refuses a deck that reads two kept sources whose names differ only by case, as the device would", () => {
+  it("keeps two kept sources whose names differ only by case apart, as the device does", async () => {
     const Tally = defineKeptSource({ name: "Tally", shape: { n: "integer" }, initial: { n: 0 } });
-    const clashing = defineDeck({
+    const { bumpBig } = defineActions({ bumpBig: action(() => undefined, { expect: () => Tally.patch(({ n }) => ({ n: n + 10 })) }) });
+    const twins = defineDeck({
       device: STREAM_DECK_PLUS_XL,
-      pages: [page("a", [at(0, 0, key({ read: (view) => [view.data(tally), view.data(Tally)], show: () => <Words text="x" /> }))])],
+      pages: [
+        page("a", [
+          at(0, 0, key({ read: (view) => view.data(tally).value?.n, show: (n) => <Words text={String(n)} />, tap: bumpTally() })),
+          at(0, 1, key({ read: (view) => view.data(Tally).value?.n, show: (n) => <Words text={String(n)} />, tap: bumpBig() })),
+        ]),
+      ],
     });
-    expect(() => installed(clashing, undefined, liveWorld())).toThrow('Two sources or feeds are named "tally" and "Tally", which differ only by case.');
+    const viewer = installed(twins, undefined, liveWorld());
+    await settle(viewer);
+    viewer.press(viewer.key(0, 0));
+    viewer.press(viewer.key(0, 1));
+    await settle(viewer);
+    expect(textOn(viewer.key(0, 0))).toBe("1");
+    expect(textOn(viewer.key(0, 1))).toBe("10");
   });
 });
 

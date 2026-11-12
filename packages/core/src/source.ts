@@ -110,7 +110,7 @@ function sourceFace<Data>(name: string, shape: DataShape, secrets: readonly stri
  * @public
  */
 export interface SourceSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck, ignoring case: `mountDeck` refuses two sources, feeds or kept sources with one name, or with names that differ only by case. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. Names are case-sensitive. */
   readonly name: string;
   /** The shape of the data each fetch resolves to; data outside it is a failed fetch. */
   readonly shape: Shape;
@@ -165,7 +165,7 @@ export interface ConnectContext<Shape extends DataShape, Secret extends string =
  * @public
  */
 export interface FeedSpec<Shape extends DataShape, Secret extends string = never> {
-  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck, ignoring case: `mountDeck` refuses two sources, feeds or kept sources with one name, or with names that differ only by case. */
+  /** The source's name, as logs, refusals and an expected change's `source` show it. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. Names are case-sensitive. */
   readonly name: string;
   /** The shape of one event; an event outside it is dropped and logged, and the events kept are unchanged. */
   readonly shape: Shape;
@@ -292,11 +292,11 @@ export function defineFeed<const Shape extends DataShape, const Secret extends s
 export interface KeptSourceSpec<Shape extends DataShape> {
   /**
    * The kept source's name: 1 to 64 letters and digits, starting with a
-   * letter. Unique within a deck among every source, feed and kept source,
-   * ignoring case: `mountDeck` refuses two with one name, and two whose
-   * names differ only by case, because on macOS's default volume, which
-   * ignores case, they would be one file. It also names the file the
-   * plugin keeps the data in, so renaming it starts from `initial`.
+   * letter. Unique within a deck among every source, feed and kept source:
+   * `mountDeck` refuses two with one name. Names are case-sensitive, so
+   * `focus` and `Focus` are two kept sources, each with its own data. It
+   * also names the file the plugin keeps the data in, so renaming it, even
+   * only its case, starts from `initial`.
    */
   readonly name: string;
   /**

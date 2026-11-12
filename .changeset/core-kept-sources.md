@@ -14,18 +14,18 @@ stale; both are logged once per reason. Kept data that no longer fits its
 shape starts from `initial`, is logged, and is set aside at the first
 write.
 
-A press waits to start while kept data it changes loads, and presses keep
-their input order: a run's `write` made while a later press of its
-exclusive group waits is held, and dropped if that press supersedes the run.
-A run's `write` made after its `signal` aborts (it was superseded, or the
-deck stopped), or after the run settled, is dropped too. A dropped write is
-logged and rejects for code that awaits it; one nothing awaits is not
-reported as an unhandled rejection.
+A press waits to start while kept data it changes loads, and presses and
+writes keep their input order: a run's `write` made while an earlier press
+of its exclusive group, or one that changes the same kept source, still
+waits is held until that press starts, and dropped if that press supersedes
+the run. A run's `write` made after its `signal` aborts (it was superseded,
+or the deck stopped), or after the run settled, is dropped too. A write that
+is dropped or fails is logged once and rejects for code that awaits it; one
+nothing awaits is never reported as an unhandled rejection, so it cannot end
+the deck.
 
-Source names are now compared ignoring case: `mountDeck` refuses two
-sources, feeds or kept sources whose names differ only by case, since two
-kept sources named that way would share one file on a volume that ignores
-case.
+Source names stay case-sensitive: `focus` and `Focus` are two kept sources,
+each with its own data, and a `KeptStore` keeps each name in its own place.
 
 `World` gains `load` and `keep`, and `World.fetch` now takes the deck's
 `read` as `reads`. `liveWorld({ kept })` takes a `KeptStore`; with none, the

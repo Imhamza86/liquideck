@@ -51,28 +51,41 @@ export interface RunContext<Secret extends string> {
    * Change a kept source from inside the run: `change` is applied to what
    * is kept at that moment, and the result is held and saved. Resolves
    * once the save has settled; a failed save leaves the value held and
-   * the kept source stale, and does not reject. Rejects when `change`
-   * throws or its result is outside the shape, writing nothing, and when
-   * the kept source could not be read. Writing the kept source ends the
-   * take-back of this run's own expected change to it.
+   * the kept source stale, and does not reject. Writing the kept source
+   * ends the take-back of this run's own expected change to it. A
+   * property, like `after`.
    *
-   * A write is dropped when it would land after a newer press, or after
-   * the deck stopped: nothing is applied or saved, and the deck logs
-   * `<kept source>: a write from the run of <action> was dropped: <why>`.
-   * That happens when `signal` has aborted, because the run was superseded
-   * in its exclusive group or the deck stopped; when the run has already
-   * worked or failed, including a write it started but did not await
-   * before settling; and when, before the write was made, a press of its
-   * exclusive group arrived that waits for kept data to load and is then
-   * performed, superseding the run. Such a write waits until that press
-   * starts, and is applied as made if the press is refused.
+   * Writes keep input order with presses. A write made while a press that
+   * came before it still waits for kept data to load, either a press of
+   * this run's exclusive group or one that changes the same kept source,
+   * waits as well: it lands after that press, and before any press that
+   * came after the write.
    *
-   * A dropped write rejects: with the abort's reason when `signal` has
-   * aborted, and otherwise with an Error saying the run has ended or was
-   * superseded. Code that awaits the write sees the rejection; a write
-   * nothing awaits, such as one from a timer or a callback the run left
-   * behind, is not reported as an unhandled rejection, so it does not end
-   * the deck. A property, like `after`.
+   * A write is dropped, so that it never lands over a newer press or after
+   * the deck stopped: nothing is applied or saved. That happens when
+   * `signal` has aborted, because the run was superseded in its exclusive
+   * group or the deck stopped; when the write is made after the run has
+   * worked or failed, including a write the run started but did not await
+   * before settling; and when a press of the run's exclusive group arrived
+   * before the write, waits for kept data, and is then performed. A write
+   * that waited only behind presses that are then refused lands as made,
+   * even if its run has worked or failed meanwhile. A dropped write
+   * rejects with the abort's reason when `signal` has aborted, and
+   * otherwise with an Error saying that the deck stopped, that the run has
+   * ended, or that it was superseded.
+   *
+   * A write also rejects, writing nothing, when `change` throws or its
+   * result is outside the shape, and when the kept source could not be
+   * read.
+   *
+   * The deck logs each rejected write once:
+   * `<kept source>: a write from the run of <action> was dropped: <why>`
+   * or `<kept source>: a write from the run of <action> failed: <why>`.
+   * Code that awaits the write sees the rejection, and must catch it where
+   * nothing else would, as in a timer's callback. A write nothing awaits,
+   * such as one the run fires and forgets or one from a callback it left
+   * behind, is never reported as an unhandled rejection, so it cannot end
+   * the deck.
    *
    * @example
    * ```ts

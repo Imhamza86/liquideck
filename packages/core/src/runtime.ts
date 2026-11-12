@@ -89,7 +89,7 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Where the deck logs, one whole line each, in one of five forms:
+   * Where the deck logs, one whole line each, in one of these forms:
    *
    * - a polled source's failed fetch or a feed's failed connection, once per
    *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
@@ -107,6 +107,13 @@ export interface MountOptions {
    *   the shape:
    *   `<action> was not performed: <kept source> could not be read: <why>`,
    *   or `<action> was not performed: <kept source>: <why>`;
+   * - a run's write to a kept source that was dropped or failed (see
+   *   {@link RunContext.write}), once per write:
+   *   `<kept source>: a write from the run of <action> was dropped: <why>`
+   *   or `<kept source>: a write from the run of <action> failed: <why>`,
+   *   where a drop's `<why>` is `the run of <action> has ended`, the
+   *   abort's reason or `The deck stopped.`, and a failure's is the message
+   *   the write rejects with;
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
@@ -532,13 +539,18 @@ interface WaitingPress {
 }
 
 /**
- * A run's write held back because a later press of the run's exclusive
- * group was waiting for kept data when the write was made. In input order
- * that press came first: if it is performed it supersedes the run, so the
- * write is dropped; if it is refused, the write is applied as made.
+ * A run's write held back because, when it was made, a press that came
+ * before it was still waiting: one of the run's exclusive group, or one
+ * that changes the same kept source (or a write held for either reason).
+ * In input order those come first. If a press of the run's exclusive group
+ * is performed it supersedes the run, so the write is dropped; otherwise
+ * the write is applied as made, once nothing ahead of it waits, and before
+ * any press that came after it.
  */
 interface HeldWrite {
   readonly run: Run;
+  /** The kept source it writes. */
+  readonly state: SourceState;
   /** Where the write falls in the deck's order of events. */
   readonly calledAt: number;
   /** Apply the write now, unless its run was aborted or the deck stopped meanwhile. */
@@ -718,8 +730,7 @@ export function heldRuns(deck: MountedDeck): number {
  * @throws Error with the deck's refusals: a deck with no page, placements
  * off the grid or overlapping (but a container over keys), a dial or strip
  * layer placed on a page, two pages with one name, two sources or feeds
- * with one name or with names that differ only by case (refused when the
- * second is first read: at mount for every
+ * with one name (refused when the second is first read: at mount for every
  * one a control reads while the first frame draws, later for one read only
  * after other data arrived), a page that `start` or a
  * press value names but no page has, a key placed twice whose presses
@@ -750,7 +761,7 @@ class Running {
   /** Where each placed key sits, as `page row,column`, in page order. */
   private readonly places = new Map<Key, string[]>();
   private readonly sourceStates = new Map<Source<unknown>, SourceState>();
-  /** The source or feed each name has been read as, keyed by the name in lower case, so two whose names differ only by case are refused. */
+  /** The source or feed each name has been read as, so two with one name are refused. */
   private readonly sourceNames = new Map<string, Source<unknown>>();
   private readonly overlays = new Map<Source<unknown>, Overlay[]>();
   private readonly values = new Map<StateDefinition, StateEntry>();
@@ -1061,23 +1072,16 @@ class Running {
 
   /**
    * Refuse a source whose name another source or feed of the deck already has
-   * (in the deck, or in `pending`, the names an unperformed set would add),
-   * ignoring case: a kept source's name names its file, and two names that
-   * differ only by case are one file on a volume that ignores case. Both maps
-   * are keyed by the name in lower case. This is the one copy of that rule:
-   * reading a source and admitting an expected change both call it, so
-   * neither leaves a name claimed by a source that was refused.
+   * (in the deck, or in `pending`, the names an unperformed set would add).
+   * This is the one copy of that rule: reading a source and admitting an
+   * expected change both call it, so neither leaves a name claimed by a source
+   * that was refused.
    */
   private refuseClashingName(source: Source<unknown>, pending?: Map<string, Source<unknown>>): void {
-    const folded = foldedName(source.name);
-    const named = this.sourceNames.get(folded) ?? pending?.get(folded);
-    if (named === undefined || named === source) return;
-    if (named.name === source.name) {
+    const named = this.sourceNames.get(source.name) ?? pending?.get(source.name);
+    if (named !== undefined && named !== source) {
       throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
     }
-    throw new Error(
-      `Two sources or feeds are named ${JSON.stringify(named.name)} and ${JSON.stringify(source.name)}, which differ only by case. Give each source and feed a name that differs in more than case.`,
-    );
   }
 
   /**
@@ -1092,7 +1096,7 @@ class Running {
     if (state === undefined) {
       const internals = sourceInternals(source);
       this.refuseClashingName(source);
-      this.sourceNames.set(foldedName(source.name), source);
+      this.sourceNames.set(source.name, source);
       const created: SourceState = {
         source,
         value: undefined,
@@ -1367,7 +1371,7 @@ class Running {
   private startRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
     const arrivedAt = this.nextInOrder();
-    if (kept.length === 0 && this.waitingPresses.length === 0) {
+    if (kept.length === 0 && this.waitingPresses.length === 0 && this.heldWrites.length === 0) {
       this.startLoadedRun(arrivedAt, target, effect, expected);
       return;
     }
@@ -1384,14 +1388,35 @@ class Running {
   }
 
   /**
-   * Start each waiting press, in input order, whose kept data has loaded or
-   * could not be read, and which follows no press still waiting in its
-   * exclusive group or on one of its kept sources.
+   * Walk the waiting presses and the held writes together, in input order.
+   * A held write is applied once no press still waiting ahead of it could
+   * supersede its run, and no press or write still waiting ahead of it
+   * changes its kept source. A press starts once its kept data has loaded
+   * or could not be read, and no press or held write still waiting ahead of
+   * it is in its exclusive group or changes one of its kept sources. So a
+   * write lands before every press that came after it, and after every
+   * press that came before it.
    */
   private startWaitingPresses(): void {
     const blockedGroups = new Set<GroupInternals>();
     const blockedKept = new Set<SourceState>();
-    for (const press of [...this.waitingPresses]) {
+    const inOrder = [
+      ...this.waitingPresses.map((press) => ({ at: press.arrivedAt, press, held: undefined })),
+      ...this.heldWrites.map((held) => ({ at: held.calledAt, press: undefined, held })),
+    ].sort((one, other) => one.at - other.at);
+    for (const { press, held } of inOrder) {
+      if (held !== undefined) {
+        // A press performed earlier in this walk may have dropped it.
+        if (!this.heldWrites.includes(held)) continue;
+        if (this.contested(held.run, held.calledAt) || blockedKept.has(held.state)) {
+          blockedGroups.add(held.run.target.group);
+          blockedKept.add(held.state);
+          continue;
+        }
+        this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
+        held.apply();
+        continue;
+      }
       const follows = (press.target.group.exclusive && blockedGroups.has(press.target.group)) || press.kept.some((state) => blockedKept.has(state));
       const loading = press.kept.some((state) => state.kept?.status === "loading");
       if (follows || loading) {
@@ -1406,25 +1431,29 @@ class Running {
       }
       this.startLoadedRun(press.arrivedAt, press.target, press.effect, press.expected);
     }
-    this.releaseHeldWrites();
   }
 
   /**
-   * Whether a write a run makes now must wait: a press of the run's
-   * exclusive group arrived before it and still waits for kept data, so
-   * whether that press supersedes the run is not yet known.
+   * Whether a press of the run's exclusive group arrived before `calledAt`
+   * and still waits, so whether that press supersedes the run is not yet
+   * known.
    */
   private contested(run: Run, calledAt: number): boolean {
     return run.target.group.exclusive && this.waitingPresses.some((press) => press.target.group === run.target.group && press.arrivedAt < calledAt);
   }
 
-  /** Apply, in the order they were made, the held writes no waiting press contests any more. */
-  private releaseHeldWrites(): void {
-    for (const held of [...this.heldWrites]) {
-      if (this.contested(held.run, held.calledAt)) continue;
-      this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
-      held.apply();
-    }
+  /**
+   * Whether a run's write to a kept source, made at `calledAt`, must be held
+   * rather than applied now: a press still waiting ahead of it might
+   * supersede its run, or a press or held write still waiting ahead of it
+   * changes the same kept source.
+   */
+  private mustHold(run: Run, state: SourceState, calledAt: number): boolean {
+    return (
+      this.contested(run, calledAt) ||
+      this.waitingPresses.some((press) => press.arrivedAt < calledAt && press.kept.includes(state)) ||
+      this.heldWrites.some((held) => held.calledAt < calledAt && held.state === state)
+    );
   }
 
   /** A press of an exclusive group is performed: drop the writes its group's runs made after it arrived. */
@@ -1612,16 +1641,19 @@ class Running {
 
   /**
    * A run's `write`: apply a change to what is kept at that moment, keep it,
-   * and end the run's own take-back of that kept source. A write from a run
-   * that is no longer open, or whose deck has stopped, is dropped: it would
-   * otherwise land over a newer press's change, or after a push over what
-   * the next build holds. A write made while a later press of the run's
-   * exclusive group waits for kept data is held until that press is
-   * performed, which drops it, or refused, which applies it.
+   * and end the run's own take-back of that kept source. A write is held
+   * while a press or write that came before it still waits (see
+   * `mustHold`), and applied in input order once nothing ahead of it waits.
+   * A write is dropped when it would land over a newer press, or after the
+   * deck stopped: when made after its run is no longer open or the deck
+   * has stopped, or when held behind a press of its run's exclusive group
+   * that is then performed.
    *
-   * A dropped write is logged, and its promise rejects for code that awaits
-   * it; nothing else sees the rejection, since a write a run left behind
-   * (a callback, a timer, a write it never awaited) has nothing to catch it.
+   * Every rejection of a write, dropped or failed, is logged once and
+   * marked handled before it is raised: code that awaits the write still
+   * sees it, and a write nothing awaits (a callback, a timer, a write the
+   * run never awaited) never surfaces as an unhandled rejection, which
+   * would end a deck worker.
    */
   private writeKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run): Promise<void> {
     const calledAt = this.nextInOrder();
@@ -1631,6 +1663,11 @@ class Running {
     const settled = new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
     const drop = (why: Error) => {
       this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`);
+      written.catch(() => undefined);
+      reject(why);
+    };
+    const fail = (why: Error) => {
+      this.log(`${source.name}: a write from the run of ${run.action} failed: ${why.message}`);
       written.catch(() => undefined);
       reject(why);
     };
@@ -1645,7 +1682,7 @@ class Running {
     try {
       state = this.keptState(source);
     } catch (error) {
-      reject(error instanceof Error ? error : new Error(String(error)));
+      fail(error instanceof Error ? error : new Error(String(error)));
       return written;
     }
     const apply = (held: boolean) => {
@@ -1655,12 +1692,12 @@ class Running {
         return;
       }
       if (state.kept?.status !== "loaded") {
-        reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
+        fail(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
         return;
       }
       const next = this.keptChange(state, state.value, change);
       if ("refused" in next) {
-        reject(new Error(`${source.name}: ${next.refused}`));
+        fail(new Error(`${source.name}: ${next.refused}`));
         return;
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
@@ -1674,7 +1711,7 @@ class Running {
     }
     this.whenLoaded(state, () => {
       const late = ended(false);
-      if (late === undefined && this.contested(run, calledAt)) this.heldWrites.push({ run, calledAt, apply: () => { apply(true); }, drop });
+      if (late === undefined && this.mustHold(run, state, calledAt)) this.heldWrites.push({ run, state, calledAt, apply: () => { apply(true); }, drop });
       else apply(false);
     });
     return written;
@@ -1931,7 +1968,7 @@ class Running {
       const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
       for (const { source } of changes) {
         this.refuseClashingName(source, namedHere);
-        namedHere.set(foldedName(source.name), source);
+        namedHere.set(source.name, source);
       }
       return { effect, expected: changes };
     });
@@ -2243,7 +2280,10 @@ class Running {
   private stop(): void {
     this.stopped = true;
     for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
-    for (const held of this.heldWrites.splice(0)) held.drop(new Error("The deck stopped."));
+    for (const held of this.heldWrites.splice(0)) {
+      const { signal } = held.run.controller;
+      held.drop(signal.aborted ? abortError(signal) : new Error("The deck stopped."));
+    }
     for (const state of this.sourceStates.values()) state.connection?.abort(new Error("The deck stopped."));
     this.timers.clear();
   }
@@ -2305,11 +2345,6 @@ class Running {
 }
 
 /** An action's expected changes, as a list. */
-/** A source's name as the deck compares it with another's: in lower case, so names that differ only by case are one. */
-function foldedName(name: string): string {
-  return name.toLowerCase();
-}
-
 function expectedChangesOf<P>(patches: P | readonly P[] | undefined): readonly P[] {
   return patches === undefined ? [] : Array.isArray(patches) ? (patches as readonly P[]) : [patches as P];
 }

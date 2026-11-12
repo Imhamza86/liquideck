@@ -226,10 +226,13 @@ describe("a kept source on the test deck (§7)", () => {
 });
 
 describe("kept source names on the test deck (§9 KeptSourceSpec.name)", () => {
-  it("refuses a deck that reads two kept sources whose names differ only by case, as the device would", async () => {
+  it("keeps two kept sources whose names differ only by case apart, as the device does", async () => {
     const Focus = defineKeptSource({ name: "Focus", shape: { n: "integer" }, initial: { n: 0 } });
-    const both = key({ read: (view) => [view.data(focus), view.data(Focus)], show: () => label("x") });
-    const clashing = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, both)])] });
-    await expect(startDeck(clashing, { at: AT })).rejects.toThrow('Two sources or feeds are named "focus" and "Focus", which differ only by case.');
+    const both = key({ read: (view) => [view.data(focus).value?.pausedLeftMs, view.data(Focus).value?.n], show: ([left, n]) => label(`${String(left)} ${String(n)}`) });
+    const twins = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, both)])] });
+    const running = await startDeck(twins, { at: AT, data: [serving(focus, { endsAt: undefined, pausedLeftMs: 5_000 }), serving(Focus, { n: 7 })] });
+    expect(running.key(0, 0).texts).toEqual(["5000 7"]);
+    expect((await running.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: 5_000 });
+    expect((await running.read(Focus)).value).toEqual({ n: 7 });
   });
 });
