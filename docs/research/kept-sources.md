@@ -281,6 +281,12 @@ await write(sun, () => ({ on: true, tickedAt: at }));
   apply in input order. A run's writes apply in the order it awaits them, each
   change against what is kept at that moment, so read-modify-write needs no
   lock.
+- As built, a press that changes kept data still loading waits for it, and
+  so does a run's write made while an earlier press of its exclusive group,
+  or one that changes the same kept source, still waits. The write lands
+  after that press and before any later one, so presses and writes together
+  keep input order; if that press supersedes the write's run, the write is
+  dropped.
 - Saves of one kept source go one at a time, each replacing the whole file.
   When writes come faster than saves, the deck saves the latest value and
   skips the ones in between. The file is always one complete value, but
@@ -393,13 +399,19 @@ a polled source today.
   the next press, take-back or replug that saves. Until then the held value
   shows as it was.
 
-**As built, two kept sources whose names differ only by case are refused
-everywhere.** A kept source's name names its file, and on macOS's default
-volume, which ignores case, `focus` and `Focus` would be one file. So the
-deck's own name check ignores case, for every source, feed and kept source:
-the test deck, the simulator and the device all refuse such a pair the same
-way, when the second is first read. A store whose keys ignore case can then
-use each name as it is.
+**As built, names are case-sensitive, and two kept sources whose names
+differ only by case keep separate data** in the test deck, the simulator and
+the device alike. `focus` and `Focus` are two kept sources, as two polled
+sources named `CPU` and `cpu` are two sources.
+
+_Note, 2026-11-12._ An earlier build of this design refused a pair of
+source names that differ only by case, because on macOS's default volume,
+which ignores case, `focus.json` and `Focus.json` are one file. The deck can
+only refuse a name when it first reads that source, and a kept source changed
+only by actions is first read at a press, so which of the two was refused,
+and which one's data the file then held, depended on the order of presses in
+each session. The check is gone: names stay case-sensitive everywhere, and a
+`KeptStore` keeps each name in its own place whatever its own case rules.
 
 **Run logic that reads or writes kept data** (the mic level, the sun loop's
 ticks) is tested as 032 tests it now: the logic takes its world as parameters,

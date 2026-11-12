@@ -162,10 +162,9 @@ export interface KeptStore {
    * The text kept under a name.
    *
    * @param name - A kept source's name: 1 to 64 letters and digits,
-   * starting with a letter, safe to use unchanged as a file name or a key.
-   * No two kept sources of a deck have names that differ only by case,
-   * since the deck refuses such a pair, so a store whose keys ignore case,
-   * like a file on macOS's default volume, keeps each in its own place.
+   * starting with a letter. Names are case-sensitive: `focus` and `Focus`
+   * are two kept sources, so a store whose keys ignore case, like a file
+   * name on macOS's default volume, must still keep each in its own place.
    * @returns The text, or `undefined` when none was kept. Rejects when it cannot be read.
    */
   read(name: string): Promise<string | undefined>;
@@ -173,11 +172,8 @@ export interface KeptStore {
    * Replace the text kept under a name, all at once, so a reader never sees part of it.
    *
    * @param name - A kept source's name: 1 to 64 letters and digits,
-   * starting with a letter, safe to use unchanged as a file name or a key;
-   * or that name with `.set-aside` after it. No two kept sources of a deck
-   * have names that differ only by case, since the deck refuses such a
-   * pair, so a store whose keys ignore case, like a file on macOS's default
-   * volume, keeps each in its own place.
+   * starting with a letter; or that name with `.set-aside` after it. Names
+   * are case-sensitive, as for `read`.
    * @param text - The whole text.
    * @returns A promise that settles when the text is kept. Rejects when it could not be kept.
    */

@@ -94,7 +94,7 @@ export interface ExpectedChange {
  * @public
  */
 export interface Source<Data> {
-  /** The source's name, as it appears in logs. Unique within a deck, ignoring case: `mountDeck` refuses two sources, feeds or kept sources with one name, or with names that differ only by case. */
+  /** The source's name, as it appears in logs. Unique within a deck: `mountDeck` refuses two sources, feeds or kept sources with one name. Names are case-sensitive. */
   readonly name: string;
   /** The shape of its data, exactly as the source was defined with it, for tools that make data. */
   readonly shape: DataShape;
