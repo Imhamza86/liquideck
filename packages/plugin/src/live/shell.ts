@@ -321,7 +321,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   const isStopped = (): boolean => stopped;
   let observedCurrent: string | undefined;
   let observedRequest = "";
-  /** A pointer outcome may precede its matching request notification; retain it until that scan can bind the exact request. */
+  /**
+   * The latest outcome of handling a selection or request. A pointer outcome
+   * may precede its matching request notification; retain it until that scan
+   * can bind the exact request. A worker's later crash is never such an outcome.
+   */
   let answer: LiveStatus | undefined;
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
@@ -452,12 +456,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   }
 
   /** The status always advertises this shell's protocol/profile, so a refused candidate cannot redefine compatibility. */
-  async function refusalStatus(id: string, reason: string): Promise<void> {
+  async function refusalStatus(id: string, reason: string): Promise<LiveStatus> {
     const at = new Date().toISOString();
     const status: LiveStatus = { id, state: "refused", reason, protocol: PROTOCOL, profileKey: options.profileKey, at };
     await writeJson(join(options.folder, "status.json"), status);
-    answer = status;
-    await publishResponse(status);
+    return status;
   }
 
   /**
@@ -545,10 +548,17 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   }
 
   /** Reports refusal through the SDK, log and status even if failed restoration has detached the predecessor worker. */
-  async function refuse(id: string, reason: string): Promise<void> {
+  async function announceRefusal(id: string, reason: string): Promise<LiveStatus> {
     options.log(reason);
     for (const appearance of appearances.values()) if (appearance.kind === "key") await app.alertSlot(appearance.slot);
-    await refusalStatus(id, reason);
+    return refusalStatus(id, reason);
+  }
+
+  /** A refusal reached while examining the selection or a request is that request's outcome, and answers it. */
+  async function refuse(id: string, reason: string): Promise<void> {
+    const status = await announceRefusal(id, reason);
+    answer = status;
+    await publishResponse(status);
   }
 
   /** Own a failed accepted worker before detaching its surface, then report it before the next request. */
@@ -563,13 +573,22 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     enqueue();
   }
 
-  /** A worker's error and exit are one failure; even a still-open failed worker must be reclaimed. */
+  /**
+   * A worker's error and exit are one failure; even a still-open failed worker
+   * must be reclaimed. The failure is an outcome of its generation, not of any
+   * push: it publishes status only and never becomes `answer`, so a push
+   * published after the crash is answered by its own handling in this queue.
+   * A generation mounted since the crash supersedes it, so that report is only
+   * logged.
+   */
   async function reportFailure(): Promise<void> {
     const failed = failedGeneration;
     if (failed === undefined) return;
     failedGeneration = undefined;
-    try { await refuse(failed.id, failed.reason); }
-    finally { await retire(failed.source); }
+    try {
+      if (active === undefined) await announceRefusal(failed.id, failed.reason);
+      else options.log(`A replaced deck failed: ${failed.reason}`);
+    } finally { await retire(failed.source); }
   }
 
   /** A missing project is visible without core, including when the last deck's code is unavailable. */
@@ -718,9 +737,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         accepted = active;
         activeId = active === undefined ? undefined : previousId;
         // Only refused slot evidence may be retried by later slot changes.
-        // Worker, build and redraw failures wait for the next push.
+        // Worker, build and redraw failures wait for the next push. So does a
+        // predecessor that crashed while this candidate was prepared: rollback
+        // reselects that crashed build, which slot evidence alone never lifts.
         const evidence = error instanceof ProfileEvidenceError || stage.invalid;
-        waitingFor = active !== undefined ? undefined : evidence ? "slots" : "push";
+        const predecessorFailed = previous !== undefined && !previous.healthy;
+        waitingFor = active !== undefined ? undefined : evidence && !predecessorFailed ? "slots" : "push";
         // Cleanup remains bounded and owned even if native termination fails;
         // its diagnostic cannot bypass the rejected request's bookkeeping.
         if (candidate !== undefined) await retire(candidate);
@@ -780,7 +802,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // An invalid arrival remains a refusal for this attempt, even if it
         // disappeared during replay. A now-compatible cache earns a separate
         // serialized mount rather than stranding startup on that old outcome.
-        if (stage.invalid && active === undefined && appearances.size > 0 && [...appearances.values()].every(validIndex)) {
+        // A selection left down until the next push is not retried here.
+        if (stage.invalid && active === undefined && waitingFor === "slots" && appearances.size > 0 && [...appearances.values()].every(validIndex)) {
           observedCurrent = undefined;
           enqueue();
         }
@@ -820,9 +843,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // handled here and must not overwrite a later successful current mount.
     if (appearances.size === 0 && !profileConfirmed && active === undefined) {
       // The selected build waits here for installed slots, unless a failure
-      // already left it down until the next push.
-      if (waitingFor !== "push") waitingFor = "slots";
+      // already left it down until the next push. A changed selection is
+      // that push's (or pointer change's) retry, so it waits only for slots.
       const changed = current !== observedCurrent;
+      if (waitingFor !== "push" || changed) waitingFor = "slots";
       observedCurrent = current;
       const request = await readJson<PushRequest>(join(options.folder, "request.json"));
       if (request === undefined) {
