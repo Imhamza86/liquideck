@@ -1085,6 +1085,36 @@ describe("writes and presses held behind a press that waits (§4, Order)", () =>
     expect(recording.stored.get("taps")).toEqual({ count: 7 });
   });
 
+  it("releases a write that a run makes as it starts, in the walk that starts it, while a later press changing its kept source still waits", async () => {
+    // The run of `first` writes `taps` at once, as it starts, the way a run's first statement does.
+    const recording = recordingWorld();
+    let releaseFocus = (): void => undefined;
+    let written: Promise<void> | undefined;
+    const world: World = {
+      ...recording.world,
+      load: (source) => source.name === "focus" ? new Promise((resolve) => { releaseFocus = () => { resolve(undefined); }; }) : recording.world.load(source),
+      perform: (request) => {
+        if (request.action === "first") written = (request.context as RunContext<never>).write(taps, ({ count }) => ({ count: count + 100 }));
+        return recording.world.perform(request);
+      },
+    };
+    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    running.read(taps);
+    running.read(focus);
+    await flush();
+    // Both wait for focus; `second` arrived after `first`, so it is still waiting when the run of `first` writes.
+    const { first } = defineActions({ first: action(() => undefined, { expect: () => focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined })) }) });
+    const { second } = defineActions({ second: action(() => undefined, { expect: () => [focus.patch(() => ({ endsAt: undefined, pausedLeftMs: 1 })), taps.patch(({ count }) => ({ count: count + 1 }))] }) });
+    running.perform(first());
+    running.perform(second());
+    releaseFocus();
+    await flush();
+    // In input order: `second` adds one, then the write made as `first` starts adds 100.
+    await expect(written).resolves.toBeUndefined();
+    expect(running.read(taps).value).toEqual({ count: 101 });
+    expect(recording.stored.get("taps")).toEqual({ count: 101 });
+  });
+
   it("drops a write made while its kept source loads when its run works before the load, though the press of its group ahead of it is refused", async () => {
     const { recording, world, release } = heldReads();
     const { r, refusedTaps } = defineActions(
@@ -1207,6 +1237,19 @@ describe("a write that nothing awaits (§9 RunContext.write)", () => {
     expect(unhandled).toEqual([]);
     expect(lines).toEqual(["taps: a write from the run of go failed: taps: no count"]);
     await expect(written).rejects.toThrow("taps: no count");
+  });
+
+  it("is logged once, and is not an unhandled rejection, when another kept source already has its name", async () => {
+    // A different kept source named "taps": the deck refuses it at the run's first write (§9 RunContext.write).
+    const clashing = defineKeptSource({ name: "taps", shape: { count: "integer" }, initial: { count: 0 } });
+    const recording = recordingWorld();
+    const { lines, unhandled, written, running } = await unawaitedWrite(recording, ({ write }) => write(clashing, () => ({ count: 1 })));
+    expect(unhandled).toEqual([]);
+    const message = 'Two sources or feeds are named "taps". Give each source and feed its own name.';
+    expect(lines).toEqual([`taps: a write from the run of go failed: ${message}`]);
+    await expect(written).rejects.toThrow(message);
+    expect(running.read(taps).value).toEqual({ count: 0 });
+    expect(recording.saves).toEqual([]);
   });
 
   it("does not count as a failure of a run that awaits it after being superseded", async () => {

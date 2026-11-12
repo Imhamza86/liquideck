@@ -145,9 +145,9 @@ export interface Fired {
  * @public
  */
 export interface TestKey extends ShownControl {
-  /** Press and release before `HOLD_MS`: the key's `down`, then its `tap`, then its `up`. */
+  /** Press and release before `HOLD_MS`: the key's `down`, then, while the same control sits at its place, its `tap`, then its `up`. */
   tap(): Promise<void>;
-  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the key's `down`, then its `hold`, then its `up`. */
+  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the key's `down`, then, while the same control sits at its place, its `hold`, then its `up`. */
   hold(): Promise<void>;
 }
 

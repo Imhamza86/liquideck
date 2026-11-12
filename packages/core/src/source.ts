@@ -304,7 +304,7 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * earlier version of the deck that no longer fits is set aside, and the
    * kept source starts from `initial`; the deck logs that it did, and why.
    * The plugin sets it aside beside the kept file, as
-   * `<name>.set-aside.json`, at the first write, replacing an earlier one.
+   * `<file name>.set-aside.json` (see {@link KeptSource}), at the first write, replacing an earlier one.
    */
   readonly shape: Shape;
   /**

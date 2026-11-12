@@ -273,8 +273,11 @@ it("the refused push's installable can start its intended build after a reinstal
   cleanup.push(() => shell.stop());
   app.install();
   await until(() => { expect(app.imageCommands.length).toBe(42); });
-  expect(await readCurrent(config.folder)).toBe(installedDeck.id);
-  expect((await readStatus(config.folder))?.state).toBe("running");
+  // The shell writes the pointer and the status after the redraw, so wait for both.
+  await until(async () => {
+    expect(await readCurrent(config.folder)).toBe(installedDeck.id);
+    expect((await readStatus(config.folder))?.state).toBe("running");
+  });
 }, 30_000);
 
 it("drops commands from a detached old worker, even those sent during stop", async () => {

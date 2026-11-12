@@ -616,7 +616,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // Even a transient incompatible appearance revokes confirmation. A
       // compatible return must earn replay/acknowledgement when no refusal
       // was published, as well as when recovering an already-reported fault.
-      if (refusedProfile === fault.worker || !profileConfirmed) await activate(fault.id, { answersRequest: false });
+      if (refusedProfile === fault.worker || !profileConfirmed) await activate(fault.id, { answersRequest: false, selected: true });
     } else {
       refusedProfile = fault.worker;
       await announceRefusal(fault.id, fault.reason);
@@ -745,8 +745,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * Handling a selection or request `answersRequest`: its refusal or running
    * acknowledgement becomes `answer` and answers the published request. A
    * profile fault's recovery does not, and publishes status only.
+   *
+   * `selected` says whether `id` is the selected build. A refused request for
+   * any other build is reported, but leaves what the selection waits for as it
+   * was: that wait describes the selection's own failure, not this one.
    */
-  async function activate(id: string, { answersRequest = true }: { readonly answersRequest?: boolean } = {}): Promise<void> {
+  async function activate(id: string, { answersRequest = true, selected }: { readonly answersRequest?: boolean; readonly selected: boolean }): Promise<void> {
     let candidate: DeckWorker | undefined;
     const previous = active;
     const previousId = activeId;
@@ -857,7 +861,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // reselects that crashed build, which slot evidence alone never lifts.
         const evidence = error instanceof ProfileEvidenceError || stage.invalid;
         const predecessorFailed = previous !== undefined && !previous.healthy;
-        waitingFor = active !== undefined ? undefined : evidence && !predecessorFailed ? "slots" : "push";
+        if (selected) waitingFor = active !== undefined ? undefined : evidence && !predecessorFailed ? "slots" : "push";
         // Cleanup remains bounded and owned even if native termination fails;
         // its diagnostic cannot bypass the rejected request's bookkeeping.
         if (candidate !== undefined) await retire(candidate);
@@ -995,8 +999,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           let reason = NO_APPEARANCES;
           try {
             await validateBuild(requested);
-            // This compatible push is pending only installed slots now.
-            waitingFor = "slots";
+            // A compatible push for the selection is pending only installed
+            // slots now. A push for another build says nothing about what the
+            // selection waits for.
+            if (requested === current) waitingFor = "slots";
           } catch (error) {
             reason = error instanceof Error ? error.message : String(error);
             observedRequest = `${request.id}:${request.at}`;
@@ -1010,7 +1016,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (current !== observedCurrent) {
       selected = current;
       observedCurrent = current;
-      await activate(current);
+      await activate(current, { selected: true });
       await reportFailure();
     }
     if (isStopped()) return;
@@ -1023,7 +1029,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // paint it again after the CLI received its refusal and old-deck restore.
       // An unchanged/newer request still needs its own fresh acknowledgement.
       if (selected !== requested || answer?.id !== requested || answer.at < request.at) {
-        await activate(requested);
+        await activate(requested, { selected: requested === current });
         await reportFailure();
       } else await publishResponse(answer);
     }

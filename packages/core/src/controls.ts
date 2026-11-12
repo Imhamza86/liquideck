@@ -14,7 +14,9 @@ import type { Effects, View } from "./types.js";
 
 /**
  * A press: effects, or a function of what the control read (and the view)
- * that makes them.
+ * that makes them. A press on release is given what the control read when
+ * it went down (see {@link KeySpec} and {@link DialSpec}); the view is the
+ * view at the press.
  *
  * @public
  */
@@ -24,6 +26,34 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * A key. `read` takes what the key needs from the view; `show` draws it,
  * a pure function of that; presses get it too. Without `read`, `show`
  * takes nothing. `null` from `show` is a blank key.
+ *
+ * A press is given what `read` returned when the key went down: the picture
+ * the user pressed. `down` and the release that follows it (`tap` or `hold`,
+ * then `up`) all get that one reading, even when the data changed before the
+ * release: by the `down`'s own action and what it expects, a fetch that
+ * landed, a message, or the clock. So a key whose `down` changes its own
+ * data can still tell at release what it showed: a push-to-talk mic goes
+ * live on `down`, and its `tap` mutes only a mic that was already live.
+ *
+ * A release belongs to the control that went down: when another control sits
+ * at the place by the release, or nothing sits there now, or the down found
+ * nothing to press there, the release performs nothing. The cost is that a
+ * key whose `down` shows another page cannot make the key at that place on
+ * the new page act on the same release; the user presses that key afresh,
+ * unless the same key sits at that place on both pages, when the release
+ * performs. Two keys built from one spec are two controls. A key placed on
+ * two pages is one control on both. In a container's area the control is the container's
+ * showing, from its opening for an item to its closing: while the same
+ * showing covers the place, the release finishes the press of the key
+ * pressed, on that key's own reading, though the content has since built the
+ * key anew or laid another key there. Nothing to press is a place with no
+ * key, a cell the showing leaves empty, or a key with no `down`, `tap`,
+ * `hold` or `up`. When `read` throws at the down, or a container's `shows`
+ * throws as the control is found, the press is refused there, and its
+ * release performs nothing: no `tap`, `hold` or `up`. Only a release with no
+ * down (the key went down before the deck started, or was already released)
+ * reads afresh: it is a tap of the key there now, given what it reads at the
+ * release.
  *
  * A key whose presses send a message to UI state, or are functions (which
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
@@ -52,17 +82,34 @@ export interface KeySpec<It> {
    * @returns The key's tree before the style; `null` is a blank key.
    */
   show(it: It): Node | null;
-  /** A tap: released less than `HOLD_MS` after it went down, on the deck clock. */
+  /**
+   * A tap: released less than `HOLD_MS` after it went down, on the deck
+   * clock. Given what `read` returned at the down.
+   */
   readonly tap?: Press<It>;
   /**
    * A hold: released `HOLD_MS` or longer after it went down. Left out, a hold
    * does what `tap` does, so a key with only a `tap` fires it on a hold too.
-   * Give a `hold` of `[]` to make a hold do nothing.
+   * Give a `hold` of `[]` to make a hold do nothing. Given what `read`
+   * returned at the down, even if the data changed during the hold.
    */
   readonly hold?: Press<It>;
-  /** The key went down. A tap or hold still arrives on release. */
+  /**
+   * The key went down. Its tap or hold arrives on release, given the same
+   * reading as this, from before anything this does changes the data. When
+   * this brings another control to the place (it shows another page, or opens
+   * or closes a container there), the release performs nothing. A `down`
+   * that throws or is refused does not cancel the press: the key was
+   * pressed, so its release still performs its `tap` or `hold` and `up`.
+   */
   readonly down?: Press<It>;
-  /** The key came up: on every release, after its `tap` or `hold`. */
+  /**
+   * The key came up, after its `tap` or `hold`, given what they are given:
+   * what `read` returned at the down, or, on a release with no down, what
+   * the key reads at the release. A release that performs nothing performs no
+   * `up` either: one where another control sits by then, where nothing sits
+   * there now, or whose down's `read` threw.
+   */
   readonly up?: Press<It>;
 }
 
@@ -79,6 +126,18 @@ export interface Key {
 /**
  * A dial and its slice of the strip, 200 × 100 device pixels. `show` draws
  * the slice; `tap` is a tap on it while no strip layer shows.
+ *
+ * `press` and `hold` are given what `read` returned when the dial went down,
+ * the slice the user pressed, even when the data changed before the release
+ * (a fetch that landed, a message, the clock). `turn` and `tap` are given
+ * what it reads as they happen.
+ *
+ * A release belongs to the dial's down: a dial is one control on every page,
+ * so its release performs the press its down read, or nothing when that
+ * `read` threw, or finding the dial threw (a container's `shows`), which
+ * refused the press there. Only a release with no down (the dial went down
+ * before the deck started, or was already released) reads afresh: it is a press
+ * given what the dial reads at the release.
  *
  * @typeParam It - What `read` returns: `show`, `turn` and the presses are
  * given it. Without `read`, it is `undefined`.
@@ -116,9 +175,13 @@ export interface DialSpec<It> {
    * @returns What to do.
    */
   turn?(ticks: number, it: It, view: View): Effects;
-  /** A press: released less than `HOLD_MS` after it went down, on the deck clock. */
+  /** A press: released less than `HOLD_MS` after it went down, on the deck clock. Given what `read` returned at the down. */
   readonly press?: Press<It>;
-  /** A hold: released `HOLD_MS` or longer after it went down. Left out, a hold does what `press` does. */
+  /**
+   * A hold: released `HOLD_MS` or longer after it went down. Left out, a hold
+   * does what `press` does. Given what `read` returned at the down, even if
+   * the data changed during the hold.
+   */
   readonly hold?: Press<It>;
   /** A tap on the dial's slice of the strip while no strip layer shows. */
   readonly tap?: Press<It>;
