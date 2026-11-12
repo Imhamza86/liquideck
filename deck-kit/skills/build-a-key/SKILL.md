@@ -26,7 +26,8 @@ this form, every file of which type-checks.
 `src/sources/<app>.ts`, one file per app:
 
 - **The source.** `defineSource` with a name, the shape of its data (the
-  fields the keys will show, with their kinds), a cadence, and a fetch.
+  fields the keys will show, with their kinds), and a fetch. It names a
+  cadence only when the design gives a reason (below).
   `defineFeed` is for data pushed rather than polled.
 - **The name.** The name is the word the plugin's log, the test deck's
   `logged` and the deck's refusals use for the source: `omnifocus: OmniFocus
@@ -36,9 +37,12 @@ is not running`. Write it, usually the export's own word. The deck cannot
   It is a label, not behaviour: a test of the source doesn't assert the
   name on its own, though a `logged` line a test checks contains it. The
   deck's one rule for it is that two sources may not share one.
-- **The cadence.** An exported constant, `<APP>_CADENCE_MS`, that the
-  source's `cadenceMs` reads. It is the one place the number lives: a test
-  that waits for a fetch imports it, and nobody restates it.
+- **The cadence.** Leave `cadenceMs` out: the deck fetches every 30 s by
+  default. Name one only when the design gives a reason: a permission
+  prompt that must reach its key in seconds, or an app's request budget.
+  Then export it as `<APP>_CADENCE_MS`, the one place the number lives, and
+  say the reason in its comment. A test that waits for a fetch uses
+  `live.replug()` and never restates the number.
 - **The shape.**
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
   - Which day a date falls on is `within(due, days(now))` (today) or
@@ -130,10 +134,9 @@ export async function listsAt(now: Date, query: Query) {
   return lists;
 }
 
-/** The three lists, fetched every {@link OMNIFOCUS_CADENCE_MS}. */
+/** The three lists, fetched at the deck's default cadence: nothing in the design asks for another. */
 export const omnifocus = defineSource({
   name: "omnifocus",
-  cadenceMs: OMNIFOCUS_CADENCE_MS,
   shape: { pastDue: [task], dueToday: [task], dueSoon: [task] },
   fetch: () => listsAt(new Date(), queryTasks),
 });
@@ -224,7 +227,9 @@ hold, down, up })`:
   what `show` and the presses need. Write it first. If the first fetch fails,
   `view.data(source).value` is still `undefined` and `stale` is `true`:
   draw the missing value and the stale mark together. While the first
-  fetch is pending, `stale` is `false`.
+  fetch is pending, `stale` is `false`. A key that only shows one source
+  returns the reading itself: `read: (view) => view.data(omnifocus)`,
+  with no copy into a new object on the way.
 - **Missing secrets.** If the source declares secrets, carry
   `missingSecret` from the reading into what `show` receives. When set,
   draw its name and what to store, ahead of a generic stale or offline
@@ -322,19 +327,54 @@ export default defineDeck({
 `serving(source, data)`. `serving` types the data by the source's shape, so a wrong field is a
 compile error.
 
-- **One start, named once.** When most of a file's tests start the deck the
-  same way, write that start once at the top of the file:
-  `const started = () => startDeck(deck, { at, data })`, with a comment
-  saying the world it starts in ("the deck on a weekday morning, with
-  OmniFocus answering the test lists"). Each test then begins
-  `const live = await started();`. A test that starts differently (before
-  the first data, at night, with a secret missing) calls `startDeck` itself,
-  so the difference is in that test's own line. Keep `started` without
-  parameters: a parameter that changes some of the data has to decide what
-  happens to the rest, and that rule would then live in a helper the reader
-  must open. `@liquideck/testing` has no API for this on purpose. The line
-  is as short as one would be, and only the file can say what its tests
-  share.
+- **The default world is a fixture, made once.** `test/world.ts` is
+  Vitest's `test.extend`: it starts the deck in the world most tests share
+  (a weekday morning, with each source answering the lists the design
+  names) and hands it to a test as `live`. A test takes `{ live }` and
+  begins at its first press or reading: no start line of its own. A test
+  that needs a different world (another clock, no data yet, a secret
+  missing) imports `startDeck` and starts the deck itself, so the
+  difference is in that test's own line. Vitest starts the fixture only for
+  a test that asks for `live`. The fixture takes no parameters: one that
+  changes some of the data has to decide what happens to the rest, and
+  that rule would live in a helper the reader must open. It belongs to the
+  project, not to `@liquideck/testing`, which stays free of any runner.
+  Both the starter and the examples have one:
+
+From [`test/world.ts`](../../examples/test/world.ts):
+
+```ts
+/**
+ * The world every test starts in unless it says otherwise: a weekday
+ * morning, OmniFocus answering the test lists and no focus timer running.
+ * A test takes `{ live }` from `test` and gets the deck already started in
+ * it; a test that needs another clock or another serving imports
+ * `startDeck` and starts the deck itself, so its own line carries the
+ * difference.
+ *
+ * The fixture is Vitest's `test.extend`, in the project: `@liquideck/testing`
+ * stays free of any runner.
+ */
+import { serving, startDeck, type TestDeck } from "@liquideck/testing";
+import { test as base } from "vitest";
+import deck from "../src/deck.js";
+import { focus } from "../src/sources/focus.js";
+import { omnifocus } from "../src/sources/omnifocus.js";
+import { LISTS } from "./data.js";
+
+/** The moment the default world starts at. */
+export const MORNING = "2026-11-02T10:40";
+
+/** `test`, with the started deck as `live`. */
+export const test = base.extend<{ live: TestDeck }>({
+  // Vitest reads the fixtures a function wants from its first argument's pattern, so it must be a pattern, even an empty one.
+  // eslint-disable-next-line no-empty-pattern
+  live: async ({}, use) => {
+    await use(await startDeck(deck, { at: MORNING, data: [serving(omnifocus, LISTS), serving(focus, { endsAt: undefined, pausedLeftMs: undefined })] }));
+  },
+});
+```
+
 - **Reading a control.** `live.key(row, column)`, `live.dial(n)` and
   `live.strip` read what a control shows now. `shows` is its tree after the
   style. Animations are declared there, not evaluated. `texts` is the text
@@ -364,8 +404,9 @@ compile error.
   until the next `serve`. The deck sees either at its next fetch, as it
   would from the real source: one still open is answered at once (before
   the source first answers), and otherwise the deck fetches again one
-  cadence later, so `live.advance(OMNIFOCUS_CADENCE_MS)`, the source's
-  exported cadence and never a number typed again, or now on `live.replug()`. `live.emit(feed, event)` delivers an
+  cadence later, or now on `live.replug()`. Prefer `replug()` to waiting a
+  cadence, so a test never types or imports a cadence the design did not
+  choose. `live.emit(feed, event)` delivers an
   event to a feed, and `live.disconnect(feed)` drops its connection: the feed
   is stale until the deck connects again a second later (`live.advance(1_000)`).
 - **Reading a source.** `await live.read(source)` is the reading a key
@@ -391,8 +432,7 @@ compile error.
 From [`test/sources.test.ts`](../../examples/test/sources.test.ts):
 
 ```ts
-  it("completing a task fires the action and hides the task from the lists at once", async () => {
-    const live = await started();
+  test("completing a task fires the action and hides the task from the lists at once", async ({ live }) => {
     await live.perform(completeTask("a"));
     expect(live.fired).toEqual([{ action: "completeTask", payload: "a" }]);
 
@@ -401,8 +441,7 @@ From [`test/sources.test.ts`](../../examples/test/sources.test.ts):
     expect(reading.value?.pastDue.map((each) => each.id)).toEqual(["b"]);
   });
 
-  it("puts the task back when OmniFocus refuses", async () => {
-    const live = await started();
+  test("puts the task back when OmniFocus refuses", async ({ live }) => {
     await live.perform(completeTask("a"));
     await live.failRun(completeTask, "OmniFocus is not running");
 
@@ -479,35 +518,31 @@ From [`test/rings.test.tsx`](../../examples/test/rings.test.tsx):
  * on a hold. Every expected tree is written from the design.
  */
 import { Ring } from "@liquideck/core";
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
+import { startDeck } from "@liquideck/testing";
+import { describe, expect } from "vitest";
 import deck from "../src/deck.js";
-import { OMNIFOCUS_CADENCE_MS, omnifocus } from "../src/sources/omnifocus.js";
+import { omnifocus } from "../src/sources/omnifocus.js";
 import { LISTS } from "./data.js";
-
-/** The deck on a weekday morning, with OmniFocus answering the test lists. */
-const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+import { MORNING, test } from "./world.js";
 
 describe("the rings", () => {
-  it("shows each list's count in its colour", async () => {
-    const live = await started();
+  test("shows each list's count in its colour", async ({ live }) => {
     expect(live.key(0, 0).shows).toEqual(<Ring color="#ff3b30" text="2" label="past due" glow={1} breathe={1200} />);
     expect(live.key(0, 1).shows).toEqual(<Ring color="#ff9500" text="0" label="due today" glow={0} />);
   });
 
-  it("waits with … for the first data, and keeps the last counts, marked stale, when OmniFocus stops answering", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+  test("waits with … for the first data, and keeps the last counts, marked stale, when OmniFocus stops answering", async () => {
+    const live = await startDeck(deck, { at: MORNING });
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="…" label="due soon" glow={0} />);
 
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
-    // The deck sees the failure at its next fetch, one cadence later.
-    await live.advance(OMNIFOCUS_CADENCE_MS);
+    // The deck sees the failure at its next fetch, which a replug asks for now.
+    await live.replug();
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 
-  it("opens Forecast on a hold", async () => {
-    const live = await started();
+  test("opens Forecast on a hold", async ({ live }) => {
     await live.key(0, 0).hold();
     expect(live.fired).toEqual([{ action: "openUrl", payload: "omnifocus:///forecast" }]);
   });
@@ -517,8 +552,7 @@ describe("the rings", () => {
 From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
 
 ```ts
-  it("draws dial 6's meter in the timer's colour, dim until the timer runs", async () => {
-    const live = await started();
+  test("draws dial 6's meter in the timer's colour, dim until the timer runs", async ({ live }) => {
     expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, textOpacity: 0.45, moves: undefined });
 
     await live.key(0, 3).tap();
@@ -539,20 +573,15 @@ From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
  * back; Open opens the task in OmniFocus and closes the row. Twenty seconds
  * with no tap closes the row.
  */
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
-import deck from "../src/deck.js";
-import { completeTask, omnifocus } from "../src/sources/omnifocus.js";
-import { LISTS } from "./data.js";
+import { describe, expect } from "vitest";
+import { completeTask } from "../src/sources/omnifocus.js";
+import { test } from "./world.js";
 
-/** The deck on a weekday morning, with OmniFocus answering the test lists. */
-const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
 
 const words = (texts: readonly string[]) => texts.join(" ");
 
 describe("the cascade", () => {
-  it("hides a task at once on Done, and shows it again when OmniFocus refuses", async () => {
-    const live = await started();
+  test("hides a task at once on Done, and shows it again when OmniFocus refuses", async ({ live }) => {
     await live.key(0, 0).tap();
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
 
@@ -566,8 +595,7 @@ describe("the cascade", () => {
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
   });
 
-  it("opens the task in OmniFocus on Open, and closes the row", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T10:40", data: [serving(omnifocus, LISTS)] });
+  test("opens the task in OmniFocus on Open, and closes the row", async ({ live }) => {
     await live.key(0, 0).tap();
     await live.key(1, 0).tap();
     await live.key(1, 2).tap();
@@ -575,8 +603,7 @@ describe("the cascade", () => {
     expect(live.key(1, 0).shows).toBeNull();
   });
 
-  it("closes 20 s after the last tap in it", async () => {
-    const live = await started();
+  test("closes 20 s after the last tap in it", async ({ live }) => {
     await live.key(0, 0).tap();
     await live.advance(20_000);
     expect(live.key(1, 0).shows).toBeNull();

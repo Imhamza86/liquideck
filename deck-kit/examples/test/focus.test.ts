@@ -7,17 +7,12 @@
  * timer runs.
  */
 import { projectTree } from "@liquideck/core";
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
-import deck from "../src/deck.js";
-import { focus } from "../src/sources/focus.js";
+import { describe, expect } from "vitest";
+import { test } from "./world.js";
 
-/** The deck on a weekday morning, with no timer running. */
-const started = () => startDeck(deck, { at: "2026-11-02T10:40", data: [serving(focus, { endsAt: undefined, pausedLeftMs: undefined })] });
 
 describe("the focus timer", () => {
-  it("starts on a tap, and the key and dial 6 count down together", async () => {
-    const live = await started();
+  test("starts on a tap, and the key and dial 6 count down together", async ({ live }) => {
     await live.dial(6).turn(-1);
     expect(live.key(0, 3).texts).toContain("20:00");
 
@@ -29,8 +24,7 @@ describe("the focus timer", () => {
     expect(live.dial(6).texts).toEqual(["focus 19:00"]);
   });
 
-  it("draws dial 6's meter in the timer's colour, dim until the timer runs", async () => {
-    const live = await started();
+  test("draws dial 6's meter in the timer's colour, dim until the timer runs", async ({ live }) => {
     expect(projectTree(live.dial(6).shows)).toEqual({ texts: ["focus 25:00"], color: "#8e8e93", glow: 0, textOpacity: 0.45, moves: undefined });
 
     await live.key(0, 3).tap();

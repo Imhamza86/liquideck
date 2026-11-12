@@ -39,7 +39,7 @@ async function writeRecord(next: FocusRecord): Promise<void> {
   await writeFile(RECORD, JSON.stringify(next));
 }
 
-/** How often the deck reads the record. The source and every test that waits for a read use this one number. */
+/** How often the deck reads the record: every five seconds, so a pause or reset made from another key shows on the countdown within a few ticks. The one place the number lives. */
 export const FOCUS_CADENCE_MS = 5_000;
 
 export const focus = defineSource({ name: "focus", cadenceMs: FOCUS_CADENCE_MS, shape: record, fetch: readRecord });
