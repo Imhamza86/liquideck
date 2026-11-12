@@ -118,9 +118,19 @@ export interface Fired {
  * @public
  */
 export interface TestKey extends ShownControl {
-  /** Press and release before `HOLD_MS`: the key's `down`, then, while the same control sits at its place, its `tap`, then its `up`. */
+  /**
+   * Press and release before `HOLD_MS`: the key's `down`, then, while the same
+   * control sits at its place, its `tap`, then its `up`. A press refused at
+   * the down performs nothing at the release; a release with no down reads
+   * afresh.
+   */
   tap(): Promise<void>;
-  /** Press, keep it down for `HOLD_MS` on the deck clock, and release: the key's `down`, then, while the same control sits at its place, its `hold`, then its `up`. */
+  /**
+   * Press, keep it down for `HOLD_MS` on the deck clock, and release: the
+   * key's `down`, then, while the same control sits at its place, its `hold`,
+   * then its `up`. A press refused at the down performs nothing at the
+   * release; a release with no down reads afresh.
+   */
   hold(): Promise<void>;
 }
 

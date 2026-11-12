@@ -260,7 +260,7 @@ describe("presses", () => {
     reading.broken = true;
     app.tap({ row: 0, column: 0 });
     time.flush();
-    expect(logged).toEqual(["A key going down was refused: no reading"]);
+    expect(logged).toEqual(["A key going down failed: no reading"]);
   });
 
   it("log a key's down that throws once, at the down, and still perform its tap at the release", () => {
@@ -274,7 +274,7 @@ describe("presses", () => {
     const { time, app, logged, fired } = host(deck);
     app.tap({ row: 0, column: 0 });
     time.flush();
-    expect(logged).toEqual(["A key going down was refused: down failed"]);
+    expect(logged).toEqual(["A key going down failed: down failed"]);
     expect(fired).toHaveLength(1);
   });
 
