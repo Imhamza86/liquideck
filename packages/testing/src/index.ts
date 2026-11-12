@@ -23,7 +23,13 @@
  * `initial`, or at what the test serves it from the start. A press's change
  * to a kept source is kept at the press, as on the device, and taken back
  * when the test fails the run. Keeping it is the deck's job, not the
- * world's, so the test deck still runs no action.
+ * world's, so the test deck still runs no action of the deck's. Two things
+ * differ from a polled source. `serve` on a kept source the deck has read
+ * is a write through the deck's own `write`, made by a stand-in action
+ * the test deck performs and never records in `fired`, so ordering, a
+ * take-back's end and saves go as for a run's mid-run write. And `fail` on
+ * a kept source takes effect at the deck's next save or read of it, as a
+ * full disk or an unreadable file would, not at once.
  *
  * The recording world answers the deck as a real one would, with what the
  * test said. A polled source's fetch answers the data the test last served
@@ -268,10 +274,14 @@ export interface TestDeck {
    * the data at its next fetch, one cadence later (`advanceToNextFetch`) or
    * after a `replug`.
    *
-   * For a kept source it stands in for a run's mid-run write: every open
-   * run that expects a change to it settles as worked, then the data is
-   * kept, at once. Before the deck has read the kept source, it is what
-   * the deck reads first.
+   * For a kept source the deck has read, it stands in for a run's mid-run
+   * write, and goes through the deck's own `write`: the data is kept at
+   * once, then every open run that expects a change to it settles as
+   * worked. It also ends a `fail`, so reading and saving work again. Before
+   * the deck has read the kept source, the test deck cannot yet tell it is
+   * one: the data is what the deck reads first, as `serving` sets it at the
+   * start, so data outside the shape is not refused here; the deck starts
+   * the kept source from its `initial` and logs why.
    *
    * @example
    * ```ts
@@ -285,8 +295,9 @@ export interface TestDeck {
    * whose events are emitted. A feed nothing has read yet is not refused,
    * because the test deck learns a source is a feed only when the deck
    * connects it: the promise resolves and the data served is never shown.
-   * Rejects with a TypeError for a kept source when the data is outside
-   * its shape, keeping what it held.
+   * For a kept source the deck has read, rejects as the deck's `write`
+   * does, with an Error naming what is outside the shape, keeping what it
+   * held and settling no run.
    */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
   /**
@@ -574,13 +585,13 @@ class RecordingWorld implements World {
     });
   }
 
-  kept(source: KeptSource<unknown>): Promise<unknown> {
+  load(source: KeptSource<unknown>): Promise<unknown> {
     this.kinds.set(source, "kept");
     this.asked += 1;
     const answers = this.answersFor(source);
     if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
     // What a world keeps is plain JSON: dates as ISO strings, an undefined field left out.
-    return Promise.resolve(answers.served ? (JSON.parse(JSON.stringify(answers.data)) as unknown) : undefined);
+    return Promise.resolve(answers.served && answers.data !== undefined ? (JSON.parse(JSON.stringify(answers.data)) as unknown) : undefined);
   }
 
   keep(source: KeptSource<unknown>, data: unknown): Promise<void> {
@@ -592,7 +603,7 @@ class RecordingWorld implements World {
   }
 
   /** Whether the deck has read this source as a kept source. */
-  isKept(source: Source<unknown>): boolean {
+  isKept(source: Source<unknown>): source is KeptSource<unknown> {
     return this.kinds.get(source) === "kept";
   }
 
@@ -631,6 +642,11 @@ class RecordingWorld implements World {
     answers.data = data;
     answers.failing = undefined;
     for (const fetch of answers.open.splice(0)) fetch.resolve(data);
+  }
+
+  /** A kept source's reading and saving work again, from what was kept before the failure. */
+  heal(source: KeptSource<unknown>): void {
+    this.answersFor(source).failing = undefined;
   }
 
   fail(source: Source<unknown>, message: string): void {
@@ -852,16 +868,19 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
     },
     serve: async (source, data) => {
       world.refuseFeed(source, "emit its events");
-      await settleExpecting(source);
       if (!world.isKept(source)) {
+        await settleExpecting(source);
         await act(() => { world.serve(source, data); });
         return;
       }
-      // Serving a kept source clears a failure first, so the write's save works.
-      world.serve(source, running.read(source).value);
+      // Serving a kept source heals a failure first, so the write's read and
+      // save work; the write then keeps the data, or refuses it with nothing
+      // settled, and only a kept write settles the runs that expect it.
+      world.heal(source);
       await new Promise<void>((resolve, reject) => {
         running.perform(STAND_IN({ source, data, done: (error) => { if (error === undefined) resolve(); else reject(error); } }));
       });
+      await settleExpecting(source);
       await settle(running, world);
     },
     fail: (source, message) => act(() => { world.fail(source, message); }),
