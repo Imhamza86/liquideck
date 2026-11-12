@@ -1,7 +1,7 @@
 /**
  * Prepare one specialist review for the existing poster. The plugin's merge can
  * combine different concerns on one line; raw logs remain the authoritative
- * verdicts and supply a complete body appendix whenever counts differ.
+ * verdicts and supply a complete body appendix whenever counts or finding ids differ.
  */
 
 /** JSON objects stay unknown at the boundary so malformed receipts cannot imply a clean review. */
@@ -52,6 +52,19 @@ function resultsAt(log: unknown, head: string): JsonObject[] {
   return results;
 }
 
+/** Stable recorder ids let comparison detect a lost result even when another result replaces its count. */
+function findingId(result: JsonObject): string {
+  const properties = result["properties"];
+  if (
+    !isObject(properties) ||
+    typeof properties["findingId"] !== "string" ||
+    properties["findingId"] === ""
+  ) {
+    throw new Error("Review result has no finding id");
+  }
+  return properties["findingId"];
+}
+
 /** Raw verdicts and pre-appendix counts accompany the SARIF sent to the poster. @internal */
 export interface PreparedPosting {
   /** SARIF with all original merge data and a PR-scoped provenance/coverage note. */
@@ -59,6 +72,8 @@ export interface PreparedPosting {
   /** Counts before adding any posting-only metadata. */
   readonly rawCount: number;
   readonly mergedCount: number;
+  /** Raw finding ids absent from the merge, independent of its result count. */
+  readonly missingFindingIds: readonly string[];
   /** Whether the body contains every raw result rather than just the merged list. */
   readonly includesRawList: boolean;
   /** A missing or contradictory verdict is an error, never a clean entry. */
@@ -67,7 +82,7 @@ export interface PreparedPosting {
 
 /**
  * Require every applicable reviewer at head and preserve raw findings when the
- * merge's count differs. Inputs are not edited, so raw and merged receipts stay
+ * merge's count or finding ids differ. Inputs are not edited, so raw and merged receipts stay
  * available for inspection independently of the posting payload.
  * @internal
  */
@@ -108,7 +123,9 @@ export function preparePosting(
         : undefined;
     const match =
       typeof message === "string"
-        ? /Verdict:\s*(?:\*\*)?(clean|changes requested)\b/i.exec(message)
+        ? /Verdict:\s*(clean|changes requested)\b/i.exec(
+            message.replaceAll("**", ""),
+          )
         : null;
     if (match === null) {
       throw new Error(`Incomplete review: ${reviewer} has no explicit verdict`);
@@ -141,15 +158,28 @@ export function preparePosting(
   if (!isObject(run)) {
     throw new Error("Invalid merged review run");
   }
-  const includesRawList = raw.length !== mergedResults.length;
+  const mergedIds = new Set(mergedResults.map(findingId));
+  const missingFindingIds = [
+    ...new Set(
+      raw
+        .map((entry) => findingId(entry.finding))
+        .filter((id) => !mergedIds.has(id)),
+    ),
+  ];
+  const includesRawList =
+    raw.length !== mergedResults.length || missingFindingIds.length > 0;
   const note = [
     `Specialist review pipeline at ${head}. Raw findings: ${String(raw.length)}; merged findings: ${String(mergedResults.length)}.`,
     "<!-- code-review:v1 finding:pr-review-pipeline part:1/1 -->",
+    "### Recorded specialist verdicts",
+    ...Object.entries(verdicts).map(
+      ([reviewer, verdict]) => `- ${reviewer}: **${verdict}**`,
+    ),
   ];
   if (includesRawList) {
     note.push(
       "### Complete findings before merge",
-      "The counts differ. Every original result follows, including concerns combined on the same line.",
+      "Counts or finding ids differ. Every original result follows, including concerns combined on the same line.",
     );
     for (const entry of raw) {
       // JSON fences retain every field, including location and severity, without guessing a narrower schema.
@@ -162,6 +192,10 @@ export function preparePosting(
       note.push(`#### ${entry.reviewer}\n\n${fence}json\n${json}\n${fence}`);
     }
   }
+  // The renderer appends attribution to the message's last line. A plain final paragraph keeps it off a closing code fence.
+  note.push(
+    "The recorded verdicts above remain the merge gate, independently of the poster's computed headline.",
+  );
   const coverage = {
     ruleId: "review-pipeline-coverage",
     level: "note",
@@ -179,6 +213,7 @@ export function preparePosting(
     },
     rawCount: raw.length,
     mergedCount: mergedResults.length,
+    missingFindingIds,
     includesRawList,
     verdicts,
   };

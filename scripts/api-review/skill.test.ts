@@ -31,4 +31,22 @@ describe("the API review's shared capture and posting", () => {
     expect(text).toContain("reuse");
     expect(text).toContain("same head");
   });
+  it("refuses an unset head and an orphaned work area before deletion", async () => {
+    const text = await readFile(POSTING, "utf8");
+    const block =
+      [...text.matchAll(/```bash\n([\s\S]*?)```/g)]
+        .map((match) => match[1] ?? "")
+        .find((value) => value.includes('rm -rf "$AREA"')) ?? "";
+    expect(block).toContain("set -eu");
+    expect(block.indexOf(': "${HEAD_SHA:?')).toBeGreaterThan(-1);
+    const orphan = 'if [ -e "$AREA" ] && [ ! -f "$AREA/state.json" ]; then';
+    expect(block).toContain(orphan);
+    expect(block.indexOf(orphan)).toBeLessThan(block.indexOf('rm -rf "$AREA"'));
+    expect(
+      block.slice(
+        block.indexOf(orphan),
+        block.indexOf('if [ -f "$AREA/state.json"'),
+      ),
+    ).toContain("exit 1");
+  });
 });

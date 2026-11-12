@@ -122,14 +122,15 @@ unchanged too.
 Once every applicable specialist has recorded a verdict, their findings go
 through the `code-review` plugin's merger and poster **once**, leaving one
 pending review. Before every post, compare the raw count across reviewer SARIF
-files with the merged count. If they differ, include the complete raw list in
-the body so different findings on the same line are not lost.
+files with the merged count, and compare their finding-id sets too. If counts
+differ or an id is absent, include the complete raw list in the body so different
+findings on the same line are not lost.
 
-Read pending reviews before posting. An untouched review from this pipeline may
-be replaced by the next head's combined review; a human or edited draft stops
-the post, saves the findings as a file and informs the supervisor. The shared
-procedure checks the previous posting receipt and the poster checks ownership;
-`--force-recreate` never authorizes replacing a human or edited draft.
+Run the specialist skills sequentially. Read pending reviews before posting,
+then use the normal poster. It permits replacement when the review body and
+every inline comment carry its marker. Otherwise exit 6 stops the post: keep
+the findings as a file and inform the supervisor. No personal comment tool or
+prior-body comparison is needed; the check establishes marker ownership.
 
 The merge gate is every applicable reviewer's clean verdict at the current head
 and green CI. The combined review may still be pending at merge. Mike submits

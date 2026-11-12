@@ -353,14 +353,14 @@ from the API review above: a proposal does not approve its future public API.
 All applicable API, teaching and design findings use one shared work area,
 `scratch/pr-review/pr-<n>/work`, initialized once per head. Their findings are
 merged and posted once through the [shared posting procedure](review-posting.md).
-A later head replaces the pipeline's untouched earlier pending review. A foreign
-or edited pending review stops posting; the findings are saved and the supervisor
-is told. No skill clears another reviewer's same-head findings. Code review is
+A later head can replace the pipeline-marked earlier pending review. The normal
+poster verifies the review and every inline comment; exit 6 stops posting,
+saves the findings and informs the supervisor. No skill clears another reviewer's same-head findings. Code review is
 unchanged.
 
-Before every post, compare the raw finding count across reviewer logs with the
-merged count. If counts differ, include the full raw list in the review body so
-separate concerns on one line survive the plugin's merge. A clean verdict never
+Before every post, compare raw and merged counts and their finding-id sets.
+If counts differ or a raw id is missing, include the full raw list in the body
+so separate concerns on one line survive the plugin's merge. A clean verdict never
 approves or merges; after a push, repeat each applicable review.
 
 ## Merging: the supervisor sign-off
@@ -372,8 +372,8 @@ merges before it has signed off.
 
 Run `/api-review <n>` for changed `etc/*.api.md` reports and
 `/teaching-design-review <n>` for deck-kit changes and research proposals as
-specified above. They can run together or API capture can precede teaching/design
-capture. Both use the same work area and one final posting step, as
+specified above. Run the specialist skills sequentially: API capture first when
+required, then teaching/design capture. Both use the same work area and one final posting step, as
 [the shared procedure](review-posting.md) specifies. Each review keeps its own
 scope and verdict. Code review and its existing requirements are unchanged.
 
@@ -383,12 +383,12 @@ Before posting, read the head and pending reviews:
 gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews
 ```
 
-The poster replaces only the pipeline's own untouched pending review. A human
-draft, one Mike edited, or uncertain ownership stops the post: save the complete
-findings as a file and inform the supervisor. The shared procedure compares the
-body and inline comments with the prior successful posting receipt; a shared
-marker alone is not proof of an unedited draft. Never force replacement of a
-human or edited review.
+Inspect pending review bodies for the pipeline marker, then use the normal
+poster. Its ownership check requires the marker in the review and every inline
+comment. An unmarked body or comment causes exit 6: preserve the complete
+findings as a file and inform the supervisor without another post. No personal
+comment tool or prior-body comparison is required. This check establishes
+marker ownership rather than content equality with an earlier draft.
 
 Sign off only when **every applicable reviewer's verdict is clean at the current
 head and CI is green**. Check each raw verdict, not only the merged summary;

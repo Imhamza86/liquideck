@@ -118,6 +118,11 @@ wording that is already true and usable. The verdict is **changes requested**
 with any critical or important finding, otherwise **clean**. Be explicit about
 coverage gaps; do not lower severity to make an otherwise sound change clean.
 
+Start the recorded verdict message with `**Verdict: clean**` or
+`**Verdict: changes requested**`, followed by the coverage paragraph. The posting
+preparation reads that verdict prefix to distinguish a result from an unfinished
+review.
+
 Return this Markdown, including the coverage paragraph even when there are no findings:
 
 ```markdown

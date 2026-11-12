@@ -61,11 +61,40 @@ describe("teaching/design review instructions", () => {
     expect(post).toBeGreaterThan(compare);
     expect(text).toContain("rawCount");
     expect(text).toContain("mergedCount");
-    expect(text).toContain("foreign pending review stops the post");
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "foreign pending review stops the post",
+    );
     expect(text).toContain(
       "gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews",
     );
     expect(lines.some((line) => /\bgh api\b/.test(line))).toBe(false);
+  });
+
+  it("uses the normal poster ownership gate without personal comment tooling", async () => {
+    const text = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
+    );
+    expect(text).not.toContain(".claude/toolsmith");
+    expect(text).not.toContain("previous-plan.json");
+    expect(text).toContain("isPendingReviewFullyOurs");
+    expect(text).toContain("exit 6");
+    expect(
+      commands(text).some((line) => line.includes("--force-recreate")),
+    ).toBe(false);
+  });
+
+  it("archives the whole interrupted area and reruns every required reviewer at the same head", async () => {
+    const posting = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
+    );
+    const skill = await readFile(SKILL, "utf8");
+    expect(posting).toContain('mv "$AREA" "$ARCHIVE/work"');
+    expect(posting).toContain("every required reviewer again");
+    expect(posting).toContain("fresh material");
+    expect(skill).toContain("archive the whole partial area");
+    expect(skill).toContain("every required reviewer again");
   });
 
   it("gates merging on current clean verdicts and CI, never on submitting a draft", async () => {

@@ -7,7 +7,9 @@ its work areas and findings are not cleared or imported by this procedure.
 
 ## Select the complete set before recording
 
-The runner reads the current PR head before and after gathering both packets:
+Run the specialist skills sequentially, with API capture first when required,
+then teaching/design capture. The runner reads the current PR head before and
+after gathering both packets:
 
 ```bash
 gh pr view <n> --repo mike-north/liquideck --json headRefOid
@@ -37,7 +39,7 @@ reviewer or erase another reviewer's findings. A changed selection needs an
 explicit correction supported by the material, not a new interpretation of old
 findings.
 
-## Initialize once per head
+## Initialize the shared area
 
 Both skills use the same area. Run the following from the original repository
 root, with `SCRIPTS` locating the plugin and `WORKTREE` a clean checkout matching
@@ -46,8 +48,13 @@ state, validate its JSON and its PR, repository and worktree identity. An invali
 or unexplained state is a stop, not permission to delete it.
 
 ```bash
-set -e
+set -eu
+: "${HEAD_SHA:?Set HEAD_SHA to the full material head}"
 AREA="scratch/pr-review/pr-<n>/work"
+if [ -e "$AREA" ] && [ ! -f "$AREA/state.json" ]; then
+  printf '%s\n' "Work area exists without state.json; preserve it for inspection." >&2
+  exit 1
+fi
 if [ -f "$AREA/state.json" ]; then
   jq -e --argjson pr <n> '.pr == $pr and .repo == "mike-north/liquideck" and (.headSha | test("^[0-9a-f]{40}$")) and (.worktree | type == "string")' "$AREA/state.json" > /dev/null
 fi
@@ -72,13 +79,34 @@ Run these skills sequentially so initialization cannot race another recorder.
 
 Keep each completed raw log and its verdict. If that reviewer already has one
 complete review at this head, reuse it rather than appending a second verdict.
-An interrupted log with no verdict is incomplete; preserve it and report it,
-rather than clearing the shared area to hide the interruption. Keep snapshot
-refs after posting so a same-head continuation can still use the area; cleanup
-happens when the conditional retires a previous head. Material, previous-post
-receipts and Markdown live outside `work` and survive its replacement.
+An interrupted log with no verdict needs a complete retry, not an append to its
+partial SARIF file. Keep snapshot refs after posting so a completed same-head
+review can still reuse the area; cleanup happens when a previous head is retired.
+Material, posting receipts and Markdown live outside `work`.
 
-## Complete every applicable review, then compare counts
+### Retry an interrupted review at the same head
+
+Gather fresh material for every required reviewer again and verify the PR still
+has the same head. Confirm the worktree is clean at that head. Preserve the
+whole partial area in a unique archive, then initialize an empty area:
+
+```bash
+set -eu
+: "${HEAD_SHA:?Set HEAD_SHA to the full material head}"
+AREA="scratch/pr-review/pr-<n>/work"
+ARCHIVE=$(mktemp -d scratch/pr-review/pr-<n>/interrupted.XXXXXX)
+mv "$AREA" "$ARCHIVE/work"
+node "$SCRIPTS/review-init.mjs" --work-area "$AREA" --worktree "$WORKTREE" --repo mike-north/liquideck --pr <n>
+```
+
+Run every required reviewer again, including ones that finished before the
+interruption, with the fresh material and no earlier findings. Retain the
+archive; do not copy its partial logs into the new area. Update the required
+reviewer list from that material before recording. If the head changed instead,
+use the new-head procedure above. This retry preserves the interrupted evidence
+while avoiding duplicate findings or verdicts at the same head.
+
+## Complete every applicable review, then compare findings
 
 Finish steps 1–4 of each required skill before posting, using the shared area.
 When the API skill runs first, continue the teaching/design capture steps for
@@ -95,9 +123,11 @@ node "$SCRIPTS/render-review.mjs" --sarif scratch/pr-review/pr-<n>/post.sarif.js
 Run each separately and stop on failure. The preparation command validates all
 raw logs and their explicit verdicts at head. Its `rawCount` is the sum across
 reviewers' SARIF files in `work/findings/`; `mergedCount` is the plugin merge's
-count before adding the posting note. Check `counts.json` before **every post**.
-If the counts differ, `post.sarif.json` adds the full list of raw findings to a
-PR-scoped body appendix, retaining all fields and concerns combined on a line.
+count before adding the posting note. The preparation also compares the sets of
+finding ids and reports `missingFindingIds`: a new synthetic result can replace
+a lost finding without changing the count. Check `counts.json` before every post.
+If counts differ or any raw id is absent, `post.sarif.json` puts the complete raw
+list in a PR-scoped body appendix, retaining all fields and missing concerns.
 Neither original logs nor the plugin's merged file are edited. Do not truncate
 the list to fit a post: if the host refuses its size, save the full file and
 report the posting failure.
@@ -105,60 +135,48 @@ report the posting failure.
 The posting note includes `<!-- code-review:v1 finding:pr-review-pipeline part:1/1 -->`
 so the poster recognises the consolidated review body as pipeline-owned. Counts
 include verdict records; merge readiness uses **each raw reviewer's** verdict,
-not a deduplicated summary or the draft's submission state.
+not a deduplicated summary or the draft's submission state. The coverage note
+lists each reviewer's actual verdict too, so the poster's computed headline
+cannot stand in for those individual results.
 
-## Preserve a foreign or edited draft
+## Let the poster check pending-review ownership
 
-Before posting, read the head and pending reviews:
+Before posting, read the head and pending reviews through porcelain:
 
 ```bash
 gh pr view <n> --repo mike-north/liquideck --json headRefOid,reviews > scratch/pr-review/pr-<n>/pending.json
 ```
 
-A foreign pending review stops the post. A human draft, an edited pipeline draft,
-or uncertain ownership is foreign for this purpose. Keep `review.md` and
-`post.sarif.json`, tell the supervisor the post is blocked and return; nothing
-else is posted. This is a posting boundary, not a new merge gate.
+Inspect `PENDING` entries for the `<!-- code-review:v1` body marker. A foreign
+pending review stops the post when its body has no marker: save `review.md`
+and `post.sarif.json`, tell the supervisor and return. If it has the marker,
+use the normal poster below. Do not match comment ids or compare earlier body
+receipts: the poster reads the pending review and its own complete comment list.
 
-For a pipeline draft, require its `pr-review-pipeline` marker and compare its
-entire body with `previous-plan.json` from this PR's last successful post.
-Exact equality matters: a retained marker alone does not prove Mike left a body
-unchanged. Before replacing a review with inline threads, also inspect their
-full bodies using the bounded read-only comment tool:
+The plugin's `isPendingReviewFullyOurs` requires the marker in both the review
+body and **every inline comment**. Its own marked draft is replaced normally,
+including at a new head. An unmarked review or comment takes the foreign branch,
+which exits 6 without replacing that review. On exit 6, stop, keep the files and
+tell the supervisor; no other post is made. The check establishes marker ownership,
+not content equality with an earlier draft. Code review's operation is unchanged.
 
-```bash
-~/.claude/toolsmith/tools/gh-pr comments <n> > scratch/pr-review/pr-<n>/comments.txt
-```
-
-Match each previous-plan thread's finding marker to exactly one exposed comment
-and compare the full body, path and head-line location. A changed, missing or
-ambiguous match blocks replacement. If this read surface does not expose the
-pending comments, or the tool is absent, ownership cannot be verified; save the
-review as a file and report that gap. Do not assume a zero-comment read means
-an untouched draft. The poster additionally checks that every inline comment
-carries its marker, protecting newly added human comments. Do not bypass it.
-
-An untouched pipeline draft may be replaced, including from an earlier head;
-a new head does not require Mike to submit the old draft first. Failed reads,
-missing fields, 100 returned reviews, multiple pending entries or a head
-mismatch stop the post. Never force-recreate a human or edited draft. Reserve
-`--force-recreate` for a positively verified, untouched review from this poster;
-normal posting omits it because marker recognition already handles replacement.
+A failed porcelain read, missing fields, 100 returned reviews, multiple pending
+entries or a head mismatch stops this attempt. Draft handling is a posting
+boundary, not an extra merge gate. No override flag is part of this procedure.
 
 ## Post once and retain the receipt
 
 ```bash
 node "$SCRIPTS/post-review.mjs" --sarif scratch/pr-review/pr-<n>/post.sarif.json --repo mike-north/liquideck --pr <n> --dry-run > scratch/pr-review/pr-<n>/plan.json
 node "$SCRIPTS/post-review.mjs" --sarif scratch/pr-review/pr-<n>/post.sarif.json --repo mike-north/liquideck --pr <n> > scratch/pr-review/pr-<n>/posted.json
-cp scratch/pr-review/pr-<n>/plan.json scratch/pr-review/pr-<n>/previous-plan.json
 cp scratch/pr-review/pr-<n>/post.sarif.json scratch/pr-review/pr-<n>/previous-post.sarif.json
 ```
 
-Inspect the dry run before the single posting call. Copy the receipts only after
-an entirely successful post; a partial post must retain its old receipt and be
-reported for inspection. Recheck the pending draft immediately before the live
-call if anything has intervened. The poster also verifies the head and ownership
-at mutation time. Never submit the pending review, approve, set a status or post
+Inspect the dry run before the single normal posting call. Copy the receipt only
+after an entirely successful post; a partial post keeps the old receipt and is
+reported for inspection. Recheck the pending review before the live call if
+anything has intervened. The poster verifies the head and marker ownership at
+mutation time. Never submit the pending review, approve, set a status or post
 through another route.
 
 If `post.sarif.json` equals the saved `previous-post.sarif.json` at the same head,
@@ -176,3 +194,17 @@ head**, and CI must be green. A pending review may remain pending at merge.
 Mike submits drafts when he reads them; draft submission does not hold up the
 review pipeline or sign-off. A missing or changes-requested verdict is not clean.
 Code review and its existing requirements are unchanged.
+
+## Check posting preparation
+
+The real-renderer regression uses the installed plugin selected by
+`CODE_REVIEW_SCRIPTS`, the directory containing `render-review.mjs`. It never
+searches a contributor's home. Include it with the same `SCRIPTS` directory the
+review runner uses and an absolute temporary HOME:
+
+```bash
+HOME="$CHECK_HOME" CODE_REVIEW_SCRIPTS="$SCRIPTS" pnpm vitest run scripts/teaching-design-review scripts/api-review
+```
+
+When that environment variable is absent, only the installed-renderer case is
+explicitly skipped; the offline preparation and instruction tests still run.

@@ -1,4 +1,15 @@
 /** Posting must preserve every specialist's results even when the plugin merges findings on one line. */
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { preparePosting } from "./review-posting.ts";
@@ -8,7 +19,7 @@ const finding = (reviewer: string, message: string) => ({
   ruleId: "naming",
   level: "warning",
   message: { text: message },
-  properties: { reviewer, scope: "line" },
+  properties: { reviewer, scope: "line", findingId: `${reviewer}-001` },
   locations: [
     {
       physicalLocation: {
@@ -23,7 +34,7 @@ const verdict = (reviewer: string, clean = true) => ({
   ruleId: reviewer.replace(/-reviewer$/, "") + "-verdict",
   level: clean ? "note" : "warning",
   message: { text: `Verdict: ${clean ? "clean" : "changes requested"}` },
-  properties: { reviewer, scope: "pr" },
+  properties: { reviewer, scope: "pr", findingId: `${reviewer}-002` },
 });
 /** The plugin's provenance binds each log to one immutable head. */
 const log = (results: readonly unknown[], head = "head") => ({
@@ -36,6 +47,49 @@ const log = (results: readonly unknown[], head = "head") => ({
     },
   ],
 });
+
+/** Subprocesses use a disposable home inside the ignored worktree, never the caller's home. */
+function inTemporaryProject(
+  run: (root: string, env: Record<string, string>) => void,
+): void {
+  const temporary = fileURLToPath(new URL("../../temp/", import.meta.url));
+  mkdirSync(temporary, { recursive: true });
+  const root = mkdtempSync(join(temporary, "review-posting-"));
+  const home = join(root, "home");
+  mkdirSync(home);
+  try {
+    run(root, { HOME: home, PATH: dirname(process.execPath) });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** The optional installed renderer is supplied explicitly; this test never searches a real home. */
+const RENDERER = process.env["CODE_REVIEW_SCRIPTS"];
+
+/** Track CommonMark backtick fences, including the requirement that a closing fence has no trailing text. */
+function fenceState(text: string): {
+  readonly open: boolean;
+  readonly closed: number;
+} {
+  let width = 0;
+  let closed = 0;
+  for (const line of text.split("\n")) {
+    const marker = /^ {0,3}(`{3,})(.*)$/.exec(line);
+    if (marker === null) {
+      continue;
+    }
+    const ticks = marker[1]?.length ?? 0;
+    const tail = marker[2] ?? "";
+    if (width === 0 && !tail.includes("`")) {
+      width = ticks;
+    } else if (width > 0 && ticks >= width && /^\s*$/.test(tail)) {
+      width = 0;
+      closed += 1;
+    }
+  }
+  return { open: width > 0, closed };
+}
 
 describe("one specialist review post", () => {
   it("compares the sum of all raw findings with the merge before adding posting metadata", () => {
@@ -144,5 +198,187 @@ describe("one specialist review post", () => {
         "api-reviewer",
       ]),
     ).toThrow(/clean/);
+  });
+  it.each(["**Verdict: clean**", "**Verdict:** clean"])(
+    "accepts the recorded verdict form %s",
+    (text) => {
+      const result = { ...verdict("api-reviewer"), message: { text } };
+      expect(
+        preparePosting(
+          { "api-reviewer": log([result]) },
+          log([result]),
+          "head",
+          ["api-reviewer"],
+        ).verdicts,
+      ).toEqual({ "api-reviewer": "clean" });
+    },
+  );
+
+  it("retains a missing finding id even when synthetic results make counts equal", () => {
+    const raw = [
+      finding("api-reviewer", "Original concern"),
+      verdict("api-reviewer", false),
+    ];
+    const replacement = {
+      ...finding("api-reviewer", "Synthetic replacement"),
+      properties: { reviewer: "merge", scope: "line", findingId: "merge-001" },
+    };
+    const prepared = preparePosting(
+      { "api-reviewer": log(raw) },
+      log([replacement, raw[1]]),
+      "head",
+      ["api-reviewer"],
+    );
+    expect(prepared.rawCount).toBe(prepared.mergedCount);
+    expect(prepared.missingFindingIds).toEqual(["api-reviewer-001"]);
+    expect(prepared.includesRawList).toBe(true);
+    expect(JSON.stringify(prepared.log)).toContain("Original concern");
+  });
+
+  it("puts each actual verdict in the coverage note", () => {
+    const api = [verdict("api-reviewer")];
+    const design = [verdict("design-reviewer", false)];
+    const prepared = preparePosting(
+      { "api-reviewer": log(api), "design-reviewer": log(design) },
+      log([...api, ...design]),
+      "head",
+      ["api-reviewer", "design-reviewer"],
+    );
+    const text = JSON.stringify(prepared.log);
+    expect(text).toContain("api-reviewer: **clean**");
+    expect(text).toContain("design-reviewer: **changes requested**");
+  });
+
+  it("refuses reviewer files outside the required set and duplicate verdicts", () => {
+    const api = log([verdict("api-reviewer")]);
+    expect(() =>
+      preparePosting(
+        {
+          "api-reviewer": api,
+          "design-reviewer": log([verdict("design-reviewer")]),
+        },
+        api,
+        "head",
+        ["api-reviewer"],
+      ),
+    ).toThrow(/outside the required list/);
+    expect(() =>
+      preparePosting(
+        {
+          "api-reviewer": log([
+            verdict("api-reviewer"),
+            verdict("api-reviewer"),
+          ]),
+        },
+        api,
+        "head",
+        ["api-reviewer"],
+      ),
+    ).toThrow(/exactly one verdict/);
+  });
+
+  it("refuses a required-list head different from the work area before creating output", () => {
+    inTemporaryProject((root, env) => {
+      const area = join(root, "work");
+      mkdirSync(area);
+      writeFileSync(
+        join(area, "state.json"),
+        JSON.stringify({ headSha: "old-head" }),
+      );
+      const required = join(root, "required.json");
+      writeFileSync(
+        required,
+        JSON.stringify({ headSha: "new-head", reviewers: ["api-reviewer"] }),
+      );
+      const output = join(root, "not-written.json");
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("./prepare-post.ts", import.meta.url)),
+          "--work-area",
+          area,
+          "--required",
+          required,
+          "--merged",
+          join(root, "not-read.json"),
+          "--out",
+          output,
+        ],
+        { env, encoding: "utf8" },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("must name the same head");
+      expect(existsSync(output)).toBe(false);
+    });
+  });
+
+  it.skipIf(RENDERER === undefined)(
+    "closes the real renderer's appendix fences before its following section",
+    () => {
+      if (RENDERER === undefined) {
+        throw new Error(
+          "CODE_REVIEW_SCRIPTS is required for renderer integration",
+        );
+      }
+      const api = [
+        finding("api-reviewer", "API concern"),
+        verdict("api-reviewer", false),
+      ];
+      const design = [
+        finding("design-reviewer", "Design concern with ``` quoted"),
+        verdict("design-reviewer", false),
+      ];
+      const demoted = {
+        ...api[0],
+        properties: {
+          reviewer: "api-reviewer",
+          scope: "line",
+          findingId: "api-reviewer-001",
+          demoted: "overflow",
+        },
+      };
+      const prepared = preparePosting(
+        { "api-reviewer": log(api), "design-reviewer": log(design) },
+        log([demoted, api[1], design[1]]),
+        "head",
+        ["api-reviewer", "design-reviewer"],
+      );
+      inTemporaryProject((root, env) => {
+        const input = join(root, "post.sarif.json");
+        writeFileSync(input, JSON.stringify(prepared.log));
+        const result = spawnSync(
+          process.execPath,
+          [
+            join(RENDERER, "render-review.mjs"),
+            "--sarif",
+            input,
+            "--format",
+            "github-body",
+          ],
+          { env, encoding: "utf8" },
+        );
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain("Complete findings before merge");
+        const next = result.stdout.indexOf("### Not posted inline");
+        expect(next).toBeGreaterThan(-1);
+        expect(fenceState(result.stdout.slice(0, next))).toEqual({
+          open: false,
+          closed: 4,
+        });
+        expect(fenceState(result.stdout).open).toBe(false);
+      });
+    },
+  );
+
+  it("refuses findings without an id instead of silently excluding them from set comparison", () => {
+    const result = {
+      ...verdict("api-reviewer"),
+      properties: { reviewer: "api-reviewer", scope: "pr" },
+    };
+    expect(() =>
+      preparePosting({ "api-reviewer": log([result]) }, log([result]), "head", [
+        "api-reviewer",
+      ]),
+    ).toThrow(/finding id/i);
   });
 });

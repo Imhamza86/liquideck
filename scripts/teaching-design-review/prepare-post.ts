@@ -73,6 +73,7 @@ try {
       {
         rawCount: prepared.rawCount,
         mergedCount: prepared.mergedCount,
+        missingFindingIds: prepared.missingFindingIds,
         includesRawList: prepared.includesRawList,
         verdicts: prepared.verdicts,
       },

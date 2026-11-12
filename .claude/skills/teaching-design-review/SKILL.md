@@ -170,8 +170,10 @@ fresh work area so neither erases the other's findings. Fill this prompt:
 Use ids `teaching-reviewer` and `design-reviewer`. Save each returned Markdown
 outside the work area. If either stops on a revision mismatch and supplies no
 verdict, skip step 5 and report the review incomplete in step 6. Do not infer a
-clean verdict from an absent record. A new attempt starts with fresh material
-and independent readings, never the previous findings. API review retains its own responsibility and records alongside these reviewers;
+clean verdict from an absent record. For an interrupted same-head review, archive the whole partial area as
+`docs/review-posting.md` prescribes, re-initialize, and run every required reviewer again
+with fresh material, including reviewers that finished before the interruption.
+Never append to partial logs or provide earlier findings as hints. API review retains its own responsibility and records alongside these reviewers;
 it cannot substitute for either selected review.
 
 ## 5. Record mode only: one combined post
@@ -179,13 +181,14 @@ it cannot substitute for either selected review.
 Follow `docs/review-posting.md` after every applicable specialist has recorded
 an explicit verdict in the shared area. Complete API capture too when required,
 or preserve an incomplete result until the separate API skill has recorded.
-Post once, never once per skill. Raw and merged finding counts are compared
-before every post; if they differ, the full raw list is included in the body.
+Post once, never once per skill. Raw and merged counts and finding-id sets are
+compared before every post; if counts differ or an id is absent, the full raw
+list is included in the body.
 
-The shared procedure checks pending reviews before posting. An untouched
-pipeline-owned draft is replaceable at a new head. A foreign or edited draft
-stops posting: save the file and tell the supervisor. Neither skill bypasses
-that check or forces replacement of a human draft. Code review is unchanged.
+The shared procedure checks pending reviews before posting. A
+pipeline-marked draft is replaceable at a new head. The normal poster checks the
+review body and every inline comment; exit 6 stops posting, preserves the files
+and tells the supervisor. Neither skill bypasses that ownership check. Code review is unchanged.
 
 ## 6. Report the result
 

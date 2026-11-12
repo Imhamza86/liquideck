@@ -109,6 +109,10 @@ another broken contract; **suggestion** for a bounded unresolved observation or
 an improvement to reasoning that already holds. The verdict is **changes
 requested** with any critical or important finding, otherwise **clean**.
 
+Start the recorded verdict message with `**Verdict: clean**` or
+`**Verdict: changes requested**`, followed by the coverage paragraph. The posting
+preparation reads that prefix to distinguish a verdict from an unfinished review.
+
 Return this Markdown. Keep each finding to one issue and its reason; cite the
 proposal and its evidence, and suggest wording only when you know it is true.
 This makes findings actionable without replacing the design with your own.

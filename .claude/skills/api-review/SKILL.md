@@ -32,22 +32,23 @@ SCRIPTS=$(ls -d ~/.claude/plugins/cache/*/code-review/*/skills/review/scripts 2>
 
 ## 3. Record mode: join the shared area at head
 
-Follow `docs/review-posting.md` to select all applicable specialists and initialize
-`scratch/pr-review/pr-<n>/work` once per head. The same-head area and every other
-reviewer's findings are reused, including when API review runs after teaching
-or design. No skill clears its own private work area anymore.
-
-Obtain a clean checkout at the material's head with the workspace helper:
+Obtain a clean checkout at the material's head before initializing its review area:
 
 ```bash
 WORKSPACE=$(ls -d ~/.claude/plugins/cache/*/code-review/*/skills/workspace/scripts | sort -V | tail -1)
 WORKTREE=$(bash "$WORKSPACE/worktree.sh" for-pr <n>)
 ```
 
-Verify its head before capture. The shared procedure compares the
-initializer's head with the material and owns cleanup of the previous head.
-If no clean matching checkout is available, use dry-run mode and read committed
-objects instead. The API reviewer needs no install: its review remains read-only.
+Verify its head, then follow `docs/review-posting.md` to select all applicable
+specialists and initialize `scratch/pr-review/pr-<n>/work`. Reuse the same-head
+area and every other reviewer's completed findings, including when API review
+runs after teaching or design. Follow the shared archive-and-retry procedure
+for an interrupted review rather than appending to partial logs.
+
+The shared procedure compares the initializer's head with the material and owns
+cleanup of the previous head. If no clean matching checkout is available, use
+dry-run mode and read committed objects instead. The API reviewer needs no
+install: its review remains read-only. Run the specialist skills sequentially.
 
 ## 4. Dispatch the reviewer
 
@@ -68,9 +69,10 @@ running the skills separately, save the incomplete result until those reviewers
 have recorded their verdicts. Do not post API findings separately.
 
 The shared procedure compares the raw SARIF finding count with the merged count
-before posting. If they differ, the complete raw list goes in the review body.
-It reads pending reviews and stops on a foreign or human-edited draft, saving a
-file and informing the supervisor. An untouched pipeline-owned pending review
+before posting, and compares their finding-id sets too. If counts differ or an
+id is absent, the complete raw list goes in the body. It reads pending reviews,
+then relies on the normal poster's marker check on the body and every comment.
+On exit 6 it keeps the files and informs the supervisor. A pipeline-marked review
 may be replaced at a later head. Only the plugin's poster creates that one pending
 review; code review's operation is unchanged.
 
@@ -78,7 +80,7 @@ review; code review's operation is unchanged.
 
 Report the API verdict and finding counts, plus the combined pipeline result.
 Say the review is pending only after a successful post. If another reviewer has
-no verdict, report incomplete; if a foreign or edited draft blocks posting,
+no verdict, report incomplete; if the poster rejects a draft as foreign,
 report the saved Markdown/SARIF paths and tell the supervisor. In dry-run mode
 say where the API Markdown was saved. Do not substitute a comment for a blocked
 post.
