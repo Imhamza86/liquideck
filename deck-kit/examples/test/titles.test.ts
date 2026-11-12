@@ -1,33 +1,44 @@
 /**
  * A task's title on the cascade's row takes two lines at most, as the design
- * asks, so a long title is cut with `…` rather than shrunk onto a third.
+ * asks: a title two lines hold is shown whole, and a longer one is cut after
+ * its second line with `…` rather than shrunk onto a third.
+ *
+ * A key's first text is its title, drawn from one or two lines of the same
+ * text element and read back as one string. The title that is cut ends where
+ * two lines of 16 glyphs (a line at the smallest size) end, so a title cut
+ * to one line would read differently.
  */
 import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, test } from "vitest";
+import { describe, expect } from "vitest";
 import deck from "../src/deck.js";
 import { focus } from "../src/sources/focus.js";
 import { omnifocus } from "../src/sources/omnifocus.js";
-import { DUE, LISTS } from "./data.js";
-import { MORNING } from "./world.js";
+import { DUE } from "./data.js";
+import { MORNING, test } from "./world.js";
 
-/** Longer than two lines hold at the smallest size, shorter than three. */
-const LONG = "Prepare the quarterly planning review";
+/** The first key of the cascade's row 1 once the list of one task past due is laid over it. */
+async function titleOf(title: string): Promise<string | undefined> {
+  const live = await startDeck(deck, {
+    at: MORNING,
+    data: [serving(omnifocus, { pastDue: [{ id: "a", title, due: DUE }], dueToday: [], dueSoon: [] }), serving(focus, { endsAt: undefined, pausedLeftMs: undefined })],
+  });
+  await live.key(0, 0).tap();
+  return live.key(1, 0).texts[0];
+}
 
 describe("a task's title on the cascade", () => {
-  test("is cut with … when it needs a third line", async () => {
-    const live = await startDeck(deck, {
-      at: MORNING,
-      data: [serving(omnifocus, { ...LISTS, pastDue: [{ id: "a", title: LONG, due: DUE }] }), serving(focus, { endsAt: undefined, pausedLeftMs: undefined })],
-    });
-    await live.key(0, 0).tap();
-    const [title] = live.key(1, 0).texts;
-    expect(title?.endsWith("…")).toBe(true);
-    expect(LONG.startsWith((title ?? "").slice(0, -1).trim())).toBe(true);
+  test("is cut with … after its second line when it needs a third", async () => {
+    // Wrapped at 16 glyphs: "Prepare the" / "quarterly" / "planning review".
+    expect(await titleOf("Prepare the quarterly planning review")).toBe("Prepare the quarterly…");
   });
 
   test("is shown whole when two lines hold it", async () => {
-    const live = await startDeck(deck, { at: MORNING, data: [serving(omnifocus, LISTS), serving(focus, { endsAt: undefined, pausedLeftMs: undefined })] });
+    // Two lines hold it at 13 pixels or less: "Send the" / "invoice today".
+    expect(await titleOf("Send the invoice today")).toBe("Send the invoice today");
+  });
+
+  test("is shown whole when one line holds it", async ({ live }) => {
     await live.key(0, 0).tap();
-    expect(live.key(1, 0).texts.join(" ")).toContain("Send the invoice");
+    expect(live.key(1, 0).texts[0]).toBe("Send the invoice");
   });
 });

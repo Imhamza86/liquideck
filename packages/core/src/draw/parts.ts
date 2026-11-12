@@ -293,7 +293,7 @@ export function Icon(props: {
 }
 
 /**
- * Words fitted to the key: wrapped at spaces onto at most `lines` lines
+ * Words fitted to the key: wrapped at spaces onto at most `maxLines` lines
  * (three unless told fewer), sized to the largest font that fits (capped by
  * `size`), and cut with `…` when even the smallest does not, with an
  * optional label beneath. White unless a colour is given; a glow above 0
@@ -303,18 +303,19 @@ export function Icon(props: {
  * ```tsx
  * <Words text="Renew passport application" />
  * <Words text="10:40" label="Mon 2 Nov" size="large" />
- * <Words text="Weekly planning with the whole team" lines={2} />
+ * <Words text="Weekly planning with the whole team" maxLines={2} />
  * ```
  *
- * @param props - The text, its colour, label, glow, size and line limit. `size` caps
+ * @param props - The text, its colour, label, glow, size and line ceiling. `size` caps
  * the font at 56, 32 or 20 device pixels for `"large"`, `"normal"` and
  * `"small"` (the smallest it shrinks to is 14, 12 and 10), and is
  * `"normal"` when left out. `glow` is 0 to 1, clamped, and 0 when left out.
- * `lines` is the most lines the text may take: 1, 2 or 3, and 3 when left
- * out. Text that needs more is cut to exactly `lines` lines, the last ending
- * in `…`; text that fits is drawn as written.
+ * `maxLines` is the most lines the text may take: 1, 2 or 3, and 3 when
+ * left out. The text shrinks before it is cut: text that needs more lines
+ * than `maxLines` even at the smallest size is cut to exactly `maxLines`
+ * lines, the last ending in `…`, and text that fits is drawn as written.
  * @returns The words, for a key.
- * @throws RangeError - When `lines` is not 1, 2 or 3.
+ * @throws RangeError when `maxLines` is not 1, 2 or 3.
  *
  * @public
  */
@@ -324,17 +325,21 @@ export function Words(props: {
   readonly label?: string | undefined;
   readonly glow?: number | undefined;
   readonly size?: "large" | "normal" | "small" | undefined;
-  readonly lines?: 1 | 2 | 3 | undefined;
+  readonly maxLines?: 1 | 2 | 3 | undefined;
 }): Node {
-  const lines: number = props.lines ?? 3;
-  if (lines !== 1 && lines !== 2 && lines !== 3) throw new RangeError(`Words takes lines of 1, 2 or 3; got ${String(lines)}.`);
+  const given: unknown = props.maxLines;
+  const maxLines = given === undefined ? 3 : given;
+  if (maxLines !== 1 && maxLines !== 2 && maxLines !== 3) {
+    const shown = typeof maxLines === "string" ? JSON.stringify(maxLines) : typeof maxLines === "number" || typeof maxLines === "boolean" || maxLines === null ? String(maxLines) : `a ${typeof maxLines}`;
+    throw new RangeError(`Words takes maxLines of 1, 2 or 3; got ${shown}.`);
+  }
   const color = props.color ?? WHITE;
   const glow = clampGlow(props.glow ?? 0);
   const labelled = props.label !== undefined && props.label !== "";
   const sizes = WORD_SIZES[props.size ?? "normal"];
   const height = KEY_SIZE * (labelled ? 0.66 : 0.84);
   const cy = labelled ? KEY_SIZE * 0.42 : KEY_SIZE / 2;
-  const fitted = fitText(props.text, { width: KEY_TEXT_WIDTH, height, maxLines: lines, maxSize: sizes.max, minSize: sizes.min });
+  const fitted = fitText(props.text, { width: KEY_TEXT_WIDTH, height, maxLines, maxSize: sizes.max, minSize: sizes.min });
   return {
     type: "g",
     children: [...halo(color, glow, KEY_SIZE / 2, KEY_SIZE / 2), ...textBlock(fitted, KEY_SIZE / 2, cy, color), ...labelBlock(props.label, KEY_SIZE * 0.86, 1)],

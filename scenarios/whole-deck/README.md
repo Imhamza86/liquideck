@@ -184,7 +184,7 @@ deck's own code built, and a source names a cadence only when the design gives
 a reason, so a test waits for a fetch with `live.replug()` and no cadence
 constant is imported.
 
-deck-kit's `draw-a-key` now teaches `Words`' `lines` prop (1 to 3), so a deck
+deck-kit's `draw-a-key` now teaches `Words`' `maxLines` prop (1 to 3), so a deck
 asks for the lines its design names instead of wrapping text by hand, which
 run 032's Meeting key did.
 

@@ -60,7 +60,7 @@ export const cascadeRow = container({
       }
       return tasks.slice(0, 9).map((each) =>
         key({
-          show: () => <Words text={each.title} lines={2} label={dueLabel(each.due, view.now)} />,
+          show: () => <Words text={each.title} maxLines={2} label={dueLabel(each.due, view.now)} />,
           tap: touching(chosen.choose(each.id)),
         }),
       );
