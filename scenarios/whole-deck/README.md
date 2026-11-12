@@ -264,6 +264,61 @@ Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
 
+### Instrument change: 2026-11-12 — fit text by glyph width
+
+Core now fits `Words`, `Lines`, `Ring` and labels by Helvetica Bold glyph
+advances, so sizes and cut points differ from run 033's framework.
+deck-kit's `draw-a-key` replaces character capacities with text boxes and
+font-size ranges in pixels for labels, `Words`, `Ring` and `Lines`. It gives
+common advances and links to the source AFM widths, while naming core's fixed
+measured set and explaining that other glyphs count one font size even if the
+AFM lists them. Beside that set, the skill explains the spacing-mark limit
+shared by `Words`, `Ring`, labels and `cutLine`: drawn width the measure
+ignores can overflow their boxes. The table gives each box's line limit and
+spacing of 1.2 font sizes between baselines. `Words` defaults to three lines, lowered
+by `maxLines` or the available height; a `Ring` label takes a second line
+only when asked with `\n`. Most capitals, `m` and `w` are wide while `I`,
+`i` and `l` are narrow. `Words` and labels shrink, wrap at
+spaces and keep the allowed lines; when more lines are needed at the
+smallest size, glyphs are removed from the end of the last kept line to
+leave room for `…`. That cut may remove several words. At the label's
+120.96 px width and size 10, `"Polish copper lamps tonight"` shows
+`"Polish copper lamps…"`; `cutLine` instead keeps
+`"Polish copper lamps to…"` at that width and size.
+
+Beside custom components, the skill teaches importing `cutLine` from
+`@liquideck/core` for text a deck draws itself. `cutLine(text, { width,
+fontSize })` cuts between glyphs without wrapping or shrinking, keeps
+text that fits less trailing whitespace, and
+tells decks to draw it bold at the same font size used for cutting. It names
+`Helvetica, Arial, sans-serif` for every text, so a deck sets no font family,
+and Arial Bold as the fallback with the same advances. The custom-text
+paragraph points back to the shared spacing-mark limit. It says never to
+cut at a character count and names the dimensions that `cutLine` refuses
+with `RangeError`. The example cuts `"Polish copper lamps tonight"`
+to `"Polish cop…"` at width 100 and font size 16. The meter and toast now
+cut their text to the width left by their margins, with tested cuts and
+verbatim drawing excerpts. The meter text and toast message change from
+regular to bold; the toast title was already bold. The skill's description
+adds cutting text to a width as a trigger, and the date bullet keeps only
+date guidance.
+
+The cascade title test also changes its input from
+`"Prepare the quarterly planning review"` to
+`"Prepare the quarterly planning review for the board"`, and its expected
+title from `"Prepare the quarterly…"`, ending at a word, to
+`"Prepare the quarterly planning review fo…"`, ending mid-word on the
+second line. Its comments explain the two-line expectations by glyph
+advances, and the cascade's due-label comment describes a label's width
+instead of an 11-character allowance.
+
+This change is later than whole-deck run 033's commit, `d401f4a`, and does
+not apply to that run.
+
+Grading rules, observations and their criteria, seal permissions, the ask,
+reader material, questions, denominators and historical results are unchanged;
+no run accompanies this change, and no frozen study is executed or rescored.
+
 ### Instrument change: 2026-11-12 — cadence provenance, composed reports and kept data
 
 The observer's mapping and scoring admission changed after the subject of a
