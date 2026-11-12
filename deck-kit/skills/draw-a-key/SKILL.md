@@ -62,13 +62,17 @@ The [Helvetica Bold AFM widths](https://github.com/foliojs/pdfkit/blob/master/li
 are the source of the advances (`WX`) for core's fixed set: printable ASCII,
 Latin-1 letters and symbols (including non-breaking space), `Œ`, `œ`, and
 `…`, `—`, `–`, `‘`, `’`, `“`, `”`, `•`, `€`. Forms with non-enclosing
-combining marks use their measured base's advance, with the spacing-mark
-limitation below; `ď`, `ľ` and `ť` instead have their own advances.
+combining marks use their measured base's advance; `ď`, `ľ` and `ť` instead
+have their own advances.
 Any glyph outside that set counts 1000 units, one full font size, even if
 the AFM lists an advance for it. This includes emoji, `◉`, `✋` and arrows.
 A glyph is one user-perceived character, so an emoji made of several code
 points still counts once. Most capitals, `m` and `w` are wide, and `I`,
 `i` and `l` narrow, so a character count cannot predict fit.
+
+Spacing combining marks after a measured character add no width to the
+measure but can take space when drawn. This affects `Words`, `Ring`, labels
+and `cutLine`: text accepted by the measure can still overflow its box.
 
 | Text                                            | Width (px) | Height (px)                     | Line limit                        |
 | ----------------------------------------------- | ---------- | ------------------------------- | --------------------------------- |
@@ -124,13 +128,13 @@ For text you draw yourself, import `cutLine` from `@liquideck/core` and use
 `cutLine(text, { width, fontSize })` with the width left by the margins and
 the `fontSize` of the `<text>` drawing it.
 It neither wraps nor shrinks: it cuts between glyphs, mid-word if needed,
-and returns text that fits as written, less trailing whitespace. Draw with
-`fontWeight="bold"` at that same size to match the Helvetica Bold advances;
-Arial Bold, the font family's fallback, has the same advances glyph for
-glyph. Another size may overflow or cut short. Spacing combining marks after
-a measured letter add no width to the measure but can take space when drawn,
-so text with them can overflow even when returned uncut. Never cut at a
-character count, because the glyphs have different widths. For example,
+and returns text that fits as written, less trailing whitespace. Core draws
+every `<text>` in `Helvetica, Arial, sans-serif`, so a deck sets no font
+family. Draw with `fontWeight="bold"` at that same size to match the Helvetica
+Bold advances; Arial Bold, the fallback, has the same advances glyph for
+glyph. Another size may overflow or cut short. The spacing-mark limit above
+also applies to `cutLine`. Never cut at a character count, because the glyphs
+have different widths. For example,
 `cutLine("Polish copper lamps tonight", { width: 100, fontSize: 16 })`
 is `"Polish cop…"`. A negative or non-finite width, or a zero, negative or
 non-finite font size, throws `RangeError`.

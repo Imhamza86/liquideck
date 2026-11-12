@@ -244,12 +244,11 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
  * font size and kept, so split lines first.
  * @param box - Width and font size in device pixels, both finite; width must
  * be at least 0 and fontSize above 0. Use the fontSize of the `<text>` drawing
- * the line: drawing at another size may overflow or cut short. Read geometry
- * from `deviceFacts(device)`: a key uses `keyImageSize`, a dial's slice uses
- * `strip.sliceWidth`, and a strip layer uses `strip.sliceWidth * strip.slices`.
- * On the + XL these widths are 144, 200 and 1200 px respectively; the whole
- * strip is 100 px high (`strip.sliceHeight`). Subtract the drawing's margins
- * from the width of the surface it draws on.
+ * the line: drawing at another size may overflow or cut short. Call
+ * {@link deviceFacts} with `STREAM_DECK_PLUS_XL`: a key uses `keyImageSize`
+ * (144 px), a dial's slice uses `strip.sliceWidth` (200 px), and a strip layer
+ * uses `strip.sliceWidth * strip.slices` (1200 px). Subtract the drawing's
+ * margins from the width of the key, dial slice or strip it draws on.
  * @returns The line without trailing whitespace if it fits, otherwise its longest
  * leading run of glyphs that fits with `…` after it, with whitespace before `…` dropped.
  * Empty text is returned as it is when the dimensions are valid.

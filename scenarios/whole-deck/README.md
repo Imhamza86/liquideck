@@ -272,8 +272,10 @@ deck-kit's `draw-a-key` replaces character capacities with text boxes and
 font-size ranges in pixels for labels, `Words`, `Ring` and `Lines`. It gives
 common advances and links to the source AFM widths, while naming core's fixed
 measured set and explaining that other glyphs count one font size even if the
-AFM lists them. The table gives each box's line limit and the text's spacing
-of 1.2 font sizes between baselines. `Words` defaults to three lines, lowered
+AFM lists them. Beside that set, the skill explains the spacing-mark limit
+shared by `Words`, `Ring`, labels and `cutLine`: drawn width the measure
+ignores can overflow their boxes. The table gives each box's line limit and
+spacing of 1.2 font sizes between baselines. `Words` defaults to three lines, lowered
 by `maxLines` or the available height; a `Ring` label takes a second line
 only when asked with `\n`. Most capitals, `m` and `w` are wide while `I`,
 `i` and `l` are narrow. `Words` and labels shrink, wrap at
@@ -289,10 +291,11 @@ Beside custom components, the skill teaches importing `cutLine` from
 fontSize })` cuts between glyphs without wrapping or shrinking, keeps
 text that fits less trailing whitespace, and
 tells decks to draw it bold at the same font size used for cutting. It names
-Arial Bold as the fallback with the same advances and notes that spacing
-combining marks can add drawn width the measure ignores, so text returned
-uncut can still overflow. It says never to cut at a character count and
-names the dimensions that `cutLine` refuses with `RangeError`. The example cuts `"Polish copper lamps tonight"`
+`Helvetica, Arial, sans-serif` for every text, so a deck sets no font family,
+and Arial Bold as the fallback with the same advances. The custom-text
+paragraph points back to the shared spacing-mark limit. It says never to
+cut at a character count and names the dimensions that `cutLine` refuses
+with `RangeError`. The example cuts `"Polish copper lamps tonight"`
 to `"Polish cop…"` at width 100 and font size 16. The meter and toast now
 cut their text to the width left by their margins, with tested cuts and
 verbatim drawing excerpts. The meter text and toast message change from
