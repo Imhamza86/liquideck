@@ -25,7 +25,7 @@ describe("the rings", () => {
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
     // The deck sees the failure at its next fetch.
-    await live.advanceToFetch(omnifocus);
+    await live.advanceToNextFetch(omnifocus);
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 

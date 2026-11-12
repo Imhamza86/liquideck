@@ -45,6 +45,6 @@ it("distinguishes waiting from a first failure, then recovers when the account a
 
   await live.serve(account, { login: "sentinel" });
   // Serving alone does not fetch again: the deck sees the account at its next fetch.
-  await live.advanceToFetch(account);
+  await live.advanceToNextFetch(account);
   expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="sentinel" />);
 });

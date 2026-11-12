@@ -42,7 +42,7 @@ is not running`. Write it, usually the export's own word. The deck cannot
   prompt that must reach its key in seconds, or an app's request budget.
   Then export it as `<APP>_CADENCE_MS`, the one place the number lives, and
   say the reason in its comment. A test that waits for a fetch uses
-  `live.advanceToFetch(source)` and never restates the number.
+  `live.advanceToNextFetch(source)` and never restates the number.
 - **The shape.**
   - A date is `"date"`, and the fetch returns a `Date`, never its string.
   - Which day a date falls on is `within(due, days(now))` (today) or
@@ -404,7 +404,7 @@ export const test = base.extend<{ live: TestDeck }>({
   until the next `serve`. The deck sees either at its next fetch, as it
   would from the real source: one still open is answered at once (before
   the source first answers), and otherwise the deck fetches again one
-  cadence later. `live.advanceToFetch(source)` moves the clock to that
+  cadence later. `live.advanceToNextFetch(source)` moves the clock to that
   fetch, whatever the source's cadence, so a test never types or imports a
   cadence. `live.replug()` is the device being replugged: every control is
   drawn again and every source fetched at once, so use it to test what a
@@ -424,7 +424,7 @@ export const test = base.extend<{ live: TestDeck }>({
   happens to carry it. It rejects for the reasons the mounted deck's
   `perform` documents, before performing any effect when the first check fails.
 - **The clock.** `live.advance(ms)` moves it, and
-  `live.advanceToFetch(source)` moves it to that source's next fetch.
+  `live.advanceToNextFetch(source)` moves it to that source's next fetch.
   Expiries, `after`s, fetches and reconnections happen on the way, on the
   beat.
 - **Actions.** Every action is recorded in `live.fired` and none runs, so
@@ -475,7 +475,7 @@ case: keep testing the last value and its stale presentation as well.
 The account source is declared in
 [`src/sources/account.ts`](../../examples/src/sources/account.ts). Its fetch
 never runs on the test deck: `fail` and `serve` provide its answers.
-`advanceToFetch` reaches the recovery fetch, so this example does not depend
+`advanceToNextFetch` reaches the recovery fetch, so this example does not depend
 on its cadence.
 The same test file defines the key and its complete first-failure test:
 
@@ -504,7 +504,7 @@ it("distinguishes waiting from a first failure, then recovers when the account a
 
   await live.serve(account, { login: "sentinel" });
   // Serving alone does not fetch again: the deck sees the account at its next fetch.
-  await live.advanceToFetch(account);
+  await live.advanceToNextFetch(account);
   expect(live.key(0, 0).shows).toEqual(<Ring color="#5e5ce6" glow={0} text="sentinel" />);
 });
 ```
@@ -543,7 +543,7 @@ describe("the rings", () => {
     await live.serve(omnifocus, LISTS);
     await live.fail(omnifocus, "OmniFocus is not running");
     // The deck sees the failure at its next fetch.
-    await live.advanceToFetch(omnifocus);
+    await live.advanceToNextFetch(omnifocus);
     expect(live.key(0, 2).shows).toEqual(<Ring color="#ffcc00" text="1" label="due soon (stale)" glow={1} />);
   });
 
