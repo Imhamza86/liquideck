@@ -178,8 +178,9 @@ declare const keptBrand: unique symbol;
  * in `~/.local/state/liquideck/-me-deck/focus.json`. The folder is keyed by
  * the deck's profile name, so a renamed profile starts again from
  * `initial`, and the old folder is left on disk. Other tools may read the
- * file; the deck reads the file only when one of its builds is accepted,
- * as the plugin starts or at a push, and never watches it, so the deck's
+ * file. The deck reads it when the kept source is first read after the
+ * plugin starts or a push is accepted, and again only while it could not be
+ * read. It never watches the file, so once the data has loaded, the deck's
  * next save overwrites an outside edit. At a push the new build reads the
  * file once the old build has let go of it, so a push shows loading
  * briefly: keys that read the kept source show no value yet, and a press
