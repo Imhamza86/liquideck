@@ -21,7 +21,7 @@ import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
-import type { AppCommand, AppEvent, FromWorker, ToWorker, WorkerStart } from "./protocol.js";
+import { isWorkerAnswer, type AppCommand, type AppEvent, type FromWorker, type ToWorker, type WorkerAnswer, type WorkerStart } from "./protocol.js";
 import { deckEnvironment } from "./deck-path.js";
 import { Transmission } from "./transmission.js";
 
@@ -76,8 +76,9 @@ const RUN_REPORT_MS = 10;
  * Milliseconds a committed replacement waits for its detached predecessor to
  * let go of the kept-data files, finishing the saves it already started. An
  * unresponsive predecessor must not keep its successor's kept sources from
- * loading. A detached predecessor is stopped at its run grace, which ends
- * this wait sooner, so this is the bound only for one that is not stopped.
+ * loading. A detached predecessor is stopped at its run grace, whose exit
+ * ends this wait sooner, so as the shell is wired this bound is a backstop
+ * that no push reaches: it holds only for a predecessor that is not stopped.
  */
 const RELEASE_MS = 2_000;
 
@@ -94,14 +95,12 @@ const NO_APPEARANCES = `No installed slots have appeared; the installed profile 
  */
 class ProfileEvidenceError extends Error {}
 
-/** The worker's answers the shell waits for, each one a lifecycle barrier. */
-type Barrier = "mounted" | "replayed" | "released" | "stopped";
 
 /** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
 class DeckWorker {
   readonly worker: Worker;
   readonly mounted: Promise<void>;
-  private readonly barriers = new Map<Barrier, { resolve: () => void; reject: (error: Error) => void }>();
+  private readonly barriers = new Map<WorkerAnswer, { resolve: () => void; reject: (error: Error) => void }>();
   private failure: Error | undefined;
   private stopping = false;
   /** Actual SDK acknowledgements remain cancellable after their worker-port staging replies. */
@@ -125,7 +124,7 @@ class DeckWorker {
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
       if (message.type === "failed") this.fail(new Error(message.reason));
-      else if (message.type === "mounted" || message.type === "replayed" || message.type === "released" || message.type === "stopped") this.barriers.get(message.type)?.resolve();
+      else if (isWorkerAnswer(message.type)) this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
         const report = this.runReport;
         if (report === undefined) return;
@@ -138,7 +137,7 @@ class DeckWorker {
   }
 
   /** A bounded wait makes a broken user module unable to strand the shell. */
-  private wait(type: Barrier, ms: number): Promise<void> {
+  private wait(type: WorkerAnswer, ms: number): Promise<void> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.barriers.delete(type); reject(new Error(`The deck worker did not answer ${type}.`)); }, ms);
@@ -199,7 +198,10 @@ class DeckWorker {
    * remaining grace; failure and shutdown end the opportunity immediately.
    * The same grace covers letting go of the kept-data files: with `letGo`,
    * the generation is settled only once it has no open runs and `letGo` has
-   * resolved, so a save it had under way is never cut short by its stop.
+   * settled, so a save it had under way finishes before its stop. The grace
+   * stays the bound: a generation whose loop is blocked, or whose save takes
+   * longer than the grace, is still stopped when it ends, which cuts that
+   * save short and leaves its temporary file for the next holder to remove.
    *
    * @param shutdown - Ends the grace at once.
    * @param letGo - Resolves once the generation has let go of the kept-data
@@ -242,10 +244,11 @@ class DeckWorker {
       };
       this.lifecycle.signal.addEventListener("abort", end, { once: true });
       shutdown.addEventListener("abort", end, { once: true });
-      void letGo.then(() => {
+      const letGoSettled = (): void => {
         releasedFiles = true;
         if (idle) end();
-      });
+      };
+      void letGo.then(letGoSettled, letGoSettled);
       if (this.lifecycle.signal.aborted || shutdown.aborted) end();
       else sample();
     });
@@ -822,7 +825,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           committed = true;
           detached = undefined;
           // From commitment, the predecessor's kept-data writes are refused.
-          if (previous?.healthy === true) released = previous.release();
+          // A predecessor that already failed cannot answer; its files are
+          // handed over once its thread has exited, so a save it had issued
+          // cannot land after the successor's first read.
+          if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
           releasePreparedOutput(stage, mounting);
         });
       }
@@ -932,10 +938,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     })();
     if (isCommitted() && predecessorDetached && previous !== undefined) {
       retiring.add(previous);
-      // Stopping the predecessor mid-save would leave its last value
-      // unwritten and a temporary file behind, so its grace also waits for
-      // it to let go of the files. The grace stays the bound: an unresponsive
-      // predecessor is stopped at it, and its exit ends the hand-over wait.
+      // The predecessor's grace also waits for it to let go of the files, so
+      // a save it had under way finishes before it is stopped. The grace
+      // stays the bound: a predecessor that is blocked, or whose save outlasts
+      // the grace, is stopped at it, which can cut that save short and leave
+      // its temporary file; the successor removes that file when it is handed
+      // the folder, and loads the value kept before the save.
       await previous.settle(shutdown.signal, released);
       await retire(previous);
     }

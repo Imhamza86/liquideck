@@ -18,7 +18,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { emulateStreamDeckApp, profileLayout, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it } from "vitest";
 
@@ -59,11 +59,13 @@ interface DeckOptions {
 
 /**
  * A deck of four keys. The key at (0, 0) shows the count after a label and
- * adds one when tapped. The key at (0, 1) starts a run that writes 100, then
+ * adds one when tapped; it shows `loading` while the count loads, and
+ * `unavailable` when it cannot be read. The key at (0, 1) starts a run that writes 100, then
  * waits for the file at `release` to exist and writes 200. The key at (0, 2)
  * blocks its worker until the file at `release` exists, so the worker
  * answers nothing meanwhile. The key at (0, 3) ends its worker, as a crash
- * does.
+ * does. The key at (0, 4) starts a run that works at once and leaves behind
+ * a timer that writes 999 after it, unawaited.
  */
 function deckSource(label: string, release: string, options: DeckOptions = {}): string {
   const holdSaves = options.holdSavesUntil === undefined ? "" : ts`
@@ -83,7 +85,7 @@ import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, key, page }
 ${holdSaves}
 import { count } from "./sources/count.js";
 
-const { bump, handOver, block, crash } = defineActions({
+const { bump, handOver, block, crash, leaveBehind } = defineActions({
   bump: action((_: undefined) => undefined, { expect: () => count.patch(({ n }) => ({ n: n + 1 })) }),
   handOver: action(async (_: undefined, { write, signal }) => {
     await write(count, () => ({ n: 100 }));
@@ -95,19 +97,24 @@ const { bump, handOver, block, crash } = defineActions({
     return undefined;
   }),
   crash: action((_: undefined) => { process.exit(1); }),
+  leaveBehind: action((_: undefined, { write }) => {
+    setTimeout(() => { void write(count, () => ({ n: 999 })); }, 50);
+    return undefined;
+  }),
 });
 
 const counter = key({
   read: (view) => view.data(count),
-  show: ({ value }) => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + " " + (value === undefined ? "loading" : String(value.n))] }),
+  show: ({ value, stale }) => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + " " + (value === undefined ? (stale ? "unavailable" : "loading") : String(value.n))] }),
   tap: bump(),
 });
 
 const handing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["hand over"] }), tap: handOver() });
 const blocking = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["block"] }), tap: block() });
 const crashing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["crash"] }), tap: crash() });
+const leaving = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["leave behind"] }), tap: leaveBehind() });
 
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing)])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving)])] });
 `;
 }
 
@@ -131,20 +138,20 @@ async function keptProject() {
 type Project = Awaited<ReturnType<typeof keptProject>>;
 
 /** Pack the project as `profileName`, then start a shell on an emulated app that installs it: a fresh plugin process. */
-async function install(p: Project, profileName = "kept-deck") {
+async function install(p: Project, profileName = "kept-deck", env: NodeJS.ProcessEnv = { HOME: p.home, PATH }) {
   const packed = await packDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName });
-  return start(p, packed.stageDir, packed.deck);
+  return start(p, packed.stageDir, packed.deck, env);
 }
 
-/** Start a shell from a packed stage, as the app starting the plugin does. */
-async function start(p: Project, stageDir: string, deck: Parameters<typeof profileLayout>[0]) {
+/** Start a shell from a packed stage, as the app starting the plugin does, with the deck worker's environment `env`; resolves once the deck has mounted unless `mounts` is false. */
+async function start(p: Project, stageDir: string, deck: Parameters<typeof profileLayout>[0], env: NodeJS.ProcessEnv = { HOME: p.home, PATH }, mounts = true) {
   const options = JSON.parse(await readFile(join(stageDir, "bin/live.json"), "utf8")) as { folder: string; profileKey: ProfileKey };
   const app = emulateStreamDeckApp({ profile: profileLayout(deck), collapseInstallWait: true });
   const logs: string[] = [];
-  const shell = await startShell(app, { ...options, env: { HOME: p.home, PATH }, log: (line) => { logs.push(line); } });
+  const shell = await startShell(app, { ...options, env, log: (line) => { logs.push(line); } });
   cleanup.push(() => shell.stop());
   app.install();
-  await until(() => { expect(image(app, 1)).toContain(">hand over<"); });
+  if (mounts) await until(() => { expect(image(app, 1)).toContain(">hand over<"); });
   return { app, shell, logs, stageDir, deck };
 }
 
@@ -257,6 +264,19 @@ it("reports kept data outside the shape, starts from initial, and sets the old t
   expect(await text(join(p.state, "kept-deck/count.set-aside.json"))).toBe('{"n":"three"}');
 }, 30_000);
 
+it("drops and logs a write a run left behind after it worked, and the deck keeps running", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 1");
+  running.app.tap({ row: 0, column: 4 });
+  await until(() => { expect(running.logs).toContain("[warn] count: a write from the run of leaveBehind was dropped: the run of leaveBehind has ended"); });
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 2");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+  expect(running.logs.filter((line) => line.includes("exited") || line.includes("Unhandled") || line.includes("failed"))).toEqual([]);
+}, 30_000);
+
 it("hands kept data over at a push: a write in the predecessor after commitment is dropped and logged, and the successor shows the predecessor's last kept value", async () => {
   const p = await keptProject();
   const running = await install(p);
@@ -303,6 +323,26 @@ it("hands over a save under way at the push: the successor loads it once it is k
   expect(await readdir(join(p.state, "kept-deck"))).toEqual(["count.json"]);
 }, 30_000);
 
+it("stops an old build whose save outlasts its grace: the successor loads the value kept before that save, and removes the save's temporary file", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("count", p.release, { holdSavesUntil: saved }));
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await writeFile(saved, "");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  await rm(saved);
+  // This save never finishes: it waits at its rename until the old build is stopped.
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect((await readdir(join(p.state, "kept-deck"))).some((name) => name.endsWith(".tmp"))).toBe(true); });
+  await writeFile(p.deckModule, deckSource("pushed", p.release));
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed 1");
+  expect(running.logs).toContain("The replaced deck did not confirm it let go of its kept data: The deck worker exited 1.");
+  expect(await readdir(join(p.state, "kept-deck"))).toEqual(["count.json"]);
+  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}');
+}, 30_000);
+
 it("leaves the files with the running build when a push is refused, and its writes still save", async () => {
   const p = await keptProject();
   const running = await install(p);
@@ -314,6 +354,30 @@ it("leaves the files with the running build when a push is refused, and its writ
   const refused = await push(p);
   expect(refused.code).not.toBe(0);
   expect(refused.message).toMatch(/broken in the worker/);
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 2");
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+  expect(running.logs.filter((line) => line.includes("could not be kept"))).toEqual([]);
+}, 30_000);
+
+it("leaves the files with the running build when a push is refused after the running build was detached, and its writes still save", async () => {
+  const p = await keptProject();
+  const running = await install(p);
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+  // A build that mounts, so the shell detaches the running build and replays
+  // the new one, and then reports a failure in place of its replay. Only the
+  // plugin's worker, whose home folder is the project's, does this.
+  await writeFile(p.deckModule, `import { parentPort } from "node:worker_threads";
+if (parentPort !== null && process.env["HOME"] === ${JSON.stringify(p.home)}) {
+  const post = parentPort.postMessage.bind(parentPort);
+  parentPort.postMessage = (message) => post(message?.type === "replayed" ? { type: "failed", reason: "refused at its replay" } : message);
+}
+${deckSource("refused", p.release)}`);
+  const refused = await push(p);
+  expect(refused.code).not.toBe(0);
+  expect(refused.message).toMatch(/refused at its replay/);
+  await shows(running.app, "count 1");
   running.app.tap({ row: 0, column: 0 });
   await shows(running.app, "count 2");
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
@@ -339,6 +403,9 @@ it("hands the files on at each of two pushes in a row", async () => {
   expect(running.logs.filter((line) => line.includes("could not be kept") || line.includes("did not confirm"))).toEqual([]);
 }, 45_000);
 
+// The old build here is stopped at its one-second run grace, and that exit
+// ends the wait for it to let go; the two-second bound on that wait is a
+// backstop this push does not reach.
 it("hands the files over once an old build that cannot answer is stopped at its grace, logs it, and holds a press made meanwhile until they load", async () => {
   const p = await keptProject();
   const running = await install(p);
@@ -350,8 +417,12 @@ it("hands the files over once an old build that cannot answer is stopped at its 
   expect((await push(p)).code).toBe(0);
   await shows(running.app, "pushed loading");
   // A press while the new build waits for the files is held, not run
-  // against initial and not dropped.
+  // against initial and not dropped. The tap must land before the hand-over
+  // for this to check the hold: the files have not loaded yet, and the old
+  // build has not yet been stopped at its grace.
   running.app.tap({ row: 0, column: 0 });
+  expect(image(running.app, 0)).toContain(">pushed loading<");
+  expect(running.logs.filter((line) => line.includes("did not confirm"))).toEqual([]);
   await shows(running.app, "pushed 4");
   expect(running.logs).toContain("The replaced deck did not confirm it let go of its kept data: The deck worker exited 1.");
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":4}'); });
@@ -372,4 +443,57 @@ it("gives the next build the files when the old build crashed before the push", 
   running.app.tap({ row: 0, column: 0 });
   await shows(running.app, "pushed 3");
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}'); });
+}, 30_000);
+
+it("refuses at mount a deck with two kept sources whose names differ only by case, and keeps nothing", async () => {
+  const p = await keptProject();
+  await writeFile(join(p.root, "src/sources/count.ts"), `${SOURCE}\nexport const Count = defineKeptSource({ name: "Count", shape: { n: "integer" }, initial: { n: 0 } });\n`);
+  await writeFile(p.deckModule, deckSource("count", p.release).replace("read: (view) => view.data(count),", "read: (view) => (view.data(Count), view.data(count)),").replace('import { count } from "./sources/count.js";', 'import { count, Count } from "./sources/count.js";'));
+  const packed = await packDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "kept-deck" });
+  const running = await start(p, packed.stageDir, packed.deck, { HOME: p.home, PATH }, false);
+  await until(() => { expect(running.logs.join("\n")).toContain('Two sources or feeds are named "Count" and "count", which differ only by case.'); });
+  expect(existsSync(join(p.state, "kept-deck"))).toBe(false);
+}, 30_000);
+
+/**
+ * The kept-data folder is under the `HOME` the shell starts the deck worker
+ * with, as the secret store's is. A HOME that names no absolute folder leaves
+ * the kept sources unavailable, logged with what to set, and nothing is
+ * written anywhere: not under the working directory, and not under another
+ * home folder.
+ */
+it("keeps the data under the HOME the deck worker is started with", async () => {
+  const p = await keptProject();
+  const given = join(p.root, "given-home");
+  await mkdir(given);
+  const running = await install(p, "kept-deck", { HOME: given, PATH });
+  running.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await text(join(given, ".local/state/liquideck/kept-deck/count.json"))).toBe('{"n":1}'); });
+  expect(existsSync(join(p.state, "kept-deck"))).toBe(false);
+}, 30_000);
+
+/** How a case names the deck worker's `HOME` from the folder a relative one should point to; `undefined` leaves it unset. */
+type HomeFor = ((target: string) => string) | undefined;
+
+it.each<[string, HomeFor, string]>([
+  ["empty", () => "", "HOME is empty"],
+  ["relative", (target) => relative(process.cwd(), target), "HOME is the relative path"],
+  ["not set", undefined, "HOME is not set"],
+])("leaves kept sources unavailable when the deck worker's HOME is %s, logs what to set, and writes nothing", async (_label, homeFor, seen) => {
+  const p = await keptProject();
+  // A relative HOME names this folder from the working directory, so a store
+  // that wrongly used it would write here, inside the test's own project.
+  const target = join(p.root, "relative-home");
+  await mkdir(target);
+  const env: NodeJS.ProcessEnv = homeFor === undefined ? { PATH } : { HOME: homeFor(target), PATH };
+  const running = await install(p, "kept-deck", env);
+  await shows(running.app, "count unavailable");
+  const line = running.logs.find((each) => each.includes("count: could not be read:"));
+  expect(line).toContain(seen);
+  expect(line).toContain("Set HOME to the absolute path of the home folder the deck should keep its data under");
+  running.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(running.logs.some((each) => each.includes("bump was not performed: count could not be read"))).toBe(true); });
+  await shows(running.app, "count unavailable");
+  expect(await readdir(target)).toEqual([]);
+  expect(existsSync(join(p.state, "kept-deck"))).toBe(false);
 }, 30_000);

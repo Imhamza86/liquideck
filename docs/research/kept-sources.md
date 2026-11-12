@@ -189,9 +189,11 @@ So only one build ever reads or writes the files, and no second read is
 needed, but a push shows loading briefly: keys that read a kept source replay
 with no value, and a press that changes one waits, `expected`, until the data
 has loaded. The predecessor's one-second grace also waits for it to let go,
-so a save it had under way is never cut short. A predecessor that cannot
-answer is stopped at that grace, the shell logs it, and the successor then
-takes the files.
+so a save it had under way finishes before it is stopped. The grace stays the
+bound: a predecessor that cannot answer, or whose save outlasts the grace, is
+stopped when it ends, which cuts that save short and can leave its temporary
+file. The shell logs it, and the successor takes the files, removes any such
+temporary file before it reads, and loads the value kept before the save.
 
 A refused candidate never held anything, so the running deck's kept data is
 untouched. This is the one part of the design that needs a shell change. It is

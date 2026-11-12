@@ -43,7 +43,34 @@ export interface WorkerStart {
  * @internal
  */
 export function isWorkerStart(value: unknown): value is WorkerStart {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && typeof (value as Record<string, unknown>)["profileName"] === "string";
+  return typeof value === "object" && value !== null && !Array.isArray(value) && "profileName" in value && typeof value.profileName === "string";
+}
+
+/**
+ * The worker's lifecycle answers, each one a barrier the shell waits for:
+ * mounted, a replay drawn, the kept-data files let go, and stopped. The one
+ * list both the message type and the shell's barriers are made from.
+ *
+ * @internal
+ */
+export const WORKER_ANSWERS = ["mounted", "replayed", "released", "stopped"] as const;
+
+/**
+ * One of the worker's lifecycle answers.
+ *
+ * @internal
+ */
+export type WorkerAnswer = (typeof WORKER_ANSWERS)[number];
+
+/** Whether a worker message's type is one of its lifecycle answers.
+ *
+ * @param type - A message's `type`.
+ * @returns Whether it is a {@link WorkerAnswer}.
+ *
+ * @internal
+ */
+export function isWorkerAnswer(type: string): type is WorkerAnswer {
+  return WORKER_ANSWERS.some((answer) => answer === type);
 }
 
 /** Worker-to-shell lifecycle and log messages accompany the command/reply seam.
@@ -52,7 +79,7 @@ export function isWorkerStart(value: unknown): value is WorkerStart {
  *
  * @internal
  */
-export type FromWorker = AppCommand | { readonly type: "mounted" | "replayed" | "released" | "stopped" } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
 
 /** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
  *
