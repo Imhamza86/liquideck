@@ -22,7 +22,7 @@
  * What the running deck holds, and nothing else does:
  *
  * - **The clock.** One `now` for the whole deck, read on the beat (the beat
- *   the clock is in). Expiries, `after`s, polls and reconnections happen
+ *   the clock is in). Expiries, `after`s, fetches and reconnections happen
  *   on the way when the clock is advanced; `nextDue` says when the next is,
  *   and `nextFetch` when a polled source is next fetched.
  * - **Data.** What each source last reported, whether it is stale (and
@@ -72,7 +72,9 @@ import type { World } from "./world.js";
 export interface MountOptions {
   /**
    * The deck clock when the deck mounts. The clock is set to it exactly; a
-   * view reads the beat it is in, and what is scheduled snaps to the beat.
+   * view reads the beat it is in. An expiry or an `after` snaps to the
+   * beat unless its moment was made exact; a fetch or a reconnection falls
+   * due at its exact moment.
    */
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
@@ -328,8 +330,10 @@ export interface MountedDeck {
   replugged(): void;
 
   /**
-   * Move the deck clock to a moment, performing on the way what falls due,
-   * on the beat. A moment not after the clock leaves it where it is.
+   * Move the deck clock to a moment, performing on the way what falls due:
+   * an expiry or an `after` on the beat, unless its moment was made exact,
+   * and a fetch or a reconnection at its exact moment. A moment not after
+   * the clock leaves it where it is.
    *
    * @param moment - Where the clock moves to.
    * @throws RangeError for an invalid `Date`.
@@ -337,7 +341,8 @@ export interface MountedDeck {
   advanceTo(moment: Date): void;
   /**
    * When something next falls due: an expiry, an `after`, a polled source's
-   * next fetch (see `nextFetch`) or a reconnection.
+   * next fetch (see `nextFetch`) or a reconnection. After `stop` no
+   * source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
@@ -842,9 +847,12 @@ class Running {
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
-    for (const state of this.sourceStates.values()) {
-      consider(state.nextPollAt);
-      consider(state.nextConnectAt);
+    // A stopped deck fetches and connects nothing, so no fetch or reconnection of it is due.
+    if (!this.stopped) {
+      for (const state of this.sourceStates.values()) {
+        consider(state.nextPollAt);
+        consider(state.nextConnectAt);
+      }
     }
     return next;
   }

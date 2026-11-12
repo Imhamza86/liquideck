@@ -425,8 +425,8 @@ export const test = base.extend<{ live: TestDeck }>({
   `perform` documents, before performing any effect when the first check fails.
 - **The clock.** `live.advance(ms)` moves it, and
   `live.advanceToNextFetch(source)` moves it to that source's next fetch.
-  Expiries, `after`s, fetches and reconnections happen on the way, on the
-  beat.
+  What falls due happens on the way: expiries and `after`s on the beat,
+  fetches and reconnections at their exact moments.
 - **Actions.** Every action is recorded in `live.fired` and none runs, so
   nothing real is touched. A recorded run stays open, with its expected
   change laid over the data. `live.failRun(action, message)` fails the

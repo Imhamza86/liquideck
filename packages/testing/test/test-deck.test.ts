@@ -222,6 +222,27 @@ describe("a feed", () => {
     expect(live.key(0, 4).texts).toEqual(["3 pings"]);
   });
 
+  /** A feed no key of the deck reads, so the test deck has not learnt it is a feed. */
+  const unreadFeed = defineFeed({ name: "unreadFeed", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+  /** What a connected feed nothing was emitted to reads. */
+  const noEvents = { value: [], stale: false, expected: false, missingSecret: undefined };
+
+  it("does not refuse serve for a feed nothing has read yet, and the data served is never shown", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.serve(unreadFeed, [{ n: 1, at: new Date(AT), seq: 1 }]);
+    expect(await live.read(unreadFeed)).toEqual(noEvents);
+    await live.advance(60_000);
+    expect(await live.read(unreadFeed)).toEqual(noEvents);
+  });
+
+  it("does not refuse fail for a feed nothing has read yet, and the feed is not marked stale", async () => {
+    const live = await startDeck(deck(), { at: AT });
+    await live.fail(unreadFeed, "the feed is down");
+    expect(await live.read(unreadFeed)).toEqual(noEvents);
+    await live.advance(60_000);
+    expect(await live.read(unreadFeed)).toEqual(noEvents);
+  });
+
   it("refuses to serve or fail a feed, and to emit to or disconnect a polled source, by rejecting", async () => {
     const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
     await expect(live.serve(pings, [])).rejects.toThrow(TypeError);

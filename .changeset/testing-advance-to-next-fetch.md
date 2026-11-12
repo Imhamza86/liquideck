@@ -18,3 +18,7 @@ the deck fetches on its schedule.
 The mounted deck gains `nextFetch(source)`, the exact moment the deck next
 fetches a polled source: one cadence after where the deck clock stood when its
 last fetch answered or failed.
+
+After `stop`, `nextDue()` no longer answers a source's next fetch or a feed's
+reconnection, which a stopped deck never performs, so it agrees with
+`nextFetch(source)`.

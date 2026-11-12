@@ -193,6 +193,26 @@ describe("when a polled source is next fetched", () => {
     expect(running.nextFetch(lamp)).toEqual(later(10_001));
   });
 
+  it("agrees with nextDue after stop: no source's fetch, nor a feed's reconnection, is due once the deck stopped", async () => {
+    const recording = recordingWorld();
+    let connects = 0;
+    // A connection that ends at once, so the deck has a reconnection due a second later.
+    const world: World = { ...recording.world, connect: () => { connects += 1; return Promise.resolve(); } };
+    const dropping = defineFeed({ name: "dropping", keep: 1, shape: { n: "integer" }, connect: () => Promise.resolve() });
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(dropping)))), { at: MONDAY, world, log: () => undefined });
+    recording.answer(lamp, { on: true });
+    await flush();
+    expect(running.nextDue()).toEqual(later(1_000));
+
+    running.stop();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    expect(running.nextDue()).toBeUndefined();
+    running.advanceTo(later(60_000));
+    await flush();
+    expect(recording.fetched).toEqual([lamp]);
+    expect(connects).toBe(1);
+  });
+
   it("does not start a source the deck has not read", async () => {
     const recording = recordingWorld();
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });
