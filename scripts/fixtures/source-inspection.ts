@@ -4,7 +4,8 @@
  * Reading and, for a declared feed, verifies saturation with literal mapped
  * events. Kept sources retain only their settled declaration-owned initial
  * data, with no injected write or failure. These are mapping facts, never
- * reading-question prediction truth.
+ * reading-question prediction truth. Kept admission supports record initial
+ * data only; arrays, scalars, null and root Dates are unsupported.
  */
 import { isDeepStrictEqual } from "node:util";
 
@@ -34,7 +35,8 @@ export function parseSourceInspection(raw: unknown): SourceInspection {
       if (!isRecord(event) || !(event["at"] instanceof Date) || event["at"].getTime() !== raw["clock"].getTime() || event["seq"] !== raw["delivered"] - retained + index + 1) throw new Error("Feed admission must retain actual ordered public event stamps.");
     }
   } else if (raw["kind"] === "kept") {
-    if (!isRecord(raw["before"]) || !isDeepStrictEqual(raw["before"], raw["after"]) || raw["retained"] !== null || raw["delivered"] !== 0) throw new Error("A kept source inspection must retain only its stable initial data, without deliveries.");
+    if (!isRecord(raw["before"]) || raw["before"] instanceof Date) throw new Error("Kept source inspection has unsupported initial shape; record data is required.");
+    if (!isDeepStrictEqual(raw["before"], raw["after"]) || raw["retained"] !== null || raw["delivered"] !== 0) throw new Error("A kept source inspection must retain only its stable initial data, without deliveries.");
   } else throw new Error("Unknown public source kind.");
   return raw as unknown as SourceInspection;
 }

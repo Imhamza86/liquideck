@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { createWholeDeckFixture } from "./whole-deck-fixture.ts";
+import { FRAMEWORK_CADENCE_FILE } from "./whole-deck-translation.ts";
 import type { MappingCitation } from "./whole-deck-translation.ts";
 import { decodeValue, encodeValue } from "./wire.ts";
 
@@ -36,7 +37,7 @@ export function witness(file: string, text: string, firstLine = 1, quote = text.
  * @internal
  */
 export async function defaultWitness(): Promise<MappingCitation> {
-  const file = "packages/core/src/source-client.ts";
+  const file = FRAMEWORK_CADENCE_FILE;
   const text = await readFile(new URL(`../../${file}`, import.meta.url), "utf8");
   const lines = text.split("\n");
   const index = lines.findIndex((line) => line.startsWith("export const DEFAULT_CADENCE_MS ="));

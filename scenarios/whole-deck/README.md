@@ -331,11 +331,20 @@ source holding the deck's own world data.
 An omitted cadence cites `DEFAULT_CADENCE_MS` in the scoring checkout's core
 source, with its exact file hash, line and quotation. Admission rejects an
 explicit cadence presented as the default, a different value, or a forged
-constant witness. String composition has only witnessed text segments and local
-field-read or instant-conversion bindings; unread fields, unconverted instants,
-expressions and forged whole-value literals remain inadmissible. A kept source
-has the shape and literal initial data of its declaration, checked against its
-settled public reading. It initializes once in each recording world and receives
+constant witness. Admission parses the complete cited source file, rejects parse
+diagnostics and requires a unique direct declaration at the cited line; comments,
+nested dead copies and truncated quotes cannot hide an explicit cadence. Its
+whole-file omission proof and framework witness are retained with admission,
+so recovery and finalization validate retained evidence without reading the
+live framework file. Authored numeric cadence citations keep their existing
+checks. String composition has only witnessed text segments and local field-read
+or instant-conversion bindings; unread fields, unconverted instants,
+expressions and forged whole-value literals remain inadmissible. Segment order
+and the pairing of text with fields or instants require review of the mapping,
+just as other plan semantics do. A kept source has the shape and literal initial data of its declaration, checked against its
+settled public reading. Kept admission supports record initial data only;
+unsupported initial shapes are refused with the source's name. It initializes
+once in each recording world and receives
 no app variants, failures or supplied later readings. Admission rejects those
 additions, a different initial value, a mismatched source kind, or an unwritten
 reading. Only the deck's own writes change its kept data; autonomous and nested

@@ -3,6 +3,9 @@
  * project's `src/` and import the bundle. Installed packages stay native
  * Node modules, with their own resolution, module identity and file globals.
  *
+ * Kept-source admission supports record initial data only; arrays and scalars
+ * are refused with the source identity and unsupported shape.
+ *
  * Importing the bundle runs the project's code here: every module's
  * top-level code, and whatever it imports from the project's
  * `node_modules`, runs with this process's files, network and environment.
@@ -84,7 +87,11 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     // Feed saturation and the existing polled/feed evidence below stay intact.
     `  if (keep === null) {`,
     `    const initial = reading?.value === undefined ? (await live.read(source)).value : reading.value;`,
-    `    if (initial !== undefined && !Array.isArray(initial)) {`,
+    `    if (initial !== undefined) {`,
+    `      if (initial === null || typeof initial !== "object" || Array.isArray(initial) || initial instanceof Date) {`,
+    `        const shape = initial === null ? "null" : Array.isArray(initial) ? "array" : initial instanceof Date ? "date" : typeof initial;`,
+    `        throw new Error('Source "' + source.name + '" has unsupported initial shape (' + shape + '); kept-source admission supports records only and feeds require a retention bound.');`,
+    `      }`,
     `      const after = (await live.read(source)).value;`,
     `      return { purpose: "whole-deck-source-admission", at: "2026-11-02T10:40", clock, kind: "kept", retained: null, delivered: 0, before: initial, after };`,
     `    }`,

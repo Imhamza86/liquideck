@@ -1,18 +1,26 @@
 /** Admission controls use synthetic source bytes; no fetch, run or study is executed. */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseSourceInspection } from "../fixtures/source-inspection.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
 import { composedId, entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
-import { readWholeDeckMapping, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
+import { parseMappedSourceInspection, readWholeDeckMapping, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
 import { observeWholeDeckQuestions, WHOLE_DECK_PARTS } from "./whole-deck-observer.ts";
 import { parseTranslationPlan, translateReport } from "./whole-deck-translation.ts";
-import { decodeValue } from "./wire.ts";
+import { decodeValue, encodeValue } from "./wire.ts";
 import { deckInstant, inScoringZone } from "./truth.ts";
+
+/** Only the live framework read is replaced; source files and world bodies remain inert. */
+vi.mock("node:fs", async (original) => {
+  const actual = await original<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
+afterEach(() => { vi.mocked(readFileSync).mockReset(); });
 
 /** Isolated plans have specified outputs independent of fixture runtime pictures. */
 const CLOCK = { start: new Date(0), report: new Date(0) };
@@ -30,6 +38,68 @@ describe("framework default cadence admission", () => {
     const fixture = await expressivenessFixture("default");
     const { admitted } = await admit(fixture);
     expect(admitted.mapping.sources.find((entry) => entry.family === "settings")?.cadenceMs).toBe(30_000);
+  });
+  it.each(["truncated-quote", "commented-copy", "dead-code-copy", "parse-diagnostic"])("rejects a whole-file omission forgery: %s", async (negative) => {
+    const fixture = await expressivenessFixture("default");
+    const { loaded } = await admit(fixture);
+    const raw = structuredClone(fixture.raw);
+    const settings = entries(raw).find((entry) => entry["family"] === "settings");
+    if (settings === undefined) throw new Error("Synthetic source missing.");
+    const cite = object(settings["declaration"]);
+    const old = String(cite["quote"]);
+    const file = join(fixture.project, "src/sources.ts");
+    let text = await readFile(file, "utf8");
+    if (negative === "truncated-quote") {
+      const prefix = `export const settings = defineSource({\n  name: "fixture-settings", shape: ${JSON.stringify(settings["shape"])},\n  fetch: () => { throw new Error("SYNTHETIC FETCH MUST NEVER RUN"); },`;
+      text = text.replace(old, `${prefix}\n  cadenceMs: 60_000,\n});`);
+      cite["quote"] = prefix;
+    } else if (negative === "commented-copy" || negative === "dead-code-copy") {
+      text = text.replace(old, old.replace("fetch:", "cadenceMs: 60_000, fetch:"));
+      const prefix = `${text}${negative === "commented-copy" ? "/*" : "if (false) {"}\n`;
+      const quote = negative === "commented-copy" ? old : old.replace("export const settings", "const unused");
+      cite["firstLine"] = prefix.split("\n").length;
+      cite["quote"] = quote;
+      text = `${prefix}${quote}\n${negative === "commented-copy" ? "*/" : "}"}\n`;
+    } else text += "const malformed = ;\n";
+    const hash = createHash("sha256").update(text).digest("hex");
+    for (const entry of entries(raw)) {
+      object(entry["declaration"])["sha256"] = hash;
+      if (entry["cadence"] !== null && object(entry["cadence"])["file"] === "src/sources.ts") object(entry["cadence"])["sha256"] = hash;
+    }
+    await writeFile(file, text);
+    await writeFile(fixture.mappingFile, JSON.stringify(raw));
+    // Already loaded handles isolate admission parsing from the bundler's own syntax checks.
+    await expect(readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded)).rejects.toThrow(negative === "parse-diagnostic" ? /parse diagnostics/i : negative === "truncated-quote" ? /explicit authored cadence/i : /unique.*direct.*source|direct.*source.*cited line/i);
+  });
+  it("retains whole-file omission evidence and the exact framework witness", async () => {
+    const fixture = await expressivenessFixture("default");
+    const { admitted } = await admit(fixture);
+    const settings = entries(fixture.raw).find((entry) => entry["family"] === "settings");
+    if (settings === undefined) throw new Error("Synthetic source missing.");
+    expect(admitted.inspections.find((entry) => entry.name === "fixture-settings")?.defaultCadence).toEqual({ framework: settings["cadence"], sourceText: await readFile(join(fixture.project, "src/sources.ts"), "utf8") });
+  });
+  it("revalidates a retained admission after the live source-client.ts bytes change", async () => {
+    const fixture = await expressivenessFixture("default");
+    const { loaded, admitted } = await admit(fixture);
+    const packet = object(decodeValue(JSON.parse(JSON.stringify(encodeValue({ bytes: admitted.bytes, inspections: admitted.inspections })))));
+    const bytes = packet["bytes"]; const rawInspections = packet["inspections"];
+    if (typeof bytes !== "string" || !Array.isArray(rawInspections)) throw new Error("Retained synthetic packet missing.");
+    const inspections = rawInspections.map((entry: unknown) => parseMappedSourceInspection(entry));
+    const expected = validateWholeDeckMapping(JSON.parse(bytes), loaded.sources, inspections);
+    vi.mocked(readFileSync).mockClear();
+    vi.mocked(readFileSync).mockReturnValue("changed source-client.ts bytes after admission");
+    expect(validateWholeDeckMapping(JSON.parse(bytes), loaded.sources, inspections)).toEqual(expected);
+    expect(readFileSync).not.toHaveBeenCalled();
+  });
+  it.each(["missing-proof", "changed-source-proof", "changed-framework-witness"])("rejects a retained provenance mutation: %s", async (negative) => {
+    const fixture = await expressivenessFixture("default");
+    const { loaded, admitted } = await admit(fixture);
+    const inspections = structuredClone(admitted.inspections);
+    const changed = object(inspections.find((entry) => entry.name === "fixture-settings"));
+    if (negative === "missing-proof") delete changed["defaultCadence"];
+    else if (negative === "changed-source-proof") object(changed["defaultCadence"])["sourceText"] = "changed retained source bytes";
+    else object(object(changed["defaultCadence"])["framework"])["sha256"] = "0".repeat(64);
+    expect(() => validateWholeDeckMapping(JSON.parse(admitted.bytes), loaded.sources, inspections)).toThrow(negative === "missing-proof" ? /requires retained scoring-time provenance/ : negative === "changed-source-proof" ? /citation differs/ : /differs from its retained witness/);
   });
   it.each(["explicit-override", "explicit-default", "hidden-spread", "wrong-value", "forged-quote", "wrong-hash", "wrong-line"])("rejects %s", async (negative) => {
     const fixture = await expressivenessFixture("default");
@@ -73,7 +143,7 @@ describe("closed string composition admission", () => {
     const plan = parseTranslationPlan({ value, omitted: [], counts: [] }, "calendar");
     expect(() => translateReport(plan, { id, start: new Date(0) }, CLOCK)).toThrow(/scalar|converted/);
   });
-  it.each(["unread-field", "unconverted-instant", "expression", "forged-text", "forged-whole-literal"])("rejects %s before translation", (negative) => {
+  it.each(["unread-field", "unconverted-instant", "expression", "forged-text", "forged-scalar-literal", "text-only-compose", "unused-binding"])("rejects %s before translation", (negative) => {
     let value = composedId(CITE);
     // Establish the positive control before planting one unsupported meaning.
     expect(() => parseTranslationPlan({ value, omitted: [], counts: [] }, "calendar")).not.toThrow();
@@ -81,8 +151,11 @@ describe("closed string composition admission", () => {
     if (negative === "unconverted-instant") object(value["bindings"])["start"] = { op: "read", path: ["start"] };
     if (negative === "expression") object(value["bindings"])["id"] = { op: "eval", code: "raw.id" };
     if (negative === "forged-text") value["parts"] = [{ text: "forged", citation: CITE }];
-    if (negative === "forged-whole-literal") value = { op: "literal", value: "synthetic@1970-01-01T00:00:00.000Z", citation: CITE };
-    expect(() => parseTranslationPlan({ value, omitted: [], counts: [] }, "calendar")).toThrow();
+    if (negative === "forged-scalar-literal") value = { op: "literal", value: "synthetic@1970-01-01T00:00:00.000Z", citation: CITE };
+    if (negative === "text-only-compose") value = { op: "compose", bindings: {}, parts: [{ text: "@", citation: CITE }] };
+    if (negative === "unused-binding") object(value["bindings"])["unused"] = { op: "read", path: ["other"] };
+    const reason = negative === "unread-field" || negative === "unconverted-instant" ? /unread field or unconverted instant/ : negative === "expression" ? /bindings must read fields or convert instants/ : negative === "forged-text" ? /text lacks an authored segment witness/ : negative === "forged-scalar-literal" ? /Scalar witness differs/ : negative === "text-only-compose" ? /needs a dynamic.*whole literal/ : /unused.*binding/;
+    expect(() => parseTranslationPlan({ value, omitted: [], counts: [] }, "calendar")).toThrow(reason);
   });
 });
 
@@ -103,11 +176,19 @@ describe("public source inspection preserves existing evidence", () => {
       expect(await loaded.inspectSource?.(feed, 2, event)).toEqual({ ...common, kind: "feed", retained: 2, delivered: 3, before: [], after: [{ ...event, at: deckInstant(), seq: 2 }, { ...event, at: deckInstant(), seq: 3 }] });
     });
   });
+  it.each([{ value: [], shape: "array" }, { value: 7, shape: "number" }, { value: "ready", shape: "string" }, { value: null, shape: "null" }])("names a kept source with unsupported $shape initial data", async ({ value, shape }) => {
+    const fixture = await expressivenessFixture("kept");
+    await writeFile(join(fixture.project, "node_modules/@liquideck/testing/dist/index.js"), `/** Controlled public read: no fetch, action or connection runs. */\nexport async function startDeck() { return { read: async () => ({ value: ${JSON.stringify(value)} }) }; }\n`);
+    const loaded = await loadDeck(fixture.project, join(fixture.dir, "unsupported-kept.mjs"));
+    const source = loaded.sources.find((entry) => entry.name === "memory");
+    if (source === undefined || loaded.inspectSource === undefined) throw new Error("Synthetic kept source missing.");
+    await expect(loaded.inspectSource(source, null, null)).rejects.toThrow(`Source "memory" has unsupported initial shape (${shape})`);
+  });
   it("admits only stable kept initial evidence without deliveries or retention", () => {
     const valid = { purpose: "whole-deck-source-admission", at: "2026-11-02T10:40", clock: deckInstant(), kind: "kept", retained: null, delivered: 0, before: { count: 0 }, after: { count: 0 } };
     expect(parseSourceInspection(valid)).toEqual(valid);
     for (const mutation of [{ before: undefined }, { after: { count: 1 } }, { delivered: 1 }, { retained: 1 }, { extra: true }]) {
-      expect(() => parseSourceInspection({ ...valid, ...mutation })).toThrow();
+      expect(() => parseSourceInspection({ ...valid, ...mutation })).toThrow("extra" in mutation ? /malformed public source-inspection evidence/i : "before" in mutation ? /unsupported initial shape/i : /stable initial data, without deliveries/);
     }
   });
 });
@@ -133,7 +214,7 @@ describe("deck-owned kept source admission", () => {
   });
   it.each(["app-purpose", "app-variant", "failure", "different-initial", "unwritten-reading", "polling-cadence", "wrong-kind"])("rejects %s", async (negative) => {
     const fixture = await expressivenessFixture("kept");
-    const { loaded } = await admit(fixture);
+    const { loaded, admitted } = await admit(fixture);
     const raw = structuredClone(fixture.raw);
     const kept = entries(raw).find((entry) => entry["name"] === "memory");
     if (kept === undefined) throw new Error("Synthetic kept source missing.");
@@ -143,8 +224,14 @@ describe("deck-owned kept source admission", () => {
     if (negative === "different-initial") object(object(kept["variants"])["Normal"])["value"] = { count: 1, label: "ready" };
     if (negative === "unwritten-reading") object(kept["variants"])["After press"] = { value: { count: 9, label: "forged" }, citations: [kept["declaration"]] };
     if (negative === "polling-cadence") { kept["cadenceMs"] = 30_000; kept["cadence"] = kept["declaration"]; }
-    if (negative === "wrong-kind") { delete kept["kind"]; kept["purpose"] = "focus"; }
-    expect(() => validateWholeDeckMapping(raw, loaded.sources)).toThrow();
+    if (negative === "wrong-kind") {
+      delete kept["kind"]; kept["purpose"] = "focus";
+      const polled = entries(raw).find((entry) => entry["purpose"] === "app");
+      if (polled === undefined) throw new Error("Synthetic polling witness missing.");
+      kept["cadenceMs"] = polled["cadenceMs"]; kept["cadence"] = polled["cadence"];
+    }
+    const reason = negative === "app-purpose" || negative === "polling-cadence" ? /Kept sources cannot have app purposes, retention or polling cadence/ : negative === "different-initial" ? /Mapped report differs from its authored translation plan/ : negative === "wrong-kind" ? /Mapping source kind\/retention differs/ : /Mapping must preserve the fixed family variants/;
+    expect(() => validateWholeDeckMapping(raw, loaded.sources, admitted.inspections)).toThrow(reason);
   });
   it("rejects a polled source disguised as kept and tampered public initial data", async () => {
     const fixture = await expressivenessFixture("kept");
@@ -156,7 +243,7 @@ describe("deck-owned kept source admission", () => {
     ]) {
       const inspections = admitted.inspections.map((entry) => entry.name === "memory" ? { ...entry, reading: { ...entry.reading, ...reading } } : entry);
       // Raw protocol input is deliberately malformed; the admission boundary must validate it.
-      expect(() => validateWholeDeckMapping(fixture.raw, loaded.sources, inspections as typeof admitted.inspections)).toThrow();
+      expect(() => validateWholeDeckMapping(fixture.raw, loaded.sources, inspections as typeof admitted.inspections)).toThrow(reading.kind === "kept" && JSON.stringify(reading.before) !== JSON.stringify(reading.after) ? /stable initial data, without deliveries/ : /Kept source kind\/initial data differs/);
     }
   });
   it("composes every source kind without fanout into kept state or wider observation coverage", async () => {
@@ -171,33 +258,8 @@ describe("deck-owned kept source admission", () => {
   });
 });
 
-/** Immutable inputs and process code are pinned independently of the vocabulary under test. */
-it("pins subject instructions, reader input/role/argv, questions and the 70/4/27 partitions", async () => {
-  const pins: Readonly<Record<string, string>> = {
-    // These input identities are independent of observer expressiveness.
-    "scripts/evals/whole-deck.ts": "8b4a10aa7238e0a556c19093dd19816b3511d06b56ed24bc3eda0a837f6d1776",
-    "deck-kit/agents/designer.md": "3d9830e1b2953833c9b7fd95adec792b0021ef46d83c02325126b30e3a1bc36b",
-    "deck-kit/agents/curator.md": "d970d079b5eb2311161dea231db04234d2c501d497c006ee145d7ff218e47848",
-    "deck-kit/agents/reader.md": "f366e97198e22ff5e0ca0a3ae935a049cf5004cf271ee946e17b714034043b48",
-    "deck-kit/skills/the-model/SKILL.md": "26317b9bd32090c8bebe636d8763e7923316594d02ffcd6db88f106e90d44d9a",
-    "deck-kit/skills/build-a-key/SKILL.md": "bdb497edb14c29119eea9f59653ba4c017e8d1230d952c544bafb3c7739f0e89",
-    "deck-kit/skills/draw-a-key/SKILL.md": "ca9342e23bf153e3056dc6ac9b507106ab823144f7e042a28a892668e90f6f34",
-    "deck-kit/skills/start-a-project/SKILL.md": "c521ec14633d59d378634113324563f231a7a774e10ea87ba188c7fbcaffdbd5",
-    "deck-kit/skills/before-any-code/SKILL.md": "b6b447c1bc442a0a5b4e771846d2ae9b45e7b104f05f040462ad1186eb7e370c",
-    "deck-kit/skills/tell-the-user/SKILL.md": "6b4204d28b5071f8efed8fafcc92fdb9ae48327b45db42e510152b472017119f",
-    "deck-kit/skills/research-before-proposing/SKILL.md": "64e6338d6e17ef61603cd2b9caa08129ec6b97a133c68beff1ecab810edd6316",
-    "deck-kit/skills/arc/SKILL.md": "c42237073f71ceefc7dcc20f0d75a5df7a73ed3d0c0e6d7a9c3d26037634fabc",
-    "deck-kit/README.md": "d21c598b3b8209ef7fae056a3c030602f5c08701277451d6adef1f0a3f940173",
-    "deck-kit/.claude-plugin/plugin.json": "9f3ea87ea8fb1bfeafede45376b5c7c4a9d73263841c6888853c774ecf0326eb",
-    "scenarios/whole-deck/scenario.json": "01da77bf47b9d9b760d2f68c5717cc16e8f5c9c18ce8c6f9b96aa371851aee92",
-    "scenarios/whole-deck/ask.md": "863049ff206b248446b7ce90346096bfcc8b1d7b4afeec34fc89be7b9cf1757a",
-    "scenarios/whole-deck/grading/reading-test.json": "21a6a9a678896bd462e6636f17eab7945b38fcfe1bfff439f0d2f4185a8705c6",
-    "scenarios/whole-deck/grading/reader.md": "1d0cbdf9a55b99e6b787af00e78af66df57f6e1a2b65345ab0aac607951805d8",
-    "scripts/evals/whole-deck-reader.ts": "e38e119043083e8c5d8d69d486d35d07bb3b495bdd8b4eda5a2ab265318125d7",
-    "scripts/evals/reader-context.ts": "1b6fc2b4296484b4e716087bf9d50f7fb4e61695118b92ee8cf406354f744bd1",
-    "scripts/evals/claude.ts": "1c3a10c68a7b2da7a4331e8e319076db226247c6c1ea5fc39ee1c40413e36b73"
-  };
-  for (const [file, hash] of Object.entries(pins)) expect(createHash("sha256").update(await readFile(new URL(`../../${file}`, import.meta.url))).digest("hex"), file).toBe(hash);
+/** Corpus partitions are stable; legitimate changes to teaching and reader material need no observer-test edit. */
+it("pins the original 70, RT23 four and cross 27 partitions", () => {
   expect(WHOLE_DECK_PARTS.filter((part) => part.question !== "RT23")).toHaveLength(70);
   expect(WHOLE_DECK_PARTS.filter((part) => part.question === "RT23")).toHaveLength(4);
   expect(WHOLE_DECK_PARTS.filter((part) => part.cross)).toHaveLength(27);

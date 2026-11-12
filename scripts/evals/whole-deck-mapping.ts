@@ -5,9 +5,9 @@
  * source fetch, action body or subject-authored observer hook is invoked.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import ts from "typescript";
@@ -21,7 +21,7 @@ import type { WholeDeckFamily } from "./whole-deck-data.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
 import { deckInstant, inScoringZone } from "./truth.ts";
 import { decodeValue } from "./wire.ts";
-import { closedData as closed, dataLeaves as leaves, mappingCitation as citation, citedScalars, cadenceCitation, parseTranslationPlan, planCitations, translateReport } from "./whole-deck-translation.ts";
+import { closedData as closed, dataLeaves as leaves, mappingCitation as citation, citedScalars, cadenceCitation, FRAMEWORK_CADENCE_FILE, parseTranslationPlan, planCitations, translateReport } from "./whole-deck-translation.ts";
 import type { MappingCitation, TranslationClock, TranslationPlan } from "./whole-deck-translation.ts";
 
 /** One actual source report in the author's representation. */
@@ -60,12 +60,23 @@ export interface WholeDeckMapping {
   readonly layout: MappingCitation;
 }
 
-/** Actual public recording evidence belongs to an exported handle, never a naming convention. */
+/**
+ * Scoring-time provenance retained beside a source reading so recovery never consults live code.
+ * The whole source text proves omission; the framework witness retains its checked hash and exact line.
+ * @internal
+ */
+export interface DefaultCadenceEvidence {
+  readonly sourceText: string;
+  readonly framework: MappingCitation;
+}
+/** Per-source admission keeps public readings and optional declaration provenance separate from served world data. */
 export interface MappedSourceInspection {
   readonly name: string;
   readonly reading: SourceInspection;
+  /** Present only for a polling source using the checked framework default. */
+  readonly defaultCadence?: DefaultCadenceEvidence;
 }
-/** Shape/data translation plus independently recorded source-kind/retention admission. */
+/** Admitted translation, independent public readings and retained default-cadence provenance. */
 export interface WholeDeckMappingAdmission {
   readonly mapping: WholeDeckMapping;
   readonly bytes: string;
@@ -108,8 +119,6 @@ const RECORDS = {
   lightsTimer: { shape: { "offAt?": "date" }, value: {} },
 } as const;
 
-/** A default cadence must belong to the exact scoring checkout, not a copied consumer constant. */
-const FRAMEWORK_CADENCE_FILE = "packages/core/src/source-client.ts";
 /** Literal property names are inert; spreads and computed names cannot prove a property's absence. */
 function propertyName(property: ts.ObjectLiteralElementLike): string | undefined {
   const name = property.name;
@@ -133,15 +142,73 @@ function declaredSpec(declaration: MappingCitation, factory: string, name: strin
   if (matches.length !== 1 || spec === undefined || spec.properties.some((property) => (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) || propertyName(property) === undefined)) throw new Error("Source declaration needs one closed authored source specification.");
   return spec;
 }
-/** Exact bytes, line and syntax bind the default's value to the framework at scoring time. */
-function frameworkCadence(cadence: MappingCitation, value: unknown, declaration: MappingCitation, name: string): void {
-  const text = readFileSync(new URL(`../../${FRAMEWORK_CADENCE_FILE}`, import.meta.url), "utf8");
-  const syntax = ts.createSourceFile(cadence.file, cadence.quote, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+/** Whole-file syntax establishes a unique direct declaration at the citation, never a comment or nested dead copy. */
+function defaultSourceSpec(declaration: MappingCitation, text: string, name: string): ts.ObjectLiteralExpression {
+  const diagnostics = ts.transpileModule(text, { fileName: declaration.file, reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve } }).diagnostics ?? [];
+  if (diagnostics.length !== 0) throw new Error("Default-cadence source file has parse diagnostics.");
+  const syntax = ts.createSourceFile(declaration.file, text, ts.ScriptTarget.Latest, true, declaration.file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const calls: ts.CallExpression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "defineSource" && syntax.getLineAndCharacterOfPosition(node.getStart(syntax)).line + 1 === declaration.firstLine) calls.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(syntax);
+  const [call] = calls;
+  if (calls.length !== 1 || call === undefined) throw new Error("The cited line must identify one unique direct source call.");
+  const binding = call.parent;
+  const statement = ts.isVariableDeclaration(binding) && ts.isVariableDeclarationList(binding.parent) ? binding.parent.parent : undefined;
+  if (!ts.isVariableDeclaration(binding) || binding.initializer !== call || statement === undefined || !ts.isVariableStatement(statement) || statement.parent !== syntax || !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) throw new Error("Default cadence requires a direct exported source at the cited line.");
+  const spec = call.arguments[0];
+  if (call.arguments.length !== 1 || spec === undefined || !ts.isObjectLiteralExpression(spec) || spec.properties.some((property) => (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) || propertyName(property) === undefined)) throw new Error("Source declaration needs one closed authored source specification.");
+  const names = spec.properties.filter((property) => propertyName(property) === "name");
+  const named = names[0];
+  if (names.length !== 1 || named === undefined || !ts.isPropertyAssignment(named) || !ts.isStringLiteral(named.initializer) || named.initializer.text !== name) throw new Error("Default-cadence declaration does not name the loaded source.");
+  return spec;
+}
+/** Retained evidence is closed data, not permission to consult a framework path during recovery. */
+function defaultCadenceEvidence(raw: unknown): DefaultCadenceEvidence {
+  closed(raw, ["sourceText", "framework"], "retained default cadence");
+  const framework = cadenceCitation(raw["framework"]);
+  if (typeof raw["sourceText"] !== "string" || framework.file !== FRAMEWORK_CADENCE_FILE) throw new Error("Malformed retained framework cadence evidence.");
+  return { sourceText: raw["sourceText"], framework };
+}
+/**
+ * Decode the source identity and its optional retained provenance without widening public Reading evidence.
+ * @internal
+ */
+export function parseMappedSourceInspection(raw: unknown): MappedSourceInspection {
+  const hasDefault = isRecord(raw) && Object.hasOwn(raw, "defaultCadence");
+  closed(raw, ["name", "reading", ...(hasDefault ? ["defaultCadence"] : [])], "retained source inspection");
+  if (typeof raw["name"] !== "string") throw new Error("Malformed retained source inspection identity.");
+  return { name: raw["name"], reading: parseSourceInspection(raw["reading"]), ...(hasDefault ? { defaultCadence: defaultCadenceEvidence(raw["defaultCadence"]) } : {}) };
+}
+/** A quote must identify the same exact bytes both at admission and in the retained full-file proof. */
+function verifyCitationText(cite: MappingCitation, text: string): void {
+  if (createHash("sha256").update(text).digest("hex") !== cite.sha256 || text.split("\n").slice(cite.firstLine - 1, cite.firstLine - 1 + cite.quote.split("\n").length).join("\n") !== cite.quote) throw new Error("Mapping citation differs from the frozen authored source/test or framework.");
+}
+/** Check the retained default witness and full-file omission proof; authored numeric witnesses retain their existing checks. */
+function frameworkCadence(cadence: MappingCitation, value: unknown, declaration: MappingCitation, name: string, rawEvidence: unknown): void {
+  if (rawEvidence === undefined) throw new Error("Framework default cadence requires retained scoring-time provenance.");
+  const evidence = defaultCadenceEvidence(rawEvidence);
+  if (!isDeepStrictEqual(evidence.framework, cadence)) throw new Error("Framework default cadence differs from its retained witness.");
+  const syntax = ts.createSourceFile(cadence.file, evidence.framework.quote, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const statement = syntax.statements[0];
   const constant = statement !== undefined && ts.isVariableStatement(statement) ? statement.declarationList.declarations[0] : undefined;
-  if (createHash("sha256").update(text).digest("hex") !== cadence.sha256 || text.split("\n").slice(cadence.firstLine - 1, cadence.firstLine - 1 + cadence.quote.split("\n").length).join("\n") !== cadence.quote || syntax.statements.length !== 1 || constant?.name.getText(syntax) !== "DEFAULT_CADENCE_MS" || constant.initializer === undefined || !ts.isNumericLiteral(constant.initializer) || Number(constant.initializer.text.replaceAll("_", "")) !== value) throw new Error("Framework default cadence differs from its exact constant witness.");
-  const spec = declaredSpec(declaration, "defineSource", name);
+  if (syntax.statements.length !== 1 || constant?.name.getText(syntax) !== "DEFAULT_CADENCE_MS" || constant.initializer === undefined || !ts.isNumericLiteral(constant.initializer) || Number(constant.initializer.text.replaceAll("_", "")) !== value) throw new Error("Framework default cadence differs from its exact constant witness.");
+  verifyCitationText(declaration, evidence.sourceText);
+  const spec = defaultSourceSpec(declaration, evidence.sourceText, name);
   if (spec.properties.some((property) => propertyName(property) === "cadenceMs")) throw new Error("Framework default cadence cannot replace an explicit authored cadence.");
+}
+/** Only scoring-time admission reads cited files; post-seal callers receive detached evidence instead. */
+async function readCitedText(cite: MappingCitation, project: string, framework = false): Promise<string> {
+  let target = framework ? fileURLToPath(new URL("../../", import.meta.url)) : project;
+  for (const part of cite.file.split("/")) {
+    target = join(target, part);
+    if ((await lstat(target)).isSymbolicLink()) throw new Error("Mapping citations must not traverse links.");
+  }
+  const text = await readFile(target, "utf8");
+  verifyCitationText(cite, text);
+  return text;
 }
 
 /** Kept initial data is closed authored syntax, not an evaluated expression or a supplied app report. */
@@ -208,7 +275,7 @@ export function mappedWholeDeckReport(source: MappedSource, variant: string, clo
  * input accounting. The operator separately reviews the plan/source relation;
  * a hash of a quote alone cannot establish arbitrary transform semantics.
  */
-export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeSource[], inspections?: readonly MappedSourceInspection[]): WholeDeckMapping {
+export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeSource[], inspections?: readonly MappedSourceInspection[], scoringEvidence: ReadonlyMap<string, DefaultCadenceEvidence> = new Map()): WholeDeckMapping {
   closed(raw, ["contract", "pages", "layout", "sources"], "whole-deck");
   const pageRoles = wholeDeckPageRoles(raw);
   const pages = { Work: pageRoles.Work, Home: pageRoles.Home };
@@ -233,14 +300,16 @@ export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeS
       if (keep !== null || entry["cadenceMs"] !== null || entry["cadence"] !== null || entry["purpose"] !== "kept") throw new Error("Kept sources cannot have app purposes, retention or polling cadence.");
     } else if (keep === null) {
       cadence = cadenceCitation(entry["cadence"]);
-      if (cadence.file === FRAMEWORK_CADENCE_FILE) frameworkCadence(cadence, entry["cadenceMs"], declaration, actual.name);
+      if (cadence.file === FRAMEWORK_CADENCE_FILE) frameworkCadence(cadence, entry["cadenceMs"], declaration, actual.name, inspections?.find((inspection) => inspection.name === actual.name)?.defaultCadence ?? scoringEvidence.get(actual.name));
       if (!(cadence.file.startsWith("src/") || cadence.file === FRAMEWORK_CADENCE_FILE) || typeof entry["cadenceMs"] !== "number" || !Number.isSafeInteger(entry["cadenceMs"]) || entry["cadenceMs"] <= 0 || !citedScalars(cadence).includes(entry["cadenceMs"])) throw new Error("Source cadence differs from cited authored numeric syntax.");
     } else if (entry["cadenceMs"] !== null || entry["cadence"] !== null) throw new Error("Feeds do not have a polling cadence.");
     const initial = kept ? keptInitial(declaration, actual) : undefined;
     if (inspections !== undefined) {
       const record = inspections.find((inspection) => inspection.name === actual.name);
       if (record === undefined) throw new Error("Mapping lacks public source-kind admission evidence.");
-      const reading = parseSourceInspection(record.reading);
+      const inspected = parseMappedSourceInspection(record);
+      if (inspected.defaultCadence !== undefined && cadence?.file !== FRAMEWORK_CADENCE_FILE) throw new Error("Only framework-default sources may retain default-cadence evidence.");
+      const reading = inspected.reading;
       if (reading.clock.getTime() !== deckInstant().getTime()) throw new Error("Source-inspection clock differs from the fixed declared local setup.");
       if (kept) {
         if (reading.kind !== "kept" || !isDeepStrictEqual(reading.before, initial) || !isDeepStrictEqual(reading.after, initial)) throw new Error("Kept source kind/initial data differs from its declaration and public recording Reading.");
@@ -304,17 +373,23 @@ export async function readWholeDeckMapping(file: string, project: string, loaded
   const info = await lstat(file);
   if (!isAbsolute(file) || inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside) || !info.isFile() || info.isSymbolicLink()) throw new Error("The mapping must be a regular observer file outside the study project.");
   const bytes = await readFile(file, "utf8");
-  const mapping = validateWholeDeckMapping(JSON.parse(bytes), loaded.sources);
+  const raw: unknown = JSON.parse(bytes);
+  closed(raw, ["contract", "pages", "layout", "sources"], "whole-deck");
+  const defaults = new Map<string, DefaultCadenceEvidence>();
+  if (Array.isArray(raw["sources"])) for (const entry of raw["sources"]) {
+    if (!isRecord(entry) || !isRecord(entry["cadence"]) || entry["cadence"]["file"] !== FRAMEWORK_CADENCE_FILE) continue;
+    if (typeof entry["name"] !== "string") throw new Error("A default-cadence source needs its loaded identity.");
+    const declaration = citation(entry["declaration"]);
+    if (!declaration.file.startsWith("src/")) throw new Error("A source declaration must cite src/.");
+    const framework = cadenceCitation(entry["cadence"]);
+    const [sourceText] = await Promise.all([readCitedText(declaration, project), readCitedText(framework, project, true)]);
+    defaults.set(entry["name"], { sourceText, framework });
+  }
+  const mapping = validateWholeDeckMapping(raw, loaded.sources, undefined, defaults);
   for (const source of mapping.sources) {
     if (!source.declaration.file.startsWith("src/")) throw new Error("A source declaration must cite src/.");
     for (const cite of [mapping.layout, source.declaration, ...(source.cadence === null ? [] : [source.cadence]), ...planCitations(source.plan), ...Object.values(source.variants).flatMap((report) => report.citations)]) {
-      let target = cite === source.cadence && cite.file === FRAMEWORK_CADENCE_FILE ? new URL("../../", import.meta.url).pathname : project;
-      for (const part of cite.file.split("/")) {
-        target = join(target, part);
-        if ((await lstat(target)).isSymbolicLink()) throw new Error("Mapping citations must not traverse links.");
-      }
-      const text = await readFile(target, "utf8");
-      if (createHash("sha256").update(text).digest("hex") !== cite.sha256 || text.split("\n").slice(cite.firstLine - 1, cite.firstLine - 1 + cite.quote.split("\n").length).join("\n") !== cite.quote) throw new Error("Mapping citation differs from the frozen authored source/test.");
+      await readCitedText(cite, project, cite === source.cadence && cite.file === FRAMEWORK_CADENCE_FILE);
     }
   }
   if (loaded.inspectSource === undefined) throw new Error("Whole-deck mapping admission requires public recording source inspection support.");
@@ -335,7 +410,8 @@ export async function readWholeDeckMapping(file: string, project: string, loaded
         if (!isDeepStrictEqual(withoutStamp(received), withoutStamp(event))) throw new Error("Source inspection did not retain the actual mapped feed event.");
       }
     }
-    inspections.push({ name: source.name, reading });
+    const evidence = defaults.get(source.name);
+    inspections.push({ name: source.name, reading, ...(evidence === undefined ? {} : { defaultCadence: evidence }) });
   }
   validateWholeDeckMapping(JSON.parse(bytes), loaded.sources, inspections);
   return { mapping, bytes, inspections, sha256: createHash("sha256").update(bytes).digest("hex") };

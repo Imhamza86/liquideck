@@ -3,6 +3,8 @@
  * They never execute client code or supply predicted pictures. Exact citations
  * prove bytes and scalar provenance; the operator separately reviews whether a
  * plan describes those bytes' semantics before pinning the mapping digest.
+ * Composition witnesses establish segment provenance, not their order or
+ * pairing with fields/instants; those relationships require mapping review.
  */
 import { isDeepStrictEqual } from "node:util";
 
@@ -10,6 +12,12 @@ import ts from "typescript";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { SCORING_ZONE } from "./truth.ts";
+
+/**
+ * The sole framework file accepted for default-cadence provenance; authored numeric citations keep their existing path.
+ * @internal
+ */
+export const FRAMEWORK_CADENCE_FILE = "packages/core/src/source-client.ts";
 
 /** A field path is inert own data, never executable JavaScript. */
 export type DataPath = readonly (string | number)[];
@@ -98,7 +106,7 @@ export function cadenceCitation(value: unknown): MappingCitation {
 /** Framework provenance is a closed permission separate from source/test report provenance. */
 function parseCitation(value: unknown, framework: boolean): MappingCitation {
   closedData(value, ["file", "firstLine", "quote", "sha256"], "citation");
-  if (typeof value["file"] !== "string" || (!/^(?:src|test)\//.test(value["file"]) && !(framework && value["file"] === "packages/core/src/source-client.ts")) || value["file"].includes("\\") || value["file"].split("/").some((part) => part === "" || part === "." || part === "..") || typeof value["firstLine"] !== "number" || !Number.isSafeInteger(value["firstLine"]) || value["firstLine"] < 1 || typeof value["quote"] !== "string" || value["quote"].trim() === "" || typeof value["sha256"] !== "string" || !/^[a-f0-9]{64}$/.test(value["sha256"])) throw new Error("Malformed mapping citation.");
+  if (typeof value["file"] !== "string" || (!/^(?:src|test)\//.test(value["file"]) && !(framework && value["file"] === FRAMEWORK_CADENCE_FILE)) || value["file"].includes("\\") || value["file"].split("/").some((part) => part === "" || part === "." || part === "..") || typeof value["firstLine"] !== "number" || !Number.isSafeInteger(value["firstLine"]) || value["firstLine"] < 1 || typeof value["quote"] !== "string" || value["quote"].trim() === "" || typeof value["sha256"] !== "string" || !/^[a-f0-9]{64}$/.test(value["sha256"])) throw new Error("Malformed mapping citation.");
   return value as unknown as MappingCitation;
 }
 /** Parse scalar syntax with TypeScript's lexer/AST; never import or evaluate the quotation. */
@@ -161,7 +169,8 @@ function composition(raw: Record<string, unknown>): Extract<Expression, { readon
     used.add(name);
     return key === "field" ? { field: name } : { instant: name };
   });
-  if (Object.keys(bindings).some((name) => !used.has(name)) || used.size === 0) throw new Error("Composition must use every read binding and cannot disguise a whole literal.");
+  if (used.size === 0) throw new Error("Composition needs a dynamic field or converted instant; text alone cannot disguise a whole literal.");
+  if (Object.keys(bindings).some((name) => !used.has(name))) throw new Error("Composition has an unused read/instant binding.");
   return { op: "compose", bindings, parts };
 }
 /** A literal needs actual scalar syntax, not a matching word in a comment or identifier. */
