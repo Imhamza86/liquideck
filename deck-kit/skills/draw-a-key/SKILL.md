@@ -29,7 +29,7 @@ also be `"none"` or a gradient. A plain `string` is refused by `fill` and
 `stroke`, so a props type that says `string` does not compile. There is no canvas: anything the parts do not
 draw is drawn as shapes, and even a game is many small positioned shapes.
 
-**Text takes its colour from the design's palette.** A design's palette sets the colour of every text the design does not colour itself, so a text the design leaves uncoloured is the palette's text colour. The parts draw a text with no colour in white, so a design whose text colour is not white gives that colour once, through its style (`recolorWhite` repaints white paint) or a shared constant, not on each word. Show secondary text (an artist under a title, a count, a stale note) with a label, a smaller size or dimming, never with a colour the design did not name. A grey word in the examples is that example design's own choice, marked as such where it is drawn; copy the habit of not colouring each word, not the grey.
+**Text takes its colour from the design's palette.** A design's palette sets the colour of every text the design does not colour itself, so a text the design leaves uncoloured is the palette's text colour. The parts draw a text with no colour in white, so a design whose text colour is not white gives that colour once, through its style (`recolorWhiteText` repaints white text and leaves shapes; `recolorWhite` repaints white shapes too) or a shared constant, not on each word. Show secondary text (an artist under a title, a count, a stale note) with a label, a smaller size or dimming, never with a colour the design did not name. A grey word in the examples is that example design's own choice, marked as such where it is drawn; copy the habit of not colouring each word, not the grey.
 
 ## The parts
 
@@ -290,8 +290,10 @@ role:
   `strip` does the same for the strip.
 - The style sees only the finished tree, never a key's props, so it couples
   to no key's prop names. It changes a tree with `recolor` (every paint but
-  black and `none`), `recolorWhite` (white paint only) and `dim` (a share of
-  the opacity).
+  black and `none`), `recolorWhite` (white paint only), `recolorWhiteText`
+  (white text only, so a style can warm a key's text and keep the white of its
+  shapes: `recolorWhiteText(tree, "#ffd9a0")`) and `dim` (a share of the
+  opacity).
 - The style is itself a table by look and role.
 
 From [`src/style.ts`](../../examples/src/style.ts):
