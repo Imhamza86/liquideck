@@ -750,10 +750,10 @@ class Running {
    * again is fine. A name not yet claimed is recorded in `pending`. This is the
    * one copy of that rule: `admit` and `checkPresses` both call it.
    */
-  private claimActionName(target: ActionTarget, where: string, pending: Map<string, ClaimedAction>, refusedAs: string = where): void {
+  private claimActionName(target: ActionTarget, where: string, pending: Map<string, ClaimedAction>): void {
     const known = this.actionsByName.get(target.name) ?? pending.get(target.name);
     if (known === undefined) pending.set(target.name, { target, where });
-    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, refusedAs));
+    else if (known.target !== target) throw new Error(ACTION_NAME_REFUSAL(target.name, known.where, where));
   }
 
   private refuseUnknownPage(name: string, who: string): void {
@@ -1354,9 +1354,10 @@ class Running {
    * follow-on effects never reach it, because a run that settles after `stop`
    * returns before admitting anything.
    *
-   * `claimedAs` is how the deck remembers who claimed each action name, and
-   * `what` how a refusal names this set; they differ when the log line already
-   * names the run, so the refusal need not.
+   * `what` is how a refusal names this set; `claimedAs` is how the deck
+   * remembers the set as the claimer of the action names it passes. They
+   * differ when the log line already names the run, so a refusal need not,
+   * while a later set's clash with a name this set claimed does.
    *
    * @returns Each effect with the expected changes its action's `expect`
    * gave (none for an effect that is not an action), worked out once so
@@ -1374,7 +1375,7 @@ class Running {
         return { effect, expected: [] };
       }
       if (target.kind !== "action") return { effect, expected: [] };
-      this.claimActionName(target, claimedAs, fresh, what);
+      this.claimActionName(target, what, fresh);
       const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
       for (const { source } of changes) {
         this.refuseClashingName(source, namedHere);
@@ -1382,7 +1383,7 @@ class Running {
       }
       return { effect, expected: changes };
     });
-    for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
+    for (const [name, claim] of fresh) this.actionsByName.set(name, { ...claim, where: claimedAs });
     return admitted;
   }
 

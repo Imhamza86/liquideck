@@ -162,6 +162,17 @@ describe("a refused run's follow-on set is logged in one form", () => {
     expect(performed(s.world)).toEqual(["chain"]);
   });
 
+  it("words a clash between two actions of one follow-on set without naming the run twice", async () => {
+    const { hold } = defineActions({ hold: action(() => undefined) });
+    const { hold: other } = defineActions({ hold: action(() => undefined) });
+    const s = scenario("a run's follow-on effects", () => [hold(), other()]);
+    await s.deliver();
+    expect(s.logged).toEqual([
+      'the run of chain: A follow-on effect fires an action named "hold", and a follow-on effect fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.',
+    ]);
+    expect(performed(s.world)).toEqual(["chain"]);
+  });
+
   it("names the run before an action name the deck already fires for a different action", async () => {
     const { hold } = defineActions({ hold: action(() => undefined) });
     const { hold: other } = defineActions({ hold: action(() => undefined) });
