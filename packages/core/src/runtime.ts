@@ -107,10 +107,12 @@ export interface MountOptions {
    *   above), a clash with a different action the deck came to fire under one
    *   of its action names after its press was admitted, such as what the run
    *   resolved to (worded "..., and an effect of the follow-on fires a
-   *   different action with that name"), or what an effect of it threw once
-   *   the effects ahead of it ran. Its pages were checked with the press that
-   *   held it, so they are never refused here. It is admitted on its own,
-   *   after what the run resolves to, so neither drops the other.
+   *   different action with that name", or "..., and a follow-on in an
+   *   effect of the follow-on fires ..." for one nested in it), or what an
+   *   effect of it threw once the effects ahead of it ran. Its pages were
+   *   checked with the press that held it, so they are never refused here.
+   *   It is admitted on its own, after what the run resolves to, so a
+   *   refusal of one never drops the other.
    *
    * Left out, the console's error stream.
    */
@@ -165,7 +167,8 @@ export interface ShownControl {
  *   that settles after `stop` does nothing instead);
  * - an effect, or a follow-on in the set, shows a page no page has;
  * - an effect, or a follow-on in the set, fires a different action under a
- *   name the deck already fires, or one earlier in the same set;
+ *   name the deck already fires, or one another effect or follow-on of the
+ *   set fires;
  * - an effect fires an action whose `expect` throws, or whose expected change
  *   names a source whose name another source or feed of the deck already has
  *   (or one an earlier effect of the set names), or is not an expected change
@@ -752,9 +755,8 @@ export function heldRuns(deck: MountedDeck): number {
  * included, change UI state or are functions, two different actions with
  * one name (refused at mount among the value presses of placed keys, dials
  * and the strip layer and their follow-ons; a press that is a function, or
- * a value in a container's content, is checked when it is pressed,
- * follow-ons included, and refused at the first press that fires or holds
- * the second), and UI state made while the first frame draws.
+ * a value in a container's content, is checked when it is pressed, as
+ * {@link MountedDeck} lists), and UI state made while the first frame draws.
  *
  * @public
  */

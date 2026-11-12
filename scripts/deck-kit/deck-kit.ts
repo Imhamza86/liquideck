@@ -788,12 +788,14 @@ const RUN_RETURNS_THE_FOLLOW_ON = [/\bfollow-on(?:,| is| are)? (?:returned|resol
 
 /**
  * A message (or step, or follow-on) handed to an action or its run as its
- * payload: put in, or passed as, the payload, a payload that holds it, or the
- * run handed the message outright.
+ * payload: put in, or passed as, the payload, a payload that holds it, a
+ * message tied to the action through a payload either way round, or the run
+ * handed the message outright.
  */
 const MESSAGE_AS_PAYLOAD = [
   /\b(?:message|step|follow-on)s?\b[^.;]*?\b(?:in|as|into)\b (?:the |its |an? )?(?:action's |run's )?payload\b/i,
   /\bpayload (?:is|holds|carries) (?:the|a|its) (?:message|step|follow-on)\b/i,
+  /\b(?:message|step|follow-on)s? whose payload (?:is|holds|carries|names) (?:the|its|an?) action\b(?!')/i,
   /\b(?:give|hand|pass)(?:s|ing)? (?:the|its|an?) (?:action|run) (?:the|a|its) (?:message|step|follow-on)\b/i,
 ];
 

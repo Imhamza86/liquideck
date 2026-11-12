@@ -141,6 +141,26 @@ describe("a run's follow-on", () => {
     }
   });
 
+  it("is refused at its admission, and logged, when a later press fired a different action under one of its names while its run was open", async () => {
+    const chime = defineActions({ chime: action<string>(() => undefined) }).chime;
+    const otherChime = defineActions({ chime: action<string>(() => undefined) }).chime;
+    const recording = recordingWorld();
+    const logged: string[] = [];
+    const running = mountDeck(onePage(at(0, 0, key({ show: () => label("x"), tap: () => openApp("a").whenWorked(chime("follow-on")) })), at(0, 1, key({ show: () => label("y"), tap: () => otherChime("press") }))), {
+      at: MONDAY,
+      world: recording.world,
+      log: (line) => logged.push(line),
+    });
+    tap(running, 0, 0);
+    // The follow-on's names are checked with its press but claimed only at its admission, so this press is not refused.
+    tap(running, 0, 1);
+    recording.runs[0]?.work();
+    await flush();
+    expect(recording.runs.map(({ request }) => `${request.action} ${String(request.payload)}`)).toEqual(["openApp a", "chime press"]);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^the follow-on of openApp: The key at p 0,1 fires an action named "chime", and an effect of the follow-on fires a different action with that name\./);
+  });
+
   it("waits for its run however long the run takes", async () => {
     const { running, recording, started } = deckWith(openApp("a").whenWorked(launch("c")));
     tap(running, 0, 0);

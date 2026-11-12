@@ -58,7 +58,9 @@ export interface ActionDo extends Do {
    * checked at mount; one that is a function, or a value in a container's
    * content, is checked when it is pressed. Once the run has worked, the
    * follow-on is admitted on its own, after what the run resolves to: its
-   * actions' `expect` is worked out and its action names are claimed then. A
+   * actions' `expect` is worked out and its action names are claimed then,
+   * so a different action the deck came to fire under one of those names
+   * since the press, what the run resolved to included, refuses it. A
    * refusal there, or a message handler or `expires` that throws, is logged
    * as `the follow-on of <action>: <why>` and never drops what the run
    * resolved to. A follow-on's actions appear in a test's `fired` once this

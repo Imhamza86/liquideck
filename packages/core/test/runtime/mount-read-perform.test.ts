@@ -253,7 +253,7 @@ describe("effects and reads at the edges (#257)", () => {
   const { launch } = defineActions({ launch: action<string>(() => undefined) });
   const otherLaunch = () => defineActions({ launch: action<string>(() => undefined) }).launch;
 
-  it("drops what a run resolves to that fire a different action under a name the deck already fires", async () => {
+  it("drops what a run resolves to when it fires a different action under a name the deck already fires", async () => {
     const recording = recordingWorld();
     const logged: string[] = [];
     const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
@@ -264,7 +264,7 @@ describe("effects and reads at the edges (#257)", () => {
     expect(logged).toEqual([expect.stringContaining("different action with that name")]);
   });
 
-  it("records a name what a run resolves to claim: a later different action under it is refused", async () => {
+  it("records a name that what a run resolves to claims: a later different action under it is refused", async () => {
     const recording = recordingWorld();
     const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world });
     tap(running, 0, 0);

@@ -377,11 +377,14 @@ describe("checkOneWayToWait", () => {
     expect(checkOneWayToWait(skill("Pass the message in the payload, e.g. the run returns it.\n"))).toHaveLength(1);
     expect(checkOneWayToWait(skill("The follow-on, returned by the run, is performed next.\n"))).toHaveLength(1);
     expect(checkOneWayToWait(skill("Hand the run the message to send; once it has worked it returns that message.\n"))).toHaveLength(1);
+    expect(checkOneWayToWait(skill("The run returns a message whose payload is the action.\n"))).toHaveLength(1);
   });
 
   it("advises whenWorked for the route it found", () => {
     const [finding] = checkOneWayToWait(skill("Give the action the message as its payload; the run resolves to it once it has worked.\n"));
     expect(finding?.problem).toMatch(/^line 1 teaches a run that returns a message the press passed in the action's payload; a step that waits for an action's run is that action's follow-on, given with `whenWorked`/);
+    const [returned] = checkOneWayToWait(skill("A step that must wait is not a later item of the list:\nthe first action's run returns the follow-on.\n"));
+    expect(returned?.problem).toMatch(/^line 1 teaches a run that returns the follow-on; a step that waits for an action's run is that action's follow-on, given with `whenWorked`/);
   });
 
   it("accepts a message handler that takes a payload and returns state, and a run that chains another group's action", () => {
@@ -393,6 +396,7 @@ describe("checkOneWayToWait", () => {
       "An action's run is given its payload and returns the effects to perform next, such as a message.",
       "An action's run resolves to a message of another state when it has worked.",
       "The run resolves to the step another group performs.",
+      "A message goes in the action's payload, and its handler returns the next state.",
     ]) {
       expect(checkOneWayToWait(skill(`${sentence}\n`)), sentence).toEqual([]);
     }
