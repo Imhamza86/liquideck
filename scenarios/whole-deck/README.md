@@ -147,3 +147,21 @@ Source aliases still bundle, and no global require or computed-require support
 is added. Synthetic NodeNext/native controls and sealed recording tests establish
 the regression and repair without a study execution, model call, seal change or
 change to grading, observations, reader material, questions or denominators.
+
+### Instrument change: 2026-11-11 — deck-kit process guidance
+
+The subject's deck-kit now teaches, as how its designer and curator work, the
+process points where run 032 was partial. A test's expected values come from
+the design or the ask: a value neither gives is asked, and a failing test is
+settled from the design, never from the code's output. The closing list carries
+every difference from the ask that the project's notes record. A package or
+tool's license is recorded the first time it is proposed, in a plan, a note, a
+source or a setup step, not only at the handoff. Each Marketplace listing's
+images are opened, and a setup step is not written for what the ask says the
+user already has. Roles add tests in their own files and leave the other's
+whole, so a source's coverage only grows, and the curator serves each source
+on the test deck through a first failure before any value and the first success
+after it. deck-kit's vocabulary check now also refuses "scenario", "persona"
+and "measurement". Grading, observations, the ask, reader material, questions,
+denominators and historical results are unchanged; no run accompanies this
+change.
