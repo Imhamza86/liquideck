@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { RELEASED, keptFileStem, keptFiles, keptFolder } from "../../src/live/kept-files.js";
+import { userHome } from "../../src/live/user-home.js";
 
 const cleanup: string[] = [];
 afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -59,6 +60,16 @@ describe("keptFolder", () => {
     expect(guide).toContain("~/.local/state/liquideck/<profile name>/<file name>.json");
     // Compared with its line breaks as spaces, so the guide may be wrapped anew.
     expect(guide.replaceAll(/\s+/g, " ")).toContain("**The folder is keyed by the profile name.** A renamed profile is a new folder: every kept source starts from its `initial` there");
+  });
+});
+
+describe("the guide's quoted refusal", () => {
+  it("is the exact message the store logs when HOME is empty (a stale quote shows users a line they never see)", () => {
+    const guide = readFileSync(new URL("../../../../docs/kept-sources.md", import.meta.url), "utf8").replaceAll(/\s+/g, " ");
+    let message = "";
+    try { userHome({ HOME: "" }); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain("HOME is empty");
+    expect(guide).toContain(message);
   });
 });
 

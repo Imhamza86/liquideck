@@ -696,6 +696,25 @@ it("starts a deck with no home directories on its PATH, and logs once why, when 
 }, 30_000);
 
 /**
+ * The home refusal is logged once per shell, not once per worker: a push starts
+ * a new worker under the same shell, and a user with no HOME must not get the
+ * line again on every push.
+ */
+it("logs the missing-HOME line once when a push starts a second worker under the same shell", async () => {
+  const lines: string[] = [];
+  const p = await project(undefined, {
+    log: (line) => { lines.push(line); },
+    shell: { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+  });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"Updated"'));
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(0);
+  expect(image(p.app, p.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain("Updated");
+  expect(lines.filter(line => line.includes("HOME is not set"))).toHaveLength(1);
+}, 30_000);
+
+/**
  * The secret store follows the `HOME` of the environment the shell starts the
  * deck worker with. These run the whole path a deck's secret takes: the shell
  * hands `deckEnvironment(env)` to the worker, the worker builds its live world
