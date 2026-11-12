@@ -199,7 +199,7 @@ describe("when a polled source is next fetched", () => {
 
   it("is undefined while any fetch of the source is open: a replug's fetch replaces the one in flight, whose later answer schedules nothing", async () => {
     const answers: ((data: { on: boolean }) => void)[] = [];
-    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve as (data: { on: boolean }) => void); }) };
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
     await flush();
     expect(answers).toHaveLength(1);
@@ -227,7 +227,7 @@ describe("when a polled source is next fetched", () => {
 
   it("does not mark the source stale or schedule when a fetch a replug replaced rejects while its replacement is open", async () => {
     const calls: { resolve: (data: { on: boolean }) => void; reject: (error: Error) => void }[] = [];
-    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve, reject) => { calls.push({ resolve: resolve as (data: { on: boolean }) => void, reject }); }) };
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve, reject) => { calls.push({ resolve, reject }); }) };
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
     await flush();
     running.replugged();
@@ -250,7 +250,7 @@ describe("when a polled source is next fetched", () => {
 
   it("counts only the newest fetch when a replug happens while its replacement is itself still out", async () => {
     const answers: ((data: { on: boolean }) => void)[] = [];
-    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve as (data: { on: boolean }) => void); }) };
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
     await flush();
     running.replugged();
@@ -273,7 +273,7 @@ describe("when a polled source is next fetched", () => {
 
   it("schedules nothing and changes nothing when the deck stops with two fetches of a source open", async () => {
     const answers: ((data: { on: boolean }) => void)[] = [];
-    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve as (data: { on: boolean }) => void); }) };
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
     await flush();
     running.replugged();
