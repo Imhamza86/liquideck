@@ -86,7 +86,8 @@ function coordinatesOf(event: WillAppearEvent): { readonly row: number; readonly
   return { row, column };
 }
 
-/** A physical index authorizes routing only when its own saved settings attest to the required generated layout. */
+/** A physical index authorizes routing only when its own saved settings attest to the required generated layout.
+ * `expected` was validated once when the shell's configuration was read (`parseShellConfig`), so only the installed value is untrusted here. */
 function pageOf(event: WillAppearEvent, expected: ProfileKey): number | undefined {
   const installed: unknown = event.payload.settings[PROFILE_KEY_SETTING];
   // A visible index alone says nothing about pages retained by an update.
@@ -95,8 +96,7 @@ function pageOf(event: WillAppearEvent, expected: ProfileKey): number | undefine
   if (typeof installed !== "object" || installed === null
     || !("deviceType" in installed) || installed.deviceType !== expected.deviceType
     || !("name" in installed) || installed.name !== expected.name
-    || !("pageCount" in installed) || installed.pageCount !== expected.pageCount
-    || !Number.isInteger(installed.pageCount) || expected.pageCount < 1) {
+    || !("pageCount" in installed) || installed.pageCount !== expected.pageCount) {
     return undefined;
   }
   const page: unknown = event.payload.settings[PAGE_SETTING];

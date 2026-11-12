@@ -191,6 +191,11 @@ a fetch, in place of advancing by an imported cadence, as run 032 did, or
 replugging, which passes even when the scheduled fetch never happens.
 `replug()` is taught only as the device being replugged.
 
+The curator's guidance and the integrations guide also say that a deck's `PATH`
+now holds the system directories followed by `/opt/homebrew/bin`,
+`/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin`, so a tool there is run by
+name and one installed elsewhere by absolute path.
+
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
