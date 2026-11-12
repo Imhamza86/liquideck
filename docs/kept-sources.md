@@ -77,10 +77,11 @@ Other tools may read the file. A shell prompt can show the focus timer:
 jq -r .endsAt ~/.local/state/liquideck/my-deck/focus.json
 ```
 
-Other tools must not write it. The deck reads the file when a build of it
-is accepted, as the plugin starts or at a push, and never watches it. An
-outside write is ignored until the next restart or push, and the deck's next
-save overwrites it.
+Other tools must not write it. The deck reads the file when the kept source
+is first read after the plugin starts or a push is accepted, and again only
+while it could not be read. It never watches the file. Once the data has
+loaded, an outside write is ignored until the next restart or push, and the
+deck's next save overwrites it.
 
 ## What survives what
 
