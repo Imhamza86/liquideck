@@ -36,7 +36,7 @@ import {
 } from "../src/index.js";
 import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
-import { between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
+import { FAKE_TIME_START, between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
@@ -299,6 +299,22 @@ describe("frames", () => {
     expect(moving).toHaveLength(4);
     expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
     expect(new Set(moving.map((call) => call.image)).size).toBe(4);
+  });
+
+  // Question #328: a one-shot animation that starts after a delay, with nothing
+  // else due (no expiry, timer, poll or connection), must wake the surface at
+  // its start. Before then the tree holds its first end and is still.
+  it("wake when a delayed animation starts moving, with nothing else due, and draw frames from then on", () => {
+    /** A beat 5 s after install has settled, so the start is on the beat and well after the first frame. */
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const { time, app } = host(oneKey(key({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 2_000, rotate: [0, 90], children: [label("x")] }) })), {});
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1 + FRAME_MS * 4);
+    const moving = app.imageCommands.slice(before);
+    expect(moving.length).toBeGreaterThanOrEqual(4);
+    expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
   });
 
   it("wake for what next falls due when nothing moves, and draw it then", () => {

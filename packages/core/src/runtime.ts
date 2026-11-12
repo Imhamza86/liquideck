@@ -50,7 +50,7 @@
 import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { isMoving } from "./draw/motion.js";
+import { isMoving, nextMotionStart } from "./draw/motion.js";
 import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
@@ -949,7 +949,8 @@ class Running {
    * The earliest moment after the exact clock at which something falls due,
    * if any. A container on the page showing whose `shows` read the clock
    * makes the next beat due: it closes, or opens, on the beat its answer
-   * changes, whether or not anything is drawn then.
+   * changes, whether or not anything is drawn then. An animation in view
+   * that has not started makes its start due, so motion begins on time.
    */
   private nextDue(): number | undefined {
     let next: number | undefined;
@@ -959,6 +960,12 @@ class Running {
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
+    // A still tree holding an animation that has not begun makes its start due: the surface must draw as motion begins.
+    const clockDate = new Date(this.clock);
+    for (const { styled, layer } of this.controlsInView()) {
+      consider(nextMotionStart(styled, clockDate));
+      consider(nextMotionStart(layer, clockDate));
+    }
     // A stopped deck fetches and connects nothing, so no fetch or reconnection of it is due.
     if (!this.stopped) {
       for (const state of this.sourceStates.values()) {
@@ -1747,12 +1754,8 @@ class Running {
     return this.spec.strip !== undefined || DIALS.some((number) => this.spec.dials?.[number] !== undefined);
   }
 
-  /**
-   * The frame: every control in view whose image is not the one last given.
-   * Each still tree is serialized once; a moving tree at the clock, or on the
-   * beat when more trees move than the app takes at the frame rate.
-   */
-  private frame(): Frame {
+  /** Every control in view, with the trees it is drawn from. */
+  private controlsInView(): { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] {
     const controls: { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] = [];
     for (let row = 0; row < DEVICE.keys.rows; row += 1) {
       for (let column = 0; column < DEVICE.keys.columns; column += 1) {
@@ -1763,6 +1766,16 @@ class Running {
       const layer = this.layerTree();
       for (const dial of DIALS) controls.push({ control: { kind: "slice", dial }, styled: this.dialTree(dial), layer });
     }
+    return controls;
+  }
+
+  /**
+   * The frame: every control in view whose image is not the one last given.
+   * Each still tree is serialized once; a moving tree at the clock, or on the
+   * beat when more trees move than the app takes at the frame rate.
+   */
+  private frame(): Frame {
+    const controls = this.controlsInView();
     const now = new Date(this.clock);
     const moving = controls.filter(({ styled, layer }) => isMoving(styled, now) || isMoving(layer, now));
     const movingAt = moving.length > MOVING_PER_FRAME ? this.beat() : this.clock;
