@@ -94,6 +94,7 @@ it("refuses an added page on both sides, prints the reinstall command and leaves
   const result = await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "sample-deck", timeoutMs: 10_000 });
   expect(result.code).toBe(1);
   expect(result.message).toContain('adds profile pages');
+  expect(result.message).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
   expect(result.message).toContain(`open "${p.packed.pluginFile}"`);
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
   expect(p.app.imageCommands).toEqual(before);

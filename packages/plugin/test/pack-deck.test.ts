@@ -116,7 +116,9 @@ describe("packDeck", () => {
     const pageManifest = JSON.parse(strFromU8(entries[first] ?? new Uint8Array())) as { Controllers: { Type: string; Actions: Record<string, { Settings: { pageIndex: number } }> | null }[] };
     const keypad = pageManifest.Controllers.find((controller) => controller.Type === "Keypad");
     expect(Object.keys(keypad?.Actions ?? {})).toHaveLength(36);
-    expect(keypad?.Actions?.["0,0"]?.Settings).toEqual({ pageIndex: 0 });
+    // Each installed placement must identify its generated layout so retained
+    // old settings cannot validate a newly installed shell's different profile.
+    expect(keypad?.Actions?.["0,0"]?.Settings).toEqual({ pageIndex: 0, profileKey: { deviceType: 13, pageCount: 3, name: "Whole deck" } });
     const encoder = pageManifest.Controllers.find((controller) => controller.Type === "Encoder");
     expect(Object.keys(encoder?.Actions ?? {})).toHaveLength(6);
   });

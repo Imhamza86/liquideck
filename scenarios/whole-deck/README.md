@@ -170,6 +170,11 @@ on the test deck through a first failure before any value and the first success
 after it. deck-kit's vocabulary check now also refuses "scenario", "persona"
 and "measurement".
 
+The integrations guide also gains entries for Music, System Events and Govee,
+recording the routes run 032's deck needed and the gaps found in the `macts`
+clients (no Music getters, no key to press, no appearance operation) and in
+the available Govee packages.
+
 The subject's deck-kit also trims test and source plumbing found in run 032.
 The starter and the examples start each test in the deck's default world from
 one `test/world.ts` fixture (Vitest's `test.extend`), so a test takes `{ live }`

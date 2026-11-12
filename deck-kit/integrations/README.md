@@ -118,6 +118,15 @@ research skill says.
 
 - [OmniFocus](omnifocus.md): the counts of tasks past due, due today and due
   soon; opening the app on one of those states; completing a task.
+- [Music](music.md): whether it is playing, the current track, the position
+  and whether the track is loved, by reading it with `osascript`; the
+  `macts` client cannot read any of them.
+- [System Events](system-events.md): pressing a key with modifiers, and
+  reading or setting dark mode, with `osascript`; the `macts` client names no
+  key and has no appearance operation.
+- [Govee](govee.md): listing, reading and controlling lights over Govee's
+  HTTP API with a key in the secret store, the request budget, and why no
+  client package is used.
 
 ## How this guide is checked
 
