@@ -320,6 +320,31 @@ It leaves a pending review on the pull request for Mike and never approves on
 its own. `docs/api-review.md` has what it checks and why it runs where it
 does.
 
+### Teaching and design review
+
+Before a pull request merges, any change under `deck-kit/` needs a teaching
+review, and a new or changed `docs/research/` document that proposes an API or
+concept needs a design review. A pull request that does both needs both:
+
+```bash
+/teaching-design-review <n>
+```
+
+The [teaching and design review instructions](../.claude/skills/teaching-design-review/SKILL.md)
+select by path, then read research documents for proposal intent. They gather
+committed diffs and leave findings and separate verdicts in one pending review
+for Mike; `--dry-run` saves Markdown without posting. Teaching is checked against
+the framework at that head, while a design is checked for evidence, alternatives,
+fit with data, UI state and the clock, power and lifecycle. These are separate
+from the API review above: a proposal does not approve its future public API.
+
+The supervisor requires every applicable review at the latest head before
+sign-off, and does not sign off on **changes requested** unless Mike says to.
+A clean verdict never approves or merges. After a push, repeat the required
+reviews. Keep API, code and teaching/design drafts separate: Mike submits or
+discards one pending review before the next is posted, so no draft is replaced
+by a different review.
+
 ## Changesets
 
 Every user-visible change to a published package carries a changeset:
