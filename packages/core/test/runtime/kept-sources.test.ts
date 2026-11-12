@@ -150,7 +150,7 @@ describe("the expected change is the write (§4)", () => {
     expect(lines).toEqual(["start failed: Do Not Disturb would not turn on"]);
   });
 
-  it("takes back a superseded run's change before the next press of its exclusive group writes its own", async () => {
+  it("aborts a superseded run, and saves its take-back and the next press's change as one save", async () => {
     const recording = recordingWorld();
     const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
     running.read(focus);
