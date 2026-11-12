@@ -12,5 +12,5 @@ import type { ProfileKey } from "./live/live-folder.js";
 
 const config = JSON.parse(await readFile(new URL("./live.json", import.meta.url), "utf8")) as { folder: string; profileKey: ProfileKey };
 const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8")) as Manifest;
-await startShell(connectElgatoSdk(streamDeck, KEY_ACTION_UUID, declaredProfilePath(manifest)), { ...config, log: (line) => { streamDeck.logger.info(line); } });
+await startShell(connectElgatoSdk(streamDeck, KEY_ACTION_UUID, declaredProfilePath(manifest), config.profileKey), { ...config, log: (line) => { streamDeck.logger.info(line); } });
 await streamDeck.connect();

@@ -13,7 +13,7 @@ import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/str
 import { afterEach, expect, it, vi } from "vitest";
 
 import { buildDeck } from "../../src/live/build-deck.js";
-import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, type PushResponse } from "../../src/live/live-folder.js";
 import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 
@@ -193,14 +193,16 @@ async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previo
   return selected;
 }
 
-/** Observe an actual fresh shell outcome before releasing the in-process push's controlled poll timer. */
+/** Mounted state can precede the producer's answer; release its controlled poll only after the exact request outcome is published. */
 async function answeredPush(p: Awaited<ReturnType<typeof installed>>, id: string, pushing: ReturnType<typeof pushDeck>) {
   await until(async () => {
     const request = await readJson<{ readonly id: string; readonly at: string }>(join(p.original.folder, "request.json"));
-    const status = await readStatus(p.original.folder);
+    const response = await readJson<PushResponse>(join(p.original.folder, "response.json"));
     expect(request?.id).toBe(id);
-    expect(status?.id).toBe(id);
-    expect((status?.at ?? "") >= (request?.at ?? "~")).toBe(true);
+    expect(response?.id).toBe(id);
+    expect(response?.protocol).toBe(PROTOCOL);
+    expect(response?.requestAt).toBe(request?.at);
+    expect((response?.at ?? "") >= (request?.at ?? "~")).toBe(true);
   });
   await vi.advanceTimersByTimeAsync(25);
   return pushing;
@@ -315,11 +317,12 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
   const shell = await startShell(app, { folder: original.folder, profileKey: original.profileKey, env: { HOME: join(root, "home"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: line => { logs.push(line); } });
   cleanup.push(() => shell.stop());
   const listeners = events;
-  const old = observations.workers.at(-1);
-  if (listeners === undefined || old === undefined) throw new Error("The installed shell must own its worker and listeners.");
+  if (listeners === undefined) throw new Error("The shell must listen before installed slots arrive.");
   const slot: SlotAppearance = { slot: "key", kind: "key", deviceId: "sentinel", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
   listeners.slotAppeared(slot);
   await until(() => { expect(text(images.at(-1))).toContain("OLD0"); });
+  const old = observations.workers.at(-1);
+  if (old === undefined) throw new Error("A mounted deck must own its worker.");
   return {
     root, module, outDir, original, old, shell, listeners, slot, images, logs, pages, alerts,
     tap() { listeners.keyDown(slot.slot); listeners.keyUp(slot.slot); },
@@ -546,14 +549,14 @@ it.each(["shutdown", "crash"] as const)("owns both workers when %s interrupts a 
 });
 
 it("refuses an incompatible fixed shell contract without retiring the old execution or changing its images", async () => {
-  expect(PROTOCOL).toBe(3);
+  expect(PROTOCOL).toBe(4);
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
   await until(() => { expect(text(p.images.at(-1))).toContain("OLD1"); });
   const images = [...p.images];
   const candidate = await p.candidate();
-  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: 2, profileKey: candidate.profileKey });
+  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: 3, profileKey: candidate.profileKey });
   await writeCurrent(candidate.folder, candidate.id);
   await until(async () => { const status = await readStatus(candidate.folder); expect(status?.id).toBe(candidate.id); expect(status?.state).toBe("refused"); });
   expect(await readCurrent(candidate.folder)).toBe(p.original.id);

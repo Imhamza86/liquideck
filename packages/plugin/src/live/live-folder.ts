@@ -1,7 +1,8 @@
 /**
  * The on-disk agreement between pack, push and the installed shell.
- * Builds are immutable directories named by content. Status, selection and
- * private producer-ownership metadata live outside those hashed code bodies.
+ * Builds are immutable directories named by content. Mount status, the latest
+ * exact-request response, selection and private producer-ownership metadata
+ * live outside those hashed code bodies.
  * Published records and pointers are atomic; a reader sees no partial build.
  */
 import { randomUUID } from "node:crypto";
@@ -9,13 +10,19 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
- * Name-based shells and earlier index-based shells refuse builds that require
- * fresh open-run reports and bounded settlement before retirement. An older
- * fixed shell cannot acquire these lifecycle semantics by replacing deck code.
+ * Installed appearances must carry their generated profile key as well as a
+ * physical page index. Earlier fixed shells cannot learn this validation, fresh
+ * open-run reports or bounded retirement merely by replacing deck code.
  *
  * @internal
  */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
+
+/** Recovery for a retained generated profile; an update install cannot establish replacement.
+ *
+ * @internal
+ */
+export const PROFILE_RECOVERY = "In Stream Deck Preferences → Plugins, uninstall LiquiDeck (removes its profiles), then install fresh.";
 
 /** The installed profile's fixed layout: physical page count and device, independent of logical page names or dial/strip use.
  *
@@ -41,14 +48,17 @@ export interface BuildInfo {
   readonly profileKey: ProfileKey;
 }
 
-/** The shell's acknowledgement; its key always describes the installed shell, even on refusal.
+/** The latest shell mount result; its key describes the shell's required layout, even on refusal.
+ * Running additionally requires compatible settings returned by actual installed appearances.
+ * Automatic recovery may replace a refusal here; a push's own outcome belongs
+ * to its exact request response instead of the current mounted state.
  *
  * @internal
  */
 export interface LiveStatus extends BuildInfo {
   /** The build accepted or refused. */
   readonly id: string;
-  /** Whether the named build runs or was refused while the previous deck continued. */
+  /** Whether the named build runs or was refused; a previous healthy deck continues when available. */
   readonly state: "running" | "refused";
   /** Why the candidate was refused, when applicable. */
   readonly reason?: string;
@@ -65,6 +75,18 @@ export interface PushRequest {
   readonly id: string;
   /** The earliest acknowledgement this request will accept. */
   readonly at: string;
+}
+
+/**
+ * The first outcome for one exact push request, independent of later mount
+ * recovery. One fixed response file is replaced by the next request's answer;
+ * it is neither build history nor a status journal.
+ *
+ * @internal
+ */
+export interface PushResponse extends LiveStatus {
+  /** The exact request timestamp paired with `id`; acknowledgement freshness alone cannot identify a request. */
+  readonly requestAt: string;
 }
 
 /** An absent file is normal before the first pack or acknowledgement; other I/O failures remain failures.

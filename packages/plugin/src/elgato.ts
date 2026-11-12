@@ -17,9 +17,10 @@
  */
 
 import type { WillAppearEvent, streamDeck } from "@elgato/streamdeck";
-
-import { SLICE_IMAGE_KEY } from "./manifest.js";
 import type { AppListeners, SlotKind, StreamDeckApp } from "@liquideck/stream-deck-app";
+
+import type { ProfileKey } from "./live/live-folder.js";
+import { SLICE_IMAGE_KEY } from "./manifest.js";
 
 /** The SDK's entry object, as `@elgato/streamdeck` exports it by default. */
 export type StreamDeck = typeof streamDeck;
@@ -31,6 +32,14 @@ export type StreamDeck = typeof streamDeck;
  * @internal
  */
 export const PAGE_SETTING = "pageIndex";
+
+/**
+ * The installed action setting carrying the generated profile's layout key.
+ * Only a slot whose key matches this shell's profile can route by its index.
+ *
+ * @internal
+ */
+export const PROFILE_KEY_SETTING = "profileKey";
 
 /**
  * The one thing the surface does to a visible key: set its image.
@@ -77,10 +86,21 @@ function coordinatesOf(event: WillAppearEvent): { readonly row: number; readonly
   return { row, column };
 }
 
-/** The physical page index in the installed settings. Old names and malformed indices are never translated. */
-function pageOf(event: WillAppearEvent): number | undefined {
+/** A physical index authorizes routing only when its own saved settings attest to the required generated layout. */
+function pageOf(event: WillAppearEvent, expected: ProfileKey): number | undefined {
+  const installed: unknown = event.payload.settings[PROFILE_KEY_SETTING];
+  // A visible index alone says nothing about pages retained by an update.
+  // Only settings returned by this appearance can attest to the generated
+  // layout. Missing legacy evidence must never inherit the new shell's key.
+  if (typeof installed !== "object" || installed === null
+    || !("deviceType" in installed) || installed.deviceType !== expected.deviceType
+    || !("name" in installed) || installed.name !== expected.name
+    || !("pageCount" in installed) || installed.pageCount !== expected.pageCount
+    || !Number.isInteger(installed.pageCount) || expected.pageCount < 1) {
+    return undefined;
+  }
   const page: unknown = event.payload.settings[PAGE_SETTING];
-  return typeof page === "number" && Number.isInteger(page) && page >= 0 ? page : undefined;
+  return typeof page === "number" && Number.isInteger(page) && page >= 0 && page < expected.pageCount ? page : undefined;
 }
 
 /**
@@ -97,9 +117,11 @@ function pageOf(event: WillAppearEvent): number | undefined {
  * @param profile - The deck's profile, as the manifest declares it: its path
  * inside the `.sdPlugin` folder without the extension. Pages are shown in
  * this profile.
+ * @param expected - The shell's required profile layout. Each visible slot must
+ * attest to it through its own installed settings before routing is allowed.
  * @returns A deck the surface can host a deck on.
  */
-export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: string): StreamDeckApp {
+export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: string, expected: ProfileKey): StreamDeckApp {
   /** The SDK's handle for each visible key, by slot id, for image commands. */
   const keys = new Map<string, ImageTarget>();
   /** The SDK's handle for each visible dial, by slot id, for feedback commands. */
@@ -125,7 +147,7 @@ export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: s
           kind,
           deviceId: event.action.device.id,
           coordinates: coordinatesOf(event),
-          pageIndex: pageOf(event),
+          pageIndex: pageOf(event, expected),
         });
       });
       sdk.actions.onWillDisappear((event) => {
