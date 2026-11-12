@@ -1,6 +1,6 @@
 /**
  * `cutLine` cuts a line the deck draws itself to a width with `…`, by the
- * widths of Helvetica Bold's glyphs, and returns text that fits unchanged.
+ * widths of Helvetica Bold's glyphs, and returns text that fits as written, less trailing whitespace.
  * This is the example `draw-a-key` shows. The widths are in thousandths of
  * the font size: D 722, e 556, s 556, i 278, g 611, n 611, space 278,
  * r 389, v 556, w 778, colon 333.

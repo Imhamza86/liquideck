@@ -1,5 +1,7 @@
 # Text that fits a key, and a marquee
 
+**2026-11-12:** The function shipped as `cutLine`: it only cuts; fitting also encompasses wrapping and sizing.
+
 **Proposal, 2026-11-12; design only.** [The source-plumbing research](source-plumbing.md#proposed-new-public-api-and-concepts)
 (proposed concept 3) found that whole-deck run 032 wrote its own text
 fitting and its own scrolling, about 37 lines, on a fixed glyph-width ratio

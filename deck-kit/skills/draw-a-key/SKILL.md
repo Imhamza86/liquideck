@@ -202,7 +202,7 @@ in a test, so a reader of the code can say what the key shows:
   so a label shrinks to fit and is then cut with `…` by its letters. Text
   you draw yourself is cut the same way by `cutLine(text, { width, fontSize })`;
   `cutLine("Design review: deck layouts", { width: 100, fontSize: 16 })` is
-  `"Design rev…"`, and text that fits is returned unchanged. Never cut at a
+  `"Design rev…"`, and text that fits is returned as written, less trailing whitespace. Never cut at a
   character count. Prefer the word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
   the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only
   when the design asks for it, the year only when it is not this year, and

@@ -206,13 +206,15 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
 }
 
 /**
- * A line kept within a width: trimmed when it fits, otherwise cut between
- * glyphs (grapheme clusters), mid-word if needed, and ended in `…`.
- * Trailing whitespace and spaces before `…` are dropped.
+ * A line kept within a width: as written, less any trailing whitespace, when it fits;
+ * otherwise cut between glyphs (grapheme clusters), mid-word if needed, and ended
+ * in `…`, with any whitespace before the `…` dropped.
  *
  * The measure uses Adobe's published advances for Helvetica Bold, the first
- * face named by key text (`Helvetica, Arial, sans-serif`). Unknown glyphs
- * count one font size wide. Draw with `fontWeight="bold"` to match the rule.
+ * face named by key text (`Helvetica, Arial, sans-serif`). A glyph the width table
+ * lacks (an emoji, a flag, a CJK character, `→`), or one drawn as an emoji
+ * (a keycap such as `1️⃣`, or `©️`), counts one font size wide.
+ * Draw with `fontWeight="bold"` to match the rule.
  * When not even one glyph fits beside `…`, the result is `…` alone; it is
  * one font size wide, so it overflows a width narrower than the font size.
  *
@@ -226,9 +228,10 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
  * @param text - One line. A `\n` does not break it: it is measured as one
  * font size and kept, so split lines first.
  * @param box - Width and font size in device pixels. Width must be at least 0
- * and fontSize above 0; neither is checked. Empty text is returned as it is.
+ * and fontSize above 0; neither is checked.
  * @returns The line without trailing whitespace if it fits, otherwise its longest
- * leading run of glyphs that fits with `…` after it, with spaces before `…` dropped.
+ * leading run of glyphs that fits with `…` after it, with whitespace before `…` dropped.
+ * Empty text is returned as it is.
  *
  * @public
  */

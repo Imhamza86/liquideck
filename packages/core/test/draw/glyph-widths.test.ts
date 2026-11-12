@@ -30,12 +30,20 @@ describe("advanceUnits", () => {
     expect(advanceUnits(text)).toBe(units);
   });
 
-  it.each([["ď", 743], ["ľ", 400], ["ť", 389], ["ď", 743], ["ľ", 400], ["ť", 389]])("uses the AFM caron advance for %s", (glyph, units) => {
+  it.each([["ď", 743], ["ľ", 400], ["ť", 389], ["d\u030C", 743], ["l\u030C", 400], ["t\u030C", 389]])("uses the AFM caron advance for %s", (glyph, units) => {
     expect(advanceUnits(glyph)).toBe(units);
   });
 
-  it.each(["1️⃣", "#️⃣", "©️"])("counts emoji presentation %s at least one font size", (glyph) => {
+  it.each(["1️⃣", "#️⃣", "©️", "1\u20E3"])("counts emoji presentation %s at least one font size", (glyph) => {
     expect(advanceUnits(glyph)).toBeGreaterThanOrEqual(1000);
+  });
+
+  it.each(["a\u20DD", "a\u20DE", "a\u20E0"])("counts an enclosing mark in %s at least one font size", (glyph) => {
+    expect(advanceUnits(glyph)).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("counts a non-breaking space at the space advance", () => {
+    expect(advanceUnits("\u00A0")).toBe(278);
   });
 
   it("counts an accented letter as its base letter", () => {

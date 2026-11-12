@@ -1,17 +1,4 @@
-/**
- * The width of text, by the advance width of each glyph in Helvetica Bold:
- * the face the SVG names first (`Helvetica, Arial, sans-serif`). Arial Bold
- * has the same advances glyph for glyph. A headless deck, the simulator and
- * the plugin have no fonts to measure with, so the widths are code, and a
- * test, the simulator and the plugin all fit text to the same lines.
- *
- * A glyph is a user-perceived character (a grapheme cluster). An accented
- * letter counts as its base letter, except ď, ľ and ť, which have their
- * own advances in Helvetica Bold. A glyph the table lacks (an emoji, a flag, a
- * CJK character, `→`) counts one font size wide, which over-estimates but
- * never under-estimates the glyphs measured. Kerning only narrows a line, so
- * a sum of advances never under-estimates a kerned line.
- *
+/*!
  * Source of the widths: the `WX` advance widths of `Helvetica-Bold.afm`,
  * from Adobe's Core 14 PostScript AFM files (Adobe Systems Incorporated,
  * 1997, version 002.000). Obtained from the copy of that file in the
@@ -45,6 +32,22 @@
  */
 
 /**
+ * The width of text, by the advance width of each glyph in Helvetica Bold:
+ * the face the SVG names first (`Helvetica, Arial, sans-serif`). Arial Bold
+ * has the same advances glyph for glyph. A headless deck, the simulator and
+ * the plugin have no fonts to measure with, so the widths are code, and a
+ * test, the simulator and the plugin all fit text to the same lines.
+ *
+ * A glyph is a user-perceived character (a grapheme cluster). An accented
+ * letter counts as its base letter, except ď, ľ and ť, which have their
+ * own advances in Helvetica Bold. A glyph the table lacks (an emoji, a flag, a
+ * CJK character, `→`) counts one font size wide, which over-estimates but
+ * never under-estimates the glyphs measured. Kerning only narrows a line, so
+ * a sum of advances never under-estimates a kerned line.
+ *
+ */
+
+/**
  * Advance widths in Helvetica Bold, in thousandths of the font size, by
  * character: printable ASCII, the Latin-1 letters and symbols, and the
  * punctuation decks use (`…`, `—`, `–`, `‘`, `’`, `“`, `”`, `•`, `€`).
@@ -52,6 +55,7 @@
  */
 const ADVANCES: ReadonlyMap<string, number> = new Map<string, number>([
   [" ", 278], // space
+  ["\u00A0", 278], // non-breaking space uses the space advance
   ["!", 333], // exclam
   ["\"", 474], // quotedbl
   ["#", 556], // numbersign
@@ -213,13 +217,14 @@ const COMBINING_MARK = /^\p{M}$/u;
 
 /**
  * The advance of one glyph: its base letter's when the glyph is a letter
- * with marks, else {@link UNKNOWN_ADVANCE} if any part of it is outside the table.
+ * with non-enclosing marks, else {@link UNKNOWN_ADVANCE} if any part of it is
+ * outside the table or it has an enclosing mark or emoji presentation.
  *
  * @param glyph - One grapheme cluster.
  * @returns Its width in thousandths of the font size.
  */
 function glyphAdvance(glyph: string): number {
-  if (/[\uFE0F\u20E3]/u.test(glyph)) return UNKNOWN_ADVANCE;
+  if (/[\uFE0F\p{Me}]/u.test(glyph)) return UNKNOWN_ADVANCE;
   const direct = ADVANCES.get(glyph.normalize("NFC"));
   if (direct !== undefined) return direct;
   let total = 0;
