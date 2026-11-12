@@ -3,6 +3,9 @@
  * project's `src/` and import the bundle. Installed packages stay native
  * Node modules, with their own resolution, module identity and file globals.
  *
+ * Kept-source admission supports record initial data only; arrays and scalars
+ * are refused with the source identity and unsupported shape.
+ *
  * Importing the bundle runs the project's code here: every module's
  * top-level code, and whatever it imports from the project's
  * `node_modules`, runs with this process's files, network and environment.
@@ -79,6 +82,22 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     `  const control = key({ read: (view) => { clock = view.now; return view.data(source); }, show: (value) => { reading = value; return null; } });`,
     `  const probe = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Source admission", [at(0, 0, control)])] });`,
     `  const live = await inspectStart(probe, { at: "2026-11-02T10:40" });`,
+    // Kept loads settle asynchronously. An unanswered poll stays unanswered
+    // through this idempotent read; no serve, retry or clock step is introduced.
+    // An initial array already identifies a feed, even if its mapping gives
+    // no retention. It must reach feed evidence and the kind/retention check;
+    // the kept-data shape diagnostic belongs only to the separate load below.
+    `  if (keep === null && !Array.isArray(reading?.value)) {`,
+    `    const initial = reading?.value === undefined ? (await live.read(source)).value : reading.value;`,
+    `    if (initial !== undefined) {`,
+    `      if (initial === null || typeof initial !== "object" || Array.isArray(initial) || initial instanceof Date) {`,
+    `        const shape = initial === null ? "null" : Array.isArray(initial) ? "array" : initial instanceof Date ? "date" : typeof initial;`,
+    `        throw new Error('Source "' + source.name + '" has unsupported initial shape (' + shape + '); kept-source admission supports records only and feeds require a retention bound.');`,
+    `      }`,
+    `      const after = (await live.read(source)).value;`,
+    `      return { purpose: "whole-deck-source-admission", at: "2026-11-02T10:40", clock, kind: "kept", retained: null, delivered: 0, before: initial, after };`,
+    `    }`,
+    `  }`,
     `  const before = reading?.value;`,
     `  const kind = before === undefined ? "polled" : Array.isArray(before) && before.length === 0 ? "feed" : undefined;`,
     `  if (kind === undefined) throw new Error("Unexpected initial public source Reading");`,
