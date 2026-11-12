@@ -17,6 +17,10 @@ import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { KEY_ACTION_UUID } from "../../src/manifest.js";
 import { packDeck, type PackDeckResult } from "../../src/pack/pack-deck.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 /** Cleanup belongs only to disposable projects and workers created by these tests. */
 const cleanup: (() => Promise<unknown>)[] = [];

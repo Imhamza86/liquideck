@@ -21,6 +21,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { buildDeck } from "../src/live/build-deck.js";
+import { useTemporaryHome } from "./temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 const execFileAsync = promisify(execFile);
 

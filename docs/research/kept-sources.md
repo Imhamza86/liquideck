@@ -139,7 +139,10 @@ writes it, like every other source.
 - **`<kept source name>`** is the kept source's `name`. So the name follows
   the secret-name rule: 1 to 64 letters and digits, starting with a letter. It
   is then a safe file name and one another tool can type. All six of 032's
-  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`.
+  names already fit: `focus`, `sun`, `lightsTimer`, `awake`, `dnd`, `mic`. As
+  built, each capital letter in it is written as `_` and the letter in lower
+  case (`lights_timer.json`), so names that differ only by case keep two
+  files on a disk that ignores case.
 
 **The file holds the data, and only the data**, as the shape describes it:
 `{"endsAt":"2026-11-02T11:05:00.000Z"}`. Dates are ISO 8601 strings in UTC,
@@ -181,6 +184,20 @@ time, the attached generation:
    predecessor's writes are dropped and logged.
 3. The new holder reads the files again. Any value that changed since step 1
    redraws its controls.
+
+**As built, the candidate waits instead of reading twice.** A build's kept
+data starts unheld, and its reads wait until the shell hands it the files at
+commitment, after the predecessor has finished the saves it had under way.
+So only one build ever reads or writes the files, and no second read is
+needed, but a push shows loading briefly: keys that read a kept source replay
+with no value, and a press that changes one waits, `expected`, until the data
+has loaded. The predecessor's one-second grace also waits for it to let go,
+so a save it had under way finishes before it is stopped. The grace stays the
+bound: a predecessor that cannot answer, or whose save outlasts the grace, is
+stopped when it ends, which cuts that save short and can leave its temporary
+file. One blocked in a synchronous call, which stopping cannot cut short, is
+handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
+temporary file before it reads, and loads the value kept before the save.
 
 A refused candidate never held anything, so the running deck's kept data is
 untouched. This is the one part of the design that needs a shell change. It is

@@ -45,6 +45,12 @@ describe("what survives what, in the doc comments (design §1's cost, §3's tabl
   });
 });
 
+describe("a push hands kept data over (design §3, as built)", () => {
+  it("says a push shows loading briefly, and a press waits for the data", () => {
+    expect(doc("KeptSource")).toContain("so a push shows loading briefly: keys that read the kept source show no value yet, and a press that changes it waits until it has loaded");
+  });
+});
+
 describe("kept data is keyed by the profile name (design §3)", () => {
   it("says so in the doc comment, with the path, and that a renamed profile starts from initial", () => {
     expect(doc("KeptSource")).toContain("`~/.local/state/liquideck/<profile name>/<file name>.json`");

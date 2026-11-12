@@ -3,20 +3,27 @@
  * action executions a bounded opportunity to settle before stopping. Stopping
  * aborts runs and closes feeds; termination then reclaims even user timers and
  * sockets that ignored their abort signals.
+ * The deck's kept sources live in files under the home folder this worker's
+ * environment names, keyed by the profile name the shell starts it with; the
+ * shell's `hold` and `release` decide which build may use them. A missing,
+ * empty or relative `HOME` leaves them unavailable rather than guessing a folder.
  * This entry is bundled with the deck and the one shared core, never the SDK.
  */
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 import { inspect } from "node:util";
 import { liveWorld } from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
 import { hostDeck, type AppListeners, type HostedDeck, type StreamDeckApp } from "@liquideck/stream-deck-app";
 import { routeConsole } from "../deck-console.js";
 import { loadDeckModule } from "../deck-module.js";
-import { deliver, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
+import { keptFiles, keptFolder, keptHome, type KeptFiles } from "./kept-files.js";
+import { deliver, isWorkerStart, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
 
 if (parentPort === null) throw new Error("The deck runtime must run in a worker.");
 const port = parentPort;
 const send = (message: FromWorker): void => { port.postMessage(message); };
+/** This build's kept-data files, made at mount. */
+let kept: KeptFiles | undefined;
 let listeners: AppListeners | undefined;
 let hosted: HostedDeck | undefined;
 let nextId = 0;
@@ -61,6 +68,8 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
+  else if (message.type === "hold") kept?.hold();
+  else if (message.type === "release") void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     const beforeReplay = scheduleVersion;
@@ -83,6 +92,17 @@ port.on("message", (message: ToWorker) => {
 });
 
 try {
+  // The profile name the shell checked against this build keys its kept-data
+  // folder, under the home folder this worker's environment names. With no
+  // absolute HOME there is no folder: the deck still mounts, and its kept
+  // sources read as unavailable, logging why.
+  if (!isWorkerStart(workerData)) throw new Error("The deck worker was started without its profile name.");
+  const { profileName } = workerData;
+  let folder: string | Error;
+  try { folder = keptFolder(keptHome(process.env), profileName); }
+  catch (error) { folder = error instanceof Error ? error : new Error(String(error)); }
+  const files = keptFiles(folder);
+  kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
     // Hosting already accepts the timer seam. Observe completed draws here,
@@ -97,6 +117,6 @@ try {
       }, ms);
       return () => { clearTimeout(timer); };
     },
-    world: liveWorld({ secrets: userSecrets }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
+    world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }
