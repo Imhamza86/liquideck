@@ -73,8 +73,9 @@ export interface MountOptions {
   /**
    * The deck clock when the deck mounts. The clock is set to it exactly; a
    * view reads the beat it is in. An expiry or an `after` snaps to the
-   * beat unless its moment was made exact; a fetch or a reconnection falls
-   * due at its exact moment.
+   * beat unless its moment was made exact (an expiry through
+   * {@link exact}, an `after` given `{ exact: true }`); a fetch or a
+   * reconnection falls due at its exact moment.
    */
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
@@ -331,7 +332,8 @@ export interface MountedDeck {
 
   /**
    * Move the deck clock to a moment, performing on the way what falls due:
-   * an expiry or an `after` on the beat, unless its moment was made exact,
+   * an expiry or an `after` on the beat, unless its moment was made exact
+   * (an expiry through {@link exact}, an `after` given `{ exact: true }`),
    * and a fetch or a reconnection at its exact moment. A moment not after
    * the clock leaves it where it is.
    *
@@ -340,9 +342,10 @@ export interface MountedDeck {
    */
   advanceTo(moment: Date): void;
   /**
-   * When something next falls due: an expiry, an `after`, a polled source's
-   * next fetch (see `nextFetch`) or a reconnection. After `stop` no
-   * source's fetch or reconnection is due, as `nextFetch` says.
+   * When something next falls due: an expiry, an `after`, the next beat
+   * while a container on the page showing reads the clock in its `shows`,
+   * a polled source's next fetch (see `nextFetch`) or a reconnection. After
+   * `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
@@ -353,14 +356,15 @@ export interface MountedDeck {
    * being the source's {@link SourceSpec.cadenceMs}, or 30 s when it names
    * none. The moment is exact, not snapped to the beat, as
    * {@link MountedDeck.clock} is. Moving the clock there with `advanceTo`
-   * fetches it.
+   * fetches it once it is after the clock. Asking does not start the
+   * source.
    *
    * @param source - The polled source.
-   * @returns The moment of its next fetch: the clock itself between the
-   * read that starts the source and its first fetch, which goes out once
-   * that read is over. `undefined` while a fetch of it is in flight, for a
-   * source no read has started, for a feed, and after `stop`. Asking does
-   * not start the source.
+   * @returns The moment of its next fetch. From the read that starts the
+   * source until the caller next awaits, this is the clock itself: the
+   * first fetch is due now and goes out on its own, and `advanceTo` that
+   * moment does nothing. `undefined` while a fetch of it is in flight, for
+   * a source no read has started, for a feed, and after `stop`.
    */
   nextFetch(source: Source<unknown>): Date | undefined;
   /**

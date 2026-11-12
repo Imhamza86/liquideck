@@ -180,8 +180,9 @@ export interface TestDeck {
   readonly strip: TestStrip;
   /**
    * Move the deck clock; what falls due on the way happens: an expiry or
-   * an `after` on the beat, unless its moment was made exact, and a fetch
-   * or a reconnection at its exact moment.
+   * an `after` on the beat, unless its moment was made exact (an expiry
+   * through {@link @liquideck/core#exact}, an `after` given
+   * `{ exact: true }`), and a fetch or a reconnection at its exact moment.
    *
    * @param ms - How far to move the deck clock, in milliseconds; 0 or less
    * leaves it where it is.

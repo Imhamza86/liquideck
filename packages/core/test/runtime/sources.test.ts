@@ -171,12 +171,16 @@ describe("when a polled source is next fetched", () => {
     expect(running.nextFetch(lamp)).toBeUndefined();
   });
 
-  it("is the clock itself between the read that starts a source and its first fetch, which goes out once the read is over", async () => {
+  it("is the clock itself from the read that starts a source until the caller next awaits, when its first fetch goes out on its own", async () => {
     const recording = recordingWorld();
     const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world: recording.world });
     running.advanceTo(later(1_500));
     running.read(counts);
-    expect(running.nextFetch(counts)).toEqual(later(1_500));
+    const next = running.nextFetch(counts);
+    expect(next).toEqual(later(1_500));
+    // That moment is not after the clock, so moving there does nothing.
+    if (next !== undefined) running.advanceTo(next);
+    expect(recording.fetched).toEqual([lamp]);
     await flush();
     expect(recording.fetched).toEqual([lamp, counts]);
     expect(running.nextFetch(counts)).toBeUndefined();
