@@ -473,9 +473,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * Status publication is the mount authority; the request response is not.
    * Once committed, a failure to publish the response is logged and the
    * acknowledgement still succeeds, so it can neither undo the mount nor
-   * drive post-commit cleanup.
+   * drive post-commit cleanup. Only an acknowledgement that `answersRequest`
+   * becomes `answer` and answers the published request.
    */
-  async function acknowledge(id: string, worker: DeckWorker, version: number, commit: () => void): Promise<boolean> {
+  async function acknowledge(id: string, worker: DeckWorker, version: number, answersRequest: boolean, commit: () => void): Promise<boolean> {
     const destination = join(options.folder, "status.json");
     const temporary = `${destination}.${randomUUID()}.tmp`;
     let published = false;
@@ -488,7 +489,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (appearanceVersion !== version) return false;
       renameSync(temporary, destination);
       published = true;
-      answer = status;
+      if (answersRequest) answer = status;
       if (latestAcceptedBuild !== id) {
         previousAcceptedBuild = latestAcceptedBuild;
         latestAcceptedBuild = id;
@@ -499,7 +500,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       commit();
       // Request-response I/O follows atomic mount commitment; it introduces
       // no event gap between status publication and generation authority.
-      await publishResponse(status);
+      if (answersRequest) await publishResponse(status);
       return true;
     } finally {
       // A successful rename consumed the temporary path. Cleanup must not add
@@ -529,7 +530,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     catch (error) { options.log(`Failed to retire a detached deck worker: ${String(error)}`); }
   }
 
-  /** A later profile fault cannot overwrite an acknowledgement for a different accepted generation. */
+  /**
+   * A later profile fault cannot overwrite an acknowledgement for a different
+   * accepted generation. A fault and its automatic recovery are outcomes of
+   * the accepted generation, not of any push: like a worker failure, they
+   * publish status only, so a pending push is answered by its own handling.
+   */
   async function reportProfileFault(): Promise<void> {
     const fault = profileFault;
     profileFault = undefined;
@@ -540,10 +546,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // Even a transient incompatible appearance revokes confirmation. A
       // compatible return must earn replay/acknowledgement when no refusal
       // was published, as well as when recovering an already-reported fault.
-      if (refusedProfile === fault.worker || !profileConfirmed) await activate(fault.id);
+      if (refusedProfile === fault.worker || !profileConfirmed) await activate(fault.id, { answersRequest: false });
     } else {
       refusedProfile = fault.worker;
-      await refuse(fault.id, fault.reason);
+      await announceRefusal(fault.id, fault.reason);
     }
   }
 
@@ -644,8 +650,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * Until acknowledgement commits, the previous worker remains recoverable with
    * its own state. After commit, only a predecessor detached by this activation
    * is retired; re-acknowledging the active worker never stops it.
+   *
+   * Handling a selection or request `answersRequest`: its refusal or running
+   * acknowledgement becomes `answer` and answers the published request. A
+   * profile fault's recovery does not, and publishes status only.
    */
-  async function activate(id: string): Promise<void> {
+  async function activate(id: string, { answersRequest = true }: { readonly answersRequest?: boolean } = {}): Promise<void> {
     let candidate: DeckWorker | undefined;
     const previous = active;
     const previousId = activeId;
@@ -665,7 +675,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         const current = active;
         let version = appearanceVersion;
         if (refusedProfile === current || !profileConfirmed) await current.replay([...appearances.values()]);
-        while (!await acknowledge(id, current, version, () => { preparing = undefined; refusedProfile = undefined; committed = true; })) {
+        while (!await acknowledge(id, current, version, answersRequest, () => { preparing = undefined; refusedProfile = undefined; committed = true; })) {
           validateAppearances();
           version = appearanceVersion;
           await current.replay([...appearances.values()]);
@@ -715,7 +725,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         validateAppearances();
         if (version !== appearanceVersion) continue;
         const mounting = candidate;
-        await acknowledge(id, mounting, version, () => {
+        await acknowledge(id, mounting, version, answersRequest, () => {
           accepted = mounting;
           refusedProfile = undefined;
           activeId = id;
@@ -782,7 +792,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         // This request's refusal already reports a cached profile fault;
         // an older fault must not overwrite its fresh request acknowledgement.
         if (profileFault?.worker === previous) profileFault = undefined;
-        await refuse(id, reason);
+        if (answersRequest) await refuse(id, reason);
+        else await announceRefusal(id, reason);
         // Rollback restores worker authority, not profile evidence revoked
         // during preparation. Keep recovery attached to the accepted worker;
         // an already-compatible cache earns its own serialized replay/ack,

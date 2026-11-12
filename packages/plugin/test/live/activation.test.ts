@@ -1836,8 +1836,11 @@ it("restores profile recovery after a refused push whose response cannot be publ
 /**
  * Wrap the real worker so each start logs WORKER_STARTED, a start fails with
  * SENTINEL_LOAD_FAILURE while `<root>/crash-trigger` reads "fail-load", and a
- * running worker logs WORKER_CRASHING and throws SENTINEL_CRASH while it reads
- * "crash". All are ordinary worker behaviour: log messages and an uncaught error.
+ * running worker throws SENTINEL_CRASH while it reads "crash". While it reads
+ * "report-failure", a running worker instead reports SENTINEL_CRASH as its
+ * failure once and then logs WORKER_FAILED on the same port, so that line
+ * reaches the shell only after the shell has handled the failure. All are
+ * ordinary worker behaviour: log messages, a failure report and an uncaught error.
  */
 async function crashableWorker(worker: string, root: string): Promise<void> {
   const trigger = join(root, "crash-trigger");
@@ -1848,10 +1851,14 @@ async function crashableWorker(worker: string, root: string): Promise<void> {
     import { readFileSync as crashRead } from 'node:fs';
     startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_STARTED' });
     if (crashRead(${JSON.stringify(trigger)}, 'utf8') === 'fail-load') throw new Error('SENTINEL_LOAD_FAILURE');
+    let failureReported = false;
     setInterval(() => {
-      if (crashRead(${JSON.stringify(trigger)}, 'utf8') !== 'crash') return;
-      startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_CRASHING' });
-      throw new Error('SENTINEL_CRASH');
+      const mode = crashRead(${JSON.stringify(trigger)}, 'utf8');
+      if (mode === 'crash') throw new Error('SENTINEL_CRASH');
+      if (mode !== 'report-failure' || failureReported) return;
+      failureReported = true;
+      startPort.postMessage({ type: 'failed', reason: 'SENTINEL_CRASH' });
+      startPort.postMessage({ type: 'log', level: 'info', line: 'WORKER_FAILED' });
     }, 10);
     ${code}`);
 }
@@ -2282,14 +2289,16 @@ it("refuses a compatible push before installed slots once, later scans keep that
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">1<"); });
 }, 30_000);
 
-/** Crash the attached deck while the serialized scan queue is busy, so its failure cannot be reported yet. */
+/**
+ * Fail the attached deck while the serialized scan queue is busy, so its
+ * failure cannot be reported yet. The worker's failure report and the
+ * WORKER_FAILED line that follows it share one ordered port, so seeing that
+ * line proves the shell already handled the failure before the held scan
+ * continues.
+ */
 async function crashWhileBusy(p: Awaited<ReturnType<typeof installed>>): Promise<void> {
-  await writeFile(join(p.root, "crash-trigger"), "crash");
-  await until(() => { expect(p.logs).toContain("[info] WORKER_CRASHING"); });
-  // The worker's uncaught error follows its last log message on a separate
-  // channel; nothing the shell publishes can show it arrived while the queue
-  // is held, so allow it a fixed moment before the scan continues.
-  await new Promise(resolve => setTimeout(resolve, 500));
+  await writeFile(join(p.root, "crash-trigger"), "report-failure");
+  await until(() => { expect(p.logs).toContain("[info] WORKER_FAILED"); });
   await writeFile(join(p.root, "crash-trigger"), "calm");
 }
 
@@ -2471,3 +2480,106 @@ it("answers a re-push after a crash with the missing-slot refusal, then mounts i
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
   expect(started()).toBe(2);
 }, 60_000);
+
+it("answers an unchanged re-push with its own reacknowledgement when a profile fault is reported before that push is read", async () => {
+  const p = await installed();
+  // Hold the profile fault's report at its first slot alert, before its
+  // refusal is timestamped and published.
+  let armed = true;
+  const alerting = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  p.onAlert(async () => {
+    if (!armed) return;
+    armed = false;
+    alerting.release();
+    await release.ready;
+  });
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await alerting.ready;
+  // The agent re-pushes the unchanged deck, and the incompatible slot leaves
+  // before the fault's refusal is published.
+  const repush = await request(p.config.folder, p.oldId);
+  p.events.slotDisappeared("invalid-key");
+  release.release();
+  // The fault is the accepted generation's outcome, not the push's. The push
+  // is answered by its own handling, which reacknowledges the deck.
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "running" });
+  });
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
+  expect(p.logs.some(line => line.includes("no valid physical page index or matching profile layout"))).toBe(true);
+}, 30_000);
+
+it("answers an unchanged re-push with its own mount when the deck fails during a profile fault's recovery before that push is read", async () => {
+  const p = await installed(crashableWorker);
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  // The compatible cache returns, so the accepted deck replays in place to
+  // recover. Hold that replay's picture.
+  let armed = true;
+  const replaying = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  p.onImage(async () => {
+    if (!armed) return;
+    armed = false;
+    replaying.release();
+    await release.ready;
+  });
+  p.events.slotDisappeared("invalid-key");
+  await replaying.ready;
+  // The agent re-pushes the unchanged deck, which then fails during the
+  // recovery's replay.
+  const repush = await request(p.config.folder, p.oldId);
+  await crashWhileBusy(p);
+  release.release();
+  // That failure belongs to the recovery, not the push. The push is answered
+  // by its own handling, which mounts a fresh worker.
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "running" });
+  });
+  expect(started()).toBe(2);
+  expect(p.logs).toContain("SENTINEL_CRASH");
+}, 30_000);
+
+it("answers an unchanged re-push with its own refusal when a profile fault's recovery acknowledged the deck before that push is read", async () => {
+  const p = await installed();
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
+  // The compatible cache returns, so the accepted deck replays in place to
+  // recover. Hold that replay's picture.
+  let armed = true;
+  const replaying = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  p.onImage(async () => {
+    if (!armed) return;
+    armed = false;
+    replaying.release();
+    await release.ready;
+  });
+  p.events.slotDisappeared("invalid-key");
+  await replaying.ready;
+  // The agent re-pushes the unchanged deck while the recovery replays.
+  const repush = await request(p.config.folder, p.oldId);
+  // Once the recovery has acknowledged the deck, an incompatible slot
+  // arrives before the push's own handling examines the cache.
+  let injected = false;
+  fileGate.beforeRead = path => {
+    if (injected || String(path) !== join(p.config.folder, "request.json")) return Promise.resolve();
+    injected = true;
+    p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+    return Promise.resolve();
+  };
+  release.release();
+  // The recovery's acknowledgement is the accepted generation's outcome. The
+  // push is answered by its own handling, which the new slot refuses.
+  await until(async () => {
+    const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
+    expect(response).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "refused" });
+    expect(response?.reason).toMatch(/matching profile layout/);
+  });
+  expect(injected).toBe(true);
+}, 30_000);
