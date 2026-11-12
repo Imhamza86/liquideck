@@ -23,7 +23,7 @@
  */
 import { snapToBeat } from "../clock.js";
 import { STREAM_DECK_PLUS_XL, deviceFacts } from "../device.js";
-import { LINE_HEIGHT, fitLine, fitText, lineSize, type FittedText } from "./fit.js";
+import { LINE_HEIGHT, breakLines, fitLine, fitText, lineSize, type FittedText } from "./fit.js";
 import { ICON_CANVAS, iconShapes, type IconName } from "./icons.js";
 import { flattenChildren, type AnimateNode, type Child, type Children, type Color, type Easing, type Node } from "./tree.js";
 
@@ -227,7 +227,7 @@ export function Ring(props: {
 }): Node {
   const glow = clampGlow(props.glow);
   const cx = KEY_SIZE / 2;
-  const labelLines = Math.min(2, props.label?.split("\n").length ?? 1);
+  const labelLines = Math.min(2, props.label === undefined ? 1 : breakLines(props.label));
   const fit = labelLines === 2 ? "twoLines" : "oneLine";
   const cy = KEY_SIZE / 2 - KEY_SIZE * RING_LIFT[fit];
   const radius = KEY_SIZE * RING_RADIUS[fit];
