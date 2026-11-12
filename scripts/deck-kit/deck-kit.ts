@@ -644,16 +644,17 @@ export function checkNoMeasurementWords(texts: ReadonlyMap<string, string>): Fin
   return findings;
 }
 
-/**
- * A grey that is neither black nor white: every channel mid-range and within
- * a small spread. Such a colour on a text is a choice of the design, not the
- * palette's text colour.
- */
+/** A six-digit hex colour, split into its red, green and blue channels. */
 const GREY_HEX = /#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\b/gi;
 
 /** What an example says, beside a grey, to mark it as its own design's choice. */
 const OWN_CHOICE = /\bthis example design's own\b/i;
 
+/**
+ * Whether a hex colour is a grey that is neither black nor white: every
+ * channel mid-range and within a small spread. Such a colour on a text is a
+ * choice of the design, not the palette's text colour.
+ */
 function isGrey(hex: RegExpMatchArray): boolean {
   const channels = [hex[1], hex[2], hex[3]].map((channel) => Number.parseInt(channel ?? "0", 16));
   return channels.every((channel) => channel >= 0x30 && channel <= 0xd0) && Math.max(...channels) - Math.min(...channels) <= 0x10;
