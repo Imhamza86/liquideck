@@ -197,6 +197,34 @@ describe("when a polled source is next fetched", () => {
     expect(running.nextFetch(lamp)).toEqual(later(10_001));
   });
 
+  it("is undefined while any fetch of the source is open: a replug's fetch replaces the one in flight, whose later answer schedules nothing", async () => {
+    const answers: ((data: { on: boolean }) => void)[] = [];
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve as (data: { on: boolean }) => void); }) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
+    await flush();
+    expect(answers).toHaveLength(1);
+    running.replugged();
+    await flush();
+    // A replug fetches again at once, so that a fetch hung on the old connection cannot end polling.
+    expect(answers).toHaveLength(2);
+
+    // The fetch the replug replaced answers while its replacement is still out.
+    answers[0]?.({ on: false });
+    await flush();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    running.advanceTo(later(5_000));
+    await flush();
+    expect(answers).toHaveLength(2);
+
+    // The replacement answers: now none is open, and the next fetch is a cadence away.
+    answers[1]?.({ on: true });
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(10_000));
+    running.advanceTo(later(10_000));
+    await flush();
+    expect(answers).toHaveLength(3);
+  });
+
   it("agrees with nextDue after stop: no source's fetch, nor a feed's reconnection, is due once the deck stopped", async () => {
     const recording = recordingWorld();
     let connects = 0;
