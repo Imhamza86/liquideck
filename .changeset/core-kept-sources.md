@@ -15,9 +15,17 @@ shape starts from `initial`, is logged, and is set aside at the first
 write.
 
 A press waits to start while kept data it changes loads, and presses keep
-their input order. A run's `write` made after its `signal` aborts (it was
-superseded, or the deck stopped), or after the run settled, is dropped and
-rejects.
+their input order: a run's `write` made while a later press of its
+exclusive group waits is held, and dropped if that press supersedes the run.
+A run's `write` made after its `signal` aborts (it was superseded, or the
+deck stopped), or after the run settled, is dropped too. A dropped write is
+logged and rejects for code that awaits it; one nothing awaits is not
+reported as an unhandled rejection.
+
+Source names are now compared ignoring case: `mountDeck` refuses two
+sources, feeds or kept sources whose names differ only by case, since two
+kept sources named that way would share one file on a volume that ignores
+case.
 
 `World` gains `load` and `keep`, and `World.fetch` now takes the deck's
 `read` as `reads`. `liveWorld({ kept })` takes a `KeptStore`; with none, the

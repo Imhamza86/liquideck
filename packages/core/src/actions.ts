@@ -35,8 +35,9 @@ export interface RunContext<Secret extends string> {
   /**
    * What a kept source holds now, including changes presses have already
    * written (this run's own included). Waits for the kept data to load.
-   * Rejects when it could not be read, after trying again, or for a source
-   * that is not a kept source. A property, like `after`.
+   * When it could not be read, the deck reads it once more first, and
+   * rejects if that read fails too. Rejects for a source that is not a kept
+   * source. A property, like `after`.
    *
    * @example
    * ```ts
@@ -55,11 +56,23 @@ export interface RunContext<Secret extends string> {
    * the kept source could not be read. Writing the kept source ends the
    * take-back of this run's own expected change to it.
    *
-   * Once `signal` aborts, because the run was superseded in its exclusive
-   * group or the deck stopped, a write is dropped: nothing is applied or
-   * saved, and it rejects with the abort's reason, so a run that missed
-   * the abort never overwrites a newer press. A write made after the run
-   * has settled is dropped the same way. A property, like `after`.
+   * A write is dropped when it would land after a newer press, or after
+   * the deck stopped: nothing is applied or saved, and the deck logs
+   * `<kept source>: a write from the run of <action> was dropped: <why>`.
+   * That happens when `signal` has aborted, because the run was superseded
+   * in its exclusive group or the deck stopped; when the run has already
+   * worked or failed, including a write it started but did not await
+   * before settling; and when, before the write was made, a press of its
+   * exclusive group arrived that waits for kept data to load and is then
+   * performed, superseding the run. Such a write waits until that press
+   * starts, and is applied as made if the press is refused.
+   *
+   * A dropped write rejects: with the abort's reason when `signal` has
+   * aborted, and otherwise with an Error saying the run has ended or was
+   * superseded. Code that awaits the write sees the rejection; a write
+   * nothing awaits, such as one from a timer or a callback the run left
+   * behind, is not reported as an unhandled rejection, so it does not end
+   * the deck. A property, like `after`.
    *
    * @example
    * ```ts

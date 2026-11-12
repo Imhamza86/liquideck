@@ -380,6 +380,14 @@ a polled source today.
   the next press, take-back or replug that saves. Until then the held value
   shows as it was.
 
+**As built, two kept sources whose names differ only by case are refused
+everywhere.** A kept source's name names its file, and on macOS's default
+volume, which ignores case, `focus` and `Focus` would be one file. So the
+deck's own name check ignores case, for every source, feed and kept source:
+the test deck, the simulator and the device all refuse such a pair the same
+way, when the second is first read. A store whose keys ignore case can then
+use each name as it is.
+
 **Run logic that reads or writes kept data** (the mic level, the sun loop's
 ticks) is tested as 032 tests it now: the logic takes its world as parameters,
 and the run passes `read` and `write` from its context. The stand-in shrinks
