@@ -8,3 +8,5 @@ a source another source or feed already has the name of, is now refused before
 anything changes: no effect of the set is performed, no expected change stays
 laid over a source (`read` no longer reports `expected: true` for good), and no
 open run of an exclusive group is superseded.
+
+A refused follow-on set is still logged as `the run of <action>: <why>`.

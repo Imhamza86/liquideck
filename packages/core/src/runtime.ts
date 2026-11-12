@@ -88,12 +88,13 @@ export interface MountOptions {
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
-   * - a run's follow-on effects, refused or failing: the refusal as thrown,
-   *   before any of the set is performed (an unknown page, an action name
-   *   clash, an action's `expect` throwing, a source name clash in an
-   *   expected change), or `the run of <action>: <why>`, where `<why>` is what
-   *   a follow-on effect threw once the effects ahead of it ran (a message's
-   *   handler or its state's `expires`).
+   * - a run's follow-on effects, refused or failing:
+   *   `the run of <action>: <why>`, where `<why>` is the refusal (an unknown page, an action name
+   *   clash, an action's `expect` throwing or returning an expected change no
+   *   source's `patch` made, a source name clash in an expected change),
+   *   before any of the set is performed, or what a follow-on effect threw
+   *   once the effects ahead of it ran (a message's handler or its state's
+   *   `expires`).
    *
    * Left out, the console's error stream.
    */
@@ -145,7 +146,8 @@ export interface ShownControl {
  *   or one earlier in the same set;
  * - an effect fires an action whose `expect` throws, or whose expected change
  *   names a source whose name another source or feed of the deck already has
- *   (or one an earlier effect of the set names), so no run starts, no expected
+ *   (or one an earlier effect of the set names), or is not an expected change
+ *   a source's `patch` made, so no run starts, no expected
  *   change is laid and no open run of an exclusive group is superseded;
  * - while an input finds its control and works out its press: what deck code
  *   there throws (a container's `shows` or `content` on the page showing, the
@@ -503,6 +505,12 @@ const ACTION_NAME_REFUSAL = (name: string, first: string, second: string) =>
   `${first.charAt(0).toUpperCase()}${first.slice(1)} fires an action named ${JSON.stringify(name)}, and ${second} fires a different action with that name. The deck tells actions apart by name, in what a test sees fired, in failRun and in its log, so give one of them another name where it is made with defineActions.${
     name === "openUrl" ? " If one of them is the built-in openUrl, name the deck's own action something else, or use the built-in." : ""
   }`;
+
+/** An effect `admit` has passed, with the expected changes its action's `expect` gave (none for an effect that is not an action). Kept as a pair so performing can only use what was checked for that effect. */
+interface AdmittedEffect {
+  readonly effect: Do;
+  readonly expected: readonly ExpectedChangeInternals[];
+}
 
 /** The action the deck first saw fire under a name, and where, so a different action under that name is refused and says who fired the first. */
 interface ClaimedAction {
@@ -1258,7 +1266,7 @@ class Running {
           if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
           const chained = effectsOf(next);
-          let admitted: (readonly ExpectedChangeInternals[])[];
+          let admitted: readonly AdmittedEffect[];
           try {
             admitted = this.admit(chained, `the run of ${run.action}`);
           } catch (error) {
@@ -1267,7 +1275,7 @@ class Running {
             return;
           }
           try {
-            this.performAdmitted(chained, admitted);
+            this.performAdmitted(admitted);
           } catch (error) {
             // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it. The effects ahead of the throwing one have already run; those after it are dropped.
             this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
@@ -1298,8 +1306,8 @@ class Running {
   }
 
   /** Perform a set `admit` has passed, each effect with what `admit` worked out for it. */
-  private performAdmitted(effects: readonly Do[], expected: readonly (readonly ExpectedChangeInternals[])[]): void {
-    effects.forEach((effect, index) => { this.performEffect(effect, expected[index] ?? []); });
+  private performAdmitted(admitted: readonly AdmittedEffect[]): void {
+    for (const { effect, expected } of admitted) this.performEffect(effect, expected);
   }
 
   private showPage(name: string): void {
@@ -1327,7 +1335,7 @@ class Running {
    * mount's `perform` both come here.
    */
   private performEffects(effects: readonly Do[], what: string): void {
-    this.performAdmitted(effects, this.admit(effects, what));
+    this.performAdmitted(this.admit(effects, what));
   }
 
   /**
@@ -1344,32 +1352,36 @@ class Running {
    * follow-on effects never reach it, because a run that settles after `stop`
    * returns before admitting anything.
    *
-   * @returns For each effect, the expected changes its action's `expect`
+   * @returns Each effect with the expected changes its action's `expect`
    * gave (none for an effect that is not an action), worked out once so
    * performing the set does not call `expect` again.
-   * @throws Error naming the refusal.
+   * @throws Error naming the refusal and `what`.
    */
-  private admit(effects: readonly Do[], what: string): (readonly ExpectedChangeInternals[])[] {
+  private admit(effects: readonly Do[], what: string): readonly AdmittedEffect[] {
     if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
     const fresh = new Map<string, ClaimedAction>();
     const namedHere = new Map<string, Source<unknown>>();
-    const expected = effects.map((effect): readonly ExpectedChangeInternals[] => {
+    const admitted = effects.map((effect): AdmittedEffect => {
       const target = doTarget(effect);
       if (target.kind === "page") {
         this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
-        return [];
+        return { effect, expected: [] };
       }
-      if (target.kind !== "action") return [];
+      if (target.kind !== "action") return { effect, expected: [] };
       this.claimActionName(target, what, fresh);
-      const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
-      for (const { source } of changes) {
-        this.refuseClashingName(source, namedHere);
-        namedHere.set(source.name, source);
+      try {
+        const changes = expectedChangesOf(target.expect?.(doPayload(effect).payload)).map(expectedChangeInternals);
+        for (const { source } of changes) {
+          this.refuseClashingName(source, namedHere);
+          namedHere.set(source.name, source);
+        }
+        return { effect, expected: changes };
+      } catch (error) {
+        throw new Error(`${what}: ${error instanceof Error ? error.message : String(error)}`);
       }
-      return changes;
     });
     for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
-    return expected;
+    return admitted;
   }
 
   // ------------------------------------------------------------ containers
