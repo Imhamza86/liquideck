@@ -16,8 +16,13 @@
  * - **Outbound**, the surface asks for a `frame()`: the image of every
  *   control whose picture changed since the last frame, and whether
  *   anything is moving. The deck holds the frame budget: a still control is
- *   drawn once; a moving one on the frame tick, or on the beat when more
- *   trees move than the app's image queue takes at the frame rate.
+ *   drawn again only when its tree changes or its animations settle
+ *   elsewhere (a finished one-shot is drawn at its second end); a moving one
+ *   on the frame tick, or on the beat when more trees move than the app's
+ *   image queue takes at the frame rate. The cost of that: a control whose
+ *   motion settles is drawn one extra time, and every still control has its
+ *   tree walked twice per frame (once to ask whether it moves, once for where
+ *   its animations rest).
  *
  * What the running deck holds, and nothing else does:
  *

@@ -7,8 +7,8 @@
  * after it a hold. A dial turns, the strip is touched, the device flips to
  * a page, a control appears or disappears, the device is replugged.
  * Outbound, `frame()` holds every control in view whose image is not the
- * one last given, so a still control is drawn once; a moving one on the
- * frame tick, or on the beat when more trees move than the app's image
+ * one last given, so a still control is drawn again only when its tree or
+ * where its animations rest changes; a moving one on the frame tick, or on the beat when more trees move than the app's image
  * queue takes at the frame rate. `describeDeck` is what a surface lays
  * itself out from before the deck runs.
  *
@@ -212,6 +212,42 @@ describe("a still tree", () => {
     const next = running.frame();
     expect(next.moving).toBe(false);
     expect(drawnKey(next)).toContain("translate(0 100)");
+  });
+
+  it("redraws a zero-length one-shot at its start, and not before", () => {
+    const soon = new Date(MONDAY.getTime() + 60_000);
+    const running = mount(oneKey(key({ show: () => ({ type: "animate", start: soon, duration: 0, translate: [[0, 0], [0, 100]], children: [label("x")] }) })));
+    expect(drawnKey(running.frame())).toContain("translate(0 0)");
+    running.advanceTo(new Date(soon.getTime() - BEAT_MS));
+    expect(running.frame().changed).toEqual([]);
+    running.advanceTo(soon);
+    expect(drawnKey(running.frame())).toContain("translate(0 100)");
+  });
+
+  it("redraws when an animation nested under a group settles elsewhere (poseSignature recurses into children)", () => {
+    const soon = new Date(MONDAY.getTime() + 60_000);
+    const nested: Node = { type: "g", children: [{ type: "g", children: [{ type: "animate", start: soon, duration: 1_000, translate: [[0, 0], [0, 100]], children: [label("x")] }] }] };
+    const running = mount(oneKey(key({ show: () => nested })));
+    expect(drawnKey(running.frame())).toContain("translate(0 0)");
+    running.advanceTo(new Date(soon.getTime() + 10_000));
+    const next = running.frame();
+    expect(next.moving).toBe(false);
+    expect(drawnKey(next)).toContain("translate(0 100)");
+  });
+
+  it("redraws a strip slice when an animation in the layer settles elsewhere (poseSignature covers the layer)", () => {
+    const soon = new Date(MONDAY.getTime() + 60_000);
+    const slide: Node = { type: "animate", start: soon, duration: 1_000, translate: [[0, 0], [0, 100]], children: [label("x")] };
+    const running = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], dials: { 1: dial({ show: () => null }) }, strip: stripLayer({ show: () => slide }) }));
+    const slice = (frame: ReturnType<typeof running.frame>): string => {
+      const image = frame.changed.find(({ control }) => control.kind !== "key")?.image ?? "";
+      return new TextDecoder().decode(Uint8Array.from(atob(image.slice(image.indexOf(",") + 1)), (c) => c.charCodeAt(0)));
+    };
+    expect(slice(running.frame())).toContain("translate(0 0)");
+    running.advanceTo(new Date(soon.getTime() + 10_000));
+    const next = running.frame();
+    expect(next.moving).toBe(false);
+    expect(slice(next)).toContain("translate(0 100)");
   });
 });
 
