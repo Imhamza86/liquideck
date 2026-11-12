@@ -34,11 +34,13 @@ describe("the mic key", () => {
     const live = await startedWith(false);
     await live.key(0, 0).hold();
     expect(live.fired).toEqual([{ action: "goLive" }, { action: "mute" }]);
+    expect(live.key(0, 0).shows).toEqual(<Icon name="mic-slash" color="#ffffff" glow={0} label="muted" />);
   });
 
   it("stays live while held from live, and mutes on release", async () => {
     const live = await startedWith(true);
     await live.key(0, 0).hold();
     expect(live.fired).toEqual([{ action: "mute" }]);
+    expect(live.key(0, 0).shows).toEqual(<Icon name="mic-slash" color="#ffffff" glow={0} label="muted" />);
   });
 });

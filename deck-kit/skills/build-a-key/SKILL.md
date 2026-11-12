@@ -281,7 +281,7 @@ export const micKey = key({
 ```
 
 Its test presses each case, a tap and a hold from muted and from live, and
-asserts what fired.
+asserts what fired and what the key shows after.
 
 From [`test/mic.test.tsx`](../../examples/test/mic.test.tsx):
 
@@ -290,6 +290,7 @@ From [`test/mic.test.tsx`](../../examples/test/mic.test.tsx):
     const live = await startedWith(true);
     await live.key(0, 0).hold();
     expect(live.fired).toEqual([{ action: "mute" }]);
+    expect(live.key(0, 0).shows).toEqual(<Icon name="mic-slash" color="#ffffff" glow={0} label="muted" />);
   });
 ```
 
