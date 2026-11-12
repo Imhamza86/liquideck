@@ -1,7 +1,9 @@
 /** Activation must validate the slot cache at its asynchronous handoff boundaries, before acknowledging a replacement. */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
@@ -77,7 +79,7 @@ function command(root: string, args: string[]): Promise<{ code: number | null; s
 }
 
 /** The recording seam has no SDK, hardware, app installation or source access. */
-async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>, packFixture?: (deckModule: string, outDir: string) => Promise<unknown>) {
+async function installed(beforeShell?: (path: string, root: string) => Promise<void>, prepare?: (root: string) => Promise<void>, packFixture?: (deckModule: string, outDir: string) => Promise<unknown>, mountFirst = true) {
   // Retain generated project sources inside the worktree's ignored test area.
   const temporary = new URL("../../../../temp/", import.meta.url).pathname;
   await mkdir(temporary, { recursive: true });
@@ -121,11 +123,14 @@ async function installed(beforeShell?: (path: string, root: string) => Promise<v
   const events = listeners;
   if (events === undefined) throw new Error("Shell must listen before mounting.");
   const slot: SlotAppearance = { slot: "owned-key", kind: "key", deviceId: "sentinel", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
-  events.slotAppeared(slot);
-  await until(() => { expect(images).toHaveLength(1); });
-  events.keyDown(slot.slot);
-  events.keyUp(slot.slot);
-  await until(() => { expect(svg(images.at(-1)?.image)).toContain(">1<"); });
+  // A shell started with no installed slot has mounted nothing yet.
+  if (mountFirst) {
+    events.slotAppeared(slot);
+    await until(() => { expect(images).toHaveLength(1); });
+    events.keyDown(slot.slot);
+    events.keyUp(slot.slot);
+    await until(() => { expect(svg(images.at(-1)?.image)).toContain(">1<"); });
+  }
   return {
     root, module, out, config, oldId, images, alerts, pageRequests, logs, events, slot, shell,
     onLog(callback: (line: string) => void) { onLog = callback; },
@@ -2582,4 +2587,153 @@ it("answers an unchanged re-push with its own refusal when a profile fault's rec
     expect(response?.reason).toMatch(/matching profile layout/);
   });
   expect(injected).toBe(true);
+}, 30_000);
+
+/** Make a running worker beat into a file, so a test can see that it has been terminated. */
+async function beating(worker: string, beat: string): Promise<void> {
+  const code = await readFile(worker, "utf8");
+  await writeFile(worker, `
+    import { writeFileSync as beatWrite } from 'node:fs';
+    let beats = 0;
+    setInterval(() => { beatWrite(${JSON.stringify(beat)}, String(beats++)); }, 5);
+    ${code}`);
+}
+
+it("records, logs, reports and retires a deck that crashed during a hand-over whose candidate is then refused (predecessor crash lost on refused hand-over)", async () => {
+  const beat = join(tmpdir(), `liquideck-beat-${randomUUID()}`);
+  cleanup.push(() => rm(beat, { force: true }));
+  const p = await installed(async (worker, root) => { await crashableWorker(worker, root); await beating(worker, beat); });
+  const candidateId = await candidateBuild(p, "CANDIDATE");
+  const gate = join(p.root, "release-replayed");
+  cleanup.push(() => writeFile(gate, "release"));
+  await holdWorker(join(p.config.folder, candidateId, "worker.js"), "replayed", gate);
+  const held = barrier();
+  p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  await writeCurrent(p.config.folder, candidateId);
+  const pushed = await request(p.config.folder, candidateId);
+  // The candidate has mounted, so the accepted deck is detached and awaits
+  // restoration; it crashes only now, while it is no longer the active deck.
+  await held.ready;
+  await crashWhileBusy(p);
+  // An incompatible slot then refuses the candidate.
+  p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
+  await writeFile(gate, "release");
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "refused" });
+  });
+  // The crash is logged, reported as the status of the deck that crashed, and
+  // the crashed worker is terminated.
+  await until(() => { expect(p.logs).toContain("SENTINEL_CRASH"); });
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused", reason: "SENTINEL_CRASH" }); });
+  // A terminated worker no longer beats; a live one changes the file between polls.
+  let last: string | undefined;
+  await until(async () => {
+    const now = await readFile(beat, "utf8");
+    const unchanged = now === last;
+    last = now;
+    expect(unchanged).toBe(true);
+  });
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+}, 60_000);
+
+it("does not load a first deck that failed to load again on a slot change (failed first deck loaded again)", async () => {
+  const gate = join(tmpdir(), `liquideck-first-load-${randomUUID()}`);
+  cleanup.push(() => rm(gate, { force: true }));
+  const p = await installed(async worker => {
+    const code = await readFile(worker, "utf8");
+    await writeFile(worker, `
+      import { parentPort as loadPort } from 'node:worker_threads';
+      import { access as loadAccess } from 'node:fs/promises';
+      import { setTimeout as loadWait } from 'node:timers/promises';
+      loadPort.postMessage({ type: 'log', level: 'info', line: 'FIRST_LOADING' });
+      while (!(await loadAccess(${JSON.stringify(gate)}).then(() => true, () => false))) await loadWait(1);
+      throw new Error('SENTINEL_FIRST_LOAD_FAILURE');
+      ${code}`);
+  }, undefined, undefined, false);
+  const loads = (): number => p.logs.filter(line => line.includes("FIRST_LOADING")).length;
+  const loading = barrier();
+  p.onLog(line => { if (line.includes("FIRST_LOADING")) loading.release(); });
+  // The first slot starts the first deck's mount, which waits at the gate.
+  p.events.slotAppeared(p.slot);
+  await loading.ready;
+  // Slot changes while it mounts clear the shell's note of the selection.
+  p.events.slotDisappeared("never-appeared");
+  await writeFile(gate, "release");
+  await until(async () => {
+    const status = await statusOf(p.config.folder);
+    expect(status).toMatchObject({ id: p.oldId, state: "refused" });
+    expect(status?.reason).toContain("SENTINEL_FIRST_LOAD_FAILURE");
+  });
+  // The deck now waits for a push: later slot changes never load it again.
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotAppeared(p.slot);
+  await settled(p.config.folder, "f".repeat(64));
+  expect(loads()).toBe(1);
+}, 30_000);
+
+it("gives a request published after the selection's acknowledgement was stamped its own fresh response (guard: answer predates request)", async () => {
+  const p = await installed();
+  const candidateId = await candidateBuild(p, "CANDIDATE");
+  // Hold the candidate's running record after its timestamp is taken, so a
+  // request can be created later than the acknowledgement it overlaps.
+  let armed = true;
+  let stamped = "";
+  const held = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = async (path, data) => {
+    if (!armed || !String(path).startsWith(join(p.config.folder, "status.json.")) || typeof data !== "string") return;
+    const status = JSON.parse(data) as { id: string; at: string };
+    if (status.id !== candidateId) return;
+    armed = false;
+    stamped = status.at;
+    held.release();
+    await release.ready;
+  };
+  await writeCurrent(p.config.folder, candidateId);
+  await held.ready;
+  await until(() => { expect(new Date().toISOString() > stamped).toBe(true); });
+  const pushed = await request(p.config.folder, candidateId);
+  release.release();
+  // The acknowledgement predates this request, so it cannot answer it: the
+  // push must be given a fresh acknowledgement instead of waiting forever.
+  await until(async () => {
+    const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
+    expect(response).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "running" });
+    expect(response !== undefined && response.at >= pushed.at).toBe(true);
+  });
+}, 30_000);
+
+it("gives a request first seen after the selection was answered its own fresh acknowledgement (guard: selection scan only)", async () => {
+  const p = await installed();
+  const candidateId = await candidateBuild(p, "CANDIDATE");
+  // Hold the request's write after its timestamp is taken, so the pointer
+  // change is handled and answered before the request becomes visible.
+  const record: PushRequest = { id: candidateId, at: new Date().toISOString() };
+  let armed = true;
+  const held = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  fileGate.beforeWrite = async path => {
+    if (!armed || !String(path).startsWith(join(p.config.folder, "request.json."))) return;
+    armed = false;
+    held.release();
+    await release.ready;
+  };
+  await writeCurrent(p.config.folder, candidateId);
+  const writing = writeJson(join(p.config.folder, "request.json"), record);
+  await held.ready;
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: candidateId, state: "running" }); });
+  const earlier = await statusOf(p.config.folder);
+  if (earlier === undefined) throw new Error("The selection must have been acknowledged.");
+  await until(() => { expect(new Date().toISOString() > earlier.at).toBe(true); });
+  release.release();
+  await writing;
+  // That earlier acknowledgement was made without seeing this request. The
+  // request gets one of its own, stamped after the earlier one.
+  await until(async () => {
+    const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
+    expect(response).toMatchObject({ id: candidateId, requestAt: record.at, state: "running" });
+    expect(response !== undefined && response.at > earlier.at).toBe(true);
+  });
 }, 30_000);

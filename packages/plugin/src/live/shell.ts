@@ -298,6 +298,13 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** The accepted worker remains alive on profile refusal; restored evidence must earn a fresh replay acknowledgement. */
   let refusedProfile: DeckWorker | undefined;
   let active: DeckWorker | undefined;
+  /**
+   * The accepted deck and build a hand-over in progress has detached, until
+   * the hand-over commits or rolls back. Its failure is neither the active
+   * deck's nor a later request's: it is still reported and retired, whether
+   * the candidate then replaces it or is refused.
+   */
+  let detached: { readonly worker: DeckWorker; readonly id: string } | undefined;
   /** The generation whose running acknowledgement committed; it can never roll back to a predecessor. */
   let accepted: DeckWorker | undefined;
   /** Failure reporting shares the scan queue, so it cannot overwrite a newer push's acknowledgement. */
@@ -569,7 +576,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
 
   /** Own a failed accepted worker before detaching its surface, then report it before the next request. */
   function workerFailed(error: Error, source: DeckWorker): void {
-    if (stopped || source !== active || source !== accepted || activeId === undefined) return;
+    if (stopped) return;
+    if (source === detached?.worker) {
+      retiring.add(source);
+      failedGeneration = { source, id: detached.id, reason: error.message };
+      enqueue();
+      return;
+    }
+    if (source !== active || source !== accepted || activeId === undefined) return;
     retiring.add(source);
     failedGeneration = { source, id: activeId, reason: error.message };
     waitingFor = "push";
@@ -662,6 +676,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false };
     /** A detached predecessor may cache progress whose dropped output must be reconstructed on restoration. */
     let predecessorDetached = false;
+    /** Slot events during the attempt clear this; a deck left waiting for a push must not be reselected by them. */
+    const observedBefore = observedCurrent;
     preparing = stage;
     let committed = false;
     const isCommitted = (): boolean => committed;
@@ -696,6 +712,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // worker is kept alive until commitment so refusal can restore its state.
       active = candidate;
       predecessorDetached = true;
+      if (previous !== undefined && previousId !== undefined) detached = { worker: previous, id: previousId };
       while (!isCommitted()) {
         validateAppearances();
         const version = appearanceVersion;
@@ -737,6 +754,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         });
       }
     } catch (error) {
+      detached = undefined;
       // Publication is the irreversible boundary. Cleanup or later faults
       // must never restore a predecessor after that generation was accepted.
       if (isCommitted()) { options.log(`Accepted deck cleanup failed: ${String(error)}`); }
@@ -785,6 +803,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             await retire(predecessor);
           }
         }
+        // Slot changes during the attempt cleared the note of this selection.
+        // With no deck to fall back to, the selection now waits for a push, so
+        // the note must stand again or the next scan would load it afresh.
+        if (active === undefined && waitingFor === "push") observedCurrent = observedBefore;
         if (previousId !== undefined && await readCurrent(options.folder) === id) {
           await writeCurrent(options.folder, previousId);
           observedCurrent = previousId;
@@ -826,6 +848,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // starts before the grace wait so shutdown can cancel it and join cleanup.
     // Post-commit cleanup never retires the active worker: only a predecessor
     // this activation detached is retired, never one re-acknowledged in place.
+    detached = undefined;
     if (isCommitted() && predecessorDetached && previous !== undefined) {
       retiring.add(previous);
       await previous.settle(shutdown.signal);
