@@ -189,7 +189,7 @@ async function discardStaging(staging: string, release: (() => Promise<void>) | 
  *
  * @param options - The user's module, output directory and profile name.
  * @returns The complete immutable build, its profile description and producer ownership to release after the caller's work ends.
- * @throws Error when bundling or describing the deck fails.
+ * @throws Error when bundling or describing the deck fails, or the deck has no pages.
  *
  * @internal
  */

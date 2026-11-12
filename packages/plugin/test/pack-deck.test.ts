@@ -7,9 +7,11 @@
  * @see https://docs.elgato.com/streamdeck/sdk/references/manifest
  * @see https://docs.elgato.com/streamdeck/sdk/guides/profiles
  */
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { strFromU8, unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -136,6 +138,22 @@ describe("packDeck", () => {
     const built = (JSON.parse(await readFile(join(config.folder, current, "build.json"), "utf8")) as { profileKey: unknown }).profileKey;
     expect(shell).toEqual(stamped);
     expect(built).toEqual(stamped);
+  });
+
+  it("refuses to start from a malformed bin/live.json, naming the file and the remedy", async () => {
+    // Runs the packed entry itself, so the check is proven to sit on the real startup path.
+    const copy = await mkdtemp(join(tmpdir(), "liquideck-startup-"));
+    try {
+      await cp(result.stageDir, copy, { recursive: true });
+      const config = JSON.parse(await readFile(join(copy, "bin", "live.json"), "utf8")) as { folder: string; profileKey: object };
+      await writeFile(join(copy, "bin", "live.json"), JSON.stringify({ ...config, profileKey: { ...config.profileKey, pageCount: 0 } }));
+      // The Elgato SDK catches an uncaught startup error and records it in the plugin's own log, so the log is the evidence.
+      await promisify(execFile)(process.execPath, [join(copy, "bin", "plugin.js")], { cwd: copy, timeout: 20_000 });
+      const logs = await Promise.all((await readdir(join(copy, "logs"))).map((name) => readFile(join(copy, "logs", name), "utf8")));
+      expect(logs.join("\n")).toMatch(/bin\/live\.json is malformed.*pack and install the deck again/s);
+    } finally {
+      await rm(copy, { recursive: true, force: true });
+    }
   });
 
   it("refuses a deck with no pages at the command line, since no profile could describe it", async () => {
