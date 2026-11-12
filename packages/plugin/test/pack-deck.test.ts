@@ -123,6 +123,21 @@ describe("packDeck", () => {
     expect(Object.keys(encoder?.Actions ?? {})).toHaveLength(6);
   });
 
+  it("installs the shell with the same profile key the generated profile stamps on its placements", async () => {
+    const entries = unzipSync(new Uint8Array(await readFile(join(result.stageDir, `${result.profilePath}.streamDeckProfile`))));
+    const manifestPath = Object.keys(entries).find((path) => /^Profiles\/[^/]+\.sdProfile\/manifest\.json$/.test(path)) ?? "";
+    const manifest = JSON.parse(strFromU8(entries[manifestPath] ?? new Uint8Array())) as { Pages: { Pages: string[] } };
+    const first = `${manifestPath.slice(0, -"manifest.json".length)}Profiles/${(manifest.Pages.Pages[0] ?? "").toUpperCase()}/manifest.json`;
+    const page = JSON.parse(strFromU8(entries[first] ?? new Uint8Array())) as { Controllers: { Type: string; Actions: Record<string, { Settings: { profileKey: unknown } }> | null }[] };
+    const stamped = page.Controllers.find((controller) => controller.Type === "Keypad")?.Actions?.["0,0"]?.Settings.profileKey;
+    const config = JSON.parse(await readFile(join(result.stageDir, "bin", "live.json"), "utf8")) as { folder: string; profileKey: unknown };
+    const shell = config.profileKey;
+    const current = (await readFile(join(config.folder, "current"), "utf8")).trim();
+    const built = (JSON.parse(await readFile(join(config.folder, current, "build.json"), "utf8")) as { profileKey: unknown }).profileKey;
+    expect(shell).toEqual(stamped);
+    expect(built).toEqual(stamped);
+  });
+
   it("refuses a module whose default export is not a deck", async () => {
     const other = await mkdtemp(join(tmpdir(), "liquideck-pack-"));
     try {

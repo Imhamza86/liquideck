@@ -9,6 +9,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import type { DeckDescription } from "@liquideck/core";
+
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
  * Installed appearances must carry their generated profile key as well as a
  * physical page index. Earlier fixed shells cannot learn this validation, fresh
@@ -35,6 +37,34 @@ export interface ProfileKey {
   readonly pageCount: number;
   /** The profile name the manifest declares. */
   readonly name: string;
+}
+
+/** The one definition of a deck's installed profile key.
+ * The generated profile stamps it into every placement and the build records it
+ * for the shell, so the two can only agree when they come from here.
+ *
+ * @param deck - The deck whose physical layout the profile fixes.
+ * @param name - The profile name the manifest declares.
+ * @returns The key identifying that layout.
+ *
+ * @internal
+ */
+export function profileKeyOf(deck: DeckDescription, name: string): ProfileKey {
+  return { deviceType: deck.device.type, pageCount: deck.pages.length, name };
+}
+
+/** Whether untrusted installed configuration is a well-formed profile key: an integer device type,
+ * a positive integer page count and a string name. The shell's own key is checked once with this
+ * where it is fixed at startup; appearances are then compared against it without re-validating it.
+ *
+ * @internal
+ */
+export function isProfileKey(value: unknown): value is ProfileKey {
+  if (typeof value !== "object" || value === null) return false;
+  const { deviceType, pageCount, name } = value as Record<string, unknown>;
+  return typeof deviceType === "number" && Number.isInteger(deviceType)
+    && typeof pageCount === "number" && Number.isInteger(pageCount) && pageCount >= 1
+    && typeof name === "string";
 }
 
 /** Metadata carried by every immutable deck build.
