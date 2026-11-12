@@ -13,7 +13,7 @@ import type { DeckDescription } from "@liquideck/core";
 import { build } from "esbuild";
 
 import { buildDeck, type DeckBuild } from "../live/build-deck.js";
-import { writeCurrent, writeJson } from "../live/live-folder.js";
+import { writeCurrent, writeJson, type ShellConfig } from "../live/live-folder.js";
 
 import { KEY_ACTION_NAME, KEY_ACTION_UUID, PLUGIN_NAME, PLUGIN_UUID, buildManifest, profilePath } from "../manifest.js";
 import { generateDeckProfile } from "../deck-profile.js";
@@ -67,7 +67,7 @@ const RUNTIME_ENTRY = fileURLToPath(new URL("../plugin.js", import.meta.url));
  *
  * @param options - The deck module, output directory and profile name.
  * @returns The paths written and the deck's description.
- * @throws Error when the module's default export is not a deck made by `defineDeck`.
+ * @throws Error when the module's default export is not a deck made by `defineDeck`, or the deck has no pages.
  */
 export async function packDeck(options: PackDeckOptions): Promise<PackDeckResult> {
   const live = await buildDeck(options);
@@ -96,7 +96,8 @@ export async function packInstallable(options: PackDeckOptions, live: DeckBuild)
   const bin = join(stage.dir, "bin");
 
   const deck = live.deck;
-  await writeJson(join(bin, "live.json"), { folder: live.folder, profileKey: live.profileKey });
+  const shellConfig: ShellConfig = { folder: live.folder, profileKey: live.profileKey };
+  await writeJson(join(bin, "live.json"), shellConfig);
   await build({
     entryPoints: [RUNTIME_ENTRY], outfile: join(bin, "plugin.js"),
     bundle: true, platform: "node", format: "esm", target: "node24",
