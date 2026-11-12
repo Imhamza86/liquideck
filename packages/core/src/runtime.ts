@@ -50,7 +50,7 @@
 import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { isMoving, nextMotionStart } from "./draw/motion.js";
+import { holdsAnimation, isMoving, nextMotionStart } from "./draw/motion.js";
 import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
@@ -545,6 +545,12 @@ interface ContainerInstance {
 type ControlAt = { readonly kind: "placed"; readonly key: Key } | { readonly kind: "contained"; readonly showing: ContentScope };
 
 /** Whether two places hold the same control, as {@link ControlAt} says. */
+/** The earlier of two optional moments; `undefined` when neither is set. */
+function earliest(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  return b === undefined || a <= b ? a : b;
+}
+
 function sameControl(a: ControlAt, b: ControlAt): boolean {
   switch (a.kind) {
     case "placed":
@@ -949,8 +955,7 @@ class Running {
    * The earliest moment after the exact clock at which something falls due,
    * if any. A container on the page showing whose `shows` read the clock
    * makes the next beat due: it closes, or opens, on the beat its answer
-   * changes, whether or not anything is drawn then. An animation in view
-   * that has not started makes its start due, so motion begins on time.
+   * changes, whether or not anything is drawn then.
    */
   private nextDue(): number | undefined {
     let next: number | undefined;
@@ -960,18 +965,27 @@ class Running {
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
-    // A still tree holding an animation that has not begun makes its start due: the surface must draw as motion begins.
-    const clockDate = new Date(this.clock);
-    for (const { styled, layer } of this.controlsInView()) {
-      consider(nextMotionStart(styled, clockDate));
-      consider(nextMotionStart(layer, clockDate));
-    }
     // A stopped deck fetches and connects nothing, so no fetch or reconnection of it is due.
     if (!this.stopped) {
       for (const state of this.sourceStates.values()) {
         consider(state.nextPollAt);
         consider(state.nextConnectAt);
       }
+    }
+    return next;
+  }
+
+  /**
+   * The earliest moment after the exact clock at which an animation in the
+   * trees last drawn starts. It reads those trees and runs no deck code, so
+   * asking when the surface should next draw never runs a `show` or a style.
+   */
+  private nextAnimationStart(): number | undefined {
+    const now = new Date(this.clock);
+    let next: number | undefined;
+    for (const { styled, layer } of this.rendered.values()) {
+      next = earliest(next, nextMotionStart(styled, now));
+      next = earliest(next, nextMotionStart(layer, now));
     }
     return next;
   }
@@ -1784,7 +1798,8 @@ class Running {
       const id = controlId(control);
       const last = this.rendered.get(id);
       const moves = isMoving(styled, now) || isMoving(layer, now);
-      const at = moves ? movingAt : undefined;
+      // A still tree holding an animation is drawn at the clock too: its animation may hold its second end.
+      const at = moves || holdsAnimation(styled) || holdsAnimation(layer) ? movingAt : undefined;
       let image: string;
       if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
       else {
@@ -1951,7 +1966,7 @@ class Running {
       replugged: () => { self.replugged(); },
       advanceTo: (moment) => { self.advanceTo(moment); },
       nextDue: () => {
-        const next = self.nextDue();
+        const next = earliest(self.nextDue(), self.nextAnimationStart());
         return next === undefined ? undefined : new Date(next);
       },
       nextFetch: (source) => {

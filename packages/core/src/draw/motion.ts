@@ -79,9 +79,10 @@ export function isMoving(tree: Node | null, now: Date): boolean {
 
 /**
  * The earliest moment after `now` at which an animation in a tree that is
- * holding an end starts moving: a one-shot at its `start`, a periodic one
- * with a `start` still ahead at that `start`. An animation already moving,
- * or one that never starts, has no such moment.
+ * holding an end starts: a one-shot at its `start` (a zero-length one jumps
+ * to its second end there, so it starts too), a periodic one with a `start`
+ * still ahead at that `start`. An animation already under way, or one that
+ * never starts, has no such moment.
  *
  * @param tree - A finished tree, or `null`.
  * @param now - The deck clock.
@@ -90,7 +91,7 @@ export function isMoving(tree: Node | null, now: Date): boolean {
 export function nextMotionStart(tree: Node | null, now: Date): number | undefined {
   if (tree === null) return undefined;
   let next: number | undefined;
-  if (tree.type === "animate" && tree.start !== undefined && (tree.period !== undefined && tree.period > 0 ? true : tree.duration !== undefined && tree.duration > 0)) {
+  if (tree.type === "animate" && tree.start !== undefined && (tree.period !== undefined && tree.period > 0 ? true : tree.duration !== undefined)) {
     const start = snapToBeat(tree.start).getTime();
     if (start > now.getTime()) next = start;
   }
@@ -100,4 +101,18 @@ export function nextMotionStart(tree: Node | null, now: Date): number | undefine
     if (at !== undefined && (next === undefined || at < next)) next = at;
   }
   return next;
+}
+
+/**
+ * Whether a tree holds an `animate` node at all, moving or not. A tree that
+ * does is drawn at the clock even while still, because a finished or just
+ * started animation holds an end other than the first.
+ *
+ * @param tree - A finished tree, or `null`.
+ * @returns True when some node in it is an `animate` node.
+ */
+export function holdsAnimation(tree: Node | null): boolean {
+  if (tree === null) return false;
+  if (tree.type === "animate") return true;
+  return (tree.children ?? []).some((child) => typeof child !== "string" && holdsAnimation(child));
 }

@@ -317,6 +317,20 @@ describe("frames", () => {
     expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
   });
 
+  // Question #328: a zero-length one-shot changes the pose at its start (first end to second end),
+  // though it never moves, so its start must wake the surface to draw the new pose.
+  it("wake at the start of a zero-length one-shot animation, and draw the pose it jumps to", () => {
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const { time, app } = host(oneKey(key({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("x")] }) })), {});
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1 + FRAME_MS);
+    const drawn = app.imageCommands.slice(before);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]?.slot).toBe(app.slotAt(KEY_0_0));
+  });
+
   it("wake for what next falls due when nothing moves, and draw it then", () => {
     /** When the note set by the tap expires: 5 s after the tap, once the test knows when that is. */
     let expiresAt = 0;
