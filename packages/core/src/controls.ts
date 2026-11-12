@@ -34,11 +34,14 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * landed, a message, or the clock. So a key whose `down` changes its own
  * data can still tell at release what it showed: a push-to-talk mic goes
  * live on `down`, and its `tap` mutes only a mic that was already live. A
- * release with no down, or one where another key now sits, is given what
- * the key reads at the release. A key a container lays is the key pressed
- * for as long as the container shows the same item, though content that is
- * a function of the view builds it anew. When `read` throws at the down, the
- * press is refused there, and its release does nothing.
+ * release with no down, or one where another key now sits, is the press of
+ * the key there now, given what it reads at the release. In a container's
+ * area, a release while the container is still in the same showing (it has
+ * not closed, nor turned to another item) finishes the press of the key
+ * pressed, on that key's own reading, though the content has since built the
+ * key anew or laid another key there. When `read` throws at the down, the
+ * press is refused there, and the release of that key does nothing: no
+ * `tap`, `hold` or `up`.
  *
  * A key whose presses send a message to UI state, or are functions (which
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
@@ -84,7 +87,7 @@ export interface KeySpec<It> {
    * same reading as this, from before anything this does changes the data.
    */
   readonly down?: Press<It>;
-  /** The key came up: on every release, after its `tap` or `hold`, given what `read` returned at the down. */
+  /** The key came up: on every release of a press whose down could read, after its `tap` or `hold`, given what `read` returned at the down. */
   readonly up?: Press<It>;
 }
 
@@ -105,8 +108,9 @@ export interface Key {
  * `press` and `hold` are given what `read` returned when the dial went down,
  * the slice the user pressed, even when the data changed before the release
  * (a fetch that landed, a message, the clock). A release with no down is
- * given what the dial reads at the release. `turn` and `tap` are given what
- * it reads as they happen.
+ * given what the dial reads at the release. When `read` throws at the down,
+ * the press is refused there, and its release does nothing: no `press` or
+ * `hold`. `turn` and `tap` are given what it reads as they happen.
  *
  * @typeParam It - What `read` returns: `show`, `turn` and the presses are
  * given it. Without `read`, it is `undefined`.

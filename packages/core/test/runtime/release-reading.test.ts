@@ -232,6 +232,77 @@ describe("a key a container builds from the view, whose keys are built anew when
     running.keyUp(0, 0);
     expect(seen(world)).toEqual(["second's reading"]);
   });
+
+  it("finishes the press of the key pressed, on its own reading, when its down made the content lay another key there", () => {
+    const editing = state({ initial: false, on: { edit: () => true } });
+    const viewing = key({ read: () => 42, show: () => label("view"), down: editing.edit(), tap: (n) => saw(`view tap ${String(n)}`), up: (n) => saw(`view up ${String(n)}`) });
+    const edit = key({ read: () => ({ title: "draft" }), show: () => label("edit"), tap: (it) => saw(`edit tap ${it.title.toUpperCase()}`), up: (it) => saw(`edit up ${it.title}`) });
+    const note = container({ area: { rows: 1, columns: 1 }, shows: () => "note", content: () => (view) => [view.state(editing) ? edit : viewing] });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, note)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual(["edit"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["view tap 42", "view up 42"]);
+    // The next press is the key the container lays now, on its own reading.
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["view tap 42", "view up 42", "edit tap DRAFT", "edit up draft"]);
+  });
+
+  it("finishes the press of the key pressed when its down left the content no key at that place", () => {
+    const gone = state({ initial: false, on: { go: () => true } });
+    const leaving = key({ read: () => "leaving's reading", show: () => label("leaving"), down: gone.go(), tap: (it) => saw(it) });
+    const shrinking = container({ area: { rows: 1, columns: 1 }, shows: () => "list", content: () => (view) => (view.state(gone) ? [] : [leaving]) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, shrinking)])] }));
+    running.keyDown(0, 0);
+    expect(running.key(0, 0).texts).toEqual([]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["leaving's reading"]);
+  });
+
+  it("gives the key at the release what it reads at the release when another page's container, showing the same item, now sits there", async () => {
+    const twoPages = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, levelRow(builtFrom))]), page("second", [at(0, 0, levelRow(builtFrom))])] });
+    const { running, world } = mount(twoPages);
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    running.perform(showPage("second"));
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap 3", "up 3"]);
+  });
+
+  it("counts one container placed on two pages as two controls, so a release on the other page reads afresh", async () => {
+    const row = levelRow(builtFrom);
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, row)]), page("second", [at(0, 0, row)])] }));
+    running.keyDown(0, 0);
+    world.answer(level, { n: 3 });
+    await flush();
+    running.perform(showPage("second"));
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap 3", "up 3"]);
+  });
+
+  it("gives the key at the release what it reads at the release when the container closed and showed the same item again, since that is another showing", () => {
+    const shown = state({ initial: "a", on: { close: () => undefined, open: () => "a" } });
+    let showings = 0;
+    const reopening = container({
+      area: { rows: 1, columns: 1 },
+      shows: (view) => view.state(shown),
+      content: (item) => {
+        showings += 1;
+        const showing = showings;
+        return [key({ read: () => `showing ${String(showing)} of ${item}`, show: () => label(`showing ${String(showing)}`), tap: (it) => saw(it) })];
+      },
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, reopening)])] }));
+    running.keyDown(0, 0);
+    running.perform(shown.close());
+    expect(running.key(0, 0).texts).toEqual([]);
+    running.perform(shown.open());
+    expect(running.key(0, 0).texts).toEqual(["showing 2"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["showing 2 of a"]);
+  });
 });
 
 describe("a press whose read throws at the down", () => {
@@ -273,6 +344,38 @@ describe("a press whose read throws at the down", () => {
     running.keyDown(0, 0);
     running.keyUp(0, 0);
     expect(seen(world)).toEqual(["ok"]);
+  });
+
+  it("refuses only the key that could not read: a release where another key now sits reads that key and performs", () => {
+    const { at: reading, read } = breakable();
+    const refusing = key({ read, show: () => label("k"), tap: (it) => saw(it) });
+    const other = key({ read: () => "other's reading", show: () => label("other"), tap: (it) => saw(it), up: (it) => saw(`up ${it}`) });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, refusing)]), page("second", [at(0, 0, other)])] }));
+    reading.broken = true;
+    expect(() => { running.keyDown(0, 0); }).toThrow("no reading");
+    running.perform(showPage("second"));
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["other's reading", "up other's reading"]);
+  });
+
+  it("stays refused at the release though the read works again by then, while the key shows what it reads now", () => {
+    const fault = state({ initial: false, on: { set: (_: boolean, { payload }: Message<boolean>) => payload } });
+    const faulty = key({
+      read: (view) => {
+        if (view.state(fault)) throw new Error("no reading");
+        return "ok";
+      },
+      show: (it) => label(it),
+      tap: (it) => saw(it),
+      up: (it) => saw(`up ${it}`),
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, faulty)])] }));
+    running.perform(fault.set(true));
+    expect(() => { running.keyDown(0, 0); }).toThrow("no reading");
+    running.perform(fault.set(false));
+    expect(running.key(0, 0).texts).toEqual(["ok"]);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
   });
 });
 
@@ -332,6 +435,24 @@ describe("a second down with no up between", () => {
     running.perform(showPage("first"));
     running.keyUp(0, 0);
     expect(seen(world)).toEqual(["tap 3", "up 3"]);
+  });
+
+  it("replaces the first down's time with its own, so a key released straight after the second down is tapped", async () => {
+    const { running, world } = await mountedAt(3);
+    running.keyDown(0, 0);
+    advance(running, HOLD_MS);
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap 3", "up 3"]);
+  });
+
+  it("replaces the first down's time with its own, so a dial released straight after the second down is pressed", async () => {
+    const { running, world } = await mountedAt(3);
+    running.dialDown(1);
+    advance(running, HOLD_MS);
+    running.dialDown(1);
+    running.dialUp(1);
+    expect(seen(world)).toEqual(["press 3"]);
   });
 });
 

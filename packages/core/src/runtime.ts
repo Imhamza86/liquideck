@@ -229,17 +229,19 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left. A place with no key does nothing.
-   * @throws Error after `stop`, when the key has a `down`, whatever it returns; when it has a `down`, `tap`, `hold` or `up`, what its `read` throws, which refuses the whole press, so its release performs nothing; for what it can throw otherwise, see {@link MountedDeck}.
+   * @throws Error after `stop`, when the key has a `down`, whatever it returns; when it has a `down`, `tap`, `hold` or `up`, what its `read` throws, which refuses the whole press, so the release of that key performs nothing; for what it can throw otherwise, see {@link MountedDeck}.
    */
   keyDown(row: number, column: number): void;
   /**
    * The key came up: a tap when it was down for less than `HOLD_MS` on the
    * deck clock, else a hold, then its `up`, each given what the key read at
    * its down, whatever changed since. A release with no down is a tap, and
-   * it and a release where another key now sits are given what the key reads
-   * now. A key a container lays is the key pressed while the container shows
-   * the same item, though it may have built the key anew. A release whose
-   * down could not read performs nothing: the down's refusal was the press's.
+   * it and a release where another key now sits are the presses of the key
+   * there now, given what it reads now. In a container's area, a release
+   * while the container is in the same showing as at the down performs the
+   * presses of the key pressed, on its reading, though the content has since
+   * built it anew or laid another key there. A release of the key whose down
+   * could not read performs nothing: the down's refusal was the press's.
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
@@ -513,16 +515,19 @@ interface ContainerInstance {
  * from another that sits there now. "The same control" is:
  *
  * - for a key placed on a page, that key, whichever page shows it;
- * - for a key a container lays, the same container showing the same item
- *   (the place, kept with the down, fixes the cell of its area). The key
- *   object will not do there: a container whose content is a function of the
- *   view builds new keys whenever what that function read changes, and they
- *   are still the control the user pressed;
+ * - for a place a container covers, the same showing of that container: one
+ *   opening of it, from its content running for an item to its closing
+ *   (the place, kept with the down, fixes the cell of its area). A container
+ *   that closes and shows the same item again is another showing, and one
+ *   container placed on two pages is two. The key the content lays there
+ *   does not decide it: content that is a function of the view builds new
+ *   keys whenever what it read changes, or lays another key, and the place
+ *   is still the control the user pressed;
  * - for a dial, the dial of that number, which is the same for the whole run.
  */
 type ControlAt =
   | { readonly kind: "placed"; readonly key: Key }
-  | { readonly kind: "contained"; readonly container: ContainerInstance; readonly item: string | number }
+  | { readonly kind: "contained"; readonly showing: ContentScope }
   | { readonly kind: "dial"; readonly number: DialNumber };
 
 /** Whether two places hold the same control, as {@link ControlAt} says. */
@@ -531,16 +536,19 @@ function sameControl(a: ControlAt, b: ControlAt): boolean {
     case "placed":
       return b.kind === "placed" && a.key === b.key;
     case "contained":
-      return b.kind === "contained" && a.container === b.container && a.item === b.item;
+      return b.kind === "contained" && a.showing === b.showing;
     case "dial":
       return b.kind === "dial" && a.number === b.number;
   }
 }
 
-/** A key found at a place, and which control it is there. */
-interface FoundKey {
-  readonly key: Key;
+/**
+ * The control at a key's place, and the key it lays there now: `undefined`
+ * only where a container's showing lays no key at that cell.
+ */
+interface FoundControl {
   readonly at: ControlAt;
+  readonly key: Key | undefined;
 }
 
 /**
@@ -550,6 +558,14 @@ interface FoundKey {
  */
 interface DownReading {
   readonly control: ControlAt;
+  /**
+   * The key pressed, for a key's down: while the same control sits at the
+   * place, its release performs this key's presses, so they are given the
+   * reading of their own `read`, even where a container's content now lays
+   * another key there. `undefined` for a dial, which is one control for the
+   * whole run.
+   */
+  readonly key: Key | undefined;
   readonly result: { readonly it: unknown } | "refused";
 }
 
@@ -1441,14 +1457,14 @@ class Running {
    *
    * @returns What it read, or `undefined` when it has nothing to press.
    */
-  private readAtDown<It>(down: Down, control: ControlAt, read: ((view: View) => It) | undefined, presses: readonly (Press<It> | undefined)[], what: string): { readonly it: It } | undefined {
+  private readAtDown(down: Down, control: ControlAt, key: Key | undefined, read: ((view: View) => unknown) | undefined, presses: readonly (Press<unknown> | undefined)[], what: string): { readonly it: unknown } | undefined {
     if (presses.every((press) => press === undefined)) return undefined;
     try {
       const result = { it: this.readForPress(read, what) };
-      down.reading = { control, result };
+      down.reading = { control, key, result };
       return result;
     } catch (error: unknown) {
-      down.reading = { control, result: "refused" };
+      down.reading = { control, key, result: "refused" };
       throw error;
     }
   }
@@ -1466,17 +1482,13 @@ class Running {
   }
 
   /**
-   * What a control's release is given: what it read at its down, when the
-   * same control went down at this place; otherwise, as for a release with
-   * no down, what it reads now.
-   *
-   * @returns The reading, or `undefined` when the same control's read was
-   * refused at its down, so the release performs nothing.
+   * What a control's down kept for its release, when the same control sits
+   * at the place now (as {@link ControlAt} says); `undefined` for a release
+   * with no down, or where another control now sits, which reads afresh.
    */
-  private readAtRelease<It>(down: Down | undefined, control: ControlAt, read: ((view: View) => It) | undefined, what: string): { readonly it: It } | undefined {
+  private keptFor(down: Down | undefined, control: ControlAt | undefined): DownReading | undefined {
     const kept = down?.reading;
-    if (kept === undefined || !sameControl(kept.control, control)) return { it: this.readForPress(read, what) };
-    return kept.result === "refused" ? undefined : (kept.result as { readonly it: It });
+    return kept !== undefined && control !== undefined && sameControl(kept.control, control) ? kept : undefined;
   }
 
   /**
@@ -1582,21 +1594,20 @@ class Running {
 
   /** The key at a cell of a page: a showing container's, else the one placed there. Containers show only on the page showing. */
   private keyAt(page: string, row: number, column: number): Key | undefined {
-    return this.findKey(page, row, column)?.key;
+    return this.findControl(page, row, column)?.key;
   }
 
-  /** The key at a cell of a page, as {@link keyAt} finds it, and which control it is there. */
-  private findKey(page: string, row: number, column: number): FoundKey | undefined {
+  /** The control at a cell of a page, and the key it lays there now, as {@link keyAt} finds it; `undefined` where nothing sits. */
+  private findControl(page: string, row: number, column: number): FoundControl | undefined {
     const cell = this.cells.get(page)?.get(`${String(row)},${String(column)}`);
     if (page === this.page) {
-      const showing = cell?.containers.find((instance) => instance.item !== undefined);
-      if (showing?.item !== undefined) {
+      const showing = cell?.containers.find((instance) => instance.scope !== undefined);
+      if (showing?.scope !== undefined) {
         const index = (row - showing.row) * showing.spec.area.columns + (column - showing.column);
-        const key = this.containerKeys(showing)[index];
-        return key === undefined ? undefined : { key, at: { kind: "contained", container: showing, item: showing.item } };
+        return { at: { kind: "contained", showing: showing.scope }, key: this.containerKeys(showing)[index] };
       }
     }
-    return cell?.key === undefined ? undefined : { key: cell.key, at: { kind: "placed", key: cell.key } };
+    return cell?.key === undefined ? undefined : { at: { kind: "placed", key: cell.key }, key: cell.key };
   }
 
   // ------------------------------------------------------------ drawing
@@ -1780,27 +1791,30 @@ class Running {
     const down: Down = { at: this.clock, reading: undefined };
     this.downs.set(id, down);
     this.resolveContainers();
-    const found = this.findKey(this.page, row, column);
-    if (found === undefined) return;
+    const found = this.findControl(this.page, row, column);
+    if (found?.key === undefined) return;
     const spec: KeySpec<unknown> = controlSpec(found.key).spec;
     const what = `the key at ${this.page} ${String(row)},${String(column)}`;
-    const atDown = this.readAtDown(down, found.at, spec.read?.bind(spec), [spec.down, spec.tap, spec.hold, spec.up], what);
+    const atDown = this.readAtDown(down, found.at, found.key, spec.read?.bind(spec), [spec.down, spec.tap, spec.hold, spec.up], what);
     if (atDown !== undefined) this.pressOn(atDown.it, spec.down, what);
   }
 
   private keyUp(row: number, column: number): void {
     const down = this.takeDown(controlId({ kind: "key", row, column }));
     this.resolveContainers();
-    const found = this.findKey(this.page, row, column);
-    if (found === undefined) return;
-    const spec: KeySpec<unknown> = controlSpec(found.key).spec;
+    const found = this.findControl(this.page, row, column);
+    // While the control pressed sits here, the key pressed finishes its press on its own reading; otherwise the key here now reads afresh.
+    const kept = this.keptFor(down, found?.at);
+    const pressed = kept === undefined ? found?.key : kept.key;
+    if (pressed === undefined) return;
+    const spec: KeySpec<unknown> = controlSpec(pressed).spec;
     const release = this.wasHeld(down) ? (spec.hold ?? spec.tap) : spec.tap;
     if (release === undefined && spec.up === undefined) return;
+    if (kept?.result === "refused") return;
     const what = `the key at ${this.page} ${String(row)},${String(column)}`;
-    const atDown = this.readAtRelease(down, found.at, spec.read?.bind(spec), what);
-    if (atDown === undefined) return;
-    this.pressOn(atDown.it, release, what);
-    this.pressOn(atDown.it, spec.up, what);
+    const it = kept === undefined ? this.readForPress(spec.read?.bind(spec), what) : kept.result.it;
+    this.pressOn(it, release, what);
+    this.pressOn(it, spec.up, what);
   }
 
   private dialDown(number: DialNumber): void {
@@ -1809,7 +1823,7 @@ class Running {
     this.resolveContainers();
     const spec = this.dialSpec(number);
     if (spec === undefined) return;
-    this.readAtDown(down, { kind: "dial", number }, spec.read?.bind(spec), [spec.press, spec.hold], `the dial ${String(number)}`);
+    this.readAtDown(down, { kind: "dial", number }, undefined, spec.read?.bind(spec), [spec.press, spec.hold], `the dial ${String(number)}`);
   }
 
   private dialUp(number: DialNumber): void {
@@ -1819,9 +1833,10 @@ class Running {
     if (spec === undefined) return;
     const release = this.wasHeld(down) ? (spec.hold ?? spec.press) : spec.press;
     if (release === undefined) return;
+    const kept = this.keptFor(down, { kind: "dial", number });
+    if (kept?.result === "refused") return;
     const what = `the dial ${String(number)}`;
-    const atDown = this.readAtRelease(down, { kind: "dial", number }, spec.read?.bind(spec), what);
-    if (atDown !== undefined) this.pressOn(atDown.it, release, what);
+    this.pressOn(kept === undefined ? this.readForPress(spec.read?.bind(spec), what) : kept.result.it, release, what);
   }
 
   private dialTurn(number: DialNumber, ticks: number): void {
