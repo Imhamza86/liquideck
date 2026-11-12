@@ -30,8 +30,7 @@
  */
 
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { SecretStore } from "@liquideck/core";
 
 /**
@@ -41,9 +40,26 @@ import type { SecretStore } from "@liquideck/core";
  */
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
-/** The store's folder, under the home folder as the environment names it now. */
-function folder(): string {
-  return join(homedir(), ".config", "liquideck", "secrets");
+/**
+ * The store's folder, under the `HOME` of the environment the code runs in.
+ *
+ * This is the one place the folder is chosen, and it is not exported from
+ * the package. `HOME` is read from `process.env` rather than `os.homedir()`
+ * because a worker thread started with its own environment has that
+ * environment's `HOME` in `process.env` while `os.homedir()` still names the
+ * process's real home folder; reading the latter would let a run under a
+ * temporary `HOME` reach the user's own secrets.
+ *
+ * @throws Error when `HOME` is missing, empty or not an absolute path. The
+ * store has no folder then, and does not fall back to the real home folder
+ * or to one relative to the working directory.
+ */
+export function secretsFolder(): string {
+  const home = process.env["HOME"];
+  if (home === undefined || !isAbsolute(home)) {
+    throw new Error("The secret store needs HOME to be an absolute path to the user's home folder; it is missing, empty or relative here.");
+  }
+  return join(home, ".config", "liquideck", "secrets");
 }
 
 /** The file a secret is kept in, once its name is known to be one. */
@@ -51,7 +67,7 @@ function fileOf(name: string): string {
   if (!SECRET_NAME.test(name)) {
     throw new RangeError(`${JSON.stringify(name)} is not a secret's name: a secret's name is letters and digits, starting with a letter.`);
   }
-  return join(folder(), name);
+  return join(secretsFolder(), name);
 }
 
 /**
@@ -115,8 +131,8 @@ export async function storeSecret(name: string, value: string): Promise<void> {
   if (/[\r\n]/.test(trimmed)) {
     throw new RangeError(`The value for ${name} is more than one line; nothing was stored.`);
   }
-  await mkdir(folder(), { recursive: true, mode: 0o700 });
-  await chmod(folder(), 0o700);
+  await mkdir(secretsFolder(), { recursive: true, mode: 0o700 });
+  await chmod(secretsFolder(), 0o700);
   await writeFile(file, `${trimmed}\n`, { mode: 0o600 });
   await chmod(file, 0o600);
 }
