@@ -184,6 +184,27 @@ describe("public source inspection preserves existing evidence", () => {
     if (source === undefined || loaded.inspectSource === undefined) throw new Error("Synthetic kept source missing.");
     await expect(loaded.inspectSource(source, null, null)).rejects.toThrow(`Source "memory" has unsupported initial shape (${shape})`);
   });
+  it.each([null, 1, 3])("rejects a feed mapped with wrong retention %s at the kind/retention check", async (keep) => {
+    const fixture = await expressivenessFixture("combined");
+    await admit(fixture);
+    const raw = structuredClone(fixture.raw);
+    const feed = entries(raw).find((entry) => entry["name"] === "signal");
+    if (feed === undefined) throw new Error("Synthetic feed missing.");
+    // The real feed keeps two events. Each mutation preserves valid report
+    // shape/translation so rejection must come from its public kind/retention.
+    feed["keep"] = keep;
+    if (keep === null) {
+      const polled = entries(raw).find((entry) => entry["family"] === "omnifocus");
+      if (polled === undefined) throw new Error("Synthetic polling witness missing.");
+      feed["cadenceMs"] = polled["cadenceMs"]; feed["cadence"] = polled["cadence"];
+      feed["plan"] = { value: { op: "read", path: [] }, omitted: [], counts: [] };
+      for (const report of Object.values(object(feed["variants"])).map(object)) {
+        if (!Array.isArray(report["value"])) throw new Error("Synthetic feed sequence missing.");
+        report["value"] = report["value"][0];
+      }
+    }
+    await expect(admit(fixture, raw)).rejects.toThrow(/kind\/retention differs/);
+  });
   it("admits only stable kept initial evidence without deliveries or retention", () => {
     const valid = { purpose: "whole-deck-source-admission", at: "2026-11-02T10:40", clock: deckInstant(), kind: "kept", retained: null, delivered: 0, before: { count: 0 }, after: { count: 0 } };
     expect(parseSourceInspection(valid)).toEqual(valid);

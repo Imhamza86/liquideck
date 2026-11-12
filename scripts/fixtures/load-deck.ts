@@ -84,8 +84,10 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     `  const live = await inspectStart(probe, { at: "2026-11-02T10:40" });`,
     // Kept loads settle asynchronously. An unanswered poll stays unanswered
     // through this idempotent read; no serve, retry or clock step is introduced.
-    // Feed saturation and the existing polled/feed evidence below stay intact.
-    `  if (keep === null) {`,
+    // An initial array already identifies a feed, even if its mapping gives
+    // no retention. It must reach feed evidence and the kind/retention check;
+    // the kept-data shape diagnostic belongs only to the separate load below.
+    `  if (keep === null && !Array.isArray(reading?.value)) {`,
     `    const initial = reading?.value === undefined ? (await live.read(source)).value : reading.value;`,
     `    if (initial !== undefined) {`,
     `      if (initial === null || typeof initial !== "object" || Array.isArray(initial) || initial instanceof Date) {`,
