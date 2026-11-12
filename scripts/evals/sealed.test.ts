@@ -14,7 +14,7 @@
  */
 import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
@@ -269,10 +269,13 @@ describe("the seal's profile and environment", () => {
     await mkdir(run.project, { recursive: true });
     const work = await prepareSealedWork(run, "deck");
     const places = await sealedPlaces(work);
-    const home = homedir();
-    const root = fileURLToPath(new URL("../../", import.meta.url));
+    // Two places count as the supervisor's home: the `HOME` the suite runs under, which is everything under the user's home (`~/.ssh` and
+    // the rest) in a normal run, and the folder holding the repository, which a temporary `HOME` does not contain. Under the normal `HOME`
+    // this is at least as strict as checking `HOME` alone; under a temporary one it still covers the repository's parent.
+    const root = `${await realpath(fileURLToPath(new URL("../../", import.meta.url)))}/`;
+    const homes = [homedir(), dirname(root.slice(0, -1))];
     const files = [places.node, join(root, "package.json"), ...CHILD_MODULES.map((module) => join(root, module))];
-    const underHome = (path: string): boolean => path === home || path.startsWith(`${home}/`);
+    const underHome = (path: string): boolean => homes.some((home) => path === home || path.startsWith(`${home}/`));
     const underRun = (path: string): boolean => path === run.dir || path.startsWith(`${run.dir}/`);
     expect(places.reads.files.filter(underHome).every((file) => files.includes(file))).toBe(true);
     expect(places.reads.dirs.filter(underHome).map((dir) => dir.replace(root, "<repo>/"))).toEqual([
