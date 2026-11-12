@@ -138,6 +138,15 @@ describe("packDeck", () => {
     expect(built).toEqual(stamped);
   });
 
+  it("refuses a deck with no pages at the command line, since no profile could describe it", async () => {
+    const other = await mkdtemp(join(tmpdir(), "liquideck-pack-"));
+    try {
+      await expect(packDeck({ deckModule: new URL("./secret-deck/no-pages.ts", import.meta.url).pathname, outDir: other, profileName: "x" })).rejects.toThrow(/at least one page/);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a module whose default export is not a deck", async () => {
     const other = await mkdtemp(join(tmpdir(), "liquideck-pack-"));
     try {

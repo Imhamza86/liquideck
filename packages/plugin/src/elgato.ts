@@ -19,7 +19,7 @@
 import type { WillAppearEvent, streamDeck } from "@elgato/streamdeck";
 import type { AppListeners, SlotKind, StreamDeckApp } from "@liquideck/stream-deck-app";
 
-import { isProfileKey, type ProfileKey } from "./live/live-folder.js";
+import type { ProfileKey } from "./live/live-folder.js";
 import { SLICE_IMAGE_KEY } from "./manifest.js";
 
 /** The SDK's entry object, as `@elgato/streamdeck` exports it by default. */
@@ -87,7 +87,7 @@ function coordinatesOf(event: WillAppearEvent): { readonly row: number; readonly
 }
 
 /** A physical index authorizes routing only when its own saved settings attest to the required generated layout.
- * `expected` was validated once when the SDK was connected, so only the installed value is untrusted here. */
+ * `expected` was validated once when the shell's configuration was read (`parseShellConfig`), so only the installed value is untrusted here. */
 function pageOf(event: WillAppearEvent, expected: ProfileKey): number | undefined {
   const installed: unknown = event.payload.settings[PROFILE_KEY_SETTING];
   // A visible index alone says nothing about pages retained by an update.
@@ -120,12 +120,8 @@ function pageOf(event: WillAppearEvent, expected: ProfileKey): number | undefine
  * @param expected - The shell's required profile layout. Each visible slot must
  * attest to it through its own installed settings before routing is allowed.
  * @returns A deck the surface can host a deck on.
- * @throws When `expected` is not a well-formed profile key; the shell's own key is fixed here and refused at startup.
  */
 export function connectElgatoSdk(sdk: StreamDeck, actionUuid: string, profile: string, expected: ProfileKey): StreamDeckApp {
-  if (!isProfileKey(expected)) {
-    throw new TypeError("The shell's profile key is malformed: expected an integer device type, a positive integer page count and a name.");
-  }
   /** The SDK's handle for each visible key, by slot id, for image commands. */
   const keys = new Map<string, ImageTarget>();
   /** The SDK's handle for each visible dial, by slot id, for feedback commands. */

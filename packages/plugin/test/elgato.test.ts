@@ -64,17 +64,3 @@ it.each([
   boundary.report({ pageIndex: 0, profileKey });
   expect(boundary.slots[0]?.pageIndex).toBeUndefined();
 });
-
-it.each([
-  { deviceType: 13, pageCount: 0, name: "Sentinel" },
-  { deviceType: 13, pageCount: 1.5, name: "Sentinel" },
-  { deviceType: 13, pageCount: "3", name: "Sentinel" },
-  { deviceType: 1.5, pageCount: 3, name: "Sentinel" },
-  { deviceType: 13, pageCount: 3, name: 7 },
-  undefined, null, [],
-])("refuses at startup a shell whose own profile key is malformed %j", expected => {
-  // Bad configuration is refused once, where the key is fixed, instead of on every appearance.
-  const sdk = { actions: { onWillAppear: vi.fn() }, devices: {}, profiles: {} };
-  expect(() => connectElgatoSdk(sdk as unknown as StreamDeck, "sentinel.action", "profiles/Sentinel", expected as never)).toThrow(/profile key/);
-  expect(sdk.actions.onWillAppear).not.toHaveBeenCalled();
-});

@@ -46,11 +46,44 @@ export interface ProfileKey {
  * @param deck - The deck whose physical layout the profile fixes.
  * @param name - The profile name the manifest declares.
  * @returns The key identifying that layout.
+ * @throws When the deck cannot be described by a valid key (no pages), so pack and push fail at the command line
+ * instead of installing a shell that refuses to start.
  *
  * @internal
  */
 export function profileKeyOf(deck: DeckDescription, name: string): ProfileKey {
-  return { deviceType: deck.device.type, pageCount: deck.pages.length, name };
+  const key = { deviceType: deck.device.type, pageCount: deck.pages.length, name };
+  if (!isProfileKey(key)) {
+    throw new Error(`The deck has ${String(deck.pages.length)} pages; a deck needs at least one page to have an installable profile.`);
+  }
+  return key;
+}
+
+/** The configuration pack fixes into the installed shell as `bin/live.json`.
+ *
+ * @internal
+ */
+export interface ShellConfig {
+  /** Absolute live folder written by pack. */
+  readonly folder: string;
+  /** The profile this shell requires. */
+  readonly profileKey: ProfileKey;
+}
+
+/** Validate the installed shell's configuration once, where it is read at startup.
+ *
+ * @param raw - The parsed contents of `bin/live.json`.
+ * @returns The configuration with a well-formed profile key.
+ * @throws When the folder or profile key is malformed, naming the file and the remedy.
+ *
+ * @internal
+ */
+export function parseShellConfig(raw: unknown): ShellConfig {
+  const { folder, profileKey } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  if (typeof folder !== "string" || !isProfileKey(profileKey)) {
+    throw new TypeError(`bin/live.json is malformed (folder: ${JSON.stringify(folder)}, profileKey: ${JSON.stringify(profileKey)}); pack and install the deck again.`);
+  }
+  return { folder, profileKey };
 }
 
 /** Whether untrusted installed configuration is a well-formed profile key: an integer device type,
@@ -230,7 +263,7 @@ export async function readStatus(folder: string): Promise<LiveStatus | undefined
 export function profileDifference(installed: ProfileKey, candidate: ProfileKey): string | undefined {
   if (installed.deviceType !== candidate.deviceType) return "this change targets another device";
   if (installed.name !== candidate.name) return "this change changes the profile name";
-  if (!Number.isInteger(installed.pageCount) || installed.pageCount < 1 || !Number.isInteger(candidate.pageCount) || candidate.pageCount < 1) return "this profile has no valid physical page count; reinstall the index-based profile";
+  if (!isProfileKey(installed) || !isProfileKey(candidate)) return "this profile has no valid physical page count; reinstall the index-based profile";
   if (candidate.pageCount > installed.pageCount) return "this change adds profile pages";
   if (candidate.pageCount < installed.pageCount) return "this change removes profile pages";
   return undefined;
