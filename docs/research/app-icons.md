@@ -471,12 +471,11 @@ installed shell must be reinstalled. The simulator passes none.
 
 ## 5. Open questions
 
-1. **Gate on the device check?** Implementation waits for one device session
+1. **Gate on the device check?** Implementation waits for one device check
    that sends a key with an `<image>` holding a PNG data URL, with and without
    a label, still and moving, and times the queue. *Recommendation:* yes. It
    is the single fact the whole design rests on, and a short check. It is
-   folded into the next device session that is already planned, not a
-   session of its own.
+   done the next time the deck runs on the device.
 2. **App icons only, or a general image?** *Recommendation:* app icons only
    (§2, §3.1). Revisit when a deck asks for an image that is data, such as
    album art (question 7).
