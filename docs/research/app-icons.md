@@ -7,8 +7,8 @@ part that draws an installed app's own icon, given its bundle id", sized it as
 large, and asked for a design pass first. This document is that pass. It
 weighs leaving the gap open, a deck that brings its own image, and an icon the
 plugin reads from the Mac by bundle id. Nothing here is accepted. The proposed
-API is collected in [its own section](#4-proposed-public-api) and goes to the
-product lead, then API review, before any ticket.
+API is collected in [its own section](#4-proposed-public-api) and goes to API
+review before implementation.
 
 The short answer:
 
@@ -111,7 +111,7 @@ was not an easy one. E takes the key away from the deck.
 C answers only the asked question, and answers it with the app's real, current
 icon. It also keeps B possible later: an image a source returns, such as album
 art, is the likely next request
-([question 7](#5-open-questions-for-the-product-lead)), and it would share
+([question 7](#5-open-questions)), and it would share
 C's serialiser path and budget rule.
 
 ## 3. Recommendation
@@ -232,7 +232,7 @@ clear error for a typo like a space.
 **The simulator shows the stand-in.** It runs the deck in the browser
 (`page/main.ts:25`). Its dev server runs on the same Mac and could read real
 icons through the plugin's reader, so the choice is open
-([question 4](#5-open-questions-for-the-product-lead)). The recommendation is
+([question 4](#5-open-questions)). The recommendation is
 the stand-in, for three reasons:
 
 - One picture everywhere off the device, so a preview screenshot is the same
@@ -328,7 +328,7 @@ the reader answers, so every icon key shows its stand-in for a few hundred
 milliseconds once per plugin start, as estimated above. Pushes don't flash,
 since the shell holds the icons. Holding back the first frame until icons
 arrive would delay every key for the sake of a few
-([question 6](#5-open-questions-for-the-product-lead)).
+([question 6](#5-open-questions)).
 
 ## 4. Proposed public API
 
@@ -469,7 +469,7 @@ installed shell must be reinstalled. The simulator passes none.
   as its example. A line says the icon keeps the app's colours under any look,
   and that what it shows off the device is its stand-in.
 
-## 5. Open questions for the product lead
+## 5. Open questions
 
 1. **Gate on the device check?** Implementation waits for one device session
    that sends a key with an `<image>` holding a PNG data URL, with and without
@@ -483,7 +483,7 @@ installed shell must be reinstalled. The simulator passes none.
 3. **The reader: `osascript -l JavaScript`?** *Recommendation:* yes, for the
    reasons in §3.3. If the process cost or a permission prompt proves a
    problem at implementation, a signed Swift helper is the fallback, as its
-   own ticket.
+   own issue.
 4. **Real icons in the simulator?** *Recommendation:* no, the stand-in (§3.4).
    Revisit if deck authors find the preview misleading.
 5. **64 px, and weighing images by size?** *Recommendation:* 64 px, and weigh
@@ -494,8 +494,8 @@ installed shell must be reinstalled. The simulator passes none.
 7. **Images that are data.** Album art on a music key is the next likely
    request (`deck-kit/integrations/music.md`). It would be a source whose data
    includes image bytes, drawn by a node like this one but carrying a
-   reference to a reading rather than a bundle id. *Recommendation:* a
-   parking-lot issue, not part of this ticket. Nothing in the design above
+   reference to a reading rather than a bundle id. *Recommendation:* its
+   own issue, not part of this design. Nothing in the design above
    rules it out.
 8. **A restyle that drops icons.** A look that must be monochrome, such as a
    dim red night, can't recolour an icon. A `withoutAppIcons(tree)` restyle
@@ -513,7 +513,7 @@ installed shell must be reinstalled. The simulator passes none.
 - **Two facts are unverified:** that the Stream Deck app's renderer draws an
   SVG `<image>` with a data URL, and that the reader runs in the plugin's
   process without a permission prompt. Question 1 and the implementation
-  ticket prove them.
+  prove them.
 - **macOS 26 icon formats** are described from Apple's documentation and its
   developer forums, not from inspecting any app. The design does not depend
   on them, because `NSWorkspace` resolves whichever format an app uses.
