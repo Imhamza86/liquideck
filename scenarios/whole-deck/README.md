@@ -266,16 +266,19 @@ no run accompanies this change, and no frozen study is executed or rescored.
 
 ### Instrument change: 2026-11-12 — fit text by glyph width
 
-Core now fits `Words`, `Lines`, `Ring` and labels by Helvetica Bold glyph
-advances, so sizes and cut points differ from run 033's framework.
+Core now fits `Words`, `Lines`, `Ring`, labels and `Icon`'s mark by Helvetica
+Bold glyph advances, so sizes and cut points differ from run 033's framework.
 deck-kit's `draw-a-key` replaces character capacities with text boxes and
-font-size ranges in pixels for labels, `Words`, `Ring` and `Lines`. It gives
+font-size ranges in pixels for labels, `Words`, `Ring` and `Lines`, plus
+the fixed-size mark above an `Icon`. It gives
 common advances and links to the source AFM widths, while naming core's fixed
 measured set and explaining that other glyphs count one font size even if the
 AFM lists them. Beside that set, the skill explains the spacing-mark limit
-shared by `Words`, `Ring`, labels and `cutLine`: drawn width the measure
-ignores can overflow their boxes. The table gives each box's line limit and
-spacing of 1.2 font sizes between baselines. `Words` defaults to three lines, lowered
+shared by `Words`, `Ring`, `Lines`, labels, `Icon`'s mark and `cutLine`:
+drawn width the measure ignores can overflow their boxes. The table lists
+the mark's 120.96 × 16 px box, one line cut without shrinking, and gives
+each box's line limit and spacing of 1.2 font sizes between baselines.
+`Words` defaults to three lines, lowered
 by `maxLines` or the available height; a `Ring` label takes a second line
 only when asked with `\n`. Most capitals, `m` and `w` are wide while `I`,
 `i` and `l` are narrow. `Words` and labels shrink, wrap at
