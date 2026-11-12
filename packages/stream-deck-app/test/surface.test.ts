@@ -263,6 +263,21 @@ describe("presses", () => {
     expect(logged).toEqual(["A key going down was refused: no reading"]);
   });
 
+  it("log a key's down that throws once, at the down, and still perform its tap at the release", () => {
+    const deck = oneKey(key({
+      show: () => label("k"),
+      down: () => {
+        throw new Error("down failed");
+      },
+      tap: () => openUrl("https://example.com/tapped"),
+    }));
+    const { time, app, logged, fired } = host(deck);
+    app.tap({ row: 0, column: 0 });
+    time.flush();
+    expect(logged).toEqual(["A key going down was refused: down failed"]);
+    expect(fired).toHaveLength(1);
+  });
+
   it("log a press that builds a URL openUrl refuses as a refused press, and fire nothing", () => {
     const deck = oneKey(key({ show: () => label("Open"), tap: () => openUrl("task a") }));
     const { time, app, logged, fired } = host(deck);
