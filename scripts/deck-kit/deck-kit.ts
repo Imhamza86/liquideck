@@ -711,6 +711,79 @@ export function checkListDoesNotWait(texts: ReadonlyMap<string, string>): Findin
   return findings;
 }
 
+/**
+ * A text's prose sentences, each with whitespace collapsed and the line it
+ * starts on. A blank line, a bullet or a heading ends a sentence, so one that
+ * breaks across lines is read whole and two paragraphs never join. Fenced
+ * code is not prose and is left out.
+ */
+function sentencesOf(text: string): { readonly line: number; readonly text: string }[] {
+  const out: { line: number; text: string }[] = [];
+  let current = "";
+  let start = 0;
+  let inFence = false;
+  const flush = () => {
+    if (current !== "") out.push({ line: start + 1, text: current });
+    current = "";
+  };
+  text.split("\n").forEach((raw, index) => {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("```")) {
+      flush();
+      inFence = !inFence;
+      return;
+    }
+    if (inFence) return;
+    if (trimmed === "" || /^(?:[-*]|\d+\.)\s/.test(trimmed) || trimmed.startsWith("#")) flush();
+    let rest = trimmed.replace(/^(?:[-*]|\d+\.)\s+/, "");
+    while (rest !== "") {
+      if (current === "") start = index;
+      const end = rest.search(/[.!?](?=\s|$)/);
+      const piece = end === -1 ? rest : rest.slice(0, end + 1);
+      current = current === "" ? piece : `${current} ${piece}`;
+      if (end === -1) break;
+      flush();
+      rest = rest.slice(end + 1).trim();
+    }
+  });
+  flush();
+  return out;
+}
+
+/** The run handing back the step that waits on it, in the words deck-kit once taught it. */
+const RUN_RETURNS_THE_STEP = [/\bfollow-on (?:is|are) (?:returned|resolved) by\b/i, /\bruns? (?:returns?|resolves? to) (?:the|a|its) (?:follow-on|message|step)\b/i];
+
+/**
+ * Whether a sentence teaches the payload route in any words: a message (or
+ * step, or follow-on) given to an action in its payload, for its run to
+ * return or resolve to.
+ */
+const teachesPayloadRoute = (sentence: string): boolean =>
+  /\bpayload\b/i.test(sentence) && /\b(?:message|follow-on|step)s?\b/i.test(sentence) && /\b(?:return(?:s|ed)?|resolve[sd]?(?: to)?)\b/i.test(sentence);
+
+/**
+ * Check that the plugin teaches one way for a step to wait until an action's
+ * run has worked: the follow-on the press gives the action's `Do` with
+ * `whenWorked`. The other way, where the press hands the run a message in its
+ * payload and the run returns it, ties the curator's action to a key's UI
+ * state and its message, so an agent taught both picks either. Each sentence
+ * is read whole, across line breaks, and refused for the old wording or for
+ * the same route in other words.
+ *
+ * @param texts - Plugin markdown keyed by path.
+ * @returns One finding per sentence that teaches the run returning the step, naming the line it starts on.
+ */
+export function checkOneWayToWait(texts: ReadonlyMap<string, string>): Finding[] {
+  const findings: Finding[] = [];
+  for (const [file, text] of texts) {
+    for (const sentence of sentencesOf(text)) {
+      if (!RUN_RETURNS_THE_STEP.some((pattern) => pattern.test(sentence.text)) && !teachesPayloadRoute(sentence.text)) continue;
+      findings.push({ file, problem: `line ${String(sentence.line)} teaches a run that returns the step which waits on it; a step that waits for an action's run is that action's follow-on, given with \`whenWorked\`` });
+    }
+  }
+  return findings;
+}
+
 /** The plugin as read from disk. */
 export interface PluginFiles {
   readonly manifest: string | undefined;
@@ -841,6 +914,7 @@ export function checkPlugin(files: PluginFiles): Finding[] {
   findings.push(...checkNoMeasurementWords(new Map([...files.markdown, ...files.examples])));
   findings.push(...checkGreyIsMarked(files.examples));
   findings.push(...checkListDoesNotWait(files.markdown));
+  findings.push(...checkOneWayToWait(files.markdown));
   return findings;
 }
 

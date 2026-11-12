@@ -31,6 +31,7 @@ import {
   checkManifest,
   checkMarketplace,
   checkNoMeasurementWords,
+  checkOneWayToWait,
   checkPlugin,
   checkQuotes,
   checkReaderTools,
@@ -338,8 +339,52 @@ describe("what deck-kit teaches about text colour and a list of effects", () => 
     for (const skill of ["the-model", "build-a-key"]) {
       const text = markdown.get(`${PLUGIN_DIR}/skills/${skill}/SKILL.md`) ?? "";
       expect(text).toMatch(/whenWorked/);
-      expect(text).not.toMatch(/follow-on is returned by the run|run returns the follow-on/i);
     }
+    expect(checkOneWayToWait(markdown)).toEqual([]);
+  });
+});
+
+describe("checkOneWayToWait", () => {
+  const skill = (text: string) => new Map([["deck-kit/skills/a/SKILL.md", text]]);
+
+  it("refuses the run returning the follow-on, even when the sentence breaks across lines, and names the line", () => {
+    const text = [
+      "- What it resolves to is performed next, once the run has worked. That is how",
+      "  an action chains one from another group, and how a step that must wait for",
+      "  the run (ending a mode after a key press has worked) is done: a list of",
+      "  effects in a press starts each without waiting, so the follow-on is returned",
+      "  by the run.",
+      "",
+    ].join("\n");
+    const found = checkOneWayToWait(skill(text));
+    expect(problems(found)).toHaveLength(1);
+    expect(problems(found)[0]).toMatch(/line 1/);
+  });
+
+  it("refuses a step that waits written as the first action's run returning it", () => {
+    const text = "A step that must wait is not a later item of the list:\nthe first action's run returns the follow-on.\n";
+    expect(checkOneWayToWait(skill(text))).toHaveLength(1);
+  });
+
+  it("refuses a message passed in an action's payload for its run to return, in other words", () => {
+    expect(checkOneWayToWait(skill("To end a mode only once an action has worked, pass the mode's message in the action's\npayload and have its run return it.\n"))).toHaveLength(1);
+    expect(checkOneWayToWait(skill("Give the action the message as its payload; the run resolves to it once it has worked.\n"))).toHaveLength(1);
+  });
+
+  it("accepts the follow-on given with whenWorked, and a run whose result chains another group's action", () => {
+    const text = [
+      "- What it resolves to is performed next, once the run has worked. That is how",
+      "  an action chains one from another group.",
+      "",
+      "The follow-on is performed once the run has worked, after what the run",
+      "resolves to. A handler takes the state and a message, `{ now, payload }`, in.",
+      "",
+      "```tsx",
+      "on: { choose: (_, { payload: id }: Message<string>) => id }, // returns the id",
+      "```",
+      "",
+    ].join("\n");
+    expect(checkOneWayToWait(skill(text))).toEqual([]);
   });
 });
 
