@@ -99,6 +99,27 @@ async function capture(loaded: LoadedDeck, live: RuntimeTestDeck): Promise<Snaps
 
 /** Observe every supported part or fail the whole admission; bad data/schema/transport never becomes unobserved coverage. */
 export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMappingAdmission, runner: { readonly broken?: string | undefined } = {}): Promise<WholeDeckObservations> {
+  return observeNumberedQuestions(loaded, admitted, runner, Array.from({ length: 23 }, (_, index) => index + 1));
+}
+
+/**
+ * Observe only the named questions, each exactly as {@link observeWholeDeck}
+ * does, for a unit test whose defect lives in a few questions. It returns the
+ * bare questions, never the corpus type, so a partial observation cannot be
+ * mistaken for the complete corpus that scoring and publication require.
+ */
+export async function observeWholeDeckQuestions(loaded: LoadedDeck, admitted: WholeDeckMappingAdmission, ids: readonly string[]): Promise<readonly WholeDeckQuestionObservation[]> {
+  const numbers = ids.map((id) => {
+    const number = /^RT(\d{2})$/.exec(id)?.[1];
+    if (number === undefined || Number(number) < 1 || Number(number) > 23) throw new Error(`Unknown whole-deck question ${id}.`);
+    return Number(number);
+  });
+  if (new Set(numbers).size !== numbers.length) throw new Error("Each whole-deck question can be observed once.");
+  return (await observeNumberedQuestions(loaded, admitted, {}, numbers)).questions;
+}
+
+/** The shared walk: the listed question numbers, in order, each on its own fresh deck. */
+async function observeNumberedQuestions(loaded: LoadedDeck, admitted: WholeDeckMappingAdmission, runner: { readonly broken?: string | undefined }, numbers: readonly number[]): Promise<WholeDeckObservations> {
   const { sha256: mappingSha256 } = admitted;
   if (createHash("sha256").update(admitted.bytes).digest("hex") !== mappingSha256) throw new Error("The admitted whole-deck mapping digest changed before observation.");
   const mapping = validateWholeDeckMapping(JSON.parse(admitted.bytes), loaded.sources, admitted.inspections);
@@ -111,7 +132,7 @@ export async function observeWholeDeck(loaded: LoadedDeck, admitted: WholeDeckMa
     if (actual === undefined || !isDeepStrictEqual(actual.shape, mapped.shape)) throw new Error("Loaded source identity changed after mapping admission.");
   }
   const questions: WholeDeckQuestionObservation[] = [];
-  for (let number = 1; number <= 23; number++) {
+  for (const number of numbers) {
     const id = `RT${String(number).padStart(2, "0")}`;
     const at = number === 13 ? "2026-11-02T13:35:00" : number === 14 ? "2026-11-02T11:27:00" : number === 21 ? "2026-11-07T10:00:00" : "2026-11-02T10:40:00";
     const startedAt = new Date(`${at}+14:00`);

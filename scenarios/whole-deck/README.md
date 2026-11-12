@@ -207,6 +207,11 @@ deck-kit's `draw-a-key` now teaches `Words`' `maxLines` prop (1 to 3), so a deck
 asks for the lines its design names instead of wrapping text by hand, which
 run 032's Meeting key did.
 
+deck-kit's `draw-a-key` also teaches `recolorWhiteText`, which repaints white
+text and leaves every shape, so a style that warms a deck's words keeps its
+pictures' whites; `recolorWhite`, which repaints white shapes too, is what run
+032's evening look used for that (G18-11).
+
 The curator's guidance and the integrations guide also say that a deck's `PATH`
 now holds the system directories followed by `/opt/homebrew/bin`,
 `/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin`, so a tool there is run by

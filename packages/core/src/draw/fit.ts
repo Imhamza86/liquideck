@@ -100,6 +100,30 @@ function truncate(text: string, glyphs: number): string {
 }
 
 /**
+ * The text without the whitespace after its last word. That whitespace
+ * starts no line of its own: `"Foo\n"` is one line. The one rule
+ * {@link fitText} and {@link breakLines} share, so a part sizing room for a
+ * text's lines agrees with how the text is then drawn.
+ *
+ * @param text - The text.
+ * @returns The text up to its last word.
+ */
+function withoutTrailingSpace(text: string): string {
+  return text.trimEnd();
+}
+
+/**
+ * How many lines the author's own line breaks (`\n`) give a text, counted
+ * as {@link fitText} counts them, before any wrapping at spaces.
+ *
+ * @param text - The text.
+ * @returns At least 1.
+ */
+export function breakLines(text: string): number {
+  return withoutTrailingSpace(text).split("\n").length;
+}
+
+/**
  * Wrap text at spaces onto lines of at most a number of glyphs. A newline
  * in the text always starts a new line.
  *
@@ -146,8 +170,7 @@ function wrap(text: string, perLine: number): { readonly lines: readonly string[
  * @returns The lines and their font size.
  */
 export function fitText(text: string, box: TextBox): FittedText {
-  // Whitespace after the last word starts no line of its own: "Foo\n" is one line.
-  const trimmed = text.trimEnd();
+  const trimmed = withoutTrailingSpace(text);
   for (let fontSize = Math.floor(box.maxSize); fontSize > box.minSize; fontSize -= 1) {
     const { lines, overlong } = wrap(trimmed, glyphsPerLine(box.width, fontSize));
     if (!overlong && lines.length <= Math.min(box.maxLines, linesInHeight(box.height, fontSize))) return { lines, fontSize };
