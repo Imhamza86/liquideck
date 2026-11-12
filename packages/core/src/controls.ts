@@ -36,20 +36,24 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * live on `down`, and its `tap` mutes only a mic that was already live.
  *
  * A release belongs to the control that went down: when another control sits
- * at the place by the release, or the down found nothing to press there, the
- * release performs nothing. The cost is that a key whose `down` shows another
- * page cannot make the key at that place on the new page act on the same
- * release; the user presses that key afresh. A key placed on two pages is
- * one control on both. In a container's area the control is the container's
+ * at the place by the release, or nothing sits there now, or the down found
+ * nothing to press there, the release performs nothing. The cost is that a
+ * key whose `down` shows another page cannot make the key at that place on
+ * the new page act on the same release; the user presses that key afresh,
+ * unless the same key sits at that place on both pages, when the release
+ * performs. Two keys built from one spec are two controls. A key placed on
+ * two pages is one control on both. In a container's area the control is the container's
  * showing, from its opening for an item to its closing: while the same
  * showing covers the place, the release finishes the press of the key
  * pressed, on that key's own reading, though the content has since built the
  * key anew or laid another key there. Nothing to press is a place with no
  * key, a cell the showing leaves empty, or a key with no `down`, `tap`,
- * `hold` or `up`. When `read` throws at the down, the press is refused there,
- * and its release performs nothing: no `tap`, `hold` or `up`. Only a release
- * with no down (the key went down before the deck started) reads afresh: it
- * is a tap of the key there now, given what it reads at the release.
+ * `hold` or `up`. When `read` throws at the down, or a container's `shows`
+ * throws as the control is found, the press is refused there, and its
+ * release performs nothing: no `tap`, `hold` or `up`. Only a release with no
+ * down (the key went down before the deck started, or was already released)
+ * reads afresh: it is a tap of the key there now, given what it reads at the
+ * release.
  *
  * A key whose presses send a message to UI state, or are functions (which
  * may), can be placed only once: placed twice, `mountDeck` throws, naming
@@ -94,15 +98,17 @@ export interface KeySpec<It> {
    * The key went down. Its tap or hold arrives on release, given the same
    * reading as this, from before anything this does changes the data. When
    * this brings another control to the place (it shows another page, or opens
-   * or closes a container there), the release performs nothing.
+   * or closes a container there), the release performs nothing. A `down`
+   * that throws or is refused does not cancel the press: the key was
+   * pressed, so its release still performs its `tap` or `hold` and `up`.
    */
   readonly down?: Press<It>;
   /**
    * The key came up, after its `tap` or `hold`, given what they are given:
    * what `read` returned at the down, or, on a release with no down, what
    * the key reads at the release. A release that performs nothing performs no
-   * `up` either: one where another control sits by then, or whose down's
-   * `read` threw.
+   * `up` either: one where another control sits by then, where nothing sits
+   * there now, or whose down's `read` threw.
    */
   readonly up?: Press<It>;
 }
@@ -128,8 +134,9 @@ export interface Key {
  *
  * A release belongs to the dial's down: a dial is one control on every page,
  * so its release performs the press its down read, or nothing when that
- * `read` threw, which refused the press there. Only a release with no down
- * (the dial went down before the deck started) reads afresh: it is a press
+ * `read` threw, or finding the dial threw (a container's `shows`), which
+ * refused the press there. Only a release with no down (the dial went down
+ * before the deck started, or was already released) reads afresh: it is a press
  * given what the dial reads at the release.
  *
  * @typeParam It - What `read` returns: `show`, `turn` and the presses are

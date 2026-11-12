@@ -233,7 +233,7 @@ export interface MountedDeck {
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
-   * @throws Error after `stop`, when the key has a `down`, whatever it returns; when it has a `down`, `tap`, `hold` or `up`, what its `read` throws, which refuses the whole press, so its release performs nothing; for what it can throw otherwise, see {@link MountedDeck}.
+   * @throws Error after `stop`, when the key has a `down`, whatever it returns; when it has a `down`, `tap`, `hold` or `up`, what finding the control throws (a container's `shows`) and what its `read` throws, either of which refuses the whole press, so its release performs nothing; for what it can throw otherwise, see {@link MountedDeck}.
    */
   keyDown(row: number, column: number): void;
   /**
@@ -244,9 +244,9 @@ export interface MountedDeck {
    * whatever changed since. In a container's area the control is the
    * showing, so a release in the same showing finishes the key pressed though
    * the content has since built it anew or laid another key there. Where
-   * another control sits by now, or the down found nothing to press, or its
+   * another control sits by now, or nothing sits there now, or the down found nothing to press, or its
    * `read` threw, the release performs nothing. A release with no down (its
-   * down came before the deck started) is a tap of the key there now, given
+   * down came before the deck started, or was already released) is a tap of the key there now, given
    * what it reads now.
    *
    * @param row - The key's row, from 0 at the top.
@@ -268,7 +268,7 @@ export interface MountedDeck {
    * hold, given what the dial read at its down, whatever changed since. A
    * release whose down was refused performs nothing: the down's refusal was
    * the press's. A release with no down (its down came before the deck
-   * started) is a press given what the dial reads now.
+   * started, or was already released) is a press given what the dial reads now.
    *
    * @param number - The dial, 1 to 6 from the left.
    * @throws Error after `stop`, when the dial has the press this release performs (its `press`, or for a hold its `hold`, else `press`), whatever it returns; for what it can throw otherwise, see {@link MountedDeck}.
@@ -532,7 +532,8 @@ interface ContainerInstance {
  * - for a place a container covers, the same showing of that container: one
  *   opening of it, from its content running for an item to its closing
  *   (the place, kept with the down, fixes the cell of its area). A container
- *   that closes and shows the same item again is another showing, and one
+ *   that closes and shows the same item again is another showing only if a
+ *   draw saw it closed in between; with none, it is the same showing. One
  *   container placed on two pages is two. The key the content lays there
  *   does not decide it: content that is a function of the view builds new
  *   keys whenever what it read changes, or lays another key, and the place

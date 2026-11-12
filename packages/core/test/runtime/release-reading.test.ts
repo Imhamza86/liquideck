@@ -864,3 +864,65 @@ describe("a key's down and its release", () => {
     expect(handed[2]).toBe(handed[0]);
   });
 });
+
+describe("a press on a cell a showing leaves empty, with a placed key beneath it", () => {
+  it("never gives the key beneath a down, tap or up, though the release is in the same showing", () => {
+    const menu = container({ area: { rows: 1, columns: 1 }, shows: () => "menu", content: () => [] });
+    const beneath = key({ show: () => label("beneath"), down: saw("down"), tap: saw("tap"), up: saw("up") });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, beneath), at(0, 0, menu)])] }));
+    running.keyDown(0, 0);
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
+  });
+});
+
+describe("a key whose own down throws", () => {
+  it("still has its tap and up performed at the release, since the user pressed that key", () => {
+    const failing = key({
+      show: () => label("k"),
+      down: () => {
+        throw new Error("down failed");
+      },
+      tap: saw("tap"),
+      up: saw("up"),
+    });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, failing)])] }));
+    expect(() => { running.keyDown(0, 0); }).toThrow("down failed");
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual(["tap", "up"]);
+  });
+});
+
+describe("a key's down, when finding the control throws", () => {
+  it("refuses the press, so the release performs nothing: a container's shows throws at the down", () => {
+    const broken = state({ initial: false, on: { set: (_: boolean, { payload }: Message<boolean>) => payload } });
+    const fragile = container({
+      area: { rows: 1, columns: 1 },
+      shows: (view) => {
+        if (view.state(broken)) throw new Error("cannot show");
+        return undefined;
+      },
+      content: () => [],
+    });
+    const plain = key({ show: () => label("k"), down: saw("down"), tap: saw("tap"), up: saw("up") });
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, fragile), at(1, 1, plain)])] }));
+    running.perform(broken.set(true));
+    expect(() => { running.keyDown(1, 1); }).toThrow("cannot show");
+    running.perform(broken.set(false));
+    running.keyUp(1, 1);
+    expect(seen(world)).toEqual([]);
+  });
+});
+
+describe("two keys built from one spec", () => {
+  it("are two controls, so a release on the other performs nothing", () => {
+    const spec = { read: () => "reading", show: () => label("k"), down: showPage("second"), tap: (it: string) => saw(`tap ${it}`) };
+    const first = key(spec);
+    const second = key(spec);
+    const { running, world } = mount(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, first)]), page("second", [at(0, 0, second)])] }));
+    running.keyDown(0, 0);
+    expect(running.page).toBe("second");
+    running.keyUp(0, 0);
+    expect(seen(world)).toEqual([]);
+  });
+});
