@@ -22,6 +22,7 @@ import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/str
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type ProfileKey, type PushRequest, type PushResponse } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
+import { deckEnvironment } from "./deck-path.js";
 import { Transmission } from "./transmission.js";
 
 /** Installed configuration plus the host's logger and, for tests, an isolated worker environment.
@@ -35,8 +36,10 @@ export interface ShellOptions {
   readonly profileKey: ProfileKey;
   /** Where deck logs and refusals go. */
   readonly log: (line: string) => void;
-  /** Worker environment; absent on hardware so the app's environment is inherited. */
+  /** Worker environment; absent on hardware so the app's environment is inherited. A deck's `PATH` is replaced either way. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Replaces the user tool directories on a deck's `PATH`; tests inject a temporary directory. */
+  readonly toolDirectories?: readonly string[];
 }
 
 /** Output retains its staging-time target identity even when the same slot id is later reused. */
@@ -109,7 +112,7 @@ class DeckWorker {
   constructor(path: string, options: ShellOptions, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
     this.log = options.log;
-    this.worker = new Worker(path, options.env === undefined ? {} : { env: options.env });
+    this.worker = new Worker(path, { env: deckEnvironment(options.env, options.toolDirectories) });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
       if (message.type === "failed") this.fail(new Error(message.reason));

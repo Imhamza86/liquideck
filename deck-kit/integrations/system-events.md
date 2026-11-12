@@ -64,8 +64,7 @@ The reason this route is taken, to be written beside the source: route 1 has
 no operation that names a key and none that reads or sets the appearance.
 
 Run each script from the project as `execFile("/usr/bin/osascript", ["-e",
-script])` with the absolute path, which does not depend on the plugin's `PATH`
-(the four system directories only). The commands below show the same call at
+script])` with the absolute path, which does not depend on the deck's `PATH`. The commands below show the same call at
 a shell.
 
 **A key press with modifiers.**
