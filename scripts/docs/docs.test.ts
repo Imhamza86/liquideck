@@ -119,6 +119,48 @@ function extractFixture(folder: string, declarations: string = caseFixtureDeclar
   expect(result.warningCount).toBe(0);
 }
 
+/** One generated long case-only export set, with the generation's inputs retained for inspection. */
+interface LongCase {
+  readonly folder: string;
+  readonly lowerName: string;
+  readonly titleName: string;
+  readonly pages: Pages;
+  /** A second fresh generation of the same input, which must be identical. */
+  readonly again: Pages;
+}
+
+/** Generate a case-only export pair of the given name length with the installed tools, once. */
+function generateLongCase(length: number): LongCase {
+const folder = workspace(`long-case-${length.toString()}`);
+  const lowerName = "a".repeat(length);
+  const titleName = `A${"a".repeat(length - 1)}`;
+  extractFixture(folder, `
+/**
+ * {@link case-fixture#${lowerName} | lower function} and
+ * {@link case-fixture#${titleName} | title function}.
+ * @packageDocumentation
+ */
+/** Lower spelling. {@link ${titleName} | title sibling} @public */
+export declare function ${lowerName}(): 'lower';
+/** Title spelling. {@link ${lowerName} | lower sibling} @public */
+export declare function ${titleName}(): 'title';
+`);
+  // This control establishes that the input fits the installed generator's
+  // filesystem boundary before disambiguation; its overwritten page is not
+  // accepted as the desired result. Preserve both generations for inspection.
+  const originalOutput = execFileSync(join(root, "node_modules/.bin/api-documenter"), [
+    "markdown", "--input-folder", "temp/api", "--output-folder", "docs/original",
+  ], { cwd: folder, encoding: "utf8" });
+  writeFileSync(join(folder, "original-generation.log"), originalOutput);
+  expect(originalOutput).not.toMatch(/warning|unable to resolve/i);
+  expect(readdirSync(join(folder, "docs/original")).length).toBeGreaterThan(2);
+  const pages = generate(folder);
+  return { folder, lowerName, titleName, pages, again: generate(folder) };
+}
+
+/** Export-name lengths around the filesystem name limit that must stay distinct when only case differs. */
+const LONG_LENGTHS = [90, 180, 230];
+
 describe("real API documentation", () => {
   let actual: Pages;
   let fixture: Pages;
@@ -210,53 +252,36 @@ describe("real API documentation", () => {
     expect(readFileSync(join(control, "docs/api/case-fixture.stable.md"), "utf8")).toBe(fixture.get("case-fixture.stable.md"));
   });
 
-  it.each([90, 180, 230])("retains distinct, deterministic pages for valid %i-character case-only exports", (length) => {
-    const folder = workspace(`long-case-${length.toString()}`);
-    const lowerName = "a".repeat(length);
-    const titleName = `A${"a".repeat(length - 1)}`;
-    extractFixture(folder, `
-/**
- * {@link case-fixture#${lowerName} | lower function} and
- * {@link case-fixture#${titleName} | title function}.
- * @packageDocumentation
- */
-/** Lower spelling. {@link ${titleName} | title sibling} @public */
-export declare function ${lowerName}(): 'lower';
-/** Title spelling. {@link ${lowerName} | lower sibling} @public */
-export declare function ${titleName}(): 'title';
-`);
-    // This control establishes that the input fits the installed generator's
-    // filesystem boundary before disambiguation; its overwritten page is not
-    // accepted as the desired result. Preserve both generations for inspection.
-    const originalOutput = execFileSync(join(root, "node_modules/.bin/api-documenter"), [
-      "markdown", "--input-folder", "temp/api", "--output-folder", "docs/original",
-    ], { cwd: folder, encoding: "utf8" });
-    writeFileSync(join(folder, "original-generation.log"), originalOutput);
-    expect(originalOutput).not.toMatch(/warning|unable to resolve/i);
-    expect(readdirSync(join(folder, "docs/original")).length).toBeGreaterThan(2);
+  // Each case runs the extractor and the generator several times, so it is
+  // generated once in its own setup and the test asserts over finished output.
+  describe.each(LONG_LENGTHS)("valid %i-character case-only exports", (length) => {
+    let generated: LongCase;
+    beforeAll(() => { generated = generateLongCase(length); }, 60_000);
 
-    const pages = generate(folder);
-    const overview = pages.get("case-fixture.md") ?? "";
-    const lower = destination(pages, overview, "lower function");
-    const title = destination(pages, overview, "title function");
-    expect(lower.filename.toLowerCase()).not.toBe(title.filename.toLowerCase());
-    expect(lower.content).toContain(`## ${lowerName}() function`);
-    expect(lower.content).toContain(`export declare function ${lowerName}(): 'lower'`);
-    expect(title.content).toContain(`## ${titleName}() function`);
-    expect(title.content).toContain(`export declare function ${titleName}(): 'title'`);
-    for (const source of [overview, pages.get("index.md") ?? "", title.content]) {
-      const label = source === title.content ? "lower sibling" : "lower function";
-      expect(destination(pages, source, label).content).toBe(lower.content);
-    }
-    expect(destination(pages, lower.content, "title sibling").content).toBe(title.content);
-    expect(destination(pages, pages.get("index.md") ?? "", "title function").content).toBe(title.content);
-    assertIncoming(pages, lowerName, `## ${lowerName}() function`);
-    assertIncoming(pages, `${lowerName}()`, `## ${lowerName}() function`);
-    assertIncoming(pages, titleName, `## ${titleName}() function`);
-    assertIncoming(pages, `${titleName}()`, `## ${titleName}() function`);
-    assertLocalLinks(pages);
-    for (const file of pages.keys()) { expect(Buffer.byteLength(file, "utf8")).toBeLessThanOrEqual(255); }
-    expect(generate(folder)).toEqual(pages);
+    it("retains distinct, deterministic pages", () => {
+      const { lowerName, titleName, pages, again } = generated;
+      const overview = pages.get("case-fixture.md") ?? "";
+      const lower = destination(pages, overview, "lower function");
+      const title = destination(pages, overview, "title function");
+      expect(lower.filename.toLowerCase()).not.toBe(title.filename.toLowerCase());
+      expect(lower.content).toContain(`## ${lowerName}() function`);
+      expect(lower.content).toContain(`export declare function ${lowerName}(): 'lower'`);
+      expect(title.content).toContain(`## ${titleName}() function`);
+      expect(title.content).toContain(`export declare function ${titleName}(): 'title'`);
+      for (const source of [overview, pages.get("index.md") ?? "", title.content]) {
+        const label = source === title.content ? "lower sibling" : "lower function";
+        expect(destination(pages, source, label).content).toBe(lower.content);
+      }
+      expect(destination(pages, lower.content, "title sibling").content).toBe(title.content);
+      expect(destination(pages, pages.get("index.md") ?? "", "title function").content).toBe(title.content);
+      assertIncoming(pages, lowerName, `## ${lowerName}() function`);
+      assertIncoming(pages, `${lowerName}()`, `## ${lowerName}() function`);
+      assertIncoming(pages, titleName, `## ${titleName}() function`);
+      assertIncoming(pages, `${titleName}()`, `## ${titleName}() function`);
+      assertLocalLinks(pages);
+      for (const file of pages.keys()) { expect(Buffer.byteLength(file, "utf8")).toBeLessThanOrEqual(255); }
+      expect(again).toEqual(pages);
+    });
   });
 
   it("repeats exactly the same filenames, content and links on fresh generation", () => {
