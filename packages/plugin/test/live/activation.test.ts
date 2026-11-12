@@ -2954,6 +2954,11 @@ it("keeps the selection's wait for a push when a compatible request for another 
   const other = await candidateBuild(p, "other");
   await request(p.config.folder, other);
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: other, state: "refused" }); });
+  // The shell's own status and response writes wake it for another scan. A
+  // compatible request stays pending for activation, so that scan would mount
+  // it once a slot is installed; a later refusal replaces it and proves every
+  // scan woken so far has finished before the slot appears.
+  await settled(p.config.folder, "c".repeat(64));
   const before = started();
   p.events.slotAppeared(p.slot);
   // A later refusal proves the scan queued by the slot event has finished.
