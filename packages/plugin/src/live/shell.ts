@@ -915,8 +915,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           let reason = NO_APPEARANCES;
           try {
             await validateBuild(requested);
-            // This compatible push is pending only installed slots now.
-            waitingFor = "slots";
+            // A compatible push for the selection is pending only installed
+            // slots now. A push for another build says nothing about what the
+            // selection waits for.
+            if (requested === current) waitingFor = "slots";
           } catch (error) {
             reason = error instanceof Error ? error.message : String(error);
             observedRequest = `${request.id}:${request.at}`;

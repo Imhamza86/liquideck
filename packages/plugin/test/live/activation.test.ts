@@ -2941,3 +2941,61 @@ it("mounts the selected build that waits for slot evidence when a request for an
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
   await until(() => { expect(svg(p.images.at(-1)?.image)).toContain(">0<"); });
 }, 30_000);
+
+it("keeps the selection's wait for a push when a compatible request for another build is read with no slots installed", async () => {
+  // Regression: the scan that answers a request while no slot is installed set
+  // the selection's wait to slot evidence for any compatible request, so a
+  // crashed selection that waited for its next push was reloaded by the next
+  // slot event without that push.
+  const p = await installed(crashableWorker);
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  await revokeAndHide(p);
+  await crash(p);
+  const other = await candidateBuild(p, "other");
+  await request(p.config.folder, other);
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: other, state: "refused" }); });
+  const before = started();
+  p.events.slotAppeared(p.slot);
+  // A later refusal proves the scan queued by the slot event has finished.
+  await settled(p.config.folder, "d".repeat(64));
+  expect(started()).toBe(before);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+}, 30_000);
+
+it("keeps a crashed selection down for its push when a request for another build is refused while slots change", async () => {
+  // The restore after a refused request puts back the selection's note only
+  // while the selection waits for a push; no extra guard is needed for a
+  // request that is not for the selection. Without the restored note the
+  // slot events below would reload the selection without its push.
+  const p = await installed(crashableWorker);
+  const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
+  await crash(p);
+  const other = await candidateBuild(p, "refused");
+  const workerPath = join(p.config.folder, other, "worker.js");
+  await writeFile(workerPath, `throw new Error('SENTINEL_CANDIDATE_LOAD');\n${await readFile(workerPath, "utf8")}`);
+  const held = barrier();
+  const release = barrier();
+  cleanup.push(() => { release.release(); return Promise.resolve(); });
+  fileGate.beforeRead = async path => {
+    if (String(path) !== join(p.config.folder, other, "build.json")) return;
+    held.release();
+    await release.ready;
+  };
+  await request(p.config.folder, other);
+  await held.ready;
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotAppeared(p.slot);
+  release.release();
+  await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: other, state: "refused" }); });
+  const before = started();
+  p.events.slotDisappeared(p.slot.slot);
+  p.events.slotAppeared(p.slot);
+  await settled(p.config.folder, "d".repeat(64));
+  expect(started()).toBe(before);
+  expect(await readCurrent(p.config.folder)).toBe(p.oldId);
+  // Only the selection's next push mounts it again.
+  const next = await request(p.config.folder, p.oldId);
+  await until(async () => {
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+  });
+}, 30_000);
