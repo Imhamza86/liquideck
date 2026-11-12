@@ -16,8 +16,13 @@
  * - **Outbound**, the surface asks for a `frame()`: the image of every
  *   control whose picture changed since the last frame, and whether
  *   anything is moving. The deck holds the frame budget: a still control is
- *   drawn once; a moving one on the frame tick, or on the beat when more
- *   trees move than the app's image queue takes at the frame rate.
+ *   drawn again only when its tree changes or its animations settle
+ *   elsewhere (a finished one-shot is drawn at its second end); a moving one
+ *   on the frame tick, or on the beat when more trees move than the app's
+ *   image queue takes at the frame rate. The cost of that: a control whose
+ *   motion settles is drawn one extra time, and every still control has its
+ *   tree walked twice per frame (once to ask whether it moves, once for where
+ *   its animations rest).
  *
  * What the running deck holds, and nothing else does:
  *
@@ -50,7 +55,7 @@
 import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { isMoving } from "./draw/motion.js";
+import { isMoving, nextMotionStart, poseSignature } from "./draw/motion.js";
 import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
@@ -544,6 +549,12 @@ interface ContainerInstance {
  */
 type ControlAt = { readonly kind: "placed"; readonly key: Key } | { readonly kind: "contained"; readonly showing: ContentScope };
 
+/** The earlier of two optional moments; `undefined` when neither is set. */
+function earliest(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  return b === undefined || a <= b ? a : b;
+}
+
 /** Whether two places hold the same control, as {@link ControlAt} says. */
 function sameControl(a: ControlAt, b: ControlAt): boolean {
   switch (a.kind) {
@@ -622,8 +633,10 @@ interface Cell {
 interface Rendered {
   readonly styled: Node | null;
   readonly layer: Node | null;
-  /** The moment animations were evaluated at, or `undefined` for a still tree. */
+  /** The moment a moving tree was evaluated at, or `undefined` for a still tree. */
   readonly at: number | undefined;
+  /** Where a still tree's animations rested at the clock; empty for a moving tree. */
+  readonly rest: string;
   readonly image: string;
 }
 
@@ -965,6 +978,21 @@ class Running {
         consider(state.nextPollAt);
         consider(state.nextConnectAt);
       }
+    }
+    return next;
+  }
+
+  /**
+   * The earliest moment after the exact clock at which an animation in the
+   * trees last drawn starts. It reads those trees and runs no deck code, so
+   * asking when the surface should next draw never runs a `show` or a style.
+   */
+  private nextAnimationStart(): number | undefined {
+    const now = new Date(this.clock);
+    let next: number | undefined;
+    for (const { styled, layer } of this.rendered.values()) {
+      next = earliest(next, nextMotionStart(styled, now));
+      next = earliest(next, nextMotionStart(layer, now));
     }
     return next;
   }
@@ -1747,12 +1775,8 @@ class Running {
     return this.spec.strip !== undefined || DIALS.some((number) => this.spec.dials?.[number] !== undefined);
   }
 
-  /**
-   * The frame: every control in view whose image is not the one last given.
-   * Each still tree is serialized once; a moving tree at the clock, or on the
-   * beat when more trees move than the app takes at the frame rate.
-   */
-  private frame(): Frame {
+  /** Every control in view, with the trees it is drawn from. */
+  private controlsInView(): { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] {
     const controls: { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] = [];
     for (let row = 0; row < DEVICE.keys.rows; row += 1) {
       for (let column = 0; column < DEVICE.keys.columns; column += 1) {
@@ -1763,6 +1787,16 @@ class Running {
       const layer = this.layerTree();
       for (const dial of DIALS) controls.push({ control: { kind: "slice", dial }, styled: this.dialTree(dial), layer });
     }
+    return controls;
+  }
+
+  /**
+   * The frame: every control in view whose image is not the one last given.
+   * Each still tree is serialized once; a moving tree at the clock, or on the
+   * beat when more trees move than the app takes at the frame rate.
+   */
+  private frame(): Frame {
+    const controls = this.controlsInView();
     const now = new Date(this.clock);
     const moving = controls.filter(({ styled, layer }) => isMoving(styled, now) || isMoving(layer, now));
     const movingAt = moving.length > MOVING_PER_FRAME ? this.beat() : this.clock;
@@ -1772,13 +1806,16 @@ class Running {
       const last = this.rendered.get(id);
       const moves = isMoving(styled, now) || isMoving(layer, now);
       const at = moves ? movingAt : undefined;
+      // A still tree is drawn where motion rests its animations at the clock (a finished
+      // one-shot at its second end); it is redrawn when they rest elsewhere than last time.
+      const rest = moves ? "" : poseSignature(styled, now) + "|" + poseSignature(layer, now);
       let image: string;
-      if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
+      if (last?.styled === styled && last.layer === layer && last.at === at && last.rest === rest) image = last.image;
       else {
-        const moment = at === undefined ? undefined : new Date(at);
+        const moment = new Date(at ?? this.clock);
         const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
         image = svgDataUrl(svg);
-        this.rendered.set(id, { styled, layer, at, image });
+        this.rendered.set(id, { styled, layer, at, rest, image });
       }
       if (this.hidden.has(id)) continue;
       if (this.resend.has(id) || last?.image !== image) {
@@ -1938,7 +1975,7 @@ class Running {
       replugged: () => { self.replugged(); },
       advanceTo: (moment) => { self.advanceTo(moment); },
       nextDue: () => {
-        const next = self.nextDue();
+        const next = earliest(self.nextDue(), self.nextAnimationStart());
         return next === undefined ? undefined : new Date(next);
       },
       nextFetch: (source) => {
