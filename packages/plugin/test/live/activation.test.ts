@@ -15,6 +15,10 @@ import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { ownDeadlines } from "./owned-deadlines.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 /** Delay only selected metadata reads or writes, never SDK behavior or hardware timing. */
 const fileGate = vi.hoisted<{
@@ -994,7 +998,7 @@ it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay afte
   const p = await installed(undefined, root => pollingCounter(root));
   const workerPath = await preparedWorker(p);
   await observePolling(workerPath, "RAW");
-  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") } });
+  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") }, workerData: { profileName: p.config.profileKey.name } });
   cleanup.push(() => worker.terminate());
   const mounted = barrier();
   const checkpoint = barrier();
@@ -1897,8 +1901,16 @@ it("does not acknowledge in-place profile recovery when the SDK rejects its repl
   p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
   await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: p.oldId, state: "refused" }); });
   const written: string[] = [];
+  const rejected = barrier();
+  const settledScan = barrier();
+  const absent = "f".repeat(64);
   fileGate.beforeWrite = (path, data) => {
-    if (String(path).startsWith(join(p.config.folder, "status.json.")) && typeof data === "string") written.push((JSON.parse(data) as { state: string }).state);
+    if (String(path).startsWith(join(p.config.folder, "status.json.")) && typeof data === "string") {
+      const status = JSON.parse(data) as { id: string; state: string; reason?: string };
+      written.push(status.state);
+      if (status.state === "refused" && status.reason?.includes("SENTINEL_SDK_REFUSED") === true) rejected.release();
+      if (status.state === "refused" && status.id === absent) settledScan.release();
+    }
     return Promise.resolve();
   };
   const attempted = barrier();
@@ -1907,16 +1919,15 @@ it("does not acknowledge in-place profile recovery when the SDK rejects its repl
   // The compatible cache returns, so the accepted worker replays in place.
   p.events.slotDisappeared("invalid-key");
   await attempted.ready;
-  await until(async () => {
-    const status = await readStatus(p.config.folder);
-    expect(status?.state).toBe("refused");
-    expect(status?.reason).toContain("SENTINEL_SDK_REFUSED");
-  });
+  // Wait for the replay's own refusal before asking the scan queue to settle.
+  // Otherwise that refusal can overwrite the later request's status.
+  await rejected.ready;
+  await request(p.config.folder, absent);
+  await settledScan.ready;
   // Every scan queued by that refusal finishes before an absent build's
   // refusal. Without a fresh slot event or push, nothing replays again. The
   // rejected picture fails the accepted worker, so a retry would have to draw
   // again, in place or through a new worker, and reach the SDK a second time.
-  await settled(p.config.folder, "f".repeat(64));
   expect(attempts).toBe(1);
   // Running is never published for a replay whose picture the SDK did not accept.
   expect(written).not.toContain("running");
@@ -2954,6 +2965,11 @@ it("keeps the selection's wait for a push when a compatible request for another 
   const other = await candidateBuild(p, "other");
   await request(p.config.folder, other);
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: other, state: "refused" }); });
+  // The shell's own status and response writes wake it for another scan. A
+  // compatible request stays pending for activation, so that scan would mount
+  // it once a slot is installed; a later refusal replaces it and proves every
+  // scan woken so far has finished before the slot appears.
+  await settled(p.config.folder, "c".repeat(64));
   const before = started();
   p.events.slotAppeared(p.slot);
   // A later refusal proves the scan queued by the slot event has finished.

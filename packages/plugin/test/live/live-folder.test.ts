@@ -7,6 +7,10 @@ import { afterEach, expect, it } from "vitest";
 import { buildDeck } from "../../src/live/build-deck.js";
 import { readCurrent, writeCurrent } from "../../src/live/live-folder.js";
 import { BuildPruner } from "../../src/live/build-storage.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -19,7 +23,7 @@ it("publishes a complete content-addressed build and does nothing when current a
   const second = await buildDeck({ deckModule, outDir, profileName: "Counter" });
   expect(second.id).toBe(first.id);
   expect(first.id).toMatch(/^[a-f0-9]{64}$/);
-  expect(JSON.parse(await readFile(join(first.folder, first.id, "build.json"), "utf8"))).toEqual({ protocol: 4, profileKey: { deviceType: 13, pageCount: 1, name: "Counter" } });
+  expect(JSON.parse(await readFile(join(first.folder, first.id, "build.json"), "utf8"))).toEqual({ protocol: 5, profileKey: { deviceType: 13, pageCount: 1, name: "Counter" } });
   expect(await writeCurrent(first.folder, first.id)).toBe(true);
   expect(await writeCurrent(first.folder, second.id)).toBe(false);
   expect(await readCurrent(first.folder)).toBe(first.id);

@@ -209,6 +209,8 @@ describe("an expected change", () => {
         return next.promise;
       },
       connect: () => new Promise(() => undefined),
+      load: () => Promise.resolve(undefined),
+      keep: () => Promise.resolve(),
     };
     const toggle = key({ read: (view) => view.data(light), show: ({ value, expected }) => label(`${String(value?.on)}${expected ? " expected" : ""}`), tap: setOn(true) });
     const running = mountDeck(oneKey(toggle), { at: MONDAY, world, log: (line) => { logged.push(line); } });

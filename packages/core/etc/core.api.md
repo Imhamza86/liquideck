@@ -8,14 +8,19 @@
 export function across(row: number, column: number, keys: readonly Key[]): Placement;
 
 // @public
-export type Action<Payload> = (unknown extends Payload ? () => Do : [Payload] extends [never] ? () => Do : [
+export type Action<Payload> = (unknown extends Payload ? () => ActionDo : [Payload] extends [never] ? () => ActionDo : [
 Payload
-] extends [void] ? () => Do : (payload: Payload) => Do) & {
+] extends [void] ? () => ActionDo : (payload: Payload) => ActionDo) & {
     readonly actionName: string;
 };
 
 // @public
 export function action<Payload, Secret extends string = never>(run: Run<Payload, Secret>, options?: ActionOptions<Payload>): ActionSpec<Payload, Secret>;
+
+// @public
+export interface ActionDo extends Do {
+    readonly whenWorked: (effects: Effects) => Do;
+}
 
 // @public
 export interface ActionGroupOptions<Secret extends string> {
@@ -187,6 +192,9 @@ export function defineDeck(spec: DeckSpec): Deck;
 export function defineFeed<const Shape extends DataShape, const Secret extends string = never>(spec: FeedSpec<Shape, Secret>): Feed<DataOf<Shape>>;
 
 // @public
+export function defineKeptSource<const Shape extends DataShape>(spec: KeptSourceSpec<Shape>): KeptSource<DataOf<Shape>>;
+
+// @public
 export function defineRoles<const Names extends readonly string[]>(...names: Names): Roles<Names[number]>;
 
 // @public
@@ -295,6 +303,7 @@ export interface FeedSpec<Shape extends DataShape, Secret extends string = never
 
 // @public
 export interface FetchContext<Secret extends string> {
+    readonly read: <Data>(source: KeptSource<Data>) => Promise<Data>;
     readonly secrets: Readonly<Record<Secret, string>>;
 }
 
@@ -405,6 +414,25 @@ export interface Intrinsics {
 }
 
 // @public
+export interface KeptSource<Data> extends Source<Data> {
+    readonly [keptBrand]: Data;
+    patch(change: (data: Data) => Data): ExpectedChange;
+}
+
+// @public
+export interface KeptSourceSpec<Shape extends DataShape> {
+    readonly initial: DataOf<Shape>;
+    readonly name: string;
+    readonly shape: Shape;
+}
+
+// @public
+export interface KeptStore {
+    read(name: string): Promise<string | undefined>;
+    write(name: string, text: string): Promise<void>;
+}
+
+// @public
 export interface Key {
     readonly kind: "key";
 }
@@ -449,6 +477,7 @@ export function liveWorld(options?: LiveWorldOptions): World;
 
 // @public
 export interface LiveWorldOptions {
+    readonly kept?: KeptStore;
     readonly secrets?: SecretStore;
 }
 
@@ -610,8 +639,10 @@ export interface RunContext<Secret extends string> {
         readonly exact?: boolean;
     }) => Promise<void>;
     readonly now: Date;
+    readonly read: <Data>(source: KeptSource<Data>) => Promise<Data>;
     readonly secrets: Readonly<Record<Secret, string>>;
     readonly signal: AbortSignal;
+    readonly write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => Promise<void>;
 }
 
 // @public
@@ -782,7 +813,9 @@ export function Words(props: {
 // @public
 export interface World {
     connect(source: Feed<unknown>, connection: Connection): Promise<void>;
-    fetch(source: Source<unknown>): Promise<unknown>;
+    fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
+    keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
+    load(source: KeptSource<unknown>): Promise<unknown>;
     perform(request: RunRequest): Promise<Effects | undefined>;
 }
 

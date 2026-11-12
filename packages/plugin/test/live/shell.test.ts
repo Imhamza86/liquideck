@@ -13,6 +13,10 @@ import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type Profil
 import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { ownDeadlines } from "./owned-deadlines.js";
+import { useTemporaryHome } from "../temporary-home.js";
+
+// Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
+useTemporaryHome();
 
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
@@ -198,7 +202,7 @@ it("UAT: a worker draws through the seam under the app's Node flags, argv, envir
   const harness = join(p.root, "uat.mjs");
   await writeFile(harness, `
     import { Worker } from 'node:worker_threads';
-    const worker = new Worker(${JSON.stringify(join(p.options.folder, p.oldId ?? "", "worker.js"))});
+    const worker = new Worker(${JSON.stringify(join(p.options.folder, p.oldId ?? "", "worker.js"))}, { workerData: { profileName: ${JSON.stringify(p.options.profileKey.name)} } });
     worker.on('error', error => { console.error(error); process.exitCode = 1; });
     worker.on('message', message => {
       if (message.type === 'mounted') worker.postMessage({ type: 'replay', appearances: [{slot:'key',kind:'key',deviceId:'emulated',coordinates:{row:0,column:0},pageIndex:0}] });
@@ -660,6 +664,54 @@ it("starts a deck with the production PATH: the system directories, then the use
   await until(async () => {
     expect(await readFile(join(p.home, "path.out"), "utf8")).toBe(`/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${p.home}/.local/bin:${p.home}/.cargo/bin`);
   });
+}, 30_000);
+
+/**
+ * With no HOME in the worker's environment the plugin's one home rule leaves
+ * the home directories out of a deck's PATH and logs why once; it never falls
+ * back to the operating system's home folder.
+ */
+it("starts a deck with no home directories on its PATH, and logs once why, when its environment has no HOME", async () => {
+  const out = join(tmpdir(), `shell-no-home-path-${String(process.pid)}-${String(Date.now())}.out`);
+  cleanup.push(() => rm(out, { force: true }));
+  const deck = `import { defineDeck, page, at, key, defineActions, action } from "@liquideck/core";
+    import { writeFile } from "node:fs/promises";
+    const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
+    const { report } = defineActions({
+      report: action(async () => { await writeFile(${JSON.stringify(out)}, process.env.PATH); }),
+    });
+    export default defineDeck({ device: 13, pages: [page("Home", [
+      at(0, 0, key({ show: () => text("report"), tap: () => report() })),
+    ])] });
+`;
+  const lines: string[] = [];
+  const p = await project(undefined, {
+    log: (line) => { lines.push(line); },
+    prepare: root => writeFile(join(root, "src/deck.ts"), deck),
+    shell: { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+  });
+  p.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await readFile(out, "utf8")).toBe("/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"); });
+  expect(lines.filter(line => line.includes("HOME is not set"))).toHaveLength(1);
+}, 30_000);
+
+/**
+ * The home refusal is logged once per shell, not once per worker: a push starts
+ * a new worker under the same shell, and a user with no HOME must not get the
+ * line again on every push.
+ */
+it("logs the missing-HOME line once when a push starts a second worker under the same shell", async () => {
+  const lines: string[] = [];
+  const p = await project(undefined, {
+    log: (line) => { lines.push(line); },
+    shell: { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+  });
+  const counter = join(p.root, "src/keys/counter.tsx");
+  await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"Updated"'));
+  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
+  expect(result.code).toBe(0);
+  expect(image(p.app, p.app.slotAt({ kind: "key", row: 0, column: 0 }))).toContain("Updated");
+  expect(lines.filter(line => line.includes("HOME is not set"))).toHaveLength(1);
 }, 30_000);
 
 /**

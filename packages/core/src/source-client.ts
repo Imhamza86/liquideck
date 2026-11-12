@@ -9,7 +9,7 @@ import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
 import type { SecretStore } from "./secret-store.js";
 import type { DataOf, DataShape } from "./shape.js";
-import type { MissingSecret } from "./types.js";
+import type { KeptSource, MissingSecret } from "./types.js";
 
 /**
  * What a polled source's fetch is given: what it needs from outside that it
@@ -28,6 +28,22 @@ export interface FetchContext<Secret extends string> {
    * stored empty. Empty for a source that declares none.
    */
   readonly secrets: Readonly<Record<Secret, string>>;
+  /**
+   * What a kept source holds now, including changes presses have already
+   * written, so a polled source can depend on kept data: a believed state
+   * to fall back on, a process id to check. Waits for the kept data to
+   * load. When it could not be read, the deck reads it once more first,
+   * and rejects if that read fails too. Rejects with a TypeError for a
+   * source that is not a kept source, and with an Error for a kept source
+   * whose name another source or feed of the deck already has. A fetch
+   * cannot write.
+   *
+   * @example
+   * ```ts
+   * fetch: async ({ read }) => ({ dnd: (await assertedDnd()) ?? (await read(dndSet)).on ?? false }),
+   * ```
+   */
+  readonly read: <Data>(source: KeptSource<Data>) => Promise<Data>;
 }
 
 /**
@@ -144,7 +160,7 @@ export function compileSource<const Shape extends DataShape, const Secret extend
  * (`secrets.mactsApiKey`) and is safe for any store to keep it under, as a
  * file name or a key, unchanged.
  */
-const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+export const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
 /**
  * How often the deck fetches a polled source that named no cadence: every
@@ -274,10 +290,22 @@ export interface Source<Data> {
    * inside the schema, a failure otherwise. The event is logged, delivered to
    * every subscriber, and returned. Never rejects on the fetch's account.
    *
+   * @param deck - The running deck's `read`, for the fetch's context. Left
+   * out, a `read` that rejects: the source is refreshed outside a deck.
    * @returns The event this refresh produced.
    */
-  refresh(): Promise<SourceEvent<Data>>;
+  refresh(deck?: DeckReads): Promise<SourceEvent<Data>>;
 }
+
+/** What a running deck lends a fetch: its `read` of kept sources. */
+export interface DeckReads {
+  readonly read: FetchContext<never>["read"];
+}
+
+/** The `read` of a source refreshed outside a running deck: there is no kept data to read. */
+const NO_DECK: DeckReads = {
+  read: (source) => Promise.reject(new Error(`${source.name} is kept by a running deck, and this fetch was made outside one.`)),
+};
 
 /**
  * Mount a source definition as a live source.
@@ -295,8 +323,8 @@ export function createSource<Data>(definition: SourceDefinition<Data>, options: 
   const store = options.secretStore ?? NO_SECRETS;
   const listeners = new Set<(event: SourceEvent<Data>) => void>();
 
-  async function refresh(): Promise<SourceEvent<Data>> {
-    const outcome = await fetchOutcome(definition, store);
+  async function refresh(deck: DeckReads = NO_DECK): Promise<SourceEvent<Data>> {
+    const outcome = await fetchOutcome(definition, store, deck);
     log(outcome.cause === undefined ? { source: definition.name, event: outcome.event } : { source: definition.name, ...outcome });
     for (const listener of listeners) {
       listener(outcome.event);
@@ -338,7 +366,7 @@ const NO_SECRETS: SecretStore = {
  * outside the schema becomes a failure quoting the violations. Every value
  * a secret has is scrubbed from what a failure says and from its cause.
  */
-async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore): Promise<FetchOutcome<Data>> {
+async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore, deck: DeckReads): Promise<FetchOutcome<Data>> {
   const secrets: Record<string, string> = {};
   for (const name of definition.secrets) {
     let value: string | undefined;
@@ -366,7 +394,7 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
 
   let data: Data;
   try {
-    data = await definition.fetch({ secrets });
+    data = await definition.fetch({ secrets, read: deck.read });
   } catch (error: unknown) {
     return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
   }

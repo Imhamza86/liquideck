@@ -31,7 +31,7 @@ The test deck, browser simulator and plugin share the same mounted-deck surface 
 
 A deck is pages of keys, six dials and a touch strip. Each control reads three things and draws a picture from them:
 
-* **Data** is what the world says. It comes from a source, which fetches it on a cadence, can be stale, and comes back after a replug, fetched again rather than held.
+* **Data** is what the world says. It comes from a source, which fetches it on a cadence, can be stale, and comes back after a replug, fetched again rather than held; or, for what only the deck knows, a kept source, which the deck's actions write and the deck keeps across a restart.
 * **UI state** is anything else the deck must remember: a mode, a choice, whether something is open. It belongs to an owner (the deck, a container or a key's factory) and lives as long as the owner is on the deck. Losing all of it on an unplug is acceptable. There is no global store.
 * **The clock** is the deck's one time. Every timer and animation derives from it, snapped to its beat, and tests move it.
 

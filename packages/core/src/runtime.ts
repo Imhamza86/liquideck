@@ -16,8 +16,13 @@
  * - **Outbound**, the surface asks for a `frame()`: the image of every
  *   control whose picture changed since the last frame, and whether
  *   anything is moving. The deck holds the frame budget: a still control is
- *   drawn once; a moving one on the frame tick, or on the beat when more
- *   trees move than the app's image queue takes at the frame rate.
+ *   drawn again only when its tree changes or its animations settle
+ *   elsewhere (a finished one-shot is drawn at its second end); a moving one
+ *   on the frame tick, or on the beat when more trees move than the app's
+ *   image queue takes at the frame rate. The cost of that: a control whose
+ *   motion settles is drawn one extra time, and every still control has its
+ *   tree walked twice per frame (once to ask whether it moves, once for where
+ *   its animations rest).
  *
  * What the running deck holds, and nothing else does:
  *
@@ -30,6 +35,13 @@
  *   laid over it. An expected change lasts from the press
  *   until the first report *fetched after* its run finished, and is dropped
  *   at once if the run fails or is superseded in an exclusive group.
+ * - **Kept data.** What each kept source holds, loaded from the world when
+ *   it is first read and saved back one save at a time. A press's expected
+ *   change to a kept source is written at the press rather than laid over
+ *   the data, and taken back if its run fails or is superseded before
+ *   writing the kept source itself, unless something else wrote it since.
+ *   A press whose change targets kept data not yet loaded starts its run
+ *   once that data has loaded, or is not performed if it cannot be read.
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
  *   until changed, until it expires, or until its container closes.
@@ -47,21 +59,22 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { doFollowOn, doPayload, doTarget, isNothing, type ActionTarget, type DoTarget, type GroupInternals, type Nothing, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { isMoving } from "./draw/motion.js";
+import { isMoving, nextMotionStart, poseSignature } from "./draw/motion.js";
 import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
+import { keptJson, readKept } from "./kept-data.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
-import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals } from "./source.js";
+import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
-import type { Do, Effects, Feed, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
+import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
 
 /**
@@ -81,26 +94,60 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Where the deck logs, one whole line each, in one of five forms:
+   * Where the deck logs, one whole line each, in one of these forms:
    *
    * - a polled source's failed fetch or a feed's failed connection, once per
    *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
    *   said, or `fetched data outside its shape: <violations>` when the world
    *   answered data outside it;
+   * - a kept source that could not be read or kept, once per reason:
+   *   `<kept source>: could not be read: <why>` or
+   *   `<kept source>: could not be kept: <why>`;
    * - a failing source's recovery: `<source>: recovered`;
+   * - kept data that no longer fits its kept source's shape, which the deck
+   *   resets:
+   *   `<kept source>: what was kept does not fit its shape (<violations>); starting from its initial value`;
+   * - an action not performed, whether a press, `perform`, what a run
+   *   resolves to or a follow-on fired it, because its change targets kept
+   *   data that could not be read, or its change to kept data throws or falls outside
+   *   the shape:
+   *   `<action> was not performed: <kept source> could not be read: <why>`,
+   *   or `<action> was not performed: <kept source>: <why>`;
+   * - a run's write to a kept source that was dropped or failed (see
+   *   {@link RunContext.write}), once per write:
+   *   `<kept source>: a write from the run of <action> was dropped: <why>`
+   *   or `<kept source>: a write from the run of <action> failed: <why>`,
+   *   where a drop's `<why>` is `the run of <action> has ended`,
+   *   `<action> was superseded by another run of its group.`, the abort's
+   *   reason or `The deck stopped.`, and a failure's is the message
+   *   the write rejects with;
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
-   * - a run's follow-on effects, refused or failing:
-   *   `the run of <action>: <why>`, where `<why>` is the refusal as
-   *   thrown (an unknown page, or an action name clash with a name the
-   *   deck already fires, which starts with the earlier claimer, or one in the
-   *   set itself, worded "A follow-on effect ...", an action's `expect` throwing or returning an expected
-   *   change no source's `patch` made, a source name clash in an expected
-   *   change), before any of the set is performed, or what a follow-on effect threw
-   *   once the effects ahead of it ran (a message's handler or its state's
-   *   `expires`).
+   * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
+   *   where `<why>` is the refusal as thrown (an unknown page, or an action
+   *   name clash with a name the deck already fires, which starts with the
+   *   earlier claimer, or one in the set itself, worded "What the run resolved
+   *   to ...", an action's `expect` throwing or returning an expected change
+   *   no source's `patch` made, a source name clash in an expected change),
+   *   before any of the set is performed, or what an effect of it threw once
+   *   the effects ahead of it ran (a message's handler or its state's
+   *   `expires`);
+   * - the follow-on a run's `Do` was given with `whenWorked`, refused or
+   *   failing once the run has worked: `the follow-on of <action>: <why>`,
+   *   where `<why>` is what its actions' `expect` refused (as in the form
+   *   above), a clash with a different action the deck came to fire under one
+   *   of its action names after its press was admitted, such as what the run
+   *   resolved to (worded "..., and an effect of the follow-on fires a
+   *   different action with that name", or "..., and a follow-on in an
+   *   effect of the follow-on fires ..." for one nested in it), or what an
+   *   effect of it threw once the effects ahead of it ran. Its pages were
+   *   checked with the press that held it, so they are never refused here.
+   *   It is admitted on its own, after what the run resolves to, so a
+   *   refusal of one never drops the other. An action in the follow-on whose
+   *   change to kept data cannot be made is logged in the kept-data form
+   *   above, naming that action, not as the follow-on of the run.
    *
    * Left out, the console's error stream.
    */
@@ -139,17 +186,27 @@ export interface ShownControl {
  * frames from, and what it may ask of the deck without a control (a
  * source's reading, effects to perform).
  *
- * What a press, `perform` or a run's follow-on effects can refuse or throw:
- * all three go through one path, which has two kinds of failure.
+ * What a press, `perform`, what a run resolves to, or the follow-on a
+ * run's `Do` was given with `whenWorked` can refuse or throw: all four go
+ * through one path, which has two kinds of failure. A follow-on is checked
+ * with the set that holds it, at any depth, for the pages it shows and the
+ * action names it fires (a value press on a placed key, dial or strip layer
+ * is checked at mount; see {@link mountDeck}). Its action names are claimed
+ * only once its run has worked, when it is admitted on its own, after what
+ * the run resolves to, so a refusal of either never drops the other. An
+ * action whose change to kept data cannot be made is neither: it is not
+ * performed and is logged (see {@link MountOptions.log}), and the rest of its
+ * set goes on.
  *
  * Refused before any effect is performed, so none of the set is and none of
  * its action names counts against a later set:
  *
  * - the deck has stopped, so every set is refused, an empty one too (a run
  *   that settles after `stop` does nothing instead);
- * - an effect shows a page no page has;
- * - an effect fires a different action under a name the deck already fires,
- *   or one earlier in the same set;
+ * - an effect, or a follow-on in the set, shows a page no page has;
+ * - an effect, or a follow-on in the set, fires a different action under a
+ *   name the deck already fires, or one another effect or follow-on of the
+ *   set fires;
  * - an effect fires an action whose `expect` throws, or whose expected change
  *   names a source whose name another source or feed of the deck already has
  *   (or one an earlier effect of the set names), or is not an expected change
@@ -170,9 +227,10 @@ export interface ShownControl {
  *   `expires` throws.
  *
  * A test rethrows these to its author; a surface on the device logs them and
- * goes on. A run's follow-on effects cannot throw to a caller: both kinds are
- * logged as `the run of <action>: <why>`, the first dropping the whole set
- * (see {@link MountOptions.log}).
+ * goes on. What a run resolves to, and the follow-on its `Do` was given,
+ * cannot throw to a caller: both kinds are logged, as
+ * `the run of <action>: <why>` and `the follow-on of <action>: <why>`, the
+ * first kind dropping that set only (see {@link MountOptions.log}).
  *
  * `read` has its own refusals, listed on {@link MountedDeck.read}, and
  * `pageShown` refuses a page the deck lacks.
@@ -244,10 +302,10 @@ export interface MountedDeck {
    * whatever changed since. In a container's area the control is the
    * showing, so a release in the same showing finishes the key pressed though
    * the content has since built it anew or laid another key there. Where
-   * another control sits by now, or nothing sits there now, or the down found nothing to press, or its
-   * `read` threw, the release performs nothing. A release with no down (its
-   * down came before the deck started, or was already released) is a tap of the key there now, given
-   * what it reads now.
+   * another control sits by now, or nothing sits there now, or the down found
+   * nothing to press, or its `read` threw, the release performs nothing. A
+   * release with no down (its down came before the deck started, or was
+   * already released) is a tap of the key there now, given what it reads now.
    *
    * @param row - The key's row, from 0 at the top.
    * @param column - The key's column, from 0 at the left.
@@ -307,7 +365,7 @@ export interface MountedDeck {
    * a key reads it.
    *
    * @typeParam Data - The source's data; for a feed, its kept events, each stamped.
-   * @param source - The source or feed, whether or not any key reads it.
+   * @param source - The source, feed or kept source, whether or not any key reads it.
    * @returns The reading at the deck clock. On the first ask, before the
    * source has answered, `value` is `undefined` and `stale` is `false`.
    * @throws Error when another source or feed of the deck already has the source's name, or after `stop`.
@@ -348,7 +406,13 @@ export interface MountedDeck {
    * @param control - The key or slice.
    */
   disappeared(control: Control): void;
-  /** The device was replugged: every polled source is fetched again now, every feed connected again, and every control's image is in the next frame. */
+  /**
+   * The device was replugged: every polled source is fetched again now,
+   * every feed connected again, and every control's image is in the next
+   * frame. Kept data is left as the deck holds it, except that a kept
+   * source that could not be read is read again, and one whose last save
+   * failed is saved again.
+   */
   replugged(): void;
 
   /**
@@ -474,6 +538,78 @@ interface SourceState {
   connection: AbortController | undefined;
   nextConnectAt: number | undefined;
   backoffMs: number;
+  /** For a kept source: what the deck holds of it beyond its value; `undefined` for any other source. */
+  readonly kept: KeptHold | undefined;
+}
+
+/** What the deck holds of a kept source, beside its value in the source's state. */
+interface KeptHold {
+  readonly internals: KeptInternals;
+  /** Whether its data is loaded, is being read from the world, or could not be read. */
+  status: "loading" | "loaded" | "unreadable";
+  /** Why the last read failed; `undefined` once a read worked. A kept source is stale while this is set. */
+  readFailure: string | undefined;
+  /** Why the last save failed; `undefined` once a save worked. A kept source is stale while this is set. */
+  saveFailure: string | undefined;
+  /** How many writes have been applied, so a take-back can tell whether anything wrote since its press. */
+  writes: number;
+  /** What waits for the read in progress to settle, in the order it began waiting. */
+  readonly waiting: (() => void)[];
+  /** The take-backs still possible, one per open press that changed it; the reading is expected while any is. */
+  readonly takeBacks: Set<TakeBack>;
+  /** How many presses that change it wait to start, for kept data to load or behind an earlier press; the reading is expected while any does. */
+  pressesWaiting: number;
+  /** Whether a save is in flight; saves of one kept source go one at a time. */
+  saving: boolean;
+  /** The next save, asked for while one was in flight, and what waits for it to settle. */
+  queued: { readonly settled: Promise<void>; readonly settle: () => void } | undefined;
+}
+
+/** A press's change to a kept source that may still be taken back: one per kept source the press changed, however many changes it made to it. */
+interface TakeBack {
+  readonly state: SourceState;
+  /** The value from just before the press. */
+  readonly before: unknown;
+  /** The count of writes just after the press, so a later write by anything else is seen. */
+  readonly writesAt: number;
+}
+
+/**
+ * A press admitted but not yet started, because kept data it changes has not
+ * loaded or an earlier press it must follow is still waiting. Presses start
+ * in input order wherever the order matters: within an exclusive group,
+ * where the later press supersedes the earlier, and on each kept source,
+ * whose changes apply one after another.
+ */
+interface WaitingPress {
+  /** Where its press falls in the deck's order of events. */
+  readonly arrivedAt: number;
+  readonly target: ActionTarget;
+  readonly effect: Do;
+  readonly expected: readonly ExpectedChangeInternals[];
+  /** The kept sources its changes target, each once. */
+  readonly kept: readonly SourceState[];
+}
+
+/**
+ * A run's write held back because, when it was made, a press that came
+ * before it was still waiting: one of the run's exclusive group, or one
+ * that changes the same kept source (or a write held for either reason).
+ * In input order those come first. If a press of the run's exclusive group
+ * is performed it supersedes the run, so the write is dropped; otherwise
+ * the write is applied as made, once nothing ahead of it waits, and before
+ * any press that came after it.
+ */
+interface HeldWrite {
+  readonly run: Run;
+  /** The kept source it writes. */
+  readonly state: SourceState;
+  /** Where the write falls in the deck's order of events. */
+  readonly calledAt: number;
+  /** Apply the write now, unless its run was aborted or the deck stopped meanwhile. */
+  readonly apply: () => void;
+  /** Drop the write, logging why and rejecting it with `why`. */
+  readonly drop: (why: Error) => void;
 }
 
 /** One run as the deck holds it. */
@@ -484,6 +620,10 @@ interface Run {
   /** Whether the world reported an outcome; abort alone does not settle an execution. */
   settled: boolean;
   readonly overlays: Overlay[];
+  /** Its press's changes to kept sources that may still be taken back. */
+  takeBacks: TakeBack[];
+  /** The follow-on its `Do` was given: performed after what the run resolves to, once it has worked. */
+  readonly followOn: readonly Do[];
   /** Where its finishing falls in the deck's order of events, for a run that worked. */
   finishedAt: number | undefined;
   readonly controller: AbortController;
@@ -543,6 +683,12 @@ interface ContainerInstance {
  * whole run.
  */
 type ControlAt = { readonly kind: "placed"; readonly key: Key } | { readonly kind: "contained"; readonly showing: ContentScope };
+
+/** The earlier of two optional moments; `undefined` when neither is set. */
+function earliest(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  return b === undefined || a <= b ? a : b;
+}
 
 /** Whether two places hold the same control, as {@link ControlAt} says. */
 function sameControl(a: ControlAt, b: ControlAt): boolean {
@@ -622,8 +768,10 @@ interface Cell {
 interface Rendered {
   readonly styled: Node | null;
   readonly layer: Node | null;
-  /** The moment animations were evaluated at, or `undefined` for a still tree. */
+  /** The moment a moving tree was evaluated at, or `undefined` for a still tree. */
   readonly at: number | undefined;
+  /** Where a still tree's animations rested at the clock; empty for a moving tree. */
+  readonly rest: string;
   readonly image: string;
 }
 
@@ -660,16 +808,18 @@ const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.
  * A press's effects as a list. Besides `undefined`, the nothing a condition
  * yields (`session && focusSession(id)`) is no effect too.
  */
-const effectsOf = (effects: Effects | false | null | "" | 0): readonly Do[] =>
-  effects === undefined || effects === false || effects === null || effects === "" || effects === 0 ? [] : isList(effects) ? effects : [effects];
+const effectsOf = (effects: Effects | Nothing): readonly Do[] => (isNothing(effects) ? [] : isList(effects) ? effects : [effects]);
 
 /** An abort's reason as the error `after` rejects with. */
 const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
 
 const isMessage = (effect: Do) => doTarget(effect).kind === "message";
 
-/** Every `Do` a press holds when it is a value, not a function. */
-const valueEffects = (press: Press<unknown>): readonly Do[] => (typeof press === "function" ? [] : effectsOf(press));
+/** Each effect, then every effect in its follow-on, at any depth: everything a set can come to perform. */
+const withFollowOns = (effects: readonly Do[]): readonly Do[] => effects.flatMap((effect) => [effect, ...withFollowOns(doFollowOn(effect))]);
+
+/** Every `Do` a press holds when it is a value, not a function, its follow-ons' included. */
+const valueEffects = (press: Press<unknown>): readonly Do[] => (typeof press === "function" ? [] : withFollowOns(effectsOf(press)));
 
 /** The six dials, in order. */
 const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
@@ -725,12 +875,14 @@ export function heldRuns(deck: MountedDeck): number {
  * layer placed on a page, two pages with one name, two sources or feeds
  * with one name (refused when the second is first read: at mount for every
  * one a control reads while the first frame draws, later for one read only
- * after other data arrived), a page that `start` or a
- * press value names but no page has, a key placed twice whose presses
- * change UI state or are functions, two different actions with one name
- * (refused at mount among the presses that are values, and at the first
- * press that fires the second among those that are functions), and UI
- * state made while the first frame draws.
+ * after other data arrived), a page that `start`, or a press that is a
+ * value on a placed key, dial or strip layer (its follow-ons included),
+ * names but no page has, a key placed twice whose presses, follow-ons
+ * included, change UI state or are functions, two different actions with
+ * one name (refused at mount among the value presses of placed keys, dials
+ * and the strip layer and their follow-ons; a press that is a function, or
+ * a value in a container's content, is checked when it is pressed, as
+ * {@link MountedDeck} lists), and UI state made while the first frame draws.
  *
  * @public
  */
@@ -762,6 +914,10 @@ class Running {
   private readonly openScopes = new Set<ContentScope>();
   /** Executions still unsettled (including aborted ones), or runs with a held expected change. */
   private readonly held = new Set<Run>();
+  /** Presses waiting to start, in input order. */
+  private readonly waitingPresses: WaitingPress[] = [];
+  /** Writes held behind a waiting press of their run's exclusive group, in the order they were made. */
+  private readonly heldWrites: HeldWrite[] = [];
   private readonly timers = new Set<Timer>();
   private readonly keyDrawings = new WeakMap<Key, Drawing>();
   private readonly dialDrawings = new Map<DialNumber, Drawing>();
@@ -898,22 +1054,51 @@ class Running {
   }
 
   /**
+   * Check follow-ons, at any depth, for what can be decided before the run
+   * they wait on has worked: the pages they show, and the action names they
+   * fire against the names the deck already fires and those in `seen`. The
+   * names are checked, never claimed: a follow-on claims its names only when
+   * it is admitted, once its run has worked and after what the run resolved
+   * to, so what the run resolves to never loses a name to it.
+   *
+   * @param followOns - The follow-ons a set or a press holds.
+   * @param who - How a refusal names them: "a follow-on in" the set or press.
+   * @param seen - Names already met in this check, the set's own included; the follow-ons' names are added to it, so a clash among them is refused too.
+   * @throws Error naming the refusal, worded as the follow-on's.
+   */
+  private checkFollowOns(followOns: readonly Do[], who: string, seen: Map<string, ClaimedAction>): void {
+    for (const later of withFollowOns(followOns)) {
+      const target = doTarget(later);
+      if (target.kind === "page") this.refuseUnknownPage(target.page, `${who.charAt(0).toUpperCase()}${who.slice(1)}`);
+      else if (target.kind === "action") this.claimActionName(target, who, seen);
+    }
+  }
+
+  /**
    * What can be decided before anything runs: a value press naming an
    * unknown page, and one key placed twice whose presses could change UI
-   * state. A press that is a value is read: it is refused when it sends a
-   * message. A press that is a function cannot be read, so a key placed
+   * state. A press that is a value is read, the follow-ons of its actions
+   * too: it is refused when it, or a follow-on in it, sends a message. Its
+   * own pages and action names are checked, and its names claimed; its
+   * follow-ons' pages and names are checked, against every value press's
+   * names and each other's, but not claimed (see `checkFollowOns`).
+   * A press that is a function cannot be read, so a key placed
    * twice may not have one: the refusal is decided here, at mount, never on
    * the device at press time.
    */
   private checkPresses(): void {
+    // Follow-ons are checked once every value press has claimed its own names, so a follow-on meets them whichever control is read first; their own names are only seen, never claimed (see checkFollowOns).
+    const followOns: { readonly effects: readonly Do[]; readonly who: string }[] = [];
     const check = (presses: readonly (Press<unknown> | undefined)[], who: string) => {
       for (const press of presses) {
-        if (press === undefined) continue;
-        for (const effect of valueEffects(press)) {
+        if (press === undefined || typeof press === "function") continue;
+        const effects = effectsOf(press);
+        for (const effect of effects) {
           const target = doTarget(effect);
           if (target.kind === "action") this.claimActionName(target, `${who.charAt(0).toLowerCase()}${who.slice(1)}`, this.actionsByName);
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
+        followOns.push({ effects: effects.flatMap((effect) => doFollowOn(effect)), who: `a follow-on in ${who.charAt(0).toLowerCase()}${who.slice(1)}` });
       }
     };
     for (const [placed, where] of this.places) {
@@ -932,6 +1117,8 @@ class Running {
       check([spec.press, spec.hold, spec.tap], `Dial ${number}`);
     }
     if (this.spec.strip !== undefined) check([controlSpec(this.spec.strip).spec.tap], "The strip layer");
+    const seen = new Map<string, ClaimedAction>();
+    for (const { effects, who } of followOns) this.checkFollowOns(effects, who, seen);
   }
 
   // ------------------------------------------------------------ the clock
@@ -965,6 +1152,21 @@ class Running {
         consider(state.nextPollAt);
         consider(state.nextConnectAt);
       }
+    }
+    return next;
+  }
+
+  /**
+   * The earliest moment after the exact clock at which an animation in the
+   * trees last drawn starts. It reads those trees and runs no deck code, so
+   * asking when the surface should next draw never runs a `show` or a style.
+   */
+  private nextAnimationStart(): number | undefined {
+    const now = new Date(this.clock);
+    let next: number | undefined;
+    for (const { styled, layer } of this.rendered.values()) {
+      next = earliest(next, nextMotionStart(styled, now));
+      next = earliest(next, nextMotionStart(layer, now));
     }
     return next;
   }
@@ -1046,6 +1248,15 @@ class Running {
   }
 
   private reading(state: SourceState): Reading<unknown> {
+    const hold = state.kept;
+    if (hold !== undefined) {
+      return {
+        value: hold.status === "loaded" ? state.value : undefined,
+        stale: hold.readFailure !== undefined || hold.saveFailure !== undefined,
+        expected: hold.takeBacks.size > 0 || hold.pressesWaiting > 0,
+        missingSecret: undefined,
+      };
+    }
     const overlays = this.overlays.get(state.source) ?? [];
     let value = state.value;
     if (value !== undefined) for (const overlay of overlays) value = overlay.change(value);
@@ -1093,9 +1304,17 @@ class Running {
         connection: undefined,
         nextConnectAt: internals.kind === "feed" ? this.clock : undefined,
         backoffMs: 1_000,
+        kept:
+          internals.kind === "kept"
+            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
+            : undefined,
       };
       state = created;
       this.sourceStates.set(source, created);
+      if (created.kept !== undefined) {
+        this.load(created);
+        return created;
+      }
       queueMicrotask(() => {
         if (this.stopped) return;
         const due = (at: number | undefined) => at !== undefined && at <= this.clock;
@@ -1234,7 +1453,7 @@ class Running {
       this.bumpSource(state);
       this.logFailure(state, why);
     };
-    this.world.fetch(state.source).then(
+    this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
@@ -1318,7 +1537,10 @@ class Running {
   private replugged(): void {
     for (const state of this.sourceStates.values()) {
       const internals = sourceInternals(state.source);
-      if (internals.kind === "polled") {
+      if (state.kept !== undefined) {
+        if (state.kept.status === "unreadable") this.load(state);
+        else if (state.kept.saveFailure !== undefined && state.kept.status === "loaded") void this.save(state);
+      } else if (internals.kind === "polled") {
         // Fetched again even with a fetch in flight, which the new fetch supersedes: one that hangs on the old connection would otherwise end polling for good.
         state.nextPollAt = this.clock;
       } else {
@@ -1340,14 +1562,159 @@ class Running {
    * by `admit`, which also worked out `expected`, so this only changes state.
    */
   private startRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
-    const { hasPayload, payload } = doPayload(effect);
-    if (target.group.exclusive) {
-      for (const run of this.held) {
-        if (run.target.group === target.group && run.status === "open") this.supersede(run);
-      }
+    const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
+    const arrivedAt = this.nextInOrder();
+    if (kept.length === 0 && this.waitingPresses.length === 0 && this.heldWrites.length === 0) {
+      this.startLoadedRun(arrivedAt, target, effect, expected);
+      return;
     }
-    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], finishedAt: undefined, controller: new AbortController() };
+    // A press whose kept data has not loaded starts once it has, so a run
+    // never reads kept data its own press has not written. A later press
+    // that must follow it waits behind it, so presses keep input order.
+    this.waitingPresses.push({ arrivedAt, target, effect, expected, kept });
+    for (const state of kept) {
+      if (state.kept !== undefined) state.kept.pressesWaiting += 1;
+      this.bumpSource(state);
+    }
+    for (const state of kept) if (state.kept?.status === "unreadable") this.load(state);
+    this.startWaitingPresses();
+  }
+
+  /**
+   * Walk the waiting presses and the held writes together, in input order.
+   * A held write is applied once no press still waiting ahead of it could
+   * supersede its run, and no press or write still waiting ahead of it
+   * changes its kept source. A press starts once its kept data has loaded
+   * or could not be read, and no press or held write still waiting ahead of
+   * it is in its exclusive group or changes one of its kept sources. So a
+   * write lands before every press that came after it, and after every
+   * press that came before it.
+   */
+  private startWaitingPresses(): void {
+    // A run started by the walk may write at once, behind a press later in
+    // the same walk: walk again until a pass starts nothing and applies nothing.
+    for (let progress = true; progress; ) progress = this.walkWaiting();
+  }
+
+  /** One pass of {@link startWaitingPresses} over a snapshot of what waits: whether it started a press or applied a held write. */
+  private walkWaiting(): boolean {
+    let progress = false;
+    const blockedGroups = new Set<GroupInternals>();
+    const blockedKept = new Set<SourceState>();
+    const inOrder = [
+      ...this.waitingPresses.map((press) => ({ at: press.arrivedAt, press, held: undefined })),
+      ...this.heldWrites.map((held) => ({ at: held.calledAt, press: undefined, held })),
+    ].sort((one, other) => one.at - other.at);
+    for (const { press, held } of inOrder) {
+      if (held !== undefined) {
+        // A press performed earlier in this walk may have dropped it.
+        if (!this.heldWrites.includes(held)) continue;
+        if (this.contested(held.run, held.calledAt) || blockedKept.has(held.state)) {
+          blockedGroups.add(held.run.target.group);
+          blockedKept.add(held.state);
+          continue;
+        }
+        this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
+        held.apply();
+        progress = true;
+        continue;
+      }
+      const follows = (press.target.group.exclusive && blockedGroups.has(press.target.group)) || press.kept.some((state) => blockedKept.has(state));
+      const loading = press.kept.some((state) => state.kept?.status === "loading");
+      if (follows || loading) {
+        blockedGroups.add(press.target.group);
+        for (const state of press.kept) blockedKept.add(state);
+        continue;
+      }
+      this.waitingPresses.splice(this.waitingPresses.indexOf(press), 1);
+      for (const state of press.kept) {
+        if (state.kept !== undefined) state.kept.pressesWaiting -= 1;
+        this.bumpSource(state);
+      }
+      this.startLoadedRun(press.arrivedAt, press.target, press.effect, press.expected);
+      progress = true;
+    }
+    return progress;
+  }
+
+  /**
+   * Whether a press of the run's exclusive group arrived before `calledAt`
+   * and still waits, so whether that press supersedes the run is not yet
+   * known.
+   */
+  private contested(run: Run, calledAt: number): boolean {
+    return run.target.group.exclusive && this.waitingPresses.some((press) => press.target.group === run.target.group && press.arrivedAt < calledAt);
+  }
+
+  /**
+   * Whether a run's write to a kept source, made at `calledAt`, must be held
+   * rather than applied now: a press still waiting ahead of it might
+   * supersede its run, or a press or held write still waiting ahead of it
+   * changes the same kept source.
+   */
+  private mustHold(run: Run, state: SourceState, calledAt: number): boolean {
+    return (
+      this.contested(run, calledAt) ||
+      this.waitingPresses.some((press) => press.arrivedAt < calledAt && press.kept.includes(state)) ||
+      this.heldWrites.some((held) => held.calledAt < calledAt && held.state === state)
+    );
+  }
+
+  /** A press of an exclusive group is performed: drop the writes its group's runs made after it arrived. */
+  private dropHeldWrites(group: GroupInternals, arrivedAt: number): void {
+    for (const held of [...this.heldWrites]) {
+      if (held.run.target.group !== group || held.calledAt < arrivedAt) continue;
+      this.heldWrites.splice(this.heldWrites.indexOf(held), 1);
+      const { signal } = held.run.controller;
+      held.drop(signal.aborted ? abortError(signal) : new Error(`${held.run.action} was superseded by another run of its group.`));
+    }
+  }
+
+  /**
+   * Start a run whose kept data has loaded, or say why it is not performed:
+   * a kept source it changes could not be read, or the change to it throws
+   * or falls outside its shape. Each change to a kept source is written
+   * now, with what it would take back.
+   */
+  private startLoadedRun(arrivedAt: number, target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
+    if (this.stopped) return;
+    const unreadable = expected.map(({ source }) => this.sourceState(source)).find((state) => state.kept !== undefined && state.kept.status !== "loaded");
+    if (unreadable !== undefined) {
+      this.log(`${target.name} was not performed: ${unreadable.source.name} could not be read: ${unreadable.kept?.readFailure ?? "it has not loaded"}`);
+      return;
+    }
+    const { hasPayload, payload } = doPayload(effect);
+    const superseded = target.group.exclusive ? [...this.held].filter((run) => run.target.group === target.group && run.status === "open") : [];
+    // Each change applies to what is kept once the runs this press
+    // supersedes are taken back, and is checked before anything is
+    // superseded or written: a press refused here leaves everything as it was.
+    const after = new Map(this.takeBackWrites(superseded).map(({ state, value }) => [state, value]));
+    const values = new Map<SourceState, unknown>();
     for (const { source, change } of expected) {
+      const state = this.sourceState(source);
+      if (state.kept === undefined) continue;
+      const value = values.has(state) ? values.get(state) : after.has(state) ? after.get(state) : state.value;
+      const next = this.keptChange(state, value, change);
+      if ("refused" in next) {
+        this.log(`${target.name} was not performed: ${source.name}: ${next.refused}`);
+        return;
+      }
+      values.set(state, next.value);
+    }
+    for (const each of superseded) this.supersede(each);
+    if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
+    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), takeBacks: [], finishedAt: undefined, controller: new AbortController() };
+    for (const [state, next] of values) {
+      const hold = state.kept;
+      if (hold === undefined) continue;
+      const before = state.value;
+      void this.keepValue(state, next);
+      const takeBack: TakeBack = { state, before, writesAt: hold.writes };
+      run.takeBacks.push(takeBack);
+      hold.takeBacks.add(takeBack);
+    }
+    for (const { source, change } of expected) {
+      if (sourceInternals(source).kind === "kept") continue;
       const overlay: Overlay = { run, source, change };
       run.overlays.push(overlay);
       const laid = this.overlays.get(source) ?? [];
@@ -1362,22 +1729,297 @@ class Running {
   private supersede(run: Run): void {
     run.status = "superseded";
     run.controller.abort(new Error(`${run.action} was superseded by another run of its group.`));
+    this.takeBack(run);
     this.dropOverlays(run);
   }
 
   private finishRun(run: Run): void {
     run.status = "worked";
     run.finishedAt = this.nextInOrder();
+    this.endTakeBacks(run);
     this.release(run);
   }
 
   private failRunWith(run: Run, message: string): void {
     run.status = "failed";
     this.log(`${run.action} failed: ${message}`);
+    this.takeBack(run);
     this.dropOverlays(run);
   }
 
-  /** Hand a run to the world with its context, then perform what it resolves to. */
+  // ------------------------------------------------------------ kept data
+
+  /**
+   * Read what is kept for a kept source from the world. Data that no longer
+   * fits the shape is logged once and replaced by `initial`; a failed read
+   * leaves no value, marked stale. Either way, what waits for the load runs.
+   */
+  private load(state: SourceState): void {
+    const hold = state.kept;
+    if (hold === undefined) return;
+    hold.status = "loading";
+    const loaded = (json: unknown) => {
+      hold.status = "loaded";
+      if (json === undefined) state.value = hold.internals.initial;
+      else {
+        const read = readKept(hold.internals.schema, json);
+        if ("data" in read) state.value = read.data;
+        else {
+          state.value = hold.internals.initial;
+          this.log(`${state.source.name}: what was kept does not fit its shape (${read.violations.join("; ")}); starting from its initial value`);
+        }
+      }
+      if (hold.readFailure !== undefined) {
+        hold.readFailure = undefined;
+        if (hold.saveFailure === undefined) this.logRecovery(state);
+      }
+    };
+    const failed = (error: unknown) => {
+      hold.status = "unreadable";
+      state.value = undefined;
+      hold.readFailure = error instanceof Error ? error.message : String(error);
+      this.logFailure(state, `could not be read: ${hold.readFailure}`);
+    };
+    const settled = () => {
+      this.bumpSource(state);
+      for (const waiting of hold.waiting.splice(0)) waiting();
+      if (this.stopped) return;
+      this.startWaitingPresses();
+      this.changed();
+    };
+    let asked: Promise<unknown>;
+    try {
+      asked = this.world.load(hold.internals.source);
+    } catch (error) {
+      asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    asked.then(
+      (json) => { loaded(json); settled(); },
+      (error: unknown) => { failed(error); settled(); },
+    );
+  }
+
+  /**
+   * Call `then` once a kept source's data has loaded, or once a read of it
+   * has failed: at once when it is loaded, after the read in progress, or
+   * after reading it again when it could not be read.
+   */
+  private whenLoaded(state: SourceState, then: () => void): void {
+    const hold = state.kept;
+    if (hold === undefined || hold.status === "loaded") {
+      then();
+      return;
+    }
+    hold.waiting.push(then);
+    if (hold.status === "unreadable") this.load(state);
+  }
+
+  /** The deck's state of a kept source, starting it when first asked. */
+  private keptState(source: Source<unknown>): SourceState {
+    if (sourceInternals(source).kind !== "kept") throw new TypeError(`${source.name} is not a kept source; read and write take a kept source.`);
+    return this.sourceState(source);
+  }
+
+  /** A change applied to kept data, checked against the shape: the new value, or why it is refused. */
+  private keptChange(state: SourceState, value: unknown, change: (data: unknown) => unknown): { readonly value: unknown } | { readonly refused: string } {
+    let next: unknown;
+    try {
+      next = change(value);
+    } catch (error) {
+      return { refused: error instanceof Error ? error.message : String(error) };
+    }
+    const violations = state.kept === undefined ? [] : schemaViolations(state.kept.internals.schema, next);
+    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: next };
+  }
+
+  /** What a kept source holds, once loaded: a run's and a fetch's `read`. */
+  private readKept(source: Source<unknown>): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const state = this.keptState(source);
+      this.whenLoaded(state, () => {
+        if (state.kept?.status === "loaded") resolve(state.value);
+        else reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
+      });
+    });
+  }
+
+  /**
+   * A run's `write`: apply a change to what is kept at that moment, keep it,
+   * and end the run's own take-back of that kept source. A write is held
+   * while a press or write that came before it still waits (see
+   * `mustHold`), and applied in input order once nothing ahead of it waits.
+   * A write is dropped when it would land over a newer press, or after the
+   * deck stopped: when made after its run is no longer open or the deck
+   * has stopped, or when held behind a press of its run's exclusive group
+   * that is then performed.
+   *
+   * Every rejection of a write, dropped or failed, is logged once and
+   * marked handled before it is raised: code that awaits the write still
+   * sees it, and a write nothing awaits (a callback, a timer, a write the
+   * run never awaited) never surfaces as an unhandled rejection, which
+   * would end a deck worker.
+   */
+  private writeKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run): Promise<void> {
+    const calledAt = this.nextInOrder();
+    // `void` is a write's promised value: a write resolves to nothing.
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+    const { promise: written, resolve, reject } = Promise.withResolvers<void>();
+    const settled = new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
+    const drop = (why: Error) => {
+      this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`);
+      written.catch(() => undefined);
+      reject(why);
+    };
+    const fail = (why: Error) => {
+      this.log(`${source.name}: a write from the run of ${run.action} failed: ${why.message}`);
+      written.catch(() => undefined);
+      reject(why);
+    };
+    /** Why a write is dropped now: the abort's reason, the deck's stop, or, unless `held`, the run having settled. */
+    const ended = (held: boolean): Error | undefined => {
+      if (run.controller.signal.aborted) return abortError(run.controller.signal);
+      if (this.stopped) return new Error("The deck stopped.");
+      if (!held && run.status !== "open") return settled;
+      return undefined;
+    };
+    let state: SourceState;
+    try {
+      state = this.keptState(source);
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error(String(error)));
+      return written;
+    }
+    const apply = (held: boolean) => {
+      const late = ended(held);
+      if (late !== undefined) {
+        drop(late);
+        return;
+      }
+      if (state.kept?.status !== "loaded") {
+        fail(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
+        return;
+      }
+      const next = this.keptChange(state, state.value, change);
+      if ("refused" in next) {
+        fail(new Error(`${source.name}: ${next.refused}`));
+        return;
+      }
+      for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
+      void this.keepValue(state, next.value).then(resolve);
+      if (!this.stopped) this.changed();
+    };
+    const early = ended(false);
+    if (early !== undefined) {
+      drop(early);
+      return written;
+    }
+    this.whenLoaded(state, () => {
+      const late = ended(false);
+      if (late === undefined && this.mustHold(run, state, calledAt)) this.heldWrites.push({ run, state, calledAt, apply: () => { apply(true); }, drop });
+      else apply(false);
+    });
+    return written;
+  }
+
+  /** Hold a kept source's new value and save it; a write. Resolves once the save that covers it has settled. */
+  private keepValue(state: SourceState, value: unknown): Promise<void> {
+    state.value = value;
+    if (state.kept !== undefined) state.kept.writes += 1;
+    this.bumpSource(state);
+    return this.save(state);
+  }
+
+  /**
+   * Save what a kept source holds. Saves go one at a time: one asked for
+   * while another is in flight waits, and saves the latest value when it
+   * goes, so the writes in between are never saved on their own. A failed
+   * save leaves the value held and the kept source stale; it never rejects.
+   */
+  private save(state: SourceState): Promise<void> {
+    const hold = state.kept;
+    if (hold === undefined) return Promise.resolve();
+    if (hold.queued === undefined) {
+      let settle = (): void => undefined;
+      const settled = new Promise<void>((resolve) => { settle = resolve; });
+      hold.queued = { settled, settle };
+    }
+    const { settled } = hold.queued;
+    if (!hold.saving) this.saveNext(state);
+    return settled;
+  }
+
+  private saveNext(state: SourceState): void {
+    const hold = state.kept;
+    const round = hold?.queued;
+    if (hold === undefined || round === undefined) return;
+    hold.queued = undefined;
+    hold.saving = true;
+    let saving: Promise<void>;
+    try {
+      saving = this.world.keep(hold.internals.source, keptJson(state.value));
+    } catch (error) {
+      saving = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    saving
+      .then(
+        () => {
+          if (hold.saveFailure === undefined) return;
+          hold.saveFailure = undefined;
+          if (hold.readFailure === undefined) this.logRecovery(state);
+        },
+        (error: unknown) => {
+          hold.saveFailure = error instanceof Error ? error.message : String(error);
+          this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
+        },
+      )
+      .then(() => {
+        hold.saving = false;
+        this.bumpSource(state);
+        round.settle();
+        if (hold.queued !== undefined) this.saveNext(state);
+        if (!this.stopped) this.changed();
+      }, () => undefined);
+  }
+
+  /** A run failed or was superseded: take back each change its press wrote, unless something else wrote that kept source since. */
+  private takeBack(run: Run): void {
+    const writes = this.takeBackWrites([run]);
+    for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
+    for (const { state, value } of writes) void this.keepValue(state, value);
+  }
+
+  /**
+   * The writes that taking back these runs, in turn, would make, without
+   * making them: each run's change to a kept source goes back to the value
+   * from before its press when nothing else has written that kept source
+   * since. Each write it plans counts as one, as `keepValue` counts it.
+   */
+  private takeBackWrites(runs: readonly Run[]): readonly { readonly state: SourceState; readonly value: unknown }[] {
+    const writes = new Map<SourceState, number>();
+    const planned: { readonly state: SourceState; readonly value: unknown }[] = [];
+    for (const run of runs) {
+      for (const { state, before, writesAt } of run.takeBacks) {
+        const count = writes.get(state) ?? state.kept?.writes;
+        if (count !== writesAt) continue;
+        planned.push({ state, value: before });
+        writes.set(state, count + 1);
+      }
+    }
+    return planned;
+  }
+
+  /** A run worked: its press's changes stay kept and can no longer be taken back. */
+  private endTakeBacks(run: Run): void {
+    for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
+  }
+
+  private endTakeBack(run: Run, takeBack: TakeBack): void {
+    run.takeBacks = run.takeBacks.filter((each) => each !== takeBack);
+    takeBack.state.kept?.takeBacks.delete(takeBack);
+    this.bumpSource(takeBack.state);
+  }
+
+  /** Hand a run to the world with its context, then, once it has worked, perform what it resolves to and then the follow-on its `Do` was given, each admitted on its own. */
   private perform(run: Run, payload: unknown, hasPayload: boolean): void {
     const { signal } = run.controller;
     const after = (ms: number, options?: { readonly exact?: boolean }) =>
@@ -1394,14 +2036,20 @@ class Running {
           reject(abortError(signal));
         }, { once: true });
       });
-    const context: Omit<RunContext<string>, "secrets"> = { now: this.now(), signal, after };
+    const context: Omit<RunContext<string>, "secrets"> = {
+      now: this.now(),
+      signal,
+      after,
+      read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data>,
+      write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
+    };
     this.world
       .perform({
         action: run.action,
         payload,
         hasPayload,
         secrets: run.target.group.secrets,
-        expects: run.overlays.map((overlay) => overlay.source),
+        expects: [...run.overlays.map((overlay) => overlay.source), ...run.takeBacks.map((takeBack) => takeBack.state.source)],
         run: run.target.run,
         context,
       })
@@ -1412,21 +2060,8 @@ class Running {
           if (this.stopped) return;
           if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
-          const chained = effectsOf(next);
-          let admitted: readonly AdmittedEffect[];
-          try {
-            admitted = this.admit(chained, "a follow-on effect", `the run of ${run.action}`);
-          } catch (error) {
-            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
-            this.changed();
-            return;
-          }
-          try {
-            this.performAdmitted(admitted);
-          } catch (error) {
-            // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it. The effects ahead of the throwing one have already run; those after it are dropped.
-            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
-          }
+          this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
+          this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
           this.changed();
         },
         (error: unknown) => {
@@ -1440,10 +2075,33 @@ class Running {
       );
   }
 
+  /**
+   * Admit and perform a set a worked run set off: what it resolved to, or
+   * the follow-on its `Do` was given. Each set is admitted on its own, so a
+   * refusal of one never drops the other. Nothing is left to throw to, so a
+   * refusal, or a throw `admit` cannot foresee (a message whose handler
+   * throws, after the effects ahead of it ran), is logged as
+   * `<claimedAs>: <why>`.
+   */
+  private performAfterRun(effects: readonly Do[], what: string, claimedAs: string): void {
+    let admitted: readonly AdmittedEffect[];
+    try {
+      admitted = this.admit(effects, what, claimedAs);
+    } catch (error) {
+      this.log(`${claimedAs}: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    try {
+      this.performAdmitted(admitted);
+    } catch (error) {
+      this.log(`${claimedAs}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   // ------------------------------------------------------------ performing
 
   /**
-   * Perform one `Do` that `admit` has already passed (both the press path and a run's follow-on effects call it): start a run, send a message, or show a page. `expected` is what `admit` worked out for it.
+   * Perform one `Do` that `admit` has already passed (the press path, what a run resolves to and its follow-on all call it): start a run, send a message, or show a page. `expected` is what `admit` worked out for it.
    */
   private performEffect(effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const target: DoTarget = doTarget(effect);
@@ -1512,12 +2170,16 @@ class Running {
    * not share its name with a different action the deck already fires (or one
    * earlier in the set), its `expect` must not throw, and the sources its
    * expected change names must not take a name another source or feed already
-   * has (or one an earlier effect of the set names). Only a set that passes
+   * has (or one an earlier effect of the set names). Every follow-on in the
+   * set, at any depth, is checked with it for its pages and action names,
+   * which it does not claim; its names and its `expect` wait until it is
+   * admitted itself, once its run has worked. Only a set that passes
    * records its action names, so a refused set claims none; nothing else is
    * touched either, so a refusal leaves the runtime as it was. Every set of
    * effects (a press's, `perform`'s, and what a run resolves to) is admitted
-   * here. The stopped refusal is reached by presses and `perform`; a run's
-   * follow-on effects never reach it, because a run that settles after `stop`
+   * here, and so is a follow-on, on its own. The stopped refusal is reached
+   * by presses and `perform`; what a run resolves to and its follow-on never
+   * reach it, because a run that settles after `stop`
    * returns before admitting anything.
    *
    * `what` is how a refusal names this set; `claimedAs` is how the deck
@@ -1549,6 +2211,7 @@ class Running {
       }
       return { effect, expected: changes };
     });
+    this.checkFollowOns(effects.flatMap((effect) => doFollowOn(effect)), `a follow-on in ${what}`, new Map(fresh));
     for (const [name, claim] of fresh) this.actionsByName.set(name, { ...claim, where: claimedAs });
     return admitted;
   }
@@ -1747,12 +2410,8 @@ class Running {
     return this.spec.strip !== undefined || DIALS.some((number) => this.spec.dials?.[number] !== undefined);
   }
 
-  /**
-   * The frame: every control in view whose image is not the one last given.
-   * Each still tree is serialized once; a moving tree at the clock, or on the
-   * beat when more trees move than the app takes at the frame rate.
-   */
-  private frame(): Frame {
+  /** Every control in view, with the trees it is drawn from. */
+  private controlsInView(): { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] {
     const controls: { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] = [];
     for (let row = 0; row < DEVICE.keys.rows; row += 1) {
       for (let column = 0; column < DEVICE.keys.columns; column += 1) {
@@ -1763,6 +2422,16 @@ class Running {
       const layer = this.layerTree();
       for (const dial of DIALS) controls.push({ control: { kind: "slice", dial }, styled: this.dialTree(dial), layer });
     }
+    return controls;
+  }
+
+  /**
+   * The frame: every control in view whose image is not the one last given.
+   * Each still tree is serialized once; a moving tree at the clock, or on the
+   * beat when more trees move than the app takes at the frame rate.
+   */
+  private frame(): Frame {
+    const controls = this.controlsInView();
     const now = new Date(this.clock);
     const moving = controls.filter(({ styled, layer }) => isMoving(styled, now) || isMoving(layer, now));
     const movingAt = moving.length > MOVING_PER_FRAME ? this.beat() : this.clock;
@@ -1772,13 +2441,16 @@ class Running {
       const last = this.rendered.get(id);
       const moves = isMoving(styled, now) || isMoving(layer, now);
       const at = moves ? movingAt : undefined;
+      // A still tree is drawn where motion rests its animations at the clock (a finished
+      // one-shot at its second end); it is redrawn when they rest elsewhere than last time.
+      const rest = moves ? "" : poseSignature(styled, now) + "|" + poseSignature(layer, now);
       let image: string;
-      if (last?.styled === styled && last.layer === layer && last.at === at) image = last.image;
+      if (last?.styled === styled && last.layer === layer && last.at === at && last.rest === rest) image = last.image;
       else {
-        const moment = at === undefined ? undefined : new Date(at);
+        const moment = new Date(at ?? this.clock);
         const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
         image = svgDataUrl(svg);
-        this.rendered.set(id, { styled, layer, at, image });
+        this.rendered.set(id, { styled, layer, at, rest, image });
       }
       if (this.hidden.has(id)) continue;
       if (this.resend.has(id) || last?.image !== image) {
@@ -1891,6 +2563,10 @@ class Running {
   private stop(): void {
     this.stopped = true;
     for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
+    for (const held of this.heldWrites.splice(0)) {
+      const { signal } = held.run.controller;
+      held.drop(signal.aborted ? abortError(signal) : new Error("The deck stopped."));
+    }
     for (const state of this.sourceStates.values()) state.connection?.abort(new Error("The deck stopped."));
     this.timers.clear();
   }
@@ -1938,7 +2614,7 @@ class Running {
       replugged: () => { self.replugged(); },
       advanceTo: (moment) => { self.advanceTo(moment); },
       nextDue: () => {
-        const next = self.nextDue();
+        const next = earliest(self.nextDue(), self.nextAnimationStart());
         return next === undefined ? undefined : new Date(next);
       },
       nextFetch: (source) => {

@@ -17,7 +17,8 @@ import { writeCurrent, writeJson, type ShellConfig } from "../live/live-folder.j
 
 import { KEY_ACTION_NAME, KEY_ACTION_UUID, PLUGIN_NAME, PLUGIN_UUID, buildManifest, profilePath } from "../manifest.js";
 import { generateDeckProfile } from "../deck-profile.js";
-import { REQUIRE_SHIM, safeFileName, stagePlugin, zipStage } from "./stage.js";
+import { safeFileName } from "../file-name.js";
+import { REQUIRE_SHIM, stagePlugin, zipStage } from "./stage.js";
 
 /**
  * What to pack.
@@ -101,7 +102,7 @@ export async function packInstallable(options: PackDeckOptions, live: DeckBuild)
   await build({
     entryPoints: [RUNTIME_ENTRY], outfile: join(bin, "plugin.js"),
     bundle: true, platform: "node", format: "esm", target: "node24",
-    banner: { js: REQUIRE_SHIM }, legalComments: "none", logLevel: "silent",
+    banner: { js: REQUIRE_SHIM }, legalComments: "eof", logLevel: "silent",
   });
 
   const profile = profilePath(safeFileName(options.profileName));
