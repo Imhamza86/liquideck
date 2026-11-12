@@ -168,7 +168,12 @@ user already has. Roles add tests in their own files and leave the other's
 whole, so a source's coverage only grows, and the curator serves each source
 on the test deck through a first failure before any value and the first success
 after it. deck-kit's vocabulary check now also refuses "scenario", "persona"
-and "measurement".
+and "measurement". `draw-a-key` says a design's palette sets the colour of
+every text the design does not colour itself, and the examples' greys are
+marked as their own design's choice; `build-a-key` says a list of effects
+starts each and does not wait, and that a step which must wait is the run's
+follow-on. Two checks in deck-kit's structural check keep both (run 032's
+G18-01 and G06-20).
 
 The integrations guide also gains entries for Music, System Events and Govee,
 recording the routes run 032's deck needed and the gaps found in the `macts`
@@ -188,8 +193,15 @@ one `test/world.ts` fixture (Vitest's `test.extend`), so a test takes `{ live }`
 and calls `startDeck` only for a different world. A key that only shows a
 source returns its reading directly. The curator does not validate values the
 deck's own code built, and a source names a cadence only when the design gives
-a reason, so a test waits for a fetch with `live.replug()` and no cadence
-constant is imported.
+a reason, so no cadence constant is imported.
+
+The test deck gains `advanceToNextFetch(source)`, which moves the deck clock to a
+source's next scheduled fetch whatever its cadence (the mounted deck's new
+`nextFetch(source)` says when that is). deck-kit's `build-a-key` and `arc`
+skills, the designer's guide and the examples use it wherever a test waits for
+a fetch, in place of advancing by an imported cadence, as run 032 did, or
+replugging, which passes even when the scheduled fetch never happens.
+`replug()` is taught only as the device being replugged.
 
 The curator's guidance and the integrations guide also say that a deck's `PATH`
 now holds the system directories followed by `/opt/homebrew/bin`,

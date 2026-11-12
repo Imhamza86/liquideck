@@ -180,6 +180,7 @@ export function opKey(list: List, op: Op, armed: Armed) {
     role: roles.omnifocus,
     show: ({ task, isArmed }) =>
       task === undefined ? (
+        // The dark grey of an empty key is this example design's own choice.
         <Words text={word} color="#3a3a3c" label={label} glow={0} />
       ) : (
         <Words text={isArmed ? `${word}?` : word} color={color} label={label} glow={isArmed ? 1 : 0.6} />
@@ -267,8 +268,8 @@ export const cascadeRow = container({
         return [
           key({ show: () => <Words text={task.title} /> }),
           key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
-          key({ show: () => word("Open", "#8e8e93"), tap: [openTask(task.id), cascade.close()] }),
-          key({ show: () => word("Back", "#8e8e93"), tap: touching(chosen.back()) }),
+          key({ show: () => word("Open", GREY), tap: [openTask(task.id), cascade.close()] }),
+          key({ show: () => word("Back", GREY), tap: touching(chosen.back()) }),
         ];
       }
       return tasks.slice(0, 9).map((each) =>
@@ -294,8 +295,11 @@ they change, with `defineActions`, which names each by its key.
 - What it writes to the console goes to the deck's log, with the deck's
   own failures: the plugin's log on the device, the browser's console in
   the simulator. Write what helps debug the run; never a secret's value.
-- What it resolves to is performed next, in order. That is how an action
-  chains one from another group.
+- What it resolves to is performed next, once the run has worked. That is how
+  an action chains one from another group, and how a step that must wait for
+  the run (ending a mode after a key press has worked) is done: a list of
+  effects in a press starts each without waiting, so the follow-on is returned
+  by the run.
 - A group's options are given once: `secrets` for every action in it, and
   `exclusive: true`, under which a run of any action in the group aborts the
   run before it.
