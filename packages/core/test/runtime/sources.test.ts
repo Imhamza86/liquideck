@@ -197,6 +197,100 @@ describe("when a polled source is next fetched", () => {
     expect(running.nextFetch(lamp)).toEqual(later(10_001));
   });
 
+  it("is undefined while any fetch of the source is open: a replug's fetch replaces the one in flight, whose later answer schedules nothing", async () => {
+    const answers: ((data: { on: boolean }) => void)[] = [];
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
+    await flush();
+    expect(answers).toHaveLength(1);
+    running.replugged();
+    await flush();
+    // A replug fetches again at once, so that a fetch hung on the old connection cannot end polling.
+    expect(answers).toHaveLength(2);
+
+    // The fetch the replug replaced answers while its replacement is still out.
+    answers[0]?.({ on: false });
+    await flush();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    running.advanceTo(later(5_000));
+    await flush();
+    expect(answers).toHaveLength(2);
+
+    // The replacement answers: now none is open, and the next fetch is a cadence away.
+    answers[1]?.({ on: true });
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(10_000));
+    running.advanceTo(later(10_000));
+    await flush();
+    expect(answers).toHaveLength(3);
+  });
+
+  it("does not mark the source stale or schedule when a fetch a replug replaced rejects while its replacement is open", async () => {
+    const calls: { resolve: (data: { on: boolean }) => void; reject: (error: Error) => void }[] = [];
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve, reject) => { calls.push({ resolve, reject }); }) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
+    await flush();
+    running.replugged();
+    await flush();
+    expect(calls).toHaveLength(2);
+
+    calls[0]?.reject(new Error("connection lost"));
+    await flush();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    expect(running.key(0, 0).texts).toEqual(["undefined"]);
+    running.advanceTo(later(5_000));
+    await flush();
+    expect(calls).toHaveLength(2);
+
+    calls[1]?.resolve({ on: true });
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(10_000));
+    expect(running.key(0, 0).texts).toEqual(['{"on":true}']);
+  });
+
+  it("counts only the newest fetch when a replug happens while its replacement is itself still out", async () => {
+    const answers: ((data: { on: boolean }) => void)[] = [];
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
+    await flush();
+    running.replugged();
+    await flush();
+    running.replugged();
+    await flush();
+    expect(answers).toHaveLength(3);
+
+    answers[0]?.({ on: false });
+    answers[1]?.({ on: false });
+    await flush();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    expect(running.key(0, 0).texts).toEqual(["undefined"]);
+
+    answers[2]?.({ on: true });
+    await flush();
+    expect(running.nextFetch(lamp)).toEqual(later(5_000));
+    expect(running.key(0, 0).texts).toEqual(['{"on":true}']);
+  });
+
+  it("schedules nothing and changes nothing when the deck stops with two fetches of a source open", async () => {
+    const answers: ((data: { on: boolean }) => void)[] = [];
+    const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { at: MONDAY, world });
+    await flush();
+    running.replugged();
+    await flush();
+    expect(answers).toHaveLength(2);
+
+    running.stop();
+    answers[0]?.({ on: false });
+    answers[1]?.({ on: true });
+    await flush();
+    expect(running.nextFetch(lamp)).toBeUndefined();
+    expect(running.key(0, 0).texts).toEqual(["undefined"]);
+    running.advanceTo(later(20_000));
+    await flush();
+    expect(answers).toHaveLength(2);
+  });
+
   it("agrees with nextDue after stop: no source's fetch, nor a feed's reconnection, is due once the deck stopped", async () => {
     const recording = recordingWorld();
     let connects = 0;
