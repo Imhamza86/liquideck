@@ -263,3 +263,20 @@ that has a run return the step waiting on it.
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
+
+### Instrument change: 2026-11-12 — fit text by glyph width
+
+deck-kit's `draw-a-key` now teaches that text fits by the width of its glyphs:
+capitals, `m` and `w` are wide, and `i` and `l` narrow. It replaces the fixed
+character capacities for labels and `Words` with fitting by width: a label
+shrinks, then is cut with `…` by its letters. For text a deck draws itself,
+it teaches `cutLine(text, { width, fontSize })` and says never to cut at a
+character count. The example cuts `"Design review: deck layouts"` to
+`"Design rev…"` at width 100 and font size 16; text that fits is returned as
+written, less trailing whitespace. The examples' new `cutLine` tests cover
+both outcomes using Helvetica Bold's glyph advances. The cascade title tests
+also explain their two-line expectations by those advances, and its due-label
+comment describes a label's width instead of an 11-character allowance.
+
+This teaching change is later than whole-deck run 033's commit, `d401f4a`,
+and does not apply to that run.
