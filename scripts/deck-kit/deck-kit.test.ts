@@ -26,6 +26,8 @@ import {
   ROLES,
   checkAgent,
   checkExamplePlaces,
+  checkGreyIsMarked,
+  checkListDoesNotWait,
   checkManifest,
   checkMarketplace,
   checkNoMeasurementWords,
@@ -280,6 +282,55 @@ describe("checkNoMeasurementWords", () => {
 
   it("lets through words that only contain them: measure, measured, personal", () => {
     expect(checkNoMeasurementWords(new Map([["deck-kit/a.md", "measure the title; a measured width; a personal key"]]))).toEqual([]);
+  });
+});
+
+describe("checkGreyIsMarked", () => {
+  it("refuses a grey text colour that does not say it is the example design's own, and names the line", () => {
+    const found = checkGreyIsMarked(new Map([["deck-kit/examples/src/keys/a.tsx", 'const a = 1;\nword("Open", "#8e8e93");\n']]));
+    expect(problems(found)).toHaveLength(1);
+    expect(problems(found)[0]).toMatch(/line 2/);
+  });
+
+  it("accepts a grey marked on its line or the line before, and colours that are not grey", () => {
+    const marked = '// Grey is this example design\'s own choice.\nword("Open", "#8e8e93");\nword("Done", "#34c759"); word("x", "#ffffff"); word("y", "#000000");\nword("Back", "#8e8e93"); // this example design\'s own grey\n';
+    expect(checkGreyIsMarked(new Map([["deck-kit/examples/src/a.tsx", marked]]))).toEqual([]);
+  });
+
+  it("leaves a test's expected values to the source they test", () => {
+    expect(checkGreyIsMarked(new Map([["deck-kit/examples/test/a.test.ts", 'color: "#8e8e93"']]))).toEqual([]);
+  });
+});
+
+describe("checkListDoesNotWait", () => {
+  it("refuses a list in order that does not say it does not wait, and names the line", () => {
+    const found = checkListDoesNotWait(new Map([["deck-kit/skills/a/SKILL.md", "A press is an action, a list of them in order, or nothing.\n"]]));
+    expect(problems(found)).toHaveLength(1);
+    expect(problems(found)[0]).toMatch(/line 1/);
+  });
+
+  it("accepts a list in order whose paragraph says it does not wait, across lines", () => {
+    const text = "- A press is an action, a list of them in order,\n  or nothing. A list starts each action and does not wait for the one before.\n- Next bullet.\n";
+    expect(checkListDoesNotWait(new Map([["deck-kit/skills/a/SKILL.md", text]]))).toEqual([]);
+  });
+
+  it("does not take a later bullet's words for the same paragraph", () => {
+    const text = "- one effect, a list in order, or nothing.\n- It does not wait for a thing.\n";
+    expect(checkListDoesNotWait(new Map([["deck-kit/skills/a/SKILL.md", text]]))).toHaveLength(1);
+  });
+});
+
+describe("what deck-kit teaches about text colour and a list of effects", () => {
+  it("draw-a-key says the palette sets the colour of every text the design does not colour itself, and secondary text is never a colour the design did not name", async () => {
+    const skill = (await readPlugin(ROOT)).markdown.get(`${PLUGIN_DIR}/skills/draw-a-key/SKILL.md`) ?? "";
+    expect(skill).toMatch(/palette[^.]*colour of every text[^.]*does not colour itself/i);
+    expect(skill).toMatch(/label, a smaller size or dimming/i);
+  });
+
+  it("build-a-key says a list of effects starts each and does not wait, and that a later step which must wait is the run's follow-on", async () => {
+    const skill = (await readPlugin(ROOT)).markdown.get(`${PLUGIN_DIR}/skills/build-a-key/SKILL.md`) ?? "";
+    expect(skill).toMatch(/does not wait for the one before/i);
+    expect(skill).toMatch(/run returns the follow-on/i);
   });
 });
 
