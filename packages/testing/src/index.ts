@@ -16,8 +16,9 @@
  * inputs too. What differs is the world the deck is mounted with: here a
  * recording one. Every action is recorded and none runs. A recorded run
  * stays open, with its expected change laid over the data, until the test
- * fails it (`failRun`), or the source it expects a change of reports again
- * (`serve`, or `emit` for a feed), which settles it as worked.
+ * fails it (`failRun`) or works it (`workRun`), or the source it expects a
+ * change of reports again (`serve`, or `emit` for a feed), which settles it
+ * as worked. A run that works has its follow-on performed.
  *
  * The recording world answers the deck as a real one would, with what the
  * test said. A polled source's fetch answers the data the test last served
@@ -96,7 +97,7 @@ export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Servin
 }
 
 /**
- * An action a press or `perform` fired; the test deck records it and runs nothing.
+ * An action a press, `perform` or a follow-on fired; the test deck records it and runs nothing.
  *
  * @public
  */
@@ -227,7 +228,11 @@ export interface TestDeck {
   flipTo(page: string): Promise<void>;
   /** The device was replugged: every control shows again, every polled source is fetched again and every feed connected again. */
   replug(): Promise<void>;
-  /** Every action fired so far, by a press or by `perform`, in order; none of them ran. */
+  /**
+   * Every action fired so far, in the order each started: by a press, by
+   * `perform`, or by a follow-on once the run it waited on worked, so a
+   * follow-on's action comes after the action it followed. None of them ran.
+   */
   readonly fired: readonly Fired[];
   /**
    * Every line the deck itself logged so far, in order, each one whole and
@@ -350,6 +355,27 @@ export interface TestDeck {
    * Rejects with an `Error` when no run of the action is open.
    */
   failRun(action: Pick<Action<unknown>, "actionName">, message: string): Promise<void>;
+  /**
+   * The oldest open run of this action works, as it would when the world
+   * did what it asked: the follow-on its `Do` was given (`whenWorked`) is
+   * performed, and its expected change stays laid over the data until the
+   * source next reports. A run that expects a change also works when that
+   * source reports (`serve`, `emit`); one that expects none, such as
+   * `openUrl`, works only here.
+   *
+   * @example
+   * ```ts
+   * await deck.key(0, 0).hold(); // leaveMeeting({ app }).whenWorked(meeting.end(id))
+   * await deck.workRun(leaveMeeting);
+   * expect(deck.key(0, 0).texts).toEqual(["Meeting ended"]);
+   * ```
+   *
+   * @param action - The action, as `defineActions` made it: any action of
+   * the deck, whatever its payload.
+   * @returns A promise that resolves once what the run's working set off has
+   * settled. Rejects with an `Error` when no run of the action is open.
+   */
+  workRun(action: Pick<Action<unknown>, "actionName">): Promise<void>;
 }
 
 /**
@@ -772,6 +798,12 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       const run = open().find((each) => each.request.action === action.actionName);
       if (run === undefined) throw new Error(`No run of ${action.actionName} is open to fail.`);
       run.fail(message);
+      await settle(running, world);
+    },
+    workRun: async (action) => {
+      const run = open().find((each) => each.request.action === action.actionName);
+      if (run === undefined) throw new Error(`No run of ${action.actionName} is open to work.`);
+      run.work();
       await settle(running, world);
     },
   };

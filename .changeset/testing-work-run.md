@@ -1,0 +1,5 @@
+---
+"@liquideck/testing": minor
+---
+
+Add `workRun(action)` to the test deck: the oldest open run of the action works, and its follow-on is performed. A run that expects no change of data, such as `openUrl`, can now work in a test. `fired` lists a follow-on's actions after the action they waited on.

@@ -30,6 +30,46 @@ export interface Do {
 export type Effects = Do | readonly Do[] | undefined;
 
 /**
+ * The {@link Do} an action call makes. It starts a run, so a press can
+ * attach a follow-on to it: effects the deck performs once that run has
+ * worked, and never if it fails or never starts.
+ *
+ * @public
+ */
+export interface ActionDo extends Do {
+  /**
+   * The same action with a follow-on: effects performed once its run has
+   * worked, right after what the run resolves to. They wait for the run,
+   * where the later items of a list start at once. A follow-on is dropped
+   * when the run fails, when the run is superseded in an exclusive group,
+   * when the deck stops first, and when the press that holds it is
+   * refused, since the run never starts. It may hold anything a press may:
+   * messages, `showPage`, and actions, each of which starts a run of its
+   * own once this one has worked. What the run resolves to and the
+   * follow-on are checked as one set: a refusal, or a message whose handler
+   * throws, is logged as `the run of <action>: <why>`. A follow-on's
+   * actions appear in a test's `fired` once this run has worked, after
+   * this action.
+   *
+   * A property, not a method, so it can be taken apart from the `Do`.
+   *
+   * @example
+   * ```ts
+   * // src/keys/meeting.tsx: the mode ends once leaving has worked, and
+   * // stays when the app refuses. The source knows nothing of the mode.
+   * hold: leaveMeeting({ app }).whenWorked(meeting.end(id)),
+   * ```
+   *
+   * @param effects - The follow-on: one effect, a list in order, or nothing.
+   * @returns A `Do` that performs the action and, once its run has worked,
+   * the follow-on. It has no `whenWorked` of its own: a follow-on is given once.
+   * @throws TypeError when an effect is a value that no action, UI state
+   * message or `showPage` made.
+   */
+  readonly whenWorked: (effects: Effects) => Do;
+}
+
+/**
  * The data a source delivers: what {@link Reading.value} holds once the
  * source has reported (it is `undefined` before that), and what the change
  * given to {@link Source.patch} takes and returns. For a {@link Feed} it is

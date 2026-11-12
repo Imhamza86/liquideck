@@ -194,6 +194,32 @@ describe("a run and its expected change", () => {
     await expect(live.failRun(complete, "again")).rejects.toThrow(/complete/);
   });
 
+  it("workRun works a run that expects no change, and its follow-on is performed", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.perform(nudge().whenWorked(complete("task-2")));
+    expect(live.fired).toEqual([{ action: "nudge" }]);
+    await live.workRun(nudge);
+    expect(live.fired).toEqual([{ action: "nudge" }, { action: "complete", payload: "task-2" }]);
+  });
+
+  it("workRun leaves the expected change laid over the data until the source's next fetch", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await live.key(0, 0).tap();
+    await live.workRun(complete);
+    expect(live.key(0, 0).texts).toEqual(["1 expected"]);
+    // The source's cadence is the default, 30 s; the world still serves 2.
+    await live.advance(30_000);
+    expect(live.key(0, 0).texts).toEqual(["2"]);
+  });
+
+  it("workRun rejects when no run of the action is open: none started, or the one there was has worked", async () => {
+    const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
+    await expect(live.workRun(nudge)).rejects.toThrow("No run of nudge is open to work.");
+    await live.key(0, 0).hold();
+    await live.workRun(nudge);
+    await expect(live.workRun(nudge)).rejects.toThrow("No run of nudge is open to work.");
+  });
+
   it("fail fails the source's fetches until it is served again: stale at the next fetch, keeping its data", async () => {
     const live = await startDeck(deck(), { at: AT, data: [serving(counts, { overdue: 2 })] });
     await live.fail(counts, "not running");

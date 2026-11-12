@@ -47,7 +47,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
+import { doFollowOn, doPayload, doTarget, type ActionTarget, type DoTarget, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
 import { isMoving } from "./draw/motion.js";
@@ -92,7 +92,8 @@ export interface MountOptions {
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
-   * - a run's follow-on effects, refused or failing:
+   * - a run's follow-on effects (what the run resolves to, then the
+   *   follow-on its `Do` was given with `whenWorked`), refused or failing:
    *   `the run of <action>: <why>`, where `<why>` is the refusal as
    *   thrown (an unknown page, or an action name clash with a name the
    *   deck already fires, which starts with the earlier claimer, or one in the
@@ -139,8 +140,11 @@ export interface ShownControl {
  * frames from, and what it may ask of the deck without a control (a
  * source's reading, effects to perform).
  *
- * What a press, `perform` or a run's follow-on effects can refuse or throw:
- * all three go through one path, which has two kinds of failure.
+ * What a press, `perform` or a run's follow-on effects (what the run
+ * resolves to, then the follow-on its `Do` was given with `whenWorked`) can
+ * refuse or throw: all three go through one path, which has two kinds of
+ * failure. A press's own follow-ons are not checked with the press: each is
+ * checked once its run has worked, with that run's follow-on effects.
  *
  * Refused before any effect is performed, so none of the set is and none of
  * its action names counts against a later set:
@@ -484,6 +488,8 @@ interface Run {
   /** Whether the world reported an outcome; abort alone does not settle an execution. */
   settled: boolean;
   readonly overlays: Overlay[];
+  /** The follow-on its `Do` was given: performed after what the run resolves to, once it has worked. */
+  readonly followOn: readonly Do[];
   /** Where its finishing falls in the deck's order of events, for a run that worked. */
   finishedAt: number | undefined;
   readonly controller: AbortController;
@@ -668,8 +674,11 @@ const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? si
 
 const isMessage = (effect: Do) => doTarget(effect).kind === "message";
 
-/** Every `Do` a press holds when it is a value, not a function. */
-const valueEffects = (press: Press<unknown>): readonly Do[] => (typeof press === "function" ? [] : effectsOf(press));
+/** Each effect, then every effect in its follow-on, at any depth: everything a set can come to perform. */
+const withFollowOns = (effects: readonly Do[]): readonly Do[] => effects.flatMap((effect) => [effect, ...withFollowOns(doFollowOn(effect))]);
+
+/** Every `Do` a press holds when it is a value, not a function, its follow-ons' included. */
+const valueEffects = (press: Press<unknown>): readonly Do[] => (typeof press === "function" ? [] : withFollowOns(effectsOf(press)));
 
 /** The six dials, in order. */
 const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
@@ -900,8 +909,10 @@ class Running {
   /**
    * What can be decided before anything runs: a value press naming an
    * unknown page, and one key placed twice whose presses could change UI
-   * state. A press that is a value is read: it is refused when it sends a
-   * message. A press that is a function cannot be read, so a key placed
+   * state. A press that is a value is read, the follow-ons of its actions
+   * too: it is refused when it, or a follow-on in it, sends a message, and
+   * its follow-ons' pages and action names are checked as its own are. A
+   * press that is a function cannot be read, so a key placed
    * twice may not have one: the refusal is decided here, at mount, never on
    * the device at press time.
    */
@@ -1346,7 +1357,7 @@ class Running {
         if (run.target.group === target.group && run.status === "open") this.supersede(run);
       }
     }
-    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], finishedAt: undefined, controller: new AbortController() };
+    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), finishedAt: undefined, controller: new AbortController() };
     for (const { source, change } of expected) {
       const overlay: Overlay = { run, source, change };
       run.overlays.push(overlay);
@@ -1377,7 +1388,7 @@ class Running {
     this.dropOverlays(run);
   }
 
-  /** Hand a run to the world with its context, then perform what it resolves to. */
+  /** Hand a run to the world with its context, then, once it has worked, perform what it resolves to and the follow-on its `Do` was given, checked as one set. */
   private perform(run: Run, payload: unknown, hasPayload: boolean): void {
     const { signal } = run.controller;
     const after = (ms: number, options?: { readonly exact?: boolean }) =>
@@ -1412,7 +1423,7 @@ class Running {
           if (this.stopped) return;
           if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
-          const chained = effectsOf(next);
+          const chained = [...effectsOf(next), ...run.followOn];
           let admitted: readonly AdmittedEffect[];
           try {
             admitted = this.admit(chained, "a follow-on effect", `the run of ${run.action}`);
