@@ -14,7 +14,7 @@ import type { DeckDescription } from "@liquideck/core";
 import { build, type Plugin } from "esbuild";
 
 import { REQUIRE_SHIM, filesUnder } from "../pack/stage.js";
-import { PROTOCOL, writeJson, type ProfileKey } from "./live-folder.js";
+import { PROTOCOL, profileKeyOf, writeJson, type ProfileKey } from "./live-folder.js";
 import { publishBuild } from "./build-storage.js";
 
 /** The inputs common to pack and push; the profile name remains part of the key.
@@ -189,7 +189,7 @@ async function discardStaging(staging: string, release: (() => Promise<void>) | 
  *
  * @param options - The user's module, output directory and profile name.
  * @returns The complete immutable build, its profile description and producer ownership to release after the caller's work ends.
- * @throws Error when bundling or describing the deck fails.
+ * @throws Error when bundling or describing the deck fails, or the deck has no pages.
  *
  * @internal
  */
@@ -212,7 +212,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
     });
     const deck = await describe(join(staging, "describe.js"));
     await rm(join(staging, "describe.js"));
-    const profileKey: ProfileKey = { deviceType: deck.device.type, pageCount: deck.pages.length, name: options.profileName };
+    const profileKey = profileKeyOf(deck, options.profileName);
     await writeJson(join(staging, "build.json"), { protocol: PROTOCOL, profileKey });
     const hash = createHash("sha256");
     for (const file of (await filesUnder(staging)).sort()) { hash.update(file); hash.update(await readFile(join(staging, file))); }

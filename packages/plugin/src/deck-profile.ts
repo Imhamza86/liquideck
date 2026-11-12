@@ -26,7 +26,7 @@ import { profileLayout } from "@liquideck/stream-deck-app";
 import { zipSync } from "fflate";
 
 import { PAGE_SETTING, PROFILE_KEY_SETTING } from "./elgato.js";
-import type { ProfileKey } from "./live/live-folder.js";
+import { profileKeyOf } from "./live/live-folder.js";
 
 /**
  * The plugin a profile's actions belong to, as the profile names it.
@@ -120,6 +120,7 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
   const layout = profileLayout(options.deck);
   const pageIds = layout.pages.map(() => uuid());
   const defaultPageId = uuid();
+  const profileKey = profileKeyOf(options.deck, options.name);
 
   /** One placement of the plugin's action, as the page manifest lists it, carrying the page it is on. */
   const action = (pageIndex: number): Record<string, unknown> => ({
@@ -128,7 +129,7 @@ export function deckProfileFiles(options: DeckProfileOptions): Map<string, strin
     Name: options.plugin.actionName,
     Plugin: { Name: options.plugin.name, UUID: options.plugin.uuid, Version: options.plugin.version },
     Resources: null,
-    Settings: { [PAGE_SETTING]: pageIndex, [PROFILE_KEY_SETTING]: { deviceType: device.type, pageCount: layout.pages.length, name: options.name } satisfies ProfileKey },
+    Settings: { [PAGE_SETTING]: pageIndex, [PROFILE_KEY_SETTING]: profileKey },
     State: 0,
     States: [KEY_STATE],
     UUID: options.plugin.actionUuid,

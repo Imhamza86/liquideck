@@ -67,9 +67,13 @@ kinds of tool must not be confused:
   and records every action without running it.
 
 The runtime is the plugin inside the Stream Deck app, and its environment
-is minimal (`findings/04-install-path.md`): a `PATH` of the four system
-directories only, no shell profile, no variable a user exported in a
-terminal. `/usr/bin/osascript` and `/usr/bin/open` are on that `PATH`.
+is minimal (`findings/04-install-path.md`): no shell profile and no
+variable a user exported in a terminal. A deck's `PATH` is the four system
+directories, then `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and
+`~/.cargo/bin`, so a tool installed in one of those can be run by name. A
+tool installed anywhere else is named by its absolute path. When a deck sets
+`env` for a command it runs, it spreads `process.env` into it so the command
+keeps this `PATH`. `/usr/bin/osascript` and `/usr/bin/open` are on that `PATH`.
 
 A secret the runtime needs, such as a `macts` API key, is declared by the
 source by name, `secrets: ["mactsApiKey"]`, or once by a group of actions,

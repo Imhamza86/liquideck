@@ -10,7 +10,7 @@ import { afterEach, expect, it } from "vitest";
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { buildDeck } from "../../src/live/build-deck.js";
 import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
-import { startShell } from "../../src/live/shell.js";
+import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
@@ -27,6 +27,10 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
 async function project(beforeShell?: (path: string) => Promise<void>, setup: {
   readonly prepare?: (root: string) => Promise<void>;
   readonly log?: (line: string) => void;
+  /** Overrides for the shell's own options, such as the injected tool directories. */
+  readonly shell?: Partial<ShellOptions>;
+  /** A deck whose data arrives during startup redraws beyond the initial 42 images. */
+  readonly liveData?: boolean;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "live-project-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -52,10 +56,10 @@ async function project(beforeShell?: (path: string) => Promise<void>, setup: {
   const initialId = await readCurrent(options.folder);
   if (initialId !== undefined) await beforeShell?.(join(options.folder, initialId, "worker.js"));
   const app = emulateStreamDeckApp({ profile: profileLayout(packed.deck), collapseInstallWait: true });
-  const shell = await startShell(app, { ...options, env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: setup.log ?? (() => undefined) });
+  const shell = await startShell(app, { ...options, env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: setup.log ?? (() => undefined), ...setup.shell });
   cleanup.push(() => shell.stop());
   app.install();
-  await until(() => { expect(app.imageCommands.length).toBe(42); });
+  await until(() => { if (setup.liveData === true) expect(app.imageCommands.length).toBeGreaterThanOrEqual(42); else expect(app.imageCommands.length).toBe(42); });
   const oldId = await readCurrent(options.folder);
   return { root, deckModule, outDir, home, packed, options, app, oldId, shell };
 }
@@ -560,4 +564,89 @@ it("never acknowledges a name-based cached profile under the index contract", as
   expect(result.stderr).toContain('open "');
   expect(app.imageCommands).toEqual([]);
   expect(new Set(app.alerts.map(alert => alert.slot)).size).toBe(36);
+}, 30_000);
+
+/**
+ * A deck's code finds the user's tool directories on its PATH.
+ *
+ * The temporary directory stands in for one of the user tool directories; no
+ * real tool or real home directory is involved. Bare-named commands must be
+ * found by a fetch and by an action; an absolute path must run that exact file.
+ */
+function sentinelDeck(absolute: string): string {
+  return `import { defineDeck, page, at, key, defineSource, defineActions, action } from "@liquideck/core";
+    import { execFile } from "node:child_process";
+    import { writeFile } from "node:fs/promises";
+    import { join } from "node:path";
+    import { promisify } from "node:util";
+    const exec = promisify(execFile);
+    const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
+    const probe = defineSource({ name: "probe", cadenceMs: 60000, shape: { out: "string" },
+      fetch: async () => ({ out: "fetch:" + (await exec("liquideck-sentinel", [])).stdout.trim() }) });
+    const { bare, exact } = defineActions({
+      bare: action(async () => { await writeFile(join(process.env.HOME, "bare.out"), (await exec("liquideck-sentinel", [])).stdout); }),
+      exact: action(async () => { await writeFile(join(process.env.HOME, "exact.out"), (await exec(${JSON.stringify(absolute)}, [])).stdout); }),
+    });
+    export default defineDeck({ device: 13, pages: [page("Home", [
+      at(0, 0, key({ show: () => text("bare"), tap: () => bare() })),
+      at(0, 1, key({ show: () => text("exact"), tap: () => exact() })),
+      at(0, 2, key({ read: v => v.data(probe), show: ({ value }) => text(value === undefined ? "…" : value.out) })),
+    ])] });
+`;
+}
+
+async function sentinelProject() {
+  const tools = await mkdtemp(join(tmpdir(), "deck-tools-"));
+  const elsewhere = await mkdtemp(join(tmpdir(), "deck-elsewhere-"));
+  cleanup.push(() => rm(tools, { recursive: true, force: true }), () => rm(elsewhere, { recursive: true, force: true }));
+  await writeFile(join(tools, "liquideck-sentinel"), "#!/bin/sh\necho from-tool-directory\n", { mode: 0o755 });
+  const absolute = join(elsewhere, "liquideck-sentinel");
+  await writeFile(absolute, "#!/bin/sh\necho from-absolute-path\n", { mode: 0o755 });
+  const p = await project(undefined, {
+    prepare: root => writeFile(join(root, "src/deck.ts"), sentinelDeck(absolute)),
+    shell: { toolDirectories: [tools] },
+    liveData: true,
+  });
+  return p;
+}
+
+it("runs a fetch's command by bare name from a user tool directory on the deck's PATH", async () => {
+  const p = await sentinelProject();
+  const slot = p.app.slotAt({ kind: "key", row: 0, column: 2 });
+  await until(() => { expect(image(p.app, slot)).toContain("fetch:from-tool-directory"); });
+}, 30_000);
+
+it("runs an action's command by bare name from a user tool directory on the deck's PATH", async () => {
+  const p = await sentinelProject();
+  p.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await readFile(join(p.home, "bare.out"), "utf8")).toBe("from-tool-directory\n"); });
+}, 30_000);
+
+it("runs the exact binary when a deck names an absolute path, even beside a same-named tool on the PATH", async () => {
+  const p = await sentinelProject();
+  p.app.tap({ row: 0, column: 1 });
+  await until(async () => { expect(await readFile(join(p.home, "exact.out"), "utf8")).toBe("from-absolute-path\n"); });
+}, 30_000);
+
+/**
+ * A deck started by a shell with no injected directories gets the production
+ * list. The temporary HOME stands in for the user's; no real tool is involved.
+ */
+it("starts a deck with the production PATH: the system directories, then the user tool directories under its HOME", async () => {
+  const deck = `import { defineDeck, page, at, key, defineActions, action } from "@liquideck/core";
+    import { writeFile } from "node:fs/promises";
+    import { join } from "node:path";
+    const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
+    const { report } = defineActions({
+      report: action(async () => { await writeFile(join(process.env.HOME, "path.out"), process.env.PATH); }),
+    });
+    export default defineDeck({ device: 13, pages: [page("Home", [
+      at(0, 0, key({ show: () => text("report"), tap: () => report() })),
+    ])] });
+`;
+  const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), deck) });
+  p.app.tap({ row: 0, column: 0 });
+  await until(async () => {
+    expect(await readFile(join(p.home, "path.out"), "utf8")).toBe(`/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${p.home}/.local/bin:${p.home}/.cargo/bin`);
+  });
 }, 30_000);

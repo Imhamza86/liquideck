@@ -22,7 +22,7 @@ import type { Do } from "./types.js";
 
 /**
  * The program that opens: macOS's `open`, by absolute path, so the run does
- * not depend on `PATH`, which in the plugin is only `/usr/bin:/bin:/usr/sbin:/sbin`
+ * not depend on `PATH`, which the plugin's environment leaves minimal
  * (`findings/04-install-path.md`, "Runtime environment is minimal").
  */
 const OPEN = "/usr/bin/open";
@@ -132,9 +132,8 @@ const opening = defineActions({
  * it in, as `openTask` does.
  *
  * The action does not depend on `PATH`: its run calls `/usr/bin/open` by
- * that absolute path, so it works in the plugin, whose `PATH` is only the
- * system directories (`findings/04-install-path.md` in LiquiDeck's
- * repository). The URL is handed over as one argument, with no shell, as
+ * that absolute path, so it works wherever the `PATH` is minimal, as it is in
+ * the plugin (`findings/04-install-path.md` in LiquiDeck's repository). The URL is handed over as one argument, with no shell, as
  * parsed: a space in a path made of segments, as in
  * `omnifocus:///perspective/Due Soon`, is sent as `%20`, while a URL whose
  * path is not made of segments, such as a `mailto:` URL, keeps the space.
