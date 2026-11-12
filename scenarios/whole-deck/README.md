@@ -184,6 +184,10 @@ deck's own code built, and a source names a cadence only when the design gives
 a reason, so a test waits for a fetch with `live.replug()` and no cadence
 constant is imported.
 
+deck-kit's `draw-a-key` now teaches `Words`' `lines` prop (1 to 3), so a deck
+asks for the lines its design names instead of wrapping text by hand, which
+run 032's calendar and meeting keys did.
+
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.

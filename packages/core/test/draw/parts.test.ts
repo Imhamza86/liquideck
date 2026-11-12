@@ -84,6 +84,41 @@ describe("Words", () => {
     expect("This task title is far too long to fit on a single key at any size at all".startsWith(shown?.slice(0, -1).trim() ?? "?")).toBe(true);
   });
 
+  describe("lines", () => {
+    const LONG = "This task title is far too long to fit on a single key at any size at all";
+
+    /** The lines the words are drawn on: one per `tspan`, or one when there are none. */
+    const linesOf = (tree: Node): readonly string[] => {
+      const spans = nodes(tree).filter((node) => node.type === "tspan");
+      if (spans.length > 0) return spans.map((span) => (span.children ?? []).filter((child): child is string => typeof child === "string").join(""));
+      return textsOf(tree);
+    };
+
+    it.each([1, 2, 3] as const)("cuts text that needs more than %i lines to exactly that many, the last ending in …", (lines) => {
+      const drawn = linesOf(Words({ text: LONG, lines }));
+      expect(drawn).toHaveLength(lines);
+      expect(drawn[lines - 1]?.endsWith("…")).toBe(true);
+      expect(drawn.slice(0, -1).some((line) => line.endsWith("…"))).toBe(false);
+    });
+
+    it.each([1, 2, 3] as const)("leaves text that fits on %i lines as it was written", (lines) => {
+      expect(textsOf(Words({ text: "Renew passport", lines }))).toEqual(["Renew passport"]);
+      expect(linesOf(Words({ text: "Renew passport", lines })).join(" ")).toBe("Renew passport");
+    });
+
+    it("allows three lines when left out", () => {
+      expect(linesOf(Words({ text: LONG }))).toEqual(linesOf(Words({ text: LONG, lines: 3 })));
+    });
+
+    it("keeps one line to one line even when the text would fit on more at a smaller size", () => {
+      expect(linesOf(Words({ text: "Renew passport application", lines: 1 }))).toHaveLength(1);
+    });
+
+    it.each([0, 4, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("refuses %s, which is not 1, 2 or 3", (lines) => {
+      expect(() => Words({ text: "Tasks", lines: lines as 1 })).toThrow(RangeError);
+    });
+  });
+
   it("puts its label beneath its text", () => {
     const words = Words({ text: "10:40", label: "Mon 2 Nov", size: "large" });
     expect(textsOf(words)).toEqual(["10:40", "Mon 2 Nov"]);
