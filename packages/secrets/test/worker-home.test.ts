@@ -3,14 +3,14 @@
  * runs in. A worker thread started with its own environment is such a
  * place: `os.homedir()` ignores that environment and names the process's
  * real home folder, so a store built on it would reach the user's own
- * secrets from a test that believes it has a temporary home. An empty or
- * missing `HOME` names no folder; the store does not guess one, least of
- * all one relative to the working directory.
+ * secrets from a test that believes it has a temporary home. An empty,
+ * relative or missing `HOME` names no folder; the store does not guess one,
+ * least of all one relative to the working directory.
  *
- * Every test uses a temporary home folder and a sentinel value. The worker
- * reads a secret only once it has resolved the store's folder under the
- * temporary home, so a store that resolves elsewhere fails on the path and
- * no file outside the temporary folder is ever opened.
+ * Every test uses a temporary home folder and a sentinel value, and drives
+ * the store only through `userSecrets.read`. The probe's name is not one any
+ * real secret has, so a store that resolved the real home folder would find
+ * nothing there; no real secret is ever read.
  */
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,38 +19,40 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { secretsFolder } from "../src/user-secrets.js";
+import { userSecrets } from "../src/user-secrets.js";
 
 /** A value no real secret looks like. */
 const SENTINEL = "SENTINEL_SECRET_302";
 
-/** The built store, which a worker loads as a deck's worker does. */
+/** A secret's name no real secret has, so reading it from a real home folder finds nothing. */
+const PROBE = "worker302Probe";
+
+/** The built store, which a worker loads as a deck's worker does (`pnpm test` builds it first). */
 const STORE = fileURLToPath(new URL("../dist/user-secrets.js", import.meta.url));
 
-/** What the worker found: the store's folder, and the secret only when that folder is under its `HOME`. */
+/** What the worker saw: its own `HOME` against `os.homedir()`, and what the store read or refused with. */
 interface Found {
-  folder?: string;
+  home: string | null;
+  osHomedir: string;
   value?: string | null;
   error?: string;
 }
 
 /** Run the built store in a worker whose environment is exactly `env`. */
-function inWorker(env: Record<string, string>, cwd: string): Promise<Found> {
+function inWorker(env: Record<string, string>): Promise<Found> {
   const code = `
     const { parentPort, workerData } = require("node:worker_threads");
+    const { homedir } = require("node:os");
     import(workerData.store).then(async (store) => {
+      const seen = { home: process.env.HOME ?? null, osHomedir: homedir() };
       try {
-        const folder = store.secretsFolder();
-        const home = process.env.HOME;
-        const under = home !== undefined && home !== "" && folder.startsWith(home + "/");
-        const value = under ? (await store.userSecrets.read("sentinelKey")) ?? null : undefined;
-        parentPort.postMessage({ folder, value });
+        parentPort.postMessage({ ...seen, value: (await store.userSecrets.read(workerData.probe)) ?? null });
       } catch (error) {
-        parentPort.postMessage({ error: String(error) });
+        parentPort.postMessage({ ...seen, error: String(error) });
       }
     });`;
   return new Promise((resolve, reject) => {
-    const worker = new Worker(code, { eval: true, env, workerData: { store: STORE, cwd } });
+    const worker = new Worker(code, { eval: true, env, workerData: { store: STORE, probe: PROBE } });
     worker.once("message", (found: Found) => { resolve(found); void worker.terminate(); });
     worker.once("error", reject);
   });
@@ -69,35 +71,39 @@ afterEach(async () => {
 });
 
 describe("the secret store in a worker started with its own environment", () => {
-  it("resolves its folder under that environment's HOME, and reads the sentinel stored there (a worker's os.homedir() is the process's, not its HOME)", async () => {
+  it("reads the sentinel stored under that environment's HOME, though the worker's os.homedir() names the process's home", async () => {
     await mkdir(join(home, ".config", "liquideck", "secrets"), { recursive: true });
-    await writeFile(join(home, ".config", "liquideck", "secrets", "sentinelKey"), `${SENTINEL}\n`);
+    await writeFile(join(home, ".config", "liquideck", "secrets", PROBE), `${SENTINEL}\n`);
 
-    const found = await inWorker({ HOME: home }, home);
+    const found = await inWorker({ HOME: home });
 
-    expect(found.folder).toBe(join(home, ".config", "liquideck", "secrets"));
+    // The premise of the bug: the worker's HOME and its os.homedir() differ.
+    expect(found.home).toBe(home);
+    expect(found.osHomedir).not.toBe(home);
+    expect(found.error).toBeUndefined();
     expect(found.value).toBe(SENTINEL);
   });
 });
 
 describe("a HOME that names no folder", () => {
   it.each([
-    ["empty", ""],
-    ["relative", "relative/home"],
-  ])("refuses an %s HOME, never resolving a folder relative to the working directory", (_label, value) => {
+    ["empty", "", /HOME is empty/],
+    ["relative", "relative/home", /HOME is the relative path "relative\/home"/],
+  ])("refuses an %s HOME, saying which it saw and what to set", async (_label, value, seen) => {
     process.env["HOME"] = value;
-    expect(() => secretsFolder()).toThrow(/HOME/);
+    await expect(userSecrets.read(PROBE)).rejects.toThrow(seen);
+    await expect(userSecrets.read(PROBE)).rejects.toThrow(/Set HOME to the absolute path/);
   });
 
-  it("refuses a missing HOME rather than falling back to the process's real home folder", () => {
+  it("refuses a missing HOME rather than falling back to the process's real home folder", async () => {
     delete process.env["HOME"];
-    expect(() => secretsFolder()).toThrow(/HOME/);
+    await expect(userSecrets.read(PROBE)).rejects.toThrow(/HOME is not set/);
   });
 
   it("refuses in a worker whose environment has an empty HOME", async () => {
-    const found = await inWorker({ HOME: "" }, home);
+    const found = await inWorker({ HOME: "" });
 
-    expect(found.error).toMatch(/HOME/);
-    expect(found.folder).toBeUndefined();
+    expect(found.error).toMatch(/HOME is empty/);
+    expect(found.value).toBeUndefined();
   });
 });

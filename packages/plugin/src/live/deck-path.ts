@@ -43,6 +43,11 @@ export function deckPath(home: string, toolDirectories: readonly string[] = user
  * that `PATH` sit under the environment's `HOME`, or the operating system's
  * home directory when it has none. `HOME` itself is passed through, never set.
  *
+ * The fallback is deliberate and differs from the secret store, which refuses
+ * a missing `HOME`: a `PATH` that lacks the user's tool directories degrades a
+ * deck's tools, while a secret read from the wrong home folder would hand a
+ * deck another environment's secrets.
+ *
  * @internal
  */
 export function deckEnvironment(base: NodeJS.ProcessEnv | undefined, toolDirectories?: readonly string[]): NodeJS.ProcessEnv {
