@@ -175,6 +175,11 @@ recording the routes run 032's deck needed and the gaps found in the `macts`
 clients (no Music getters, no key to press, no appearance operation) and in
 the available Govee packages.
 
+The curator's guidance and the integrations guide also say that a deck's `PATH`
+now holds the system directories followed by `/opt/homebrew/bin`,
+`/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin`, so a tool there is run by
+name and one installed elsewhere by absolute path.
+
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
