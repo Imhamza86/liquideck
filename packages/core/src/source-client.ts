@@ -33,8 +33,10 @@ export interface FetchContext<Secret extends string> {
    * written, so a polled source can depend on kept data: a believed state
    * to fall back on, a process id to check. Waits for the kept data to
    * load. When it could not be read, the deck reads it once more first,
-   * and rejects if that read fails too. Rejects for a source that is not a
-   * kept source. A fetch cannot write.
+   * and rejects if that read fails too. Rejects with a TypeError for a
+   * source that is not a kept source, and with an Error for a kept source
+   * whose name another source or feed of the deck already has. A fetch
+   * cannot write.
    *
    * @example
    * ```ts

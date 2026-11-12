@@ -36,9 +36,10 @@ export interface RunContext<Secret extends string> {
    * What a kept source holds now, including changes presses have already
    * written (this run's own included). Waits for the kept data to load.
    * When it could not be read, the deck reads it once more first, and
-   * rejects if that read fails too. Rejects with a TypeError for a source that is not a kept
-   * source, and when two sources share one name, which the deck refuses at a
-   * run's first read or write of the second. A property, like `after`.
+   * rejects if that read fails too. Rejects with a TypeError for a source
+   * that is not a kept source, and with an Error for a kept source whose name
+   * another source or feed of the deck already has, on every read or write of
+   * it. A property, like `after`.
    *
    * @example
    * ```ts
@@ -58,7 +59,8 @@ export interface RunContext<Secret extends string> {
    *
    * Writes keep input order with presses. A write made while a press that
    * came before it still waits, either a press of this run's exclusive
-   * group or one that changes the same kept source, waits as well: unless
+   * group or one that changes the same kept source, or while an earlier write
+   * to the same kept source is still held, waits as well: unless
    * it is dropped (below), it lands after that press, and before any later
    * press of the run's exclusive group or that changes the same kept
    * source.
@@ -78,9 +80,9 @@ export interface RunContext<Secret extends string> {
    *
    * A write also rejects, writing nothing, when `change` throws or its
    * result is outside the shape, when the kept source could not be read,
-   * and, with a TypeError, for a source that is not a kept source, and
-   * when two sources share one name, which the deck refuses at a run's
-   * first read or write of the second.
+   * and, with a TypeError, for a source that is not a kept source, and,
+   * with an Error, for a kept source whose name another source or feed of
+   * the deck already has, on every read or write of it.
    *
    * The deck logs each rejected write once:
    * `<kept source>: a write from the run of <action> was dropped: <why>`

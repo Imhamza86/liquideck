@@ -60,3 +60,22 @@ describe("kept data is keyed by the profile name (design §3)", () => {
     expect(doc("KeptSource")).toContain("The folder is keyed by the deck's profile name, so a renamed profile starts again from `initial`");
   });
 });
+
+describe("what a kept read or write rejects with, and what a write waits behind (kept-source reads and writes)", () => {
+  const clash = "an Error for a kept source whose name another source or feed of the deck already has";
+
+  it("says the set-aside name is unencoded in the live world and encoded by the plugin", () => {
+    expect(doc("KeptStore")).toContain("under the name with `.set-aside` after it");
+    expect(doc("KeptStore")).toContain("`Focus`'s is kept in `_focus.set-aside.json`");
+  });
+
+  it("says a name clash is an Error on every read or write, and a non-kept source a TypeError, in read, write and a fetch's read", () => {
+    expect(doc("RunContext", "read")).toContain(`Rejects with a TypeError for a source that is not a kept source, and with ${clash}, on every read or write of it`);
+    expect(doc("RunContext", "write")).toContain("with a TypeError, for a source that is not a kept source, and, with an Error, for a kept source whose name another source or feed of the deck already has, on every read or write of it");
+    expect(doc("FetchContext", "read")).toContain(`Rejects with a TypeError for a source that is not a kept source, and with ${clash}`);
+  });
+
+  it("says a write also waits behind an earlier write to the same kept source that is still held", () => {
+    expect(doc("RunContext", "write")).toContain("or while an earlier write to the same kept source is still held");
+  });
+});
