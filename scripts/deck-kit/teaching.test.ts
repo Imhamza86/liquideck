@@ -57,6 +57,70 @@ describe("finishing a change on an installed deck", () => {
   });
 });
 
+describe("how the roles test, research and hand off", () => {
+  it.each(["deck-kit/agents/designer.md", "deck-kit/agents/curator.md", "deck-kit/skills/arc/SKILL.md"])("takes expected values from the design or the ask, never from output, in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/expected values? .{0,60}(from|come from) the (design|ask).{0,40}(design|ask)/);
+    expect(text).toMatch(/(question for|asked of) the user/);
+    expect(text).toMatch(/never.{0,20}cop(y|ying) what the code (drew|returned|produced)/);
+  });
+
+  it("asks for a value the ask does not give before any code", async () => {
+    const text = await prose("deck-kit/skills/before-any-code/SKILL.md");
+    expect(text).toMatch(/value the design needs and the ask does not give.{0,160}is asked here/);
+  });
+
+  it("carries every difference the notes record into the closing list", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
+    expect(text).toMatch(/## 3\. What is not possible, and what differs from the ask/);
+    expect(text).toMatch(/every other place the build differs from the ask.{0,200}read the project's notes.{0,80}carry every difference/);
+  });
+
+  it.each(["deck-kit/agents/designer.md", "deck-kit/agents/curator.md"])("hands back every difference from the ask, read back from the role's notes, in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/every place .{0,40}differs? from the ask, read back from your own notes/i);
+  });
+
+  it.each(["deck-kit/agents/curator.md", "deck-kit/skills/research-before-proposing/SKILL.md"])("checks a license the first time a package or tool is proposed in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/plan.{0,200}command-line tool/);
+    expect(text).toMatch(/first time .{0,30}proposed, not at the handoff.{0,40}record/);
+  });
+
+  it("names a need, not an unchecked package, when the designer relays one", async () => {
+    const text = await prose("deck-kit/agents/designer.md");
+    expect(text).toMatch(/not a package's name.{0,120}only once its license is recorded/);
+  });
+
+  it.each(["deck-kit/agents/designer.md", "deck-kit/skills/research-before-proposing/SKILL.md"])("opens each Marketplace listing's images in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/open each listing's images/i);
+  });
+
+  it("writes no screenshot absence for an image never opened", async () => {
+    const text = await prose("deck-kit/skills/research-before-proposing/SKILL.md");
+    expect(text).toMatch(/thumbnail_cdn.{0,200}only for an image that was opened and failed/);
+  });
+
+  it.each(["deck-kit/agents/curator.md", "deck-kit/skills/tell-the-user/SKILL.md"])("writes no setup step for what the ask says the user already has in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/what the ask says (the user|they) already ha(s|ve).{0,120}already installed/);
+  });
+
+  it("keeps the curator's tests whole and growing", async () => {
+    const designer = await prose("deck-kit/agents/designer.md");
+    expect(designer).toMatch(/## Layers you never touch.{0,800}curator's tests.{0,200}never overwrite, delete or cut a case/);
+    const curator = await prose("deck-kit/agents/curator.md");
+    expect(curator).toMatch(/Your tests only grow/);
+    expect(curator).toMatch(/case removed is named in what you hand back/);
+  });
+
+  it("has the curator serve a first success after a first-ever failure", async () => {
+    const text = await prose("deck-kit/agents/curator.md");
+    expect(text).toMatch(/Serve each source on the test deck.{0,120}first fetch before any value.{0,60}first success.{0,40}fresh/);
+  });
+});
+
 describe("teaching that affects integration designs", () => {
   it("warns that own-date filters discard inherited deadlines before the deck can count them", async () => {
     const guide = await prose("deck-kit/integrations/omnifocus.md");
