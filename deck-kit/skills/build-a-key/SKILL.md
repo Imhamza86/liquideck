@@ -368,6 +368,18 @@ compile error.
   exported cadence and never a number typed again, or now on `live.replug()`. `live.emit(feed, event)` delivers an
   event to a feed, and `live.disconnect(feed)` drops its connection: the feed
   is stale until the deck connects again a second later (`live.advance(1_000)`).
+- **Reading a source.** `await live.read(source)` is the reading a key
+  gets from `view.data(source)`: `value` with open expected changes laid
+  over it, `stale`, `expected` and `missingSecret`. The source need not be
+  on any key, so a test of a source and its actions needs no key to find its
+  data. An unserved polled source reads `value: undefined`, not stale; a
+  feed reads `value: []` once connected, then its stamped events.
+- **Performing an action.** `await live.perform(effects)` does what a press
+  would give, with no control to press: one effect, a list in order, or
+  `undefined`. The action is recorded in `fired` and its expected change is
+  laid over the data, so a test of an action does not press a key that
+  happens to carry it. It rejects for the reasons the mounted deck's
+  `perform` documents, before performing any effect when the first check fails.
 - **The clock.** `live.advance(ms)` moves it. Expiries, `after`s, fetches
   and reconnections happen on the way, on the beat.
 - **Actions.** Every action is recorded in `live.fired` and none runs, so
@@ -375,6 +387,30 @@ compile error.
   change laid over the data. `live.failRun(action, message)` fails the
   oldest open run, and its change drops. The next `serve` of the source
   settles it as worked, and the change comes off at the deck's next fetch.
+
+From [`test/sources.test.ts`](../../examples/test/sources.test.ts):
+
+```ts
+  it("completing a task fires the action and hides the task from the lists at once", async () => {
+    const live = await started();
+    await live.perform(completeTask("a"));
+    expect(live.fired).toEqual([{ action: "completeTask", payload: "a" }]);
+
+    const reading = await live.read(omnifocus);
+    expect(reading.expected).toBe(true);
+    expect(reading.value?.pastDue.map((each) => each.id)).toEqual(["b"]);
+  });
+
+  it("puts the task back when OmniFocus refuses", async () => {
+    const live = await started();
+    await live.perform(completeTask("a"));
+    await live.failRun(completeTask, "OmniFocus is not running");
+
+    const reading = await live.read(omnifocus);
+    expect(reading.expected).toBe(false);
+    expect(reading.value?.pastDue.map((each) => each.id)).toEqual(["a", "b"]);
+  });
+```
 
 Assert what the design says, written by hand: the picture before the first
 data, with data, when the source fails and goes stale, what a press fires,
