@@ -1,7 +1,8 @@
 /**
- * A follow-on (`ActionDo.whenWorked`) as the runtime performs it: after
- * what the run resolves to, checked with it as one set, only once the run
- * has worked; read at mount with a press that is a value. Each expected
+ * A follow-on (`ActionDo.whenWorked`) as the runtime performs it: only
+ * once the run has worked, after what the run resolves to and admitted apart
+ * from it; checked for its pages and action names with the press that holds
+ * it, at mount for a press that is a value and when pressed otherwise. Each expected
  * value is written from the TSDoc of `ActionDo.whenWorked`, `Run`, and the
  * refusals listed on `MountedDeck` and `MountOptions.log`.
  *
@@ -10,7 +11,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { action, at, defineActions, key, mountDeck, showPage, state, type Do, type Effects } from "../../src/index.js";
+import { action, at, container, defineActions, key, mountDeck, showPage, state, type Do, type Effects, type Press } from "../../src/index.js";
+import { doTarget, makeDo } from "../../src/actions.js";
 import { MONDAY, flush, label, oneKey, onePage, openApp, recordingWorld, tap } from "./helpers.js";
 
 const { launch } = defineActions({ launch: action<string>(() => undefined) });
@@ -25,9 +27,21 @@ function deckWith(tapEffects: Effects | (() => Effects)) {
 }
 
 describe("whenWorked", () => {
-  it("throws a TypeError for a value that no action, message or showPage made", () => {
+  it("throws a TypeError naming whenWorked for a value that no action, message or showPage made", () => {
     expect(() => openApp("a").whenWorked({ kind: "do" })).toThrow(TypeError);
-    expect(() => openApp("a").whenWorked([launch("b"), { kind: "do" }])).toThrow(TypeError);
+    expect(() => openApp("a").whenWorked([launch("b"), { kind: "do" }])).toThrow(/^whenWorked was given a value that no action, UI state message or showPage made/);
+  });
+
+  it("takes a falsy value, as a press does, as no follow-on: `cond && effect` with cond false", async () => {
+    for (const nothing of [false, null, "", 0] as const) {
+      // @ts-expect-error A follow-on is typed as a press's effects are; a falsy value from `cond && effect` is still nothing at run time, as in a press.
+      const { running, recording, started, logged } = deckWith(openApp("a").whenWorked(nothing));
+      tap(running, 0, 0);
+      recording.runs[0]?.work();
+      await flush();
+      expect(started()).toEqual(["openApp a"]);
+      expect(logged).toEqual([]);
+    }
   });
 
   it("leaves a Do comparing equal to any other Do, with or without a follow-on", () => {
@@ -44,6 +58,14 @@ describe("whenWorked", () => {
     const followed: Do = openApp("a").whenWorked(launch("b"));
     // @ts-expect-error The Do whenWorked returns carries its follow-on already.
     expect(followed.whenWorked).toBeUndefined();
+  });
+
+  it("is on every action's Do: the plain Do maker takes a message or a page, never an action", () => {
+    const target = doTarget(openApp("a"));
+    expect(target.kind).toBe("action");
+    if (target.kind !== "action") return;
+    // @ts-expect-error An action's Do is made with whenWorked; the plain maker refuses an action target, so none is made without it.
+    makeDo(target, "a", true);
   });
 
   it("takes nothing, or an empty list, as no follow-on: the run works and nothing more starts", async () => {
@@ -68,24 +90,44 @@ describe("a run's follow-on", () => {
     expect(started()).toEqual(["openApp a", "launch b", "launch c", "launch d"]);
   });
 
-  it("is checked with what the run resolves to as one set: a refusal drops both, logged as the run's", async () => {
-    const { running, recording, started, logged } = deckWith(() => openApp("a").whenWorked(showPage("nowhere")));
+  it("is admitted apart from what the run resolves to: a refused follow-on is logged on its own and never drops the run's results", async () => {
+    const { strict } = defineActions({ strict: action(() => undefined, { expect: () => { throw new Error("expect refused"); } }) });
+    const { running, recording, started, logged } = deckWith(openApp("a").whenWorked([launch("c"), strict()]));
     tap(running, 0, 0);
     recording.runs[0]?.work(launch("b"));
     await flush();
-    expect(started()).toEqual(["openApp a"]);
-    expect(running.page).toBe("p");
+    expect(started()).toEqual(["openApp a", "launch b"]);
+    expect(logged).toEqual(["the follow-on of openApp: expect refused"]);
+  });
+
+  it("is performed when what the run resolves to is refused: the run has worked, and its results are logged as the run's", async () => {
+    const { running, recording, started, logged } = deckWith(openApp("a").whenWorked(launch("c")));
+    tap(running, 0, 0);
+    recording.runs[0]?.work(showPage("nowhere"));
+    await flush();
+    expect(started()).toEqual(["openApp a", "launch c"]);
     expect(logged).toEqual(['the run of openApp: A follow-on effect shows the page "nowhere", but no page has that name. The pages are "p".']);
   });
 
-  it("logs a follow-on message whose handler throws as the run's, after the effects ahead of it ran", async () => {
+  it("waits for its run however long the run takes", async () => {
+    const { running, recording, started } = deckWith(openApp("a").whenWorked(launch("c")));
+    tap(running, 0, 0);
+    running.advanceTo(new Date(MONDAY.getTime() + 25 * 60_000));
+    await flush();
+    expect(started()).toEqual(["openApp a"]);
+    recording.runs[0]?.work();
+    await flush();
+    expect(started()).toEqual(["openApp a", "launch c"]);
+  });
+
+  it("logs a follow-on message whose handler throws as the follow-on's, after the effects ahead of it ran", async () => {
     const broken = state({ initial: 0, on: { bump: (): number => { throw new Error("the handler broke"); } } });
     const { running, recording, started, logged } = deckWith(() => openApp("a").whenWorked([launch("b"), broken.bump(), launch("c")]));
     tap(running, 0, 0);
     recording.runs[0]?.work();
     await flush();
     expect(started()).toEqual(["openApp a", "launch b"]);
-    expect(logged).toEqual(["the run of openApp: the handler broke"]);
+    expect(logged).toEqual(["the follow-on of openApp: the handler broke"]);
   });
 
   it("may hold an action with a follow-on of its own, performed once that run has worked", async () => {
@@ -97,6 +139,19 @@ describe("a run's follow-on", () => {
     recording.runs[1]?.work();
     await flush();
     expect(started()).toEqual(["openApp a", "launch b", "launch c"]);
+  });
+
+  it("is not performed when its run was superseded, even if that run ignores the abort and still works", async () => {
+    const { leave, rejoin } = defineActions({ exclusive: true }, { leave: action(() => undefined), rejoin: action(() => undefined) });
+    const { running, recording, started, logged } = deckWith(leave().whenWorked(launch("after leaving")));
+    tap(running, 0, 0);
+    running.perform(rejoin());
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(true);
+    // Leaving finishes anyway, after Rejoin was pressed: the deck has dropped its run, so its follow-on stays unperformed.
+    recording.runs[0]?.work();
+    await flush();
+    expect(started()).toEqual(["leave undefined", "rejoin undefined"]);
+    expect(logged).toEqual([]);
   });
 
   it("is not performed when the deck stops before the run has worked", async () => {
@@ -118,10 +173,66 @@ describe("a run's follow-on", () => {
   });
 });
 
+describe("a follow-on, checked when its press is admitted", () => {
+  /** A deck whose keys at row 0 have these taps, in order, on a recording world. */
+  function deckOf(...taps: readonly Press<unknown>[]) {
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(...taps.map((each, column) => at(0, column, key({ show: () => label("x"), tap: each })))), { at: MONDAY, world: recording.world });
+    const started = () => recording.runs.map(({ request }) => request.action);
+    return { recording, running, started };
+  }
+
+  it("refuses a press written as a function whose follow-on shows a page no page has, before any run starts", () => {
+    const { running, started } = deckOf(() => [launch("b"), openApp("a").whenWorked(showPage("nowhere"))]);
+    expect(() => { tap(running, 0, 0); }).toThrow('The key at p 0,0 shows the page "nowhere", but no page has that name.');
+    expect(started()).toEqual([]);
+  });
+
+  it("refuses a press written as a value, in a container's content that mount cannot read, whose follow-on shows a page no page has", () => {
+    const recording = recordingWorld();
+    const row = container({ area: { rows: 1, columns: 1 }, shows: () => "open", content: () => [key({ show: () => label("x"), tap: openApp("a").whenWorked(showPage("nowhere")) })] });
+    const running = mountDeck(onePage(at(0, 0, row)), { at: MONDAY, world: recording.world });
+    expect(() => { tap(running, 0, 0); }).toThrow('shows the page "nowhere"');
+    expect(recording.runs).toEqual([]);
+  });
+
+  it("refuses a press whose follow-on, two deep, fires a different action under a name the deck already fires", () => {
+    const other = defineActions({ launch: action<string>(() => undefined) }).launch;
+    const { running, started } = deckOf(launch("x"), () => openApp("a").whenWorked(openApp("b").whenWorked(other("c"))));
+    expect(() => { tap(running, 0, 1); }).toThrow('fires an action named "launch"');
+    expect(started()).toEqual([]);
+  });
+
+  it("leaves nothing behind when it refuses the press: no exclusive run is superseded and no action name of the follow-on is claimed", () => {
+    const { leave, rejoin } = defineActions({ exclusive: true }, { leave: action(() => undefined), rejoin: action(() => undefined) });
+    const { chime } = defineActions({ chime: action(() => undefined) });
+    const otherChime = defineActions({ chime: action(() => undefined) }).chime;
+    const { recording, running, started } = deckOf(
+      () => leave(),
+      () => rejoin().whenWorked([chime(), showPage("nowhere")]),
+      () => otherChime(),
+    );
+    tap(running, 0, 0);
+    expect(() => { tap(running, 0, 1); }).toThrow('shows the page "nowhere"');
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(false);
+    // The refused press's follow-on claimed no name, so a different action named chime is still free to fire.
+    tap(running, 0, 2);
+    expect(started()).toEqual(["leave", "chime"]);
+  });
+});
+
 describe("a follow-on in a press that is a value, read at mount", () => {
   it("refuses a key placed twice whose press's follow-on sends a message", () => {
     const mode = state({ initial: 0, on: { end: () => 1 } });
     const leave = key({ show: () => label("x"), tap: openApp("a").whenWorked(mode.end()) });
+    expect(() => mountDeck(onePage(at(0, 0, leave), at(0, 1, leave)), { at: MONDAY, world: recordingWorld().world })).toThrow(
+      "The key at p 0,0 is also at p 0,1, and its presses change UI state",
+    );
+  });
+
+  it("refuses a key placed twice whose message is two follow-ons deep", () => {
+    const mode = state({ initial: 0, on: { end: () => 1 } });
+    const leave = key({ show: () => label("x"), tap: openApp("a").whenWorked(launch("b").whenWorked(mode.end())) });
     expect(() => mountDeck(onePage(at(0, 0, leave), at(0, 1, leave)), { at: MONDAY, world: recordingWorld().world })).toThrow(
       "The key at p 0,0 is also at p 0,1, and its presses change UI state",
     );

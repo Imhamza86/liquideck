@@ -41,7 +41,7 @@ export interface RunContext<Secret extends string> {
  * An action's run: change the world. What it resolves to is performed
  * next, in order, once the run has worked: the way to chain an action of
  * another group. A follow-on the press gave the action's `Do`
- * (`ActionDo.whenWorked`) is performed after it.
+ * (`ActionDo.whenWorked`) is performed after it, admitted on its own.
  *
  * @public
  */
@@ -205,14 +205,16 @@ interface DoRecord {
 const targets = new WeakMap<object, DoRecord>();
 
 /**
- * Make a `Do` and record what the runtime performs for it.
+ * Make the `Do` a UI state message or `showPage` makes, and record what the
+ * runtime performs for it. An action's `Do` is made by {@link makeActionDo}
+ * instead, so that it carries `whenWorked`.
  *
- * @param target - What it performs.
+ * @param target - What it performs: a message or a page, never an action.
  * @param payload - Its payload; only `has` decides whether it has one.
  * @param has - Whether a payload was given.
  * @returns The `Do`, frozen.
  */
-export function makeDo(target: DoTarget, payload: unknown, has: boolean): Do {
+export function makeDo(target: MessageTarget | PageTarget, payload: unknown, has: boolean): Do {
   return record({ kind: "do" }, { target, payload, hasPayload: has, followOn: [] });
 }
 
@@ -229,8 +231,10 @@ export function makeDo(target: DoTarget, payload: unknown, has: boolean): Do {
  */
 function makeActionDo(target: ActionTarget, payload: unknown, has: boolean): ActionDo {
   const whenWorked = (effects: Effects): Do => {
-    const followOn = effects === undefined ? [] : isList(effects) ? [...effects] : [effects];
-    for (const effect of followOn) recordOf(effect);
+    const followOn = isNothing(effects) ? [] : isList(effects) ? [...effects] : [effects];
+    for (const effect of followOn) {
+      if (!targets.has(effect)) throw new TypeError("whenWorked was given a value that no action, UI state message or showPage made, so the deck cannot perform it.");
+    }
     return record({ kind: "do" }, { target, payload, hasPayload: has, followOn });
   };
   return record(Object.defineProperty({ kind: "do" as const }, "whenWorked", { value: whenWorked, enumerable: false }) as ActionDo, { target, payload, hasPayload: has, followOn: [] });
@@ -242,6 +246,9 @@ function record<Made extends Do>(made: Made, kept: DoRecord): Made {
   targets.set(made, kept);
   return made;
 }
+
+/** Whether a value stands for no effects, as a press reads it: `undefined`, or a falsy value that `cond && effect` gives. */
+const isNothing = (value: unknown): value is undefined | false | null | "" | 0 => value === undefined || value === false || value === null || value === "" || value === 0;
 
 /** Whether `effects` is a list: `Array.isArray`, narrowed for a readonly list. */
 const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.isArray(effects);

@@ -55,9 +55,9 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
  * reads afresh: it is a tap of the key there now, given what it reads at the
  * release.
  *
- * A key whose presses send a message to UI state, or are functions (which
- * may), can be placed only once: placed twice, `mountDeck` throws, naming
- * the fix.
+ * A key whose presses send a message to UI state, or give a follow-on that
+ * does, or are functions (which may), can be placed only once: placed
+ * twice, `mountDeck` throws, naming the fix.
  *
  * @typeParam It - What `read` returns: `show`, `role` and the presses are
  * given it. Without `read`, it is `undefined`.

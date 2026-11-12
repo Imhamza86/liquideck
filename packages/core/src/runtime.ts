@@ -81,7 +81,7 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Where the deck logs, one whole line each, in one of five forms:
+   * Where the deck logs, one whole line each, in one of six forms:
    *
    * - a polled source's failed fetch or a feed's failed connection, once per
    *   reason: `<source>: <why>`, where `<why>` is what the world's rejection
@@ -92,16 +92,20 @@ export interface MountOptions {
    *   `<feed>: an event outside its shape was dropped: <violations>`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
-   * - a run's follow-on effects (what the run resolves to, then the
-   *   follow-on its `Do` was given with `whenWorked`), refused or failing:
-   *   `the run of <action>: <why>`, where `<why>` is the refusal as
+   * - a run's follow-on effects (what the run resolves to), refused or
+   *   failing: `the run of <action>: <why>`, where `<why>` is the refusal as
    *   thrown (an unknown page, or an action name clash with a name the
    *   deck already fires, which starts with the earlier claimer, or one in the
    *   set itself, worded "A follow-on effect ...", an action's `expect` throwing or returning an expected
    *   change no source's `patch` made, a source name clash in an expected
    *   change), before any of the set is performed, or what a follow-on effect threw
    *   once the effects ahead of it ran (a message's handler or its state's
-   *   `expires`).
+   *   `expires`);
+   * - the follow-on a run's `Do` was given with `whenWorked`, refused or
+   *   failing once the run has worked: `the follow-on of <action>: <why>`,
+   *   with `<why>` as above (an effect of it is worded "An effect of the
+   *   follow-on ..."). It is admitted on its own, after what the run
+   *   resolves to, so neither drops the other.
    *
    * Left out, the console's error stream.
    */
@@ -140,20 +144,24 @@ export interface ShownControl {
  * frames from, and what it may ask of the deck without a control (a
  * source's reading, effects to perform).
  *
- * What a press, `perform` or a run's follow-on effects (what the run
- * resolves to, then the follow-on its `Do` was given with `whenWorked`) can
- * refuse or throw: all three go through one path, which has two kinds of
- * failure. A press's own follow-ons are not checked with the press: each is
- * checked once its run has worked, with that run's follow-on effects.
+ * What a press, `perform`, a run's follow-on effects (what the run
+ * resolves to) or the follow-on its `Do` was given with `whenWorked` can
+ * refuse or throw: all four go through one path, which has two kinds of
+ * failure. A follow-on is checked with the set that holds it, whether the
+ * press is a value or a function, for the pages it shows and the action
+ * names it fires, at any depth (a value press's are checked at mount; see
+ * {@link mountDeck}). Once its run has worked it is admitted again, on its
+ * own and after what the run resolves to, so a refusal of either never drops
+ * the other.
  *
  * Refused before any effect is performed, so none of the set is and none of
  * its action names counts against a later set:
  *
  * - the deck has stopped, so every set is refused, an empty one too (a run
  *   that settles after `stop` does nothing instead);
- * - an effect shows a page no page has;
- * - an effect fires a different action under a name the deck already fires,
- *   or one earlier in the same set;
+ * - an effect, or a follow-on in the set, shows a page no page has;
+ * - an effect, or a follow-on in the set, fires a different action under a
+ *   name the deck already fires, or one earlier in the same set;
  * - an effect fires an action whose `expect` throws, or whose expected change
  *   names a source whose name another source or feed of the deck already has
  *   (or one an earlier effect of the set names), or is not an expected change
@@ -174,9 +182,10 @@ export interface ShownControl {
  *   `expires` throws.
  *
  * A test rethrows these to its author; a surface on the device logs them and
- * goes on. A run's follow-on effects cannot throw to a caller: both kinds are
- * logged as `the run of <action>: <why>`, the first dropping the whole set
- * (see {@link MountOptions.log}).
+ * goes on. What a run resolves to, and the follow-on its `Do` was given,
+ * cannot throw to a caller: both kinds are logged, as
+ * `the run of <action>: <why>` and `the follow-on of <action>: <why>`, the
+ * first kind dropping that set only (see {@link MountOptions.log}).
  *
  * `read` has its own refusals, listed on {@link MountedDeck.read}, and
  * `pageShown` refuses a page the deck lacks.
@@ -734,12 +743,13 @@ export function heldRuns(deck: MountedDeck): number {
  * layer placed on a page, two pages with one name, two sources or feeds
  * with one name (refused when the second is first read: at mount for every
  * one a control reads while the first frame draws, later for one read only
- * after other data arrived), a page that `start` or a
- * press value names but no page has, a key placed twice whose presses
- * change UI state or are functions, two different actions with one name
- * (refused at mount among the presses that are values, and at the first
- * press that fires the second among those that are functions), and UI
- * state made while the first frame draws.
+ * after other data arrived), a page that `start`, a press value or a
+ * follow-on in one names but no page has, a key placed twice whose presses,
+ * follow-ons included, change UI state or are functions, two different
+ * actions with one name (refused at mount among the presses that are values
+ * and their follow-ons, and at the first press that fires the second among
+ * those that are functions, their follow-ons included), and UI state made
+ * while the first frame draws.
  *
  * @public
  */
@@ -1388,7 +1398,7 @@ class Running {
     this.dropOverlays(run);
   }
 
-  /** Hand a run to the world with its context, then, once it has worked, perform what it resolves to and the follow-on its `Do` was given, checked as one set. */
+  /** Hand a run to the world with its context, then, once it has worked, perform what it resolves to and then the follow-on its `Do` was given, each admitted on its own. */
   private perform(run: Run, payload: unknown, hasPayload: boolean): void {
     const { signal } = run.controller;
     const after = (ms: number, options?: { readonly exact?: boolean }) =>
@@ -1423,21 +1433,8 @@ class Running {
           if (this.stopped) return;
           if (run.status !== "open") { this.changed(); return; }
           this.finishRun(run);
-          const chained = [...effectsOf(next), ...run.followOn];
-          let admitted: readonly AdmittedEffect[];
-          try {
-            admitted = this.admit(chained, "a follow-on effect", `the run of ${run.action}`);
-          } catch (error) {
-            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
-            this.changed();
-            return;
-          }
-          try {
-            this.performAdmitted(admitted);
-          } catch (error) {
-            // What admit cannot foresee, such as a message whose handler throws, is logged like a refusal: nothing is left to catch it. The effects ahead of the throwing one have already run; those after it are dropped.
-            this.log(`the run of ${run.action}: ${error instanceof Error ? error.message : String(error)}`);
-          }
+          this.performAfterRun(effectsOf(next), "a follow-on effect", `the run of ${run.action}`);
+          this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
           this.changed();
         },
         (error: unknown) => {
@@ -1449,6 +1446,29 @@ class Running {
           this.changed();
         },
       );
+  }
+
+  /**
+   * Admit and perform a set a worked run set off: what it resolved to, or
+   * the follow-on its `Do` was given. Each set is admitted on its own, so a
+   * refusal of one never drops the other. Nothing is left to throw to, so a
+   * refusal, or a throw `admit` cannot foresee (a message whose handler
+   * throws, after the effects ahead of it ran), is logged as
+   * `<claimedAs>: <why>`.
+   */
+  private performAfterRun(effects: readonly Do[], what: string, claimedAs: string): void {
+    let admitted: readonly AdmittedEffect[];
+    try {
+      admitted = this.admit(effects, what, claimedAs);
+    } catch (error) {
+      this.log(`${claimedAs}: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    try {
+      this.performAdmitted(admitted);
+    } catch (error) {
+      this.log(`${claimedAs}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   // ------------------------------------------------------------ performing
@@ -1523,7 +1543,9 @@ class Running {
    * not share its name with a different action the deck already fires (or one
    * earlier in the set), its `expect` must not throw, and the sources its
    * expected change names must not take a name another source or feed already
-   * has (or one an earlier effect of the set names). Only a set that passes
+   * has (or one an earlier effect of the set names). Every follow-on in the
+   * set, at any depth, is checked with it for its pages and action names;
+   * its `expect` waits until it is admitted itself. Only a set that passes
    * records its action names, so a refused set claims none; nothing else is
    * touched either, so a refusal leaves the runtime as it was. Every set of
    * effects (a press's, `perform`'s, and what a run resolves to) is admitted
@@ -1560,6 +1582,12 @@ class Running {
       }
       return { effect, expected: changes };
     });
+    // Every follow-on in the set, at any depth, is checked now for what can be decided before its run works: the pages it shows and the action names it fires, which it claims with the set. Its expected changes are worked out when it is admitted, once that run has worked.
+    for (const later of withFollowOns(effects.flatMap((effect) => doFollowOn(effect)))) {
+      const target = doTarget(later);
+      if (target.kind === "page") this.refuseUnknownPage(target.page, `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
+      else if (target.kind === "action") this.claimActionName(target, what, fresh);
+    }
     for (const [name, claim] of fresh) this.actionsByName.set(name, { ...claim, where: claimedAs });
     return admitted;
   }
