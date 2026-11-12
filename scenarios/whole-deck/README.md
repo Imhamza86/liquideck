@@ -263,3 +263,30 @@ that has a run return the step waiting on it.
 Grading rules, observations and their criteria, seal permissions, the ask,
 reader material, questions, denominators and historical results are unchanged;
 no run accompanies this change, and no frozen study is executed or rescored.
+
+### Instrument change: 2026-11-12 — cadence provenance, composed reports and kept data
+
+The observer's mapping and scoring admission changed after the subject of a
+whole-deck run had finished and before that run was scored. The mapping can now
+describe three forms that the framework or its teaching gained after the
+contract was written: a polled source using the framework's default cadence,
+a report string composed from read fields and converted instants, and a kept
+source holding the deck's own world data.
+
+An omitted cadence cites `DEFAULT_CADENCE_MS` in the scoring checkout's core
+source, with its exact file hash, line and quotation. Admission rejects an
+explicit cadence presented as the default, a different value, or a forged
+constant witness. String composition has only witnessed text segments and local
+field-read or instant-conversion bindings; unread fields, unconverted instants,
+expressions and forged whole-value literals remain inadmissible. A kept source
+has the shape and literal initial data of its declaration, checked against its
+settled public reading. It initializes once in each recording world and receives
+no app variants, failures or supplied later readings. Admission rejects those
+additions, a different initial value, a mismatched source kind, or an unwritten
+reading. Only the deck's own writes change its kept data; autonomous and nested
+world effects remain unobserved.
+
+All other admission checks and observation criteria remain unchanged. The
+subject's instructions, the reader's input, role and argv, the questions, and
+the original 70, RT23 four and cross 27 denominators did not change. Existing
+instrument entries and historical evidence remain intact.

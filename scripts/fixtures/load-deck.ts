@@ -79,6 +79,16 @@ export async function loadDeck(project: string, bundleFile: string): Promise<Loa
     `  const control = key({ read: (view) => { clock = view.now; return view.data(source); }, show: (value) => { reading = value; return null; } });`,
     `  const probe = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Source admission", [at(0, 0, control)])] });`,
     `  const live = await inspectStart(probe, { at: "2026-11-02T10:40" });`,
+    // Kept loads settle asynchronously. An unanswered poll stays unanswered
+    // through this idempotent read; no serve, retry or clock step is introduced.
+    // Feed saturation and the existing polled/feed evidence below stay intact.
+    `  if (keep === null) {`,
+    `    const initial = reading?.value === undefined ? (await live.read(source)).value : reading.value;`,
+    `    if (initial !== undefined && !Array.isArray(initial)) {`,
+    `      const after = (await live.read(source)).value;`,
+    `      return { purpose: "whole-deck-source-admission", at: "2026-11-02T10:40", clock, kind: "kept", retained: null, delivered: 0, before: initial, after };`,
+    `    }`,
+    `  }`,
     `  const before = reading?.value;`,
     `  const kind = before === undefined ? "polled" : Array.isArray(before) && before.length === 0 ? "feed" : undefined;`,
     `  if (kind === undefined) throw new Error("Unexpected initial public source Reading");`,
