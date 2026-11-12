@@ -77,7 +77,7 @@ overflow its box.
 
 | Text                                            | Width (px) | Height (px)                     | Line limit                        |
 | ----------------------------------------------- | ---------- | ------------------------------- | --------------------------------- |
-| `Icon`'s mark                                  | 120.96     | 16 (fixed font size)            | 1; cut without shrinking          |
+| `Icon`'s mark                                   | 120.96     | 16 (fixed font size)            | 1; cut without shrinking          |
 | `Icon` or `Words` label                         | 120.96     | 17                              | 1                                 |
 | `Ring` label                                    | 120.96     | 17; 37.4 for two lines          | 1; up to 2 after `\n`             |
 | `Words` without a label                         | 120.96     | 120.96                          | `maxLines`, within the height     |
