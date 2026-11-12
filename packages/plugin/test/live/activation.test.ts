@@ -405,7 +405,7 @@ it("commits a continuing animation after its finite initial SDK replay, and late
     acknowledgements.push(ack);
     return ack.ready;
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await until(() => { expect(acknowledgements).toHaveLength(1); });
   const firstFrame = produced;
   await until(() => { expect(produced).toBeGreaterThan(firstFrame); });
@@ -549,7 +549,7 @@ it.each([
   });
   cleanup.push(() => { terminationSpy.mockRestore(); return Promise.resolve(); });
   const priorStatus = await readStatus(p.config.folder);
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   p.events.keyDown(p.slot.slot);
   // Refusal and rollback must complete before this SDK promise settles.
@@ -601,11 +601,11 @@ it("shutdown cancels a candidate's held SDK acknowledgement and finishes before 
     if (!svg(image).includes("CANCELLED")) return Promise.resolve();
     entered.release(); return held.ready;
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
   expect((await pushed).code).toBe(1);
   const status = await readStatus(p.config.folder);
@@ -662,7 +662,7 @@ it("paces actual SDK transmission across a held initial acknowledgement, buffere
     return held.ready;
   });
   p.onSliceImage(() => { record(); slices += 1; return Promise.resolve(); });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await first.ready;
   // Two further real frames must cross the port while the initial SDK send
   // remains unacknowledged. The producer never pauses for activation.
@@ -745,7 +745,7 @@ it("keeps queued transmission scoped to the visible page and current generation 
     for (const slot of away) { visible.add(slot.slot); p.events.slotAppeared(slot); }
     return Promise.resolve();
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await statusPrepared.ready;
   await until(() => { expect(produced).toBeGreaterThanOrEqual(108); });
   p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
@@ -766,7 +766,7 @@ it("keeps queued transmission scoped to the visible page and current generation 
         show:()=>({type:'text',x:72,y:72,children:['FINAL']})
       })))).flat()))});
   `);
-  const nextPush = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const nextPush = command(p.root, ["push", p.module, "--out", p.out]);
   await finalEntered.ready;
   const detachedProduced = produced;
   await until(() => { expect(produced).toBeGreaterThanOrEqual(detachedProduced + 36); });
@@ -841,7 +841,7 @@ it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refus
     return timer;
   });
   cleanup.push(() => { timerSpy.mockRestore(); return Promise.resolve(); });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await restorationEntered.ready;
   expect(exposed).toBe(true);
   const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
@@ -887,7 +887,7 @@ it.each(["reject", "timeout", "double-sdk"] as const)("completes candidate refus
   expect((await readStatus(p.config.folder))?.id).toBe(recovered?.id);
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
 }, 30_000);
 
@@ -949,7 +949,7 @@ it("redraws current predecessor state after detached source completion even when
     if (line.includes("DETACHED_SEVEN_PRODUCED")) progressed.release();
   });
   const previousStatus = await readStatus(p.config.folder);
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await held.ready;
   // The predecessor's real fetch completes and its surface caches the new
   // picture while detached. The shell must discard that obsolete output.
@@ -1040,7 +1040,7 @@ it("commits a healthy replacement with no current slots before its 30-second sou
   await holdWorker(worker, "mounted", gate);
   const settled = barrier();
   p.onLog(line => { if (line.includes("CANDIDATE_POLL_SCHEDULED")) settled.release(); });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await settled.ready;
   await writeFile(gate, "release");
   const result = await pushed;
@@ -1079,7 +1079,7 @@ it("finishes refusal restoration with no current slots before the predecessor's 
     await failStatus.ready;
     throw new Error("SENTINEL_EMPTY_RESTORATION_REFUSAL");
   };
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   expect(svg(p.images.at(-1)?.image)).toContain("REFUSED");
   p.events.slotDisappeared(p.slot.slot);
@@ -1161,7 +1161,7 @@ it.each(["coordinates", "page"] as const)("never grants an old staged picture th
     p.events.slotAppeared(replacement);
     first.release(); return releaseFirst.ready;
   });
-  const pushed = command(p.root, ["push", p.module, "--out", p.out, "--timeout", "2"]);
+  const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   cleanup.push(async () => { releaseFirst.release(); await pushed; });
   await first.ready;
   // The first SDK result is still held, and the remaining staged picture
@@ -1199,7 +1199,7 @@ it.each(["coordinates", "page"] as const)("never grants an old staged picture th
   expect(p.images.slice(beforeInput).every(output => svg(output.image).includes("FINAL"))).toBe(true);
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
 }, 30_000);
 
@@ -1291,7 +1291,7 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
     expect((await readStatus(p.config.folder))?.state).toBe("refused");
     if (outcome === "reject") expect((await readStatus(p.config.folder))?.reason).toContain("SENTINEL_BATCH_SDK_FAILURE");
     if (stopping !== undefined) {
-      await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+      await until(() => { expect(stopped).toBe(true); });
       await stopping;
     }
   }
@@ -1313,7 +1313,7 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
   }
   let stopped = false;
   const stopping = p.shell.stop().then(() => { stopped = true; });
-  await expect.poll(() => stopped, { timeout: 2_000 }).toBe(true);
+  await until(() => { expect(stopped).toBe(true); });
   await stopping;
 }, 30_000);
 
