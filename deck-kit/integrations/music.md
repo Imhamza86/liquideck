@@ -82,8 +82,7 @@ Ask whether it is running first, which does not launch it:
 
 Each `-e` is one line of the script. The project runs the same command as
 `execFile("/usr/bin/osascript", ["-e", line, "-e", line, ...])` with the
-absolute path, which does not depend on the plugin's `PATH` (the four system
-directories only), and splits `stdout` on newlines into state, title, artist,
+absolute path, which does not depend on the deck's `PATH`, and splits `stdout` on newlines into state, title, artist,
 position and loved.
 
 What the script returns:

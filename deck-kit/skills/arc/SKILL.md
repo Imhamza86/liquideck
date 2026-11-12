@@ -20,10 +20,12 @@ A source's **contract** is what the designer relies on and the curator
 decides: the fields of its data and their kinds, how often it is fetched,
 and each action with its payload and what it expects the data to become.
 Each fact has one place to live, the curator's source file: the shape and the
-actions where they are defined, and the cadence as an exported
-`<APP>_CADENCE_MS` that the source's `cadenceMs` reads. The designer imports
-what it needs from there and never restates a number. A test that waits for a
-fetch advances by the exported cadence, so it cannot disagree with the source.
+actions where they are defined. A source fetched every 30 s, the default,
+names no cadence; only when the design gives a reason for another is it an
+exported `<APP>_CADENCE_MS` that the source's `cadenceMs` reads. The designer
+imports what it needs from there and never restates a number. A test that
+waits for a fetch uses `live.advanceToNextFetch(source)`, so it cannot
+disagree with the source.
 
 The contract is **settled** when the curator's source file is written and
 `pnpm run check` and `pnpm test` are green on it, and the designer starts the keys from that

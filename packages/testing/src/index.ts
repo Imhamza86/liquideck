@@ -29,7 +29,8 @@
  * test said. A polled source's fetch answers the data the test last served
  * (or fails, after `fail`), so the deck sees a change at its next fetch: one
  * still open is answered at once, and otherwise the deck fetches again one
- * cadence later (`advance`) or when the device is replugged (`replug`). A
+ * cadence later, the moment `advanceToNextFetch` moves the deck clock to, or
+ * when the device is replugged (`replug`). A
  * fetch of a source nothing served stays open until the test serves it, so
  * the source reads as `undefined`, not stale. A feed's connection delivers
  * the events the test emits, and the deck connects again after `disconnect`
@@ -199,14 +200,43 @@ export interface TestDeck {
   /** The touch strip: what the strip layer shows over the dials' slices, and a tap anywhere on it. */
   readonly strip: TestStrip;
   /**
-   * Move the deck clock; expiries, fetches and reconnections fall due on
-   * the way, on the beat.
+   * Move the deck clock; what falls due on the way happens: an expiry or
+   * an `after` on the beat, unless its moment was made exact (an expiry
+   * through {@link @liquideck/core#exact}, an `after` given
+   * `{ exact: true }`), and a fetch or a reconnection at its exact moment.
    *
    * @param ms - How far to move the deck clock, in milliseconds; 0 or less
    * leaves it where it is.
    * @returns A promise that resolves once what fell due on the way has settled.
    */
   advance(ms: number): Promise<void>;
+  /**
+   * Move the deck clock to the moment the deck next fetches a polled
+   * source, one cadence after its last fetch answered or failed, whatever
+   * cadence the source names. What falls due on the way happens, as with
+   * `advance`, and the fetch answers what the test last served, or fails
+   * as `fail` said, so the deck shows it. Unlike `replug`,
+   * no other source is fetched out of turn, and a control shows something
+   * new only when what it reads changed.
+   *
+   * @param source - The polled source.
+   * @returns A promise that resolves once the fetch's answer reached the
+   * deck. Rejects with a TypeError for a feed the deck has connected, which
+   * has no fetch to move to. Rejects with an Error when the source has no
+   * fetch scheduled: its fetch is still open because nothing served it
+   * (`serve` answers that one at once), or nothing in the deck has read it
+   * yet. A feed nothing has read yet rejects with this Error too, not the
+   * TypeError, since the test deck learns a source is a feed only when the
+   * deck connects it.
+   *
+   * @example
+   * ```ts
+   * await deck.serve(tasks, { overdue: 3 });
+   * await deck.advanceToNextFetch(tasks);
+   * expect(deck.key(0, 0).texts).toEqual(["3"]);
+   * ```
+   */
+  advanceToNextFetch(source: Source<unknown>): Promise<void>;
   /**
    * The device flipped to a page, as a swipe or a profile switch does; the
    * deck shows it.
@@ -235,8 +265,8 @@ export interface TestDeck {
    * A polled source reports new data: every open run that expects a change
    * to it settles as worked, and the source's fetches answer the data from
    * now on. A fetch still open is answered at once; otherwise the deck sees
-   * the data at its next fetch, one cadence later (`advance`) or after a
-   * `replug`.
+   * the data at its next fetch, one cadence later (`advanceToNextFetch`) or
+   * after a `replug`.
    *
    * For a kept source it stands in for a run's mid-run write: every open
    * run that expects a change to it settles as worked, then the data is
@@ -251,9 +281,12 @@ export interface TestDeck {
    * @param source - The polled source or kept source.
    * @param data - What its fetches answer now, or what is kept now.
    * @returns A promise that resolves once what was answered reached the
-   * deck. Rejects with a TypeError for a feed, whose events are emitted,
-   * and for a kept source when the data is outside its shape, keeping
-   * what it held.
+   * deck. Rejects with a TypeError for a feed the deck has connected,
+   * whose events are emitted. A feed nothing has read yet is not refused,
+   * because the test deck learns a source is a feed only when the deck
+   * connects it: the promise resolves and the data served is never shown.
+   * Rejects with a TypeError for a kept source when the data is outside
+   * its shape, keeping what it held.
    */
   serve<Data>(source: Source<Data>, data: NoInfer<Data>): Promise<void>;
   /**
@@ -273,8 +306,11 @@ export interface TestDeck {
    * @param source - The polled source or kept source.
    * @param message - Why the fetch failed, as the deck logs it.
    * @returns A promise that resolves once a failure answered reached the
-   * deck. Rejects with a TypeError for a feed, whose connection drops with
-   * `disconnect`.
+   * deck. Rejects with a TypeError for a feed the deck has connected,
+   * whose connection drops with `disconnect`. A feed nothing has read yet
+   * is not refused, because the test deck learns a source is a feed only
+   * when the deck connects it: the promise resolves and the feed is not
+   * marked stale; use `disconnect` for a feed.
    */
   fail(source: Source<unknown>, message: string): Promise<void>;
   /**
@@ -566,6 +602,11 @@ class RecordingWorld implements World {
     return name === undefined ? undefined : new MissingSecretError(who, { name, howToStore: HOW_TO_STORE_IN_A_TEST });
   }
 
+  /** Whether the deck asked for a fetch of this source that the test has not answered. */
+  hasOpenFetch(source: Source<unknown>): boolean {
+    return (this.answers.get(source)?.open.length ?? 0) > 0;
+  }
+
   /** Whether the deck has connected this source, which makes it a feed. */
   isFeed(source: Source<unknown>): boolean {
     return this.kinds.get(source) === "feed";
@@ -789,6 +830,18 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       tap: () => act(() => { running.touch(1); }),
     }),
     advance: (ms) => act(() => { running.advanceTo(new Date(running.clock.getTime() + ms)); }),
+    advanceToNextFetch: async (source) => {
+      if (world.isFeed(source)) throw new TypeError(`${source.name} is a feed, so it is connected rather than fetched; emit its events, or disconnect it.`);
+      const next = running.nextFetch(source);
+      if (next === undefined) {
+        throw new Error(
+          world.hasOpenFetch(source)
+            ? `${source.name} has no fetch scheduled: its fetch is still open, since nothing served it. Serve it, and the open fetch answers at once.`
+            : `${source.name} has no fetch scheduled: nothing in the deck has read it yet. A polled source is fetched once a key or read reads it; a feed is connected instead, and has no fetch to move to.`,
+        );
+      }
+      await act(() => { running.advanceTo(next); });
+    },
     flipTo: (page) => act(() => { running.pageShown(page); }),
     replug: () => act(() => { running.replugged(); }),
     get fired() {

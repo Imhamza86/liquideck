@@ -79,7 +79,7 @@ Details and evidence are in the findings notes.
 * Input. Everything arrives on a 50 ms grid. A fast spin arrives as bigger `ticks` per event, not more events. Nothing arrives during a dial hold, so long presses must be timed by us. Taps report position, a hold flag, and the layout `item` under the finger, which is undocumented. Swipes never reach the plugin; the app uses them for page flips.
 * Discovery. Each slot reports row, column, and controller. The device reports its type and key grid. Dial count, strip geometry, and the profile model string come from a lookup table keyed on device type. The + XL is type 13, 9×4, with model `20GBX9901`.
 * Profiles. A profile is JSON in a zip. A generated profile imports with one click and activates immediately. Omitting `Device.UUID` works, so we need no export step.
-* Plugin runtime. The plugin runs on the Stream Deck app's own Node 24 with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. Anything it shells out to needs an absolute path or a constructed PATH.
+* Plugin runtime. The plugin runs on the Stream Deck app's own Node 24 with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. A deck's code (fetches, actions and anything they spawn) runs with a fixed `PATH`: `/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:<home>/.local/bin:<home>/.cargo/bin`, `<home>` resolved at runtime. Directories that do not exist stay in the list. A tool installed anywhere else needs an absolute path.
 * Lifecycle. Unplug and replug is silent at the slot level, and the app repaints cached images itself. Slots can appear before the device reports connected. Images set by the plugin don't survive the app quitting.
 
 ## Hardware

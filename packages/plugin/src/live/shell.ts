@@ -19,24 +19,23 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type ProfileKey, type PushRequest, type PushResponse } from "./live-folder.js";
+import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
 import type { AppCommand, AppEvent, FromWorker, ToWorker } from "./protocol.js";
+import { deckEnvironment } from "./deck-path.js";
 import { Transmission } from "./transmission.js";
 
 /** Installed configuration plus the host's logger and, for tests, an isolated worker environment.
  *
  * @internal
  */
-export interface ShellOptions {
-  /** Absolute live folder written by pack. */
-  readonly folder: string;
-  /** The profile required by this shell; SDK slot settings must independently attest to that layout. */
-  readonly profileKey: ProfileKey;
+export interface ShellOptions extends ShellConfig {
   /** Where deck logs and refusals go. */
   readonly log: (line: string) => void;
-  /** Worker environment; absent on hardware so the app's environment is inherited. */
+  /** Worker environment; absent on hardware so the app's environment is inherited. A deck's `PATH` is replaced either way. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Replaces the user tool directories on a deck's `PATH`; tests inject a temporary directory. */
+  readonly toolDirectories?: readonly string[];
 }
 
 /** Output retains its staging-time target identity even when the same slot id is later reused. */
@@ -109,7 +108,7 @@ class DeckWorker {
   constructor(path: string, options: ShellOptions, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
     this.log = options.log;
-    this.worker = new Worker(path, options.env === undefined ? {} : { env: options.env });
+    this.worker = new Worker(path, { env: deckEnvironment(options.env, options.toolDirectories) });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
       if (message.type === "failed") this.fail(new Error(message.reason));
@@ -298,6 +297,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /** The accepted worker remains alive on profile refusal; restored evidence must earn a fresh replay acknowledgement. */
   let refusedProfile: DeckWorker | undefined;
   let active: DeckWorker | undefined;
+  /**
+   * The accepted deck and build a hand-over in progress has detached, until
+   * the hand-over commits or rolls back. Its failure is neither the active
+   * deck's nor a later request's: it is still reported and retired, whether
+   * the candidate then replaces it or is refused. Commitment ends it before
+   * the push is answered, so a failure of the predecessor while that answer
+   * is written can never replace the failure of the deck that succeeded it.
+   */
+  let detached: { readonly worker: DeckWorker; readonly id: string } | undefined;
   /** The generation whose running acknowledgement committed; it can never roll back to a predecessor. */
   let accepted: DeckWorker | undefined;
   /** Failure reporting shares the scan queue, so it cannot overwrite a newer push's acknowledgement. */
@@ -324,7 +332,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /**
    * The latest outcome of handling a selection or request. A pointer outcome
    * may precede its matching request notification; retain it until that scan
-   * can bind the exact request. A worker's later crash is never such an outcome.
+   * can bind the exact request. A worker's later crash is never such an
+   * outcome, so the answer is reused for a request only within the scan that
+   * produced it: a request first seen by a later scan is handled afresh, and
+   * is never told that a deck which has since crashed is running.
    */
   let answer: LiveStatus | undefined;
   let work = Promise.resolve();
@@ -567,9 +578,30 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await publishResponse(status);
   }
 
-  /** Own a failed accepted worker before detaching its surface, then report it before the next request. */
+  /**
+   * Take ownership of a failed worker and report its failure on the scan
+   * queue. Only two workers' failures are outcomes:
+   *
+   * - The accepted deck's failure detaches its surface and leaves the
+   *   selection down until the next push.
+   * - The failure of a predecessor detached by a hand-over in progress leaves
+   *   the hand-over to decide: if the candidate is refused, rollback finds the
+   *   predecessor unhealthy and the failure is reported as its status; if the
+   *   candidate is accepted, the failure is only logged.
+   *
+   * Either way the failed worker is retired. Any other worker's failure,
+   * such as a candidate's before commitment or a predecessor's after it,
+   * belongs to the activation that owns that worker.
+   */
   function workerFailed(error: Error, source: DeckWorker): void {
-    if (stopped || source !== active || source !== accepted || activeId === undefined) return;
+    if (stopped) return;
+    if (source === detached?.worker) {
+      retiring.add(source);
+      failedGeneration = { source, id: detached.id, reason: error.message };
+      enqueue();
+      return;
+    }
+    if (source !== active || source !== accepted || activeId === undefined) return;
     retiring.add(source);
     failedGeneration = { source, id: activeId, reason: error.message };
     waitingFor = "push";
@@ -662,6 +694,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false };
     /** A detached predecessor may cache progress whose dropped output must be reconstructed on restoration. */
     let predecessorDetached = false;
+    /** Slot events during the attempt clear this; a deck left waiting for a push must not be reselected by them. */
+    const observedBefore = observedCurrent;
     preparing = stage;
     let committed = false;
     const isCommitted = (): boolean => committed;
@@ -696,6 +730,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // worker is kept alive until commitment so refusal can restore its state.
       active = candidate;
       predecessorDetached = true;
+      if (previous !== undefined && previousId !== undefined) detached = { worker: previous, id: previousId };
       while (!isCommitted()) {
         validateAppearances();
         const version = appearanceVersion;
@@ -733,10 +768,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           missingImage = undefined;
           preparing = undefined;
           committed = true;
+          detached = undefined;
           releasePreparedOutput(stage, mounting);
         });
       }
     } catch (error) {
+      detached = undefined;
       // Publication is the irreversible boundary. Cleanup or later faults
       // must never restore a predecessor after that generation was accepted.
       if (isCommitted()) { options.log(`Accepted deck cleanup failed: ${String(error)}`); }
@@ -785,6 +822,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             await retire(predecessor);
           }
         }
+        // Slot changes during the attempt cleared the note of this selection.
+        // With no deck to fall back to, the selection now waits for a push, so
+        // the note must stand again or the next scan would load it afresh.
+        if (active === undefined && waitingFor === "push") observedCurrent = observedBefore;
         if (previousId !== undefined && await readCurrent(options.folder) === id) {
           await writeCurrent(options.folder, previousId);
           observedCurrent = previousId;
