@@ -37,7 +37,11 @@ The plugin keeps each kept source in one file:
   letters, digits, `.`, `_`, `(`, `)`, space and `-` becomes `-`, so
   `@me/deck` keeps its data in `-me-deck`.
 - `<kept source name>` is the kept source's `name`: 1 to 64 letters and
-  digits, starting with a letter.
+  digits, starting with a letter. A Mac's disk ignores case by default, so
+  two kept sources whose names differ only by case, such as `focus` and
+  `Focus`, would share a file. The plugin refuses the second one it meets:
+  it reads as stale, and the deck logs
+  `Focus: could not be read: the kept sources "focus" and "Focus" differ only by case, so they would share one file; rename one of them`.
 
 The folder is outside the project and its `dist/`, so a clean build, a
 push and a reinstall all leave it alone.
@@ -68,16 +72,17 @@ Other tools may read the file. A shell prompt can show the focus timer:
 jq -r .endsAt ~/.local/state/liquideck/my-deck/focus.json
 ```
 
-Other tools must not write it. The deck reads the file when it mounts and
-never watches it. An outside write is ignored until the next restart, and
-the deck's next save overwrites it.
+Other tools must not write it. The deck reads the file when a build of it
+is accepted, as the plugin starts or at a push, and never watches it. An
+outside write is ignored until the next restart or push, and the deck's next
+save overwrites it.
 
 ## What survives what
 
 | Event                                             | Kept data                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------- |
 | Replug                                            | Held in memory; the file is not read again                    |
-| Plugin restart (app quit, crash, login, reboot)   | Loaded from the file at mount                                 |
+| Plugin restart (app quit, crash, login, reboot)   | Loaded from the file as the plugin starts                     |
 | Push                                              | Handed from the old build to the new one (below)              |
 | Reinstall (`pack`, then open `.streamDeckPlugin`) | Loaded from the file                                          |
 | `dist/` deleted or rebuilt clean                  | Kept                                                          |
@@ -100,9 +105,15 @@ Kept data has one holder at a time: the accepted build. Once the new build is
 accepted, the old build's writes are refused and logged as
 `<name>: could not be kept: another build of the deck holds its kept data now`.
 The new build loads the files only after the old build's saves already under
-way have finished, so it shows the last value the old build kept. Until it
-loads, which takes moments, keys reading a kept source show its loading
-state. A refused push changes nothing: the old build keeps the data.
+way have finished, so it shows the last value the old build kept. So a push
+shows loading briefly: until the files load, which takes moments, keys
+reading a kept source show their loading state. A press made meanwhile that
+changes a kept source waits, its reading `expected`, and applies once the
+data has loaded, never to `initial`. If the old build does not let go within
+two seconds, the new build takes the files anyway, and the plugin logs
+`The replaced deck did not confirm it let go of its kept data: <why>`. A
+refused push changes nothing: the old build keeps the data, and its writes
+still save.
 
 ## When the shape changes
 
@@ -144,7 +155,7 @@ other. Each reload starts from `initial`.
 
 The test deck from `@liquideck/testing` also holds kept data in memory, one
 test deck at a time. `serving(source, data)` starts it as if `data` were
-kept, as after a restart. `serve` stands in for a write mid-run. `fail`
-makes saving fail from then on, seen at the next save, until the next
-`serve`; before the deck first reads the kept source, it makes it
-unreadable. `read` sees what is kept.
+kept, as after a restart. `serve` stands in for a write mid-run, through
+the deck's own `write`. `fail` makes saving fail from then on, seen at the
+next save, until the next `serve`; before the deck first reads the kept
+source, it makes it unreadable. `read` sees what is kept.

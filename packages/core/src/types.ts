@@ -170,8 +170,12 @@ declare const keptBrand: unique symbol;
  * replaced whole on each save. The folder is keyed by the deck's profile
  * name, so a renamed profile starts again from `initial`, and the old
  * folder is left on disk. Other tools may read the file; the deck reads it
- * only when it starts and never watches it, so its next save overwrites an
- * outside edit. The test deck and the browser simulator keep it in memory.
+ * only when a build of it is accepted, as the plugin starts or at a push,
+ * and never watches it, so its next save overwrites an outside edit. At a
+ * push the new build reads the file once the old build has let go of it,
+ * so a push shows loading briefly: keys that read the kept source show no
+ * value yet, and a press that changes it waits until it has loaded. The
+ * test deck and the browser simulator keep it in memory.
  *
  * @example
  * ```ts
