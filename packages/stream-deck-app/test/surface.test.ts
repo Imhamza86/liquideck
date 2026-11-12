@@ -317,6 +317,41 @@ describe("frames", () => {
     expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
   });
 
+  it("wake a strip layer at its delayed animation start when nothing else is due", () => {
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [])],
+      strip: stripLayer({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("layer")] }) }),
+    });
+    const { time, app } = host(deck);
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1);
+    const drawn = app.imageCommands.slice(before);
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.every((call) => call.kind === "slice")).toBe(true);
+  });
+
+  it("wake for an animation before a later expiry", () => {
+    const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
+    const note = state({ initial: "initial", on: { set: () => "set" }, expires: (value) => (value === "set" ? new Date(startsAt + 1_000) : undefined) });
+    const deck = oneKey(key({
+      read: (view) => view.state(note),
+      show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("x")] }),
+      tap: note.set(),
+    }));
+    const { time, app } = host(deck);
+    app.tap({ row: 0, column: 0 });
+    time.flush();
+    const before = app.imageCommands.length;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1);
+    expect(app.imageCommands.slice(before).map((call) => call.slot)).toEqual([app.slotAt(KEY_0_0)]);
+  });
+
   // Question #328: a zero-length one-shot changes the pose at its start (first end to second end),
   // though it never moves, so its start must wake the surface to draw the new pose.
   it("wake at the start of a zero-length one-shot animation, and draw the pose it jumps to", () => {
