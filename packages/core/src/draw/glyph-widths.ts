@@ -6,8 +6,8 @@
  * test, the simulator and the plugin all fit text to the same lines.
  *
  * A glyph is a user-perceived character (a grapheme cluster). An accented
- * letter counts as its base letter, since Helvetica's accented letters have
- * their base letter's advance. A glyph the table lacks (an emoji, a flag, a
+ * letter counts as its base letter, except ď, ľ and ť, which have their
+ * own advances in Helvetica Bold. A glyph the table lacks (an emoji, a flag, a
  * CJK character, `→`) counts one font size wide, which over-estimates but
  * never under-estimates the glyphs measured. Kerning only narrows a line, so
  * a sum of advances never under-estimates a kerned line.
@@ -20,6 +20,10 @@
  * unmodified file. Only the widths of the glyphs below were taken, as a
  * table keyed by character instead of by glyph name; this file is a
  * modification of the AFM's data and is noted as one here.
+ *
+ * The source AFM's notices, verbatim:
+ * Comment Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated.  All Rights Reserved.
+ * Notice Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated.  All Rights Reserved.Helvetica is a trademark of Linotype-Hell AG and/or its subsidiaries.
  *
  * Licence of the metrics (the Adobe AFM licence, SPDX `APAFML`), verbatim:
  *
@@ -183,6 +187,9 @@ const ADVANCES: ReadonlyMap<string, number> = new Map<string, number>([
   ["÷", 584], // divide
   ["ø", 611], // oslash
   ["þ", 611], // thorn
+  ["ď", 743], // dcaron
+  ["ľ", 400], // lcaron
+  ["ť", 389], // tcaron
   ["Œ", 1000], // OE
   ["œ", 944], // oe
   ["–", 556], // endash
@@ -212,7 +219,8 @@ const COMBINING_MARK = /^\p{M}$/u;
  * @returns Its width in thousandths of the font size.
  */
 function glyphAdvance(glyph: string): number {
-  const direct = ADVANCES.get(glyph);
+  if (/[\uFE0F\u20E3]/u.test(glyph)) return UNKNOWN_ADVANCE;
+  const direct = ADVANCES.get(glyph.normalize("NFC"));
   if (direct !== undefined) return direct;
   let total = 0;
   let bases = 0;
@@ -259,15 +267,4 @@ export function advanceUnits(text: string): number {
   let total = 0;
   for (const glyph of graphemes(text)) total += glyphAdvance(glyph);
   return total;
-}
-
-/**
- * How wide a line of text is when drawn at a font size.
- *
- * @param text - One line of text.
- * @param fontSize - The font size, in pixels.
- * @returns The width in pixels.
- */
-export function textWidth(text: string, fontSize: number): number {
-  return (advanceUnits(text) * fontSize) / 1000;
 }

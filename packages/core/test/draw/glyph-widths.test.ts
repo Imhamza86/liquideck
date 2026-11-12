@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { advanceUnits, textWidth } from "../../src/draw/glyph-widths.js";
+import { advanceUnits } from "../../src/draw/glyph-widths.js";
 
 describe("advanceUnits", () => {
   it.each([
@@ -28,6 +28,14 @@ describe("advanceUnits", () => {
     ["", 0],
   ])("sums %j to %i", (text, units) => {
     expect(advanceUnits(text)).toBe(units);
+  });
+
+  it.each([["ď", 743], ["ľ", 400], ["ť", 389], ["ď", 743], ["ľ", 400], ["ť", 389]])("uses the AFM caron advance for %s", (glyph, units) => {
+    expect(advanceUnits(glyph)).toBe(units);
+  });
+
+  it.each(["1️⃣", "#️⃣", "©️"])("counts emoji presentation %s at least one font size", (glyph) => {
+    expect(advanceUnits(glyph)).toBeGreaterThanOrEqual(1000);
   });
 
   it("counts an accented letter as its base letter", () => {
@@ -49,13 +57,5 @@ describe("advanceUnits", () => {
   it("counts the glyphs around one outside the table by the table", () => {
     // a 556 + → 1000 + b 611
     expect(advanceUnits("a→b")).toBe(2167);
-  });
-});
-
-describe("textWidth", () => {
-  it("scales the advances by the font size", () => {
-    // Hello is 2445 thousandths: 2.445 × 20.
-    expect(textWidth("Hello", 20)).toBeCloseTo(48.9, 10);
-    expect(textWidth("→→", 10)).toBeCloseTo(20, 10);
   });
 });

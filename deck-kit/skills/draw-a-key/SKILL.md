@@ -200,8 +200,8 @@ in a test, so a reader of the code can say what the key shows:
   only after a `\n`). Text is fitted by the width of its glyphs, not by a
   count of characters: capitals, `m` and `w` are wide, `i` and `l` narrow,
   so a label shrinks to fit and is then cut with `…` by its letters. Text
-  you draw yourself is cut the same way by `fitLine(text, { width, fontSize })`;
-  `fitLine("Design review: deck layouts", { width: 100, fontSize: 16 })` is
+  you draw yourself is cut the same way by `cutLine(text, { width, fontSize })`;
+  `cutLine("Design review: deck layouts", { width: 100, fontSize: 16 })` is
   `"Design rev…"`, and text that fits is returned unchanged. Never cut at a
   character count. Prefer the word a person would say: `today`, `tomorrow`, a weekday (`Thu`) within
   the week, else the month and day (`Nov 9`). Add the time (`5 PM`) only

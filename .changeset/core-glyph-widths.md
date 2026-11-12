@@ -11,6 +11,6 @@ simulator and the plugin break lines the same way. Titles that mix cases now
 draw a size or more larger, and long capitals draw smaller; `maxLines` stays
 the one knob.
 
-`fitLine(text, { width, fontSize })` is new: it cuts a line a deck draws itself
+`cutLine(text, { width, fontSize })` is new: it cuts a line a deck draws itself
 to a width, ending in `…`, by the same rule. Text that fits is returned as
-written.
+written apart from trailing whitespace. Deck tests that assert a part’s cut or font size may need updating to reflect the new widths.

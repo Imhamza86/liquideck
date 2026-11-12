@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { fitLine, fitText, lineSize } from "../../src/draw/fit.js";
+import { cutLine, fitText, lineSize } from "../../src/draw/fit.js";
 
 describe("fitText", () => {
   it("keeps a short word on one line at the largest size", () => {
@@ -33,7 +33,7 @@ describe("fitText", () => {
 
   it("puts words on one line while they fit", () => {
     // At 30: "Go to" = G 778 + o 611 + space 278 + t 333 + o 611 = 2611 → 78.3 px,
-    // but "Go to bed" adds 278 + b 611 + e 556 + d 611 = 4389 → 131.7 px > 121.
+    // but "Go to bed" adds 278 + b 611 + e 556 + d 611 = 4667 → 140.0 px > 121.
     expect(fitText("Go to bed", { width: 121, height: 120, maxLines: 2, maxSize: 30, minSize: 12 })).toEqual({ lines: ["Go to", "bed"], fontSize: 30 });
   });
 
@@ -76,7 +76,7 @@ describe("fitText", () => {
   });
 });
 
-describe("fitLine and lineSize", () => {
+describe("cutLine and lineSize", () => {
   it("sizes one line to its width, within the bounds", () => {
     // "bright 80": b 611 + r 389 + i 278 + g 611 + h 611 + t 333 + space 278 + 8 556 + 0 556 = 4223;
     // 176000 / 4223 = 41.7 → 41, capped at the largest size.
@@ -91,21 +91,33 @@ describe("fitLine and lineSize", () => {
   it("cuts a line too long at its size", () => {
     // At 14, 176 px is 12571 units; the line is 13227. Its prefix "a very long strip line ind"
     // is 11504, and with … 12504 ≤ 12571 (one more glyph, e, gives 13060).
-    expect(fitLine("a very long strip line indeed", { width: 176, fontSize: 14 })).toBe("a very long strip line ind…");
+    expect(cutLine("a very long strip line indeed", { width: 176, fontSize: 14 })).toBe("a very long strip line ind…");
   });
 
   it("leaves a line that fits as it was written", () => {
-    expect(fitLine("short", { width: 176, fontSize: 14 })).toBe("short");
+    expect(cutLine("short", { width: 176, fontSize: 14 })).toBe("short");
     // Fits at 13 (13227 × 13 / 1000 = 171.9 px), cut at 14.
-    expect(fitLine("a very long strip line indeed", { width: 176, fontSize: 13 })).toBe("a very long strip line indeed");
+    expect(cutLine("a very long strip line indeed", { width: 176, fontSize: 13 })).toBe("a very long strip line indeed");
   });
 
   it("cuts a line to just …, never to nothing, when not even one glyph fits", () => {
-    expect(fitLine("Wide", { width: 5, fontSize: 20 })).toBe("…");
+    expect(cutLine("Wide", { width: 5, fontSize: 20 })).toBe("…");
+  });
+
+  it("trims trailing space before deciding if the line fits", () => {
+    expect(cutLine("abc ", { width: 2001, fontSize: 1000 })).toBe("abc");
+  });
+
+  it("cuts six keycap emoji by their emoji width", () => {
+    expect(cutLine("1️⃣2️⃣3️⃣4️⃣5️⃣6️⃣", { width: 60, fontSize: 16 })).toBe("1️⃣2️⃣…");
+  });
+
+  it.each(["👍🏽", "🇬🇧", "é"])("keeps %s whole when cutting between glyphs", (glyph) => {
+    expect(cutLine(`${glyph}WW`, { width: 2000, fontSize: 1000 })).toBe(`${glyph}…`);
   });
 
   it("cuts by a glyph outside the table counting one font size", () => {
     // Each → is 20 px at 20; 50 px holds two of them, but … is 20 too, so one → then ….
-    expect(fitLine("→→→", { width: 50, fontSize: 20 })).toBe("→…");
+    expect(cutLine("→→→", { width: 50, fontSize: 20 })).toBe("→…");
   });
 });

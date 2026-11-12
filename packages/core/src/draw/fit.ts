@@ -206,27 +206,34 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
 }
 
 /**
- * A line of text cut to a width with `…`, by the widths the parts fit
- * text with: Helvetica Bold's, with a glyph it does not know counted one
- * font size wide. For text a deck draws itself; the parts fit their own.
+ * A line kept within a width: trimmed when it fits, otherwise cut between
+ * glyphs (grapheme clusters), mid-word if needed, and ended in `…`.
+ * Trailing whitespace and spaces before `…` are dropped.
+ *
+ * The measure uses Adobe's published advances for Helvetica Bold, the first
+ * face named by key text (`Helvetica, Arial, sans-serif`). Unknown glyphs
+ * count one font size wide. Draw with `fontWeight="bold"` to match the rule.
+ * When not even one glyph fits beside `…`, the result is `…` alone; it is
+ * one font size wide, so it overflows a width narrower than the font size.
  *
  * @example
  * ```tsx
  * <text x={left + 7} y={44} fontSize={16} fontWeight="bold" fill="#ffffff">
- *   {fitLine(title, { width: blockWidth - 14, fontSize: 16 })}
+ *   {cutLine(title, { width: blockWidth - 14, fontSize: 16 })}
  * </text>
  * ```
  *
- * @param text - One line of text.
- * @param box - The widest the line may be and the font size it is drawn
- * at, both in device pixels.
- * @returns The text as written when it fits, otherwise its longest prefix
- * that fits with `…` after it.
+ * @param text - One line. A `\n` does not break it: it is measured as one
+ * font size and kept, so split lines first.
+ * @param box - Width and font size in device pixels. Width must be at least 0
+ * and fontSize above 0; neither is checked. Empty text is returned as it is.
+ * @returns The line without trailing whitespace if it fits, otherwise its longest
+ * leading run of glyphs that fits with `…` after it, with spaces before `…` dropped.
  *
  * @public
  */
-export function fitLine(text: string, box: { readonly width: number; readonly fontSize: number }): string {
-  return truncate(text, box.width, box.fontSize);
+export function cutLine(text: string, box: { readonly width: number; readonly fontSize: number }): string {
+  return truncate(withoutTrailingSpace(text), box.width, box.fontSize);
 }
 
 /**
