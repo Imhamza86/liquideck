@@ -148,9 +148,15 @@ is added. Synthetic NodeNext/native controls and sealed recording tests establis
 the regression and repair without a study execution, model call, seal change or
 change to grading, observations, reader material, questions or denominators.
 
-### Instrument change: 2026-11-11 — deck-kit process guidance
+### Instrument change: 2026-11-11 — deck-kit process guidance, and reading and performing through the deck
 
-The subject's deck-kit now teaches, as how its designer and curator work, the
+deck-kit's `the-model` and `build-a-key` skills and its example deck now teach
+the source-reading and testing API merged since run 032: `SourceData` names a
+source's data, and a test reads a source and performs an action through the
+test deck (`read`, `perform`) instead of pressing a key that happens to carry
+it.
+
+The subject's deck-kit also teaches, as how its designer and curator work, the
 process points where run 032 was partial. A test's expected values come from
 the design or the ask: a value neither gives is asked, and a failing test is
 settled from the design, never from the code's output. The closing list carries
@@ -162,6 +168,8 @@ user already has. Roles add tests in their own files and leave the other's
 whole, so a source's coverage only grows, and the curator serves each source
 on the test deck through a first failure before any value and the first success
 after it. deck-kit's vocabulary check now also refuses "scenario", "persona"
-and "measurement". Grading, observations, the ask, reader material, questions,
-denominators and historical results are unchanged; no run accompanies this
-change.
+and "measurement".
+
+Grading rules, observations and their criteria, seal permissions, the ask,
+reader material, questions, denominators and historical results are unchanged;
+no run accompanies this change, and no frozen study is executed or rescored.

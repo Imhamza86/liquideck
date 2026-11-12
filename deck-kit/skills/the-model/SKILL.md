@@ -451,6 +451,29 @@ replug, because it has no past to fetch. A shape names each field's kind;
 `oneOf(...)` is a closed set of strings, so a status read from the world is
 typed as its values and a table keyed by it needs no cast.
 
+**Naming a source's data.** Never restate a source's shape as a type to
+type a fixture, the data a test serves, or a function over the data.
+`SourceData<typeof source>` is the data the source delivers, the same type
+`view.data(source).value` and `patch` use. For a feed it is the kept events,
+each stamped.
+
+From [`test/data.ts`](../../examples/test/data.ts):
+
+```ts
+export const LISTS: SourceData<typeof omnifocus> = {
+  pastDue: [
+    { id: "a", title: "Send the invoice", due: DUE },
+    { id: "b", title: "Call the bank", due: DUE },
+  ],
+  dueToday: [],
+  dueSoon: [{ id: "c", title: "Book the flight", due: undefined }],
+};
+```
+
+`DataOf<typeof shape>` names what a bare shape describes, for the one place
+that needs the type before the source exists: the source's own `fetch`, or
+the event a feed's `connect` emits.
+
 ## Where each thing lives in the project
 
 | Place                          | What                                                                        | Whose          |
