@@ -9,7 +9,7 @@
  * Helvetica Bold's glyph widths. The title that is cut ends where two such
  * lines end, so a title cut to one line would read differently.
  *
- * @see https://www.adobe.com/devnet/font/pdfs/5004.AFM_Spec.pdf (AFM `WX`, the advance width)
+ * @see https://github.com/foliojs/pdfkit/blob/master/lib/font/data/Helvetica-Bold.afm (AFM `WX`, the advance width)
  */
 import { serving, startDeck } from "@liquideck/testing";
 import { describe, expect } from "vitest";

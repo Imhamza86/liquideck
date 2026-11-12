@@ -48,24 +48,45 @@ deck style relies on:
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
 add the advances in thousandths of the font size, then multiply by the font
-size and divide by 1000 for a line's width. Most capitals, `m` and `w` are
-wide, and `I`, `i` and `l` narrow, so a character count cannot predict fit.
+size and divide by 1000 for a line's width. Some common advances are:
 
-| Text                                  | Width (px) | Height (px)                                |
-| ------------------------------------- | ---------- | ------------------------------------------ |
-| Label below `Ring`, `Icon` or `Words` | 120.96     | 17; 37.4 for a `Ring` label with two lines |
-| `Words` without a label               | 120.96     | 120.96                                     |
-| `Words` with a label                  | 120.96     | 95.04                                      |
+| Glyphs                                      | Advance units                   |
+| ------------------------------------------- | ------------------------------- |
+| `I`, `i`, `j`, `l`, space                   | 278                             |
+| `0`–`9`, `a`, `c`, `e`, `s`                 | 556                             |
+| `b`, `d`, `g`, `h`, `n`, `o`, `p`, `q`, `u` | 611                             |
+| `m`, `w`, `M`, `W`                          | 889, 778, 833, 944 respectively |
+| `…`                                         | 1000                            |
+
+The [Helvetica Bold AFM widths](https://github.com/foliojs/pdfkit/blob/master/lib/font/data/Helvetica-Bold.afm)
+give the other advances (`WX`). Most capitals, `m` and `w` are wide, and
+`I`, `i` and `l` narrow, so a character count cannot predict fit. A glyph
+outside the measured set, including emoji, `◉`, `✋` and arrows, counts
+1000 units: one full font size. A glyph is one user-perceived character,
+so an emoji made of several code points still counts once.
+
+| Text                                            | Width (px) | Height (px)                                |
+| ----------------------------------------------- | ---------- | ------------------------------------------ |
+| Label below `Ring`, `Icon` or `Words`           | 120.96     | 17; 37.4 for a `Ring` label with two lines |
+| `Words` without a label                         | 120.96     | 120.96                                     |
+| `Words` with a label                            | 120.96     | 95.04                                      |
+| Inside a `Ring` with no label or one label line | 61.632     | 61.632                                     |
+| Inside a `Ring` with two label lines            | 52.416     | 52.416                                     |
+| Each line of `Lines`                            | 176        | 80 for the block; 64 with a bar            |
 
 A label's font size runs from 17 down to 10 px. `Words` uses 32 down to
 12 px normally, 56 down to 14 for `size="large"`, and 20 down to 10 for
-`size="small"`. These parts wrap at spaces. If text still needs more lines
-at the smallest size, they keep only the allowed lines and end the last
-kept line with `…`; making room for it may cut that line's last word.
-A word wider than a line is itself cut with `…`.
-A one-line label `"Design review: deck layouts"`
-therefore shows `"Design review: deck…"` at size 10, while a single-line cut
-at that width and size can keep `"Design review: deck la…"`.
+`size="small"`. `Ring` caps its inner text at 46.08 px (the largest chosen
+integer size is 46) and shrinks to 10. These parts wrap at spaces. If text
+still needs more lines at the smallest size, they keep only the allowed
+lines. The last kept line loses glyphs from its end until it fits beside
+`…`; that removed suffix can span words. A word wider than a line is
+itself cut with `…`.
+
+`Lines` shares one size across its lines and cuts each without wrapping.
+It caps the size at 40 px for one line, or 30 for several, reduced further
+by the block's height. Width can shrink the text to 12 before it is cut;
+when many lines lower the height's cap below 12, that lower size is used.
 
 A row of tasks shows each title on two lines at most, with its due date
 beneath:
@@ -95,8 +116,15 @@ and returns text that fits as written, less trailing whitespace. Draw with
 `fontWeight="bold"` at that same size to match the Helvetica Bold advances;
 another size may overflow or cut short. Never cut at a character count,
 because the glyphs have different widths. For example,
-`cutLine("Design review: deck layouts", { width: 100, fontSize: 16 })`
-is `"Design rev…"`. The meter leaves 12 px at each side of its 200 px slice:
+`cutLine("Polish copper lamps tonight", { width: 100, fontSize: 16 })`
+is `"Polish cop…"`. A negative or non-finite width, or a zero, negative or
+non-finite font size, throws `RangeError`.
+
+At width 120.96 and font size 10, a label showing
+`"Polish copper lamps tonight"` wraps away `"tonight"` and draws
+`"Polish copper lamps…"`. `cutLine` at that width and size instead keeps
+`"Polish copper lamps to…"`, since it has no word wrap. The meter below
+leaves 12 px at each side of its 200 px slice:
 
 From [`src/keys/meter.tsx`](../../examples/src/keys/meter.tsx):
 

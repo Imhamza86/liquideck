@@ -7,7 +7,7 @@
  * width = units × size / 1000, and lines in a height
  * = floor((height − size) / (1.2 × size)) + 1.
  *
- * @see https://www.adobe.com/devnet/font/pdfs/5004.AFM_Spec.pdf (AFM `WX`, the advance width)
+ * @see https://github.com/foliojs/pdfkit/blob/master/lib/font/data/Helvetica-Bold.afm (AFM `WX`, the advance width)
  * @see https://unicode.org/reports/tr29/ (a glyph is a grapheme cluster)
  */
 import { describe, expect, it } from "vitest";

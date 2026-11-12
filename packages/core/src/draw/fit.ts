@@ -10,9 +10,10 @@
  * (./glyph-widths.ts). A glyph is a user-perceived character, so an emoji or
  * a flag counts once.
  *
- * Words are never broken mid-word. A word too long for a line at the
- * smallest size is cut with `…`, so what a key shows is always the text as
- * written, or a prefix of it ending in `…`.
+ * Wrapping keeps words together. Truncation may end within a word: both an
+ * overlong word and the last kept line can lose glyphs to make room for `…`.
+ * A cut can remove several words, so a key shows the text as written or a
+ * leading portion ending in `…`.
  */
 import { advanceUnits, glyphUnits, graphemes } from "./glyph-widths.js";
 
@@ -227,7 +228,7 @@ function endWithEllipsis(line: string, width: number, fontSize: number): string 
  * ```tsx
  * import { cutLine } from "@liquideck/core";
  *
- * const title = "Design review: deck layouts";
+ * const title = "Polish copper lamps tonight";
  * const width = 200 - 2 * 12; // A strip slice is 200 px wide; leave 12 px at each side.
  * <text x={12} y={44} fontSize={16} fontWeight="bold" fill="#ffffff">
  *   {cutLine(title, { width, fontSize: 16 })}

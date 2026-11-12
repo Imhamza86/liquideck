@@ -269,23 +269,29 @@ no run accompanies this change, and no frozen study is executed or rescored.
 Core now fits `Words`, `Lines`, `Ring` and labels by Helvetica Bold glyph
 advances, so sizes and cut points differ from run 033's framework.
 deck-kit's `draw-a-key` replaces character capacities with text boxes and
-font-size ranges in pixels, and teaches that most capitals, `m` and `w` are
-wide while `I`, `i` and `l` are narrow. `Words` and labels shrink, wrap at
+font-size ranges in pixels for labels, `Words`, `Ring` and `Lines`. It gives
+common advances, links to the source AFM widths and describes the full-font-size
+fallback for other glyphs. Most capitals, `m` and `w` are wide while `I`,
+`i` and `l` are narrow. `Words` and labels shrink, wrap at
 spaces and keep the allowed lines; when more lines are needed at the
-smallest size, their last kept line ends in `…`, which may cut its last
-word. At the label's 120.96 px width and size 10,
-`"Design review: deck layouts"` shows
-`"Design review: deck…"`; `cutLine` instead keeps
-`"Design review: deck la…"` at that width and size.
+smallest size, glyphs are removed from the end of the last kept line to
+leave room for `…`. That cut may remove several words. At the label's
+120.96 px width and size 10, `"Polish copper lamps tonight"` shows
+`"Polish copper lamps…"`; `cutLine` instead keeps
+`"Polish copper lamps to…"` at that width and size.
 
 Beside custom components, the skill teaches `cutLine(text, { width,
 fontSize })` for text a deck draws itself: it cuts between glyphs without
 wrapping or shrinking, keeps text that fits less trailing whitespace, and
-uses the bold face and font size the text is drawn in. It says never to
-cut at a character count. The example cuts `"Design review: deck layouts"`
-to `"Design rev…"` at width 100 and font size 16. The meter and toast now
+tells decks to draw it bold at the same font size used for cutting. It says
+never to cut at a character count and names the dimensions that `cutLine`
+refuses with `RangeError`. The example cuts `"Polish copper lamps tonight"`
+to `"Polish cop…"` at width 100 and font size 16. The meter and toast now
 cut their text to the width left by their margins, with tested cuts and
-verbatim drawing excerpts; the date bullet keeps only date guidance.
+verbatim drawing excerpts. The meter text and toast message change from
+regular to bold; the toast title was already bold. The skill's description
+adds cutting text to a width as a trigger, and the date bullet keeps only
+date guidance.
 
 The cascade title test also changes its input from
 `"Prepare the quarterly planning review"` to

@@ -7,6 +7,7 @@
  * the line's centre; motion starts on the beat; and a part leaves off what
  * was not given.
  *
+ * @see https://github.com/foliojs/pdfkit/blob/master/lib/font/data/Helvetica-Bold.afm (AFM `WX`, the advance width)
  * @see https://www.w3.org/TR/SVG2/text.html#TextAnchoringProperties
  */
 import { describe, expect, it } from "vitest";
@@ -74,14 +75,19 @@ describe("Ring", () => {
 
 describe("Words", () => {
   it("wraps a label at spaces before marking the omitted lines, unlike a cut single line", () => {
-    // The label is 120.96 px wide and reaches size 10: a line holds 12096 advance units.
-    // "Design review: deck" is 9615 units, so with … (1000) it fits; "layouts" starts another line.
-    // A single line can keep " la" too: 9615 + 278 + 278 + 556 + 1000 = 11727 fits,
-    // but one more glyph, y (556), would make 12283, beyond the line's 12096 units.
-    const words = Words({ text: "Title", label: "Design review: deck layouts" });
-    expect(textsOf(words)).toEqual(["Title", "Design review: deck…"]);
+    // At size 10 a 120.96 px label holds 12096 units; space is 278 and … 1000.
+    // Polish = 667 + 611 + 278 + 278 + 556 + 611 = 3001;
+    // copper = 556 + 611 + 611 + 611 + 556 + 389 = 3334;
+    // lamps = 278 + 556 + 889 + 611 + 556 = 2890;
+    // tonight = 333 + 611 + 611 + 278 + 611 + 611 + 333 = 3388.
+    // The first line is "Polish copper lamps": 3001 + 278 + 3334 + 278 + 2890 = 9781.
+    // Adding " tonight" makes 13447, so the label wraps it away, keeping 9781 + 1000 = 10781.
+    // A single line also keeps " to": 9781 + 278 + 333 + 611 + 1000 = 12003 ≤ 12096;
+    // the next n (611) would make 12614, so it stops before it.
+    const words = Words({ text: "Title", label: "Polish copper lamps tonight" });
+    expect(textsOf(words)).toEqual(["Title", "Polish copper lamps…"]);
     expect(texts(words).at(-1)).toMatchObject({ fontSize: 10 });
-    expect(cutLine("Design review: deck layouts", { width: 120.96, fontSize: 10 })).toBe("Design review: deck la…");
+    expect(cutLine("Polish copper lamps tonight", { width: 120.96, fontSize: 10 })).toBe("Polish copper lamps to…");
   });
 
   it("is white unless given a colour, and in its colour when given one", () => {

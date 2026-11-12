@@ -4,7 +4,7 @@
  * the table lacks counts one font size. Every expected width is written by
  * hand from the published metrics, summing the advances named beside it.
  *
- * @see https://www.adobe.com/devnet/font/pdfs/5004.AFM_Spec.pdf (AFM `WX`, the advance width)
+ * @see https://github.com/foliojs/pdfkit/blob/master/lib/font/data/Helvetica-Bold.afm (AFM `WX`, the advance width)
  * @see https://unicode.org/reports/tr29/ (a glyph is a grapheme cluster)
  */
 import { describe, expect, it } from "vitest";
