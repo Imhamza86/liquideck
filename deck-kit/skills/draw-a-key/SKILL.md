@@ -117,12 +117,14 @@ With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
 left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
 width, though the block's height can require a smaller size. Each line
-still too wide scrolls independently. In a scrolling line, runs of space,
-tab, line feed (`\n`), vertical tab (`\v`), form feed (`\f`) and carriage
-return (`\r`) collapse to single spaces;
-those same characters are dropped at the edges. Other Unicode spaces stay
-in the drawn text; the projection reports the collapsed words with its
-usual trimming at the edges.
+still too wide scrolls independently.
+
+A scrolling line collapses runs of space, tab, line feed (`\n`), vertical
+tab (`\v`), form feed (`\f`) and carriage return (`\r`) to single spaces,
+and drops those characters at the edges. XML forbids vertical tabs and form
+feeds, and the part computes motion from the line it actually draws.
+Other Unicode spaces stay in the drawn text; the projection reports the
+collapsed words with its usual trimming at the edges.
 
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
 beat and a 1.5-second `dwell` at each end. No new images are sent during a
@@ -151,12 +153,13 @@ export function trackDial(lines: readonly string[]) {
 Compare the expected key picture by calling `Words`, and the expected
 slice picture by calling `Lines`. That equality alone cannot establish
 which text needs to scroll, since the expected picture uses the same part.
-Add a projection to assert the complete text and that `moves` is present.
+Project the live control's `shows` to assert the complete text and that
+`moves` is present.
 For `Words`, the label never scrolls, so `moves` proves that the title moves.
 For `Lines`, `texts` includes every line but `moves` describes only the first
-animation: this proves that some line moves, without identifying which one.
-The test below makes that whole-slice claim. A test of a particular line's
-motion must also assert its own geometry or animation from the design.
+animation. A deck test therefore proves that something on the live slice
+moves. The part's fitting rule decides which line does: a line moves only
+when it does not fit. The test below makes that whole-slice claim.
 
 The test need not advance time to read the text, or restate the period the
 part computes from how far the text overflows. Advancing time changes the

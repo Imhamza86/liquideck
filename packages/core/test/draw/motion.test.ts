@@ -23,9 +23,21 @@ describe("nextMotionStart", () => {
     expect(nextMotionStart(oneShot(3_000, 500), NOW)).toBe(3_000);
   });
 
-  it("snaps ordinary starts to the beat and draws an exact start on the next frame", () => {
+  it("snaps ordinary starts to the beat and keeps an exact one-shot start as declared", () => {
     expect(nextMotionStart(oneShot(3_001, 500), NOW)).toBe(3_125);
-    expect(nextMotionStart({ type: "animate", start: exact(new Date(3_001)), duration: 500, children: [text] }, NOW)).toBe(3_062.5);
+    expect(nextMotionStart({ type: "animate", start: exact(new Date(3_001)), duration: 500, children: [text] }, NOW)).toBe(3_001);
+  });
+
+  it("preserves exact one-shot wake-ups through groups and moving periodic parents", () => {
+    const jump: Node = { type: "animate", start: exact(new Date(3001)), duration: 0, children: [text] };
+    expect(nextMotionStart(group(jump), NOW)).toBe(3001);
+    expect(nextMotionStart({ type: "animate", period: 1000, children: [jump] }, NOW)).toBe(3001);
+  });
+
+  it("keeps an exact periodic start without a dwell while capping a fractional dwell to the frame grid", () => {
+    expect(nextMotionStart({ type: "animate", start: exact(new Date(3001)), period: 1000, children: [text] }, NOW)).toBe(3001);
+    // The remaining 62.3 ms rounds to 63 first; its next frame is 125, not 62.5.
+    expect(nextMotionStart({ type: "animate", period: 10000, dwell: 62.3, children: [text] }, new Date(0))).toBe(125);
   });
 
   it("counts a zero-length one-shot: it jumps to its second end at its start", () => {

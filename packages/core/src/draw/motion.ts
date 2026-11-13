@@ -116,8 +116,9 @@ export function isMoving(tree: Node | null, now: Date): boolean {
  * animation's first travel, or the end of either dwell. A dwell filling
  * each half still wakes for its jumps, though it never moves. An
  * animation already moving, or one that never starts, has no such moment.
- * Wake-ups round up to the frame grid, so even sub-frame dwell periods
- * cannot make the surface draw or wake faster than the animation rate.
+ * Periodic dwell wake-ups round up to the frame grid, so even sub-frame
+ * dwell periods cannot exceed the animation rate. Starts without a dwell
+ * retain their snapped or exact moment, including one-shot starts.
  *
  * @param tree - A finished tree, or `null`.
  * @param now - The deck clock.
@@ -150,6 +151,9 @@ export function nextMotionStart(
           next = time + Math.max(1, Math.ceil((half - phase) + dwell));
         }
       }
+      // Cap only this node's periodic dwell wake-up. A child's exact
+      // start must keep its own moment when the tree chooses the earliest.
+      if (next !== undefined && dwell > 0) next = Math.ceil(next / FRAME_MS) * FRAME_MS;
     } else if (
       tree.duration !== undefined &&
       start !== undefined &&
@@ -163,9 +167,7 @@ export function nextMotionStart(
     const at = nextMotionStart(child, now);
     if (at !== undefined && (next === undefined || at < next)) next = at;
   }
-  // The wait above is strictly positive before adding epoch time. Rounding
-  // its result to a frame cannot reintroduce a zero-delay boundary wake-up.
-  return next === undefined ? undefined : Math.ceil(next / FRAME_MS) * FRAME_MS;
+  return next;
 }
 
 /**

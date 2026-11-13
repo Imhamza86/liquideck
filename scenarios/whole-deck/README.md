@@ -401,5 +401,9 @@ test guidance, which distinguishes a parts-picture equality from a
 projection proving that the title moves on a key, whose label never scrolls.
 A slice comparison calls `Lines`; its projection lists every line but only
 the first animation, proving that some line moves without identifying it.
-The example makes that whole-slice claim; a test of a particular line needs
-its own geometry or animation asserted from the design.
+The example makes that whole-slice claim. A deck test proves that something
+on the live slice moves; the part's fitting rule decides which line does,
+and only a line that does not fit moves. The whitespace explanation has
+its own paragraph: XML forbids vertical tabs and form feeds, and motion is
+computed from the drawn line. The link in `build-a-key` follows the
+projection fields and points to this guidance without repeating it.

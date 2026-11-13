@@ -381,7 +381,7 @@ export function Icon(props: {
 
 /**
  * Words fitted to the key, with an optional label beneath. Without `scroll`,
- * wrapped at spaces and at each `\n` onto at most `maxLines` lines (three
+ * wrapped at whitespace and at each `\n` onto at most `maxLines` lines (three
  * unless told fewer), sized to the largest font that fits (capped by
  * `size`), and cut with `…` when even the smallest does not. With `scroll`,
  * kept on one line that slides when it does not fit. White unless a colour
@@ -396,23 +396,20 @@ export function Icon(props: {
  * ```
  *
  * @param props - The text, its colour, label, glow, size, line ceiling, and
- * whether text too wide for the key scrolls instead of being cut. `size` caps
- * the font at 56, 32 or 20 device pixels for `"large"`, `"normal"` and
- * `"small"` (the smallest it shrinks to is 14, 12 and 10, or 32, 20 and 14
- * with `scroll`), and is
- * `"normal"` when left out. `glow` is 0 to 1, clamped, and 0 when left out.
- * Without `scroll`, `maxLines` is the most lines the text may take: 1, 2
- * or 3, and 3 when left out. Without `scroll`, a `\n` in `text` starts a
- * new line, which counts toward `maxLines`; whitespace after the last word
- * starts none, so `"Foo\n"`
- * takes one line. Without `scroll`, the text shrinks before it is cut:
- * text that needs more lines than `maxLines` even at the smallest size
- * is cut to exactly `maxLines`
- * lines, the last ending in `…`, and text that fits is drawn as written.
- * With `scroll`, runs of space, tab, line feed (`\n`), vertical tab (`\v`),
- * form feed (`\f`) and carriage return (`\r`) collapse to single spaces,
- * with those characters dropped at the edges. The text takes one line
- * and may move instead of being cut; the label keeps its usual fitting.
+ * `scroll`, which keeps the text on one line that slides instead of being
+ * cut (see `scroll`). `size` caps the font at 56, 32 or 20 device pixels
+ * for `"large"`, `"normal"` and `"small"`, and is `"normal"` when left out.
+ * Without `scroll`, the smallest it shrinks to is 14, 12 or 10 respectively.
+ * `glow` is 0 to 1, clamped, and 0 when left out. Without `scroll`,
+ * `maxLines` is the most lines the text may take: 1, 2 or 3, and 3 when
+ * left out. A `\n` starts a new line, which counts toward `maxLines`;
+ * whitespace after the last word starts none, so `"Foo\n"` takes one line.
+ * Wrapping splits each authored line into words at whitespace, including
+ * non-breaking and ideographic spaces, and joins adjacent words with one
+ * ordinary space; whitespace around the words is not drawn. The text
+ * shrinks before it is cut: text needing more than `maxLines` even at the
+ * smallest size is cut to that many lines, the last ending in `…`.
+ * The label keeps its usual fitting in either mode.
  * @returns The words, for a key.
  * @throws RangeError when `maxLines` is not 1, 2 or 3, or when `scroll` is
  * true with a `maxLines` of 2 or 3.
@@ -515,8 +512,7 @@ export function Words(props: {
  * together to fit the slice; their colour, white when left out; a tint
  * drawn faintly behind them, none when left out; a bar beneath, a share
  * from 0 to 1, clamped, and no bar when left out; and whether lines too
- * wide for the slice scroll instead of being cut, which they are when
- * `scroll` is left out or false.
+ * wide for the slice scroll; left out or false, they are cut with `…`.
  * @returns The lines, for a strip slice.
  *
  * @public
@@ -623,9 +619,11 @@ export function Lines(props: {
  * @example
  * ```tsx
  * <Animate translate={[[0, 0], [0, 100]]} start={leaves} duration={300} easing="in">...</Animate>
+ * <Animate translate={[[0, 0], [-80, 0]]} period={8000} dwell={1500}>...</Animate>
  * ```
  *
- * @param props - What moves, when, how, and the children.
+ * @param props - What moves, when, how, how long a periodic one holds each
+ * end, and the children.
  * @returns The `animate` node.
  *
  * @public

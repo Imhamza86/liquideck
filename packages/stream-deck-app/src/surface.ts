@@ -177,6 +177,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   let stopped = false;
   /** A complete physical frame consumes the shared image budget before another frame can start. */
   let nextDrawAt = 0;
+  /** The last frame's wall time, so a backward clock step cannot preserve an obsolete budget deadline. */
+  let lastDrawAt = now();
 
   const running = mountDeck(deck, {
     at: new Date(now()),
@@ -206,11 +208,16 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   function schedule(ms: number, armedLine?: number): void {
     if (stopped) return;
     cancel?.();
+    const wallTime = now();
+    // Budget deadlines belong to the wall clock that produced them. A
+    // backward step invalidates that deadline; waiting for it to return
+    // would postpone input feedback even on a page without motion.
+    if (wallTime < lastDrawAt) nextDrawAt = wallTime;
     // Native timers truncate fractional delays; round budget debt upward so
     // successive small frames cannot transmit faster than the shared rate.
     // Retain the requested frame line independently of the wall clock a
     // timeout observes: native callbacks can arrive just before that line.
-    cancel = setTimer(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - now())));
+    cancel = setTimer(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - wallTime)));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -226,11 +233,12 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   function draw(armedLine?: number): void {
     cancel = undefined;
     if (stopped) return;
-    // An early callback has not reached the picture's intended moment yet.
-    // Keep that line armed so beat-snapped changes are drawn on it rather
-    // than skipped until the following frame.
-    if (armedLine !== undefined && now() < armedLine) {
-      schedule(Math.ceil(armedLine - now()), armedLine);
+    // A small early arrival still owes its armed line, so beat-snapped
+    // changes must wait for it. A line more than a frame ahead means the
+    // wall clock stepped backward: draw now and choose a new grid line.
+    const untilLine = armedLine === undefined ? 0 : armedLine - now();
+    if (untilLine > 0 && untilLine <= FRAME_MS) {
+      schedule(Math.ceil(untilLine), armedLine);
       return;
     }
     sync();
@@ -252,12 +260,12 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // Blank physical slices cost the same queue capacity as the key pictures.
     // Core still decides which pictures change; the surface paces their actual
     // transmission, including physical slots with no corresponding core frame.
-    nextDrawAt = now() + sentImages * 1_000 / IMAGES_PER_SECOND;
-    // Keep motion on the clock's frame grid. Budget debt can delay one draw;
-    // counting a fresh frame from that delay would accumulate drift and
-    // miss beats when all controls move at the lower frame rate.
-    const gridFrom = Math.max(now(), armedLine ?? now());
-    const next = frame.moving ? (Math.floor(gridFrom / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
+    lastDrawAt = now();
+    nextDrawAt = lastDrawAt + sentImages * 1_000 / IMAGES_PER_SECOND;
+    // Use the observed wall clock's frame grid after stalls and clock
+    // steps. Counting a fresh interval would drift; keeping an obsolete
+    // armed line after a backward step would postpone drawing again.
+    const next = frame.moving ? (Math.floor(now() / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
     // Node truncates fractional delays; round upward so a grid line is
     // reached once instead of drawing immediately before and after it.
     if (next !== undefined) schedule(Math.max(0, Math.ceil(next - now())), frame.moving ? next : undefined);

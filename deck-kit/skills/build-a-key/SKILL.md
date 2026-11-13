@@ -441,11 +441,8 @@ export const test = base.extend<{ live: TestDeck }>({
   in it, in order.
 - **What a control looks like.** A picture drawn from the parts is compared
   whole: `expect(live.key(0, 0).shows).toEqual(<Ring … />)`, the part's own
-  tree written from the design. For a scrolling picture, also follow the
-  [scrolling-picture test guidance](../draw-a-key/SKILL.md#testing-a-scrolling-picture)
-  to prove title motion on a key, or motion of some line on a slice. A
-  slice projection does not identify which line moves. A picture of the
-  deck's own is compared through its projection, `projectTree(shows)` from `@liquideck/core`,
+  tree written from the design. A picture of the deck's own is compared
+  through its projection, `projectTree(shows)` from `@liquideck/core`,
   which reduces the tree to what it means without its coordinates:
   - `texts`: the words, in drawing order;
   - `color`: the main colour, its first paint that is not black;
@@ -453,6 +450,10 @@ export const test = base.extend<{ live: TestDeck }>({
   - `textOpacity`: how dimmed it is, the opacity its first words are drawn
     at, from 0 to 1, and `undefined` when it has none;
   - `moves`: how its first animation is timed, `undefined` when still.
+
+  For scrolling pictures, follow the
+  [scrolling-picture test guidance](../draw-a-key/SKILL.md#testing-a-scrolling-picture)
+  to check the live control's complete text and motion.
 
   Use `toEqual` when the design says every field, and `toMatchObject` with
   the fields it names. Never search a tree for a look: not

@@ -65,6 +65,8 @@ const { fire } = defineActions({ fire: action<string>(() => undefined) });
 interface HostSetup {
   /** The shared clock, defaulting to fractional timers unless the test supplies Node's timer rules. */
   readonly time?: FakeTime;
+  /** The surface wall clock, when it can step independently of elapsed timers and device queue time. */
+  readonly wallNow?: () => number;
   /** The deck the installed profile was packed from, when not the hosted deck: a profile left from an older pack. */
   readonly profileDeck?: Deck;
   /** The world, when not one that records runs and answers nothing. */
@@ -96,7 +98,7 @@ function host(deck: Deck, setup: HostSetup = {}) {
   const hosted: InspectableHostedDeck = hostInspectableDeck(setup.app?.(app) ?? app, deck, {
     world: setup.world ?? world,
     log: (line, cause) => { logged.push(cause === undefined ? line : `${line}: ${cause instanceof Error ? cause.message : JSON.stringify(cause)}`); },
-    now: time.now,
+    now: setup.wallNow ?? time.now,
     setTimer: time.setTimer,
   });
   app.install();
@@ -961,6 +963,40 @@ describe("late animation timers", () => {
     time.advance(1);
     expect(fired - callbacks).toBe(2);
     expect(app.imageCommands.length - images).toBe(2);
+    hosted.stop();
+  });
+});
+
+/** Wall-clock corrections must not postpone feedback until the former time returns. */
+describe("backward wall-clock steps", () => {
+  it.each([true, false])("draws tap feedback within one frame after a 5-second step, with motion %s", (moving) => {
+    const elapsed = fakeTime();
+    let offset = 0;
+    let callbacks = 0;
+    const timers: FakeTime = { ...elapsed, setTimer: (fire, ms) => elapsed.setTimer(() => { callbacks += 1; fire(); }, ms) };
+    const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [
+        at(0, 0, key({ show: () => moving ? { type: "animate", period: 1000, rotate: [0, 360], children: [label("turning")] } : label("still") })),
+        at(0, 1, key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: count.up() })),
+      ])],
+    });
+    const { app, hosted, time } = host(deck, { time: timers, wallNow: () => elapsed.now() + offset });
+    const slot = app.slotAt({ kind: "key", row: 0, column: 1 });
+    const image = app.imageAt(slot);
+    const before = app.imageCommands.filter((command) => command.slot === slot).length;
+    // The wall clock changes, while elapsed timers and the device queue keep running.
+    const priorCallbacks = callbacks;
+    offset = -5000;
+    time.advance(200);
+    // A moving page also keeps checking frames before the user supplies another event.
+    if (moving) expect(callbacks - priorCallbacks).toBeGreaterThanOrEqual(3);
+    app.tap({ row: 0, column: 1 });
+    expect(hosted.deck.key(0, 1).texts).toEqual(["1"]);
+    time.advance(FRAME_MS);
+    expect(app.imageCommands.filter((command) => command.slot === slot)).toHaveLength(before + 1);
+    expect(app.imageAt(slot)).not.toBe(image);
     hosted.stop();
   });
 });
