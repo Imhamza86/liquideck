@@ -4,8 +4,9 @@
  * Only the attached worker receives inputs; a prospective worker's replay
  * output is buffered until its actual slot cache has been validated. Running
  * acknowledgement is the commit point. Detached predecessors remain recoverable
- * before it. Afterward their already-open action executions have a fixed bounded
- * opportunity to settle before stop and termination, with every cleanup wait
+ * before it. Afterward the predecessor's deck stops, while its already-open
+ * action executions have a bounded opportunity to settle before worker
+ * termination, with every cleanup wait
  * owned by the serialized lifecycle and shutdown. Actual SDK image transmission shares
  * one budget across staged and direct output, independently of worker frames.
  * Pictures retain their receipt-time appearance through staging and queueing;
@@ -176,8 +177,8 @@ class DeckWorker {
   }
 
   /**
-   * Take the kept-data files from this detached generation: its later writes
-   * are refused, and this resolves once its saves already under way have
+   * Stop this detached deck and take its kept-data files. It starts no new
+   * reactions or follow-ons; this resolves once its saves already under way have
    * finished, or after a bounded wait. It never rejects; a predecessor that
    * cannot answer is logged, and its successor holds the files regardless.
    */
@@ -197,15 +198,16 @@ class DeckWorker {
   }
 
   /**
-   * Give detached executions a fixed grace before stop. Every sample crosses
+   * Give already-stopped deck executions a fixed grace before worker disposal.
+   * Every sample crosses
    * the same ordered port as old input, so queued presses and serial actions
    * cannot hide behind a cached zero. Missing or invalid reports consume the
    * remaining grace; failure and shutdown end the opportunity immediately.
    * The same grace covers letting go of the kept-data files: with `letGo`,
    * the generation is settled only once it has no open runs and `letGo` has
-   * settled, so a save it had under way finishes before its stop. The grace
+   * settled, so a save it had under way can finish before worker disposal. The grace
    * stays the bound: a generation whose loop is blocked, or whose save takes
-   * longer than the grace, is still stopped when it ends, which cuts that
+   * longer than the grace, is still terminated when it ends, which cuts that
    * save short and can leave its temporary file for the next holder to
    * remove.
    *
@@ -959,9 +961,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (isCommitted() && predecessorDetached && previous !== undefined) {
       retiring.add(previous);
       // The predecessor's grace also waits for it to let go of the files, so
-      // a save it had under way finishes before it is stopped. The grace
-      // stays the bound: a predecessor that is blocked, or whose save outlasts
-      // the grace, is stopped at it, which can cut that save short and leave
+      // a save it had under way finishes before worker disposal. The deck
+      // has already stopped. A predecessor that is blocked, or whose save
+      // outlasts the grace, is terminated at it, which can leave
       // its temporary file; the successor removes that file when it is handed
       // the folder, and loads the value kept before the save.
       await previous.settle(shutdown.signal, released);

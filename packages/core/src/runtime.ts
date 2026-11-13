@@ -68,6 +68,7 @@ import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
+import { reactionDefinition, type ReactionSpec } from "./reaction.js";
 import { keptJson, readKept } from "./kept-data.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
@@ -93,6 +94,14 @@ export interface MountOptions {
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
+  /**
+   * Mount held when preparing a replacement deck. It draws and receives
+   * data, but performs no reaction or other effect it starts by itself.
+   * Explicit input and `perform` remain explicit requests. Left out or
+   * false, the deck is committed at mount. Call {@link MountedDeck.commit}
+   * to take fresh reaction starting points and begin reacting.
+   */
+  readonly held?: boolean;
   /**
    * Where the deck logs, one whole line each, in one of these forms:
    *
@@ -123,6 +132,11 @@ export interface MountOptions {
    *   the write rejects with;
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
+   * - a reaction's refused effects, throwing read or throwing effect:
+   *   `the reaction <name>: <why>`; a throwing read after mount logs once
+   *   per consecutive reason and leaves its item unchanged;
+   * - a reaction entering again in the same event:
+   *   `the reaction <name>: entered again within one event; not performed`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
@@ -184,7 +198,8 @@ export interface ShownControl {
 /**
  * A running deck: what a surface drives through control inputs and draws
  * frames from, and what it may ask of the deck without a control (a
- * source's reading, effects to perform).
+ * source's reading, effects to perform). Reactions use the same effect
+ * admission as a press, logging refusals instead of throwing to a caller.
  *
  * What a press, `perform`, what a run resolves to, or the follow-on a
  * run's `Do` was given with `whenWorked` can refuse or throw: all four go
@@ -260,6 +275,12 @@ export interface MountedDeck {
    * deck, with its own bounded deadline for executions that never settle.
    */
   readonly openRuns: number;
+  /**
+   * Commit a held deck. Each reaction takes what it reads now as its
+   * starting point, without entering it; subsequent changes enter as usual.
+   * Calling again, or after `stop`, does nothing.
+   */
+  commit(): void;
 
   /**
    * What a key of the page showing shows now.
@@ -420,7 +441,8 @@ export interface MountedDeck {
    * an expiry or an `after` on the beat, unless its moment was made exact
    * (an expiry through {@link exact}, an `after` given `{ exact: true }`),
    * and a fetch or a reconnection at its exact moment. A moment not after
-   * the clock leaves it where it is.
+   * the clock leaves it where it is. Reactions read at the walk's endpoint,
+   * after all of its steps, so a state crossed in full is never entered.
    *
    * @param moment - Where the clock moves to.
    * @throws RangeError for an invalid `Date`.
@@ -429,7 +451,9 @@ export interface MountedDeck {
   /**
    * When something next falls due: an expiry, an `after`, the next beat
    * while a container on the page showing reads the clock in its `shows`,
-   * a polled source's next fetch (see `nextFetch`) or a reconnection. After
+   * the next beat for a reaction that read the clock, a polled source's
+   * next fetch (see `nextFetch`) or a reconnection. Reaction beats wake a
+   * surface without becoming steps of a clock walk. After
    * `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
@@ -503,10 +527,24 @@ interface Tracked {
   readonly page: string;
 }
 
+/** A reaction's entry history and tracked reading, private to one mount. */
+interface ReactionEntry {
+  readonly name: string;
+  readonly spec: ReactionSpec<string | number>;
+  /** The last successfully read item, even when its entry was refused. */
+  item: string | number | undefined;
+  /** What its last read depended on, including a read that threw. */
+  tracked: Tracked | undefined;
+  /** A throwing read logs once for each consecutive reason and keeps the last item. */
+  failure: string | undefined;
+}
+
 /** What the deck last heard from one source. */
 interface SourceState {
   readonly source: Source<unknown>;
   value: unknown;
+  /** A successful first report establishes starting points, unlike an expected change. */
+  reported: boolean;
   stale: boolean;
   /**
    * The reason the source's last failure was logged, while it is failing;
@@ -882,7 +920,8 @@ export function heldRuns(deck: MountedDeck): number {
  * one name (refused at mount among the value presses of placed keys, dials
  * and the strip layer and their follow-ons; a press that is a function, or
  * a value in a container's content, is checked when it is pressed, as
- * {@link MountedDeck} lists), and UI state made while the first frame draws.
+ * {@link MountedDeck} lists), a reaction listed twice, a reaction whose
+ * initial read throws, and UI state made while the first frame draws.
  *
  * @public
  */
@@ -937,7 +976,7 @@ class Running {
   /**
    * Counts up whenever something a view could read changed (a source, a
    * state, the page, the beat), so work done once per state of the deck
-   * (resolving containers) can tell it has been done.
+   * (resolving containers and settling reactions) can tell it has been done.
    */
   private revision = 0;
   private resolvedAt = -1;
@@ -948,9 +987,23 @@ class Running {
    */
   private order = 0;
   private stopped = false;
+  /** A held candidate observes data without starting autonomous effects. */
+  private committed: boolean;
+  /** Reaction memory belongs to the whole deck, independent of visible pages. */
+  private readonly reactions: ReactionEntry[];
+  /** Sources first learned during the current event, for its baseline rule. */
+  private readonly firstReports = new Set<Source<unknown>>();
+  /** Nested work belongs to the outer input; a key's tap and up are one event. */
+  private eventDepth = 0;
+  /** Effects may change another reaction, so settling is iterative, never recursive. */
+  private reacting = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
     this.spec = spec;
+    this.committed = options.held !== true;
+    const listed = spec.reactions ?? [];
+    if (new Set(listed).size !== listed.length) throw new Error("A reaction is listed twice. List each reaction once.");
+    this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined }));
     this.clock = options.at.getTime();
     this.world = options.world;
     this.log = options.log ?? ((line) => { console.error(line); });
@@ -963,7 +1016,11 @@ class Running {
     this.checkPresses();
     this.mounted = this.face();
     this.drawEverything();
+    this.readReactions(true, true);
     this.fireDue();
+    // A feed can report its initial empty data synchronously as it connects.
+    // Finish that starting point before a later input can enter a state.
+    this.readReactions(false, true);
   }
 
   heldCount(): number {
@@ -1138,11 +1195,13 @@ class Running {
    * makes the next beat due: it closes, or opens, on the beat its answer
    * changes, whether or not anything is drawn then.
    */
-  private nextDue(): number | undefined {
+  private nextDue(reactionWake = true): number | undefined {
     let next: number | undefined;
     const consider = (at: number | undefined) => {
       if (at !== undefined && at > this.clock && (next === undefined || at < next)) next = at;
     };
+    // A reaction's beat wakes the surface, but is never a step of a clock walk.
+    if (reactionWake && !this.stopped && this.reactions.some((entry) => entry.tracked?.deps.now === true)) consider(this.beat() + BEAT_MS);
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
@@ -1202,7 +1261,7 @@ class Running {
     if (Number.isNaN(target)) throw new RangeError("advanceTo takes a moment; got an invalid Date.");
     if (target <= this.clock) return;
     for (;;) {
-      const next = this.nextDue();
+      const next = this.nextDue(false);
       if (next === undefined || next > target) break;
       this.setClock(next);
       this.fireDue();
@@ -1214,6 +1273,93 @@ class Running {
   /** Something a view could read changed. */
   private touched(): void {
     this.revision += 1;
+  }
+
+  // ------------------------------------------------------------ reactions
+
+  /** Finish one input atomically before looking for entries its effects caused. */
+  private event(work: () => void): void {
+    this.eventDepth += 1;
+    try { work(); }
+    finally {
+      this.eventDepth -= 1;
+      if (this.eventDepth === 0) this.readReactions();
+    }
+  }
+
+  /** An asynchronous world outcome is one event; notify the surface after its entries. */
+  private notify(): void {
+    if (this.stopped) return;
+    if (this.eventDepth === 0) this.readReactions();
+    this.changed();
+  }
+
+  /** Remember learning separately from changes, including recovery after initial failure. */
+  private reported(source: SourceState): void {
+    if (source.reported) return;
+    source.reported = true;
+    this.firstReports.add(source.source);
+  }
+
+  /** Commitment discards preparation's history; no entry is owed by a held mount. */
+  private commit(): void {
+    if (this.stopped || this.committed) return;
+    this.committed = true;
+    this.readReactions(true);
+  }
+
+  /**
+   * Settle deck-wide entries in listing order after an event. Effects may
+   * invalidate earlier reads, so another pass observes them. Each reaction
+   * may enter only once within the event, even if its own effects re-key it.
+   * First reports reset only the reactions that read that particular source.
+   */
+  private readReactions(baseline = false, mounting = false): void {
+    if (this.stopped || this.reacting) return;
+    this.reacting = true;
+    const entered = new Set<ReactionEntry>();
+    const repeated = new Set<ReactionEntry>();
+    try {
+      let before: number;
+      do {
+        before = this.revision;
+        if (this.reactions.length > 0) this.resolveContainers();
+        for (const entry of this.reactions) {
+          if (!baseline && entry.tracked !== undefined && this.fresh(entry.tracked)) continue;
+          const prior = entry.tracked;
+          const deps = newDeps();
+          let item: string | number | undefined;
+          const who = `the reaction ${entry.name}`;
+          try {
+            item = inPhase({ kind: "drawing", what: who }, () => entry.spec.read(this.view(deps)));
+            entry.failure = undefined;
+          } catch (error) {
+            if (mounting) throw error;
+            const why = error instanceof Error ? error.message : String(error);
+            if (entry.failure !== why) this.log(`${who}: ${why}`);
+            entry.failure = why;
+            continue;
+          } finally {
+            entry.tracked = { deps, beat: this.beat(), page: this.page };
+          }
+          const learning = [...this.firstReports].some((source) => prior?.deps.sources.has(source) === true || deps.sources.has(source));
+          const previous = entry.item;
+          entry.item = item;
+          if (baseline || !this.committed || learning || item === undefined || item === previous) continue;
+          if (entered.has(entry)) {
+            if (!repeated.has(entry)) this.log(`${who}: entered again within one event; not performed`);
+            repeated.add(entry);
+            continue;
+          }
+          entered.add(entry);
+          try { this.pressOn(item, entry.spec.enter, who); }
+          catch (error) { this.log(`${who}: ${error instanceof Error ? error.message : String(error)}`); }
+        }
+      } while (!baseline && this.revision !== before);
+    } finally {
+      this.firstReports.clear();
+      this.reacting = false;
+    }
   }
 
   // ------------------------------------------------------------ the view
@@ -1293,6 +1439,7 @@ class Running {
       const created: SourceState = {
         source,
         value: undefined,
+        reported: false,
         stale: false,
         failure: undefined,
         missingSecret: undefined,
@@ -1321,7 +1468,7 @@ class Running {
         if (!due(created.nextPollAt) && !due(created.nextConnectAt)) return;
         if (due(created.nextPollAt)) this.poll(created);
         if (due(created.nextConnectAt)) this.connect(created);
-        this.changed();
+        this.notify();
       });
     }
     return state;
@@ -1379,6 +1526,7 @@ class Running {
     for (const run of [...this.held]) {
       if (run.finishedAt !== undefined && run.finishedAt <= fetchedFrom) this.dropOverlays(run, state.source);
     }
+    this.reported(state);
     state.value = value;
     state.stale = false;
     state.missingSecret = undefined;
@@ -1422,6 +1570,7 @@ class Running {
   private markConnected(state: SourceState): void {
     if (!state.everConnected) {
       state.everConnected = true;
+      this.reported(state);
       state.value = [];
     }
     state.stale = false;
@@ -1464,14 +1613,14 @@ class Running {
           this.logRecovery(state);
           this.takeReport(state, data, startedAt);
         }
-        this.changed();
+        this.notify();
       },
       (error: unknown) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
-        this.changed();
+        this.notify();
       },
     );
   }
@@ -1513,7 +1662,7 @@ class Running {
       if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
-      this.changed();
+      this.notify();
     };
     this.world
       .connect(state.source as Feed<unknown>, {
@@ -1522,7 +1671,7 @@ class Running {
             state.backoffMs = 1_000;
             this.logRecovery(state);
             this.receive(state, event);
-            this.changed();
+            this.notify();
           }
         },
         signal: controller.signal,
@@ -1759,6 +1908,7 @@ class Running {
     if (hold === undefined) return;
     hold.status = "loading";
     const loaded = (json: unknown) => {
+      this.reported(state);
       hold.status = "loaded";
       if (json === undefined) state.value = hold.internals.initial;
       else {
@@ -1785,7 +1935,7 @@ class Running {
       for (const waiting of hold.waiting.splice(0)) waiting();
       if (this.stopped) return;
       this.startWaitingPresses();
-      this.changed();
+      this.notify();
     };
     let asked: Promise<unknown>;
     try {
@@ -1906,7 +2056,7 @@ class Running {
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(resolve);
-      if (!this.stopped) this.changed();
+      if (!this.stopped) this.notify();
     };
     const early = ended(false);
     if (early !== undefined) {
@@ -1977,7 +2127,7 @@ class Running {
         this.bumpSource(state);
         round.settle();
         if (hold.queued !== undefined) this.saveNext(state);
-        if (!this.stopped) this.changed();
+        if (!this.stopped) this.notify();
       }, () => undefined);
   }
 
@@ -2058,19 +2208,19 @@ class Running {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.changed(); return; }
+          if (run.status !== "open") { this.notify(); return; }
           this.finishRun(run);
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
           this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
-          this.changed();
+          this.notify();
         },
         (error: unknown) => {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.changed(); return; }
+          if (run.status !== "open") { this.notify(); return; }
           this.failRunWith(run, error instanceof Error ? error.message : String(error));
-          this.changed();
+          this.notify();
         },
       );
   }
@@ -2084,6 +2234,7 @@ class Running {
    * `<claimedAs>: <why>`.
    */
   private performAfterRun(effects: readonly Do[], what: string, claimedAs: string): void {
+    if (!this.committed) return;
     let admitted: readonly AdmittedEffect[];
     try {
       admitted = this.admit(effects, what, claimedAs);
@@ -2575,6 +2726,7 @@ class Running {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the face's getters read the running deck
     const self = this;
     return {
+      commit: () => { self.commit(); },
       get clock() {
         return new Date(self.clock);
       },
@@ -2591,18 +2743,18 @@ class Running {
       get stripLayer() {
         return self.shown(self.layerTree());
       },
-      keyDown: (row, column) => { self.keyDown(row, column); },
-      keyUp: (row, column) => { self.keyUp(row, column); },
-      dialDown: (number) => { self.dialDown(number); },
-      dialUp: (number) => { self.dialUp(number); },
-      dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
-      touch: (slice) => { self.touch(slice); },
-      pageShown: (name) => { self.pageShown(name); },
+      keyDown: (row, column) => { self.event(() => { self.keyDown(row, column); }); },
+      keyUp: (row, column) => { self.event(() => { self.keyUp(row, column); }); },
+      dialDown: (number) => { self.event(() => { self.dialDown(number); }); },
+      dialUp: (number) => { self.event(() => { self.dialUp(number); }); },
+      dialTurn: (number, ticks) => { self.event(() => { self.dialTurn(number, ticks); }); },
+      touch: (slice) => { self.event(() => { self.touch(slice); }); },
+      pageShown: (name) => { self.event(() => { self.pageShown(name); }); },
       read: (source) => {
         if (self.stopped) throw new Error("The deck has stopped, so it reads nothing.");
         return self.view(undefined).data(source);
       },
-      perform: (effects) => { self.performEffects(effectsOf(effects), "the mount's perform"); },
+      perform: (effects) => { self.event(() => { self.performEffects(effectsOf(effects), "the mount's perform"); }); },
       appeared: (control) => {
         const id = controlId(control);
         self.hidden.delete(id);
@@ -2611,8 +2763,8 @@ class Running {
       disappeared: (control) => {
         self.hidden.add(controlId(control));
       },
-      replugged: () => { self.replugged(); },
-      advanceTo: (moment) => { self.advanceTo(moment); },
+      replugged: () => { self.event(() => { self.replugged(); }); },
+      advanceTo: (moment) => { self.event(() => { self.advanceTo(moment); }); },
       nextDue: () => {
         const next = earliest(self.nextDue(), self.nextAnimationStart());
         return next === undefined ? undefined : new Date(next);

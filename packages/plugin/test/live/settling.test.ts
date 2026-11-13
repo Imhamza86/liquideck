@@ -337,12 +337,12 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
     },
     async select(id: string) {
       await writeCurrent(original.folder, id);
-      await until(async () => { const status = await readStatus(original.folder); expect(status?.id).toBe(id); expect(status?.state).toBe("running"); });
+      await until(async () => { const status = await readStatus(original.folder); expect(status?.id, JSON.stringify({ status, logs })).toBe(id); expect(status?.state).toBe("running"); });
     },
   };
 }
 
-it.each(["resolve", "reject"] as const)("lets a detached execution %s naturally, keeps the successor usable, and disposes the real old worker", async outcome => {
+it.each(["resolve", "reject"] as const)("lets an already-stopped predecessor execution %s, keeps the successor usable, and disposes the real old worker", async outcome => {
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
@@ -354,12 +354,12 @@ it.each(["resolve", "reject"] as const)("lets a detached execution %s naturally,
   p.old.worker.postMessage({ test: "output" });
   await until(() => { expect(lines(p.old)).toContain("OLD_OUTPUT_ACK:987654"); expect(lines(p.old)).toContain("OLD_OUTPUT_ACK:987655"); });
   expect(p.images).toEqual(currentImages);
-  expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(lines(p.old)).toContain("ABORT:0");
   expect(lines(p.old).filter(line => line.startsWith("START:"))).toEqual(["START:0"]);
   p.old.worker.postMessage({ test: "finish", id: 0, outcome });
   await p.old.exit;
   expect(lines(p.old)).toContain(`DONE:0:${outcome}`);
-  expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(lines(p.old)).toContain("ABORT:0");
   expect(p.old.worker.threadId).toBe(-1);
   expect(p.images.filter(image => text(image).includes("OLD"))).toHaveLength(2);
   expect(p.pages).toEqual([]);
@@ -386,8 +386,8 @@ it.each(["serial", "gated", "exclusive"] as const)("waits for real %s executions
   await until(() => { expect(queries(p.old).length).toBeGreaterThan(0); });
   expect(p.old.exited).toBe(false);
   p.old.worker.postMessage({ test: "finish", id: 0, outcome: "resolve" });
-  if (kind === "serial") await until(() => { expect(lines(p.old)).toContain("START:1"); });
-  if (kind !== "exclusive") {
+  if (kind === "serial") expect(lines(p.old)).not.toContain("START:1");
+  if (kind === "gated") {
     await until(() => { expect(lines(p.old)).toContain("DONE:0:resolve"); });
     expect(p.old.exited).toBe(false);
     p.old.worker.postMessage({ test: "finish", id: 1, outcome: "reject" });
@@ -395,7 +395,8 @@ it.each(["serial", "gated", "exclusive"] as const)("waits for real %s executions
   await p.old.exit;
   expect(p.old.worker.threadId).toBe(-1);
   expect(lines(p.old)).toContain("DONE:0:resolve");
-  expect(lines(p.old)).not.toContain("ABORT:1");
+  if (kind === "gated") expect(lines(p.old)).toContain("ABORT:1");
+  else expect(lines(p.old)).not.toContain("ABORT:1");
   expect(text(p.images.at(-1))).toContain("NEW0");
 });
 
@@ -445,7 +446,7 @@ it.each(["idle", "expected"] as const)("adds no grace delay for an %s predecesso
   vi.useRealTimers();
 });
 
-it("does not restart the grace when an execution starts its serial successor just before the deadline", async () => {
+it("does not start a stopped predecessor's serial follow-on near the retirement deadline", async () => {
   const p = await installed("serial");
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
@@ -456,14 +457,15 @@ it("does not restart the grace when an execution starts its serial successor jus
   const at = Date.now();
   await vi.advanceTimersByTimeAsync(999);
   p.old.worker.postMessage({ test: "finish", id: 0, outcome: "resolve" });
-  await until(() => { expect(lines(p.old)).toContain("START:1"); });
+  await until(() => { expect(lines(p.old)).toContain("DONE:0:resolve"); });
+  expect(lines(p.old)).not.toContain("START:1");
   expect(p.old.exited).toBe(false);
   expect(lines(p.old)).not.toContain("ABORT:1");
   await vi.advanceTimersByTimeAsync(1);
   await p.old.exit;
   expect(p.old.terminatedAt).toBe(at + 1_000);
-  expect(lines(p.old)).toContain("ABORT:1");
-  expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(lines(p.old)).not.toContain("ABORT:1");
+  expect(lines(p.old)).toContain("ABORT:0");
   expect(p.old.worker.threadId).toBe(-1);
   vi.useRealTimers();
 });
@@ -518,12 +520,21 @@ it("takes a fresh ordered report behind queued old input, rather than a cached o
   expect(p.old.exited).toBe(false);
   Atomics.store(blocking, 0, 1); Atomics.notify(blocking, 0);
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
-  expect(lines(p.old)).not.toContain("ABORT:0");
+  const query = queries(p.old)[0]?.value;
+  if (!record(query) || !("id" in query)) throw new Error("Retirement must request a correlated run report.");
+  // START precedes release on the worker's port. The matching report is
+  // behind both: by then release has aborted the run, but abort alone must
+  // not settle its execution or authorize disposal.
+  await until(() => {
+    expect(p.old.received).toContainEqual({ type: "openRuns", id: query.id, count: 1 });
+  });
+  expect(lines(p.old)).toContain("ABORT:0");
+  expect(p.old.exited).toBe(false);
   p.old.worker.postMessage({ test: "finish", id: 0, outcome: "resolve" });
   await until(() => { expect(lines(p.old)).toContain("DONE:0:resolve"); });
   await vi.advanceTimersByTimeAsync(10);
   await p.old.exit;
-  expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(lines(p.old)).toContain("ABORT:0");
   expect(text(p.images.at(-1))).toContain("NEW0");
   vi.useRealTimers();
 });
@@ -553,7 +564,7 @@ it.each(["shutdown", "crash"] as const)("owns both workers when %s interrupts a 
 });
 
 it("refuses an incompatible fixed shell contract without retiring the old execution or changing its images", async () => {
-  expect(PROTOCOL).toBe(5);
+  expect(PROTOCOL).toBe(6);
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });

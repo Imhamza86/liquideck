@@ -92,12 +92,59 @@ export function ring(list: keyof typeof RINGS) {
 }
 ```
 
+## Reacting to an entry
+
+Use a reaction when entering a state should change the world, whether a
+press or new data enters it. Keep it beside the key in `src/keys/` and
+list it once in the deck's `reactions`. It runs for the whole deck, even
+when that key's page is hidden.
+
+From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
+
+```ts
+/** Chime once on entering live mic mode, whether a press or reported data enters it. */
+export const liveChime = reaction({
+  read: (view) => (view.data(mic).value?.live ? "live" : undefined),
+  enter: chime(),
+});
+```
+
+The item says what counts as one entry: a string or number, compared with
+`===`. A different defined item enters; `undefined` means none. An
+event ID would enter for each event, while a single mode name enters only
+when that mode comes on. There is no separate leave callback; return a
+defined item for an off state if entering off should itself act.
+
+Put the entry's work in one place. The mic press changes the mic; the
+reaction chimes. Repeating the chime in the press would chime twice. Its
+`enter` accepts what a press accepts: actions, messages and page changes.
+Reactions run in listing order after the event's own effects. They can
+enter only once in that event; a repeated entry is logged and suppressed.
+
+What the deck finds at startup is a starting point, as is each source's
+first report. A restart, push or reinstall during a state does nothing.
+Even a source that fails from the start and first answers mid-state gives
+a starting point, so nothing fires then. Replugging and staying in the
+same item do nothing. A clock walk reacts only where it ends, skipping a
+state it passes through entirely. A failed reaction is logged and never
+retried for that entry.
+
+Must the work happen even if the deck was not running when the state
+began? Then a reaction cannot satisfy the requirement. A reaction cannot
+promise an undo after a restart.
+
+UI that follows data is derived in `read`, never latched by a reaction.
+Use a message from a reaction only when remembering the entry is itself
+the requirement, rather than copying data into UI state.
+
 ## UI state, its owner and its lifetime
 
 `state({ initial, on, expires? })` makes a definition. Its value
 lives in the running deck, once per owner. Each handler in `on` is pure:
 the state and a message, `{ now, payload }`, in; the new state out. A handler
 cannot fire an action, so UI state can never owe the world anything.
+A reaction may read UI state and act once on entering a state; nothing it
+does may leave UI state owing the world an undo.
 `night.toggle()` makes the message; a press returns it.
 
 From [`src/state/night.ts`](../../examples/src/state/night.ts):
@@ -533,14 +580,14 @@ the event a feed's `connect` emits.
 
 ## Where each thing lives in the project
 
-| Place                          | What                                                                        | Whose          |
-| ------------------------------ | --------------------------------------------------------------------------- | -------------- |
-| `src/sources/`                 | sources, feeds and the actions that change what they read                   | the curator's  |
-| `src/state/`                   | the deck's own UI state, read by more than one control                      | the designer's |
-| `src/keys/`                    | keys, dials, the strip layer, containers, and the components they draw with | the designer's |
-| `src/roles.ts`, `src/style.ts` | the roles and the deck's style                                              | the designer's |
-| `src/deck.ts`                  | pages, placements, dials, the strip and the deck                            | the designer's |
-| `test/`                        | each role's tests, for what it wrote                                        | both           |
+| Place                          | What                                                                                   | Whose          |
+| ------------------------------ | -------------------------------------------------------------------------------------- | -------------- |
+| `src/sources/`                 | sources, feeds and the actions that change what they read                              | the curator's  |
+| `src/state/`                   | the deck's own UI state, read by more than one control                                 | the designer's |
+| `src/keys/`                    | keys, dials, the strip layer, containers, reactions, and the components they draw with | the designer's |
+| `src/roles.ts`, `src/style.ts` | the roles and the deck's style                                                         | the designer's |
+| `src/deck.ts`                  | pages, placements, dials, the strip, reactions and the deck                            | the designer's |
+| `test/`                        | each role's tests, for what it wrote                                                   | both           |
 
 The layer rule:
 

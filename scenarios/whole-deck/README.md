@@ -388,3 +388,18 @@ keys. These forms change no other admission or observation criteria.
 
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
+
+
+### Instrument change: 2026-11-12 — reactions on entering a state
+
+Deck-kit now teaches deck-wide reactions, with one path for entries from
+presses, data and the clock. The compiled mic example and its tests show one
+chime on entry, no chime for a state found at startup, and no repeat on
+replug. Teaching distinguishes an entry from derived UI, explains source
+starting points and failures, and asks whether the work must happen while
+the deck is down. Reactions live beside controls and are listed on the deck.
+
+This changes the authoring instruction set for later runs. Later results
+are not directly comparable with earlier baselines. Existing entries,
+historical evidence and grading denominators remain intact; no study is
+run or rescored here.

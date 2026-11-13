@@ -174,6 +174,7 @@ export interface DeckSpec {
     readonly device: typeof STREAM_DECK_PLUS_XL;
     readonly dials?: Partial<Record<DialNumber, Dial>>;
     readonly pages: readonly Page[];
+    readonly reactions?: readonly Reaction[];
     start?(now: Date): string;
     readonly strip?: StripLayer;
     readonly style?: Style;
@@ -512,6 +513,7 @@ export interface MountedDeck {
     advanceTo(moment: Date): void;
     appeared(control: Control): void;
     readonly clock: Date;
+    commit(): void;
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
     dialTurn(number: DialNumber, ticks: number): void;
@@ -538,6 +540,7 @@ export interface MountedDeck {
 export interface MountOptions {
     readonly at: Date;
     readonly changed?: () => void;
+    readonly held?: boolean;
     readonly log?: (line: string) => void;
     readonly world: World;
 }
@@ -592,6 +595,21 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
 
 // @public
 export function projectTree(tree: Node | null): TreeProjection;
+
+// @public
+export interface Reaction {
+    readonly kind: "reaction";
+}
+
+// @public
+export function reaction<Item extends string | number>(spec: ReactionSpec<Item>): Reaction;
+
+// @public
+export interface ReactionSpec<Item extends string | number> {
+    readonly enter: Press<Item>;
+    readonly name?: string;
+    read(view: View): Item | undefined;
+}
 
 // @public
 export interface Reading<Data> {

@@ -8,6 +8,7 @@
  * The runtime reaches a placement's or deck's contents through
  * {@link placementsOf} and {@link deckSpec}.
  */
+import type { Reaction } from "./reaction.js";
 import { STREAM_DECK_PLUS_XL, deviceFacts } from "./device.js";
 import { makeDo } from "./actions.js";
 import type { Container, Dial, Key, StripLayer } from "./controls.js";
@@ -183,6 +184,12 @@ export interface DeckSpec {
    * share a name.
    */
   readonly pages: readonly Page[];
+  /**
+   * Deck-wide entry responses, read in this order, even on hidden pages.
+   * Left out, none. Mounting refuses a reaction listed twice or whose
+   * initial read throws.
+   */
+  readonly reactions?: readonly Reaction[];
   /**
    * The name of the page the deck starts on, from the deck clock when it
    * mounts. Left out, the first page. `mountDeck` throws for a name no page

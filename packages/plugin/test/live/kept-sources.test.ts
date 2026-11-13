@@ -339,11 +339,12 @@ it("hands kept data over at a push: a write in the predecessor after commitment 
   await writeFile(p.deckModule, deckSource("pushed", p.release));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "kept-deck", timeoutMs: 10_000 })).code).toBe(0);
   // The successor loads only once it holds the kept data, which is after the
-  // predecessor has let go of it.
+  // predecessor has stopped and let go of it.
   await shows(running.app, "pushed 100");
-  // Within its one-second grace, the detached predecessor's run writes 200.
+  // The predecessor stops at commitment. Its already-open run can settle
+  // during retirement, but a later write is refused by the stopped deck.
   await writeFile(p.release, "");
-  await until(() => { expect(running.logs).toContain("[warn] count: could not be kept: another build of the deck holds its kept data now"); });
+  await until(() => { expect(running.logs).toContain("[warn] count: a write from the run of handOver was dropped: The deck stopped."); });
   expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":100}');
   expect(image(running.app, 0)).toContain(">pushed 100<");
 }, 30_000);
@@ -365,8 +366,8 @@ it("hands over a save under way at the push: the successor loads it once it is k
   await writeFile(p.deckModule, deckSource("pushed", p.release));
   expect((await push(p)).code).toBe(0);
   // The successor is accepted, and waits for the files while the
-  // predecessor's save is still under way; the predecessor is not stopped
-  // until that save is kept, within its one-second grace.
+  // predecessor's save is still under way. Its deck has stopped, but the
+  // worker can finish a save already issued within its retirement grace.
   expect(image(running.app, 0)).toContain(">pushed loading<");
   await writeFile(saved, "");
   await shows(running.app, "pushed 2");

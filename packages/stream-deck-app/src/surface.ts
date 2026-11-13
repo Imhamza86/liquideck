@@ -49,6 +49,12 @@ export interface HostOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
   /**
+   * Prepare a deck without starting reactions or other autonomous effects.
+   * It still draws and receives data. Left out, committed at mount.
+   * {@link HostedDeck.commit} takes fresh reaction starting points.
+   */
+  readonly held?: boolean;
+  /**
    * Where a refusal at a press, a failed run, or a failed image command or
    * page request is logged.
    *
@@ -72,6 +78,11 @@ export interface HostOptions {
  * @public
  */
 export interface HostedDeck {
+  /**
+   * Commit a held deck, taking each reaction's current item as its starting
+   * point. Already committed or stopped hosts ignore this call.
+   */
+  commit(): void;
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as
@@ -149,6 +160,7 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
+    commit: () => { hosted.commit(); },
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
   };
@@ -181,6 +193,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const running = mountDeck(deck, {
     at: new Date(now()),
     world: options.world,
+    ...(options.held === undefined ? {} : { held: options.held }),
     log: (line) => { options.log(line); },
     changed: () => { schedule(0); },
   });
@@ -365,6 +378,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
+    commit: () => { running.commit(); },
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {

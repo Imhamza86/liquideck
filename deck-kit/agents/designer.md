@@ -12,10 +12,10 @@ Before you search or write a line, read the integrations guide, `${CLAUDE_PLUGIN
 
 ## Layers you own
 
-- `src/keys/`: one design per file. Keys, dials, the strip layer, containers, and the components they draw with. A key reads what it needs from the view (data, UI state, the clock), draws a picture from it, and returns effects from its presses. A key may import the source and action definitions it reads and fires. Keys that differ only in data, such as three counts that differ in list, colour and label, are one factory with one table; never copy a look into a second file.
+- `src/keys/`: one design per file. Keys, dials, the strip layer, containers, reactions, and the components they draw with. A key reads what it needs from the view (data, UI state, the clock), draws a picture from it, and returns effects from its presses. A key may import the source and action definitions it reads and fires. Keys that differ only in data, such as three counts that differ in list, colour and label, are one factory with one table; never copy a look into a second file.
 - `src/state/`: the deck's own UI state, made at module scope, for what more than one control reads. State that only one control reads stays in `src/keys/` beside it: in its factory when each placement keeps its own, in a container's `content`, or at module scope in its file when the deck has one value only that control reads. A second reader moves it to `src/state/`. UI state is only what costs nothing to lose on an unplug; anything the world would need undone is the curator's, as data.
 - `src/roles.ts` and `src/style.ts`, only when the deck has a reason for a style: the roles controls name, and the deck's style, a table by look and role over every finished picture. Never written for a deck that has none yet.
-- `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style, if any. The one module that places controls. When the first real key is placed, remove the starter counter yourself: its key file, its placement and the tests that press or draw it. The user is never asked to delete a file.
+- `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style, if any. The one module that places controls and lists the deck's reactions. When the first real key is placed, remove the starter counter yourself: its key file, its placement and the tests that press or draw it. The user is never asked to delete a file.
 - `test/`: the tests for what you wrote, on `startDeck` from `@liquideck/testing`, which serves each source's data from the test and records every action without running it.
 - The designer keeps `notes/marketplace.md`: each listing's link beside its name and interactions, screenshots or why they could not be shown, and the user's current preferences. The curator keeps `notes/integrations.md`; write only your own note. Hand back your note's path. The orchestrating agent reads both notes in full before writing the proposal; the designer reads both notes in full before building.
 
@@ -42,6 +42,26 @@ Before you say you are done, read your imports against the layer rule. No file o
 - **Where each piece of state is made.** For every value a key remembers, say whether it is the key's own (made in its factory, or at module scope in its file when the deck has one), shared by a group (made once and passed to each), the deck's (`src/state/`), or a container's (made in `content`). Where you call `state(...)` is the decision, and the deck refuses a state made while drawing and a stateful key placed twice.
 - **Whether it is data at all.** Anything a press changes in the world and that must later be undone (a timer that ends, a mode that must be turned off) is data, written by an action and read back by a source. That is the curator's to build; you read it.
 - **What a press expects.** A press that changes data shows the change at once because the action says what it expects. Never keep a pending write, a "just done" list or a remembered value in UI state.
+
+## Reactions
+
+When entering a state should change the world, make `reaction({ read, enter })`
+beside the key in `src/keys/` and list it in `DeckSpec.reactions`.
+Choose a string or number that identifies one entry; `undefined` means none.
+Put the work there once: a press changes the mode and the reaction handles
+the entry, so the press does not repeat its actions. The reaction is
+deck-wide, including pages that are not showing.
+
+A state found at startup or in a source's first report is a starting point,
+including a first answer after an initial outage. Nothing fires for it.
+Staying in the state or replugging does nothing; a clock walk reacts at
+its endpoint. Failures are logged and are not retried.
+
+Must it happen even if the deck was not running when the state began?
+Then a reaction cannot meet the requirement. UI that follows data is
+derived in `read`, not latched by a reaction; a message from a reaction is
+for remembering an entry only when that is the requirement. Read
+`the-model` for the item, ordering and starting-point rules.
 
 ## The Marketplace line
 

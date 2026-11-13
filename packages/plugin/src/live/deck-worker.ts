@@ -1,8 +1,8 @@
 /**
- * One build's entire runtime. A fresh scalar report lets the shell give detached
- * action executions a bounded opportunity to settle before stopping. Stopping
- * aborts runs and closes feeds; termination then reclaims even user timers and
- * sockets that ignored their abort signals.
+ * One build's entire runtime. A detached deck stops at commitment, aborting
+ * runs and closing feeds so no later data can start another reaction. Its
+ * worker remains briefly to settle executions and saves already under way;
+ * termination then reclaims resources that ignored their abort signals.
  * The deck's kept sources live in files under the home folder this worker's
  * environment names, keyed by the profile name the shell starts it with; the
  * shell's `hold` and `release` decide which build may use them. A missing,
@@ -69,8 +69,13 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
-  else if (message.type === "hold") kept?.hold();
-  else if (message.type === "release") void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
+  else if (message.type === "hold") { kept?.hold(); hosted?.commit(); }
+  else if (message.type === "release") {
+    // Losing the files also ends this deck's authority to react. Keep the
+    // worker alive only for outcomes and saves that were already under way.
+    hosted?.stop();
+    void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
+  }
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     const beforeReplay = scheduleVersion;
@@ -106,6 +111,7 @@ try {
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
+    held: true,
     // Hosting already accepts the timer seam. Observe completed draws here,
     // without exposing a new public surface lifecycle or changing app timing.
     setTimer(fire, ms) {

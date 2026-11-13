@@ -57,7 +57,7 @@ describe("checkPlaces", () => {
       for (const place of [
         "src/sources/ (sources, feeds and the actions that change what they read)",
         "src/state/ (the deck's own UI state, read by more than one control)",
-        "src/keys/ (keys, dials, the strip layer, containers, and the components they draw with)",
+        "src/keys/ (keys, dials, the strip layer, containers, reactions, and the components they draw with)",
         "src/roles.ts (the roles controls name)",
         "src/style.ts (the deck's style)",
         "src/deck.ts (pages, placements, dials, the strip and the deck)",
@@ -126,6 +126,12 @@ describe("checkPlaces", () => {
   });
 
   describe("made-in-its-place", () => {
+    it("keeps reactions beside their controls, without adding a place", async () => {
+      expect(await violationsWith({ "src/keys/meeting.ts": 'import { reaction } from "@liquideck/core";\nvoid reaction;\n' })).toEqual([]);
+      const violations = await violationsWith({ "src/sources/meeting.ts": 'import { reaction } from "@liquideck/core";\nvoid reaction;\n' });
+      expect(brief(violations)).toEqual(["src/sources/meeting.ts:1 made-in-its-place imports reaction from @liquideck/core"]);
+    });
+
     it("reports a kept source made outside src/sources/, and accepts one made there", async () => {
       const violations = await violationsWith({
         "src/keys/focus.tsx": 'import { defineKeptSource } from "@liquideck/core";\nvoid defineKeptSource;\n',

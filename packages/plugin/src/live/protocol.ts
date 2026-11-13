@@ -20,7 +20,8 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * port; its id identifies that fresh sample rather than a cached idle report.
  * `hold` hands the committed build the deck's kept-data files, and `release`
  * takes them from its detached predecessor, which answers `released` once its
- * saves under way have finished.
+ * saves under way have finished. Holding also commits the deck: reactions
+ * take fresh starting points. Releasing stops the detached deck.
  *
  * @internal
  */

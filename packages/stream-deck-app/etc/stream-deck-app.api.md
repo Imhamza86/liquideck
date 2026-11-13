@@ -69,12 +69,14 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
+    commit(): void;
     readonly openRuns: number;
     stop(): void;
 }
 
 // @public
 export interface HostOptions {
+    readonly held?: boolean;
     readonly log: (line: string, cause?: unknown) => void;
     readonly now?: () => number;
     readonly setTimer?: SetTimer;

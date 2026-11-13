@@ -1,0 +1,222 @@
+/**
+ * Reactions obey the entry, starting-point, event and walk rules in
+ * docs/research/reacting-to-data.md, and the held-mount commitment contract.
+ * Expectations describe those rules, independently of runtime output.
+ */
+import { describe, expect, it } from "vitest";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, key, mountDeck, page, reaction, showPage, state, type Reaction, type View } from "../../src/index.js";
+import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
+
+/** A deck-wide mode, independent of any visible control. */
+const mode = state({ initial: 0, on: { set: (_: number, message: { readonly payload: number }) => message.payload } });
+const { light, before } = defineActions({ light: action<string>(() => undefined), before: action(() => undefined) });
+/** A deck with a hidden page: reactions belong to the deck, not its controls. */
+const deckWith = (...reactions: readonly Reaction[]) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("work", [])], reactions });
+/** The mode's item is defined only while on. */
+const item = (view: View) => view.state(mode) || undefined;
+
+describe("reaction entries", () => {
+  it("performs after the event's own effects, in listing order, and only on a new defined item", () => {
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(
+      reaction({ read: item, enter: (n) => light(String(n)) }),
+      reaction({ read: item, enter: light("second") }),
+    ), { at: MONDAY, world: world.world });
+    deck.perform([mode.set(1), before()]);
+    expect(world.runs.map(({ request }) => [request.action, request.payload])).toEqual([["before", undefined], ["light", "1"], ["light", "second"]]);
+    deck.frame(); deck.pageShown("work"); deck.replugged(); deck.advanceTo(later(1_000));
+    deck.perform(mode.set(1));
+    expect(world.runs).toHaveLength(3);
+    deck.perform(mode.set(0)); deck.perform(mode.set(2));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual([undefined, "1", "second", "2", "second"]);
+  });
+
+  it("reacts to the end of a clock walk, skipping a state crossed in full", () => {
+    const world = recordingWorld();
+    const timed = reaction({ read: (view) => { const ms = view.now.getTime() - MONDAY.getTime(); return ms >= 1_000 && ms < 2_000 ? "meeting" : undefined; }, enter: light("clock") });
+    const skipped = mountDeck(deckWith(timed), { at: MONDAY, world: world.world });
+    expect(skipped.nextDue()).toEqual(later(125));
+    skipped.advanceTo(later(3_000));
+    expect(world.runs).toEqual([]);
+    const entered = mountDeck(deckWith(timed), { at: MONDAY, world: world.world });
+    entered.advanceTo(later(1_500));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["clock"]);
+    entered.advanceTo(later(1_875));
+    expect(world.runs).toHaveLength(1);
+  });
+
+  it("uses each source's first report as a starting point, including recovery from an initial failure", async () => {
+    const source = defineSource({ name: "meeting", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
+    let fail = true;
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("reported") })), {
+      at: MONDAY, world: { ...world.world, fetch: () => fail ? Promise.reject(new Error("offline")) : Promise.resolve({ on: true }) }, log: () => undefined,
+    });
+    await flush();
+    fail = false;
+    deck.replugged(); await flush();
+    expect(world.runs).toEqual([]);
+  });
+
+  it("does not let a feed's mount-time connection swallow a later press", () => {
+    const source = defineFeed({ name: "connected", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({
+      read: (view) => { view.data(source); return item(view); },
+      enter: light("pressed"),
+    })), { at: MONDAY, world: world.world });
+    deck.perform(mode.set(1));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["pressed"]);
+  });
+
+  it("does not suppress a press made before the first report", async () => {
+    const source = defineSource({ name: "late", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: false }) });
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on || view.state(mode) > 0 ? "on" : undefined, enter: light("pressed") })), { at: MONDAY, world: world.world });
+    deck.perform(mode.set(1));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["pressed"]);
+    world.answer(source, { on: true }); await flush();
+    expect(world.runs).toHaveLength(1);
+  });
+
+  it("treats a kept source's load as its first report", async () => {
+    const source = defineKeptSource({ name: "keptMode", shape: { on: "boolean" }, initial: { on: true } });
+    const world = recordingWorld();
+    mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("loaded") })), { at: MONDAY, world: world.world });
+    await flush();
+    expect(world.runs).toEqual([]);
+  });
+
+  it("tracks reads and does not reread for unrelated state or redraws", () => {
+    let reads = 0;
+    const world = recordingWorld();
+    const watched = reaction({ read: (view) => { reads += 1; return item(view); }, enter: [] });
+    const deck = mountDeck(deckWith(watched), { at: MONDAY, world: world.world });
+    const other = state({ initial: 0, on: { add: (n: number) => n + 1 } });
+    deck.frame(); deck.advanceTo(later(1_000)); deck.perform(other.add());
+    expect(reads).toBe(1);
+    deck.perform(mode.set(1));
+    expect(reads).toBe(2);
+  });
+
+  it("performs each reaction at most once in one event, and logs a re-entry", () => {
+    const logged: string[] = [];
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(
+      reaction({ name: "meeting", read: item, enter: (n) => [light(String(n)), mode.set(n + 1)] }),
+    ), { at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    deck.perform(mode.set(1));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["1"]);
+    expect(logged).toEqual(["the reaction meeting: entered again within one event; not performed"]);
+    deck.frame();
+    expect(logged).toHaveLength(1);
+  });
+
+  it("allows messages and page changes, and observes changes from an earlier reaction", () => {
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(
+      reaction({ read: item, enter: [mode.set(2), showPage("work")] }),
+      reaction({ read: (view) => view.state(mode) === 2 && view.page === "work" ? "ready" : undefined, enter: light("ready") }),
+    ), { at: MONDAY, world: world.world, log: () => undefined });
+    deck.perform(mode.set(1));
+    expect(deck.page).toBe("work");
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["ready"]);
+  });
+
+  it("logs refused effects as one set and does not retry the entry", () => {
+    const logged: string[] = [];
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ name: "badPage", read: item, enter: [light("never"), showPage("missing")] })), { at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    deck.perform(mode.set(1)); deck.advanceTo(later(1_000)); deck.frame();
+    expect(world.runs).toEqual([]);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^the reaction badPage: .*missing/);
+  });
+
+  it("does not retry a failed action while the item stays the same", async () => {
+    const world = recordingWorld();
+    const logged: string[] = [];
+    const deck = mountDeck(deckWith(reaction({ read: item, enter: light("once") })), { at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    deck.perform(mode.set(1)); world.runs[0]?.fail("offline"); await flush();
+    deck.advanceTo(later(1_000)); deck.frame();
+    expect(world.runs).toHaveLength(1);
+    expect(logged).toEqual(["light failed: offline"]);
+  });
+
+  it("refuses duplicates and a read that throws at mount", () => {
+    const world = recordingWorld();
+    const same = reaction({ read: item, enter: [] });
+    expect(() => mountDeck(deckWith(same, same), { at: MONDAY, world: world.world })).toThrow(/reaction.*twice/i);
+    expect(() => mountDeck(deckWith(reaction({ read: () => { throw new Error("broken read"); }, enter: [] })), { at: MONDAY, world: world.world })).toThrow("broken read");
+  });
+
+  it("logs a later throwing read once per reason, keeps its item, and recovers", () => {
+    const logged: string[] = [];
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ name: "fragile", read: (view) => {
+      const n = view.state(mode);
+      if (n === 1 || n === 2) throw new Error("broken read");
+      return n || undefined;
+    }, enter: (n) => light(String(n)) })), { at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    deck.perform(mode.set(1)); deck.perform(mode.set(2));
+    expect(logged).toEqual(["the reaction fragile: broken read"]);
+    deck.perform(mode.set(3));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["3"]);
+  });
+
+  it("reads and performs nothing after stop, including commit", () => {
+    let reads = 0;
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ read: (view) => { reads += 1; return view.now.getTime(); }, enter: light("never") })), { at: MONDAY, world: world.world, held: true });
+    deck.stop(); deck.commit(); deck.advanceTo(later(1_000)); deck.frame();
+    expect(reads).toBe(1);
+    expect(world.runs).toEqual([]);
+  });
+
+  it("holds reactions until commitment and uses commitment's state as a starting point", () => {
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ read: item, enter: (n) => light(String(n)) })), { at: MONDAY, world: world.world, held: true });
+    deck.perform(mode.set(1)); deck.frame();
+    expect(world.runs).toEqual([]);
+    deck.commit();
+    expect(world.runs).toEqual([]);
+    deck.perform(mode.set(2));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["2"]);
+    deck.commit(); deck.perform(mode.set(3));
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["2", "3"]);
+  });
+
+  it("takes a first report after commitment as a starting point", async () => {
+    const source = defineSource({ name: "lateCommit", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("never") })), { at: MONDAY, world: world.world, held: true });
+    deck.commit();
+    world.answer(source, { on: true }); await flush();
+    expect(world.runs).toEqual([]);
+  });
+
+  it("does not start a run's autonomous follow-on while held or replay it at commitment", async () => {
+    const world = recordingWorld();
+    const deck = mountDeck(deckWith(), { at: MONDAY, world: world.world, held: true });
+    deck.perform(before());
+    world.runs[0]?.work(light("follow-on"));
+    await flush();
+    expect(world.runs.map(({ request }) => request.action)).toEqual(["before"]);
+    deck.commit();
+    expect(world.runs).toHaveLength(1);
+  });
+
+  it("reads initial state at mount without entering, even when already committed", () => {
+    const world = recordingWorld();
+    mountDeck(deckWith(reaction({ read: () => "already", enter: light("never") })), { at: MONDAY, world: world.world });
+    expect(world.runs).toEqual([]);
+  });
+
+  it("includes all effects of a key release before its reactions", () => {
+    const world = recordingWorld();
+    const control = key({ show: () => null, tap: mode.set(1), up: [before(), mode.set(2)] });
+    const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, control)])], reactions: [reaction({ read: item, enter: (n) => light(String(n)) })] }), { at: MONDAY, world: world.world });
+    deck.keyDown(0, 0); deck.keyUp(0, 0);
+    expect(world.runs.map(({ request }) => [request.action, request.payload])).toEqual([["before", undefined], ["light", "2"]]);
+  });
+});
