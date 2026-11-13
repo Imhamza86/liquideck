@@ -337,8 +337,11 @@ export interface MountedDeck {
    * After the required loads and recovery boundaries finish, proven older data
    * produces one fresh baseline with the older-revision diagnostic. Unknown provenance or a
    * shape reset also starts fresh with its named reason. These baselines enter
-   * nothing; later normal changes remain eligible. History based on data the
-   * predecessor never received starts fresh.
+   * nothing; later normal changes remain eligible. If causes overlap, unknown
+   * provenance has priority, then a shape reset, an omitted dependency, and
+   * finally a proven rollback. A reset identifies an actual data change, which
+   * is more informative than a dependency absent from the current branch.
+   * History based on data the predecessor never received starts fresh.
    * An omitted carried source is classified only from an evaluation whose reads
    * have supplied data or failed. While an initial read is outstanding, a later
    * conditional dependency remains unresolved. Omission resolves that dependency
@@ -1679,6 +1682,8 @@ class Running {
     let reason: string | undefined;
     let pending = false;
     const unknownRevision = "its kept revision could not be established";
+    // A known reset explains a data change more precisely than branch omission.
+    const shapeReset = "its kept data was reset for a changed shape";
     const droppedRead = "a carried kept source is no longer read";
     const branch = entry.observed ?? observed;
     for (const previous of prior.kept) {
@@ -1692,7 +1697,7 @@ class Running {
       const dependency = branch.kept.find(value => value.name === previous.name);
       if (dependency === undefined) {
         if (!branch.settled) pending = true;
-        else if (reason !== unknownRevision) reason = droppedRead;
+        else if (reason !== unknownRevision && reason !== shapeReset) reason = droppedRead;
         continue;
       }
       if (state?.kept === undefined) { reason = unknownRevision; continue; }
@@ -1703,8 +1708,8 @@ class Running {
         continue;
       }
       if (state.kept.reset) {
-        if (reason !== unknownRevision && reason !== droppedRead) {
-          reason = "its kept data was reset for a changed shape";
+        if (reason !== unknownRevision) {
+          reason = shapeReset;
         }
         continue;
       }
