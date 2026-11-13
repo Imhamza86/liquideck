@@ -138,6 +138,29 @@ describe("scrolling Words", () => {
     }
   });
 
+  it("keeps a long label fitted identically with and without scrolling", () => {
+    const label = "Polish copper lamps tonight";
+    const plain = Words({ text: TITLE, label });
+    const scrolling = Words({ text: TITLE, label, scroll: true });
+    expect(nodes(scrolling).filter((node) => node.type === "text").at(-1)).toEqual(nodes(plain).filter((node) => node.type === "text").at(-1));
+    expect(projectTree(scrolling).texts.at(-1)).toBe("Polish copper lamps…");
+  });
+
+  it("collapses scrolling whitespace before fitting and reports that one line", () => {
+    // W is 944 and space 278: "WW WW" is 4,054 units. Size 29 fits
+    // 120.96 px (117.566); size 30 would need 121.62 px.
+    const tree = Words({ text: "WW\n \tWW", scroll: true });
+    expect(projectTree(tree)).toMatchObject({ texts: ["WW WW"], moves: undefined });
+    expect(nodes(tree).find((node) => node.type === "text")).toMatchObject({ fontSize: 29, children: ["WW WW"] });
+  });
+
+  it("drops trailing whitespace without changing the scroll's geometry or projection", () => {
+    const plain = Words({ text: TITLE, scroll: true });
+    const trailing = Words({ text: `${TITLE} \n\t`, scroll: true });
+    expect(trailing).toEqual(plain);
+    expect(projectTree(trailing).texts).toEqual([TITLE]);
+  });
+
   it("leaves empty scrolling text still", () => {
     expect(projectTree(Words({ text: "", scroll: true }))).toMatchObject({
       texts: [],
@@ -175,6 +198,27 @@ describe("scrolling Lines", () => {
       { x: 100, textAnchor: "middle", fontSize: 20 },
     ]);
     expect(nodes(tree).filter((node) => node.type === "rect")).toHaveLength(1);
+  });
+
+  it("scrolls both overflowing lines independently while desk stays centred", () => {
+    // Ten Ws overflow by 12.8 px at 20: 375 ms travel, period 3,750.
+    // Twelve Ws overflow by 50.56 px: 1,125 ms travel, period 5,250.
+    const tree = Lines({ lines: ["desk", TITLE, `${TITLE}WW`], scroll: true });
+    expect(nodes(tree).filter((node) => node.type === "animate")).toMatchObject([
+      { period: 3750, dwell: 1500, translate: [[0, 0], [-12.8, 0]] },
+      { period: 5250, dwell: 1500, translate: [[0, 0], [-50.56, 0]] },
+    ]);
+    expect(nodes(tree).find((node) => node.type === "text")).toMatchObject({ x: 100, textAnchor: "middle", children: ["desk"] });
+    expect(projectTree(tree).texts).toEqual(["desk", TITLE, `${TITLE}WW`]);
+  });
+
+  it("collapses whitespace in each scrolling line before measuring and reporting it", () => {
+    // Six Ws and a space are 5,942 units: size 29 fits 176 px,
+    // while size 30 would need 178.26 px.
+    const tree = Lines({ lines: ["WWW\n \tWWW \n"], scroll: true });
+    expect(projectTree(tree)).toMatchObject({ texts: ["WWW WWW"], moves: undefined });
+    expect(nodes(tree).find((node) => node.type === "text")).toMatchObject({ fontSize: 29, children: ["WWW WWW"] });
+    expect(tree).toEqual(Lines({ lines: ["WWW WWW"], scroll: true }));
   });
 
   it("rests at both ends for 1.5 seconds without an authored dwell", () => {
@@ -290,11 +334,23 @@ describe("periodic dwell", () => {
     });
   });
 
+  it("reports a one-shot's declared dwell even though posing ignores it", () => {
+    const node = Animate({ start: moment(0), duration: 1000, dwell: 1500 });
+    expect(projectTree(node).moves).toEqual({ start: moment(0), duration: 1000, dwell: 1500 });
+    expect(isMoving(node, moment(500))).toBe(true);
+  });
+
   it("wakes from either rest, honors a snapped start, and recurses to the earliest child", () => {
     expect(nextMotionStart(held, moment(1000))).toBe(1500);
     expect(nextMotionStart(held, moment(4500))).toBe(5500);
     expect(nextMotionStart(held, moment(8500))).toBe(9500);
     expect(nextMotionStart(held, moment(2000))).toBeUndefined();
+    expect(nextMotionStart(held, moment(1500))).toBeUndefined();
+    expect(nextMotionStart(held, moment(5500))).toBeUndefined();
+    // Origin 125 means these rests end at 1,625 and 5,625, not at epoch-phase ends.
+    const started = { ...held, start: moment(125) };
+    expect(nextMotionStart(started, moment(1100))).toBe(1625);
+    expect(nextMotionStart(started, moment(4600))).toBe(5625);
     const future = { ...held, start: moment(8001) };
     expect(nextMotionStart(future, moment(7000))).toBe(9625);
     const nested: Node = {

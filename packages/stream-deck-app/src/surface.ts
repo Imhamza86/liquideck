@@ -241,7 +241,9 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // counting a fresh frame from that delay would accumulate drift and
     // miss beats when all controls move at the lower frame rate.
     const next = frame.moving ? (Math.floor(now() / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
-    if (next !== undefined) schedule(Math.max(0, next - now()));
+    // Node truncates fractional delays; round upward so a grid line is
+    // reached once instead of drawing immediately before and after it.
+    if (next !== undefined) schedule(Math.max(0, Math.ceil(next - now())));
   }
 
   /**

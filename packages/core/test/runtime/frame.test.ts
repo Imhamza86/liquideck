@@ -398,8 +398,8 @@ describe("describeDeck", () => {
 describe("waking after an end rest", () => {
   it("rounds a fractional dwell up when reporting its next due Date, never waking before travel", () => {
     // A Date has whole milliseconds. Waking at 1,500 would still be in the
-    // 1,500.5 ms rest and would report that same due Date again forever.
-    const tree: Node = { type: "animate", period: 8000, dwell: 1500.5, translate: [[0, 0], [-100, 0]], children: [label("x")] };
+    // 1,500.25 ms rest and would report that same due Date again forever.
+    const tree: Node = { type: "animate", period: 8000, dwell: 1500.25, translate: [[0, 0], [-100, 0]], children: [label("x")] };
     const running = mountDeck(oneKey(key({ show: () => tree })), { at: new Date(0), world: recordingWorld().world });
     running.frame();
     expect(running.nextDue()?.getTime()).toBe(1501);
@@ -407,5 +407,24 @@ describe("waking after an end rest", () => {
     expect(running.nextDue()?.getTime()).toBe(1501);
     running.advanceTo(new Date(1501));
     expect(running.frame().moving).toBe(true);
+  });
+});
+
+
+describe("fractional animation wake-ups at epoch scale", () => {
+  it("always reports a due Date after the clock over repeated dwell boundaries", () => {
+    // A double at this epoch loses sub-millisecond remainders. Even when
+    // dwell fills a half-period, each reported jump must be strictly later.
+    const tree: Node = { type: "animate", period: 14225.76237805651, dwell: 7113.83358625576, translate: [[0, 0], [-100, 0]], children: [label("x")] };
+    const running = mountDeck(oneKey(key({ show: () => tree })), { at: new Date(1794449096786), world: recordingWorld().world });
+    running.frame();
+    for (let step = 0; step < 12; step += 1) {
+      const clock = running.clock.getTime();
+      const next = running.nextDue();
+      if (next === undefined) throw new Error("A periodic held-end jump must schedule a wake-up");
+      expect(next.getTime()).toBeGreaterThan(clock);
+      running.advanceTo(next);
+      running.frame();
+    }
   });
 });

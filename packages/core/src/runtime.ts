@@ -2618,9 +2618,10 @@ class Running {
       advanceTo: (moment) => { self.advanceTo(moment); },
       nextDue: () => {
         const next = earliest(self.nextDue(), self.nextAnimationStart());
-        // Dates store whole milliseconds. Round a fractional end rest upward
-        // so its wake-up cannot remain inside the rest it is meant to leave.
-        return next === undefined ? undefined : new Date(Math.ceil(next));
+        // Dates store whole milliseconds. Round fractional wake-ups upward
+        // and keep the result strictly after the clock even when epoch-scale
+        // floating-point precision has erased a positive remainder.
+        return next === undefined ? undefined : new Date(Math.max(self.clock + 1, Math.ceil(next)));
       },
       nextFetch: (source) => {
         const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;

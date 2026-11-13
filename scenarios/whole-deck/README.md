@@ -329,7 +329,7 @@ Core's `Words` and `Lines` now accept `scroll`. `draw-a-key` explains when
 complete text should scroll and when a compact cut is preferable. It gives
 the fixed scroll sizes (32, 20 and 14 px on keys; 20 px for slice width),
 2.5 font sizes per second with travel rounded up to the beat, and a
-1.5-second rest at each end. A key label remains fitted; a slice's long
+1.5-second `dwell` at each end. A key label remains fitted; a slice's long
 lines move independently at a shared size. Motion follows the deck clock's
 zero, so a changed title does not restart it. The scrolling examples are
 compiled and tested, and their excerpts are checked verbatim. Tests assert
@@ -340,3 +340,13 @@ The speed and rest still need tuning from a device check. This change is
 later than whole-deck run 033 and does not apply to it. Historical entries,
 grading rules, sealed inputs and results remain unchanged; no run
 accompanies this change.
+
+The scrolling guidance distinguishes a short title's ordinary three-line
+wrap and cut from scrolling the whole title. `maxLines` lowers the line
+limit only when the design calls for fewer lines; it does not add room.
+The label rule is stated once: a key's label stays fitted and never
+scrolls. The motion description names `dwell`. Scrolling whitespace is
+collapsed before fitting, drawing and projection, so line breaks count as
+ordinary spaces. The testing guidance explains why a whole parts-picture
+comparison is supplemented by a projection to prove motion, and why a deck
+test need not repeat the period computed from the overflow.

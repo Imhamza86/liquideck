@@ -134,15 +134,18 @@ export function nextMotionStart(
     if (tree.period !== undefined && tree.period > 0) {
       const origin = start ?? 0;
       const dwell = dwellOf(tree);
+      // Round the remaining wait before adding the epoch. A tiny positive
+      // remainder can otherwise disappear at epoch-scale precision and
+      // re-arm the surface at the same clock moment forever.
       if (time < origin) {
-        next = origin + dwell;
+        next = time + Math.max(1, Math.ceil((origin - time) + dwell));
       } else if (dwell > 0) {
         const phase = (time - origin) % tree.period;
         const half = tree.period / 2;
         if (phase < dwell) {
-          next = time + dwell - phase;
+          next = time + Math.max(1, Math.ceil(dwell - phase));
         } else if (phase >= half && phase < half + dwell) {
-          next = time + half + dwell - phase;
+          next = time + Math.max(1, Math.ceil((half - phase) + dwell));
         }
       }
     } else if (

@@ -1,6 +1,6 @@
 ---
 name: draw-a-key
-description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, cutting text to a width, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, cutting text to a width, scrolling long text, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
 ---
 
 # Draw a key
@@ -45,8 +45,7 @@ deck style relies on:
   past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
 - `scroll` on `Words` or `Lines` keeps long text readable over time instead
-  of cutting it. Fitting text stays still; the label beneath `Words` keeps
-  its usual fitting.
+  of cutting it. Fitting text stays still.
 - `Animate` and `Breathe`: motion (below).
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
@@ -109,21 +108,26 @@ by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
 
 Use `scroll` when the whole title should become readable while the control
-stays on screen, such as a track title. `Words` then takes one line and
-shrinks no smaller than 32, 20 or 14 px for `size="large"`, `"normal"` or
-`"small"`; `maxLines` must be 1 or left out. `Lines` keeps one shared size,
-shrinking no smaller than 20 px for width, though the block's height can
-require a smaller size. Each line still too wide scrolls independently.
+stays on screen, such as a track title. Keep the ordinary cut for a short
+title whose important words should be visible together. Without `scroll`,
+`Words` wraps to at most three lines before cutting; lower that limit with
+`maxLines` only when the design asks for fewer lines. The label beneath
+`Words` never scrolls and keeps its usual fitting. For text drawn with
+positioned SVG, use `cutLine` as described below.
+
+With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
+14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
+left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
+width, though the block's height can require a smaller size. Each line
+still too wide scrolls independently. Whitespace within a scrolling line,
+including `\n`, collapses to single spaces, with leading and trailing
+whitespace dropped; its projection reports that same line.
+
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
-beat, and rest for 1.5 seconds at each end. No new images are sent during
-a rest unless something else changes. These are fixed values of the parts.
+beat and a 1.5-second `dwell` at each end. No new images are sent during a
+dwell unless something else changes. These are fixed values of the parts.
 Motion follows the deck clock's zero, so a new title may appear partway
 through its scroll and changing it does not restart the motion.
-
-Keep the ordinary cut for a compact label or a title whose important words
-should be visible together; `maxLines={2}` allows two lines before cutting.
-`scroll` does not scroll the label beneath `Words`. For text drawn with
-positioned SVG, use `cutLine` as described below.
 
 From [`src/keys/scrolling.tsx`](../../examples/src/keys/scrolling.tsx):
 
@@ -142,9 +146,12 @@ export function trackDial(lines: readonly string[]) {
 ```
 
 A scrolling control's test asserts the whole text and that `moves` is
-present. It need not advance time to read the title, or restate the period
-computed from the width rule. Advancing time changes the rendered position,
-while `shows` remains the same declared picture.
+present. Comparing a parts picture whole calls `Words` itself, so that
+comparison cannot show that the title scrolls; add a projection to prove
+that it does. The test need not advance time to read the title, or restate
+the period the part computes from how far the text overflows. Advancing
+time changes the rendered position, while `shows` remains the same declared
+picture.
 
 From [`test/scrolling.test.tsx`](../../examples/test/scrolling.test.tsx):
 
@@ -367,7 +374,8 @@ the nodes it moves. It declares:
 - **what moves:** `rotate`, `translate`, `scale` or `opacity`, each between
   two ends. A clip is a static `clipPath` on any element.
 - **when:** a `start`, and a `duration` for a one-shot or a `period` for one
-  that runs there and back. Then an `easing`.
+  that runs there and back, with an optional `dwell` in milliseconds at
+  each end of a period. Then an `easing`.
 - **phase:** taken from the deck's clock, never from when the key was first
   drawn. Two keys breathing at one period breathe together. A periodic
   animation with no `start` runs from the clock's zero. A one-shot with no

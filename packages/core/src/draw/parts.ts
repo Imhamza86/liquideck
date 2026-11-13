@@ -205,6 +205,19 @@ function separateLines(fitted: FittedText, x: number, cy: number, fill: Color): 
 }
 
 /**
+ * The single line SVG draws from scrolling text: interior whitespace is
+ * one ordinary space, and whitespace outside the words is discarded.
+ * Measuring and projecting this same line keeps its motion and words in
+ * agreement with the image rather than measuring invisible line breaks.
+ *
+ * @param text - Authored text that will occupy one scrolling line.
+ * @returns Its whitespace-collapsed drawing and projection text.
+ */
+function scrollingText(text: string): string {
+  return text.trim().replace(/\s+/gu, " ");
+}
+
+/**
  * Whole lines, each centred when it fits and start-anchored when it must
  * scroll. The image edge clips a moving line; the part owns no clip path.
  * Each line has its own overflow and therefore its own beat-rounded travel
@@ -241,6 +254,8 @@ function scrollingLines(
     if (overflow <= 1e-9) {
       return [line];
     }
+    // Travel is a length: rounding from zero gives a whole number of beats,
+    // without assigning the animation a start moment on the clock.
     const travel = beatAtOrAfter((overflow / (SCROLL_SPEED * fontSize)) * 1000);
     return [
       {
@@ -373,11 +388,13 @@ export function Icon(props: {
  * <Words text="Renew passport application" />
  * <Words text="10:40" label="Mon 2 Nov" size="large" />
  * <Words text="Weekly planning with the whole team" maxLines={2} />
+ * <Words text="Weekly planning with the whole team" scroll />
  * ```
  *
  * @param props - The text, its colour, label, glow, size and line ceiling. `size` caps
  * the font at 56, 32 or 20 device pixels for `"large"`, `"normal"` and
- * `"small"` (the smallest it shrinks to is 14, 12 and 10), and is
+ * `"small"` (the smallest it shrinks to is 14, 12 and 10, or 32, 20 and 14
+ * with `scroll`), and is
  * `"normal"` when left out. `glow` is 0 to 1, clamped, and 0 when left out.
  * Without `scroll`, `maxLines` is the most lines the text may take: 1, 2
  * or 3, and 3 when left out. A `\n` in `text` starts a new line, which counts toward
@@ -405,9 +422,13 @@ export function Words(props: {
    * 14 device pixels for `"large"`, `"normal"` or `"small"`. If it still
    * does not fit, slide from its start to its end and back at 2.5 font
    * sizes a second, with travel rounded up to the beat and a 1.5-second
-   * rest at each end. Text that fits stands still. Motion follows the
+   * dwell at each end. Text that fits stands still. Motion follows the
    * deck clock's zero, so changing text does not restart it. The label is
-   * fitted as usual. Left out or false, text wraps and is cut with `…`.
+   * fitted as usual. `maxLines` must be 1 or left out; 2 or 3 throws a
+   * `RangeError`. Whitespace, including `\n`, collapses to single spaces;
+   * leading and trailing whitespace is dropped. The projection's `texts`
+   * reports that collapsed line. Left out or false, text wraps and is cut
+   * with `…`.
    */
   readonly scroll?: boolean | undefined;
 }): Node {
@@ -434,7 +455,7 @@ export function Words(props: {
   const sizes = WORD_SIZES[props.size ?? "normal"];
   const height = KEY_SIZE * (labelled ? 0.66 : 0.84);
   const cy = labelled ? KEY_SIZE * 0.42 : KEY_SIZE / 2;
-  const text = props.text.trimEnd();
+  const text = props.scroll === true ? scrollingText(props.text) : props.text;
   const fitted =
     props.scroll === true
       ? {
@@ -475,9 +496,11 @@ export function Words(props: {
  * @example
  * ```tsx
  * <Lines lines={["desk", "bright 80"]} tint="#ffe4ce" />
+ * <Lines lines={["Living Room HomePod Mini"]} scroll />
  * ```
  *
- * @param props - The lines, their colour, the tint and the bar.
+ * @param props - The lines, their colour, the tint, the bar, and whether
+ * lines too wide for the slice scroll instead of being cut.
  * @returns The lines, for a strip slice.
  *
  * @public
@@ -492,10 +515,12 @@ export function Lines(props: {
    * shrink together no smaller than 20 device pixels for width (the block's
    * height can require a smaller size). Each line still too wide slides
    * from its start to its end and back at 2.5 font sizes a second, with
-   * travel rounded up to the beat and a 1.5-second rest at each end.
+   * travel rounded up to the beat and a 1.5-second dwell at each end.
    * Fitting lines stand still. Motion follows the deck clock's zero;
-   * changing text does not restart it. Left out or false, overlong lines
-   * are cut with `…`.
+   * changing text does not restart it. Whitespace within each line,
+   * including `\n`, collapses to single spaces; leading and trailing
+   * whitespace is dropped. The projection's `texts` reports those collapsed
+   * lines. Left out or false, overlong lines are cut with `…`.
    */
   readonly scroll?: boolean | undefined;
 }): Node {
@@ -511,7 +536,7 @@ export function Lines(props: {
   const fontSize = Math.min(
     ...lines.map((line) =>
       lineSize(
-        props.scroll === true ? line.trimEnd() : line,
+        props.scroll === true ? scrollingText(line) : line,
         textWidth,
         maxSize,
         props.scroll === true ? SLICE_SCROLL_SIZE : 12,
@@ -522,7 +547,7 @@ export function Lines(props: {
   const fitted: FittedText = {
     lines: lines.map((line) =>
       props.scroll === true
-        ? line.trimEnd()
+        ? scrollingText(line)
         : cutLine(line, { width: textWidth, fontSize }),
     ),
     fontSize,

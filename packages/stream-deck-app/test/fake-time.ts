@@ -78,6 +78,23 @@ export function fakeTime(): FakeTime {
 }
 
 /**
+ * A whole-millisecond wall clock with Node's timeout rounding: fractional
+ * delays truncate and delays below one millisecond wait one millisecond.
+ * This exposes early frame draws hidden by a clock with fractional timers.
+ *
+ * @returns A hand-driven clock whose elapsed time and timers use whole milliseconds.
+ * @internal
+ */
+export function nodeTime(): FakeTime {
+  const time = fakeTime();
+  return {
+    ...time,
+    setTimer: (fire, ms) => time.setTimer(fire, Math.max(1, Math.trunc(ms))),
+    advance: (ms) => { time.advance(Math.trunc(ms)); },
+  };
+}
+
+/**
  * A seeded source of random numbers in [0, 1): the same seed gives the same
  * sequence on every run (mulberry32).
  *

@@ -36,7 +36,7 @@ import {
 } from "../src/index.js";
 import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
-import { FAKE_TIME_START, between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
+import { FAKE_TIME_START, between, fakeTime, nodeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
@@ -63,6 +63,8 @@ const { fire } = defineActions({ fire: action<string>(() => undefined) });
 
 /** How {@link host} sets up the app and the surface, past the deck. */
 interface HostSetup {
+  /** The shared clock, defaulting to fractional timers unless the test supplies Node's timer rules. */
+  readonly time?: FakeTime;
   /** The deck the installed profile was packed from, when not the hosted deck: a profile left from an older pack. */
   readonly profileDeck?: Deck;
   /** The world, when not one that records runs and answers nothing. */
@@ -81,7 +83,7 @@ interface HostSetup {
  * frame has gone out.
  */
 function host(deck: Deck, setup: HostSetup = {}) {
-  const time: FakeTime = fakeTime();
+  const time: FakeTime = setup.time ?? fakeTime();
   const app = emulateWithInternals({
     profile: profileLayout(describeDeck(setup.profileDeck ?? deck)),
     now: time.now,
@@ -819,11 +821,41 @@ describe("scrolling text at the surface", () => {
       const before = app.imageCommands.length;
       time.advance(1000);
       const frames = count + 6 <= 33 ? 16 : 8;
-      expect(app.imageCommands.slice(before)).toHaveLength(
-        (count + 6) * frames,
-      );
-      expect((count + 6) * frames).toBeLessThanOrEqual(IMAGES_PER_SECOND);
+      const observed = app.imageCommands.slice(before);
+      expect(observed.filter((command) => command.kind === "key")).toHaveLength(count * frames);
+      expect(observed.filter((command) => command.kind === "slice")).toHaveLength(6 * frames);
+      expect(observed.length).toBeLessThanOrEqual(IMAGES_PER_SECOND);
       hosted.stop();
     },
   );
+});
+
+
+/** Native timeout rounding must not turn a half-millisecond frame line into two draws. */
+describe("scrolling cadence with Node timers", () => {
+  it.each([
+    [1, 0, 16, 0],
+    [20, 6, 320, 96],
+    [27, 6, 432, 96],
+    [36, 6, 288, 48],
+  ] as const)("draws %i keys and %i slices at the declared cadence", (keys, slices, keyImages, sliceImages) => {
+    // Thirty Ws on a key and thirty-three on a slice each travel for
+    // 9,000 ms after beat rounding, so their common period is 21,000 ms.
+    const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    const placements = Array.from({ length: keys }, (_, index) => at(Math.floor(index / 9), index % 9, key({ show: () => Words({ text: title, scroll: true }) })));
+    const scrollingDial = () => dial({ show: () => Lines({ lines: [`${title}WWW`], scroll: true }) });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", placements)], ...(slices === 0 ? {} : { dials: { 1: scrollingDial(), 2: scrollingDial(), 3: scrollingDial(), 4: scrollingDial(), 5: scrollingDial(), 6: scrollingDial() } }) });
+    const { time, app, hosted } = host(deck, { time: nodeTime(), maxBacklogMs: BEAT_MS });
+    const cycle = Math.ceil(time.now() / 21000) * 21000;
+    time.advance(cycle + 1500 - time.now());
+    const before = app.imageCommands.length;
+    time.advance(1000);
+    const observed = app.imageCommands.slice(before);
+    // At most 33 controls move at 16 fps; beyond that they move at 8 fps.
+    expect(observed.filter((command) => command.kind === "key")).toHaveLength(keyImages);
+    expect(observed.filter((command) => command.kind === "slice")).toHaveLength(sliceImages);
+    expect(observed).toHaveLength(keyImages + sliceImages);
+    expect(observed.length).toBeLessThanOrEqual(IMAGES_PER_SECOND);
+    hosted.stop();
+  });
 });

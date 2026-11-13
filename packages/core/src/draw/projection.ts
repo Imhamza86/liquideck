@@ -33,7 +33,13 @@ import type { Color, Node } from "./tree.js";
 export interface TreeMotion {
   /** A periodic animation's period, in milliseconds. */
   readonly period?: number;
-  /** The rest at each end of a periodic animation, in milliseconds, exactly as declared. */
+  /**
+   * How long a periodic animation dwells at each end, in milliseconds,
+   * exactly as declared: a negative or overlong value reads as written,
+   * and {@link AnimateNode.dwell} says how the animation counts it. Also
+   * reported for a one-shot, where the animation ignores it. Absent when
+   * the animation declares none.
+   */
   readonly dwell?: number;
   /** When it starts, on the beat. */
   readonly start?: Date;
