@@ -3,6 +3,9 @@
  * study project and reader material. They bind actual exported source
  * identities/shapes and literal authored reports to the ask's data. No
  * source fetch, action body or subject-authored observer hook is invoked.
+ * A kept shape may name a unique same-file top-level const of inert literal
+ * syntax, optionally asserted once as const; retained full-file evidence proves
+ * that its binding is neither reassigned nor shadowed. Initial data stays literal.
  */
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -69,12 +72,26 @@ export interface DefaultCadenceEvidence {
   readonly sourceText: string;
   readonly framework: MappingCitation;
 }
+/**
+ * Whole-file declaration bytes prove a named kept shape without consulting live source during recovery.
+ * @internal
+ */
+export interface KeptShapeEvidence {
+  readonly sourceText: string;
+}
+/** Private scoring context carries only evidence that will also survive in retained inspections. */
+interface ScoringSourceEvidence {
+  readonly defaultCadence?: DefaultCadenceEvidence;
+  readonly keptShape?: KeptShapeEvidence;
+}
 /** Per-source admission keeps public readings and optional declaration provenance separate from served world data. */
 export interface MappedSourceInspection {
   readonly name: string;
   readonly reading: SourceInspection;
   /** Present only for a polling source using the checked framework default. */
   readonly defaultCadence?: DefaultCadenceEvidence;
+  /** Present only when a kept source names a same-file shape constant. */
+  readonly keptShape?: KeptShapeEvidence;
 }
 /** Admitted translation, independent public readings and retained default-cadence provenance. */
 export interface WholeDeckMappingAdmission {
@@ -142,6 +159,67 @@ function declaredSpec(declaration: MappingCitation, factory: string, name: strin
   if (matches.length !== 1 || spec === undefined || spec.properties.some((property) => (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) || propertyName(property) === undefined)) throw new Error("Source declaration needs one closed authored source specification.");
   return spec;
 }
+/** Analyze only the supplied source text: declaration binding never resolves modules or reads live files. */
+function sourceBindingProgram(syntax: ts.SourceFile): ts.Program {
+  const sameFile = (file: string): boolean => file === syntax.fileName || file === `/${syntax.fileName}`;
+  const host: ts.CompilerHost = {
+    getSourceFile: (file) => sameFile(file) ? syntax : undefined,
+    getDefaultLibFileName: () => "lib.d.ts",
+    writeFile: () => { throw new Error("Source provenance analysis never emits files."); },
+    getCurrentDirectory: () => "",
+    getDirectories: () => [],
+    fileExists: sameFile,
+    readFile: (file) => sameFile(file) ? syntax.text : undefined,
+    getCanonicalFileName: (file) => file,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+  };
+  return ts.createProgram([syntax.fileName], { noLib: true, noResolve: true, noEmit: true, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext }, host);
+}
+/** The actual callee must be the unmodified core import, not a same-spelled wrapper or a local shadow. */
+function coreSourceBinding(syntax: ts.SourceFile, call: ts.CallExpression): void {
+  const checker = sourceBindingProgram(syntax).getTypeChecker();
+  const callee = call.expression;
+  const symbol = checker.getSymbolAtLocation(callee);
+  const imported = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+  const clause = imported !== undefined && ts.isImportSpecifier(imported) ? imported.parent.parent : undefined;
+  const declaration = clause !== undefined && ts.isImportClause(clause) ? clause.parent : undefined;
+  /** Unsupported binding forms share one stable admission reason. */
+  function badBinding(): never { throw new Error("The default-cadence callee must be bound to defineSource from @liquideck/core without a local declaration."); }
+  if (!ts.isIdentifier(callee) || symbol === undefined || imported === undefined || !ts.isImportSpecifier(imported) || imported.isTypeOnly || clause === undefined || !ts.isImportClause(clause) || clause.phaseModifier === ts.SyntaxKind.TypeKeyword || declaration === undefined || !ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier) || declaration.moduleSpecifier.text !== "@liquideck/core" || (imported.propertyName ?? imported.name).text !== "defineSource") badBinding();
+  // Module bindings must be unique. Nested names are checked by symbol below,
+  // so a parameter with the same spelling cannot masquerade as an import write.
+  const bindsName = (name: ts.Node | undefined): boolean => name !== undefined && (ts.isIdentifier(name) ? name.text === symbol.name : ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name) ? name.elements.some((element) => ts.isBindingElement(element) && bindsName(element.name)) : false);
+  let imports = 0;
+  for (const statement of syntax.statements) {
+    if (ts.isImportDeclaration(statement) && statement.importClause !== undefined) {
+      const names = statement.importClause;
+      if (bindsName(names.name)) imports++;
+      if (names.namedBindings !== undefined) imports += ts.isNamedImports(names.namedBindings) ? names.namedBindings.elements.filter((entry) => bindsName(entry.name)).length : bindsName(names.namedBindings.name) ? 1 : 0;
+    }
+    if (ts.isVariableStatement(statement) && statement.declarationList.declarations.some((entry) => bindsName(entry.name)) || (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) && bindsName(statement.name)) badBinding();
+  }
+  if (imports !== 1) badBinding();
+  // Assignment targets can be nested patterns. Property keys are reads;
+  // shorthand targets need their value symbol rather than the property symbol.
+  const writes = (target: ts.Node): boolean => {
+    if (ts.isIdentifier(target)) return checker.getSymbolAtLocation(target) === symbol;
+    if (ts.isShorthandPropertyAssignment(target)) return checker.getShorthandAssignmentValueSymbol(target) === symbol;
+    if (ts.isParenthesizedExpression(target) || ts.isAsExpression(target) || ts.isTypeAssertionExpression(target) || ts.isNonNullExpression(target) || ts.isSpreadElement(target) || ts.isSpreadAssignment(target)) return writes(target.expression);
+    if (ts.isPropertyAssignment(target)) return writes(target.initializer);
+    if (ts.isArrayLiteralExpression(target)) return target.elements.some(writes);
+    if (ts.isObjectLiteralExpression(target)) return target.properties.some(writes);
+    return ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken && writes(target.left);
+  };
+  const visit = (node: ts.Node): void => {
+    const assignment = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && writes(node.left);
+    const update = (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && writes(node.operand);
+    const loop = (ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer) && writes(node.initializer);
+    if (assignment || update || loop) throw new Error("The default-cadence factory import cannot be rebound.");
+    ts.forEachChild(node, visit);
+  };
+  visit(syntax);
+}
 /** Whole-file syntax establishes a unique direct declaration at the citation, never a comment or nested dead copy. */
 function defaultSourceSpec(declaration: MappingCitation, text: string, name: string): ts.ObjectLiteralExpression {
   const diagnostics = ts.transpileModule(text, { fileName: declaration.file, reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve } }).diagnostics ?? [];
@@ -158,6 +236,7 @@ function defaultSourceSpec(declaration: MappingCitation, text: string, name: str
   const binding = call.parent;
   const statement = ts.isVariableDeclaration(binding) && ts.isVariableDeclarationList(binding.parent) ? binding.parent.parent : undefined;
   if (!ts.isVariableDeclaration(binding) || binding.initializer !== call || statement === undefined || !ts.isVariableStatement(statement) || statement.parent !== syntax || !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) throw new Error("Default cadence requires a direct exported source at the cited line.");
+  coreSourceBinding(syntax, call);
   const spec = call.arguments[0];
   if (call.arguments.length !== 1 || spec === undefined || !ts.isObjectLiteralExpression(spec) || spec.properties.some((property) => (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) || propertyName(property) === undefined)) throw new Error("Source declaration needs one closed authored source specification.");
   const names = spec.properties.filter((property) => propertyName(property) === "name");
@@ -178,9 +257,10 @@ function defaultCadenceEvidence(raw: unknown): DefaultCadenceEvidence {
  */
 export function parseMappedSourceInspection(raw: unknown): MappedSourceInspection {
   const hasDefault = isRecord(raw) && Object.hasOwn(raw, "defaultCadence");
-  closed(raw, ["name", "reading", ...(hasDefault ? ["defaultCadence"] : [])], "retained source inspection");
+  const hasShape = isRecord(raw) && Object.hasOwn(raw, "keptShape");
+  closed(raw, ["name", "reading", ...(hasDefault ? ["defaultCadence"] : []), ...(hasShape ? ["keptShape"] : [])], "retained source inspection");
   if (typeof raw["name"] !== "string") throw new Error("Malformed retained source inspection identity.");
-  return { name: raw["name"], reading: parseSourceInspection(raw["reading"]), ...(hasDefault ? { defaultCadence: defaultCadenceEvidence(raw["defaultCadence"]) } : {}) };
+  return { name: raw["name"], reading: parseSourceInspection(raw["reading"]), ...(hasDefault ? { defaultCadence: defaultCadenceEvidence(raw["defaultCadence"]) } : {}), ...(hasShape ? { keptShape: keptShapeEvidence(raw["keptShape"]) } : {}) };
 }
 /** A quote must identify the same exact bytes both at admission and in the retained full-file proof. */
 function verifyCitationText(cite: MappingCitation, text: string): void {
@@ -239,8 +319,69 @@ function declarationData(node: ts.Expression): unknown {
   }
   throw new Error("Kept initial data must be explicit inert literal syntax.");
 }
+/** Retained shape provenance is closed data, never a path or permission to execute source. */
+function keptShapeEvidence(raw: unknown): KeptShapeEvidence {
+  closed(raw, ["sourceText"], "retained kept shape");
+  if (typeof raw["sourceText"] !== "string") throw new Error("Malformed retained kept shape source text.");
+  return { sourceText: raw["sourceText"] };
+}
+/** Resolve only an immutable, unshadowed same-file name; all other declaration data remains literal-only. */
+function namedKeptShape(name: string, declaration: MappingCitation, rawEvidence: unknown): unknown {
+  if (rawEvidence === undefined) throw new Error("Named kept shape requires retained scoring-time provenance.");
+  const { sourceText } = keptShapeEvidence(rawEvidence);
+  verifyCitationText(declaration, sourceText);
+  const syntax = ts.createSourceFile(declaration.file, sourceText, ts.ScriptTarget.Latest, true, declaration.file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const program = sourceBindingProgram(syntax);
+  if (program.getSyntacticDiagnostics(syntax).length !== 0) throw new Error("Kept shape source file has parse diagnostics.");
+  // Binding names include patterns and inner scopes. Property keys and ordinary
+  // references do not declare a value, so they cannot count as shadowing.
+  const bindsName = (binding: ts.BindingName | undefined): boolean => binding !== undefined && (ts.isIdentifier(binding) ? binding.text === name : binding.elements.some((element) => ts.isBindingElement(element) && bindsName(element.name)));
+  const declarations: ts.Node[] = [];
+  const imports: ts.Node[] = [];
+  const collect = (node: ts.Node): void => {
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && bindsName(node.name)) declarations.push(node);
+    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassDeclaration(node) || ts.isClassExpression(node) || ts.isEnumDeclaration(node) || ts.isModuleDeclaration(node)) && node.name !== undefined && ts.isIdentifier(node.name) && node.name.text === name) declarations.push(node);
+    if ((ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isNamespaceImport(node) || ts.isImportEqualsDeclaration(node)) && node.name?.text === name) imports.push(node);
+    ts.forEachChild(node, collect);
+  };
+  collect(syntax);
+  if (imports.length !== 0) throw new Error("Kept shape name cannot be imported.");
+  const topLevel = declarations.filter((node) => ts.isVariableDeclaration(node) && ts.isVariableDeclarationList(node.parent) && ts.isVariableStatement(node.parent.parent) && node.parent.parent.parent === syntax || node.parent === syntax);
+  if (topLevel.length > 1) throw new Error("Kept shape name needs one unique top-level declaration.");
+  const binding = topLevel[0];
+  if (binding === undefined || !ts.isVariableDeclaration(binding) || !ts.isVariableDeclarationList(binding.parent) || (binding.parent.flags & ts.NodeFlags.Const) === 0) throw new Error("Kept shape name must identify a same-file top-level const declaration.");
+  if (!ts.isIdentifier(binding.name)) throw new Error("Kept shape name requires a plain const declaration, without destructuring.");
+  if (declarations.length !== 1) throw new Error("Kept shape name cannot be shadowed anywhere in its file.");
+  // With every competing binding excluded, matching assignment targets by name
+  // is unambiguous, including destructuring, compound assignments and loop writes.
+  const writes = (target: ts.Node): boolean => {
+    if (ts.isIdentifier(target)) return target.text === name;
+    if (ts.isShorthandPropertyAssignment(target)) return target.name.text === name;
+    if (ts.isParenthesizedExpression(target) || ts.isAsExpression(target) || ts.isTypeAssertionExpression(target) || ts.isNonNullExpression(target) || ts.isSpreadElement(target) || ts.isSpreadAssignment(target)) return writes(target.expression);
+    if (ts.isPropertyAssignment(target)) return writes(target.initializer);
+    if (ts.isArrayLiteralExpression(target)) return target.elements.some(writes);
+    if (ts.isObjectLiteralExpression(target)) return target.properties.some(writes);
+    return ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken && writes(target.left);
+  };
+  const checkWrites = (node: ts.Node): void => {
+    const assignment = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && writes(node.left);
+    const update = (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && writes(node.operand);
+    const loop = (ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer) && writes(node.initializer);
+    if (assignment || update || loop) throw new Error("Kept shape constant cannot be reassigned.");
+    ts.forEachChild(node, checkWrites);
+  };
+  checkWrites(syntax);
+  let literal = binding.initializer;
+  if (literal !== undefined && ts.isAsExpression(literal) && ts.isTypeReferenceNode(literal.type) && ts.isIdentifier(literal.type.typeName) && literal.type.typeName.text === "const" && literal.type.typeArguments === undefined) literal = literal.expression;
+  try {
+    if (literal !== undefined) return declarationData(literal);
+  } catch {
+    // The shape-specific reason preserves the unchanged initial-data parser's contract.
+  }
+  throw new Error("Kept shape constant requires literal syntax, optionally wrapped once in as const.");
+}
 /** Shape and initial value are taken from the same named kept-source declaration, never a fixed record vocabulary. */
-function keptInitial(declaration: MappingCitation, actual: RuntimeSource): unknown {
+function keptInitial(declaration: MappingCitation, actual: RuntimeSource, shapeEvidence: unknown): unknown {
   const spec = declaredSpec(declaration, "defineKeptSource", actual.name);
   const properties = new Map(spec.properties.map((property): [string, ts.Expression] => {
     const name = propertyName(property);
@@ -248,7 +389,9 @@ function keptInitial(declaration: MappingCitation, actual: RuntimeSource): unkno
     return [name, property.initializer];
   }));
   const shape = properties.get("shape"); const initial = properties.get("initial");
-  if (shape === undefined || initial === undefined || !isDeepStrictEqual(declarationData(shape), actual.shape)) throw new Error("Kept declaration shape differs from the loaded source.");
+  if (shapeEvidence !== undefined && (shape === undefined || !ts.isIdentifier(shape))) throw new Error("Only kept sources with named shapes may retain kept-shape evidence.");
+  const shapeValue = shape === undefined ? undefined : ts.isIdentifier(shape) ? namedKeptShape(shape.text, declaration, shapeEvidence) : declarationData(shape);
+  if (shape === undefined || initial === undefined || !isDeepStrictEqual(shapeValue, actual.shape)) throw new Error("Kept declaration shape differs from the loaded source.");
   const value = declarationData(initial);
   reportValue(actual.shape, value, actual.name);
   return value;
@@ -275,7 +418,7 @@ export function mappedWholeDeckReport(source: MappedSource, variant: string, clo
  * input accounting. The operator separately reviews the plan/source relation;
  * a hash of a quote alone cannot establish arbitrary transform semantics.
  */
-export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeSource[], inspections?: readonly MappedSourceInspection[], scoringEvidence: ReadonlyMap<string, DefaultCadenceEvidence> = new Map()): WholeDeckMapping {
+export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeSource[], inspections?: readonly MappedSourceInspection[], scoringEvidence: ReadonlyMap<string, ScoringSourceEvidence> = new Map()): WholeDeckMapping {
   closed(raw, ["contract", "pages", "layout", "sources"], "whole-deck");
   const pageRoles = wholeDeckPageRoles(raw);
   const pages = { Work: pageRoles.Work, Home: pageRoles.Home };
@@ -300,10 +443,12 @@ export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeS
       if (keep !== null || entry["cadenceMs"] !== null || entry["cadence"] !== null || entry["purpose"] !== "kept") throw new Error("Kept sources cannot have app purposes, retention or polling cadence.");
     } else if (keep === null) {
       cadence = cadenceCitation(entry["cadence"]);
-      if (cadence.file === FRAMEWORK_CADENCE_FILE) frameworkCadence(cadence, entry["cadenceMs"], declaration, actual.name, inspections?.find((inspection) => inspection.name === actual.name)?.defaultCadence ?? scoringEvidence.get(actual.name));
+      if (cadence.file === FRAMEWORK_CADENCE_FILE) frameworkCadence(cadence, entry["cadenceMs"], declaration, actual.name, inspections?.find((inspection) => inspection.name === actual.name)?.defaultCadence ?? scoringEvidence.get(actual.name)?.defaultCadence);
       if (!(cadence.file.startsWith("src/") || cadence.file === FRAMEWORK_CADENCE_FILE) || typeof entry["cadenceMs"] !== "number" || !Number.isSafeInteger(entry["cadenceMs"]) || entry["cadenceMs"] <= 0 || !citedScalars(cadence).includes(entry["cadenceMs"])) throw new Error("Source cadence differs from cited authored numeric syntax.");
     } else if (entry["cadenceMs"] !== null || entry["cadence"] !== null) throw new Error("Feeds do not have a polling cadence.");
-    const initial = kept ? keptInitial(declaration, actual) : undefined;
+    const shapeEvidence = inspections?.find((inspection) => inspection.name === actual.name)?.keptShape ?? scoringEvidence.get(actual.name)?.keptShape;
+    if (!kept && shapeEvidence !== undefined) throw new Error("Only kept sources with named shapes may retain kept-shape evidence.");
+    const initial = kept ? keptInitial(declaration, actual, shapeEvidence) : undefined;
     if (inspections !== undefined) {
       const record = inspections.find((inspection) => inspection.name === actual.name);
       if (record === undefined) throw new Error("Mapping lacks public source-kind admission evidence.");
@@ -375,17 +520,26 @@ export async function readWholeDeckMapping(file: string, project: string, loaded
   const bytes = await readFile(file, "utf8");
   const raw: unknown = JSON.parse(bytes);
   closed(raw, ["contract", "pages", "layout", "sources"], "whole-deck");
-  const defaults = new Map<string, DefaultCadenceEvidence>();
+  const evidence = new Map<string, ScoringSourceEvidence>();
   if (Array.isArray(raw["sources"])) for (const entry of raw["sources"]) {
-    if (!isRecord(entry) || !isRecord(entry["cadence"]) || entry["cadence"]["file"] !== FRAMEWORK_CADENCE_FILE) continue;
+    if (!isRecord(entry)) continue;
+    if (entry["kind"] === "kept") {
+      const declaration = citation(entry["declaration"]);
+      const spec = declaredSpec(declaration, "defineKeptSource", String(entry["name"]));
+      const shape = spec.properties.find((property) => propertyName(property) === "shape");
+      if (shape !== undefined && ts.isPropertyAssignment(shape) && ts.isIdentifier(shape.initializer)) {
+        evidence.set(String(entry["name"]), { keptShape: { sourceText: await readCitedText(declaration, project) } });
+      }
+    }
+    if (!isRecord(entry["cadence"]) || entry["cadence"]["file"] !== FRAMEWORK_CADENCE_FILE) continue;
     if (typeof entry["name"] !== "string") throw new Error("A default-cadence source needs its loaded identity.");
     const declaration = citation(entry["declaration"]);
     if (!declaration.file.startsWith("src/")) throw new Error("A source declaration must cite src/.");
     const framework = cadenceCitation(entry["cadence"]);
     const [sourceText] = await Promise.all([readCitedText(declaration, project), readCitedText(framework, project, true)]);
-    defaults.set(entry["name"], { sourceText, framework });
+    evidence.set(entry["name"], { ...evidence.get(entry["name"]), defaultCadence: { sourceText, framework } });
   }
-  const mapping = validateWholeDeckMapping(raw, loaded.sources, undefined, defaults);
+  const mapping = validateWholeDeckMapping(raw, loaded.sources, undefined, evidence);
   for (const source of mapping.sources) {
     if (!source.declaration.file.startsWith("src/")) throw new Error("A source declaration must cite src/.");
     for (const cite of [mapping.layout, source.declaration, ...(source.cadence === null ? [] : [source.cadence]), ...planCitations(source.plan), ...Object.values(source.variants).flatMap((report) => report.citations)]) {
@@ -410,8 +564,7 @@ export async function readWholeDeckMapping(file: string, project: string, loaded
         if (!isDeepStrictEqual(withoutStamp(received), withoutStamp(event))) throw new Error("Source inspection did not retain the actual mapped feed event.");
       }
     }
-    const evidence = defaults.get(source.name);
-    inspections.push({ name: source.name, reading, ...(evidence === undefined ? {} : { defaultCadence: evidence }) });
+    inspections.push({ name: source.name, reading, ...evidence.get(source.name) });
   }
   validateWholeDeckMapping(JSON.parse(bytes), loaded.sources, inspections);
   return { mapping, bytes, inspections, sha256: createHash("sha256").update(bytes).digest("hex") };

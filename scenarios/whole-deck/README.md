@@ -335,7 +335,9 @@ An omitted cadence cites `DEFAULT_CADENCE_MS` in the scoring checkout's core
 source, with its exact file hash, line and quotation. Admission rejects an
 explicit cadence presented as the default, a different value, or a forged
 constant witness. Admission parses the complete cited source file, rejects parse
-diagnostics and requires a unique direct declaration at the cited line; comments,
+diagnostics and requires a unique direct declaration at the cited line, whose
+callee is the unchanged `defineSource` import from `@liquideck/core`; local
+wrappers, foreign imports and reassigned factory bindings are rejected. Comments,
 nested dead copies and truncated quotes cannot hide an explicit cadence. Its
 whole-file omission proof and framework witness are retained with admission,
 so recovery and finalization validate retained evidence without reading the
@@ -345,9 +347,14 @@ or instant-conversion bindings; unread fields, unconverted instants,
 expressions and forged whole-value literals remain inadmissible. Segment order
 and the pairing of text with fields or instants require review of the mapping,
 just as other plan semantics do. A kept source has the shape and literal initial data of its declaration, checked against its
-settled public reading. Kept admission supports record initial data only;
-unsupported initial shapes are refused with the source's name. It initializes
-once in each recording world and receives
+settled public reading. A kept source's shape may be a same-file top-level
+`const` of literal syntax. Kept admission supports record initial data only;
+reported non-array values outside that shape receive source-named errors.
+The public source face exposes no kind signal, so a settled array is ambiguous
+with feed data. An empty array produces feed-shaped evidence and a kept mapping
+fails its kind check; a non-empty array fails the unexpected-reading check.
+Source-named shape errors cannot be guaranteed for arrays. A kept source
+initializes once in each recording world and receives
 no app variants, failures or supplied later readings. Admission rejects those
 additions, a different initial value, a mismatched source kind, or an unwritten
 reading. Only the deck's own writes change its kept data; autonomous and nested
