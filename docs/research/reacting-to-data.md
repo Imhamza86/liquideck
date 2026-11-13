@@ -328,10 +328,12 @@ first report is a starting point and Do Not Disturb stays on, which is the
 bug owed work fixes. Due work cannot do the meeting lights (option D). So
 they are two concepts.
 
-They share everything else, and should be built to share it:
+They share validation, clock and commitment boundaries:
 
-- both perform through the press path, with the same checks and the same
-  `fired`;
+- both use the same effect checks and `fired`; reactions use the ordinary press
+  path, while [due work](due-work.md) waits outside input order before entering
+  an externally busy group. Within an admitted set, both retain ordinary
+  exclusive-group supersession;
 - both are scheduled through `nextDue` and performed by `advanceTo`, with
   one rule for a clock walk: at its end;
 - both wait for the plugin's commitment signal, and only the committed build
