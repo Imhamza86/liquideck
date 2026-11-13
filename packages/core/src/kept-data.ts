@@ -6,6 +6,7 @@
  * evaluate an accessor, discard a field or erase class identity. Proxy
  * wrappers are unsupported: reflection invokes their traps and cannot
  * establish that later reads will return the checked values.
+ * Failed raw inspections become refusals at the affected data position.
  * It is internal to core, so `"date"` keeps its single
  * public meaning: a `Date` in the data a source delivers. The runtime reads
  * what a world kept with it, and the live world uses it to tell when text it
@@ -46,13 +47,22 @@ function plainDataViolations(value: unknown): readonly string[] {
   return violations;
 }
 
+/** Refuse failed reflection without exposing exception text supplied by the data. */
+function checkPlainData(value: unknown, path: string, violations: string[], ancestors: Set<object>): void {
+  try {
+    inspectPlainData(value, path, violations, ancestors);
+  } catch {
+    violations.push(refusePlain(path, "the value could not be inspected"));
+  }
+}
+
 /**
  * Inspect every own descriptor, including values whose kind or field name
  * does not fit the shape. Shape diagnostics must never evaluate a getter
  * while trying to explain another error. Ancestors detect cycles while
  * permitting shared, immutable subtrees.
  */
-function checkPlainData(value: unknown, path: string, violations: string[], ancestors: Set<object>): void {
+function inspectPlainData(value: unknown, path: string, violations: string[], ancestors: Set<object>): void {
   if (typeof value !== "object" || value === null) {
     if (typeof value === "bigint" || typeof value === "symbol" || typeof value === "function") violations.push(refusePlain(path, `a ${typeof value} value was given`));
     return;
@@ -82,11 +92,14 @@ function checkPlainData(value: unknown, path: string, violations: string[], ance
         return;
       }
       // JSON keeps list indices, but not attached fields or symbol keys.
-      const extra = Reflect.ownKeys(value).some((field) => field !== "length" && (typeof field === "symbol" || !Number.isInteger(Number(field)) || Number(field) < 0 || Number(field) >= value.length || String(Number(field)) !== field));
+      const extra = Reflect.ownKeys(value).some((field) => {
+        if (field === "length") return false;
+        if (typeof field === "symbol") return true;
+        const index = Number(field);
+        return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== field;
+      });
       if (extra) violations.push(refusePlain(path, "a list with attached fields was given"));
-      const slots = listSlots(value);
-      if (slots.missing !== undefined) violations.push(refusePlain(`${path}[${String(slots.missing)}]`, "a list item was missing"));
-      for (const index of slots.indices) {
+      for (const index of listSlots(value)) {
         const itemPath = `${path}[${String(index)}]`;
         const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
         if (descriptor === undefined) {

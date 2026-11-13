@@ -105,6 +105,22 @@ describe("a kept source on the test deck (§7)", () => {
     expect(running.logged[0]).toContain("starting from its initial value");
   });
 
+  it.each(["revoked", "throwing prototype"] as const)("settles %s starting data and permits the next press", async (kind) => {
+    const date = Proxy.revocable(new Date(ENDS), {});
+    date.revoke();
+    const endsAt = kind === "revoked" ? date.proxy : new Proxy(new Date(ENDS), { getPrototypeOf: () => { throw new Error("PRIVATE_TRAP_DETAIL"); } });
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect((await running.read(focus)).value).toStrictEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("$.endsAt: kept data must be plain data");
+    expect(running.logged[0]).toContain("starting from its initial value");
+    expect(running.logged[0]).not.toContain("PRIVATE_TRAP_DETAIL");
+    await running.key(0, 0).tap();
+    expect((await running.read(focus)).value?.endsAt).toEqual(ENDS);
+    expect(running.fired).toEqual([{ action: "startFocus", payload: { endsAt: ENDS } }]);
+  });
+
   it("starts from initial and diagnoses an invalid Date in starting data", async () => {
     const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: new Date("nope"), pausedLeftMs: undefined })] });
     expect(running.key(0, 0).texts).toEqual(["stopped"]);

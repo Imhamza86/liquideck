@@ -36,6 +36,36 @@ describe("kept lists", () => {
     expect(schemaViolations(rowsSchema, { rows })).toEqual(["$.rows[0]: expected an object, got undefined"]);
   });
 
+  it.each([0, 1])("names a hole at %s even when later items are present", (hole) => {
+    const rows = [{ n: 1 }, { n: 2 }, { n: 3 }];
+    Reflect.deleteProperty(rows, String(hole));
+    expect(schemaViolations(rowsSchema, { rows })).toEqual([`$.rows[${String(hole)}]: expected an object, got undefined`]);
+    const plain = keptViolations(rowsSchema, { rows });
+    expect(plain).toHaveLength(1);
+    expectPlainRefusal(plain, `$.rows[${String(hole)}]`);
+    expect(plain[0]).toContain("a list item was missing");
+  });
+
+  it.each(["-1", "01"])("ignores %s as an index while refusing it as kept metadata", (field) => {
+    const rows = [{ n: 1 }];
+    Object.defineProperty(rows, field, { value: { n: 2 }, enumerable: true });
+    expect(schemaViolations(rowsSchema, { rows })).toEqual([]);
+    const plain = keptViolations(rowsSchema, { rows });
+    expect(plain).toHaveLength(1);
+    expectPlainRefusal(plain, "$.rows");
+    expect(plain[0]).toContain("a list with attached fields was given");
+  });
+
+  it.each(["schema", "kept"] as const)("avoids an extra dense-list key enumeration during %s validation", (kind) => {
+    let enumerations = 0;
+    const items = Array.from({ length: 1_000 }, (_, n) => ({ n }));
+    // A transparent trap counts complete key inventories without a timing
+    // threshold. Kept data still needs one inventory to reject metadata.
+    const rows = new Proxy(items, { ownKeys: (target) => { enumerations += 1; return Reflect.ownKeys(target); } });
+    expect(kind === "schema" ? schemaViolations(rowsSchema, { rows }) : keptViolations(rowsSchema, { rows })).toEqual([]);
+    expect(enumerations).toBe(kind === "schema" ? 0 : 1);
+  });
+
   it("does not take an inherited list item for a present item", () => {
     const rows = new Array<{ n: number }>(1);
     const inherited = { 0: { n: 1 } };
@@ -130,6 +160,21 @@ describe("kept record fields", () => {
     const item = Object.freeze({ n: 1 });
     const data = { a: item, list: [item, item] };
     expect(keptViolations(schemaFor({ a: { n: "integer" }, list: [{ n: "integer" }] }), data)).toEqual([]);
+  });
+
+  it.each(["revoked", "prototype", "keys", "descriptor"] as const)("refuses data whose %s inspection fails at the nested path", (failure) => {
+    const target = { n: 1 };
+    const revoked = Proxy.revocable(target, {});
+    revoked.revoke();
+    const trap = (): never => { throw new Error("PRIVATE_TRAP_DETAIL"); };
+    const entry = failure === "revoked" ? revoked.proxy : new Proxy(target, failure === "prototype" ? { getPrototypeOf: trap } : failure === "keys" ? { ownKeys: trap } : { getOwnPropertyDescriptor: trap });
+    const schema = schemaFor({ entry: { n: "integer" } });
+    const plain = keptViolations(schema, { entry });
+    expect(plain).toHaveLength(1);
+    expectPlainRefusal(plain, "$.entry");
+    expect(plain[0]).not.toContain("PRIVATE_TRAP_DETAIL");
+    const read = readKept(schema, { entry });
+    expect(read).toStrictEqual({ violations: plain });
   });
 
   it("refuses cycles before walking or encoding the data", () => {

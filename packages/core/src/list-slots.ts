@@ -1,20 +1,30 @@
 /**
- * Own array positions for data validation. A missing position is not an
- * inherited value, and a large empty list must cost only one diagnostic,
- * rather than allocating work in proportion to its declared length.
+ * Array positions for data validation. Dense lists can be visited without
+ * building a key inventory. A sparse list contributes its first missing
+ * position once, then only its remaining own items, so a large empty list
+ * costs one diagnostic rather than work for its declared length.
  */
 
 /**
- * Present indices in array order and the first hole, if any.
+ * Visit own positions and the first missing position in index order.
+ * An inherited item never fills a hole. After the first hole, enumerate
+ * present names once instead of walking any further absent positions.
  *
  * @param value - A list being checked, before item validation.
- * @returns Its own positions and at most one missing position to diagnose.
+ * @returns Positions to check, including at most one absent position.
  * @internal
  */
-export function listSlots(value: readonly unknown[]): { readonly indices: readonly number[]; readonly missing: number | undefined } {
-  const indices = Object.getOwnPropertyNames(value)
-    .filter((field) => field !== "length" && String(Number(field)) === field && Number.isInteger(Number(field)) && Number(field) >= 0 && Number(field) < value.length)
-    .map(Number);
-  const gap = indices.findIndex((index, position) => index !== position);
-  return { indices, missing: gap >= 0 ? gap : indices.length < value.length ? indices.length : undefined };
+export function* listSlots(value: readonly unknown[]): Generator<number, void, undefined> {
+  const length = value.length;
+  for (let index = 0; index < length; index += 1) {
+    const present = Object.hasOwn(value, index);
+    yield index;
+    if (!present) {
+      for (const field of Object.getOwnPropertyNames(value)) {
+        const ownIndex = Number(field);
+        if (Number.isInteger(ownIndex) && ownIndex > index && ownIndex < length && String(ownIndex) === field) yield ownIndex;
+      }
+      return;
+    }
+  }
 }

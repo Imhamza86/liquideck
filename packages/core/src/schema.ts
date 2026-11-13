@@ -229,9 +229,7 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
     }
     // One missing position explains a sparse list without walking its
     // declared length. Inherited positions never supply missing data.
-    const slots = listSlots(value);
-    const positions = slots.missing === undefined ? slots.indices : slots.indices.toSpliced(slots.missing, 0, slots.missing);
-    for (const index of positions) {
+    for (const index of listSlots(value)) {
       const item: unknown = Object.hasOwn(value, index) ? value[index] : undefined;
       collectViolations(schema.items, item, `${path}[${String(index)}]`, violations);
     }

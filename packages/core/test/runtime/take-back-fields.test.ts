@@ -87,6 +87,7 @@ describe("a failed press's top-level take-back", () => {
 
   it("normalizes initial zero recursively without changing the supplied graph", async () => {
     const data = { n: -0, nested: { n: -0 }, rows: [{ n: -0 }] };
+    const originalRow = data.rows[0];
     Object.setPrototypeOf(data.nested, null);
     const count = defineKeptSource({ name: "count", shape: { n: "integer", nested: { n: "number" }, rows: [{ n: "integer" }] }, initial: data });
     const recording = recordingWorld();
@@ -99,6 +100,8 @@ describe("a failed press's top-level take-back", () => {
     expect(Object.getPrototypeOf(running.read(count).value?.nested)).toBeNull();
     expect(data.n).toBe(-0);
     expect(data.nested.n).toBe(-0);
+    expect(data.rows[0]?.n).toBe(-0);
+    expect(data.rows[0]).toBe(originalRow);
     running.stop();
   });
 
@@ -122,6 +125,38 @@ describe("a failed press's top-level take-back", () => {
     expect(running.read(dated).value).toStrictEqual({ at: new Date(MONDAY) });
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain("$.at: kept data must be plain data");
+    running.stop();
+  });
+
+  it.each(["revoked", "throwing prototype"] as const)("refuses a %s Proxy in initial data, at a press and in a run write", async (kind) => {
+    const date = Proxy.revocable(new Date(MONDAY), {});
+    date.revoke();
+    const at = kind === "revoked" ? date.proxy : new Proxy(new Date(MONDAY), { getPrototypeOf: () => { throw new Error("PRIVATE_TRAP_DETAIL"); } });
+    const invalid = () => defineKeptSource({ name: "bad", shape: { at: "date" }, initial: { at } });
+    expect(invalid).toThrow(RangeError);
+    expect(invalid).toThrow("$.at: kept data must be plain data");
+    expect(invalid).not.toThrow("PRIVATE_TRAP_DETAIL");
+    const dated = defineKeptSource({ name: "dated", shape: { at: "date" }, initial: { at: new Date(MONDAY) } });
+    const { replace, update } = defineActions({
+      replace: action(() => undefined, { expect: () => dated.patch(() => ({ at })) }),
+      update: action(() => undefined),
+    });
+    const recording = recordingWorld();
+    const logs: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    running.read(dated);
+    await flush();
+    running.perform(replace());
+    expect(recording.runs).toEqual([]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("replace was not performed: dated: a write outside its shape was refused: $.at: kept data must be plain data");
+    running.perform(update());
+    const context = recording.runs[0]?.request.context;
+    if (context === undefined) throw new Error("The update run must be open.");
+    await expect(context.write(dated, () => ({ at }))).rejects.toThrow("$.at: kept data must be plain data");
+    expect(recording.saves).toEqual([]);
+    expect(running.read(dated).value).toStrictEqual({ at: new Date(MONDAY) });
+    expect(logs.join("\n")).not.toContain("PRIVATE_TRAP_DETAIL");
     running.stop();
   });
 
