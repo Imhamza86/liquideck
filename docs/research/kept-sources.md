@@ -154,7 +154,8 @@ reader never sees a partial file.
 the plugin's README name the path and format, so a shell prompt can show the
 focus timer with
 `jq -r .endsAt ~/.local/state/liquideck/my-deck/focus.json`. Other tools only
-read it. The deck reads the file when it mounts and never watches it, so an
+read it. The deck reads at initial mount, or after retirement-time file hand-over on a
+push, and never watches the file, so an
 outside write is ignored until the next restart, and the deck's next save
 overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
 
@@ -181,7 +182,7 @@ successor, while the predecessor keeps the files until retirement.
 
 1. Fence further predecessor input at commitment. Accepted ordinary work,
    including serial queues, can settle in the remaining grace. An already-
-   dispatched due body's own completion write may apply without waiting before
+   dispatched due body may write without waiting before
    release. Parked due writes stay cancelled; no new continuation or due piece
    starts. Failure take-backs retain the ordinary fields contract.
 2. Before release, drain saves covering those accepted changes, including
@@ -203,8 +204,23 @@ successor, while the predecessor keeps the files until retirement.
    files to the successor. The 250 ms stop acknowledgement wait, two-second
    unresponsive-release bound and ten-second native-termination join remain
    cleanup bounds, not extra write/drain grace. A join timeout is reported and
-   stays owned. Never grant file-write permission to both generations; saves
-   cut short or unconfirmed in cleanup are not claimed durable.
+   stays owned. Two seconds after an unconfirmed release request, hand over
+   under the existing release bound; the failed-worker path likewise hands over
+   after its native-termination join has waited ten seconds. Do not wait indefinitely for the join.
+   If the old
+   store's revocation cannot be confirmed, the host logs:
+
+   ```text
+   kept data: previous worker did not confirm release; handing over with unconfirmed saves
+   ```
+
+   Stop routing work there and request native termination. An unreachable
+   worker may still issue or finish a save; it can overwrite a successor file.
+   Keep the whole profile's kept provenance unknown until release/termination
+   is confirmed, across subsequent pushes too, and use reaction fresh fallback.
+   The outstanding join remains owned. Confirmed release and settled saves can retain
+   provenance even if a separate native join is unconfirmed. These bounds
+   preserve availability, not proof that every old writer ceased.
 
 4. The successor holds, removes stray temporary files and loads the kept data.
    Those reads now imply predecessor retirement; due work needs no separate
@@ -235,9 +251,11 @@ receipts; the JSON file remains only the data, without history or a journal.
 
 [Reaction comparison](reacting-to-data.md#kept-data-and-unsaved-starting-points)
 requires a later host reading and eligible revisions for each used carried kept
-dependency. A known older load, and unchanged later reads from it, cannot enter
-or replace the carried point. A genuine successor write can advance it; a saved
-newer failure take-back is a real change too. Unknown provenance starts only the
+dependency. A known older load cannot enter or replace the carried point. PR 365 ends the
+hold at that source's load if it has no due, or at its first loaded-record due
+check otherwise, then rebases/logs the reaction with no entry. Checks are single
+planning/admission turns, not waits for open external calls. Later real entries
+do not require a kept write. A saved newer failure take-back remains a real change. Unknown provenance starts only the
 affected reaction fresh with `its kept revision could not be established`; no
 baseline effect fires, and continuity is relinquished with that log. Never infer
 a saved revision from matching values or a fulfilled generic save promise.
@@ -270,16 +288,20 @@ For a kept source the deck does more than lay the change over the data:
 
 1. **At the press**, when the deck performs the action, it applies `change` to
    what is kept, holds the result and saves it, before handing the run to the
-   world. Every reader sees it at once, and it is durable from that moment.
+   world. Every reader sees it at once; durability follows a successful save.
 2. **If the run works**, nothing more happens. The change is already kept.
-3. **If the run fails, or is superseded in an exclusive group, before it has
-   written this kept source itself**, the deck takes the change back. It
-   writes the value from just before the press, unless something else wrote
-   the kept source in the meantime. In that case the later write is newer
-   truth and stays.
-4. **If the deck stops** (a push, a quit), nothing is taken back. The runtime
-   already ignores the outcome of runs once it has stopped
-   (`if (this.stopped) return` in `runtime.ts`). The press's change stays kept.
+3. **If the run fails or is superseded before its own write ends take-back**,
+   restore only changed top-level fields whose current values deeply equal
+   that run's expected values. Nested values restore whole. Equal later writes
+   can still be taken back; an exclusive group orders supersession before a
+   later press's write. There is no whole-value fallback. This is #347's
+   [field contract](due-work.md#field-take-back-is-retained).
+4. **Push detach is not final stop.** Failure during the remaining grace can
+   take back eligible fields and drain that save before release. The retirement
+   deadline's abort and an explicit final stop do not restore expectations just
+   to arrange retry. Late stopped-run outcomes only clean up. App quit promises
+   no callback, grace or completed restoration. What survives is what reached
+   storage, not a memory-only take-back.
 
 From a key's point of view this matches the overlay rule for fetched sources:
 shown from the press, gone if the action fails. The difference is that the
@@ -360,7 +382,7 @@ be what is kept.
 
 | Situation | `value` | `stale` | What else happens |
 | --- | --- | --- | --- |
-| Loading, the first milliseconds after mount | `undefined` | `false` | A `read` waits; a press's change applies once loaded |
+| Loading at mount or through push retirement and cleanup | `undefined` | `false` | A `read` waits; a press's change applies once loaded |
 | Never kept (no file) | `initial` | `false` | No file is written until the first write |
 | Loaded | what is kept | `false` | |
 | The file is not JSON, or its data is outside the shape | `initial` | `false` | Set aside and logged once (§6) |
@@ -402,6 +424,12 @@ value`). It renames the file to `<name>.set-aside.json`, replacing an earlier
 one, so a hand edit or the last value is not lost silently. The renaming
 happens at the first write, not at load, so a refused push changes nothing on
 disk.
+
+For live replacement, initial after a shape reset has a new successor revision,
+not the discarded file's saved revision. Reactions reading that reset start fresh
+with `its kept data was reset for a changed shape` in the reaction fresh-start
+form, with no baseline entry. Later valid writes enter normally; the ordinary
+shape warning remains. A reset is never passed off as an inherited saved value.
 
 There are no migrations, no version field and no `migrate` hook. A changed
 shape means a changed meaning, and the pre-1.0 rule is to replace rather than
@@ -799,12 +827,15 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
-No public API. The worker passes `kept: keptFiles(profileName)`, an internal
-`KeptStore` over the folder above, to `liveWorld`. The shell carries the
-retirement-time holder hand-over, covering-save drain and saved-revision
-provenance (§3) through the internal worker protocol. PROTOCOL excludes older
-shells that cannot enforce those boundaries, requiring a fresh install. No
-reaction or execution history is added to the data-only JSON representation.
+No authored API for hand-over. Slice B in the
+[due-work implementation plan](due-work.md#9-implementation-slices) owns
+retirement-time file access, covering-save reports and storage provenance for
+all kept-data decks, before and independently of the due API. Its kept-store/host
+protocol and PROTOCOL change carry those messages. PR 365 owns reaction detach,
+item/time/revision transfer and comparison, including the bounded rollback hold;
+it consumes B's storage receipts. C1 consumes both boundaries and adds due-only
+controls, without duplicating either protocol. Older incompatible shells need
+reinstall. The files still contain only data, not reaction/execution history.
 
 ### Elsewhere, when it lands
 

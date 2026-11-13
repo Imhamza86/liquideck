@@ -324,7 +324,9 @@ the reaction <name>: starting fresh on push: <reason>
 The reasons are `its reading changed`, `no matching predecessor reaction`,
 `the predecessor failed`, `the predecessor did not reply within its grace`,
 `its reading could not be established`, `no completed predecessor reading`,
-or `its kept revision could not be established`.
+`its kept revision could not be established`,
+`its kept data went back to an older saved revision`, or
+`its kept data was reset for a changed shape`.
 Do not include the item or source data in these lines. A normal first mount is
 not a failed push and needs no such warning. Fresh baselines fire nothing;
 these warnings do not claim that no entry was missed during a failed hand-over.
@@ -379,22 +381,46 @@ still follow ordinary readiness/first-report rules. A source no longer used by
 the candidate observation need not gate it. Do not fabricate revision evidence
 for a new branch of the same reading contract.
 
-An ineligible observation neither enters nor changes the carried item, time or
-revision map. Re-evaluation on a later beat cannot make the same old revision
-eligible. Once eligible, advance the whole point even for an equal item; a
-later defined different item enters once under the ordinary rule. A new focus
-written by the successor can enter normally. If B replays E from older U while
-carrying idle/E, the new write is eligible but its item is still idle: no second
-idle entry. If B is replaced before an eligible observation, it forwards the
-entire carried point unchanged, rather than its ignored old-load observation.
+An ineligible observation neither enters nor changes the point's item, time or
+revision map. It is held only through the one-time recovery boundary below.
+Eligible comparisons before that boundary advance the whole point, even for an
+equal item. An immediate E replay from older U equals carried idle and adds no
+entry. Another push before the boundary forwards the original point, not an ignored load or a new timestamp. After a
+fresh baseline has been established, only that newer point transfers; the old
+revision hold cannot be revived.
+
+**A known rollback has a finite comparison boundary.** For each used dependency
+proved older, a non-due source reaches it at load completion; a due source reaches
+it when its first check of the loaded record completes. That check is one normal
+planning/admission turn, including immediately applied replay writes and their
+reaction processing. A replay, nothing owed/future, empty plan, planning error,
+refusal or unavailable group completes it. An ordinary due wait or an open body
+keeps its own lifecycle but cannot extend the reaction hold. There is no wait
+for another source write, external body settlement, retry or future poll.
+
+At the boundary start the reaction fresh from its latest completed observation,
+with no entry, and log the older-saved-revision reason. If no candidate
+observation is complete, the next completed one establishes the baseline with
+no entry. Several already-known older used dependencies each finish their
+one-time boundary before one whole-reaction rebase/log. New dependencies and
+intervening changes cannot reset that hold. A future fetch may affect normal
+source readiness but cannot preserve the carried revision gate after rebasing.
+Subsequent real calendar/clock entries run without waiting for a kept write.
+An asynchronous replay write arriving later may now enter: the fresh-start log
+makes that lost continuity explicit rather than silently freezing the reaction.
+
+PR 365 owns the transfer, revision comparison and bounded rebase. C1 reports the
+first due-check completion when due is present; non-due recovery needs no due
+API. Slice B owns file retirement/drain and storage provenance, not this reaction
+state. No new authored callback or time limit is added to due admission.
 
 The [file hand-over](kept-sources.md#3-where-it-lives) follows retirement and the
 covering-save drain, sharing the one-second deadline from the first detach
-request. Already-dispatched due bodies can write their completion without
-parking before release; parked writes and new continuations stay refused.
+request. Active already-dispatched due bodies can write without parking before
+release; parked writes and new continuations stay refused.
 Saving E in time usually eliminates the rollback altogether. If a save fails
 and leaves a proven U revision older than the carried point, retain that proof
-and ignore U for comparison. Save failure does not by itself mean provenance
+and ignore U only through the bounded fresh-start boundary. Save failure does not by itself mean provenance
 is missing. A newer saved take-back, conversely, is eligible: an actual restored
 state is not a stale load.
 
@@ -409,9 +435,10 @@ Use completed candidate readings, or defer that baseline until its required
 loads complete. The baseline fires nothing. Late provenance cannot revise that
 fresh start, and subsequent changes enter normally. This fallback relinquishes
 continuity: a later due replay may enter again, with the named diagnostic. A
-known older revision instead follows the suppression rule, with no fresh warning.
-An unchanged kept dependency behind the point can delay otherwise useful clock
-or fetched entries indefinitely; no timeout silently promotes it.
+known older revision follows the bounded hold and then the older-revision
+fresh-start reason. A set-aside shape-invalid file starts at initial with a new
+successor revision and the shape-reset fresh reason, not the old saved revision.
+Baseline observations enter nothing; later normal changes still enter.
 
 #### Push walk on a 30-second source
 
@@ -442,13 +469,18 @@ precedes B's later kept load. Inspect both builds and subsequent unchanged beats
 | ---------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | E saved before hand-over                 | B loads E/r1                                                                         | No reverse focusing or second idle entry. A idle once, B zero; no owed end to replay.                                                                                 |
 | E was queued behind U in core            | Drain issues E while A still holds files and completes it in time                    | B loads E/r1, with no due replay or reaction entry. Commitment does not refuse the save.                                                                              |
-| E save fails; older revision proved      | B loads U/r0, with valid saved-revision provenance                                   | Ignore load and later unchanged beats. Replay E is a new B write but equals carried idle: A idle once, B zero. Storage failure logs; no fresh warning.                |
-| Issued E save reaches the drain deadline | Host logs the exact deadline line; bounded cleanup leaves U/r0 with valid provenance | Same rollback suppression and single total idle entry. If cleanup cannot establish the saved revision, use the unknown-provenance row instead. No extra save grace.   |
+| E save fails; older revision proved      | B loads U/r0 with valid provenance                                                   | Suppress load; first check replays E: A idle once, B zero. Then rebase/log older revision. Later normal changes enter without another kept write.                     |
+| Issued E save reaches the drain deadline | Host deadline warning; B loads proven U/r0                                           | Suppress through first check, then rebase/log. Unconfirmed revocation or revision instead uses unknown fallback. No extra grace.                                      |
 | Real failure take-back saved             | After idle/r1, A fails and restores U/r2; covering save succeeds                     | B's later U/r2 load is a genuine newer change and may enter focusing once. This is not suppressed as rollback to r0.                                                  |
-| Genuine successor focus                  | After rollback suppression/replay, B applies a new focus write                       | Focusing enters once, then idle once at its later end. Revision suppression cannot disable future real entries.                                                       |
-| Several kept dependencies                | One dependency remains older than the carried revision; the others are current       | No comparison or point update, even if a fetched item or clock changes. After every used carried dependency qualifies, compare the latest completed observation once. |
-| Another push while B is behind           | B loaded r0 but still carries A's idle/T/r1                                          | C receives the original point and revisions, not B's ignored focusing/load time. Its older load/unchanged beats also enter nothing.                                   |
+| Genuine successor focus                  | B has rebased after its first loaded-record check                                    | New focus enters focusing once, then idle at its later end; no old kept-write condition survives the rebase.                                                          |
+| Several kept dependencies                | Calendar plus non-due DND/r2, carried DND/r3                                         | At DND load, fresh baseline and older-revision log, no entry. A later meeting enters once. No toggle is needed to restore future calendar reactions.                  |
+| Another push while B is behind           | B carries idle/T/r1 before its first-check boundary                                  | Forward the point; C's first check rebases/logs once. If B already rebased, C receives that fresh point and never revives the old hold.                               |
 | Missing saved-revision provenance        | Loaded value cannot be tied to a saved revision                                      | Fresh baseline with the kept-revision reason, no baseline entry; late receipt ignored. A later due replay may enter idle again: continuity fallback is explicit.      |
+| Non-due source alone                     | A kept preference loads r2 while its point used r3                                   | Rebase at load, no entry, older-revision reason once. A later real preference or clock change enters normally.                                                        |
+| Due check fails, refuses or does nothing | Older record: error/refusal, future/none, empty plan, waiting group or open body     | First-check turn completes and rebases/logs regardless. Due wait/body remains owned; later body failure cannot freeze future calendar/clock entries.                  |
+| Several older kept sources               | Non-due load plus due-source first check complete in their one-time boundaries       | After both required boundaries, one whole-reaction fresh baseline/log. Later calendar entry runs once; no new wait is acquired and no external call extends recovery. |
+| Shape invalid on successor               | File set aside; initial has a new successor revision                                 | Shape warning plus shape-reset fresh reason, no entry for initial; no borrowed predecessor revision. A later valid write enters normally.                             |
+| Unconfirmed old writer                   | Release request exceeds two seconds or failed-worker native join exceeds ten seconds | Hand over with the host unconfirmed-release line and unknown-revision fresh fallback. A late old save can still overwrite; no exclusive-writer proof.                 |
 
 The drain diagnostic is
 `kept data: save drain reached the retirement deadline; some accepted changes may not have been saved`.
@@ -851,10 +883,11 @@ No new type member. The changed meanings:
 
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
-No reaction-authoring member is added for hand-over. The worker protocol
-carries the detach request/reply with reading identities, items, host reading
+PR 365 owns reaction hand-over; it adds no authoring member for it. Its worker
+protocol carries the detach request/reply with reading identities, items, host reading
 times and per-kept-source revisions, then candidate commit against that transfer
-(§4). File hand-over supplies generation-bound saved-revision provenance. The host lifecycle
+(§4). B supplies generation-bound saved-revision provenance and retirement/drain;
+PR 365 consumes it without duplicating that storage protocol. The host lifecycle
 must preserve that ordering and reject late replies. The protocol version must
 exclude a shell that cannot carry the transfer. Standalone commit without a
 predecessor uses ordinary fresh baselines. Due work shares the commitment
@@ -924,9 +957,9 @@ reads without another settlement permit. The simulator uses the same core entry 
 9. **Retrying a failed reaction.** *Recommendation:* no. A reaction is done
    once its effects are performed, whatever their runs do, as a tap is. The
    failure is logged, and the deck shows the light's real data.
-The push contract uses item/time plus kept revisions, with the fresh fallback
-and multi-dependency delay described in §4. Retirement/save-drain timing and
-already-dispatched completion writes compose with that comparison; they are
+The push contract uses item/time plus kept revisions, with the bounded recovery
+and named fresh fallbacks described in §4. Retirement/save-drain timing and
+writes from already-dispatched bodies compose with that comparison; they are
 not additional open questions about the reaction API.
 
 ## Limits
@@ -949,8 +982,9 @@ not additional open questions about the reaction API.
   state that neither build ever observed. These are prospective assertions,
   not a live hand-over measurement. Revision-qualified comparison suppresses
   proven rollback loads and their unchanged beats. Missing provenance starts
-  fresh and gives up continuity; a behind kept dependency can defer other entries
-  until a genuine change makes comparison eligible.
+  fresh and gives up continuity. A proven rollback holds only through load or
+  the first due-check turn, then starts fresh/logged; later entries do not depend
+  on another kept write. An asynchronous replay can enter after that rebase.
 - **Builds on unbuilt designs.** Kept sources and due work are designed but
   not yet on `main`. The kept-source load, the commitment signal and the walk
   rule (§5) must be checked again against what they become.

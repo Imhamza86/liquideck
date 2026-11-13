@@ -258,7 +258,7 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
 separates processed detach and acknowledgement commitment from later kept-file
 access. Predecessor accepted work keeps its remaining grace; covering saves,
 including queued/coalesced core saves, drain within the same one-second deadline.
-An already-dispatched due body may apply its completion write without waiting
+An active already-dispatched due body may write without waiting
 before release. Parked writes, new due admissions and continuations stay refused.
 Only after retirement/drain does the successor load kept data and consider due
 admission; no separate settlement permit exists. Saved snooze, take-back and
@@ -574,10 +574,11 @@ No new member. The changed meanings:
 
 No authored deck member for ownership. The later
 [due-work protocol proposal](due-work.md#8-proposed-public-api) requires
-predecessor due disablement at processed detach, retirement/save-drain file
-ownership and reaction revision transfer in the plugin worker protocol.
+B's retirement/save-drain ownership and PR 365's reaction revision transfer
+with bounded rollback recovery. C1 reuses both and disables due at processed
+detach; it does not duplicate their plugin protocols.
 Successor kept reads imply predecessor retirement, so there is no due-only
-settlement receipt. Completion writes belong to already-dispatched bodies;
+settlement receipt. Writes in grace belong to active already-dispatched bodies;
 this does not enable new due admissions, parked writes or continuations.
 
 ### Elsewhere, when it lands
