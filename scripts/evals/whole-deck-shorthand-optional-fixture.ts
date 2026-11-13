@@ -2,7 +2,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { loadDeck } from "../fixtures/load-deck.ts";
 import { entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
 import { createWholeDeckFixture } from "./whole-deck-fixture.ts";
 
@@ -37,12 +36,10 @@ export async function rewriteDeclaration(fixture: OptionalFixture, entry: Record
 }
 
 /**
- * Load valid public handles before planting invalid syntax, so rejection belongs to admission.
+ * Plant declaration syntax after the test has loaded valid public handles, so rejection belongs to admission.
  * @internal
  */
-export async function shorthandFixture(form: "default" | "kept", binding?: string, tail = "", property = "shape,") {
-  const fixture = await expressivenessFixture(form);
-  const loaded = await loadDeck(fixture.project, join(fixture.dir, "baseline.mjs"));
+export async function shorthandFixture(fixture: OptionalFixture, form: "default" | "kept", binding?: string, tail = "", property = "shape,") {
   const entry = entries(fixture.raw).find((entry) => entry["name"] === (form === "kept" ? "memory" : "fixture-settings"));
   if (entry === undefined) throw new Error("Synthetic shorthand source missing.");
   const old = String(object(entry["declaration"])["quote"]);
@@ -50,7 +47,7 @@ export async function shorthandFixture(form: "default" | "kept", binding?: strin
   // The kept declaration uses spaced literal syntax; replace that authored form too.
   const keptQuote = form === "kept" ? old.replace('shape: { count: "integer", label: "string" }', property.replace(/,$/, "")) : quote;
   const text = await rewriteDeclaration(fixture, entry, keptQuote, `${binding ?? `const shape = ${JSON.stringify(entry["shape"])} as const;`}\n`, `\n${tail}`);
-  return { ...fixture, loaded, entry, text };
+  return { ...fixture, entry, text };
 }
 
 /**
@@ -68,6 +65,5 @@ export async function optionalFieldFixture() {
   }));
   entry["plan"] = { value: { op: "record", fields }, omitted: [], counts: [] };
   await writeFile(fixture.mappingFile, JSON.stringify(fixture.raw));
-  const loaded = await loadDeck(fixture.project, join(fixture.dir, "optional.mjs"));
-  return { ...fixture, entry, fields, loaded };
+  return { ...fixture, entry, fields };
 }

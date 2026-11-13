@@ -9,7 +9,7 @@ import * as declaredData from "./whole-deck-data.ts";
 import { entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
 import { mappedWholeDeckReport, readWholeDeckMapping, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
 import { observeWholeDeckQuestions } from "./whole-deck-observer.ts";
-import { optionalFieldFixture, rewriteDeclaration, shorthandFixture } from "./whole-deck-shorthand-optional-fixture.ts";
+import { optionalFieldFixture as optionalFieldData, rewriteDeclaration, shorthandFixture as shorthandDeclaration } from "./whole-deck-shorthand-optional-fixture.ts";
 import { parseTranslationPlan, translateReport } from "./whole-deck-translation.ts";
 import { inScoringZone } from "./truth.ts";
 import { decodeValue, encodeValue } from "./wire.ts";
@@ -17,6 +17,20 @@ import { decodeValue, encodeValue } from "./wire.ts";
 /** Unit translations share an inert clock; their expected fields come from the specified raw inputs. */
 const CLOCK = { start: new Date(0), report: new Date(0) };
 afterEach(() => { vi.restoreAllMocks(); });
+
+/** Tests own consumer loading; valid handles must precede deliberately invalid declaration edits. */
+async function shorthandFixture(form: "default" | "kept", binding?: string, tail = "", property = "shape,") {
+  const fixture = await expressivenessFixture(form);
+  const loaded = await loadDeck(fixture.project, join(fixture.dir, "baseline.mjs"));
+  return { ...await shorthandDeclaration(fixture, form, binding, tail, property), loaded };
+}
+
+/** Optional report data is authored before the test loads its public consumer. */
+async function optionalFieldFixture() {
+  const fixture = await optionalFieldData();
+  const loaded = await loadDeck(fixture.project, join(fixture.dir, "optional.mjs"));
+  return { ...fixture, loaded };
+}
 
 describe("source declaration shorthand", () => {
   it("admits shorthand shape with the framework default cadence", async () => {
