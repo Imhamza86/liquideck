@@ -1,6 +1,6 @@
 /** Plain-data messages across the worker boundary. No deck marker or SDK object crosses it. */
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import type { ReactionHistory } from "@liquideck/core";
+import type { ReactionHistory, ReactionHistoryUnavailableCause } from "@liquideck/core";
 import type { ConsoleLevel } from "../deck-console.js";
 
 /** Event delivery preserves the seam's method-specific arguments.
@@ -32,7 +32,7 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly handover: [history?: ReactionHistory] | [history: undefined, unavailable: "failed" | "timeout"] } | { readonly type: "detach" | "hold" | "release" | "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory | undefined } | { readonly type: "commitWithoutHistory"; readonly cause: ReactionHistoryUnavailableCause } | { readonly type: "detach" | "hold" | "release" | "stop" };
 /** What the shell starts a deck worker with, as its `workerData`: the profile
  * name the shell checked against the build, which keys the folder the deck's
  * kept data lives in.

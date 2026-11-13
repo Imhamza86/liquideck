@@ -67,5 +67,36 @@ it.each(["name", "shape", "kind"])("changes the reading identity when a source's
   expect(before).toBeDefined(); expect(after).not.toBe(before);
 });
 it("preserves the reading identity when only source transport changes", async () => {
-  expect(await contractIdentity("defineSource", "count", '{n:"integer"}', "2")).toBe(await contractIdentity("defineSource", "count", '{n:"integer"}'));
+  const before = await contractIdentity("defineSource", "count", '{n:"integer"}');
+  expect(before).toBeDefined();
+  expect(await contractIdentity("defineSource", "count", '{n:"integer"}', "2")).toBe(before);
+});
+
+/** Inspect source syntax in an isolated author project without evaluating it. */
+async function authoredIdentity(declarations: string, read = "view.data(source).value") {
+  const root = await mkdtemp(join(new URL("../../../../scratch/", import.meta.url).pathname, "authored-identity-"));
+  cleanup.push(root);
+  const path = join(root, "deck.ts");
+  await writeFile(path, `import { reaction, defineSource, defineFeed, defineKeptSource } from '@liquideck/core';
+    ${declarations}
+    export const mode = reaction({name:'mode', read:view=>${read}, enter:[]});`);
+  return readingIdentities(path).stamp(path)?.match(/liquideck\.reaction-reading\*\/\s+"([a-f0-9]+)"/u)?.[1];
+}
+
+it.each(["shape shorthand", "captured shorthand", "wrapper", "computed", "feed capacity", "kept initial", "spread"])("includes the meaning of %s in the reading", async variant => {
+  const declaration = (value: number) => {
+    switch (variant) {
+      case "shape shorthand": return `const shape = {n:"${value === 1 ? "integer" : "number"}"} as const; const source = defineSource({name:"count", shape, fetch:async()=>({n:0})});`;
+      case "captured shorthand": return `const limit = ${String(value)}; const over = (data)=>data.limit; const source = {}; `;
+      case "wrapper": return `const wrap = (spec) => defineSource({...spec, shape:{n:"${value === 1 ? "integer" : "number"}"}, fetch:async()=>({n:0})}); const source = wrap({name:"count",shape:{n:"integer"}});`;
+      case "computed": return `const source = defineSource({name:"count", ["shape"]:{n:"${value === 1 ? "integer" : "number"}"}, fetch:async()=>({n:0})});`;
+      case "feed capacity": return `const source = defineFeed({name:"feed",shape:{n:"integer"},keep:${String(value)},connect:async()=>{}});`;
+      case "kept initial": return `const source = defineKeptSource({name:"held",shape:{n:"integer"},initial:{n:${String(value)}}});`;
+      default: return `const spec={name:"count",shape:{n:"${value === 1 ? "integer" : "number"}"},fetch:async()=>({n:0})}; const source = defineSource({...spec});`;
+    }
+  };
+  const read = variant === "captured shorthand" ? "over({limit})" : undefined;
+  const before = await authoredIdentity(declaration(1), read);
+  const after = await authoredIdentity(declaration(2), read);
+  expect(before).toBeDefined(); expect(after).toBeDefined(); expect(after).not.toBe(before);
 });

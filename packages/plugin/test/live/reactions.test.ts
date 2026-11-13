@@ -112,7 +112,7 @@ import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSourc
 if (parentPort) {
   parentPort.on("message", message => {
     if (message.type === "hold") console.info("HOLD:" + ${JSON.stringify(label)});
-    if (message.type === "commit") console.info("COMMIT:" + ${JSON.stringify(label)});
+    if (message.type === "commit" || message.type === "commitWithoutHistory") console.info("COMMIT:" + ${JSON.stringify(label)});
     if (message.type === "event" && message.method === "keyUp") console.info("INPUT:" + ${JSON.stringify(label)});
   });
   const post = parentPort.postMessage.bind(parentPort);
@@ -565,12 +565,11 @@ it("preserves accepted navigation during replay without sending predecessor pict
 
 
 it("starts and replaces a polled reading without a push warning", async () => {
-  const kept = false;
   const p = await project();
-  await writeFile(p.deckModule, source("old", p.input, p.output, { kept }));
+  await writeFile(p.deckModule, source("old", p.input, p.output));
   const current = await start(p);
   expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
-  await writeFile(p.deckModule, source("candidate", p.input, p.output, { kept }));
+  await writeFile(p.deckModule, source("candidate", p.input, p.output));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
   await until(() => { expect(current.logs).toContain("[info] HOLD:candidate"); expect(current.shows("candidate on")).toBe(true); });
   expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
@@ -635,7 +634,9 @@ it("serializes two pushes behind the predecessor reply and carries the intermedi
 it("carries unwritten kept data from a cold shell into its first replacement", async () => {
   const p = await project();
   await writeFile(p.deckModule, source("old", p.input, p.output, { kept: true }));
-  const current = await start(p); const boundary = current.logs.length;
+  const current = await start(p);
+  expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
+  const boundary = current.logs.length;
   await writeFile(p.deckModule, source("candidate", p.input, p.output, { kept: true }));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
   await until(() => { expect(current.logs).toContain("[info] HOLD:candidate"); expect(current.shows("candidate on")).toBe(true); });

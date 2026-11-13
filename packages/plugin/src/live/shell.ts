@@ -19,7 +19,7 @@ import { renameSync, watch } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { MountedDeck, ReactionHistory } from "@liquideck/core";
+import type { ReactionHistoryUnavailableCause, ReactionHistory } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
@@ -182,21 +182,36 @@ class DeckWorker {
   /** Send only seam data, never an SDK object or a core marker. */
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
-  /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership. */
-  commit(...handover: Parameters<MountedDeck["commit"]>): void {
+  /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership.
+   * @param history - Detached predecessor token, omitted on a first mount.
+   * @returns Nothing.
+   */
+  commit(history?: ReactionHistory): void {
     if (!this.healthy) return;
-    try { this.send({ type: "commit", handover }); }
+    try { this.send({ type: "commit", history }); }
+    catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /** Start fresh after an unavailable predecessor.
+   * @param cause - Failed predecessor or unanswered detach request.
+   * @returns Nothing.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void {
+    if (!this.healthy) return;
+    try { this.send({ type: "commitWithoutHistory", cause }); }
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
   }
 
   /**
    * Obtain the predecessor frontier within its existing grace. Shutdown cancels
    * this wait so retirement never depends on a reply from a worker being disposed.
+   * @param shutdown - Cancels history transfer during shell shutdown.
+   * @returns Detached history or the cause of its absence.
    */
-  async detach(shutdown: AbortSignal): Promise<Parameters<MountedDeck["commit"]>> {
-    if (!this.healthy) return [undefined, "failed"];
+  async detach(shutdown: AbortSignal): Promise<ReactionHistory | ReactionHistoryUnavailableCause> {
+    if (!this.healthy) return "failed";
     return new Promise(resolve => {
-      const end = (handover: Parameters<MountedDeck["commit"]>): void => {
+      const end = (handover: ReactionHistory | ReactionHistoryUnavailableCause): void => {
         if (this.detached === undefined) return;
         clearTimeout(deadline);
         shutdown.removeEventListener("abort", cancelled);
@@ -205,10 +220,10 @@ class DeckWorker {
       };
       const deadline = setTimeout(() => {
         this.log("The replaced deck did not answer detachment within its grace; successor reactions are starting fresh.");
-        end([undefined, "timeout"]);
+        end("timeout");
       }, RUN_SETTLE_MS);
-      const cancelled = (): void => { end([undefined, "failed"]); };
-      this.detached = { take: history => { end([history]); }, fail: cancelled };
+      const cancelled = (): void => { end("failed"); };
+      this.detached = { take: history => { end(history); }, fail: cancelled };
       shutdown.addEventListener("abort", cancelled, { once: true });
       if (shutdown.aborted) { cancelled(); return; }
       try { this.send({ type: "detach" }); }
@@ -934,8 +949,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           // regardless.
           // Absence is a cold start. A failed generation is a push without
           // trusted history and must not poison a new load's provenance.
-          const history = previous === undefined ? Promise.resolve<Parameters<MountedDeck["commit"]>>([])
-            : previous.healthy ? previous.detach(shutdown.signal) : Promise.resolve<Parameters<MountedDeck["commit"]>>([undefined, "failed"]);
+          const history = previous === undefined ? Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause | undefined>(undefined)
+            : previous.healthy ? previous.detach(shutdown.signal) : Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause>("failed");
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
           const pending = { worker: mounting, inputs: stage.inputs };
           committing = pending;
@@ -945,7 +960,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
               if (committing === pending) committing = undefined;
               return;
             }
-            mounting.commit(...handover);
+            if (typeof handover === "string") mounting.commitWithoutHistory(handover);
+            else mounting.commit(handover);
             for (const event of pending.inputs) mounting.send(event);
             if (committing === pending) committing = undefined;
           });

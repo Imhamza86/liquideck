@@ -69,7 +69,8 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
-  else if (message.type === "commit") hosted?.commit(...message.handover);
+  else if (message.type === "commit") hosted?.commit(message.history);
+  else if (message.type === "commitWithoutHistory") hosted?.commitWithoutHistory(message.cause);
   else if (message.type === "detach") {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its history." });
     else send({ type: "detached", history: hosted.detach() });

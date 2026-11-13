@@ -114,6 +114,8 @@ it("returns the core's opaque history and forwards the identical token at commit
   candidate.commit(history);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy is inspected, never invoked without its receiver
   expect(after?.type === "return" ? vi.mocked(after.value.commit).mock.calls.at(-1)?.[0] : undefined).toBe(history);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- inspect the spy without invoking its receiver
+  expect(after?.type === "return" ? vi.mocked(after.value.commit).mock.calls.at(-1) : undefined).toHaveLength(1);
   time.advance(125); await setImmediate();
   expect(fired).toEqual([1]);
   value = 2; time.advance(125); await setImmediate(); expect(fired).toEqual([1, 2]);

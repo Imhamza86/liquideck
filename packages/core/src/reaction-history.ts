@@ -16,6 +16,15 @@ export interface ReactionHistory {
 }
 
 /**
+ * Why a host could not obtain detached predecessor history.
+ * `failed` identifies a failed predecessor; `timeout` identifies an unanswered
+ * detach request after its grace.
+ *
+ * @public
+ */
+export type ReactionHistoryUnavailableCause = "failed" | "timeout";
+
+/**
  * One applied operation on a kept source. The final lineage member identifies
  * its owning mounted build; successors retain ancestors and append their own
  * identity. Revision zero is the initial load; every applied write, including
@@ -72,8 +81,8 @@ export interface ReactionReading {
   readonly item: string | number | undefined;
   /** Time of this observation on the shared reading clock. */
   readonly at: number;
-  /** Consulted sources dated by their successful reports; undefined times mean no report. */
-  readonly sources: readonly { readonly name: string; readonly at: number | undefined }[];
+  /** Each consulted report's own time and value identity, independent of later deliveries; undefined means no report. */
+  readonly sources: readonly { readonly name: string; readonly at: number | undefined; readonly digest: string | undefined }[];
   /** Applied revision actually used by each kept dependency in this reading. */
   readonly kept: readonly { readonly name: string; readonly revision: KeptRevision | undefined }[];
 }
@@ -97,7 +106,7 @@ export interface SourceReport {
   readonly name: string;
   /** Shared-clock time of the successful report. */
   readonly at: number;
-  /** SHA-256 of canonical reported data, excluding feed delivery stamps. */
+  /** SHA-256 of the polled value or latest retained feed event; local feed stamps are excluded. */
   readonly digest: string;
 }
 
@@ -122,7 +131,7 @@ function validSnapshot(value: unknown): value is ReactionSnapshot {
   const definition = (part: unknown): boolean => named(part) && typeof part["reading"] === "string";
   const point = (part: unknown): boolean => named(part) && definition(part) && finite(part["at"])
     && (part["item"] === undefined || typeof part["item"] === "string" || typeof part["item"] === "number")
-    && Array.isArray(part["sources"]) && part["sources"].every(source => named(source) && (source["at"] === undefined || finite(source["at"])))
+    && Array.isArray(part["sources"]) && part["sources"].every(source => named(source) && (source["at"] === undefined || finite(source["at"])) && (source["digest"] === undefined || (typeof source["digest"] === "string" && /^[a-f0-9]{64}$/u.test(source["digest"]))))
     && Array.isArray(part["kept"]) && part["kept"].every(source => named(source) && revision(source["revision"]));
   return Array.isArray(value["reactions"]) && value["reactions"].every(definition)
     && Array.isArray(value["readings"]) && value["readings"].every(point)

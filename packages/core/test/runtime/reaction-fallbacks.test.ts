@@ -21,7 +21,7 @@ it.each(["failed", "timeout"] as const)("takes a cold provenance root when prede
   const source = defineKeptSource({ name: "fallback", shape: { n: "integer" }, initial: { n: 0 } });
   const logs: string[] = [];
   const mounted = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "fallback", read: view => view.data(source).value?.n, enter: [] })] }), { at: MONDAY, committed: false, world: recordingWorld().world, log: line => { logs.push(line); } });
-  mounted.commit(undefined, unavailable); await flush();
+  mounted.commitWithoutHistory(unavailable); await flush();
   const reason = unavailable === "failed" ? "the predecessor failed" : "the predecessor did not reply within its grace";
   expect(logs).toEqual([`the reaction fallback: starting fresh on push: ${reason}`]);
   expect(snapshotOf(mounted.detach()).kept[0]?.held?.revision).toBe(0);

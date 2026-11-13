@@ -213,8 +213,10 @@ it("retains the inherited point when a failed refresh changes the branch after c
   const b = mountDeck(definition, { at: new Date(now), committed: false, readingTime: () => now, world: { ...bWorld.world, fetch: (s, r) => failNext ? Promise.reject(new Error("sentinel focus unavailable")) : bWorld.world.fetch(s, r) }, log: line => { logs.push(line); } });
   bWorld.answer(focus, { running: true }); await flush();            // A usable observation has already satisfied the report floor.
   now = T0 + 35_000; failNext = true; b.advanceTo(new Date(now)); await flush(); // Failure changes the branch without supplying baseline data.
-  now = T0 + 36_000; b.commit(a.detach()); await flush();
+  now = T0 + 36_000; const history=a.detach(); b.commit(history); await flush();
   // The earlier usable observation cannot license a baseline for this failed branch.
   expect(logs.filter(line => line.includes("starting fresh"))).toEqual([]);
+  expect(snapshotOf(b.detach()).readings).toEqual(snapshotOf(history).readings);
+  expect(marks(bWorld)).toEqual([]);
   a.stop(); b.stop();
 });

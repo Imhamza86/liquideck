@@ -59,7 +59,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
+import { historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
 import { doFollowOn, doPayload, doTarget, isNothing, type ActionTarget, type DoTarget, type GroupInternals, type Nothing, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
@@ -157,6 +157,8 @@ export interface MountOptions {
    *   `the reaction <name>: entered again within one event; not performed`;
    * - a withheld replacement reading, once per reaction and source on a push:
    *   `the reaction <name>: waiting on push: <source> has not caught up`;
+   * - an unknown unavailable-history cause:
+   *   `Unavailable reaction history cause was not recognised; treating it as failed.`;
    * - an unrecognised history token:
    *   `Reaction history was not recognised; successor reactions are starting fresh.`;
    * - a reaction taking a fresh baseline during replacement:
@@ -336,8 +338,13 @@ export interface MountedDeck {
    * including sources outside a reaction's last branch. A consulted source meets
    * its floor with a report at least as recent, or an equal canonical value digest.
    * Only digests cross the boundary; feed delivery stamps are excluded.
-   * Each met floor clears, and a successful comparison or fresh baseline ends
-   * the hand-over's remaining floors. A withheld reaction logs once per source.
+   * A comparison ends observation-time ordering. Each source's floor remains
+   * until that source catches up or the reaction starts fresh, including across
+   * later pushes. A withheld reaction logs once per source.
+   * A feed meets its floor when it retains the predecessor's latest event, or
+   * its report time meets the floor. New connections retain only events received
+   * by that connection; whole-list reads can therefore see fewer events after a
+   * push. Local event receipt timestamps and counters do not identify the event.
    * Equal cached data remains usable when a refresh fails; differing cached data
    * waits for the next successful report.
    * UI changes and writes cannot advance another source's reports or bypass a
@@ -389,14 +396,27 @@ export interface MountedDeck {
    * On a deck mounted committed, already committed, detached or stopped,
    * this does nothing.
    *
+   * The host must withhold a successor's kept-data reads until the
+   * predecessor's outstanding saves have drained. Detachment alone does not
+   * establish that storage boundary.
    * An unrecognised token is logged and treated as a failed predecessor.
    *
-   * @param handover - Pass the unchanged token from `detach()`. Without a
-   * token, pass `undefined, "failed"` or `undefined, "timeout"` to explain
-   * unavailable history. Omit all arguments for a first mount or reinstall.
+   * @param history - The predecessor's unchanged `detach()` token. Omit for
+   * a first mount or reinstall; use `commitWithoutHistory` for a missing reply.
    * @returns Nothing.
    */
-  commit(...handover: [history?: ReactionHistory] | [history: undefined, unavailable: "failed" | "timeout"]): void;
+  commit(history?: ReactionHistory): void;
+  /**
+   * Begin reacting when the predecessor could not supply history. Each reaction
+   * establishes a fresh baseline under the named cause, once its reads succeed.
+   * Uses the storage precondition of {@link MountedDeck.commit}. Already
+   * committed, detached or stopped mounts ignore this call.
+   * An unknown cause is logged and treated as `failed`.
+   *
+   * @param cause - Failed predecessor or unanswered detach request.
+   * @returns Nothing.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
    * Retire this deck's reactions without aborting its open runs. It reads
    * no more reactions and starts no `whenWorked` follow-ons; a suppressed
@@ -404,6 +424,8 @@ export interface MountedDeck {
    * Results of already-requested runs and presses already admitted but
    * waiting for kept data continue normally until `stop`. Input and `perform`
    * still admit new explicit work: the surface must stop routing input here.
+   * Carries every unresolved source report floor and each source's latest
+   * successful report evidence alongside reaction observations.
    * Returns each reaction's last eligible reading and every discovered or inherited kept
    * source's held and latest confirmed saved revision. An ignored observation
    * cannot replace an inherited point, even across another push before load.
@@ -412,8 +434,9 @@ export interface MountedDeck {
    * its own revision-zero root as both held and saved. A source with no inherited
    * evidence and no successful load is reported explicitly
    * with unknown revisions, including when no source object was read here.
-   * The report describes detach time; it neither drains saves nor proves
-   * retirement-time storage ownership or the result of later file operations.
+   * The host must delay a successor's kept-data reads until this predecessor's
+   * saves have drained. This token describes detach time and does not drain saves
+   * or establish that storage boundary.
    *
    * Detachment is permanent: `commit` cannot resume it. Repeated calls,
    * including after `stop`, return the same history. A retiring surface
@@ -693,14 +716,28 @@ interface ReactionEntry {
   last: ReactionReading | undefined;
   /** Ignore stale candidate observations until this inherited reading time is passed. */
   inherited: ReactionReading | undefined;
-  /** Unmet report floors exist only during this reaction's hand-over. */
+  /** Outstanding source floors survive independently of inherited reading-time ordering. */
   frontier: Map<string, SourceReport> | undefined;
   /** One wait diagnostic per source and reaction for this push. */
   waiting: Set<string>;
 }
 
+/** Successful report contents remain available to every observation that read them. */
+interface ReportValue {
+  /** Validated source data before expected overlays. */
+  readonly value: unknown;
+  /** Feed stamps describe local delivery and are excluded from cross-connection identity. */
+  readonly feed: boolean;
+  /** Latest-event or polled-value digest, filled only at a replacement seam. */
+  digest: string | undefined;
+  /** Retained event digests are needed only when a feed must satisfy a floor. */
+  events: readonly string[] | undefined;
+}
+
 /** Candidate-only provenance; a clock tick must not make cached source data newer. */
 interface CandidateReading extends ReactionReading {
+  /** Lazy fingerprints belong to this observation's captured reports. */
+  readonly sources: readonly (ReactionReading["sources"][number] & { readonly events: readonly string[] | undefined })[];
   /** Every consulted read supplied usable data; failures cannot provide a comparison point. */
   readonly complete: boolean;
   /** Reads have supplied data or failed, enough to identify dependencies omitted by this branch. */
@@ -723,8 +760,8 @@ interface SourceState {
   reported: boolean;
   /** Host-clock time of the latest successful report, independent of drawing or stale flags. */
   reportedAt: number | undefined;
-  /** Fingerprint captured at the last successful report, never from an expected overlay. */
-  reportDigest: string | undefined;
+  /** Immutable report evidence retained by observations; fingerprints are computed only at a push seam. */
+  report: ReportValue | undefined;
   stale: boolean;
   /**
    * The reason the source's last failure was logged, while it is failing;
@@ -1512,17 +1549,36 @@ class Running {
     this.retryReports.add(source.source);
     source.reportedAt = this.readingTime();
     if (sourceInternals(source.source).kind !== "kept") {
-      // A feed's local receipt time and counter are transport metadata. Keep
-      // event order and authored fields, which identify its retained data.
-      const value = sourceInternals(source.source).kind === "feed" && Array.isArray(source.value)
-        ? source.value.map((event: unknown) => event !== null && typeof event === "object"
-          ? Object.fromEntries(Object.entries(event).filter(([key]) => key !== "at" && key !== "seq")) : event)
-        : source.value;
-      source.reportDigest = reportDigest(value);
+      source.report = { value: source.value, feed: sourceInternals(source.source).kind === "feed", digest: undefined, events: undefined };
     }
     if (source.reported) return;
     source.reported = true;
     this.firstReports.add(source.source);
+  }
+
+  /** Strip the runtime's receipt metadata while retaining authored event fields. */
+  private eventValue(event: unknown): unknown {
+    return event !== null && typeof event === "object"
+      ? Object.fromEntries(Object.entries(event).filter(([key]) => key !== "at" && key !== "seq")) : event;
+  }
+
+  /** Memoise a report's identity only when detachment or a floor needs it. */
+  private fingerprint(report: ReportValue): string {
+    if (report.digest === undefined) {
+      const value = report.feed && Array.isArray(report.value) ? this.eventValue(report.value.at(-1)) : report.value;
+      report.digest = reportDigest(value);
+    }
+    return report.digest;
+  }
+
+  /** Any retained occurrence of the predecessor's latest event proves feed catch-up. */
+  private eventFingerprints(report: ReportValue): readonly string[] {
+    if (report.events === undefined) {
+      const events: readonly unknown[] = Array.isArray(report.value) ? report.value : [];
+      report.events = events.map((event, index) =>
+        index === events.length - 1 ? this.fingerprint(report) : reportDigest(this.eventValue(event)));
+    }
+    return report.events;
   }
 
   /** Bind a loaded value only to settled saved evidence from the same source. */
@@ -1559,12 +1615,34 @@ class Running {
     return entry.reading === prior.reading;
   }
 
-  /** Continue only matching history after the predecessor's observation frontier. */
-  private commit(...handover: Parameters<MountedDeck["commit"]>): void {
-    const history = handover[0];
-    // The typed API forbids a cause beside a token. Preserve valid history
-    // even if an untyped host nevertheless supplies both arguments.
-    let unavailable = history === undefined ? handover[1] : undefined;
+  /** Continue only matching history after the predecessor's observation frontier.
+   * @param history - Unchanged detached token, omitted for a first mount.
+   * @returns Nothing.
+   */
+  private commit(history?: ReactionHistory): void {
+    this.commitHistory(history);
+  }
+
+  /** A host reports a missing predecessor separately from a detached token.
+   * @param cause - Failed predecessor or unanswered detach request.
+   * @returns Nothing.
+   */
+  private commitWithoutHistory(cause: unknown): void {
+    if (this.stopped || this.detached || this.committed) return;
+    if (cause !== "failed" && cause !== "timeout") {
+      this.log("Unavailable reaction history cause was not recognised; treating it as failed.");
+      this.commitHistory(undefined, "failed");
+      return;
+    }
+    this.commitHistory(undefined, cause);
+  }
+
+  /** Validate and install one history boundary before enabling reaction entries.
+   * @param history - Unchanged detached token, if available.
+   * @param unavailable - Host-reported absence, validated by the boundary method.
+   * @returns Nothing.
+   */
+  private commitHistory(history?: ReactionHistory, unavailable?: ReactionHistoryUnavailableCause): void {
     if (this.stopped || this.detached || this.committed) return;
     const snapshot = history === undefined ? undefined : decodeHistory(history);
     if (history !== undefined && snapshot === undefined) {
@@ -1628,14 +1706,15 @@ class Running {
     this.detached = true;
     this.detachedHistory = historyOf({
       reactions: this.reactions.map(({ name, reading }) => ({ name, reading })),
-      readings: this.reactions.flatMap(({ last }) => last === undefined ? [] : [this.point(last)]),
+      readings: this.reactions.flatMap(({ last }) => last === undefined ? [] : [{ ...this.point(last),
+        sources: last.sources.map(source => ({ name: source.name, at: source.at, digest: source.digest })) }]),
       reports: this.sourceReports(),
       kept: this.keptReports(),
     });
     return this.detachedHistory;
   }
 
-  /** A still-pending hand-over must not lose its unmet floors on another push. */
+  /** Forward unresolved source floors even after the inherited reading has been compared. */
   private sourceReports(): readonly SourceReport[] {
     const reports = new Map<string, SourceReport>();
     for (const entry of this.reactions) {
@@ -1645,10 +1724,10 @@ class Running {
       }
     }
     for (const state of this.sourceStates.values()) {
-      if (state.reportedAt === undefined || state.reportDigest === undefined) continue;
+      if (state.reportedAt === undefined || state.report === undefined) continue;
       const previous = reports.get(state.source.name);
       if (previous === undefined || state.reportedAt >= previous.at) {
-        reports.set(state.source.name, { name: state.source.name, at: state.reportedAt, digest: state.reportDigest });
+        reports.set(state.source.name, { name: state.source.name, at: state.reportedAt, digest: this.fingerprint(state.report) });
       }
     }
     return [...reports.values()];
@@ -1800,7 +1879,6 @@ class Running {
     }) || !this.afterPredecessor(observed, prior)) return false;
     entry.last = this.point(observed);
     entry.inherited = undefined;
-    entry.frontier = undefined;
     return true;
   }
 
@@ -1811,9 +1889,7 @@ class Running {
       if (observed.kept.some(kept => kept.name === source.name)) continue;
       const previous = entry.frontier?.get(source.name);
       if (previous === undefined) continue;
-      const definition = this.sourceNames.get(source.name);
-      const state = definition === undefined ? undefined : this.sourceStates.get(definition);
-      if ((source.at !== undefined && source.at >= previous.at) || state?.reportDigest === previous.digest) {
+      if ((source.at !== undefined && source.at >= previous.at) || source.digest === previous.digest || source.events?.includes(previous.digest) === true) {
         entry.frontier?.delete(source.name);
       } else {
         ready = false;
@@ -1888,7 +1964,12 @@ class Running {
           const sources = [...deps.sources.keys()].map(source => {
             const state = this.sourceStates.get(source);
             const at = state?.reportedAt ?? -Infinity;
-            return { name: source.name, at: at === -Infinity ? undefined : at };
+            const report = state?.report;
+            // Capturing the report object keeps an older observation independent
+            // of later source deliveries, without hashing during ordinary reads.
+            const digest = () => report === undefined ? undefined : this.fingerprint(report);
+            const events = () => report?.feed === true ? this.eventFingerprints(report) : undefined;
+            return { name: source.name, at: at === -Infinity ? undefined : at, get digest() { return digest(); }, get events() { return events(); } };
           });
           const kept = [...deps.sources.keys()].flatMap(source => {
             const hold = this.sourceStates.get(source)?.kept;
@@ -2005,7 +2086,7 @@ class Running {
         value: undefined,
         reported: false,
         reportedAt: undefined,
-        reportDigest: undefined,
+        report: undefined,
         stale: false,
         failure: undefined,
         missingSecret: undefined,
@@ -3328,7 +3409,8 @@ class Running {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the face's getters read the running deck
     const self = this;
     return {
-      commit: (...handover) => { self.commit(...handover); },
+      commit: (history) => { self.commit(history); },
+      commitWithoutHistory: (cause) => { self.commitWithoutHistory(cause); },
       detach: () => self.detach(),
       get clock() {
         return new Date(self.clock);

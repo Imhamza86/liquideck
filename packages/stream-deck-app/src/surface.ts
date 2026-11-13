@@ -35,7 +35,7 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionHistory, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionHistory, type ReactionHistoryUnavailableCause, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { hostTimer, type SetTimer } from "./timer.js";
@@ -97,23 +97,38 @@ export interface HostedDeck {
    * deck this does nothing. Requested run results follow
    * {@link @liquideck/core#MountOptions.committed}.
    *
-   * @param handover - Pass the predecessor's unchanged `detach()` token.
-   * Without a token, pass `undefined, "failed"` or `undefined, "timeout"`.
-   * Omit all arguments for a first mount or reinstall.
+   * The host must withhold successor kept-data reads until the predecessor's
+   * saves have drained; detachment alone does not establish that boundary.
+   *
+   * @param history - The predecessor's unchanged `detach()` token. Omit for a
+   * first mount or reinstall; use `commitWithoutHistory` for a missing reply.
    * @returns Nothing.
    */
-  commit(...handover: Parameters<MountedDeck["commit"]>): void;
+  commit(history?: ReactionHistory): void;
+  /**
+   * Commit with the fresh-baseline behavior of
+   * {@link @liquideck/core#MountedDeck.commitWithoutHistory}.
+   * Unknown causes are logged and treated as `failed`. The storage precondition
+   * of `commit` also applies. Committed, detached or stopped hosts ignore it.
+   *
+   * @param cause - Failed predecessor or unanswered detach request.
+   * @returns Nothing.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
    * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
    * reactions and `whenWorked` follow-ons without aborting requested work.
    * Input remains admitted; stop routing it to this host. Returns eligible
-   * reaction readings and the independent detach-time held/saved source report.
+   * reaction readings, unresolved report floors, latest successful report
+   * evidence and the independent detach-time held/saved source report.
    * Sources not yet loaded retain their inherited report, including sources
    * this host has not read. Missing inherited evidence is explicitly unknown.
-   * Call `stop` after settlement ends; the report does not drain file operations.
+   * The host must withhold a successor's kept-data reads until this predecessor's
+   * saves have drained. Call `stop` after settlement ends; this token does not
+   * drain file operations or establish that storage boundary.
    *
    * @returns An opaque history token to pass unchanged to the next host's `commit`.
-   * Hosts must not inspect or modify its payload.
+   * Hosts carry the token unchanged.
    */
   detach(): ReactionHistory;
   /**
@@ -193,7 +208,8 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
-    commit: (...handover) => { hosted.commit(...handover); },
+    commit: (history) => { hosted.commit(history); },
+    commitWithoutHistory: (cause) => { hosted.commitWithoutHistory(cause); },
     detach: () => hosted.detach(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
@@ -413,7 +429,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
-    commit: (...handover) => { running.commit(...handover); },
+    commit: (history) => { running.commit(history); },
+    commitWithoutHistory: (cause) => { running.commitWithoutHistory(cause); },
     detach: () => running.detach(),
     deck: running,
     get openRuns() { return running.openRuns; },

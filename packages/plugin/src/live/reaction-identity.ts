@@ -76,7 +76,7 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
   /** Local parameter bindings are already represented by the enclosing syntax. */
   const contains = (outer: ts.Node, inner: ts.Node): boolean => outer.getSourceFile() === inner.getSourceFile() && outer.pos <= inner.pos && inner.end <= outer.end;
   const print = (node: ts.Node): string => printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile());
-  /** Source contracts participate in identity; transport implementations do not. */
+  /** Only direct core factories have known contract fields; authored wrappers retain their implementation identity. */
   const isSource = (node: ts.Node): boolean => {
     const symbol = checker.getTypeAtLocation(node).getSymbol();
     return symbol !== undefined && ["Source", "Feed", "KeptSource"].includes(symbol.getName())
@@ -92,7 +92,7 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
         if (ts.isIdentifier(part)) {
           const parent = part.parent;
           const propertyName = (ts.isPropertyAccessExpression(parent) && parent.name === part) || (ts.isPropertyAssignment(parent) && parent.name === part);
-          let symbol = propertyName ? undefined : checker.getSymbolAtLocation(part);
+          let symbol = propertyName ? undefined : ts.isShorthandPropertyAssignment(parent) ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(part);
           if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
           if (symbol !== undefined && !visited.has(symbol)) {
             visited.add(symbol);
@@ -100,9 +100,15 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
               if (contains(node, declaration)) continue;
               const file = declaration.getSourceFile();
               if (isSource(declaration) && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && ts.isCallExpression(declaration.initializer)) {
+                const factory = checker.getResolvedSignature(declaration.initializer)?.declaration;
+                const factoryName = factory !== undefined && ts.isFunctionDeclaration(factory) ? factory.name?.text : undefined;
+                const coreFactory = factory !== undefined && realpathSync(factory.getSourceFile().fileName) === corePath
+                  && factoryName !== undefined && ["defineSource", "defineFeed", "defineKeptSource"].includes(factoryName);
                 const spec = declaration.initializer.arguments[0];
-                if (spec !== undefined && ts.isObjectLiteralExpression(spec) && !spec.properties.some(ts.isSpreadAssignment)) {
-                  const contract = spec.properties.filter(property => property.name !== undefined && ["name", "shape"].includes(property.name.getText(file).replaceAll(/["']/gu, "")));
+                if (coreFactory && spec !== undefined && ts.isObjectLiteralExpression(spec)
+                  && !spec.properties.some(property => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name))) {
+                  const fields = ["name", "shape", ...(factoryName === "defineFeed" ? ["keep"] : []), ...(factoryName === "defineKeptSource" ? ["initial"] : [])];
+                  const contract = spec.properties.filter(property => property.name !== undefined && fields.includes(property.name.getText(file).replaceAll(/["']/gu, "")));
                   definitions.add(JSON.stringify([relative(deckDir, file.fileName), checker.getTypeAtLocation(declaration).getSymbol()?.getName(), contract.map(print)]));
                   for (const property of contract) follow(property);
                   continue;
