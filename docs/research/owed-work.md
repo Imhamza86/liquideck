@@ -1,5 +1,10 @@
 # Owed work: what a deck must still do after a restart
 
+**Later proposal, 2026-11-12:** [Due work](due-work.md) replaces this note's
+per-write reckoning, no-registration recommendation and `perform(now)` API,
+and specifies non-reserving waits, restart and failure boundaries. Both remain
+proposals; the original rationale below is retained.
+
 **Proposal, 2026-11-11; design only.** [Kept sources](kept-sources.md) keep
 the deck's own world data across a plugin restart, but not the runs that act
 on it. Its open question 8 named the gap: a focus timer's end time comes back
