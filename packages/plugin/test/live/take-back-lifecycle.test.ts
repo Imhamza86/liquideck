@@ -49,7 +49,8 @@ const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: 
 const { end, annotate } = defineActions({
   end: action(async (_: undefined, { signal }) => {
     while (!existsSync(${JSON.stringify(failure)}) && !signal.aborted) await new Promise((resolve) => setTimeout(resolve, 10));
-    if (!signal.aborted) throw new Error("ending failed");
+    if (signal.aborted) throw signal.reason;
+    throw new Error("ending failed");
   }, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
   annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
 });

@@ -498,25 +498,35 @@ typed as its values and a table keyed by it needs no cast.
 
 **A kept source** is `defineKeptSource({ name, shape, initial })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
-secrets. An action changes it: its `expect` is written at the press. If the
-run fails, or a later run of its exclusive group aborts it, before it writes
-that source itself, the deck takes back changed top-level fields only while
-they still hold what its press wrote. Actions changing different fields
-cannot undo each other. A nested object counts as one field: put values
-that must change together inside one. A run can also `write` the source,
-ending its own take-back. See the
-[`KeptSource.patch` TSDoc](https://github.com/mike-north/liquideck/blob/main/packages/core/src/types.ts)
-for the comparison details.
+secrets. Its records are plain objects, including nested records and list
+items: `initial`, a patch and a run's `write` refuse class instances rather
+than silently changing what they mean. Date fields remain Dates.
 
-A later equal write can still be undone. If `end` is pressed twice and
-the second run works, the first run failing restores `ended: false` even
-though the world is ended. The deck sees values, not which fields a change
-meant to set; even an annotation can carry `ended: true` forward. Nothing
-fetches kept data to correct it. Put actions that can be pressed again while
-running in an exclusive group: the next run takes the earlier press back
-before writing its own change.
+For a kept source `{ ended: false, extra: 0 }`, `end` sets `ended: true` and
+`annotate` applies `{ ...data, extra: 7 }`. The expected change is kept at
+the press. If the run fails, or a later run of its exclusive group aborts
+it, before it writes that source itself, the deck takes back the fields
+it changed that still hold what it wrote. Outside a shared exclusive group,
+actions changing different fields cannot undo each other's changes. A
+nested object counts as one field, so put values that must change together
+inside one. A run's own `write` ends its take-back. The `KeptSource` doc
+comments in the installed `@liquideck/core` declarations give the comparison
+details.
 
-A key reads it with `view.data` like any source, and sees `value`, `stale` and `expected`.
+A later equal write can still be undone: if the second `end` works and
+the first then fails, `ended` returns to `false` although the world is
+ended. The `{ ...data, extra: 7 }` patch also writes `ended: true` again,
+so the equal value cannot distinguish a second `end` from an annotation.
+Nothing fetches kept data to correct it.
+
+Put actions writing the same top-level field in one exclusive group when
+a later press should replace the earlier run: repeated `end`, or different
+actions such as `end` and `finish`. This costs the earlier run: every later
+group press aborts it and takes its press back before writing the new
+change. Leave `annotate` outside that group; putting it inside would make
+an annotation abort `end` and take back the change to `ended` too.
+
+A key reads a kept source with `view.data` like any source, and sees `value`, `stale` and `expected`.
 Its `value` is `undefined` for a moment as the deck starts, while what is
 kept loads, so a key draws that as it draws any missing value. It survives a
 replug, a plugin restart, a push and a reinstall. A run does not survive a

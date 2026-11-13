@@ -19,6 +19,22 @@ const tasks = defineSource({ name: "tasks", shape: { count: "integer" }, fetch: 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
 
 describe("tracked reads", () => {
+  it("redraws for a distinct class value in UI state even when its fields are equal", () => {
+    /** Each instance represents a distinct selection, beyond its count. */
+    class Selection {
+      readonly count = 1;
+    }
+    const selected = state({ initial: new Selection(), on: { replace: () => new Selection() } });
+    let shown = 0;
+    const control = key({ read: (view) => view.state(selected), show: ({ count }) => { shown += 1; return label(String(count)); }, tap: selected.replace() });
+    const running = mount(oneKey(control));
+    running.key(0, 0);
+    const before = shown;
+    tap(running, 0, 0);
+    expect(running.key(0, 0).texts).toEqual(["1"]);
+    expect(shown).toBe(before + 1);
+  });
+
   it("draws a key that reads only data again when the data changes, not when the clock moves", async () => {
     let shown = 0;
     const counted = key({

@@ -26,9 +26,9 @@
  * when the test fails the run: changed top-level fields still deeply equal
  * to what the press wrote are restored, leaving other fields alone. Nested
  * objects are restored whole; a later equal-value write still allows
- * restoration. If any whole kept value involved is not a plain object,
- * such as a class instance returned by a patch, it is restored whole only
- * without a later source write. A run's own write ends its take-back. Keeping it is the deck's job,
+ * restoration. Kept records must be plain; class initial values, patches
+ * and writes are refused, including nested records and list items.
+ * A run's own write ends its take-back. Keeping it is the deck's job,
  * not the world's, so the test deck still runs no action of the deck's. Two things
  * differ from a polled source. `serve` on a kept source the deck has read
  * is a write through the deck's own `write`, made by a stand-in action
@@ -420,10 +420,9 @@ export interface TestDeck {
    * changed top-level fields still deeply equal to what its press wrote are
    * restored to their values before the press, leaving other fields alone.
    * Nested objects are restored whole, and a later equal-value write still
-   * allows restoration. If the whole value before the press, its result or
-   * the current whole value is not a plain object, it is restored whole only
-   * without a later source write. A Date field inside a plain object still
-   * uses field comparison, as on the device. The follow-on its `Do` was
+   * allows restoration. Kept records are plain objects, with Date fields
+   * compared by time and arrays by their elements, as on the device.
+   * The follow-on its `Do` was
    * given (`whenWorked`) is dropped unperformed,
    * and the deck logs `<action> failed: <message>`. A run the deck aborted
    * (superseded in an exclusive group) is not open, so it is passed over.

@@ -1,12 +1,12 @@
 /**
  * A failed press restores only its changed top-level fields that still
  * equal what it wrote. Expected data follows the kept-source contract;
- * nested values are indivisible and non-plain whole data retains source ownership.
+ * nested values are indivisible and every kept record must be plain data.
  */
 import { describe, expect, it } from "vitest";
 
-import { action, defineActions, defineKeptSource, mountDeck } from "../../src/index.js";
-import { MONDAY, flush, onePage, recordingWorld } from "./helpers.js";
+import { action, defineActions, defineKeptSource, key, mountDeck } from "../../src/index.js";
+import { MONDAY, flush, label, oneKey, onePage, recordingWorld } from "./helpers.js";
 
 /** Independent fields let annotation succeed while ending remains pending. */
 const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
@@ -18,7 +18,7 @@ const { end, annotate, reopen } = defineActions({
   reopen: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: false })) }),
 });
 
-/** Shape-conforming kept data whose whole value has class identity. */
+/** Structurally matching fields still carry class identity that kept records must not lose. */
 class Entry {
   /** Whether ending has been recorded. */
   readonly ended: boolean;
@@ -111,6 +111,47 @@ describe("a failed press's top-level take-back", () => {
     recording.runs[0]?.fail("ending failed");
     await flush();
     expect(running.read(work)).toMatchObject({ value: { ended: true, extra: 0 }, expected: false });
+  });
+
+  it("groups different actions replacing ended while leaving annotation outside the group", async () => {
+    const { end: groupEnd, finish } = defineActions({ exclusive: true }, {
+      end: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
+      finish: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
+    });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(work);
+    await flush();
+    running.perform(groupEnd());
+    running.perform(annotate(7));
+    recording.runs[1]?.work();
+    await flush();
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(false);
+    expect(running.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: true });
+    running.perform(finish());
+    expect(recording.runs.map(({ request }) => request.action)).toEqual(["end", "annotate", "finish"]);
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(true);
+    recording.runs[2]?.work();
+    recording.runs[0]?.fail("ending failed");
+    await flush();
+    expect(running.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: false });
+  });
+
+  it("takes back an earlier end when an unrelated annotation is put in its exclusive group", async () => {
+    const { end: groupEnd, annotate: groupAnnotate } = defineActions({ exclusive: true }, {
+      end: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
+      annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
+    });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(work);
+    await flush();
+    running.perform(groupEnd());
+    running.perform(groupAnnotate());
+    recording.runs[1]?.work();
+    await flush();
+    expect(recording.runs[0]?.request.context.signal.aborted).toBe(true);
+    expect(running.read(work)).toMatchObject({ value: { ended: false, extra: 7 }, expected: false });
   });
 
   it("keeps the take-back across a replug before the failure", async () => {
@@ -222,26 +263,28 @@ describe("a failed press's top-level take-back", () => {
     expect(recording.stored.get("dated")).toEqual({ tags: [], extra: 7 });
   });
 
-  it.each([false, true])("keeps whole-source ownership for a non-plain value when a later write is %s", async (laterWrite) => {
+  it.each([false, true])("refuses a class press result before starting its run, with a later plain annotation %s", async (laterWrite) => {
     const { finish, update } = defineActions({
       finish: action(() => undefined, { expect: () => work.patch(() => new Entry(true, 0)) }),
-      update: action(() => undefined, { expect: () => work.patch(() => new Entry(true, 7)) }),
+      update: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const logs: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(work);
     await flush();
     running.perform(finish());
     if (laterWrite) {
       running.perform(update());
-      recording.runs[1]?.work();
+      recording.runs.find(({ request }) => request.action === "update")?.work();
     }
-    recording.runs[0]?.fail("ending failed");
     await flush();
-    expect(running.read(work).value).toStrictEqual(laterWrite ? new Entry(true, 7) : { ended: false, extra: 0 });
+    expect(recording.runs.map(({ request }) => request.action)).toEqual(laterWrite ? ["update"] : []);
+    expect(running.read(work)).toMatchObject({ value: { ended: false, extra: laterWrite ? 7 : 0 }, expected: false });
+    expect(logs).toEqual(["finish was not performed: work: a write outside its shape was refused: $: expected a plain object"]);
   });
 
-  it("preserves class identity when the current whole value is no longer plain", async () => {
+  it("refuses a class replacement while an earlier end remains open", async () => {
     const later = new Entry(true, 7);
     const { replace } = defineActions({ replace: action(() => undefined, { expect: () => work.patch(() => later) }) });
     const recording = recordingWorld();
@@ -250,36 +293,80 @@ describe("a failed press's top-level take-back", () => {
     await flush();
     running.perform(end());
     running.perform(replace());
-    recording.runs[1]?.work();
     await flush();
-    expect(running.read(work).value).toBe(later);
+    expect(recording.runs.map(({ request }) => request.action)).toEqual(["end"]);
+    expect(running.read(work)).toMatchObject({ value: { ended: true, extra: 0 }, expected: true });
     recording.runs[0]?.fail("ending failed");
     await flush();
     expect(running.read(work)).toMatchObject({ expected: false });
-    expect(running.read(work).value).toBe(later);
+    expect(running.read(work).value).toStrictEqual({ ended: false, extra: 0 });
   });
 
-  it.each([false, true])("uses whole-source ownership when the value before the press is a class and a later write is %s", async (laterWrite) => {
-    const initial = new Entry(false, 0);
-    const entry = defineKeptSource({ name: "entry", shape: { ended: "boolean", extra: "integer" }, initial });
-    const { finish, update } = defineActions({
-      finish: action(() => undefined, { expect: () => entry.patch((data) => ({ ...data, ended: true })) }),
-      update: action(() => undefined, { expect: () => entry.patch((data) => ({ ...data, extra: 7 })) }),
-    });
+  it("refuses a class initial value rather than silently changing what a key can read", () => {
+    expect(() => defineKeptSource({ name: "entry", shape: { ended: "boolean", extra: "integer" }, initial: new Entry(false, 0) })).toThrow(/initial value outside its shape: \$: expected a plain object/);
+  });
+
+  it("refuses a class inside an initial nested record", () => {
+    expect(() => defineKeptSource({ name: "nested", shape: { entry: { ended: "boolean", extra: "integer" } }, initial: { entry: new Entry(false, 0) } })).toThrow(/\$\.entry: expected a plain object/);
+  });
+
+  it("refuses a class inside an initial list item", () => {
+    expect(() => defineKeptSource({ name: "listed", shape: { entries: [{ ended: "boolean", extra: "integer" }] }, initial: { entries: [new Entry(false, 0)] } })).toThrow(/\$\.entries\[0\]: expected a plain object/);
+  });
+
+  it("refuses class data from a run's write, keeping the original reading and saved file", async () => {
+    const { update } = defineActions({ update: action(() => undefined) });
     const recording = recordingWorld();
     const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
-    running.read(entry);
+    running.read(work);
     await flush();
-    expect(running.read(entry).value).toBe(initial);
-    running.perform(finish());
-    if (laterWrite) {
-      running.perform(update());
-      recording.runs[1]?.work();
+    running.perform(update());
+    expect(recording.runs).toHaveLength(1);
+    const context = recording.runs[0]?.request.context;
+    if (context === undefined) throw new Error("The update run must have started.");
+    await expect(context.write(work, () => new Entry(true, 7))).rejects.toThrow("$: expected a plain object");
+    expect(running.read(work).value).toStrictEqual({ ended: false, extra: 0 });
+    expect(recording.saves).toEqual([]);
+  });
+
+  it("refuses a nested class patch rather than flattening its observable identity", async () => {
+    const nested = defineKeptSource({ name: "nested", shape: { entry: { ended: "boolean", extra: "integer" } }, initial: { entry: { ended: false, extra: 0 } } });
+    const { replace } = defineActions({ replace: action(() => undefined, { expect: () => nested.patch(() => ({ entry: new Entry(true, 7) })) }) });
+    const deck = oneKey(key({ read: (view) => view.data(nested).value?.entry, show: (value) => label(value instanceof Entry ? "instance" : "plain") }));
+    const recording = recordingWorld();
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: () => undefined });
+    await flush();
+    running.perform(replace());
+    await flush();
+    expect(running.key(0, 0).texts).toEqual(["plain"]);
+    expect(recording.runs).toEqual([]);
+    expect(running.read(nested).value).toStrictEqual({ entry: { ended: false, extra: 0 } });
+  });
+
+  it.each([false, true])("a refused class seed leaves the same field take-back with a restart %s", async (restart) => {
+    const { seed } = defineActions({ seed: action(() => undefined, { expect: () => work.patch(() => new Entry(false, 0)) }) });
+    const recording = recordingWorld();
+    let running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(work);
+    await flush();
+    running.perform(seed());
+    recording.runs.find(({ request }) => request.action === "seed")?.work();
+    await flush();
+    if (restart) {
+      running.stop();
+      running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+      running.read(work);
+      await flush();
     }
-    recording.runs[0]?.fail("ending failed");
+    running.perform(end());
+    running.perform(annotate(7));
+    recording.runs.find(({ request }) => request.action === "annotate")?.work();
     await flush();
-    if (laterWrite) expect(running.read(entry).value).toStrictEqual({ ended: true, extra: 7 });
-    else expect(running.read(entry).value).toBe(initial);
+    recording.runs.find(({ request }) => request.action === "end")?.fail("ending failed");
+    await flush();
+    expect(running.read(work).value).toStrictEqual({ ended: false, extra: 7 });
+    expect(recording.runs.map(({ request }) => request.action)).toEqual(["end", "annotate"]);
+    expect(recording.stored.get("work")).toEqual({ ended: false, extra: 7 });
   });
 
   it.each([false, true])("treats null-prototype whole records as plain when a later write is %s", async (laterWrite) => {
@@ -309,7 +396,11 @@ describe("a failed press's top-level take-back", () => {
     }
     recording.runs[0]?.fail("ending failed");
     await flush();
-    expect(running.read(entry).value).toEqual({ ended: false, extra: laterWrite ? 7 : 0 });
+    const restored = running.read(entry).value;
+    expect(restored).toEqual({ ended: false, extra: laterWrite ? 7 : 0 });
+    if (restored === undefined) throw new Error("The kept record must be loaded.");
+    expect(Object.getPrototypeOf(restored)).toBeNull();
+    expect("toString" in restored).toBe(false);
   });
 
   it("takes back an added empty __proto__ own field instead of reading the prototype", async () => {

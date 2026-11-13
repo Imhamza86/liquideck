@@ -232,11 +232,8 @@ For a kept source the deck does more than lay the change over the data:
    top-level field whose current value still deeply equals what the press
    wrote. Each is restored to its value before the press; other fields stay
    as they are. Nested objects are compared and restored whole, and another
-   write of an equal value still allows restoration. When the whole value
-   before the press, its result or the current value is not a plain object,
-   the whole-source rule applies: restore only if no later source write
-   occurred. A patch or `write` returning a class instance can cause this;
-   a Date field inside a plain object cannot. The
+   write of an equal value still allows restoration. All admitted kept
+   records follow this field rule. The
    [kept-source contract](../kept-sources.md#when-an-action-fails) specifies
    these comparisons for every take-back described below.
 4. **If the deck stops** (a push, a quit), nothing is taken back. The runtime
@@ -269,24 +266,58 @@ Three choices determine what an earlier failure may restore:
 - **Block take-back after a later press of the same action.** This would
   protect two presses of `end`, but not two different actions writing the
   same value. It also adds an action-identity rule to a field-value contract.
-- **Keep whole-source ownership and split every independent field into its
-  own kept source.** That avoids interference by changing the data's
-  boundaries, but abandons independent restoration within one source, which
-  is the purpose of the field rule.
+- **Keep the earlier whole-source rule and give each independent fact its
+  own kept source.** Separate sources for `ended` and `extra` produce
+  `{ ended: false, extra: 7 }` for the failed end followed by a successful
+  annotation. They also retain `ended: true` when a repeated end succeeds
+  before the earlier one fails. A key showing both facts needs a second
+  `view.data` call, the plugin keeps a second file, and the author must
+  decide to split the data before seeing any failure.
+
+One source can describe several related facts that still change
+independently. Keeping those facts together avoids extra sources, reads
+and files and lets an author add an annotation without first anticipating
+an overlapping failure. That is worth accepting the equal-value cost
+below. An exclusive group can express when a later action should replace
+an earlier run, without making storage boundaries carry that intent.
 
 Value comparison has a cost. Press non-exclusive `end` twice, let the
 second run work, then fail the first: `ended` returns to `false` although
 the world is ended. Kept data has no later fetch to correct this. The deck
 cannot infer which fields a change meant to set: `annotate` also carries
 `ended: true` forward when it returns the record with only `extra` changed.
-Place actions that may be pressed again while running in an exclusive
-group. The next run takes the earlier press back before applying its own
-change, so the earlier run's late failure cannot undo the successful press.
+Use one exclusive group for actions writing the same field when a later
+press should replace the earlier run, including repeats or different
+actions such as `end` and `finish`. The group aborts the earlier run and
+takes back its pending expected change before the replacement writes.
+Leave an action such as `annotate` outside that group: putting it inside
+would abort `end` even though it changes a different field. Field
+independence prevents failure interference between runs outside a shared
+exclusive group; it does not override that group's cancellation rule.
 
 A field restore may produce a combination no individual press wrote. That
 is intended for independent facts. Fields that must move together, such as
 `{ running, startedAt }`, belong in one nested object, because that object
 is compared and restored as a whole.
+
+### Plain kept records
+
+Every record position in kept data must be an ordinary or null-prototype
+object, including nested records and list items. `initial`, expected
+patches and a run's `write` refuse class instances as outside the shape.
+A key can observe a class through `instanceof` or a method, so silently
+flattening an instance would change the data it reads. Files load as plain
+records; preserving a class only until the next restart would also make
+take-back depend on when the deck last loaded.
+
+Field-level restoration is the only take-back rule. The runtime regression
+tries to seed an `Entry` class, then performs `end` and `annotate(7)` and
+fails `end`. With or without a restart after the refused seed, the data is
+`{ ended: false, extra: 7 }` and no seed run was started. This also checks
+that a plain later annotation cannot make a class press result admissible.
+Date fields remain Dates and lists retain their elements. A take-back
+preserves the current record's null prototype, so it does not introduce
+inherited fields while restoring its own data.
 
 ### Writing mid-run
 
@@ -624,8 +655,9 @@ against the model's one-clock rule.
 
 ## 9. Proposed public API
 
-**Proposed, not accepted.** These are signatures and doc wording for API
-review. No aliases, no second spelling, no mode beside these.
+The signatures below retain the original proposal. The `KeptSource.patch`
+TSDoc is **as built** and matches its declaration exactly; the installed
+package declarations give the current API.
 
 ### `@liquideck/core`
 
@@ -680,16 +712,42 @@ export interface KeptSource<Data> extends Source<Data> {
    * What an action changes this kept source to. The deck writes the change
    * when it performs the action, at the press, before the run starts. It
    * takes the change back if the run fails or is superseded in an exclusive
-   * group before the run has written this kept source itself. For plain
-   * object data, restore each changed top-level field only while its value
-   * deeply equals what the press wrote. Nested values are restored whole;
-   * other fields remain. A later equal write can be undone even if its run
-   * worked: use an exclusive group for actions pressed again while running.
-   * If any whole kept value involved is not plain, restore the whole source
-   * only without a later write. Section 4 gives the reasons and limits.
-   * Readings are `expected` until the run works, fails, is superseded or
-   * writes this source.
-   * Nothing is taken back when the deck stops.
+   * group before the run has written this kept source itself. Each
+   * top-level field whose value changed at the press is
+   * restored to its value before the press only if its current value deeply
+   * equals what the press wrote. Unchanged fields and fields now holding
+   * another value stay as they are. Nested objects are compared and restored
+   * whole, without merging; dates compare by time and arrays by elements.
+   * A later write of an equal value still allows restoration. The deck sees
+   * values, not which fields a change intended to set: even an unrelated
+   * patch can carry forward the same value. An earlier failed `end` can
+   * therefore restore `ended: false` after a second `end` worked. Kept data
+   * is never fetched again to correct this. Put actions writing the same
+   * field in one exclusive group when a later press should replace the
+   * earlier run, including repeated `end` or different actions such as `end`
+   * and `finish`. The next group press aborts the earlier run and takes its
+   * press back before writing its own change. Keep unrelated actions, such
+   * as `annotate` changing `extra`, outside that group.
+   *
+   * Kept records, including nested records and list items, must be ordinary
+   * or null-prototype objects. Class instances are refused as outside the
+   * shape; they are never silently converted. Date fields remain Dates.
+   * Until the run works, fails, is superseded or writes this source,
+   * readings are `expected`. Nothing is taken back when the deck stops.
+   *
+   * @example
+   * ```ts
+   * export const { pauseFocus } = defineActions({
+   *   pauseFocus: action((_left: number) => undefined, {
+   *     expect: (left) => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: left })),
+   *   }),
+   * });
+   * ```
+   *
+   * If `change` throws or returns data outside the shape, including a class
+   * instance in a record position, the press is not
+   * performed: nothing is kept, no run starts, and the deck logs
+   * `<action> was not performed: <kept source>: <why>`.
    *
    * @param change - The kept data in, the kept data out; pure.
    * @returns The expected change, for an action's `expect`.

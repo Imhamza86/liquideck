@@ -18,7 +18,8 @@
  * A default taken from the stack, as `state` takes one, would label the
  * same source differently in a test and on the device.
  */
-import { schemaFor, schemaViolations, type ObjectSchema } from "./schema.js";
+import { keptViolations } from "./kept-data.js";
+import { schemaFor, type ObjectSchema } from "./schema.js";
 import { SECRET_NAME, checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { ExpectedChange, Feed, KeptSource, Source, Stamped } from "./types.js";
@@ -311,7 +312,10 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * The data before anything has been kept, and what the deck starts from
    * when what was kept no longer fits `shape`: a stopped timer, no level
    * saved. It must fit `shape`, whole numbers in `integer` fields
-   * included; `defineKeptSource` throws a RangeError otherwise.
+   * included. Every record, including nested records and list items, must
+   * be an ordinary or null-prototype object; class instances are refused
+   * rather than stripped of their identity. Date fields remain Dates.
+   * `defineKeptSource` throws a RangeError otherwise.
    */
   readonly initial: DataOf<Shape>;
 }
@@ -349,7 +353,7 @@ export function defineKeptSource<const Shape extends DataShape>(spec: KeptSource
     throw new RangeError(`A kept source is named ${JSON.stringify(spec.name)}; its name is 1 to 64 letters and digits, starting with a letter, such as "focus", because it also names the file the data is kept in.`);
   }
   const schema = schemaFor(spec.shape);
-  const violations = schemaViolations(schema, spec.initial);
+  const violations = keptViolations(schema, spec.initial);
   if (violations.length > 0) {
     throw new RangeError(`Kept source ${JSON.stringify(spec.name)} has an initial value outside its shape: ${violations.join("; ")}`);
   }

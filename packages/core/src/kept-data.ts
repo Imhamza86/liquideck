@@ -7,10 +7,45 @@
  * what a world kept with it, and the live world uses it to tell when text it
  * read no longer fits, so it can set that text aside.
  */
+import { isPlainRecord } from "./plain-record.js";
 import { schemaViolations, type DataSchema, type ObjectSchema } from "./schema.js";
 
 /** What reading kept JSON by a shape comes to: the data, or why it does not fit. */
 export type KeptReading = { readonly data: unknown } | { readonly violations: readonly string[] };
+
+/**
+ * Check kept data without changing what a reader would observe. Every
+ * record position must be plain, including nested records and list items:
+ * accepting a class and stripping its prototype on save/reload would change
+ * its meaning. Date fields retain their declared Date values.
+ *
+ * @param schema - The kept source's compiled shape.
+ * @param value - An initial value or the result of a patch or run's write.
+ * @returns Shape or plain-record violations; empty when the data can be kept.
+ */
+export function keptViolations(schema: ObjectSchema, value: unknown): readonly string[] {
+  const violations = schemaViolations(schema, value);
+  if (violations.length > 0) return violations;
+  const plain: string[] = [];
+  checkRecords(schema, value, "$", plain);
+  return plain;
+}
+
+/** Shape-conforming data still must have plain records wherever its shape names an object. */
+function checkRecords(schema: DataSchema, value: unknown, path: string, violations: string[]): void {
+  if (schema.type === "object") {
+    if (!isPlainRecord(value)) {
+      violations.push(`${path}: expected a plain object`);
+      return;
+    }
+    for (const [field, property] of Object.entries(schema.properties)) {
+      if (!Object.hasOwn(value, field) || value[field] === undefined) continue;
+      checkRecords(property, value[field], `${path}.${field}`, violations);
+    }
+  } else if (schema.type === "array" && Array.isArray(value)) {
+    value.forEach((item: unknown, index) => { checkRecords(schema.items, item, `${path}[${String(index)}]`, violations); });
+  }
+}
 
 /**
  * An ISO 8601 date-time with a zone, as JSON writes a `Date`

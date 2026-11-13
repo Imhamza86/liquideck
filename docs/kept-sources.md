@@ -23,7 +23,7 @@ the press wrote. A run can also `read` and `write` it. The TSDoc on
 
 ## When an action fails
 
-For plain object data, the deck compares each top-level field before and
+The deck compares each top-level field before and
 after the press. A field whose value changed is restored to its value
 before the press only while its current value deeply equals what the
 press wrote. Fields the press left unchanged are left alone, and fields
@@ -41,9 +41,13 @@ Press `end` twice, let the second run work, then fail the first: `ended`
 returns to `false` even though the world is ended. The deck cannot infer
 which fields a change meant to set; even `annotate` carries forward
 `ended: true`. Kept data is never fetched again to correct it. Put actions
-that can be pressed again while running in an exclusive group. The next
-run takes the earlier press back before writing its own change, so a late
-failure cannot undo the successful repeated press.
+that write the same top-level field in one exclusive group when the later
+press should replace the earlier run. Repeated `end` and different actions
+such as `end` and `finish` can share that group. Every later group press
+aborts the earlier run and takes its press back before writing its own
+change, so a late failure cannot undo the successful replacement. Keep
+`annotate` outside it: putting unrelated actions in the group would make
+an annotation abort `end` and take its change back too.
 
 A nested object is one top-level value: it is compared and restored as a
 whole. The deck never merges individual fields inside it. Dates compare
@@ -51,13 +55,15 @@ by their time, arrays by their elements, and plain objects by their keys
 and values. Fields that must change together, such as `running` and
 `startedAt`, belong in one nested object so they are restored together.
 
-The whole-source rule applies when the entire kept value before the press,
-its result or the current value is not a plain object, for example when a
-patch or `write` returns a class instance. Then the deck restores the value
-before the press only if no later write to that source occurred. This
-does not apply to a Date or array field inside a plain object. A run's own
-write to a source ends its take-back of that source. Stopping the deck
-takes nothing back.
+Kept records must be ordinary or null-prototype objects, including nested
+records and items in a list. A class instance in `initial`, a patch or a
+run's `write` is refused as outside the shape. Silently flattening it would
+change what a key can observe through `instanceof` or a method. Date fields
+remain Dates; lists remain lists. A take-back preserves a current record's
+null prototype. Data loaded from JSON is rebuilt as ordinary records.
+
+A run's own write to a source ends its take-back of that source. Stopping
+the deck takes nothing back.
 
 ## Where it lives
 
