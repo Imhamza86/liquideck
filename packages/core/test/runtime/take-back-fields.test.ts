@@ -12,7 +12,7 @@ import { MONDAY, flush, label, oneKey, onePage, recordingWorld } from "./helpers
 const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
 
 /** The refusal explains the allowed data and rejected object category without printing its contents. */
-const PLAIN_DATA_REFUSAL = "kept data must be plain data matching its shape (plain objects with enumerable string data fields, dense ordinary lists of plain objects, strings, finite numbers other than negative zero, booleans and valid ordinary Dates without attached fields; optional fields may be absent or undefined); a non-plain object such as a class instance was given";
+const PLAIN_DATA_REFUSAL = "kept data must be plain data matching its shape (plain objects with enumerable string data fields, dense ordinary lists of plain objects, strings, finite numbers, booleans and valid ordinary Dates without attached fields; optional fields may be absent or undefined); a non-plain object such as a class instance was given";
 
 /** Each press records a run whose outcome the test controls. */
 const { end, annotate, reopen } = defineActions({
@@ -35,6 +35,116 @@ class Entry {
 }
 
 describe("a failed press's top-level take-back", () => {
+  it.each(["press", "run"] as const)("admits arithmetic zero from a %s and reloads the same value", async (how) => {
+    const { zero } = defineActions({ zero: action(() => undefined, how === "press" ? { expect: () => work.patch((data) => ({ ...data, extra: -data.extra })) } : {}) });
+    const recording = recordingWorld();
+    const logs: string[] = [];
+    const first = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    first.read(work);
+    await flush();
+    first.perform(zero());
+    expect(recording.runs).toHaveLength(1);
+    const run = recording.runs[0];
+    if (run === undefined) throw new Error("Arithmetic zero must start a run.");
+    if (how === "run") await run.request.context.write(work, (data) => ({ ...data, extra: Math.round(data.extra - 0.4) }));
+    run.work();
+    await flush();
+    expect(first.read(work).value?.extra).toBe(0);
+    expect(recording.stored.get("work")).toStrictEqual({ ended: false, extra: 0 });
+    first.stop();
+    const second = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    second.read(work);
+    await flush();
+    expect(second.read(work).value?.extra).toBe(0);
+    expect(logs).toEqual([]);
+    second.stop();
+  });
+
+  it.each([false, true])("compares arithmetic zero with a later zero write (negative %s) when taking a failed press back", async (negative) => {
+    const count = defineKeptSource({ name: "count", shape: { n: "number" }, initial: { n: 5 } });
+    const { zero, confirm } = defineActions({
+      zero: action(() => undefined, { expect: () => count.patch((data) => ({ n: (data.n - 5) * -1 })) }),
+      confirm: action(() => undefined),
+    });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(count);
+    await flush();
+    running.perform(zero());
+    expect(recording.runs).toHaveLength(1);
+    expect(running.read(count).value?.n).toBe(0);
+    running.perform(confirm());
+    const later = recording.runs[1];
+    if (later === undefined) throw new Error("The confirming run must have started.");
+    await later.request.context.write(count, () => ({ n: negative ? 0 * -1 : 0 }));
+    later.work();
+    recording.runs[0]?.fail("zero failed");
+    await flush();
+    expect(running.read(count).value?.n).toBe(5);
+    expect(recording.stored.get("count")).toStrictEqual({ n: 5 });
+    running.stop();
+  });
+
+  it("normalizes initial zero recursively without changing the supplied graph", async () => {
+    const data = { n: -0, nested: { n: -0 }, rows: [{ n: -0 }] };
+    Object.setPrototypeOf(data.nested, null);
+    const count = defineKeptSource({ name: "count", shape: { n: "integer", nested: { n: "number" }, rows: [{ n: "integer" }] }, initial: data });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    running.read(count);
+    await flush();
+    expect(running.read(count).value?.n).toBe(0);
+    expect(running.read(count).value?.nested.n).toBe(0);
+    expect(running.read(count).value?.rows[0]?.n).toBe(0);
+    expect(Object.getPrototypeOf(running.read(count).value?.nested)).toBeNull();
+    expect(data.n).toBe(-0);
+    expect(data.nested.n).toBe(-0);
+    running.stop();
+  });
+
+  it.each([
+    ["forged", () => Object.create(Date.prototype) as Date],
+    ["proxied", () => new Proxy(new Date(MONDAY), {})],
+  ] as const)("refuses a %s Date in initial data and at a press", async (_kind, makeDate) => {
+    const invalid = () => defineKeptSource({ name: "bad", shape: { at: "date" }, initial: { at: makeDate() } });
+    expect(invalid).toThrow(RangeError);
+    expect(invalid).toThrow("$.at: kept data must be plain data");
+    const dated = defineKeptSource({ name: "dated", shape: { at: "date" }, initial: { at: new Date(MONDAY) } });
+    const { update } = defineActions({ update: action(() => undefined, { expect: () => dated.patch(() => ({ at: makeDate() })) }) });
+    const recording = recordingWorld();
+    const logs: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    running.read(dated);
+    await flush();
+    running.perform(update());
+    expect(recording.runs).toEqual([]);
+    expect(recording.saves).toEqual([]);
+    expect(running.read(dated).value).toStrictEqual({ at: new Date(MONDAY) });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("$.at: kept data must be plain data");
+    running.stop();
+  });
+
+  it("refuses an invalid Date in initial data with its path", () => {
+    expect(() => defineKeptSource({ name: "dated", shape: { at: "date" }, initial: { at: new Date("nope") } })).toThrow("$.at: expected a date, got Date(invalid)");
+  });
+
+  it("refuses an invalid Date from a run without replacing or saving the held Date", async () => {
+    const dated = defineKeptSource({ name: "dated", shape: { at: "date" }, initial: { at: new Date(MONDAY) } });
+    const { update } = defineActions({ update: action(() => undefined) });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(dated);
+    await flush();
+    running.perform(update());
+    const context = recording.runs[0]?.request.context;
+    if (context === undefined) throw new Error("The update run must be open.");
+    await expect(context.write(dated, () => ({ at: new Date("nope") }))).rejects.toThrow("$.at: expected a date, got Date(invalid)");
+    expect(running.read(dated).value).toStrictEqual({ at: new Date(MONDAY) });
+    expect(recording.saves).toEqual([]);
+    running.stop();
+  });
+
   it("restores ended while preserving a later annotation, including after restart", async () => {
     const recording = recordingWorld();
     const first = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });

@@ -2,12 +2,16 @@
  * Kept data in its two forms: the data a key reads, with `Date`s, and the
  * plain JSON a world keeps, with dates as ISO 8601 strings and an undefined
  * optional field left out. This module turns one into the other by a kept
- * source's shape. Raw data is checked before conversion can evaluate a
- * getter, discard a field or erase class identity. It is internal to core, so `"date"` keeps its single
+ * source's shape. Own data descriptors are checked before conversion can
+ * evaluate an accessor, discard a field or erase class identity. Proxy
+ * wrappers are unsupported: reflection invokes their traps and cannot
+ * establish that later reads will return the checked values.
+ * It is internal to core, so `"date"` keeps its single
  * public meaning: a `Date` in the data a source delivers. The runtime reads
  * what a world kept with it, and the live world uses it to tell when text it
  * read no longer fits, so it can set that text aside.
  */
+import { listSlots } from "./list-slots.js";
 import { isPlainRecord } from "./plain-record.js";
 import { schemaViolations, type DataSchema, type ObjectSchema } from "./schema.js";
 
@@ -18,8 +22,8 @@ export type KeptReading = { readonly data: unknown } | { readonly violations: re
  * Check kept data without changing what a reader would observe. Every
  * record position has enumerable string data fields; lists are dense and
  * use the built-in Array prototype, and Dates use the built-in Date
- * prototype without attached fields. Accessors, symbols, class instances
- * and negative zero cannot survive the storage conversion as given.
+ * prototype without attached fields. Accessors, symbols and class
+ * instances cannot survive the storage conversion as given.
  *
  * @param schema - The kept source's compiled shape.
  * @param value - An initial value or the result of a patch or run's write.
@@ -32,7 +36,7 @@ export function keptViolations(schema: ObjectSchema, value: unknown): readonly s
 
 /** Explain data that storage cannot preserve without exposing its contents. */
 function refusePlain(path: string, reason: string): string {
-  return `${path}: kept data must be plain data matching its shape (plain objects with enumerable string data fields, dense ordinary lists of plain objects, strings, finite numbers other than negative zero, booleans and valid ordinary Dates without attached fields; optional fields may be absent or undefined); ${reason}`;
+  return `${path}: kept data must be plain data matching its shape (plain objects with enumerable string data fields, dense ordinary lists of plain objects, strings, finite numbers, booleans and valid ordinary Dates without attached fields; optional fields may be absent or undefined); ${reason}`;
 }
 
 /** Check the raw graph before schema checks or conversion can evaluate or flatten it. */
@@ -50,11 +54,18 @@ function plainDataViolations(value: unknown): readonly string[] {
  */
 function checkPlainData(value: unknown, path: string, violations: string[], ancestors: Set<object>): void {
   if (typeof value !== "object" || value === null) {
-    if (Object.is(value, -0)) violations.push(refusePlain(path, "negative zero was given"));
-    else if (typeof value === "bigint" || typeof value === "symbol" || typeof value === "function") violations.push(refusePlain(path, `a ${typeof value} value was given`));
+    if (typeof value === "bigint" || typeof value === "symbol" || typeof value === "function") violations.push(refusePlain(path, `a ${typeof value} value was given`));
     return;
   }
   if (value instanceof Date) {
+    // The prototype alone cannot establish Date's internal time value:
+    // forged instances and Proxy wrappers lack the built-in receiver brand.
+    try {
+      Date.prototype.getTime.call(value);
+    } catch {
+      violations.push(refusePlain(path, "an object without a Date's time value was given"));
+      return;
+    }
     if (Object.getPrototypeOf(value) !== Date.prototype) violations.push(refusePlain(path, "a Date with a custom prototype was given"));
     else if (Reflect.ownKeys(value).length > 0) violations.push(refusePlain(path, "a Date with attached fields was given"));
     return;
@@ -73,7 +84,9 @@ function checkPlainData(value: unknown, path: string, violations: string[], ance
       // JSON keeps list indices, but not attached fields or symbol keys.
       const extra = Reflect.ownKeys(value).some((field) => field !== "length" && (typeof field === "symbol" || !Number.isInteger(Number(field)) || Number(field) < 0 || Number(field) >= value.length || String(Number(field)) !== field));
       if (extra) violations.push(refusePlain(path, "a list with attached fields was given"));
-      for (let index = 0; index < value.length; index += 1) {
+      const slots = listSlots(value);
+      if (slots.missing !== undefined) violations.push(refusePlain(`${path}[${String(slots.missing)}]`, "a list item was missing"));
+      for (const index of slots.indices) {
         const itemPath = `${path}[${String(index)}]`;
         const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
         if (descriptor === undefined) {
@@ -105,6 +118,32 @@ function checkPlainData(value: unknown, path: string, violations: string[], ance
   } finally {
     ancestors.delete(value);
   }
+}
+
+/**
+ * Give admitted numbers their stored meaning before keys or take-back
+ * compare them. JSON writes either zero as positive zero. Copy only paths
+ * that contain negative zero, preserving Dates, optional-field ownership
+ * and null prototypes without mutating the caller's data.
+ *
+ * @param data - Already validated, acyclic kept data.
+ * @returns Data whose numeric zeros agree with a save and reload.
+ * @internal
+ */
+export function normalizeKept(data: unknown): unknown {
+  if (Object.is(data, -0)) return 0;
+  if (Array.isArray(data)) {
+    const items: readonly unknown[] = data;
+    const normalized = items.map(normalizeKept);
+    return normalized.some((item, index) => !Object.is(item, items[index])) ? normalized : data;
+  }
+  if (!isPlainRecord(data)) return data;
+  const entries = Object.entries(data);
+  const normalized = entries.map(([field, value]) => [field, normalizeKept(value)] as const);
+  if (!normalized.some(([, value], index) => !Object.is(value, entries[index]?.[1]))) return data;
+  const record = Object.fromEntries(normalized);
+  if (Object.getPrototypeOf(data) === null) Object.setPrototypeOf(record, null);
+  return record;
 }
 
 /**

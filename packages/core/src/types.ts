@@ -288,8 +288,11 @@ export interface KeptSource<Data> extends Source<Data> {
    * or null-prototype objects with enumerable string data fields. Lists
    * are dense and use the built-in Array prototype; Dates use the built-in
    * Date prototype without attached fields. Class instances, accessors,
-   * symbol keys, list holes and negative zero are refused before conversion.
-   * Frozen data fields are allowed. Date fields remain Dates.
+   * symbol keys and list holes are refused before conversion.
+   * Frozen data fields are allowed. Date fields remain Dates. Numeric zero
+   * is held as positive zero, as JSON writes it. Proxy wrappers are
+   * unsupported: their traps run during checking and storage, so the
+   * checked values cannot be guaranteed.
    * Until the run works, fails, is superseded or writes this source,
    * readings are `expected`. Nothing is taken back when the deck stops.
    *

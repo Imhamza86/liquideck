@@ -500,13 +500,15 @@ typed as its values and a table keyed by it needs no cast.
 data only the deck knows. It is never fetched, so it has no cadence and no
 secrets. Kept data is plain data matching its shape: plain objects with
 enumerable string data fields, dense ordinary lists of plain objects,
-strings, finite numbers other than negative zero, booleans and valid
+strings, finite numbers, booleans and valid
 ordinary Dates without attached fields; optional fields may be absent or
 undefined. Lists and Dates use their built-in prototypes. Class instances,
 list holes, getters, setters and symbol keys are refused before conversion,
 including in test starting data. Frozen data fields and null-prototype
 records are allowed. The same rule applies to `initial`, a patch and a run's
-`write`.
+`write`. Numeric zero is held as positive zero, matching the saved value.
+Use actual data values; Proxy wrappers can run traps during checking and
+storage and are unsupported.
 
 For a kept source `{ ended: false, extra: 0 }`, `end` sets `ended: true` and
 `annotate` applies `{ ...data, extra: 7 }`. The expected change is kept at

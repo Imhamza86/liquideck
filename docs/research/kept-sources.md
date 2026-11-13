@@ -315,11 +315,14 @@ take-back depend on when the deck last loaded.
 
 Accessors are refused because serialization would call them and freeze
 their result. Symbol keys, non-enumerable fields and fields attached to
-lists or Dates are refused because storage would omit them. Negative zero
-is refused because JSON reads it back as positive zero, which a key can
-distinguish with `Object.is`. Cycles cannot be encoded. Frozen data fields
+lists or Dates are refused because storage would omit them. Numeric zeros
+are normalized to positive zero when admitted: `JSON.stringify` writes
+either sign as `0`, so keys and take-back compare the value that survives
+a restart. Cycles cannot be encoded. Frozen data fields
 remain valid: their values are still ordinary data, and readonly ownership
-does not depend on storing property flags.
+does not depend on storing property flags. Proxy wrappers are unsupported:
+reflection invokes their traps, and a check cannot guarantee what a later
+read will return.
 
 The test deck passes starting values to the core decoder before conversion.
 It uses the same plain-data check as writes, then revives Dates and uses
@@ -415,8 +418,10 @@ store. These checks exercise plugin storage and worker lifetimes; they do
 not establish physical replug or Stream Deck app installation behaviour.
 The push check does not establish that the predecessor's open run was
 aborted. A separate check presses `end` again in its exclusive group while
-the worker stays alive, observes the abort rejection after its handlers
-have run, and checks that `ended` stays true with no failure log.
+the worker stays alive, waits for a notice from the aborted run’s abort
+branch on the next turn, and checks that `ended` stays true with no failure
+log. It establishes that the branch ran and the replacement stayed kept;
+it does not identify the rejection reason.
 
 ## 5. Staleness and failure
 
@@ -755,8 +760,11 @@ export interface KeptSource<Data> extends Source<Data> {
    * or null-prototype objects with enumerable string data fields. Lists
    * are dense and use the built-in Array prototype; Dates use the built-in
    * Date prototype without attached fields. Class instances, accessors,
-   * symbol keys, list holes and negative zero are refused before conversion.
-   * Frozen data fields are allowed. Date fields remain Dates.
+   * symbol keys and list holes are refused before conversion.
+   * Frozen data fields are allowed. Date fields remain Dates. Numeric zero
+   * is held as positive zero, as JSON writes it. Proxy wrappers are
+   * unsupported: their traps run during checking and storage, so the
+   * checked values cannot be guaranteed.
    * Until the run works, fails, is superseded or writes this source,
    * readings are `expected`. Nothing is taken back when the deck stops.
    *

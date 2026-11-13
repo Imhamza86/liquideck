@@ -71,7 +71,7 @@ import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
-import { keptJson, keptViolations, readKept } from "./kept-data.js";
+import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
 import { isPlainRecord } from "./plain-record.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
@@ -1859,7 +1859,7 @@ class Running {
       return { refused: error instanceof Error ? error.message : String(error) };
     }
     const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next);
-    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: next };
+    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: normalizeKept(next) };
   }
 
   /** What a kept source holds, once loaded: a run's and a fetch's `read`. */

@@ -148,7 +148,7 @@ it("hands the open end and successful annotation to the successor without taking
   await saved(p.dataFile, { ended: true, extra: 7 });
 }, 30_000);
 
-it("observes an aborted end rejecting while a replacement end remains kept", async () => {
+it("runs the superseded end’s abort branch without undoing the replacement or logging failure", async () => {
   const p = await project();
   const running = await install(p, "live");
   await shows(running.app, "live false 0");

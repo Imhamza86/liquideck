@@ -57,7 +57,7 @@ and values. Fields that must change together, such as `running` and
 
 Kept data is plain data matching its shape: plain objects with enumerable
 string data fields, dense ordinary lists of plain objects, strings, finite
-numbers other than negative zero, booleans and valid ordinary Dates without
+numbers, booleans and valid ordinary Dates without
 attached fields; optional fields may be absent or undefined. Records may
 be ordinary or have a null prototype, and frozen data fields are allowed.
 
@@ -65,12 +65,15 @@ Lists must contain every item and use the built-in Array prototype; Dates
 use the built-in Date prototype. Class instances, Array and Date subclasses,
 getters, setters, symbol keys and non-enumerable fields are refused before
 conversion. Lists and Dates cannot carry attached fields, and the data
-cannot contain cycles. Negative zero is refused because JSON reloads it as
-positive zero. These checks apply to `initial`, patches, run writes and
+cannot contain cycles. Numeric zero is held as positive zero from the
+moment the value is admitted, matching what JSON writes and a restart reads.
+These checks apply to `initial`, patches, run writes and
 test-deck starting data, including nested records and list items.
 
 A take-back preserves the current record's null prototype. Loaded data is
 rebuilt as ordinary records only after it has passed the plain-data check.
+Use actual data values; Proxy wrappers are unsupported. Checking and storage
+both invoke their traps, which can return different values on later reads.
 
 A run's own write to a source ends its take-back of that source. Stopping
 the deck takes nothing back.

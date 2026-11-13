@@ -59,9 +59,9 @@ export interface RunContext<Secret extends string> {
    * the kept source stale, and does not reject. Every record in kept data,
    * including nested records and list items, must be ordinary or have a
    * null prototype with enumerable string data fields. Lists are dense,
-   * Dates use the built-in prototype without attached fields, and negative
-   * zero is refused. Class instances, accessors and symbol keys are outside
-   * the plain-data rule (see `KeptSource.patch`). Writing the kept source
+   * Dates use the built-in prototype without attached fields, and numeric
+   * zero is held as positive zero. Class instances, accessors and symbol
+   * keys are outside the plain-data rule (see `KeptSource.patch`). Writing the kept source
    * ends the take-back of this run's own expected change to it. A
    * property, like `after`.
    *

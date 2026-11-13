@@ -18,7 +18,7 @@
  * A default taken from the stack, as `state` takes one, would label the
  * same source differently in a test and on the device.
  */
-import { keptViolations } from "./kept-data.js";
+import { keptViolations, normalizeKept } from "./kept-data.js";
 import { schemaFor, type ObjectSchema } from "./schema.js";
 import { SECRET_NAME, checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
@@ -313,12 +313,14 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * when what was kept no longer fits `shape`: a stopped timer, no level
    * saved. Kept data is plain data matching `shape`: plain objects with
    * enumerable string data fields, dense ordinary lists of plain objects,
-   * strings, finite numbers other than negative zero, booleans and valid
-   * ordinary Dates without attached fields;
-   * optional fields may be absent or undefined. Integer fields must hold
-   * whole numbers. Plain objects may be ordinary or have a null prototype.
+   * strings, finite numbers, booleans and valid ordinary Dates without
+   * attached fields; optional fields may be absent or undefined. Numeric
+   * zero is held as positive zero, as JSON writes it. Integer fields must
+   * hold whole numbers. Plain objects may be ordinary or have a null prototype.
    * Class instances, Array and Date subclasses, accessors and symbol keys
    * are refused before any conversion, including nested records and list items.
+   * Proxy wrappers are unsupported: their traps run during checking and
+   * storage, so the checked values cannot be guaranteed.
    * `defineKeptSource` throws a RangeError otherwise.
    */
   readonly initial: DataOf<Shape>;
@@ -362,6 +364,6 @@ export function defineKeptSource<const Shape extends DataShape>(spec: KeptSource
     throw new RangeError(`Kept source ${JSON.stringify(spec.name)} has an initial value outside its shape: ${violations.join("; ")}`);
   }
   const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape, []) as KeptSource<DataOf<Shape>>;
-  sources.set(source, { kind: "kept", source, schema, initial: spec.initial });
+  sources.set(source, { kind: "kept", source, schema, initial: normalizeKept(spec.initial) });
   return source;
 }

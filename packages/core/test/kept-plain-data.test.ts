@@ -1,7 +1,7 @@
 /**
  * Kept values must keep their data meaning after JSON storage. Lists have
  * present record items, records have inert string fields, Dates have their
- * ordinary prototype, and numeric values retain their sign on reload.
+ * ordinary prototype, and zero has the same meaning in memory and storage.
  */
 import { describe, expect, it } from "vitest";
 
@@ -26,6 +26,33 @@ describe("kept lists", () => {
   it("checks missing items in the general schema walker too", () => {
     const rows = new Array<{ n: number }>(1);
     expect(schemaViolations(rowsSchema, { rows })).toEqual(["$.rows[0]: expected an object, got undefined"]);
+  });
+
+  it.each([10_000, 1_000_000_000])("reports a sparse list of length %s once rather than once per missing item", (length) => {
+    const rows = new Array<{ n: number }>(length);
+    const plain = keptViolations(rowsSchema, { rows });
+    expect(plain).toHaveLength(1);
+    expectPlainRefusal(plain, "$.rows[0]");
+    expect(schemaViolations(rowsSchema, { rows })).toEqual(["$.rows[0]: expected an object, got undefined"]);
+  });
+
+  it("does not take an inherited list item for a present item", () => {
+    const rows = new Array<{ n: number }>(1);
+    const inherited = { 0: { n: 1 } };
+    Object.setPrototypeOf(inherited, Array.prototype);
+    Object.setPrototypeOf(rows, inherited);
+    expect(schemaViolations(rowsSchema, { rows })).toEqual(["$.rows[0]: expected an object, got undefined"]);
+  });
+
+  it("refuses a non-enumerable list item", () => {
+    const rows = [{ n: 1 }];
+    Object.defineProperty(rows, "0", { enumerable: false });
+    expectPlainRefusal(keptViolations(rowsSchema, { rows }), "$.rows[0]");
+  });
+
+  it("refuses string metadata attached to a list", () => {
+    const rows = Object.assign([{ n: 1 }], { total: 1 });
+    expectPlainRefusal(keptViolations(rowsSchema, { rows }), "$.rows");
   });
 
   it("refuses an Array subclass even when all items fit", () => {
@@ -99,6 +126,12 @@ describe("kept record fields", () => {
     expect(keptViolations(schema, data)).toEqual([]);
   });
 
+  it("accepts a shared subtree that is not a cycle", () => {
+    const item = Object.freeze({ n: 1 });
+    const data = { a: item, list: [item, item] };
+    expect(keptViolations(schemaFor({ a: { n: "integer" }, list: [{ n: "integer" }] }), data)).toEqual([]);
+  });
+
   it("refuses cycles before walking or encoding the data", () => {
     const data: { n: number; loop?: unknown } = { n: 1 };
     data.loop = data;
@@ -118,10 +151,25 @@ describe("kept Dates and numbers", () => {
     expectPlainRefusal(keptViolations(schemaFor({ at: "date" }), { at }), "$.at");
   });
 
-  it.each(["integer", "number"] as const)("refuses negative zero in a %s field and accepts positive zero", (kind) => {
+  it.each(["integer", "number"] as const)("accepts either zero in a %s field", (kind) => {
     const schema = schemaFor({ n: kind });
-    expectPlainRefusal(keptViolations(schema, { n: -0 }), "$.n");
+    expect(keptViolations(schema, { n: -0 })).toEqual([]);
     expect(keptViolations(schema, { n: 0 })).toEqual([]);
+    expect(readKept(schema, { n: -0 })).toStrictEqual({ data: { n: 0 } });
+  });
+
+  it.each([
+    ["forged", () => Object.create(Date.prototype) as Date],
+    ["proxied", () => new Proxy(new Date("2026-11-02T11:05Z"), {})],
+  ] as const)("refuses a %s Date as non-plain data", (_kind, makeDate) => {
+    const at = makeDate();
+    expectPlainRefusal(keptViolations(schemaFor({ at: "date" }), { at }), "$.at");
+    expect(schemaViolations(schemaFor({ at: "date" }), { at })).toEqual(["$.at: expected a date, got Date(invalid)"]);
+  });
+
+  it("refuses string metadata attached to a Date", () => {
+    const at = Object.assign(new Date("2026-11-02T11:05Z"), { tz: "UTC" });
+    expectPlainRefusal(keptViolations(schemaFor({ at: "date" }), { at }), "$.at");
   });
 
   it("accepts an ordinary valid frozen Date", () => {

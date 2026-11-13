@@ -24,6 +24,7 @@
  * `Date`, an ISO 8601 date-time string.
  */
 
+import { listSlots } from "./list-slots.js";
 import type { DataShape, ListShape, OneOf, ScalarKind } from "./shape.js";
 
 /**
@@ -226,9 +227,11 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
       violations.push(`${path}: expected a list, got ${show(value)}`);
       return;
     }
-    // Every index needs a value, even when a prototype supplies one for
-    // a hole. The caller's iteration methods never decide what is checked.
-    for (let index = 0; index < value.length; index += 1) {
+    // One missing position explains a sparse list without walking its
+    // declared length. Inherited positions never supply missing data.
+    const slots = listSlots(value);
+    const positions = slots.missing === undefined ? slots.indices : slots.indices.toSpliced(slots.missing, 0, slots.missing);
+    for (const index of positions) {
       const item: unknown = Object.hasOwn(value, index) ? value[index] : undefined;
       collectViolations(schema.items, item, `${path}[${String(index)}]`, violations);
     }
@@ -249,7 +252,13 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
 
 /** Whether a value is a `Date` that names a real moment, not the invalid `Date` a bad parse makes. */
 function isMoment(value: unknown): value is Date {
-  return value instanceof Date && !Number.isNaN(value.getTime());
+  if (!(value instanceof Date)) return false;
+  try {
+    return !Number.isNaN(Date.prototype.getTime.call(value));
+  } catch {
+    // A Date prototype does not give a forged instance or Proxy a time value.
+    return false;
+  }
 }
 
 /** Whether a value is one JSON value of the given scalar kind. */
