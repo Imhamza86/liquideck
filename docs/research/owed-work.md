@@ -3,7 +3,8 @@
 **Later proposal, 2026-11-12:** [Due work](due-work.md) replaces this note's
 per-write reckoning and no-registration recommendation, and specifies
 non-reserving waits, pure `perform(now)` admission planning, field take-back and
-explicit restart/interruption boundaries, including the push paragraph in §4.
+explicit restart/interruption boundaries. Its §5 push boundary replaces the
+push and past-at-load wording in §4 and the plugin/protocol claim in §8 below.
 Both remain proposals; the other original rationale below is retained.
 
 **Proposal, 2026-11-11; design only.** [Kept sources](kept-sources.md) keep
@@ -245,8 +246,10 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
   and performs what it returns, with the same checks and in the same order
   as a press (`MountedDeck.perform`).
 - **Already past.** If `at` is not after the clock when the deck works it
-  out (the deck has just started and loaded what was kept, or a push handed
-  over), the deck performs it at once. That is late work; see below.
+  out, it becomes eligible for late work. The later due-work proposal requires
+  commitment, ready kept reads and predecessor settlement before admission
+  after a push, plus its non-reserving admission checks. Loading alone does
+  not perform it. See the push boundary below.
 - **Moved or gone.** If the data changes before `at` (a pause, a reset, a
   new start), the deck works it out again. The old moment is forgotten, and
   nothing is aborted, because nothing was waiting.
@@ -568,9 +571,12 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
-No public API. The plugin performs due work only while a build holds the
-kept data, which the kept-sources hand-over already defines, so the plugin's
-internal protocol needs nothing beyond what kept sources add.
+No authored deck member for ownership. The later
+[due-work protocol proposal](due-work.md#8-proposed-public-api) also requires
+predecessor due disablement at processed detach and a generation-scoped
+settlement receipt in the plugin's worker protocol. File access alone does not
+certify that accepted predecessor work settled. Its alternative retirement-time
+file hand-over remains an open decision, rather than removing that receipt here.
 
 ### Elsewhere, when it lands
 

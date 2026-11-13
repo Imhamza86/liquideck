@@ -34,13 +34,14 @@ The short answer:
   is something the deck learns, not a change, so a restart or reinstall that
   finds meeting mode on does not set the lights again. A push carries the
   predecessor's reading history as described below, rather than treating every
-  candidate reading as a new starting point.
+  candidate reading as a new starting point. Unsaved kept values still have
+  the open hand-over defect described in §4.
 - **Two concepts, not one.** Due work is owed: its moment is kept data, it
   survives a restart, and work found past due is performed late. A reaction
   is not owed: its memory is the deck's, lost at a restart as UI state is,
   and a state found at the start is a starting point, not an entry. A push
-  can preserve that memory through the predecessor's last reading. One concept would need a switch between the
-  two restart rules. The test between them
+  can preserve that memory through the predecessor's last reading. One concept
+  would need a switch between the two restart rules. The test between them
   is one question: must it happen even if the deck was not running when the
   state began? If yes, it is due work.
 - **A test sees it in `fired`**, as it sees a tap's actions. `advance` to
@@ -58,7 +59,7 @@ The short answer:
 | Replug | `runtime.ts:1173-1186` (sources fetched again; readings kept until the next report) |
 | The surface's wake | `packages/stream-deck-app/src/surface.ts:240` (next frame or `nextDue`) |
 | Push | `packages/plugin/src/live/shell.ts:1-14`, `:65-71`; `packages/plugin/src/live/protocol.ts:24` (what the shell tells a worker) |
-| Push observation ordering | At `1e6386aeb1a47f8c83a93b3e4043b85f09890772`, `packages/core/src/runtime.ts:1341-1345` takes candidate-local baselines; `packages/plugin/src/live/shell.ts:880-882` sends release and commit without a detach reply. Independent 30-second polls produce the two histories in §4's walk |
+| Push observation ordering | At the published PR 365 revision `8b071e2`, `packages/core/src/runtime.ts:1304-1308` discards preparation history at commit; `packages/plugin/src/live/shell.ts:847-854` releases predecessor storage at acknowledgement without a detach/history reply. This is evidence for the gap, not an implementation of the contract below. Independent 30-second polls produce §4's two histories |
 | What the test deck records | `packages/testing/src/index.ts:200-201` (`fired`), `:597-608` (`startDeck`), `:461-469` (an unserved source never answers) |
 | Places | `packages/testing/src/places.ts` (`PLACES`, `made-in-its-place`) |
 | Run 032, read-only | the run 032 final archive, `whole-deck-032-final-archive-049/`: the kept project at `original-evidence-archive/project/` (`project/…` below), the checklist at `original-evidence-archive/instruments/grading/checklist.json`, and the grades at `hand-grading/final-raw-grades.json` and `hand-grading/delivery-audit-report.md` |
@@ -251,7 +252,7 @@ runs. It performs `enter` only for a change to a defined item. So:
 | --- | --- | --- |
 | Replug | Everything: the worker and its memory stay | Nothing, unless a new report really changes an item |
 | Plugin restart (app quit, crash, login, reboot) | Nothing: the last items go, as UI state goes | Nothing for what the deck finds. Each first report is a starting point, so a restart mid-meeting does not set the lights, which is G06-05 for the lights |
-| Push | The detached predecessor supplies the last item and reading time for each matching reaction | The candidate commits after that reply, comparing only its own later readings. An unchanged entry is not repeated; a later observed entry can be performed by the candidate |
+| Push | The detached predecessor supplies the last item and reading time for each matching reaction | The candidate commits after that reply, comparing only its own later readings. For observations whose kept data has not rolled back, an unchanged entry is not repeated and a later observed entry can be performed by the candidate. Unsaved kept starting points have the open defect below |
 | Reinstall | As a restart | As a restart |
 | Simulator page reload | As a restart | As a restart |
 | Clock jump (the Mac slept) | Everything | An entry where the walk ends, once; none for a state entered and left during the jump |
@@ -327,6 +328,51 @@ while its kept loads wait. Due work additionally waits for those loads and
 predecessor settlement, as [due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
 specifies. Shared commitment does not turn due work into a reaction history.
 
+#### Kept data and unsaved starting points
+
+Reading later does not mean reading a later kept revision. A reaction sees
+expected changes before their saves finish. Its last item can therefore describe
+data that the successor never loads. For example, an expected focus end changes
+U (`ended: false`) to E (`ended: true`) in predecessor memory and enters `idle`.
+If E never reaches the file, the successor loads U after that reading. The
+current time comparison enters `focusing`, then a due replay of the end enters
+`idle` a second time. No real new focus explains the reverse entry.
+
+This is an open defect in the combined kept-data/reaction hand-over. The
+last-item/time reply remains the current rule; it must not be presented as
+proof of continuity after an unsaved expected change. The due-only settlement
+latch cannot repair it. Ordinary storage warnings do not identify which reaction
+point was ahead of disk, and no existing fresh-start reason covers that case.
+
+[Due work's ownership alternatives](due-work.md#when-the-files-change-hands)
+weigh keeping file access with the predecessor through retirement and a bounded
+covering-save drain. Successful saves can then align the successor's loaded data
+with the point. A failed or cut-short save still needs a rule. Sending only a
+saved point, or using the successor load as a fresh baseline, avoids the false
+reverse entry in this example but permits another `idle` entry on due replay.
+It would need a fresh-start diagnostic such as
+`the reaction <name>: starting fresh on push: its kept starting point was not confirmed saved`
+and an explicit loss of continuity. That is an alternative, not an extra settled
+reason in the log contract above.
+
+To prevent both extra entries after a rollback, a further possible contract
+would keep the last item and reading time, and qualify comparison by the kept
+revisions behind them. An ownership receipt would distinguish the older loaded
+revision from the one the predecessor read. Neither that load nor a later beat
+of the same rolled-back data would replace the carried point. A genuine
+successor change would become eligible; an end replay returning to the carried
+`idle` would enter nothing. Several kept dependencies could delay eligibility
+until each catches up or changes, including otherwise useful clock/fetched
+entries. Missing provenance would require an explicit, logged fallback.
+
+This extends the time-only comparison rule and needs a decision before the
+combined hand-over can claim one entry through refused persistence. Tests must
+also show that a real later focus enters and ends normally, and cover multiple
+kept dependencies; suppressing all later entries is not a solution. The walks
+below distinguish current counterexamples from this prevention target. Until
+that choice, required end feedback belongs with the idempotent due action if it
+must tolerate restart or refused persistence.
+
 #### Push walk on a 30-second source
 
 These are prospective fake-clock assertions, not executed examples. All times
@@ -344,6 +390,27 @@ after A has detached, without performing another read.
 | Predecessor does not reply          | B reads meeting at :20; request detach at :22 and withhold its reply until after the existing grace.                                                        | B stays uncommitted until timeout, then starts fresh with meeting and logs the missing-reply reason. No baseline entry and no entry from a late reply. Repeat with a failed predecessor and the failure reason. Due admission remains behind its separate retirement/read gates. |
 | Equal reading times                 | Both recorded readings have the same host timestamp at detach.                                                                                              | B's equal-time reading cannot supersede A's point; wait for an actually later observation. Do not invent an order by rounding to beats or retimestamping at commit.                                                                                                              |
 | Two pushes before B polls again     | A enters meeting at :30. B's :25 no-meeting observation is ignored when it commits at :32. C reads meeting at :33; B detaches/replies and C commits at :34. | B forwards A's meeting point with its :30 time. C's :33 value equals it, so no new entry at commit or its 11:01:03 poll. Total: A one, B and C zero.                                                                                                                             |
+
+#### Push walk with an unsaved kept end
+
+These are prospective file-backed fake-clock cases. T is the focus end; the
+reaction maps U to `focusing` and E to `idle`. A enters `idle` once at T, then
+detaches and supplies `idle` with its original reading time before B commits.
+B's first kept load is later than T. Recording both builds is necessary.
+
+| Case                                       | File outcome                                                   | Reaction assertions                                                                                                                                                                                                                                                                          |
+| ------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E save succeeds before file access         | B loads E                                                      | No reverse focusing entry and no B idle entry. A idle once; due work has no end to replay.                                                                                                                                                                                                   |
+| E save queued only in core                 | Release refuses E after the earlier U save finishes; B loads U | Current rule: B enters focusing once on load, then idle once on late due replay. Total idle entries two. Assert the could-not-be-kept warning, but no invented unsaved-point diagnostic. This is the open counterexample.                                                                    |
+| Issued E save is cut short                 | Existing disposal bound leaves U                               | Same current extra entries as the queued case; assert the lifecycle/storage warning. An issued save that does finish instead follows the first row.                                                                                                                                          |
+| Saved-only point or fresh-load alternative | B loads U as its starting point                                | No initial focusing action, but replay still enters idle: two idle entries across builds. A new fresh-start reason would identify the continuity fallback, not promise exactly once.                                                                                                         |
+| Proposed revision-qualified comparison     | B loads a revision older than A's carried E point              | If accepted, no focusing entry on load or an unchanged later beat. Replay E equals the carried idle and enters nothing: A idle once, B zero. Then a real new focus must enter focusing once and its subsequent end idle once. Repeat with multiple kept dependencies and missing provenance. |
+
+Retirement-time file hand-over with a successful covering-save drain removes
+the queued-save counterexample by letting E persist before B reads. It cannot
+by itself guarantee the success row for a failed or cut-short save. The last
+row is an acceptance target for an additional comparison contract, not a result
+of the current timestamp rule.
 
 Assert the complete outputs after push completion and after the later polls,
 not just the first matching call. Also hold the detach reply while changing B's
@@ -442,11 +509,13 @@ The question a curator or a designer asks to choose is: **must it happen even
 if the deck was not running when the state began?** If yes, it is owed: keep
 the state in a kept source and give it `due`. If no, it is a reaction.
 
-**Dependencies.** A reaction needs neither kept sources nor due work. It
-depends on them in three places only: a kept source's load counts as its first
-report; the push rule uses the commitment signal kept sources' hand-over and
-due work also need; and the walk rule is the one owed work recommends. If
-either design changes those, this one must be checked again.
+**Dependencies.** Reactions can exist without kept sources or due work. In
+composition, a kept load counts as a first report; a matching push instead uses
+the detach/history reply before commitment, separately from file access. Due
+work also waits for kept reads and predecessor settlement. Both concepts use
+the same clock-walk endpoint. A transferred kept point ahead of storage remains
+the open problem above; the composed contract must settle it before claiming
+one-entry continuity through rollback.
 
 ## 6. How a test shows it
 
@@ -503,7 +572,7 @@ describe("the key lights on entering meeting mode", () => {
     expect(live.fired).toEqual([...LIGHTS_FOR_MEETING, ...LIGHTS_FOR_MEETING]);
   });
 
-  it("are left alone when the deck starts with the mode already on, as after a restart or a push", async () => {
+  it("are left alone when the deck starts with the mode already on, as after a restart", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T11:40", data: worldWith(serving(calendar, calendarDay("2026-11-02T11:27"))) });
     expect(live.key(3, 4).texts).toEqual(["Design review: dec…", "tap to end"]);
     expect(live.fired).toEqual([]);
@@ -806,6 +875,13 @@ separate. The simulator uses the same core entry rules.
 9. **Retrying a failed reaction.** *Recommendation:* no. A reaction is done
    once its effects are performed, whatever their runs do, as a tap is. The
    failure is logged, and the deck shows the light's real data.
+10. **Kept data older than the transferred point.** The current time-only
+    comparison can enter a false reverse state on load and repeat an end entry
+    on due replay. Saved-only or fresh-baseline transfer removes only the first
+    extra entry. The revision-qualified comparison in §4 could prevent both,
+    but changes eligibility and can postpone entries involving other data or
+    the clock. The combined hand-over needs this choice before claiming
+    continuity across refused or cut-short persistence.
 
 ## Limits
 
@@ -825,7 +901,9 @@ separate. The simulator uses the same core entry rules.
   fake-clock cases above and emulated-app coverage. A changed reader or failed
   reply starts fresh, with no continuity guarantee. No mechanism can act on a
   state that neither build ever observed. These are prospective assertions,
-  not a live hand-over measurement.
+  not a live hand-over measurement. An unsaved kept point remains an open
+  counterexample: a later load can be an older state, causing a false reverse
+  entry and a second end entry on replay. Question 10 must settle that case.
 - **Builds on unbuilt designs.** Kept sources and due work are designed but
   not yet on `main`. The kept-source load, the commitment signal and the walk
   rule (§5) must be checked again against what they become.
