@@ -431,9 +431,10 @@ export interface MountedDeck {
    * while a container on the page showing reads the clock in its `shows`,
    * a polled source's next fetch (see `nextFetch`), a reconnection, or when
    * an animation holding an end next travels or changes ends. Every due
-   * moment, including fractional `after` timers and poll cadences, rounds
-   * up to a whole millisecond a `Date` can represent and stays strictly
-   * after the clock. Animation wake-ups also round up to the frame grid.
+   * moment stays strictly after the clock. Animation wake-ups first round
+   * up to the frame grid; then every due moment, including fractional
+   * `after` timers and poll cadences, rounds up to a whole millisecond a
+   * `Date` can represent.
    * After `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.

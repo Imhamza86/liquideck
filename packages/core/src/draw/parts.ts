@@ -205,9 +205,11 @@ function separateLines(fitted: FittedText, x: number, cy: number, fill: Color): 
 }
 
 /**
- * The single line SVG draws from scrolling text: runs of space, tab,
- * carriage return and line feed become one ordinary space, and those same
- * characters are discarded at the edges. Other Unicode spaces are kept.
+ * The single line drawn from scrolling text: runs of space, tab, line feed,
+ * vertical tab, form feed and carriage return become one ordinary space,
+ * and those characters are discarded at the edges. The vertical tab and
+ * form feed must disappear before SVG serialization because XML forbids
+ * them. Other Unicode spaces are kept.
  * Measuring and projecting this same line keeps its motion and words in
  * agreement with the image rather than measuring invisible line breaks.
  *
@@ -215,7 +217,7 @@ function separateLines(fitted: FittedText, x: number, cy: number, fill: Color): 
  * @returns Its whitespace-collapsed drawing and projection text.
  */
 function scrollingText(text: string): string {
-  return text.replace(/[ \t\r\n]+/gu, " ").replace(/^ | $/gu, "");
+  return text.replace(/[ \t\n\v\f\r]+/gu, " ").replace(/^ | $/gu, "");
 }
 
 /**
@@ -378,12 +380,12 @@ export function Icon(props: {
 }
 
 /**
- * Words fitted to the key: wrapped at spaces and at each `\n` onto at most
- * `maxLines` lines (three unless told fewer), sized to the largest font that fits (capped by
- * `size`), and cut with `…` when even the smallest does not, or, with
- * `scroll`, kept on one line that slides when it does not fit, with an
- * optional label beneath. White unless a colour is given; a glow above 0
- * lights a halo in that colour.
+ * Words fitted to the key, with an optional label beneath. Without `scroll`,
+ * wrapped at spaces and at each `\n` onto at most `maxLines` lines (three
+ * unless told fewer), sized to the largest font that fits (capped by
+ * `size`), and cut with `…` when even the smallest does not. With `scroll`,
+ * kept on one line that slides when it does not fit. White unless a colour
+ * is given; a glow above 0 lights a halo in that colour.
  *
  * @example
  * ```tsx
@@ -403,11 +405,14 @@ export function Icon(props: {
  * or 3, and 3 when left out. Without `scroll`, a `\n` in `text` starts a
  * new line, which counts toward `maxLines`; whitespace after the last word
  * starts none, so `"Foo\n"`
- * takes one line. The text shrinks before it is cut: text that needs more lines
- * than `maxLines` even at the smallest size is cut to exactly `maxLines`
+ * takes one line. Without `scroll`, the text shrinks before it is cut:
+ * text that needs more lines than `maxLines` even at the smallest size
+ * is cut to exactly `maxLines`
  * lines, the last ending in `…`, and text that fits is drawn as written.
- * With `scroll`, the text takes one line and may move instead of being
- * cut; the label keeps its usual fitting.
+ * With `scroll`, runs of space, tab, line feed (`\n`), vertical tab (`\v`),
+ * form feed (`\f`) and carriage return (`\r`) collapse to single spaces,
+ * with those characters dropped at the edges. The text takes one line
+ * and may move instead of being cut; the label keeps its usual fitting.
  * @returns The words, for a key.
  * @throws RangeError when `maxLines` is not 1, 2 or 3, or when `scroll` is
  * true with a `maxLines` of 2 or 3.
@@ -425,14 +430,16 @@ export function Words(props: {
    * Scroll `text` instead of cutting it: it takes one line, shrinking no
    * smaller than 32, 20 or 14 device pixels for `"large"`, `"normal"` or
    * `"small"`. If it still does not fit, slide from its start to its end
-   * and back at 2.5 font sizes a second, with travel rounded up to the beat and a 1.5-second
-   * dwell at each end. Text that fits stands still. Motion follows the
-   * deck clock's zero, so changing text does not restart it. The label is
-   * fitted as usual. `maxLines` must be 1 or left out; 2 or 3 throws a
-   * `RangeError`. Runs of space, tab, carriage return (`\r`) and line feed
-   * (`\n`) collapse to single spaces; those characters are dropped at the
-   * edges. Other Unicode spaces are kept. The projection's `texts`
-   * reports that collapsed line. Left out or false, text wraps and is cut
+   * and back at 2.5 font sizes a second, with travel rounded up to the beat
+   * and a 1.5-second dwell at each end. Text that fits stands still. Motion is phased from
+   * the deck clock's zero, not from when the text first appears, so new text
+   * picks up its cycle where the clock is and may first show mid-travel.
+   * The label is fitted as usual. `maxLines` must be 1 or left out; 2 or 3 throws a
+   * `RangeError`. Runs of space, tab, line feed (`\n`), vertical tab (`\v`),
+   * form feed (`\f`) and carriage return (`\r`) collapse to single spaces;
+   * those characters are dropped at the edges. Other Unicode spaces stay
+   * in the drawn text. The projection's `texts` reports the collapsed words
+   * with its usual trimming at the edges. Left out or false, text wraps and is cut
    * with `…`.
    */
   readonly scroll?: boolean | undefined;
@@ -504,8 +511,12 @@ export function Words(props: {
  * <Lines lines={["Living Room HomePod Mini"]} scroll />
  * ```
  *
- * @param props - The lines, their colour, the tint, the bar, and whether
- * lines too wide for the slice scroll instead of being cut.
+ * @param props - The lines, top to bottom, empty strings dropped, shrunk
+ * together to fit the slice; their colour, white when left out; a tint
+ * drawn faintly behind them, none when left out; a bar beneath, a share
+ * from 0 to 1, clamped, and no bar when left out; and whether lines too
+ * wide for the slice scroll instead of being cut, which they are when
+ * `scroll` is left out or false.
  * @returns The lines, for a strip slice.
  *
  * @public
@@ -521,12 +532,15 @@ export function Lines(props: {
    * height can require a smaller size). Each line still too wide slides
    * from its start to its end and back at 2.5 font sizes a second, with
    * travel rounded up to the beat and a 1.5-second dwell at each end.
-   * Fitting lines stand still. Motion follows the deck clock's zero;
-   * changing text does not restart it. Runs of space, tab, carriage return
-   * (`\r`) and line feed (`\n`) collapse to single spaces within each line;
-   * those characters are dropped at the edges. Other Unicode spaces are
-   * kept. The projection's `texts` reports those collapsed
-   * lines. Left out or false, overlong lines are cut with `…`.
+   * Fitting lines stand still. Motion is phased from the deck clock's zero,
+   * not from when the line first appears, so a new line picks up its cycle
+   * where the clock is and may first show mid-travel. Runs of space, tab,
+   * line feed (`\n`), vertical tab (`\v`), form feed (`\f`) and carriage return
+   * (`\r`) collapse to single spaces within each line; those characters
+   * are dropped at the edges. Other Unicode spaces stay in the drawn text.
+   * The projection's `texts` reports the collapsed words on each line with
+   * its usual trimming at the edges. Left out or false, overlong lines are
+   * cut with `…`.
    */
   readonly scroll?: boolean | undefined;
 }): Node {

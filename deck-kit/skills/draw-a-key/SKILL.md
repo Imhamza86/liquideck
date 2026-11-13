@@ -118,9 +118,11 @@ With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
 width, though the block's height can require a smaller size. Each line
 still too wide scrolls independently. In a scrolling line, runs of space,
-tab, carriage return (`\r`) and line feed (`\n`) collapse to single spaces;
-those same characters are dropped at the edges. Other Unicode spaces are
-kept, and its projection reports that same line.
+tab, line feed (`\n`), vertical tab (`\v`), form feed (`\f`) and carriage
+return (`\r`) collapse to single spaces;
+those same characters are dropped at the edges. Other Unicode spaces stay
+in the drawn text; the projection reports the collapsed words with its
+usual trimming at the edges.
 
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
 beat and a 1.5-second `dwell` at each end. No new images are sent during a
@@ -146,13 +148,19 @@ export function trackDial(lines: readonly string[]) {
 
 <a id="testing-a-scrolling-picture"></a>
 
-A scrolling control's test asserts the whole text and that `moves` is
-present. The expected picture is built by calling `Words`, so it equals
-whatever `Words` draws and cannot show that this title overflows. Add a
-projection to prove that the title scrolls. The test need not advance time
-to read the title, or restate the period the part computes from how far the text overflows. Advancing
-time changes the rendered position, while `shows` remains the same declared
-picture.
+Compare the expected key picture by calling `Words`, and the expected
+slice picture by calling `Lines`. That equality alone cannot establish
+which text needs to scroll, since the expected picture uses the same part.
+Add a projection to assert the complete text and that `moves` is present.
+For `Words`, the label never scrolls, so `moves` proves that the title moves.
+For `Lines`, `texts` includes every line but `moves` describes only the first
+animation: this proves that some line moves, without identifying which one.
+The test below makes that whole-slice claim. A test of a particular line's
+motion must also assert its own geometry or animation from the design.
+
+The test need not advance time to read the text, or restate the period the
+part computes from how far the text overflows. Advancing time changes the
+rendered position, while `shows` remains the same declared picture.
 
 From [`test/scrolling.test.tsx`](../../examples/test/scrolling.test.tsx):
 
@@ -163,14 +171,12 @@ From [`test/scrolling.test.tsx`](../../examples/test/scrolling.test.tsx):
   expect(live.dial(1).shows).toEqual(
     <Lines lines={[TITLE, ARTIST, "2:14 / 6:08"]} scroll />,
   );
-  expect(projectTree(live.key(0, 0).shows)).toMatchObject({
-    texts: [TITLE, ARTIST],
-    moves: expect.anything(),
-  });
-  expect(projectTree(live.dial(1).shows)).toMatchObject({
-    texts: [TITLE, ARTIST, "2:14 / 6:08"],
-    moves: expect.anything(),
-  });
+  expect(projectTree(live.key(0, 0).shows).texts).toEqual([TITLE, ARTIST]);
+  expect(projectTree(live.key(0, 0).shows).moves).toBeDefined();
+  expect(projectTree(live.dial(1).shows).texts).toEqual([
+    TITLE, ARTIST, "2:14 / 6:08",
+  ]);
+  expect(projectTree(live.dial(1).shows).moves).toBeDefined();
 ```
 
 A row of tasks shows each title on two lines at most, with its due date

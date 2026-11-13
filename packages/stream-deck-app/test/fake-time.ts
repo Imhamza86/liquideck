@@ -95,16 +95,17 @@ export function nodeTime(): FakeTime {
 }
 
 /**
- * Node-like time whose timeout callbacks observe a wall clock one millisecond
- * before the requested target when the minimum delay permits it. Frame
+ * Node-like time whose timeout callbacks observe a wall clock before the
+ * requested target when the minimum delay permits it. Frame
  * scheduling must retain its armed grid line across that early callback.
  *
+ * @param earlyBy - Milliseconds by which callbacks precede their requested target.
  * @returns A whole-millisecond clock with early timeout observations.
  * @internal
  */
-export function earlyNodeTime(): FakeTime {
+export function earlyNodeTime(earlyBy: number): FakeTime {
   const time = nodeTime();
-  return { ...time, setTimer: (fire, ms) => time.setTimer(fire, Math.max(1, Math.trunc(ms) - 1)) };
+  return { ...time, setTimer: (fire, ms) => time.setTimer(fire, Math.max(1, Math.trunc(ms) - earlyBy)) };
 }
 
 /**

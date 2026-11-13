@@ -163,6 +163,29 @@ describe("scrolling Words", () => {
     expect(projectTree(Lines({ lines: [text], scroll: true })).texts).toEqual([text]);
   });
 
+  it.each(["\u00a0", "\u202f", "\u2009", "\u3000", "\ufeff"])("keeps Unicode space %j at both edges", (space) => {
+    const text = `${space}9:41 AM${space}`;
+    expect(nodes(Words({ text, scroll: true })).find((node) => node.type === "text")?.children).toEqual([text]);
+    expect(nodes(Lines({ lines: [text], scroll: true })).find((node) => node.type === "text")?.children).toEqual([text]);
+  });
+
+  it("collapses vertical tabs and form feeds before producing XML text", () => {
+    const tree = Words({ text: "\vWW\v \fWW\f", scroll: true });
+    expect(tree).toEqual(Words({ text: "WW WW", scroll: true }));
+    expect(projectTree(tree).texts).toEqual(["WW WW"]);
+    // XML 1.0 cannot contain either control character, even inside text.
+    expect(keySvg(tree)).not.toContain("\v");
+    expect(keySvg(tree)).not.toContain("\f");
+    expect(Lines({ lines: ["\vWW\fWW\v"], scroll: true })).toEqual(Lines({ lines: ["WW WW"], scroll: true }));
+  });
+
+  it("keeps whitespace-only scrolling text empty and still", () => {
+    const text = " \t\r\n\v\f ";
+    expect(Words({ text, scroll: true })).toEqual(Words({ text: "", scroll: true }));
+    expect(projectTree(Words({ text, scroll: true }))).toMatchObject({ texts: [], moves: undefined });
+    expect(projectTree(Lines({ lines: [text], scroll: true }))).toMatchObject({ texts: [], moves: undefined });
+  });
+
   it("drops leading SVG whitespace as well as trailing whitespace before measuring scrolling text", () => {
     const authored = " \t\r\nWW\n \tWW \r\n";
     const words = Words({ text: authored, scroll: true });

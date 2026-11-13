@@ -157,6 +157,7 @@ export interface AnimateNode {
    * its period: first end, travel to the second, second end, travel back.
    * It holds its end without moving during either dwell, so a control with
    * no other motion needs no new images then. Each travel takes `(period - 2 * dwell) / 2`.
+   * `easing` shapes each travel; the animation is still through both dwells.
    * Left out, zero, negative or non-finite, it counts as 0. A finite value
    * at least half the period counts as half: it holds the first end for
    * half the period and the second for the other half, jumping between

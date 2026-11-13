@@ -863,10 +863,10 @@ describe("scrolling cadence with Node timers", () => {
 
 /** A timeout's observed wall time may precede its armed frame line. */
 describe("early animation timers", () => {
-  it("draws one scrolling key at most sixteen times per active second when timeouts fire early", () => {
+  it.each([1, 2])("draws one scrolling key sixteen times per active second when timeouts fire %i ms early", (earlyBy) => {
     // Thirty Ws at size 20 travel 9,000 ms and have a 21,000 ms period.
     const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
-    const { time, app, hosted } = host(oneKey(key({ show: () => Words({ text: title, scroll: true }) })), { time: earlyNodeTime() });
+    const { time, app, hosted } = host(oneKey(key({ show: () => Words({ text: title, scroll: true }) })), { time: earlyNodeTime(earlyBy) });
     const cycle = Math.ceil(time.now() / 21000) * 21000;
     time.advance(cycle + 1500 - time.now());
     const before = app.imageCommands.length;
@@ -877,7 +877,30 @@ describe("early animation timers", () => {
     hosted.stop();
   });
 
-  it.each([[1, 0.5], [50, 25]] as const)("caps held-end wake-ups for period %s and dwell %s at the frame rate", (period, dwell) => {
+  it("draws a beat-snapped change on its line while another key moves", () => {
+    const changesAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + 1000) / BEAT_MS) * BEAT_MS;
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [
+        at(0, 0, key({ show: () => ({ type: "animate", start: new Date(changesAt - 1), duration: 0, translate: [[0, 0], [0, 50]], children: [label("on the beat")] }) })),
+        at(0, 1, key({ show: () => ({ type: "animate", period: 1000, rotate: [0, 360], children: [label("moving")] }) })),
+      ])],
+    });
+    const { time, app, hosted } = host(deck, { time: earlyNodeTime(2) });
+    const slot = app.slotAt(KEY_0_0);
+    time.advance(changesAt - time.now() - 1);
+    const before = app.imageCommands.filter((command) => command.slot === slot).length;
+    const image = app.imageAt(slot);
+    time.advance(1);
+    expect(app.imageCommands.filter((command) => command.slot === slot)).toHaveLength(before + 1);
+    expect(app.imageAt(slot)).not.toBe(image);
+    hosted.stop();
+  });
+});
+
+/** Short periods with no travel still share the frame-rate ceiling. */
+describe("held-end wake-up cadence", () => {
+  it.each([[1, 0.5, 0], [50, 25, 8]] as const)("caps held-end wake-ups for period %s and dwell %s at the frame rate", (period, dwell, imagesPerSecond) => {
     const clock = fakeTime();
     let fired = 0;
     const time: FakeTime = { ...clock, setTimer: (fire, ms) => clock.setTimer(() => { fired += 1; fire(); }, ms) };
@@ -889,8 +912,55 @@ describe("early animation timers", () => {
     const callbacks = fired;
     time.advance(1000);
     // Both timer work and changed images obey the 16-per-second frame cap.
-    expect(fired - callbacks).toBeLessThanOrEqual(16);
-    expect(app.imageCommands.length - images).toBeLessThanOrEqual(16);
+    expect(fired - callbacks).toBe(16);
+    expect(app.imageCommands.length - images).toBe(imagesPerSecond);
+    hosted.stop();
+  });
+});
+
+/** A stalled callback skips missed frame lines rather than replaying them. */
+describe("late animation timers", () => {
+  it("re-grids from the observed clock after a stall longer than a frame", () => {
+    const clock = fakeTime();
+    // Stall one already-armed callback; later timeouts use punctual time.
+    let stallNext = false;
+    // The most recently requested timeout, before the deliberate stall.
+    let dueAt = 0;
+    let fired = 0;
+    const stallBy = 2 * FRAME_MS + 10;
+    const time: FakeTime = {
+      ...clock,
+      setTimer: (fire, ms) => {
+        dueAt = clock.now() + ms;
+        let cancel = clock.setTimer(() => {
+          if (stallNext) {
+            stallNext = false;
+            cancel = clock.setTimer(() => { fired += 1; fire(); }, stallBy);
+          } else {
+            fired += 1;
+            fire();
+          }
+        }, ms);
+        return () => { cancel(); };
+      },
+    };
+    const tree: Node = { type: "animate", period: 1000, rotate: [0, 360], children: [label("moving")] };
+    const { app, hosted } = host(oneKey(key({ show: () => tree })), { time });
+    time.advance(1000);
+    const delayed = dueAt + stallBy;
+    stallNext = true;
+    const callbacks = fired;
+    const images = app.imageCommands.length;
+    time.advance(delayed - time.now());
+    expect(fired - callbacks).toBe(1);
+    expect(app.imageCommands.length - images).toBe(1);
+    // The next callback belongs to the next future line, with no catch-up work.
+    const next = (Math.floor(delayed / FRAME_MS) + 1) * FRAME_MS;
+    time.advance(next - time.now() - 1);
+    expect(fired - callbacks).toBe(1);
+    time.advance(1);
+    expect(fired - callbacks).toBe(2);
+    expect(app.imageCommands.length - images).toBe(2);
     hosted.stop();
   });
 });

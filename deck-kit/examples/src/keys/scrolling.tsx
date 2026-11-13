@@ -3,7 +3,7 @@ import { Lines, Words, dial, key } from "@liquideck/core";
 
 /**
  * A title on one key, with a fitted label beneath. Long titles scroll;
- * short ones stand still. The part owns its reading speed and end rests.
+ * short ones stand still. The part owns its reading speed and the dwell at each end.
  *
  * @param title - The complete title.
  * @param artist - The label beneath it.

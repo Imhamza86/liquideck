@@ -74,7 +74,7 @@ describe("nextMotionStart", () => {
 
 
 /** Wake-up precision is a contract of motion itself, independently of the runtime's guard. */
-describe("epoch-scale fractional animation wake-ups", () => {
+describe("epoch-scale wake-up precision and frame-grid rounding", () => {
   // This epoch is exactly on both the beat and frame grids. A fractional
   // dwell smaller than its double's ULP must still leave a positive wait.
   const epoch = 1800000000000;
@@ -91,9 +91,12 @@ describe("epoch-scale fractional animation wake-ups", () => {
   it("rounds the wait through a future start and fractional dwell before adding the epoch", () => {
     expect(nextMotionStart({ ...tiny, start: new Date(epoch + 1000) }, new Date(epoch))).toBe(epoch + 1062.5);
   });
+});
 
+/** Travel occupies only the time left after both periodic dwells. */
+describe("progressAt with dwell", () => {
   it("allocates the dwell within the period, leaving five hundred milliseconds of travel each way", () => {
-    const node = { ...tiny, period: 2000, dwell: 500 };
+    const node = { type: "animate", period: 2000, dwell: 500 } as const;
     expect(progressAt(node, new Date(250))).toEqual({ at: 0, moving: false });
     expect(progressAt(node, new Date(750))).toEqual({ at: 0.5, moving: true });
     expect(progressAt(node, new Date(1250))).toEqual({ at: 1, moving: false });

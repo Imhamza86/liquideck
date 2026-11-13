@@ -383,12 +383,12 @@ later than whole-deck run 033 and does not apply to it. Historical entries,
 grading rules, sealed inputs and results remain unchanged; no run
 accompanies this change.
 
-The scrolling guidance distinguishes a short title's ordinary three-line
-wrap and cut from scrolling the whole title. `maxLines` lowers the line
-limit only when the design calls for fewer lines; it does not add room.
 The label rule is stated once: a key's label stays fitted and never
-scrolls. The motion description names `dwell`. In scrolling text, space, tab, carriage return and line feed collapse
-before fitting, drawing and projection; other Unicode spaces are preserved. The testing guidance explains why a whole parts-picture
+scrolls. The motion description names `dwell`. In scrolling text, space,
+tab, line feed, vertical tab, form feed and carriage return collapse before
+fitting, drawing and projection. Other Unicode spaces stay in the drawn
+text; projection keeps its usual trimming at the edges. The testing
+guidance explains why a whole parts-picture
 comparison is supplemented by a projection to prove motion, and why a deck
 test need not repeat the period computed from the overflow.
 
@@ -398,4 +398,8 @@ title must become readable. Its explanation of `dwell` places both dwells
 inside the period, gives the remaining travel time each way, and explains
 the jumps when no travel remains. `build-a-key` links the scrolling-picture
 test guidance, which distinguishes a parts-picture equality from a
-projection proving that a particular title overflows and moves.
+projection proving that the title moves on a key, whose label never scrolls.
+A slice comparison calls `Lines`; its projection lists every line but only
+the first animation, proving that some line moves without identifying it.
+The example makes that whole-slice claim; a test of a particular line needs
+its own geometry or animation asserted from the design.

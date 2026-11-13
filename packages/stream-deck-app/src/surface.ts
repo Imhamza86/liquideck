@@ -226,6 +226,13 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   function draw(armedLine?: number): void {
     cancel = undefined;
     if (stopped) return;
+    // An early callback has not reached the picture's intended moment yet.
+    // Keep that line armed so beat-snapped changes are drawn on it rather
+    // than skipped until the following frame.
+    if (armedLine !== undefined && now() < armedLine) {
+      schedule(Math.ceil(armedLine - now()), armedLine);
+      return;
+    }
     sync();
     showOnDevices();
     const frame = running.frame();
