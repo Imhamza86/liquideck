@@ -252,25 +252,23 @@ only on a complete observation: every read has completed or failed. If a kept
 load or unanswered poll blocks the evaluation, unreached carried sources remain
 pending, without an eager recovery load.
 
-A failed source still read by the current branch retries once for each ordinary
-input and once for each successful report from another source. Clock beats never
-trigger a retry. At most one retry is in flight; other readers join it. A
-retry's own failure starts nothing. Retrying is unavailable only while the
-profile is under the unconfirmed-writer rule or its store has been released.
+Use the single [reaction retry rule](reacting-to-data.md#read-retry). Its report
+scope remains an [open hand-over question](due-work.md#open-questions).
 
 A complete observation resolves an omitted source as unread, or an unavailable
 source as unknown, but neither bypasses a proven-older source's outstanding
-load/first-check boundary. Once those holds finish and the current observation
-is complete, take one fresh baseline with no entry. An unread source uses its
-own reason; unavailable/unprovable provenance uses the established unknown
-reason. Reevaluate the final branch: if a dropped source is read again and
-matches, the rollback rebase can apply instead. The shared log forms and
-precedence are in the linked reaction contract.
+load/first-check boundary. For current observations with usable values, those
+holds precede the fresh baseline with no entry. Completion after a still-read
+failed source is an [open question](due-work.md#open-questions), not settled by
+the omission rule. An unread source uses its own reason; unknown provenance uses
+`its kept revision could not be established`. Reevaluate the final branch: if a
+dropped source is read again and matches, the rollback rebase can apply instead.
+The shared log forms and precedence are in the linked reaction contract.
 
 Asynchronous writes after rebasing may repeat an entry. A press's change can
-also be absorbed by the recovery baseline. The unread/unknown path can absorb
-the transition that drops a failed read, a Done press's included, even though
-the press body and save continue normally.
+also be absorbed by the recovery baseline. The unread path can absorb the
+transition that drops a failed read, a Done press's included, even though the
+press body and save continue normally.
 
 **Historical implementation.** At `d4fa280`,
 `packages/plugin/src/live/shell.ts:845-851` starts release at commitment and
@@ -405,11 +403,8 @@ be what is kept.
 During carried-reaction recovery the following retry rule supplements normal
 kept-source retries:
 
-A failed source still read by the current branch retries once for each ordinary
-input and once for each successful report from another source. Clock beats never
-trigger a retry. At most one retry is in flight; other readers join it. A
-retry's own failure starts nothing. Retrying is unavailable only while the
-profile is under the unconfirmed-writer rule or its store has been released.
+Use the single [reaction retry rule](reacting-to-data.md#read-retry). Its report
+scope remains an [open hand-over question](due-work.md#open-questions).
 
 The complete-observation and hold ordering are defined in [reaction
 recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points). An
@@ -451,10 +446,13 @@ happens at the first write, not at load, so a refused push changes nothing on
 disk.
 
 For live replacement, initial after a shape reset has a new successor revision,
-not the discarded file's saved revision. Reactions reading that reset start fresh
-with `its kept data was reset for a changed shape` in the reaction fresh-start
-form, with no baseline entry. Later valid writes enter normally; the ordinary
-shape warning remains. A reset is never passed off as an inherited saved value.
+not the discarded file's saved revision. Reactions reading that reset start
+fresh with `its kept data was reset for a changed shape` in the reaction
+fresh-start form, with no baseline entry when shape reset is the only recovery
+cause. Later valid writes enter normally; the ordinary shape warning remains. A
+reset is never passed off as an inherited saved value. Its ordering with other
+recovery causes is an [open question](due-work.md#open-questions) for the
+shape-reset implementation slice.
 
 There are no migrations, no version field and no `migrate` hook. A changed
 shape means a changed meaning, and the pre-1.0 rule is to replace rather than
