@@ -112,11 +112,11 @@ it("does not retry a failed kept read on clock beats even when that reaction rea
   old.stop(); candidate.stop();
 });
 
-it("retries shared failed reads on ordinary input and other successful reports even without tracked changes", async () => {
+it("retries shared failed reads on ordinary input and consulted successful reports even without tracked changes", async () => {
   const source = defineKeptSource({ name: "eventRetry", shape: { n: "integer" }, initial: { n: 0 } });
   const reports = defineSource({ name: "retryReports", shape: { n: "integer" }, cadenceMs: 1_000, fetch: () => Promise.resolve({ n: 0 }) });
   const unrelated = state({ initial: 0, on: { pulse: (value: number) => value + 1 } });
-  const read = (view: View) => view.data(source).value?.n;
+  const read = (view: View) => { view.data(reports); return view.data(source).value?.n; };
   const visible = key({ read: view => view.data(reports), show: () => null });
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, visible)])], reactions: [
     reaction({ name: "event first", read, enter: [] }), reaction({ name: "event second", read, enter: [] }),
@@ -149,11 +149,11 @@ it("names an omitted carried source separately from missing revision evidence", 
   const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: recordingWorld().world, log: line => { logs.push(line); } });
   candidate.commit(old.detach());
-  expect(logs).toEqual(["the reaction dropped: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs).toEqual(["the reaction dropped: starting fresh on push: a carried kept source is no longer read"]);
   old.stop(); candidate.stop();
 });
 
-it.each(["released", "unconfirmed-writer"] as const)("ends a failed read when the storage authority is %s", async authority => {
+it.each(["released", "unconfirmed-writer"] as const)("holds history without retries when the storage authority is %s", async authority => {
   const source = defineKeptSource({ name: "closedRetry", shape: { n: "integer" }, initial: { n: 0 } });
   const reports = defineSource({ name: "closedReports", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
   const unrelated = state({ initial: 0, on: { pulse: (value: number) => value + 1 } });
@@ -167,15 +167,16 @@ it.each(["released", "unconfirmed-writer"] as const)("ends a failed read when th
     canRetryKeptRead: () => false,
     load: () => { attempts += 1; return Promise.reject(new Error(`storage ${authority}`)); },
   }, log: line => { logs.push(line); } });
-  candidate.commit(old.detach()); await flush();
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction closed retry: starting fresh on push: its kept revision could not be established"]);
+  const history = old.detach(); candidate.commit(history); await flush();
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   candidate.replugged(); await flush();
   expect(attempts).toBe(1);
   candidate.advanceTo(later(1_125)); candidate.perform(unrelated.pulse());
   nextWorld.answer(reports, { n: 1 }); await flush();
   expect(attempts).toBe(1);
   expect(nextWorld.runs).toEqual([]);
-  expect(logs.filter(line => line.startsWith("the reaction"))).toHaveLength(1);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toHaveLength(0);
+  expect(candidate.detach().readings).toEqual(history.readings);
   old.stop(); candidate.stop();
 });
 
@@ -196,7 +197,7 @@ it("rejects an explicit kept read after retry authority is withdrawn instead of 
   running.stop();
 });
 
-it("can identify an omitted dependency after the preceding polled read has failed", async () => {
+it("retains history when a failed polled read temporarily omits a dependency", async () => {
   const focus = defineSource({ name: "failedSelector", shape: { running: "boolean" }, fetch: () => Promise.resolve({ running: true }) });
   const dnd = defineKeptSource({ name: "failedSelectorDnd", shape: { on: "boolean" }, initial: { on: false } });
   const read = (view: View) => view.data(focus).value?.running === true ? String(view.data(dnd).value?.on) : "unavailable";
@@ -206,7 +207,7 @@ it("can identify an omitted dependency after the preceding polled read has faile
   const nextWorld = recordingWorld(); const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...nextWorld.world, fetch: () => Promise.reject(new Error("selector unavailable")) }, log: line => { logs.push(line); } });
   candidate.commit(old.detach()); await flush();
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed selector: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(nextWorld.keptReads.size).toBe(0);
   expect(nextWorld.runs).toEqual([]);
   old.stop(); candidate.stop();

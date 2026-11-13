@@ -75,10 +75,15 @@ export interface Connection {
  */
 export interface World {
   /**
-   * Whether another kept read is permitted after failure. A storage host returns
-   * false only after release or while a previous profile writer is unconfirmed;
-   * ordinary I/O errors remain retryable. Omitted means retries are permitted.
-   * This query performs no I/O and supplies no revision evidence.
+   * Ask the world's storage authority whether a failed kept load may be retried
+   * for the current profile. A custom world answers from its ownership policy;
+   * {@link liveWorld} delegates to {@link KeptStore.canRetryRead}.
+   * False represents released storage or an unconfirmed previous profile writer,
+   * never an ordinary I/O failure. This query performs no I/O, changes no
+   * ownership and supplies no revision evidence.
+   *
+   * @returns Whether a retry is permitted, without promising a successful load.
+   * Omitting this method permits retries.
    */
   canRetryKeptRead?(): boolean;
   /**
@@ -123,8 +128,8 @@ export interface World {
    * strings), or `undefined` when nothing has been kept. The deck reads its data from
    * it by the kept source's shape, when the kept source is first read and,
    * while it could not be read, before each write and at a replug.
-   * A still-read reaction may also retry after ordinary input or another
-   * source's successful report, subject to {@link World.canRetryKeptRead}.
+   * A still-read reaction may also retry after ordinary input or a successful
+   * report from another source it reads, subject to {@link World.canRetryKeptRead}.
    * A clock beat or failed attempt does not itself request another load.
    *
    * @param source - The kept source.
@@ -173,10 +178,15 @@ export interface World {
  */
 export interface KeptStore {
   /**
-   * Whether failed reads may be attempted again under the profile's storage
-   * authority. False means released storage or an unconfirmed previous writer,
-   * never a transient I/O failure. Omitted means retries are permitted.
-   * The query does not start a read or change ownership.
+   * Ask whether this store permits another attempt after a failed read.
+   * The store implementation answers for its current profile ownership:
+   * false represents released storage or an unconfirmed previous profile writer,
+   * never a transient I/O failure. {@link liveWorld} forwards this answer through
+   * {@link World.canRetryKeptRead}. The query starts no read, changes no ownership
+   * and supplies no revision evidence.
+   *
+   * @returns Whether another read attempt is permitted, without promising it will
+   * succeed. Omitting this method permits retries.
    */
   canRetryRead?(): boolean;
   /**

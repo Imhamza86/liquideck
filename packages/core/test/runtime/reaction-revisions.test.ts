@@ -336,10 +336,10 @@ it("starts fresh when its current branch abandons an outstanding carried load", 
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: { ...nextWorld.world, load: source => source.name === first.name ? a.promise : b.promise }, log: line => { logs.push(line); } });
   candidate.commit(old.detach()); a.resolve({ n: 0 }); await flush();
   candidate.advanceTo(later(3_000));
-  expect(logs).toEqual(["the reaction branch: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs).toEqual(["the reaction branch: starting fresh on push: a carried kept source is no longer read"]);
   expect(nextWorld.runs).toEqual([]);
   b.resolve({ n: 0 }); await flush();
-  expect(logs).toEqual(["the reaction branch: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs).toEqual(["the reaction branch: starting fresh on push: a carried kept source is no longer read"]);
   expect(nextWorld.runs).toEqual([]);
   old.stop(); candidate.stop();
 });
@@ -386,8 +386,8 @@ it("keeps an unread-dependency fresh start after a later branch discovers that s
   const nextWorld = recordingWorld(); const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } });
   candidate.commit(original); await flush();
-  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs).toEqual(["the reaction unseen: starting fresh on push: a carried kept source is no longer read"]);
   candidate.advanceTo(later(4_000)); await flush();
-  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs).toEqual(["the reaction unseen: starting fresh on push: a carried kept source is no longer read"]);
   old.stop(); candidate.stop();
 });

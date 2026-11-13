@@ -17,7 +17,7 @@ it("starts fresh when its current branch never reads a carried source", async ()
   const nextWorld = recordingWorld(); const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } });
   candidate.commit(history); await flush();
-  expect(logs).toEqual(["the reaction unread: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs).toEqual(["the reaction unread: starting fresh on push: a carried kept source is no longer read"]);
   expect(nextWorld.keptReads.size).toBe(0);
   expect(nextWorld.runs).toEqual([]);
   candidate.advanceTo(later(3_000)); candidate.perform(mode.select("working")); await flush();
@@ -42,7 +42,7 @@ it("ends the revision wait when a failed load leaves its current branch", async 
   expect(nextWorld.keptReads.get(source.name)).toBe(1);
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   candidate.advanceTo(later(3_000)); await flush();
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed branch: starting fresh on push: its carried kept source is no longer read"]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed branch: starting fresh on push: a carried kept source is no longer read"]);
   expect(nextWorld.runs).toEqual([]);
   candidate.advanceTo(later(4_000)); candidate.perform(mode.select("working")); await flush();
   candidate.advanceTo(later(5_000)); await flush();

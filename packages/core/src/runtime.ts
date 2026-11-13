@@ -158,13 +158,14 @@ export interface MountOptions {
    * - a matching reaction whose continuity cannot be kept:
    *   `the reaction <name>: starting fresh on push: <why>`, where `<why>` is
    *   `its reading could not be established`, `its kept revision could not be established`,
-   *   `its carried kept source is no longer read`,
+   *   `a carried kept source is no longer read`,
    *   `its kept data went back to an older saved revision`, or
    *   `its kept data was reset after its shape changed`;
    *   an omitted dependency uses the no-longer-read reason only after the
    *   evaluation's reads have supplied data or failed. An outstanding read can
-   *   still lead to that dependency. A baseline enters nothing and waits for
-   *   any unfinished recovery of proven older data;
+   *   still lead to that dependency. Failed reads can establish omission but
+   *   cannot supply a baseline. A baseline enters nothing and waits for
+   *   usable data and any unfinished recovery of proven older data;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
@@ -391,7 +392,7 @@ export interface MountedDeck {
    * what it reads now as its starting point without entering it when no
    * predecessor history is supplied. With the history returned by `detach`,
    * match by name, read function and consulted sources, then compare only
-   * the latest completed candidate observation with the predecessor's point.
+   * the latest successful candidate observation with the predecessor's point.
    * Its time must be strictly later, and each carried kept dependency
    * must have the same or a later applied revision in the inherited lineage.
    * Older observations cannot undo an entry the predecessor already saw.
@@ -401,8 +402,8 @@ export interface MountedDeck {
    * they cannot bypass a kept revision. A known older saved revision holds
    * comparison through the successful load's delivery, including synchronous
    * accepted work and reaction processing.
-   * After all carried kept dependencies' loads and revisions are known, take one
-   * fresh baseline with the older-revision diagnostic. Unknown provenance or a
+   * After the required loads and recovery boundaries finish, proven older data
+   * produces one fresh baseline with the older-revision diagnostic. Unknown provenance or a
    * shape reset also starts fresh with its named reason. These baselines enter
    * nothing; later normal changes remain eligible. History based on data the
    * predecessor never received starts fresh.
@@ -410,19 +411,25 @@ export interface MountedDeck {
    * have supplied data or failed. While an initial read is outstanding, a later
    * conditional dependency remains unresolved. Omission resolves that dependency
    * without loading it, using the no-longer-read reason. It cannot end another
-   * source's unfinished older-data recovery. At the boundary the latest completed
-   * observation determines the baseline and its reason; synchronous replay may
-   * have restored the read and made the rollback reason appropriate instead.
+   * source's unfinished older-data recovery. Required carried reads must succeed
+   * before recovery ends. An evaluation that reached a failed read or an
+   * unanswered first poll cannot establish a baseline. After the boundaries,
+   * the latest successful observation determines the baseline and its reason;
+   * synchronous replay may have restored the read and made the rollback reason
+   * appropriate instead.
    * The inherited source report remains available for the next build.
-   * Each ordinary input or another source's successful report may request one
-   * shared retry of a failed kept read still used by the reaction. Clock beats,
+   * Each ordinary input or a successful report from another source this reaction
+   * reads may request one shared retry of its failed kept read. Reports from
+   * sources outside this reaction's reads grant none. Clock beats,
    * failure delivery and redraws grant no retry. Storage can withdraw retry
    * authority after release or while its previous writer is unconfirmed.
    *
    * Both an older-data rebase and a fresh start for omitted or unprovable kept
    * data can absorb a state entry, including one caused by a press during the hold. The press
    * and its data effects still run; the baseline does not perform that entry.
-   * A later asynchronous replay can enter again after the baseline.
+   * A later asynchronous replay can enter again after the baseline. A required
+   * source that remains unreadable instead retains the inherited point and
+   * suppresses entries until a read succeeds, even if retry permission is withdrawn.
    * New, renamed or changed readings start fresh and log
    * `the reaction <name>: starting fresh because no matching predecessor reading was received`.
    * Both mounts must use the same {@link MountOptions.readingTime} clock.
@@ -716,7 +723,7 @@ interface ReactionEntry {
   failure: string | undefined;
   /** Latest observation; intermediate preparation entries are never replayed. */
   observed: CandidateReading | undefined;
-  /** Last complete point survives a later branch that is still learning data. */
+  /** Last successful point survives a later branch that is still learning data. */
   completed: CandidateReading | undefined;
   /** A whole-reaction fallback waits for required data to complete. */
   freshReason: string | undefined;
@@ -728,8 +735,10 @@ interface ReactionEntry {
 
 /** Candidate-only provenance; a clock tick must not make cached source data newer. */
 interface CandidateReading extends ReactionReading {
-  /** Every consulted read has either supplied data or reported failure, rather than still loading. */
+  /** Every consulted read supplied usable data; failures cannot provide a comparison point. */
   readonly complete: boolean;
+  /** Reads have supplied data or failed, enough to identify dependencies omitted by this branch. */
+  readonly settled: boolean;
   /** A tracked UI/page change is new input even while a source has not caught up. */
   readonly inputChanged: boolean;
   /** Expected and kept-data changes carry their own explicit input time. */
@@ -740,7 +749,7 @@ interface CandidateReading extends ReactionReading {
 interface ReactionRetry {
   /** A public ordinary input, excluding clock synchronization and lifecycle commitment. */
   readonly input: boolean;
-  /** Accepted reports may recover other sources, but never repeat their own failed attempt. */
+  /** Reports consulted by this reaction may recover its other reads, never their own failed attempt. */
   readonly reports: ReadonlySet<Source<unknown>>;
 }
 
@@ -1682,30 +1691,38 @@ class Running {
 
   /** Baselines never enter and wait for a completed observation when data is pending. */
   private freshReaction(entry: ReactionEntry, why: string): void {
-    entry.inherited = undefined;
     entry.freshReason = why;
-    const observed = entry.completed;
-    if (observed === undefined) return;
+    const observed = entry.observed;
+    if (observed === undefined || !this.complete(observed)) return;
+    entry.inherited = undefined;
     entry.item = observed.item;
     entry.last = this.point(observed);
     entry.freshReason = undefined;
     this.log(`the reaction ${entry.name}: starting fresh on push: ${why}`);
   }
 
-  /** All reads in this observation have settled; a failure is not an outstanding read. */
+  /** A comparison or baseline requires data from every read in this observation. */
   private complete(observed: CandidateReading): boolean {
     return observed.complete;
   }
 
   /** Source failures settle an observation, but an outstanding first read does not. */
-  private readComplete(source: Source<unknown>): boolean {
+  private readSettled(source: Source<unknown>): boolean {
     const state = this.sourceStates.get(source);
     if (state === undefined) return false;
     if (state.kept !== undefined) return state.kept.status !== "loading";
     return state.reported || (state.failure !== undefined && state.openFetch === undefined);
   }
 
-  /** One input or a different source's successful report may recover a still-read failed source. */
+  /** Cached data remains readable during a refresh, but a failed read cannot end recovery. */
+  private readSucceeded(source: Source<unknown>): boolean {
+    const state = this.sourceStates.get(source);
+    if (state?.value === undefined) return false;
+    if (state.kept !== undefined) return state.kept.status === "loaded" && state.kept.readFailure === undefined;
+    return state.failure === undefined;
+  }
+
+  /** One input or a consulted source's successful report may recover another failed read. */
   private mayRetry(source: Source<unknown>, retry: ReactionRetry): boolean {
     return this.world.canRetryKeptRead?.() !== false && (retry.input || [...retry.reports].some(reported => reported !== source));
   }
@@ -1714,8 +1731,9 @@ class Running {
    * Kept provenance gates the whole comparison before clock/UI time shortcuts.
    * Non-due rollback boundaries end after the successful load's synchronous delivery.
    * Only actively read dependencies can keep an unfinished/failed load pending.
-   * Unused or unavailable carried data ends continuity with the unknown reason.
-   * Every carried dependency settles before one baseline and one diagnostic.
+   * Omitted dependencies and missing revision evidence require a diagnostic baseline.
+   * A still-required unreadable dependency retains history, regardless of retry permission.
+   * Only usable data after all recovery boundaries can establish that baseline.
    */
   private acceptObservation(entry: ReactionEntry, observed: CandidateReading): boolean {
     const prior = entry.inherited;
@@ -1727,7 +1745,7 @@ class Running {
     let reason: string | undefined;
     let pending = false;
     const unknownRevision = "its kept revision could not be established";
-    const droppedRead = "its carried kept source is no longer read";
+    const droppedRead = "a carried kept source is no longer read";
     const branch = entry.observed ?? observed;
     for (const previous of prior.kept) {
       const source = this.sourceNames.get(previous.name);
@@ -1739,7 +1757,7 @@ class Running {
       if (loadedOrder !== undefined && loadedOrder < 0 && state?.kept?.recovering === true) pending = true;
       const dependency = branch.kept.find(value => value.name === previous.name);
       if (dependency === undefined) {
-        if (!this.complete(branch)) pending = true;
+        if (!branch.settled) pending = true;
         else if (reason !== unknownRevision) reason = droppedRead;
         continue;
       }
@@ -1747,8 +1765,7 @@ class Running {
       // A source still used by the read can recover through its ordinary load
       // lifecycle. Its removal from the branch instead resolves it above.
       if (state.kept.status !== "loaded") {
-        if (state.kept.status === "unreadable" && this.world.canRetryKeptRead?.() === false) reason = unknownRevision;
-        else pending = true;
+        pending = true;
         continue;
       }
       if (state.kept.reset) {
@@ -1764,8 +1781,11 @@ class Running {
       if (order === undefined || loadedOrder === undefined) reason = unknownRevision;
       else if ((order < 0 || loadedOrder < 0) && reason === undefined) reason = "its kept data went back to an older saved revision";
     }
+    // Settled failures may identify omissions, but cannot retire the carried
+    // point. Even withdrawn retry authority supplies no usable baseline data.
     if (pending) return false;
     if (reason !== undefined) {
+      if (!this.complete(branch)) return false;
       this.freshReaction(entry, reason);
       return false;
     }
@@ -1805,13 +1825,15 @@ class Running {
     this.reacting = true;
     const entered = new Set(alreadyEntered);
     const repeated = new Set<ReactionEntry>();
-    const retry: ReactionRetry = { input, reports: this.retryReports };
     try {
       let before: number;
       do {
         before = this.revision;
         if (this.reactions.length > 0) this.resolveContainers();
         for (const entry of this.reactions) {
+          // Reports elsewhere on the deck do not authorize work for this reaction.
+          // Its latest dependency set defines which reports can recover another read.
+          const retry: ReactionRetry = { input, reports: new Set([...this.retryReports].filter(source => entry.tracked?.deps.sources.has(source) === true)) };
           // Repainting the same tracked inputs is not a new read event. This
           // also prevents a load failure's redraw from becoming a retry loop.
           const failedRead = [...(entry.tracked?.deps.sources.keys() ?? [])].some(source => this.sourceStates.get(source)?.kept?.status === "unreadable" && this.mayRetry(source, retry));
@@ -1847,7 +1869,7 @@ class Running {
             const hold = this.sourceStates.get(source)?.kept;
             return hold === undefined ? [] : [{ name: source.name, revision: hold.current }];
           });
-          const observed: CandidateReading = { name: entry.name, reading, item, at: this.readingTime(), sources, kept, complete: [...deps.sources.keys()].every(source => this.readComplete(source)), inputChanged, sourceInputAt: sourceInputAt === -Infinity ? undefined : sourceInputAt };
+          const observed: CandidateReading = { name: entry.name, reading, item, at: this.readingTime(), sources, kept, complete: [...deps.sources.keys()].every(source => this.readSucceeded(source)), settled: [...deps.sources.keys()].every(source => this.readSettled(source)), inputChanged, sourceInputAt: sourceInputAt === -Infinity ? undefined : sourceInputAt };
           entry.observed = observed;
           if (this.complete(observed)) entry.completed = observed;
           const inherited = entry.inherited !== undefined;

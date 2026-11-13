@@ -32,14 +32,19 @@ remain eligible after a baseline.
 A transfer waits for an evaluation's reads to finish before identifying a
 kept dependency its branch has left behind. That case has a separate diagnostic
 from unprovable revision evidence. Its fresh baseline waits for any older-data
-recovery still in progress and uses the latest completed observation. Recovery
+recovery still in progress and uses an observation whose reads supplied data.
+A failed read can identify an omitted dependency but cannot supply a baseline;
+an unanswered first poll cannot supply one either. A source the reaction still
+needs but cannot read retains the predecessor's point and prevents entries
+until a read succeeds, including when storage refuses retries. Recovery
 and kept-data fresh starts can absorb an entry caused by a press; the press
 itself and its data changes still run.
 
 A replacement that has not loaded a source relays its inherited held and saved
 evidence to the next build, even without a local read. Failed reads still used
-by a reaction share one retry on ordinary input or another source's successful
-report. Clock changes and failure delivery grant no retry and add no wake.
+by a reaction share one retry on ordinary input or a successful report from
+another source that reaction reads. Reports outside its dependencies, clock
+changes and failure delivery grant no retry and add no wake.
 Storage/world ports can withdraw retry authority after release or while a
 previous writer is unconfirmed.
 
