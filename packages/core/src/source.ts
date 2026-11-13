@@ -200,7 +200,9 @@ export interface FeedSpec<Shape extends DataShape, Secret extends string = never
  * Define a polled source: data the deck fetches on a cadence. A source is a
  * definition and holds no data; each running deck keeps what it last
  * fetched. Data outside the shape is a failed fetch, including a value
- * outside a `oneOf`.
+ * outside a `oneOf`. Once reported, values must remain unchanged: reads and
+ * expected changes share them. Return new objects for later data instead of
+ * editing earlier reports, including their nested dates and lists.
  *
  * @example
  * ```ts

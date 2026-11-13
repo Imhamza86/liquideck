@@ -90,3 +90,33 @@ Withheld navigation and alerts from a retired build return failures and are
 logged, as is input queued for a candidate whose preparation is refused.
 The worker protocol is now 10, requiring a reinstall when updating an installed
 shell from the preceding protocol.
+
+### Known limits at a push
+
+- Repeating feed values can match an older occurrence in the new connection.
+  A fresh read before the latest event arrives can repeat an entry; a retained
+  occurrence need not identify the same delivery. The line is
+  `the reaction <name>: on push: <source> used an earlier matching report`.
+- Matching data from an older completed observation releases that source's
+  floor even when observation-time ordering still refuses the comparison.
+  A later read of newer cached data that is still behind the predecessor can
+  repeat states already entered. The same earlier-matching-report line identifies it.
+- A custom host that prepares a third build before the intermediate build
+  commits can repeat entries after an older matching report supplies the
+  forwarded time. The earlier-matching-report line appears in that intermediate
+  build. The plugin serializes these activations.
+- A feed delayed by multiple events can supply an intermediate event with a
+  sufficiently recent receipt time. This can repeat the intermediate and final
+  entries. The line is
+  `the reaction <name>: on push: <source> met the report time but may still lag in events`.
+- A branch can enter and leave a state while one of its polled sources waits
+  for its next report. Those short-lived entries can be missed during the hold,
+  which fits within one cadence when polling succeeds on schedule.
+  It logs `the reaction <name>: waiting on push: <source> has not caught up`.
+
+Captured declarations also have limits: object and array bindings follow their
+initializers, while mutable or reassigned bindings, enclosing parameters and
+unresolved imports start fresh. Later property edits to captured objects are
+not analyzed; captured values are treated as fixed at declaration. Reported
+source values, including nested objects and dates, must not be mutated by reads
+or expected changes.

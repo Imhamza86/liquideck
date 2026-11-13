@@ -33,6 +33,10 @@ export interface ReactionSpec<Item extends string | number> {
    * unchanged and log once per consecutive reason as
    * `the reaction <name>: <why>` (see {@link MountOptions.log}).
    *
+   * Source data is shared report evidence. Reads must leave those values,
+   * nested records and dates unchanged; actions create changed values instead
+   * of editing the reported objects.
+   *
    * Items use `===`: `NaN` is different from itself, so returning it
    * enters again on each later tracked read.
    *
@@ -126,6 +130,13 @@ export function reactionDefinition(value: Reaction): Definition {
  * changes, which name the action and source as {@link ReactionSpec.enter}
  * describes. Failed runs log `<action> failed: <why>`. See {@link ReactionSpec.read} for a throwing
  * read, and {@link ReactionSpec.enter} for effect admission.
+ *
+ * Captured values are treated as fixed at declaration. Build analysis follows
+ * destructuring initializers but cannot track later edits to captured objects.
+ * Mutable bindings, reassigned bindings, enclosing function parameters and
+ * unresolved imports give the read no established identity, so a push starts
+ * that reaction fresh with its diagnostic. Source data passed to a read must
+ * also stay unchanged, including nested values and dates.
  *
  * Must the work happen even if the deck was not running when the state
  * began? Then a reaction cannot meet the requirement. UI that follows

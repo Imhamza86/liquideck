@@ -17,39 +17,40 @@ interface ReadingIdentities {
 }
 
 /** Resolve an authored callable without executing factories or property getters. */
-function callable(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Node | undefined {
+function callable(node: ts.Node, checker: ts.TypeChecker, fixed: (declaration: ts.Declaration, symbol: ts.Symbol) => boolean, seen = new Set<ts.Node>()): ts.Node | undefined {
   if (seen.has(node)) return undefined;
   seen.add(node);
   if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) return node;
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return callable(node.expression, checker, seen);
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return callable(node.expression, checker, fixed, seen);
   if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
     let symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
     if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
     const declaration = symbol?.valueDeclaration;
-    if (declaration !== undefined) {
-      if ((ts.isVariableDeclaration(declaration) || ts.isPropertyAssignment(declaration)) && declaration.initializer !== undefined) return callable(declaration.initializer, checker, seen);
-      return callable(declaration, checker, seen);
+    if (declaration !== undefined && symbol !== undefined && fixed(declaration, symbol)) {
+      if ((ts.isVariableDeclaration(declaration) || ts.isPropertyAssignment(declaration)) && declaration.initializer !== undefined) return callable(declaration.initializer, checker, fixed, seen);
+      return ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration) ? callable(declaration, checker, fixed, seen) : undefined;
     }
   }
   return undefined;
 }
 
 /** Follow a spec variable without executing factories; unresolved reads carry no identity. */
-function readOf(node: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Node | undefined {
+function readOf(node: ts.Expression, checker: ts.TypeChecker, fixed: (declaration: ts.Declaration, symbol: ts.Symbol) => boolean, seen = new Set<ts.Node>()): ts.Node | undefined {
   if (seen.has(node)) return undefined;
   seen.add(node);
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return readOf(node.expression, checker, seen);
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return readOf(node.expression, checker, fixed, seen);
   if (ts.isObjectLiteralExpression(node)) {
     const property = [...node.properties].reverse().find(part => ts.isSpreadAssignment(part) || ((ts.isIdentifier(part.name) || ts.isStringLiteral(part.name)) && part.name.text === "read"));
     if (property !== undefined && !ts.isSpreadAssignment(property)) {
-      if (ts.isPropertyAssignment(property)) return callable(property.initializer, checker);
-      if (ts.isShorthandPropertyAssignment(property)) return callable(property.name, checker);
-      return callable(property, checker);
+      if (ts.isPropertyAssignment(property)) return callable(property.initializer, checker, fixed);
+      if (ts.isShorthandPropertyAssignment(property)) return callable(property.name, checker, fixed);
+      return callable(property, checker, fixed);
     }
   }
   if (ts.isIdentifier(node)) {
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) return readOf(declaration.initializer, checker, seen);
+    const symbol = checker.getSymbolAtLocation(node);
+    const declaration = symbol?.valueDeclaration;
+    if (symbol !== undefined && declaration !== undefined && fixed(declaration, symbol) && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) return readOf(declaration.initializer, checker, fixed, seen);
   }
   return undefined;
 }
@@ -73,6 +74,61 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
   const corePath = core === undefined ? undefined : realpathSync(core);
   const deckDir = dirname(deckModule);
 
+  /** Resolve aliases once so writes and captured references share symbol identity. */
+  const resolved = (symbol: ts.Symbol): ts.Symbol => (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
+  /** Assignment to a binding invalidates declaration-only evidence; property mutation is outside this analysis. */
+  const reassigned = new Set<ts.Symbol>();
+  const target = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      const symbol = checker.getSymbolAtLocation(node);
+      if (symbol !== undefined) reassigned.add(resolved(symbol));
+    } else if (ts.isParenthesizedExpression(node) || ts.isSpreadElement(node) || ts.isSpreadAssignment(node)) target(node.expression);
+    else if (ts.isArrayLiteralExpression(node)) for (const part of node.elements) target(part);
+    else if (ts.isObjectLiteralExpression(node)) for (const part of node.properties) {
+      if (ts.isShorthandPropertyAssignment(part)) target(part.name);
+      else if (ts.isPropertyAssignment(part)) target(part.initializer);
+      else if (ts.isSpreadAssignment(part)) target(part.expression);
+    }
+  };
+  const writes = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) target(node.left);
+    if ((ts.isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) || ts.isPostfixUnaryExpression(node)) target(node.operand);
+    if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) target(node.initializer);
+    ts.forEachChild(node, writes);
+  };
+  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) writes(file);
+
+  /** A pattern obtains its value from the enclosing declaration, not its individual binding element. */
+  const bindingOwner = (element: ts.BindingElement): ts.VariableDeclaration | ts.ParameterDeclaration | undefined => {
+    let node: ts.Node = element.parent;
+    while (!ts.isSourceFile(node)) {
+      if (ts.isVariableDeclaration(node) || ts.isParameter(node)) return node;
+      node = node.parent;
+    }
+    return undefined;
+  };
+  /** Only fixed declarations can establish a captured value without interpreting execution. */
+  const fixed = (declaration: ts.Declaration, symbol: ts.Symbol): boolean => {
+    if (reassigned.has(symbol) || ts.isParameter(declaration)) return false;
+    const owner = ts.isBindingElement(declaration) ? bindingOwner(declaration) : declaration;
+    if (owner === undefined || ts.isParameter(owner)) return false;
+    if (!ts.isVariableDeclaration(owner)) return true;
+    return ts.isVariableDeclarationList(owner.parent) && (owner.parent.flags & ts.NodeFlags.Const) !== 0
+      && (owner.initializer !== undefined || owner.getSourceFile().isDeclarationFile);
+  };
+  /** Function-local bindings are represented by their owned syntax, unlike module captures. */
+  const enclosingFunction = (node: ts.Node): ts.Node | undefined => {
+    let parent = node;
+    while (!ts.isSourceFile(parent)) {
+      parent = parent.parent;
+      if (ts.isFunctionLike(parent)) return parent;
+    }
+    return undefined;
+  };
+  /** Property spelling may contain escapes; comparison uses the parsed field value. */
+  const contractKey = (name: ts.PropertyName): string | undefined =>
+    ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name) ? name.text : undefined;
+
   /** Local parameter bindings are already represented by the enclosing syntax. */
   const contains = (outer: ts.Node, inner: ts.Node): boolean => outer.getSourceFile() === inner.getSourceFile() && outer.pos <= inner.pos && inner.end <= outer.end;
   const print = (node: ts.Node): string => printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile());
@@ -84,7 +140,8 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
   };
 
   /** Hash dependency definitions independently of their declaration order or offsets. */
-  function identity(root: ts.Node): string {
+  function identity(root: ts.Node): string | undefined {
+    const evidence = { known: true };
     const definitions = new Set<string>();
     const visited = new Set<ts.Symbol>();
     const follow = (node: ts.Node): void => {
@@ -93,13 +150,24 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
           const parent = part.parent;
           const propertyName = (ts.isPropertyAccessExpression(parent) && parent.name === part) || (ts.isPropertyAssignment(parent) && parent.name === part);
           let symbol = propertyName ? undefined : ts.isShorthandPropertyAssignment(parent) ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(part);
-          if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
+          if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
+            symbol = resolved(symbol);
+            if (symbol.declarations === undefined || symbol.declarations.length === 0) { evidence.known = false; return; }
+          }
           if (symbol !== undefined && !visited.has(symbol)) {
             visited.add(symbol);
             for (const declaration of symbol.declarations ?? []) {
-              if (contains(node, declaration)) continue;
+              if (contains(node, declaration) && (!ts.isSourceFile(node) || enclosingFunction(declaration) !== undefined)) continue;
+              if (!fixed(declaration, symbol)) { evidence.known = false; continue; }
               const file = declaration.getSourceFile();
-              if (isSource(declaration) && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && ts.isCallExpression(declaration.initializer)) {
+              if (ts.isBindingElement(declaration)) {
+                const owner = bindingOwner(declaration);
+                if (owner === undefined || !ts.isVariableDeclaration(owner) || owner.initializer === undefined) { evidence.known = false; continue; }
+                definitions.add(JSON.stringify([relative(deckDir, file.fileName), print(owner)]));
+                follow(owner);
+                continue;
+              }
+              if (ts.isVariableDeclaration(declaration) && isSource(declaration) && declaration.initializer !== undefined && ts.isCallExpression(declaration.initializer)) {
                 const factory = checker.getResolvedSignature(declaration.initializer)?.declaration;
                 const factoryName = factory !== undefined && ts.isFunctionDeclaration(factory) ? factory.name?.text : undefined;
                 const coreFactory = factory !== undefined && realpathSync(factory.getSourceFile().fileName) === corePath
@@ -108,7 +176,7 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
                 if (coreFactory && spec !== undefined && ts.isObjectLiteralExpression(spec)
                   && !spec.properties.some(property => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name))) {
                   const fields = ["name", "shape", ...(factoryName === "defineFeed" ? ["keep"] : []), ...(factoryName === "defineKeptSource" ? ["initial"] : [])];
-                  const contract = spec.properties.filter(property => property.name !== undefined && fields.includes(property.name.getText(file).replaceAll(/["']/gu, "")));
+                  const contract = spec.properties.filter(property => property.name !== undefined && fields.includes(contractKey(property.name) ?? ""));
                   definitions.add(JSON.stringify([relative(deckDir, file.fileName), checker.getTypeAtLocation(declaration).getSymbol()?.getName(), contract.map(print)]));
                   for (const property of contract) follow(property);
                   continue;
@@ -126,7 +194,7 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
       walk(node);
     };
     follow(root);
-    return createHash("sha256").update(JSON.stringify([print(root), [...definitions].sort()])).digest("hex");
+    return evidence.known ? createHash("sha256").update(JSON.stringify([print(root), [...definitions].sort()])).digest("hex") : undefined;
   }
 
   return {
@@ -139,7 +207,7 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
           const declaration = checker.getResolvedSignature(node)?.declaration;
           const spec = node.arguments[0];
           if (declaration !== undefined && ts.isFunctionDeclaration(declaration) && declaration.name?.text === "reaction" && realpathSync(declaration.getSourceFile().fileName) === corePath && spec !== undefined) {
-            const read = readOf(spec, checker);
+            const read = readOf(spec, checker, fixed);
             const fingerprint = read === undefined ? undefined : identity(read);
             // Chunk paths include the build hash. The authored call site is
             // the stable default diagnostic name, as in an unbundled mount.

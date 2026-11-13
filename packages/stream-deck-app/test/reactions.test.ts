@@ -10,7 +10,7 @@ vi.mock("@liquideck/core", async importOriginal => {
   const actual = await importOriginal<typeof import("@liquideck/core")>();
   return { ...actual, mountDeck: vi.fn((...args: Parameters<typeof actual.mountDeck>) => {
     const mounted = actual.mountDeck(...args);
-    vi.spyOn(mounted, "commit"); vi.spyOn(mounted, "detach");
+    vi.spyOn(mounted, "commitWithoutHistory"); vi.spyOn(mounted, "commit"); vi.spyOn(mounted, "detach");
     return mounted;
   }) };
 });
@@ -120,4 +120,16 @@ it("returns the core's opaque history and forwards the identical token at commit
   expect(fired).toEqual([1]);
   value = 2; time.advance(125); await setImmediate(); expect(fired).toEqual([1, 2]);
   old.stop(); candidate.stop();
+});
+
+it.each(["failed","timeout"] as const)("forwards an unavailable %s history distinctly",cause=>{
+  const time=fakeTime();const logs:string[]=[];
+  const app:StreamDeckApp={listen:()=>undefined,setKeyImage:()=>Promise.resolve(),setSliceImage:()=>Promise.resolve(),showDevicePage:()=>Promise.resolve(),alertSlot:()=>Promise.resolve()};
+  const hosted=hostDeck(app,defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"mirror",read:()=>1,enter:[]})]}),{world:liveWorld(),committed:false,log:line=>{logs.push(line);},now:time.now,setTimer:time.setTimer});
+  const returned=vi.mocked(mountDeck).mock.results.at(-1);
+  hosted.commitWithoutHistory(cause);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- inspect arguments without invoking a detached method
+  expect(returned?.type==="return"?vi.mocked(returned.value.commitWithoutHistory).mock.calls.at(-1):undefined).toEqual([cause]);
+  expect(logs).toEqual([`the reaction mirror: starting fresh on push: ${cause==="failed"?"the predecessor failed":"the predecessor did not reply within its grace"}`]);
+  hosted.stop();
 });

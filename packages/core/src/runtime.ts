@@ -157,6 +157,10 @@ export interface MountOptions {
    *   `the reaction <name>: entered again within one event; not performed`;
    * - a withheld replacement reading, once per reaction and source on a push:
    *   `the reaction <name>: waiting on push: <source> has not caught up`;
+   * - a source floor satisfied by earlier matching data, once per reaction/source:
+   *   `the reaction <name>: on push: <source> used an earlier matching report`;
+   * - a feed satisfying the time floor with a different latest event:
+   *   `the reaction <name>: on push: <source> met the report time but may still lag in events`;
    * - an unknown unavailable-history cause:
    *   `Unavailable reaction history cause was not recognised; treating it as failed.`;
    * - an unrecognised history token:
@@ -344,7 +348,7 @@ export interface MountedDeck {
    * A feed meets its floor when it retains the predecessor's latest event, or
    * its report time meets the floor. New connections retain only events received
    * by that connection; whole-list reads can therefore see fewer events after a
-   * push. Local event receipt timestamps and counters do not identify the event.
+   * push. A new connection with no events cannot meet an event's floor. Local event receipt timestamps and counters do not identify the event.
    * Equal cached data remains usable when a refresh fails; differing cached data
    * waits for the next successful report.
    * UI changes and writes cannot advance another source's reports or bypass a
@@ -400,6 +404,29 @@ export interface MountedDeck {
    * predecessor's outstanding saves have drained. Detachment alone does not
    * establish that storage boundary.
    * An unrecognised token is logged and treated as a failed predecessor.
+   *
+   * ### Known limits at a push
+   *
+   * - Repeating feed values can match an older occurrence in the new connection.
+   *   A fresh read before the latest event arrives can repeat an entry; a retained
+   *   occurrence need not identify the same delivery. The line is
+   *   `the reaction <name>: on push: <source> used an earlier matching report`.
+   * - Matching data from an older completed observation releases that source's
+   *   floor even when observation-time ordering still refuses the comparison.
+   *   A later read of newer cached data that is still behind the predecessor can
+   *   repeat states already entered. The same earlier-matching-report line identifies it.
+   * - A custom host that prepares a third build before the intermediate build
+   *   commits can repeat entries after an older matching report supplies the
+   *   forwarded time. The earlier-matching-report line appears in that intermediate
+   *   build. The plugin serializes these activations.
+   * - A feed delayed by multiple events can supply an intermediate event with a
+   *   sufficiently recent receipt time. This can repeat the intermediate and final
+   *   entries. The line is
+   *   `the reaction <name>: on push: <source> met the report time but may still lag in events`.
+   * - A branch can enter and leave a state while one of its polled sources waits
+   *   for its next report. Those short-lived entries can be missed during the hold,
+   *   which fits within one cadence when polling succeeds on schedule.
+   *   It logs `the reaction <name>: waiting on push: <source> has not caught up`.
    *
    * @param history - The predecessor's unchanged `detach()` token. Omit for
    * a first mount or reinstall; use `commitWithoutHistory` for a missing reply.
@@ -1889,7 +1916,18 @@ class Running {
       if (observed.kept.some(kept => kept.name === source.name)) continue;
       const previous = entry.frontier?.get(source.name);
       if (previous === undefined) continue;
-      if ((source.at !== undefined && source.at >= previous.at) || source.digest === previous.digest || source.events?.includes(previous.digest) === true) {
+      const events = source.events;
+      // A connection with no events can match another empty report, but it
+      // cannot establish receipt time for an event it has never received.
+      const reportHasData = events === undefined || events.length > 0 || source.digest === previous.digest;
+      const byTime = reportHasData && source.at !== undefined && source.at >= previous.at;
+      const byData = !byTime && (source.digest === previous.digest || events?.includes(previous.digest) === true);
+      if (byTime || byData) {
+        // Clearing this source's floor bounds its diagnostic to once per push.
+        if (byData) this.log(`the reaction ${entry.name}: on push: ${source.name} used an earlier matching report`);
+        else if (events !== undefined && source.digest !== previous.digest) {
+          this.log(`the reaction ${entry.name}: on push: ${source.name} met the report time but may still lag in events`);
+        }
         entry.frontier?.delete(source.name);
       } else {
         ready = false;

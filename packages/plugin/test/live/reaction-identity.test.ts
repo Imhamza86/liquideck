@@ -73,11 +73,11 @@ it("preserves the reading identity when only source transport changes", async ()
 });
 
 /** Inspect source syntax in an isolated author project without evaluating it. */
-async function authoredIdentity(declarations: string, read = "view.data(source).value") {
+async function authoredIdentity(declarations: string, read = "view.data(source).value", imports = "import { reaction, defineSource, defineFeed, defineKeptSource } from '@liquideck/core';") {
   const root = await mkdtemp(join(new URL("../../../../scratch/", import.meta.url).pathname, "authored-identity-"));
   cleanup.push(root);
   const path = join(root, "deck.ts");
-  await writeFile(path, `import { reaction, defineSource, defineFeed, defineKeptSource } from '@liquideck/core';
+  await writeFile(path, `${imports}
     ${declarations}
     export const mode = reaction({name:'mode', read:view=>${read}, enter:[]});`);
   return readingIdentities(path).stamp(path)?.match(/liquideck\.reaction-reading\*\/\s+"([a-f0-9]+)"/u)?.[1];
@@ -99,4 +99,19 @@ it.each(["shape shorthand", "captured shorthand", "wrapper", "computed", "feed c
   const before = await authoredIdentity(declaration(1), read);
   const after = await authoredIdentity(declaration(2), read);
   expect(before).toBeDefined(); expect(after).toBeDefined(); expect(after).not.toBe(before);
+});
+
+it.each(["fetch secrets","feed secrets","feed connection"])("excludes direct source transport changes: %s",async field=>{
+  const declaration=(n:number)=>field==="fetch secrets"
+    ? `const source=defineSource({name:"count",shape:{n:"integer"},secrets:["key${String(n)}"],fetch:async()=>({n:0})});`
+    : `const source=defineFeed({name:"feed",shape:{n:"integer"},keep:3,secrets:["key${field==="feed secrets"?String(n):"0"}"],connect:async()=>{void ${field==="feed connection"?String(n):"0"};}});`;
+  const before=await authoredIdentity(declaration(1));const after=await authoredIdentity(declaration(2));
+  expect(before).toBeDefined();expect(after).toBe(before);
+});
+it("follows an authored function with the same spelling as a core factory",async()=>{
+  const declaration=(kind:string)=>`import {defineSource as factory} from "@liquideck/core";
+    function defineSource(spec:{name:string;shape:{n:"integer"}}){return factory({...spec,shape:{n:"${kind}"},fetch:async()=>({n:0})});}
+    const source=defineSource({name:"count",shape:{n:"integer"}});`;
+  const before=await authoredIdentity(declaration("integer"),undefined,'import {reaction} from "@liquideck/core";');const after=await authoredIdentity(declaration("number"),undefined,'import {reaction} from "@liquideck/core";');
+  expect(before).toBeDefined();expect(after).toBeDefined();expect(after).not.toBe(before);
 });
