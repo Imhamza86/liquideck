@@ -19,7 +19,7 @@ import { renameSync, watch } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { ReactionHistory } from "@liquideck/core";
+import type { MountedDeck, ReactionHistory } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
@@ -125,7 +125,7 @@ class DeckWorker {
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
   /** A detach reply owns its deadline independently of kept-file release. */
-  private detached: { readonly take: (readings: ReactionHistory) => void; readonly fail: () => void } | undefined;
+  private detached: { readonly take: (history: ReactionHistory) => void; readonly fail: () => void } | undefined;
 
   constructor(path: string, options: ShellOptions, workerEnvironment: () => NodeJS.ProcessEnv, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
@@ -183,9 +183,9 @@ class DeckWorker {
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
   /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership. */
-  commit(history?: ReactionHistory): void {
+  commit(...handover: Parameters<MountedDeck["commit"]>): void {
     if (!this.healthy) return;
-    try { this.send({ type: "commit", history }); }
+    try { this.send({ type: "commit", handover }); }
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
   }
 
@@ -193,22 +193,22 @@ class DeckWorker {
    * Obtain the predecessor frontier within its existing grace. Shutdown cancels
    * this wait so retirement never depends on a reply from a worker being disposed.
    */
-  async detach(shutdown: AbortSignal): Promise<ReactionHistory> {
-    if (!this.healthy) return { opaque: undefined, unavailable: "failed" };
+  async detach(shutdown: AbortSignal): Promise<Parameters<MountedDeck["commit"]>> {
+    if (!this.healthy) return [undefined, "failed"];
     return new Promise(resolve => {
-      const end = (history: ReactionHistory): void => {
+      const end = (handover: Parameters<MountedDeck["commit"]>): void => {
         if (this.detached === undefined) return;
         clearTimeout(deadline);
         shutdown.removeEventListener("abort", cancelled);
         this.detached = undefined;
-        resolve(history);
+        resolve(handover);
       };
       const deadline = setTimeout(() => {
         this.log("The replaced deck did not answer detachment within its grace; successor reactions are starting fresh.");
-        end({ opaque: undefined, unavailable: "timeout" });
+        end([undefined, "timeout"]);
       }, RUN_SETTLE_MS);
-      const cancelled = (): void => { end({ opaque: undefined, unavailable: "failed" }); };
-      this.detached = { take: history => { end(history); }, fail: cancelled };
+      const cancelled = (): void => { end([undefined, "failed"]); };
+      this.detached = { take: history => { end([history]); }, fail: cancelled };
       shutdown.addEventListener("abort", cancelled, { once: true });
       if (shutdown.aborted) { cancelled(); return; }
       try { this.send({ type: "detach" }); }
@@ -934,18 +934,18 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           // regardless.
           // Absence is a cold start. A failed generation is a push without
           // trusted history and must not poison a new load's provenance.
-          const readings = previous === undefined ? Promise.resolve(undefined)
-            : previous.healthy ? previous.detach(shutdown.signal) : Promise.resolve<ReactionHistory>({ opaque: undefined, unavailable: "failed" });
+          const history = previous === undefined ? Promise.resolve<Parameters<MountedDeck["commit"]>>([])
+            : previous.healthy ? previous.detach(shutdown.signal) : Promise.resolve<Parameters<MountedDeck["commit"]>>([undefined, "failed"]);
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
           const pending = { worker: mounting, inputs: stage.inputs };
           committing = pending;
-          entryReady = readings.then(history => {
+          entryReady = history.then(handover => {
             // Shutdown owns disposal, not a late transfer of entry or input authority.
             if (shutdown.signal.aborted) {
               if (committing === pending) committing = undefined;
               return;
             }
-            mounting.commit(history);
+            mounting.commit(...handover);
             for (const event of pending.inputs) mounting.send(event);
             if (committing === pending) committing = undefined;
           });

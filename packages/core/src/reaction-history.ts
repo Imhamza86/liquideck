@@ -1,17 +1,18 @@
-/** Runtime-owned transfer records; hosts carry the opaque envelope without interpreting it. */
+/** Runtime-owned transfer records; hosts carry the token without interpreting it. */
+
+/** The private key makes history nominal without relying on prototypes across workers. */
+declare const historyBrand: unique symbol;
 
 /**
- * A replacement's transient history. Pass a detached value unchanged to the next
- * mount; its payload is not author data, a persistence format or a stable encoding.
- * Hosts may instead report why a predecessor could not supply its history.
+ * A replacement's transient history, produced only by {@link MountedDeck.detach}.
+ * Pass it unchanged to the next mount. It is neither author data nor a stable
+ * persistence format, and exposes no payload or construction API.
  *
  * @public
  */
 export interface ReactionHistory {
-  /** Opaque runtime payload. Hosts must not inspect, create or modify its contents. */
-  readonly opaque: unknown;
-  /** Missing-history cause supplied by the host; absent for a healthy detached reply. */
-  readonly unavailable?: "failed" | "timeout";
+  /** Runtime-owned identity; hosts can only receive and forward a token. */
+  readonly [historyBrand]: never;
 }
 
 /**
@@ -84,18 +85,61 @@ export interface ReactionSnapshot {
   readonly reactions: readonly { readonly name: string; readonly reading: string }[];
   /** Last comparison points, including entries performed from readable cached values. */
   readonly readings: readonly ReactionReading[];
+  /** Latest local reports and unresolved inherited floors, independently of reaction branches. */
+  readonly reports: readonly SourceReport[];
   /** Persistence evidence stays independent of the observations that used it. */
   readonly kept: readonly KeptRevisionReport[];
 }
 
-/** Wrap only runtime-owned records; object identity has no meaning across workers. @internal */
-export function historyOf(snapshot: ReactionSnapshot): ReactionHistory { return { opaque: snapshot }; }
+/** A successful report floor transfers a digest, never the source value. @internal */
+export interface SourceReport {
+  /** Source storage/diagnostic identity within this deck. */
+  readonly name: string;
+  /** Shared-clock time of the successful report. */
+  readonly at: number;
+  /** SHA-256 of canonical reported data, excluding feed delivery stamps. */
+  readonly digest: string;
+}
 
-/**
- * Decode a token produced by this runtime. The cast is confined to the trusted
- * host seam: structured cloning preserves these records, and hosts promise to
- * return the payload unchanged. The package API exposes none of its fields.
- *
- * @internal
- */
-export function snapshotOf(history: ReactionHistory): ReactionSnapshot { return history.opaque as ReactionSnapshot; }
+/** Wrap runtime-owned records in a cloneable, versioned token. @internal */
+export function historyOf(snapshot: ReactionSnapshot): ReactionHistory {
+  return { version: 1, opaque: snapshot } as unknown as ReactionHistory;
+}
+
+/** An untrusted clone must be a record before any fields are inspected. */
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+/** Only finite clock values and operation counters can establish ordering. */
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+/** Undefined revisions explicitly represent missing persistence evidence. */
+function revision(value: unknown): boolean {
+  return value === undefined || (record(value) && Array.isArray(value["lineage"]) && value["lineage"].length > 0
+    && value["lineage"].every(part => typeof part === "string") && finite(value["revision"]) && Number.isSafeInteger(value["revision"]) && value["revision"] >= 0);
+}
+/** Validate every nested member that commitment subsequently consumes. */
+function validSnapshot(value: unknown): value is ReactionSnapshot {
+  if (!record(value)) return false;
+  const named = (part: unknown): part is Record<string, unknown> => record(part) && typeof part["name"] === "string";
+  const definition = (part: unknown): boolean => named(part) && typeof part["reading"] === "string";
+  const point = (part: unknown): boolean => named(part) && definition(part) && finite(part["at"])
+    && (part["item"] === undefined || typeof part["item"] === "string" || typeof part["item"] === "number")
+    && Array.isArray(part["sources"]) && part["sources"].every(source => named(source) && (source["at"] === undefined || finite(source["at"])))
+    && Array.isArray(part["kept"]) && part["kept"].every(source => named(source) && revision(source["revision"]));
+  return Array.isArray(value["reactions"]) && value["reactions"].every(definition)
+    && Array.isArray(value["readings"]) && value["readings"].every(point)
+    && Array.isArray(value["reports"]) && value["reports"].every(part => named(part) && finite(part["at"]) && typeof part["digest"] === "string" && /^[a-f0-9]{64}$/u.test(part["digest"]))
+    && Array.isArray(value["kept"]) && value["kept"].every(part => named(part) && revision(part["held"]) && revision(part["saved"]) && typeof part["saving"] === "boolean");
+}
+
+/** Safely recognize a runtime token after structured cloning; malformed JS input is unavailable history. @internal */
+export function decodeHistory(history: unknown): ReactionSnapshot | undefined {
+  try {
+    return record(history) && history["version"] === 1 && validSnapshot(history["opaque"]) ? history["opaque"] : undefined;
+  } catch { return undefined; }
+}
+
+/** Internal tests inspect only tokens already produced by detachment. @internal */
+export function snapshotOf(history: ReactionHistory): ReactionSnapshot {
+  const snapshot = decodeHistory(history);
+  if (snapshot === undefined) throw new TypeError("Unrecognised reaction history.");
+  return snapshot;
+}

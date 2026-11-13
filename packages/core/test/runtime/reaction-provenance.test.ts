@@ -75,8 +75,8 @@ it.each(["unread", "loading", "failed"] as const)("forwards both inherited revis
   const last = mountDeck(definition, { at: later(2_000), committed: false, world: lastWorld.world, log: () => undefined });
   last.commit(forwarded); await flush();
   const final = last.detach();
-  expect(snapshotOf(final).kept[0]?.saved).toBeUndefined();
-  expect(snapshotOf(final).kept[0]?.held).toBeUndefined();
+  expect(snapshotOf(final).kept[0]?.saved).toEqual(snapshotOf(final).kept[0]?.held);
+  expect(snapshotOf(final).kept[0]?.held?.revision).toBe(0);
   expect(lastWorld.runs).toEqual([]);
   original.stop(); middle.stop(); last.stop();
 });
@@ -130,4 +130,19 @@ it("shares one failed-load retry per later ordinary read without retrying its fa
   candidate.perform(set()); await flush();
   expect(nextWorld.runs.filter(({ request }) => request.action === "mark").map(({ request }) => request.payload)).toEqual(["first:1", "second:1"]);
   original.stop(); candidate.stop();
+});
+
+it("binds a successful load to saved evidence forwarded by an unread middle build", async () => {
+  const source = defineKeptSource({ name: "forwardedSaved", shape: { n: "integer" }, initial: { n: 0 } });
+  const { set } = defineActions({ set: action(() => undefined, { expect: () => source.patch(() => ({ n: 1 })) }) });
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "saved", read: view => view.data(source).value?.n, enter: [] })] });
+  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world }); await flush(); a.perform(set()); await flush();
+  const history = a.detach(); const saved = snapshotOf(history).kept[0]?.saved; expect(saved?.revision).toBe(1);
+  const bw = recordingWorld(); const b = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { at: later(1_000), committed: false, world: bw.world });
+  b.commit(history); const forwarded = b.detach(); expect(bw.keptReads.size).toBe(0);
+  const cw = recordingWorld(); cw.stored.set(source.name, { n: 1 }); const logs: string[] = [];
+  const c = mountDeck(definition, { at: later(2_000), committed: false, world: cw.world, log: line => { logs.push(line); } }); await flush(); c.commit(forwarded); await flush();
+  expect(snapshotOf(c.detach()).kept[0]?.held).toEqual(saved); expect(snapshotOf(c.detach()).kept[0]?.saved).toEqual(saved);
+  expect(logs.filter(line => line.includes("starting fresh"))).toEqual(["the reaction saved: starting fresh on push: no matching predecessor reaction"]);
+  expect(cw.runs).toEqual([]); a.stop(); b.stop(); c.stop();
 });

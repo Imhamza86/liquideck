@@ -49,3 +49,23 @@ it("does not invent a reading identity for a function returned by an unresolved 
     export const lights = reaction({ name: 'lights', read: makeRead(), enter: [] });`);
   expect(readingIdentities(path).stamp(path)).toContain("liquideck.reaction-reading*/ undefined");
 });
+
+/** Source transport details do not change the meaning of a derived item. */
+async function contractIdentity(kind: string, name: string, shape: string, fetch = "1") {
+  const root = await mkdtemp(join(new URL("../../../../scratch/", import.meta.url).pathname, "contract-identity-"));
+  cleanup.push(root);
+  const path = join(root, "deck.ts");
+  await writeFile(path, `import { reaction, defineSource, defineFeed, defineKeptSource } from '@liquideck/core';
+    const source = ${kind}({name:${JSON.stringify(name)}, shape:${shape}, fetch:async()=>({n:${fetch}}), connect:async()=>{}, initial:{n:1}});
+    export const mode = reaction({name:'mode', read:view=>view.data(source).value, enter:[]});`);
+  return readingIdentities(path).stamp(path)?.match(/liquideck\.reaction-reading\*\/\s+"([a-f0-9]+)"/u)?.[1];
+}
+
+it.each(["name", "shape", "kind"])("changes the reading identity when a source's %s changes", async changed => {
+  const before = await contractIdentity("defineSource", "count", '{n:"integer"}');
+  const after = await contractIdentity(changed === "kind" ? "defineKeptSource" : "defineSource", changed === "name" ? "other" : "count", changed === "shape" ? '{n:"number"}' : '{n:"integer"}');
+  expect(before).toBeDefined(); expect(after).not.toBe(before);
+});
+it("preserves the reading identity when only source transport changes", async () => {
+  expect(await contractIdentity("defineSource", "count", '{n:"integer"}', "2")).toBe(await contractIdentity("defineSource", "count", '{n:"integer"}'));
+});

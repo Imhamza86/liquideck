@@ -76,7 +76,7 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
   /** Local parameter bindings are already represented by the enclosing syntax. */
   const contains = (outer: ts.Node, inner: ts.Node): boolean => outer.getSourceFile() === inner.getSourceFile() && outer.pos <= inner.pos && inner.end <= outer.end;
   const print = (node: ts.Node): string => printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile());
-  /** A source's runtime name, kind and shape identify it; polling/transport code is not the derived item. */
+  /** Source contracts participate in identity; transport implementations do not. */
   const isSource = (node: ts.Node): boolean => {
     const symbol = checker.getTypeAtLocation(node).getSymbol();
     return symbol !== undefined && ["Source", "Feed", "KeptSource"].includes(symbol.getName())
@@ -97,8 +97,19 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
           if (symbol !== undefined && !visited.has(symbol)) {
             visited.add(symbol);
             for (const declaration of symbol.declarations ?? []) {
-              if (contains(node, declaration) || isSource(declaration)) continue;
+              if (contains(node, declaration)) continue;
               const file = declaration.getSourceFile();
+              if (isSource(declaration) && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && ts.isCallExpression(declaration.initializer)) {
+                const spec = declaration.initializer.arguments[0];
+                if (spec !== undefined && ts.isObjectLiteralExpression(spec) && !spec.properties.some(ts.isSpreadAssignment)) {
+                  const contract = spec.properties.filter(property => property.name !== undefined && ["name", "shape"].includes(property.name.getText(file).replaceAll(/["']/gu, "")));
+                  definitions.add(JSON.stringify([relative(deckDir, file.fileName), checker.getTypeAtLocation(declaration).getSymbol()?.getName(), contract.map(print)]));
+                  for (const property of contract) follow(property);
+                  continue;
+                }
+                // Unresolved contract construction is conservatively part of
+                // the reading rather than silently losing its source identity.
+              }
               definitions.add(JSON.stringify([relative(deckDir, file.fileName), print(declaration)]));
               if (!file.isDeclarationFile) follow(declaration);
             }

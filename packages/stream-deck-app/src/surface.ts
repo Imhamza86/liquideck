@@ -97,12 +97,12 @@ export interface HostedDeck {
    * deck this does nothing. Requested run results follow
    * {@link @liquideck/core#MountOptions.committed}.
    *
-   * @param history - The opaque value returned by the predecessor's `detach`,
-   * passed unchanged, or an unavailable-history reason from the host. Omit it
-   * for a first mount or reinstall.
+   * @param handover - Pass the predecessor's unchanged `detach()` token.
+   * Without a token, pass `undefined, "failed"` or `undefined, "timeout"`.
+   * Omit all arguments for a first mount or reinstall.
    * @returns Nothing.
    */
-  commit(history?: ReactionHistory): void;
+  commit(...handover: Parameters<MountedDeck["commit"]>): void;
   /**
    * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
    * reactions and `whenWorked` follow-ons without aborting requested work.
@@ -193,7 +193,7 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
-    commit: (history) => { hosted.commit(history); },
+    commit: (...handover) => { hosted.commit(...handover); },
     detach: () => hosted.detach(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
@@ -413,7 +413,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
-    commit: (history) => { running.commit(history); },
+    commit: (...handover) => { running.commit(...handover); },
     detach: () => running.detach(),
     deck: running,
     get openRuns() { return running.openRuns; },

@@ -106,12 +106,16 @@ the deck's `reactions`; it runs whatever page is showing.
 
 Give a reaction an explicit, stable `name` when its history should survive pushes.
 An unnamed reaction uses its file and line, so moving it can start fresh.
+A name preserves moves within a file. Moving captured helpers, constants or
+source definitions across files can change the reading identity because their
+resolved paths participate in it.
 
 From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
 
 ```ts
 /** Chime once on entering live mic mode, whether a press or reported data enters it. */
 export const liveChime = reaction({
+  name: "live mic chime",
   read: (view) => (view.data(mic).value?.live ? "live" : undefined),
   enter: chime(),
 });

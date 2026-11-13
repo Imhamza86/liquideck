@@ -33,16 +33,16 @@ it.each([
   } }, log: line => { logs.push(line); } });
   candidate.commit(old.detach());
   if (changed) { candidate.perform(manual.select()); }
-  expect(logs).toEqual([]);
+  expect(logs).toEqual(kind === "polled" ? ["the reaction conditional: waiting on push: conditionalFocus has not caught up"] : []);
   expect(loads).not.toContain(dnd.name);
   expect(nextWorld.runs).toEqual([]);
   if (kind === "kept") { focusLoad.resolve({ running: true }); }
   else { nextWorld.answer(focus, { running: true }); }
   await flush();
-  expect(logs).toEqual([]);
+  expect(logs).toEqual(kind === "polled" ? ["the reaction conditional: waiting on push: conditionalFocus has not caught up"] : []);
   expect(loads.filter(name => name === dnd.name)).toHaveLength(1);
   dndLoad.resolve({ on: false }); await flush();
-  expect(logs).toEqual([]);
+  expect(logs).toEqual(kind === "polled" ? ["the reaction conditional: waiting on push: conditionalFocus has not caught up"] : []);
   expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(changed ? ["manual"] : []);
   candidate.advanceTo(later(3_000)); candidate.frame(); await flush();
   expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(changed ? ["manual"] : []);
@@ -217,7 +217,7 @@ it("retains a point through a failed selector and uses it when that selector rec
   const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...nextWorld.world, fetch: (source, reads) => ++polls === 1 ? Promise.reject(new Error("selector unavailable")) : nextWorld.world.fetch(source, reads) }, log: line => { logs.push(line); } });
   const history = old.detach(); candidate.commit(history); await flush();
   candidate.perform(manual.select());
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed selector: waiting on push: failedSelector has not caught up"]);
   expect(nextWorld.keptReads.size).toBe(0);
   expect(nextWorld.runs).toEqual([]);
   candidate.advanceTo(later(2_000)); nextWorld.answer(focus, { running: true }); await flush();
@@ -225,7 +225,7 @@ it("retains a point through a failed selector and uses it when that selector rec
   const carried = snapshotOf(candidate.detach()).readings[0];
   expect(carried?.item).toBe("manual");
   expect(snapshotOf(history).readings[0]?.item).toBe("false");
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed selector: waiting on push: failedSelector has not caught up"]);
   old.stop(); candidate.stop();
 });
 

@@ -9,6 +9,7 @@ import { Deck } from '@liquideck/core';
 import type { DeckDescription } from '@liquideck/core';
 import { DeviceFacts } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
+import { MountedDeck } from '@liquideck/core';
 import { ReactionHistory } from '@liquideck/core';
 import { World } from '@liquideck/core';
 
@@ -70,7 +71,7 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
-    commit(history?: ReactionHistory): void;
+    commit(...handover: Parameters<MountedDeck["commit"]>): void;
     detach(): ReactionHistory;
     readonly openRuns: number;
     stop(): void;

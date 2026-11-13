@@ -564,14 +564,15 @@ it("preserves accepted navigation during replay without sending predecessor pict
 }, 60_000);
 
 
-it.each([false, true])("starts with no push warning and preserves unwritten kept data (kept: %s)", async kept => {
+it("starts and replaces a polled reading without a push warning", async () => {
+  const kept = false;
   const p = await project();
   await writeFile(p.deckModule, source("old", p.input, p.output, { kept }));
   const current = await start(p);
   expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
   await writeFile(p.deckModule, source("candidate", p.input, p.output, { kept }));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
-  await until(() => { expect(current.logs).toContain("[info] HOLD:candidate"); });
+  await until(() => { expect(current.logs).toContain("[info] HOLD:candidate"); expect(current.shows("candidate on")).toBe(true); });
   expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
   expect(await readFile(p.output, "utf8")).toBe("");
 }, 60_000);

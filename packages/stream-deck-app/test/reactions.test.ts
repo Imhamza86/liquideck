@@ -108,12 +108,12 @@ it("returns the core's opaque history and forwards the identical token at commit
   const before = vi.mocked(mountDeck).mock.results.at(-1);
   const history = old.detach();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy is inspected, never invoked without its receiver
-  expect(before?.type === "return" ? before.value.detach : undefined).toHaveReturnedWith(history);
+  expect(before?.type === "return" ? vi.mocked(before.value.detach).mock.results.at(-1)?.value : undefined).toBe(history);
   const candidate = hostDeck(app, definition, { ...options, committed: false });
   const after = vi.mocked(mountDeck).mock.results.at(-1);
   candidate.commit(history);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy is inspected, never invoked without its receiver
-  expect(after?.type === "return" ? after.value.commit : undefined).toHaveBeenCalledWith(history);
+  expect(after?.type === "return" ? vi.mocked(after.value.commit).mock.calls.at(-1)?.[0] : undefined).toBe(history);
   time.advance(125); await setImmediate();
   expect(fired).toEqual([1]);
   value = 2; time.advance(125); await setImmediate(); expect(fired).toEqual([1, 2]);

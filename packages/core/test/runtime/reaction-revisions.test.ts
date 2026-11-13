@@ -381,14 +381,14 @@ it("keeps an unread-dependency fresh start after a later branch discovers that s
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "unseen", read, enter: [] })] });
   const oldWorld = recordingWorld();
-  const old = mountDeck(definition, { at: MONDAY, world: { ...oldWorld.world, keep: () => Promise.reject(new Error("not saved")) }, log: () => undefined });
+  const old = mountDeck(definition, { at: MONDAY, world: oldWorld.world, log: () => undefined });
   await flush(); old.advanceTo(later(1_000)); old.perform(set()); await flush();
   const original = old.detach();
   const nextWorld = recordingWorld(); const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } });
   candidate.commit(original); await flush();
-  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its kept revision could not be established"]);
+  expect(logs).toEqual(["the reaction unseen: starting fresh on push: a carried kept source is no longer read"]);
   candidate.advanceTo(later(4_000)); await flush();
-  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its kept revision could not be established"]);
+  expect(logs).toEqual(["the reaction unseen: starting fresh on push: a carried kept source is no longer read"]);
   old.stop(); candidate.stop();
 });

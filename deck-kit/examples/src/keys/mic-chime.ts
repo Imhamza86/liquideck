@@ -5,6 +5,7 @@ import { mic } from "../sources/mic.js";
 
 /** Chime once on entering live mic mode, whether a press or reported data enters it. */
 export const liveChime = reaction({
+  name: "live mic chime",
   read: (view) => (view.data(mic).value?.live ? "live" : undefined),
   enter: chime(),
 });

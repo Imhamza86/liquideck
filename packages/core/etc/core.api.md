@@ -514,7 +514,7 @@ export interface MountedDeck {
     advanceTo(moment: Date): void;
     appeared(control: Control): void;
     readonly clock: Date;
-    commit(history?: ReactionHistory): void;
+    commit(...handover: [history?: ReactionHistory] | [history: undefined, unavailable: "failed" | "timeout"]): void;
     detach(): ReactionHistory;
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
@@ -609,8 +609,7 @@ export function reaction<Item extends string | number>(spec: ReactionSpec<Item>)
 
 // @public
 export interface ReactionHistory {
-    readonly opaque: unknown;
-    readonly unavailable?: "failed" | "timeout";
+    readonly [historyBrand]: never;
 }
 
 // @public

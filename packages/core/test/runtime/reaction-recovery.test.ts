@@ -68,11 +68,11 @@ it("waits for a calendar value after a failed first poll before comparing quiet"
     load: () => Promise.resolve({ on: true }),
   }, log: line => { logs.push(line); } });
   b.commit(history); await flush();
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction meetingLights: waiting on push: meetingCalendar has not caught up"]);
   expect(bWorld.runs).toEqual([]);
   b.advanceTo(later(3_000)); await flush();
   expect(polls).toBe(2);
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction meetingLights: waiting on push: meetingCalendar has not caught up"]);
   expect(aWorld.runs.map(({ request }) => request.payload)).toEqual(["quiet"]);
   expect(bWorld.runs).toEqual([]);
   expect(snapshotOf(b.detach()).readings[0]?.item).toBe("quiet");

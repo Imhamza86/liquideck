@@ -126,10 +126,12 @@ it("carries an entry performed with a failed auxiliary refresh and cached data",
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "lights", read, enter: mark(label) })] });
   const oldWorld = recordingWorld();
   const oldPort = { ...oldWorld.world, fetch: (source: Parameters<typeof oldWorld.world.fetch>[0], reads: Parameters<typeof oldWorld.world.fetch>[1]) => source.name === "weather" && weatherFails ? Promise.reject(new Error("sentinel weather failure")) : oldWorld.world.fetch(source, reads) };
-  const old = mountDeck(deck("old"), { at: MONDAY, world: oldPort, readingTime: () => now, log: () => undefined });
+  const oldLogs: string[] = [];
+  const old = mountDeck(deck("old"), { at: MONDAY, world: oldPort, readingTime: () => now, log: line => { oldLogs.push(line); } });
   oldWorld.answer(calendar, { busy: false }); oldWorld.answer(weather, { t: 1 }); await flush();
   weatherFails = true;
   now = T0 + 30_000; old.advanceTo(new Date(now)); await flush();
+  expect(oldLogs).toContain("weather: sentinel weather failure");
   oldWorld.answer(calendar, { busy: true }); await flush();
   const nextWorld = recordingWorld(); const logs: string[] = [];
   const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: nextWorld.world, readingTime: () => now, log: line => { logs.push(line); } });

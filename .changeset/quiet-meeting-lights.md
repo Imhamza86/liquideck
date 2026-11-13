@@ -16,13 +16,17 @@ and supplies its last reaction items and reading times before the successor
 commits. Matching names and read definitions (including their helpers, captured
 constants and source contracts) continue from that history; the branch may
 consult a different subset of those sources. Give reactions stable names for
-continuity when their source locations move;
+continuity when moving within a file. Captured definitions include their
+resolved paths, so moving them across files can start fresh;
 only newer candidate observations can enter. New, renamed or changed readings
 start fresh with a diagnostic. A failed or unanswered predecessor also gives
 each reaction a logged fresh start within the retirement grace. Both builds
-date observations using the shell's clock. Every consulted source must reach
-the predecessor's report time before an observation can enter; UI and kept
-changes cannot advance another source's reports. A performed entry is included
+date observations using the shell's clock. The predecessor transfers its latest report time and value digest for every
+source it read, including sources outside a reaction's final branch.
+Every consulted source must reach that time or hold equal reported data before
+an observation can enter. Met floors clear, and no floor remains after that
+reaction's hand-over ends. Waiting logs once per reaction and source.
+UI and kept changes cannot advance another source's reports. A performed entry is included
 in the transferred point even if it used cached auxiliary data after a failed
 refresh. First mounts commit without predecessor history and issue no push
 warning. A failed predecessor and a missing detach reply have distinct reasons.
@@ -35,6 +39,8 @@ only an unchanged fully saved value can match a load; other loads have unknown
 provenance. Constructed evidence can establish an older file, which cannot produce a reverse
 entry: after required loads settle, the successor establishes a fresh baseline
 and logs the rollback. Unprovable revisions also receive a logged fresh start.
+A successful own load supplies its local revision-zero root to the next build
+unless it bound to known inherited evidence.
 UI or clock changes cannot bypass revision checks. Future normal entries
 remain eligible after a baseline.
 
@@ -57,8 +63,9 @@ changes and failure delivery grant no retry and add no wake.
 Storage/world ports can withdraw retry authority after release or while a
 previous writer is unconfirmed.
 
-Hand-over history is opaque to authors. Hosts pass its payload through without
-reading its encoding or revision identities. The reply remains eligible until
+Hand-over history is opaque to authors. Only detach produces its nominal token, which hosts forward unchanged.
+The unavailable-history cause is a separate argument, valid only without a token.
+Unrecognised tokens are logged and treated as failed history before commitment. The reply remains eligible until
 the existing detach grace ends, even after the predecessor's runs settle.
 
 Read analysis loads the pinned TypeScript compiler only during deck builds.
