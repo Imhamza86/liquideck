@@ -338,6 +338,12 @@ They share everything else, and should be built to share it:
   performs them;
 - both log a refusal in the same form as a run's follow-on effects.
 
+A reaction caused by a due change is still an ordinary press: it may supersede
+another press in its exclusive group. A late restart end is a change after the
+load baseline, so an unconditional reaction to that end can play late feedback.
+Keep optional end feedback in `perform(now)` or give the reaction its own clock
+guard. Due work's direct no-supersession rule does not change either behaviour.
+
 The question a curator or a designer asks to choose is: **must it happen even
 if the deck was not running when the state began?** If yes, it is owed: keep
 the state in a kept source and give it `due`. If no, it is a reaction.
