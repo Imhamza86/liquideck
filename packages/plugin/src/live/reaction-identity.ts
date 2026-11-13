@@ -16,27 +16,42 @@ interface ReadingIdentities {
   stamp(path: string): string | undefined;
 }
 
-/**
- * Follow a spec variable when possible, without evaluating a factory. Unknown
- * factories conservatively include their whole definition in the identity.
- */
-function readOf(node: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Node {
-  if (seen.has(node)) return node;
+/** Resolve an authored callable without executing factories or property getters. */
+function callable(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Node | undefined {
+  if (seen.has(node)) return undefined;
+  seen.add(node);
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) return node;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return callable(node.expression, checker, seen);
+  if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+    let symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+    if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
+    const declaration = symbol?.valueDeclaration;
+    if (declaration !== undefined) {
+      if ((ts.isVariableDeclaration(declaration) || ts.isPropertyAssignment(declaration)) && declaration.initializer !== undefined) return callable(declaration.initializer, checker, seen);
+      return callable(declaration, checker, seen);
+    }
+  }
+  return undefined;
+}
+
+/** Follow a spec variable without executing factories; unresolved reads carry no identity. */
+function readOf(node: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Node | undefined {
+  if (seen.has(node)) return undefined;
   seen.add(node);
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return readOf(node.expression, checker, seen);
   if (ts.isObjectLiteralExpression(node)) {
     const property = [...node.properties].reverse().find(part => ts.isSpreadAssignment(part) || ((ts.isIdentifier(part.name) || ts.isStringLiteral(part.name)) && part.name.text === "read"));
     if (property !== undefined && !ts.isSpreadAssignment(property)) {
-      if (ts.isPropertyAssignment(property)) return property.initializer;
-      if (ts.isShorthandPropertyAssignment(property)) return property.name;
-      return property;
+      if (ts.isPropertyAssignment(property)) return callable(property.initializer, checker);
+      if (ts.isShorthandPropertyAssignment(property)) return callable(property.name, checker);
+      return callable(property, checker);
     }
   }
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) return readOf(declaration.initializer, checker, seen);
   }
-  return node;
+  return undefined;
 }
 
 /**
@@ -107,11 +122,12 @@ export function readingIdentities(deckModule: string): ReadingIdentities {
           const declaration = checker.getResolvedSignature(node)?.declaration;
           const spec = node.arguments[0];
           if (declaration !== undefined && ts.isFunctionDeclaration(declaration) && declaration.name?.text === "reaction" && realpathSync(declaration.getSourceFile().fileName) === corePath && spec !== undefined) {
-            const fingerprint = identity(readOf(spec, checker));
+            const read = readOf(spec, checker);
+            const fingerprint = read === undefined ? undefined : identity(read);
             // Chunk paths include the build hash. The authored call site is
             // the stable default diagnostic name, as in an unbundled mount.
             const name = `${source.fileName.split(/[\\/]/).slice(-2).join("/")}:${String(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)}`;
-            edits.push({ at: spec.end, text: `, /*liquideck.reaction-reading*/ ${JSON.stringify(fingerprint)}, ${JSON.stringify(name)}` });
+            edits.push({ at: spec.end, text: `, /*liquideck.reaction-reading*/ ${fingerprint === undefined ? "undefined" : JSON.stringify(fingerprint)}, ${JSON.stringify(name)}` });
           }
         }
         ts.forEachChild(node, visit);

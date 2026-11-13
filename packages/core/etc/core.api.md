@@ -415,6 +415,20 @@ export interface Intrinsics {
 }
 
 // @public
+export interface KeptRevision {
+    readonly lineage: readonly string[];
+    readonly revision: number;
+}
+
+// @public
+export interface KeptRevisionReport {
+    readonly held: KeptRevision | undefined;
+    readonly name: string;
+    readonly saved: KeptRevision | undefined;
+    readonly saving: boolean;
+}
+
+// @public
 export interface KeptSource<Data> extends Source<Data> {
     readonly [keptBrand]: Data;
     patch(change: (data: Data) => Data): ExpectedChange;
@@ -513,8 +527,8 @@ export interface MountedDeck {
     advanceTo(moment: Date): void;
     appeared(control: Control): void;
     readonly clock: Date;
-    commit(readings?: readonly ReactionReading[]): void;
-    detach(): readonly ReactionReading[];
+    commit(history?: ReactionHistory): void;
+    detach(): ReactionHistory;
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
     dialTurn(number: DialNumber, ticks: number): void;
@@ -607,9 +621,19 @@ export interface Reaction {
 export function reaction<Item extends string | number>(spec: ReactionSpec<Item>): Reaction;
 
 // @public
+export interface ReactionHistory {
+    readonly kept: readonly KeptRevisionReport[];
+    readonly readings: readonly ReactionReading[];
+}
+
+// @public
 export interface ReactionReading {
     readonly at: number;
     readonly item: string | number | undefined;
+    readonly kept: readonly {
+        readonly name: string;
+        readonly revision: KeptRevision | undefined;
+    }[];
     readonly name: string;
     readonly reading: string;
     readonly sources: readonly {

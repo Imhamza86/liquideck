@@ -1,6 +1,6 @@
 /** Plain-data messages across the worker boundary. No deck marker or SDK object crosses it. */
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import type { ReactionReading } from "@liquideck/core";
+import type { ReactionHistory } from "@liquideck/core";
 import type { ConsoleLevel } from "../deck-console.js";
 
 /** Event delivery preserves the seam's method-specific arguments.
@@ -24,12 +24,15 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * saves under way have finished. `commit` starts the candidate's reactions
  * after the predecessor answers `detach`, independently of that later
  * kept-data hand-over. Detachment retires reactions without aborting explicit
- * work and returns their observations. A worker requests each reading time
+ * work and returns their observations plus the per-source held/saved revision
+ * report. The report is a detach-time sample, not a file hand-over receipt;
+ * an outstanding save makes the revision behind a later load unproven.
+ * A worker requests each reading time
  * from the host through its shared clock mailbox.
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly readings: readonly ReactionReading[] } | { readonly type: "detach" | "hold" | "release" | "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory } | { readonly type: "detach" | "hold" | "release" | "stop" };
 /** What the shell starts a deck worker with, as its `workerData`: the profile
  * name the shell checked against the build, which keys the folder the deck's
  * kept data lives in.
@@ -86,7 +89,7 @@ export function isWorkerAnswer(type: string): type is WorkerAnswer {
  *
  * @internal
  */
-export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "time" } | { readonly type: "detached"; readonly readings: readonly ReactionReading[] } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "time" } | { readonly type: "detached"; readonly history: ReactionHistory } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
 
 /** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
  *

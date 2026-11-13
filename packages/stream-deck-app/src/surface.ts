@@ -35,7 +35,7 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionReading, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionHistory, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { hostTimer, type SetTimer } from "./timer.js";
@@ -85,21 +85,22 @@ export interface HostOptions {
  */
 export interface HostedDeck {
   /**
-   * Commit as {@link @liquideck/core#MountedDeck.commit} does: without readings
-   * take fresh starting points; with a detached predecessor's readings continue
-   * matching reactions using only newer candidate observations. Both hosts must
+   * Commit as {@link @liquideck/core#MountedDeck.commit} does: without history
+   * take fresh starting points; with a detached predecessor's history continue
+   * matching reactions using newer observations qualified by kept revisions. Both hosts must
    * share `now`. On an already committed, detached or stopped
    * deck this does nothing. Requested run results follow
    * {@link @liquideck/core#MountOptions.committed}.
    */
-  commit(readings?: readonly ReactionReading[]): void;
+  commit(readings?: ReactionHistory): void;
   /**
    * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
    * reactions and `whenWorked` follow-ons without aborting requested work.
-   * Input remains admitted; stop routing it to this host. Returns the last
-   * reaction readings for the successor. Call `stop` after settlement ends.
+   * Input remains admitted; stop routing it to this host. Returns eligible
+   * reaction readings and the independent detach-time held/saved source report.
+   * Call `stop` after settlement ends; the report does not drain file operations.
    */
-  detach(): readonly ReactionReading[];
+  detach(): ReactionHistory;
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as

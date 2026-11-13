@@ -16,7 +16,7 @@ import { build, type Plugin } from "esbuild";
 import { REQUIRE_SHIM, filesUnder } from "../pack/stage.js";
 import { PROTOCOL, profileKeyOf, writeJson, type ProfileKey } from "./live-folder.js";
 import { publishBuild } from "./build-storage.js";
-import { readingIdentities } from "./reaction-identity.js";
+import type { readingIdentities } from "./reaction-identity.js";
 
 /** The inputs common to pack and push; the profile name remains part of the key.
  *
@@ -155,14 +155,18 @@ function withModuleLocation(file: string, source: string, types: Map<string, str
 }
 
 /** Compose source annotations with CommonJS location preservation before esbuild lowers either. */
-function deckSources(identities: ReturnType<typeof readingIdentities>): Plugin {
+function deckSources(identities: ReturnType<typeof readingIdentities> | undefined): Plugin {
   const types = new Map<string, string | undefined>();
   return {
     name: "deck-sources",
     setup(builder) {
       builder.onLoad({ filter: /\.[cm]?[jt]sx?$/, namespace: "file" }, async (args) => {
         const source = await readFile(args.path, "utf8");
-        const stamped = identities.stamp(args.path);
+        // Missing metadata is deliberately conservative: core will start
+        // that reading fresh. Analysis cannot prevent ordinary bundling.
+        let stamped: string | undefined;
+        try { stamped = identities?.stamp(args.path); }
+        catch { stamped = undefined; }
         const wrapped = withModuleLocation(args.path, stamped ?? source, types);
         const contents = wrapped ?? stamped;
         if (contents === undefined) return undefined;
@@ -210,6 +214,14 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
   let release: (() => Promise<void>) | undefined;
   try {
     await writeFile(join(staging, "package.json"), JSON.stringify({ type: "module" }));
+    let identities: ReturnType<typeof readingIdentities> | undefined;
+    try {
+      const analysis = await import("./reaction-identity.js");
+      identities = analysis.readingIdentities(options.deckModule);
+    } catch {
+      // The compiler is optional for continuity, not for building a valid deck.
+      identities = undefined;
+    }
     await build({
       entryPoints: [
         { in: fileURLToPath(new URL("./deck-worker.js", import.meta.url)), out: "worker" },
@@ -218,7 +230,8 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
       ],
       outdir: staging, bundle: true, splitting: true, platform: "node", format: "esm", target: "node24",
       jsx: "automatic", jsxImportSource: "@liquideck/core", banner: { js: REQUIRE_SHIM }, legalComments: "eof", logLevel: "silent",
-      plugins: [entries(options.deckModule), deckSources(readingIdentities(options.deckModule))],
+      define: { __LIQUIDECK_REQUIRE_READING_IDENTITY__: "true" },
+      plugins: [entries(options.deckModule), deckSources(identities)],
     });
     const deck = await describe(join(staging, "describe.js"));
     await rm(join(staging, "describe.js"));

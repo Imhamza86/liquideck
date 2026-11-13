@@ -20,10 +20,18 @@ start fresh with a diagnostic. A failed or unanswered predecessor also gives
 each reaction a logged fresh start within the retirement grace. Both builds
 date observations using the shell's clock.
 
-The transfer also preserves source observation times. Clock ticks and failed
-polls cannot replace inherited items using older cached data; the successor
-waits for its sources to catch up. Tracked UI, page and explicit expected or
-kept-data changes remain eligible.
+The transfer preserves source observation times and the kept revisions each
+reading used. Each owning build advances a kept source's operation counter;
+saves retain the operation they serialized. The separate detach report names
+held and confirmed saved revisions. An older file cannot produce a reverse
+entry: after required loads settle, the successor establishes a fresh baseline
+and logs the rollback. Unprovable revisions also receive a logged fresh start.
+UI or clock changes cannot bypass revision checks. Future normal entries
+remain eligible after a baseline.
+
+Read analysis loads the pinned TypeScript compiler only during deck builds.
+Analysis failure or an unresolved read leaves the build usable and starts the
+affected reaction fresh with a diagnostic during replacement.
 
 Explicitly requested run results are performed and logged even before
 commitment. The shell accepts the replacement after replay acknowledgement
@@ -32,5 +40,5 @@ Kept-data ownership transfers separately afterward. Detaching the predecessor di
 follow-ons while already-requested work retains its bounded chance to finish.
 Withheld navigation and alerts from a retired build return failures and are
 logged, as is input queued for a candidate whose preparation is refused.
-The worker protocol is now 8, requiring a reinstall when updating an installed
+The worker protocol is now 9, requiring a reinstall when updating an installed
 shell from the preceding protocol.

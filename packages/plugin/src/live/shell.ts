@@ -19,7 +19,7 @@ import { renameSync, watch } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { ReactionReading } from "@liquideck/core";
+import type { ReactionHistory } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
@@ -125,7 +125,7 @@ class DeckWorker {
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
   /** A detach reply owns its deadline independently of kept-file release. */
-  private detached: { readonly take: (readings: readonly ReactionReading[]) => void; readonly fail: () => void } | undefined;
+  private detached: { readonly take: (readings: ReactionHistory) => void; readonly fail: () => void } | undefined;
 
   constructor(path: string, options: ShellOptions, workerEnvironment: () => NodeJS.ProcessEnv, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
@@ -140,7 +140,7 @@ class DeckWorker {
         Atomics.add(clock, 0, 1n);
         Atomics.notify(clock, 0);
       }
-      else if (message.type === "detached") this.detached?.take(message.readings);
+      else if (message.type === "detached") this.detached?.take(message.history);
       else if (message.type === "failed") this.fail(new Error(message.reason));
       else if (isWorkerAnswer(message.type)) this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
@@ -183,25 +183,25 @@ class DeckWorker {
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
   /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership. */
-  commit(readings: readonly ReactionReading[]): void {
+  commit(history: ReactionHistory): void {
     if (!this.healthy) return;
-    try { this.send({ type: "commit", readings }); }
+    try { this.send({ type: "commit", history }); }
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
   }
 
   /** Stop reaction admission before answering with the predecessor's observation frontier. */
-  async detach(): Promise<readonly ReactionReading[]> {
-    if (!this.healthy) return [];
+  async detach(): Promise<ReactionHistory> {
+    if (!this.healthy) return { readings: [], kept: [] };
     return new Promise(resolve => {
-      const end = (readings: readonly ReactionReading[], missing = false): void => {
+      const end = (readings: ReactionHistory, missing = false): void => {
         if (this.detached === undefined) return;
         clearTimeout(deadline);
         this.detached = undefined;
         if (missing) this.log("The replaced deck did not answer detachment within its grace; successor reactions are starting fresh.");
         resolve(readings);
       };
-      const deadline = setTimeout(() => { end([], true); }, RUN_SETTLE_MS);
-      this.detached = { take: readings => { end(readings); }, fail: () => { end([], true); } };
+      const deadline = setTimeout(() => { end({ readings: [], kept: [] }, true); }, RUN_SETTLE_MS);
+      this.detached = { take: readings => { end(readings); }, fail: () => { end({ readings: [], kept: [] }, true); } };
       try { this.send({ type: "detach" }); }
       catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
     });
@@ -923,7 +923,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           // save it had issued cannot land after the successor's first read;
           // a join that gives up, after about ten seconds, hands them over
           // regardless.
-          const readings = previous?.healthy === true ? previous.detach() : Promise.resolve([]);
+          const readings = previous?.healthy === true ? previous.detach() : Promise.resolve({ readings: [], kept: [] });
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
           const pending = { worker: mounting, inputs: stage.inputs };
           committing = pending;

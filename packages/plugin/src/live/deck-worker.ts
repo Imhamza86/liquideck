@@ -69,8 +69,8 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
-  else if (message.type === "commit") hosted?.commit(message.readings);
-  else if (message.type === "detach") send({ type: "detached", readings: hosted?.detach() ?? [] });
+  else if (message.type === "commit") hosted?.commit(message.history);
+  else if (message.type === "detach") send({ type: "detached", history: hosted?.detach() ?? { readings: [], kept: [] } });
   else if (message.type === "hold") kept?.hold();
   else if (message.type === "release") {
     // Entry authority moves at commitment; kept-data ownership can follow

@@ -37,3 +37,15 @@ it("changes identity when the same read wrapper's helper derives a different ite
 it("changes identity when a captured constant changes", async () => {
   expect(await fingerprint("view.data(calendar).value?.on === expected", undefined, "const expected = true;")).not.toBe(await fingerprint("view.data(calendar).value?.on === expected", undefined, "const expected = false;"));
 });
+
+it("does not invent a reading identity for a function returned by an unresolved factory", async () => {
+  const scratch = new URL("../../../../scratch/", import.meta.url).pathname;
+  await mkdir(scratch, { recursive: true });
+  const root = await mkdtemp(join(scratch, "reading-identity-"));
+  cleanup.push(root);
+  const path = join(root, "deck.ts");
+  await writeFile(path, `import { reaction } from '@liquideck/core';
+    const makeRead = () => view => view.now.getTime() > 0 ? 'on' : undefined;
+    export const lights = reaction({ name: 'lights', read: makeRead(), enter: [] });`);
+  expect(readingIdentities(path).stamp(path)).toContain("liquideck.reaction-reading*/ undefined");
+});

@@ -14,8 +14,17 @@ import type { ProfileKey } from "../../src/live/live-folder.js";
 import { useTemporaryHome } from "../temporary-home.js";
 
 useTemporaryHome();
+/** Analysis failures affect continuity, never whether a valid deck can build. */
+const analysis = vi.hoisted(() => ({ fail: false }));
+vi.mock("../../src/live/reaction-identity.js", async importOriginal => {
+  const original = await importOriginal<typeof import("../../src/live/reaction-identity.js")>();
+  return { ...original, readingIdentities: (...args: Parameters<typeof original.readingIdentities>) => {
+    if (analysis.fail) throw new Error("sentinel analysis failure");
+    return original.readingIdentities(...args);
+  } };
+});
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => { analysis.fail = false; vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
 /** Poll native I/O without spending the deliberately frozen retirement grace. */
 const nativeTimer = setTimeout;
 const nativeClear = clearTimeout;
@@ -68,6 +77,8 @@ interface SourceOptions {
   readonly clock?: boolean;
   /** Default names must refer to the authored call site, not a build's chunk path. */
   readonly unnamed?: boolean;
+  /** A valid spec factory whose returned read is not statically resolved. */
+  readonly specFactory?: boolean;
 }
 
 /** Each build records its identity; port receipts acknowledge commit and kept-data ownership separately. */
@@ -129,7 +140,9 @@ const mode = key({
   show: active => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + (active ? " on" : " off")] }),
   ${options.navigation === true ? 'tap: showPage("away"),' : options.presses === true ? "tap: () => [manual.on(), asked(nextId++)]," : ""}
 });
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, mode)])${away}], reactions: [reaction({ ${options.unnamed === true ? "" : 'name: "mode",'} read: view => on(view) ? "on" : undefined, enter: light() })] });
+const spec = { ${options.unnamed === true ? "" : 'name: "mode",'} read: view => on(view) ? "on" : undefined, enter: light() };
+const makeSpec = () => spec;
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, mode)])${away}], reactions: [reaction(${options.specFactory === true ? "makeSpec()" : "spec"})] });
 `;
 }
 
@@ -290,6 +303,20 @@ it("starts a same-named reaction fresh when its read helper changes", async () =
   await until(() => { expect(current.shows("candidate off")).toBe(true); });
   await until(() => { expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toHaveLength(2); });
   expect(await readFile(p.output, "utf8")).toBe("");
+}, 60_000);
+
+it.each(["failed analysis", "unresolved read"] as const)("builds and starts fresh after %s, then reacts to later changes", async reason => {
+  const p = await project();
+  const current = await start(p);
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { specFactory: reason === "unresolved read" }));
+  analysis.fail = reason === "failed analysis";
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[warn] the reaction mode: starting fresh on push: its reading could not be established"); });
+  expect(await readFile(p.output, "utf8")).toBe("");
+  await writeFile(p.input, '{"on":false}');
+  await until(() => { expect(current.shows("candidate off")).toBe(true); });
+  await writeFile(p.input, '{"on":true}');
+  await until(async () => { expect(await readFile(p.output, "utf8")).toBe("candidate\n"); });
 }, 60_000);
 
 

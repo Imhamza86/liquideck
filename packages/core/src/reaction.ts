@@ -6,6 +6,9 @@ import { callerLocation } from "./caller-location.js";
 import type { Press } from "./controls.js";
 import type { View } from "./types.js";
 
+/** The bundler requires proven metadata; unbundled hosts retain local function identity. */
+declare const __LIQUIDECK_REQUIRE_READING_IDENTITY__: boolean;
+
 /**
  * What a reaction reads and performs, for {@link reaction}.
  *
@@ -74,6 +77,8 @@ interface Definition {
   readonly name: string;
   /** Build-stamped dependency identity, or an identity local to this exact read function. */
   readonly reading: string;
+  /** A bundled read without analysis must never be compared as an established contract. */
+  readonly readingFailure: string | undefined;
   /** The author's read and press, sharing the same item type. */
   readonly spec: ReactionSpec<string | number>;
 }
@@ -155,11 +160,12 @@ export function reaction<Item extends string | number>(spec: ReactionSpec<Item>,
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const read = spec.read;
   let reading = readingIdentity ?? readings.get(read);
+  const readingFailure = typeof __LIQUIDECK_REQUIRE_READING_IDENTITY__ !== "undefined" && __LIQUIDECK_REQUIRE_READING_IDENTITY__ && readingIdentity === undefined ? "its reading could not be established" : undefined;
   if (reading === undefined) {
     reading = `local:${globalThis.crypto.randomUUID()}`;
     readings.set(read, reading);
   }
   // Erase the item only at storage: read and enter always remain paired.
-  definitions.set(value, { name: spec.name ?? readingName ?? callerLocation(import.meta.url, "reaction"), reading, spec: spec as unknown as ReactionSpec<string | number> });
+  definitions.set(value, { name: spec.name ?? readingName ?? callerLocation(import.meta.url, "reaction"), reading, readingFailure, spec: spec as unknown as ReactionSpec<string | number> });
   return value;
 }
