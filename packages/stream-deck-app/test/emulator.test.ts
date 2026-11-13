@@ -16,7 +16,7 @@
  * @see https://docs.elgato.com/streamdeck/sdk/guides/profiles
  */
 import { IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, at, defineDeck, describeDeck, dial, key, page, type Deck } from "@liquideck/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { INSTALLED_MS, SWITCH_DELAY_MS, emulateStreamDeckApp, profileLayout, type AppListeners } from "../src/index.js";
 import { INSTALL_CONNECT_MS, INSTALL_SWITCH_MS, emulateWithInternals, type EmulatedAppInternals, type EmulatedAppSettings } from "../src/emulator.js";
@@ -436,4 +436,50 @@ it.each([-300, 5000])("preserves FIFO debt across a shared wall-clock step of %i
   // Page requests are wall moments, unlike the elapsed queue deadline.
   await app.showDevicePage(app.deviceId, 1);
   expect(app.pageRequests.at(-1)?.at).toBe(time.now() + offset);
+});
+
+/** Leaving the timer out must preserve elapsed FIFO capacity through wall corrections. */
+it.each([-300, 5000])("keeps the emulated app's native default on elapsed time through a %i ms wall step", async (step) => {
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    vi.setSystemTime(1800000000000);
+    const violations: string[] = [];
+    const app = emulateWithInternals({
+      profile: profileLayout(describeDeck(threePages())), collapseInstallWait: true,
+      violation: message => { violations.push(message); },
+    });
+    // Images are driven directly here; app events do not participate in FIFO accounting.
+    app.listen({
+      slotAppeared: () => undefined, slotDisappeared: () => undefined, deviceConnected: () => undefined,
+      keyDown: () => undefined, keyUp: () => undefined, dialDown: () => undefined,
+      dialUp: () => undefined, dialTurned: () => undefined, touched: () => undefined,
+    });
+    app.install();
+    vi.advanceTimersByTime(10);
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    // This batch costs 77.778 ms at 540 images/s, independent of wall time.
+    for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(violations).toEqual([]);
+    vi.setSystemTime(Date.now() + step);
+    if (step < 0) {
+      vi.advanceTimersByTime(78);
+      for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+      expect(violations).toEqual([]);
+    } else {
+      // With no elapsed advance, images 68–84 exceed the 125 ms FIFO limit.
+      for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+      expect(violations).toHaveLength(17);
+    }
+  } finally { vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+/** Diagnostics describe queue delay without presenting an arbitrary timer origin as a timestamp. */
+it("reports FIFO delay and its limit without an image timestamp", async () => {
+  const violations: string[] = [];
+  const { app } = installed(threePages(), { violation: message => { violations.push(message); } });
+  const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+  // The first 67 images fit; the 68th exceeds 125 ms at 540 images/s.
+  for (let i = 0; i < 68; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+  expect(violations).toHaveLength(1);
+  expect(violations[0]).toMatch(/^Over the frame budget: an image would wait 125\.\d{2} ms in the app's FIFO \(limit 125 ms\)\.$/);
 });

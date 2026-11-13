@@ -193,7 +193,11 @@ export interface EmulatedAppOptions {
    * epoch. Defaults to `Date.now`. Image backlog and delays use `timer`.
    */
   readonly now?: () => number;
-  /** Elapsed time for image backlog and scheduled app answers. Left out, {@link nativeTimer}. */
+  /**
+   * Elapsed time for image backlog and scheduled app answers. Left out,
+   * {@link nativeTimer}. When driving time by hand, give this emulation
+   * the timer used by {@link @liquideck/stream-deck-app#HostOptions.timer} too.
+   */
   readonly timer?: Timer;
   /**
    * How long each page request takes to flip the device, in ms, within
@@ -531,7 +535,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {
-      violation(`Over the frame budget: an image sent at ${String(current)} ms would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`);
+      violation(`Over the frame budget: an image would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`);
     }
     imageCommands.push({ kind, slot, image });
     return Promise.resolve();

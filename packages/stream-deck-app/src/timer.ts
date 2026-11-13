@@ -31,16 +31,21 @@ export interface Timer {
 }
 
 /**
- * Native elapsed milliseconds and timeouts, shared by hosts, emulation and
- * transmission. The clock is `performance.now`; callbacks use `setTimeout`
- * and cancellation uses `clearTimeout`.
+ * The default for {@link @liquideck/stream-deck-app#HostOptions.timer} and
+ * {@link @liquideck/stream-deck-app#EmulatedAppOptions.timer}. Reads monotonic
+ * elapsed milliseconds from `performance.now`, with an arbitrary origin
+ * unrelated to wall time. Callbacks use `setTimeout`; cancellation uses
+ * `clearTimeout`.
+ *
+ * Its members cannot be replaced, so a caller cannot redirect timing for
+ * other callers using the same default.
  *
  * @public
  */
-export const nativeTimer: Timer = {
+export const nativeTimer: Timer = Object.freeze<Timer>({
   now: () => performance.now(),
   schedule(fire, ms) {
     const handle = setTimeout(fire, ms);
     return () => { clearTimeout(handle); };
   },
-};
+});
