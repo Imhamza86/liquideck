@@ -34,8 +34,8 @@ The short answer:
   is something the deck learns, not a change, so a restart or reinstall that
   finds meeting mode on does not set the lights again. A push carries the
   predecessor's reading history as described below, rather than treating every
-  candidate reading as a new starting point. Unsaved kept values still have
-  the open hand-over defect described in §4.
+  candidate reading as a new starting point. Kept revision provenance prevents
+  an older loaded value from becoming a false transition (§4).
 - **Two concepts, not one.** Due work is owed: its moment is kept data, it
   survives a restart, and work found past due is performed late. A reaction
   is not owed: its memory is the deck's, lost at a restart as UI state is,
@@ -252,7 +252,7 @@ runs. It performs `enter` only for a change to a defined item. So:
 | --- | --- | --- |
 | Replug | Everything: the worker and its memory stay | Nothing, unless a new report really changes an item |
 | Plugin restart (app quit, crash, login, reboot) | Nothing: the last items go, as UI state goes | Nothing for what the deck finds. Each first report is a starting point, so a restart mid-meeting does not set the lights, which is G06-05 for the lights |
-| Push | The detached predecessor supplies the last item and reading time for each matching reaction | The candidate commits after that reply, comparing only its own later readings. For observations whose kept data has not rolled back, an unchanged entry is not repeated and a later observed entry can be performed by the candidate. Unsaved kept starting points have the open defect below |
+| Push | The detached predecessor supplies each matching point's item, host reading time and kept revision map | Candidate comparison needs a later reading with eligible kept revisions. Older loads and unchanged beats of them cannot enter; unknown provenance starts the affected reaction fresh, logged |
 | Reinstall | As a restart | As a restart |
 | Simulator page reload | As a restart | As a restart |
 | Clock jump (the Mac slept) | Everything | An entry where the walk ends, once; none for a state entered and left during the jump |
@@ -261,9 +261,12 @@ A candidate mounts uncommitted and may read data, but performs no reaction.
 Before it commits, the predecessor detaches: it stops reading reactions and
 starting new follow-ons while already accepted work keeps its existing settling
 opportunity. Its reply carries each reaction's last item, the time that item was
-read, its name and its reading identity. Copy the recorded observation; detach
-must not call read again or replace its timestamp with the detach time.
-Only after the reply may the candidate commit against those starting points.
+read, its name, reading identity and kept revisions used by that reading. Copy
+the last eligible comparison point; detach must not call read again or refresh
+its timestamp. Ignored older readings never replace a carried point.
+A reaction with no completed predecessor point starts fresh with the
+no-completed-predecessor-reading reason. Only after the reply may the candidate
+commit against the available points.
 With that reply, there is no interval where both builds are enabled to enter
 reactions. A short interval with neither enabled does not erase their recorded
 observations.
@@ -281,18 +284,20 @@ ordinary changes still enter normally.
 
 For a matched reaction, install the predecessor's last item as the comparison
 point. Compare the candidate's latest completed observation only if its recorded
-time is strictly later than the transferred time; older or equal observations
-cannot replace the point. If there is no later observation yet, keep the point
+time is strictly later than the transferred time and its kept dependencies
+qualify under the revision rule below. Older/equal times or rolled-back kept
+revisions cannot replace the point. If there is no later observation yet, keep the point
 until the candidate actually reads again. Do not give a cached observation a
 new timestamp merely because commit was called, and do not replay every state
 passed during preparation. A later, defined item different from the point enters
 once under the normal entry rule. A real undefined item is a valid last reading;
 it is distinct from having no recorded reading at all. A polled/kept source
 still loading supplies no completed observation. With a matching point, its first
-successful candidate report may establish an entry by being later; treating it
-as a cold-start baseline would discard the change being handed over. If another
-push occurs before a later own reading, forward the carried item and its original
-time; do not export an older ignored preparation reading or the next detach time.
+successful candidate report may establish an entry only if its time and kept
+revisions qualify; a proven older load stays ineligible even on later unchanged
+beats. If another push occurs before an eligible own reading, forward the carried
+item, original time and revision map; do not export an ignored preparation/load
+reading or the next detach time.
 
 All reading times use one host clock through the existing timing seam, including
 preparation, detach and commit. Do not compare worker-local clocks or refresh a
@@ -317,61 +322,96 @@ the reaction <name>: starting fresh on push: <reason>
 ```
 
 The reasons are `its reading changed`, `no matching predecessor reaction`,
-`the predecessor failed`, or `the predecessor did not reply within its grace`.
+`the predecessor failed`, `the predecessor did not reply within its grace`,
+`its reading could not be established`, `no completed predecessor reading`,
+or `its kept revision could not be established`.
 Do not include the item or source data in these lines. A normal first mount is
 not a failed push and needs no such warning. Fresh baselines fire nothing;
 these warnings do not claim that no entry was missed during a failed hand-over.
 
 Kept-file ownership remains separate from reaction commitment. The successor
 can react to available data once committed against the transferred points, even
-while its kept loads wait. Due work additionally waits for those loads and
-predecessor settlement, as [due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
-specifies. Shared commitment does not turn due work into a reaction history.
+while its kept loads wait. The predecessor retains file access through
+retirement and the bounded covering-save drain, as
+[due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
+specifies. Successor kept reads complete afterwards, so due work needs no separate
+settlement latch or receipt. Shared commitment does not transfer due attempts.
 
 #### Kept data and unsaved starting points
 
-Reading later does not mean reading a later kept revision. A reaction sees
-expected changes before their saves finish. Its last item can therefore describe
-data that the successor never loads. For example, an expected focus end changes
-U (`ended: false`) to E (`ended: true`) in predecessor memory and enters `idle`.
-If E never reaches the file, the successor loads U after that reading. The
-current time comparison enters `focusing`, then a due replay of the end enters
-`idle` a second time. No real new focus explains the reverse entry.
+A reaction observes expected changes before saving finishes. Its carried item
+can therefore be ahead of the files. A focus end can enter idle from E in
+memory while storage still holds U. The successor must not interpret a later
+load of U as a new focus or enter idle again just because due work replays E.
+Time alone cannot distinguish a newer reading from an older stored revision.
 
-This is an open defect in the combined kept-data/reaction hand-over. The
-last-item/time reply remains the current rule; it must not be presented as
-proof of continuity after an unsaved expected change. The due-only settlement
-latch cannot repair it. Ordinary storage warnings do not identify which reaction
-point was ahead of disk, and no existing fresh-start reason covers that case.
+Each transferred point carries these internal fields:
 
-[Due work's ownership alternatives](due-work.md#when-the-files-change-hands)
-weigh keeping file access with the predecessor through retirement and a bounded
-covering-save drain. Successful saves can then align the successor's loaded data
-with the point. A failed or cut-short save still needs a rule. Sending only a
-saved point, or using the successor load as a fresh baseline, avoids the false
-reverse entry in this example but permits another `idle` entry on due replay.
-It would need a fresh-start diagnostic such as
-`the reaction <name>: starting fresh on push: its kept starting point was not confirmed saved`
-and an explicit loss of continuity. That is an alternative, not an extra settled
-reason in the log contract above.
+- reaction name and reading identity, matching the same sources and derivation;
+- last eligible item, including a real undefined item, and its original reading
+  time on the shared host clock;
+- for each kept dependency used by that reading, its source identity and applied
+  revision, qualified by the owning-generation lineage.
 
-To prevent both extra entries after a rollback, a further possible contract
-would keep the last item and reading time, and qualify comparison by the kept
-revisions behind them. An ownership receipt would distinguish the older loaded
-revision from the one the predecessor read. Neither that load nor a later beat
-of the same rolled-back data would replace the carried point. A genuine
-successor change would become eligible; an end replay returning to the carried
-`idle` would enter nothing. Several kept dependencies could delay eligibility
-until each catches up or changes, including otherwise useful clock/fetched
-entries. Missing provenance would require an explicit, logged fallback.
+Source identity is the profile/storage key and kept-source name, not an object
+address. Successor write revisions retain the predecessor lineage; independent
+worker counters alone never establish ordering between generations.
+Every applied expected change, body write and take-back advances that source's
+revision; an equal-value write is still a new operation. A save carries the
+revision actually serialized, including when core coalesces queued saves. A
+later promise settlement cannot relabel that save as the current revision.
+At file hand-over, storage's per-source provenance identifies the saved revision
+behind the data the successor loads, or explicitly marks it unknown. Bind it
+to that source, generation and loaded data; do not guess from matching values.
+The receipt must account for all storage operations capable of replacing that
+file. An unconfirmed later operation leaves provenance unknown unless cleanup
+can establish the final saved revision. A new mount/load does not make the old
+file a newer revision. These receipts
+are transient live hand-over metadata; JSON files still contain only the data,
+with no reaction history or durable execution journal.
 
-This extends the time-only comparison rule and needs a decision before the
-combined hand-over can claim one entry through refused persistence. Tests must
-also show that a real later focus enters and ends normally, and cover multiple
-kept dependencies; suppressing all later entries is not a solution. The walks
-below distinguish current counterexamples from this prevention target. Until
-that choice, required end feedback belongs with the idempotent due action if it
-must tolerate restart or refused persistence.
+For a matching point, a completed candidate observation is eligible only when
+its recorded time is strictly later and every carried kept dependency it uses
+has the same or a later applied revision in that lineage, or a genuine applied
+successor write after hand-over. Check all such dependencies: one behind holds
+that comparison even if a fetched reading or clock changes. Newly read sources
+still follow ordinary readiness/first-report rules. A source no longer used by
+the candidate observation need not gate it. Do not fabricate revision evidence
+for a new branch of the same reading contract.
+
+An ineligible observation neither enters nor changes the carried item, time or
+revision map. Re-evaluation on a later beat cannot make the same old revision
+eligible. Once eligible, advance the whole point even for an equal item; a
+later defined different item enters once under the ordinary rule. A new focus
+written by the successor can enter normally. If B replays E from older U while
+carrying idle/E, the new write is eligible but its item is still idle: no second
+idle entry. If B is replaced before an eligible observation, it forwards the
+entire carried point unchanged, rather than its ignored old-load observation.
+
+The [file hand-over](kept-sources.md#3-where-it-lives) follows retirement and the
+covering-save drain, sharing the one-second deadline from the first detach
+request. Already-dispatched due bodies can write their completion without
+parking before release; parked writes and new continuations stay refused.
+Saving E in time usually eliminates the rollback altogether. If a save fails
+and leaves a proven U revision older than the carried point, retain that proof
+and ignore U for comparison. Save failure does not by itself mean provenance
+is missing. A newer saved take-back, conversely, is eligible: an actual restored
+state is not a stale load.
+
+Before file hand-over, absent saved-revision evidence is pending, not a fresh
+fallback: retain the carried point until loading/provenance completes. Do not
+reset a kept reaction merely because its files are unavailable at commit.
+
+When a failed/unconfirmed file operation, lost reply or terminated worker makes
+the loaded revision unprovable, start only each affected reaction fresh. Log
+`its kept revision could not be established` in the existing fresh-start form.
+Use completed candidate readings, or defer that baseline until its required
+loads complete. The baseline fires nothing. Late provenance cannot revise that
+fresh start, and subsequent changes enter normally. This fallback relinquishes
+continuity: a later due replay may enter again, with the named diagnostic. A
+known older revision instead follows the suppression rule, with no fresh warning.
+An unchanged kept dependency behind the point can delay otherwise useful clock
+or fetched entries indefinitely; no timeout silently promotes it.
 
 #### Push walk on a 30-second source
 
@@ -393,24 +433,29 @@ after A has detached, without performing another read.
 
 #### Push walk with an unsaved kept end
 
-These are prospective file-backed fake-clock cases. T is the focus end; the
-reaction maps U to `focusing` and E to `idle`. A enters `idle` once at T, then
-detaches and supplies `idle` with its original reading time before B commits.
-B's first kept load is later than T. Recording both builds is necessary.
+These are prospective file-backed fake-clock assertions. T is the focus end;
+U/r0 maps to focusing and E/r1 to idle. A enters idle once at T. Its processed
+detach reply carries idle, T and focus/r1 before B commits. Retirement/drain
+precedes B's later kept load. Inspect both builds and subsequent unchanged beats.
 
-| Case                                       | File outcome                                                   | Reaction assertions                                                                                                                                                                                                                                                                          |
-| ------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E save succeeds before file access         | B loads E                                                      | No reverse focusing entry and no B idle entry. A idle once; due work has no end to replay.                                                                                                                                                                                                   |
-| E save queued only in core                 | Release refuses E after the earlier U save finishes; B loads U | Current rule: B enters focusing once on load, then idle once on late due replay. Total idle entries two. Assert the could-not-be-kept warning, but no invented unsaved-point diagnostic. This is the open counterexample.                                                                    |
-| Issued E save is cut short                 | Existing disposal bound leaves U                               | Same current extra entries as the queued case; assert the lifecycle/storage warning. An issued save that does finish instead follows the first row.                                                                                                                                          |
-| Saved-only point or fresh-load alternative | B loads U as its starting point                                | No initial focusing action, but replay still enters idle: two idle entries across builds. A new fresh-start reason would identify the continuity fallback, not promise exactly once.                                                                                                         |
-| Proposed revision-qualified comparison     | B loads a revision older than A's carried E point              | If accepted, no focusing entry on load or an unchanged later beat. Replay E equals the carried idle and enters nothing: A idle once, B zero. Then a real new focus must enter focusing once and its subsequent end idle once. Repeat with multiple kept dependencies and missing provenance. |
+| Persistence case                         | Stored revision                                                                      | Expected reactions                                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E saved before hand-over                 | B loads E/r1                                                                         | No reverse focusing or second idle entry. A idle once, B zero; no owed end to replay.                                                                                 |
+| E was queued behind U in core            | Drain issues E while A still holds files and completes it in time                    | B loads E/r1, with no due replay or reaction entry. Commitment does not refuse the save.                                                                              |
+| E save fails; older revision proved      | B loads U/r0, with valid saved-revision provenance                                   | Ignore load and later unchanged beats. Replay E is a new B write but equals carried idle: A idle once, B zero. Storage failure logs; no fresh warning.                |
+| Issued E save reaches the drain deadline | Host logs the exact deadline line; bounded cleanup leaves U/r0 with valid provenance | Same rollback suppression and single total idle entry. If cleanup cannot establish the saved revision, use the unknown-provenance row instead. No extra save grace.   |
+| Real failure take-back saved             | After idle/r1, A fails and restores U/r2; covering save succeeds                     | B's later U/r2 load is a genuine newer change and may enter focusing once. This is not suppressed as rollback to r0.                                                  |
+| Genuine successor focus                  | After rollback suppression/replay, B applies a new focus write                       | Focusing enters once, then idle once at its later end. Revision suppression cannot disable future real entries.                                                       |
+| Several kept dependencies                | One dependency remains older than the carried revision; the others are current       | No comparison or point update, even if a fetched item or clock changes. After every used carried dependency qualifies, compare the latest completed observation once. |
+| Another push while B is behind           | B loaded r0 but still carries A's idle/T/r1                                          | C receives the original point and revisions, not B's ignored focusing/load time. Its older load/unchanged beats also enter nothing.                                   |
+| Missing saved-revision provenance        | Loaded value cannot be tied to a saved revision                                      | Fresh baseline with the kept-revision reason, no baseline entry; late receipt ignored. A later due replay may enter idle again: continuity fallback is explicit.      |
 
-Retirement-time file hand-over with a successful covering-save drain removes
-the queued-save counterexample by letting E persist before B reads. It cannot
-by itself guarantee the success row for a failed or cut-short save. The last
-row is an acceptance target for an additional comparison contract, not a result
-of the current timestamp rule.
+The drain diagnostic is
+`kept data: save drain reached the retirement deadline; some accepted changes may not have been saved`.
+Known older and unknown are separate test outcomes, not two names for the same
+storage failure. Include a coalesced save whose callback resolves after a newer
+memory write, and ensure the receipt still identifies the revision actually
+saved. None of these cases loads before retirement or refuses a save at commitment.
 
 Assert the complete outputs after push completion and after the later polls,
 not just the first matching call. Also hold the detach reply while changing B's
@@ -495,8 +540,8 @@ They share validation, clock and commitment boundaries:
   exclusive-group supersession;
 - both are scheduled through `nextDue` and performed by `advanceTo`, with
   one rule for a clock walk: at its end;
-- both require commitment; due admission also waits for its kept reads and
-  predecessor settlement, while reactions begin at commitment;
+- both require commitment; due admission also waits for kept reads after
+  retirement/drain, while available reactions begin at commitment;
 - both log a refusal in the same form as a run's follow-on effects.
 
 A reaction caused by a due change is still an ordinary press: it may supersede
@@ -511,11 +556,11 @@ the state in a kept source and give it `due`. If no, it is a reaction.
 
 **Dependencies.** Reactions can exist without kept sources or due work. In
 composition, a kept load counts as a first report; a matching push instead uses
-the detach/history reply before commitment, separately from file access. Due
-work also waits for kept reads and predecessor settlement. Both concepts use
-the same clock-walk endpoint. A transferred kept point ahead of storage remains
-the open problem above; the composed contract must settle it before claiming
-one-entry continuity through rollback.
+the detach/history reply before commitment, separately from file access. Kept
+files pass after retirement/drain; due work waits for those reads. Reaction
+points additionally carry kept revisions so an older load cannot become a new
+entry. Missing provenance starts fresh with its named continuity limit. Both
+concepts use the same clock-walk endpoint.
 
 ## 6. How a test shows it
 
@@ -626,7 +671,10 @@ The framework's own tests, when it is built, sit at three layers:
   the entry can belong to either build, but occurs once in each unchanged-reader
   case. Changed/renamed reads and missing detach replies start fresh with their
   named lines. A candidate performs no reaction before commit; a refused
-  candidate performs none.
+  candidate performs none. File-backed cases prove covering-save drain,
+  coalesced revision attribution, rollback suppression on unchanged beats,
+  genuine later focus, multiple dependencies, forwarded carried points and
+  named unknown-provenance fallback.
 - **Simulator.** A reload in a state performs nothing.
 
 ## 7. The name
@@ -804,13 +852,14 @@ No new type member. The changed meanings:
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
 No reaction-authoring member is added for hand-over. The worker protocol
-carries the detach request/reply with reading identities, items and host reading
-times, then the candidate commit against that transfer (§4). The host lifecycle
+carries the detach request/reply with reading identities, items, host reading
+times and per-kept-source revisions, then candidate commit against that transfer
+(§4). File hand-over supplies generation-bound saved-revision provenance. The host lifecycle
 must preserve that ordering and reject late replies. The protocol version must
 exclude a shell that cannot carry the transfer. Standalone commit without a
 predecessor uses ordinary fresh baselines. Due work shares the commitment
-boundary but not reaction starting points; its read/settlement gates remain
-separate. The simulator uses the same core entry rules.
+boundary but not reaction starting points; it waits for post-retirement kept
+reads without another settlement permit. The simulator uses the same core entry rules.
 
 ### Elsewhere, when it lands
 
@@ -875,13 +924,10 @@ separate. The simulator uses the same core entry rules.
 9. **Retrying a failed reaction.** *Recommendation:* no. A reaction is done
    once its effects are performed, whatever their runs do, as a tap is. The
    failure is logged, and the deck shows the light's real data.
-10. **Kept data older than the transferred point.** The current time-only
-    comparison can enter a false reverse state on load and repeat an end entry
-    on due replay. Saved-only or fresh-baseline transfer removes only the first
-    extra entry. The revision-qualified comparison in §4 could prevent both,
-    but changes eligibility and can postpone entries involving other data or
-    the clock. The combined hand-over needs this choice before claiming
-    continuity across refused or cut-short persistence.
+The push contract uses item/time plus kept revisions, with the fresh fallback
+and multi-dependency delay described in §4. Retirement/save-drain timing and
+already-dispatched completion writes compose with that comparison; they are
+not additional open questions about the reaction API.
 
 ## Limits
 
@@ -901,9 +947,10 @@ separate. The simulator uses the same core entry rules.
   fake-clock cases above and emulated-app coverage. A changed reader or failed
   reply starts fresh, with no continuity guarantee. No mechanism can act on a
   state that neither build ever observed. These are prospective assertions,
-  not a live hand-over measurement. An unsaved kept point remains an open
-  counterexample: a later load can be an older state, causing a false reverse
-  entry and a second end entry on replay. Question 10 must settle that case.
+  not a live hand-over measurement. Revision-qualified comparison suppresses
+  proven rollback loads and their unchanged beats. Missing provenance starts
+  fresh and gives up continuity; a behind kept dependency can defer other entries
+  until a genuine change makes comparison eligible.
 - **Builds on unbuilt designs.** Kept sources and due work are designed but
   not yet on `main`. The kept-source load, the commitment signal and the walk
   rule (§5) must be checked again against what they become.

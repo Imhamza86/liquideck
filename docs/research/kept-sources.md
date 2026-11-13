@@ -172,37 +172,82 @@ overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
 | Simulator page | Run by the page | In memory for the page's life ([question 3](#10-open-questions-for-the-product-lead)) |
 | Test deck | Recorded, never run | In memory for the test |
 
-**Push hand-over.** The shell mounts the new build while the old one is still
-attached, and commits only on the new build's "running" acknowledgement.
-Before that the new worker receives no input, so it never writes. The old
-worker may still write until it is detached. So kept data has one holder at a
-time, the attached generation:
+**Push hand-over.** The candidate mounts with no file access; kept reads wait,
+so replayed controls that use kept data show loading. Processed predecessor
+detach freezes reaction history and stops new reactions, due admissions and
+continuations. A reply transfers comparison points before candidate commitment.
+Commitment remains the running acknowledgement: input/output moves to the
+successor, while the predecessor keeps the files until retirement.
 
-1. The candidate reads what is kept when it mounts, so its replay draws real
-   data.
-2. At commitment, the shell detaches the predecessor, and from then on the
-   predecessor's writes are dropped and logged.
-3. The new holder reads the files again. Any value that changed since step 1
-   redraws its controls.
+1. Fence further predecessor input at commitment. Accepted ordinary work,
+   including serial queues, can settle in the remaining grace. An already-
+   dispatched due body's own completion write may apply without waiting before
+   release. Parked due writes stay cancelled; no new continuation or due piece
+   starts. Failure take-backs retain the ordinary fields contract.
+2. Before release, drain saves covering those accepted changes, including
+   core-queued/coalesced saves and storage operations already issued. An empty
+   open-run count alone is insufficient. The drain and work settlement share
+   one absolute **one-second deadline from the host's first detach request**.
+   Reply, commitment, new saves or later pushes do not reset it. When queues,
+   runs and covering saves settle early, retirement can finish early. A failed
+   save is reported as failure, not automatically retried or treated as kept.
+3. At the deadline, abort open work and accept no more body writes. If any core
+   or issued storage save remains unresolved, the host logs once for that
+   predecessor:
 
-**As built, the candidate waits instead of reading twice.** A build's kept
-data starts unheld, and its reads wait until the shell hands it the files at
-commitment, after the predecessor has finished the saves it had under way.
-So only one build ever reads or writes the files, and no second read is
-needed, but a push shows loading briefly: keys that read a kept source replay
-with no value, and a press that changes one waits, `expected`, until the data
-has loaded. The predecessor's one-second grace also waits for it to let go,
-so a save it had under way finishes before it is stopped. The grace stays the
-bound: a predecessor that cannot answer, or whose save outlasts the grace, is
-stopped when it ends, which cuts that save short and can leave its temporary
-file. One blocked in a synchronous call, which stopping cannot cut short, is
-handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
-temporary file before it reads, and loads the value kept before the save.
+   ```text
+   kept data: save drain reached the retirement deadline; some accepted changes may not have been saved
+   ```
 
-A refused candidate never held anything, so the running deck's kept data is
-untouched. This is the one part of the design that needs a shell change. It is
-also the one that goes wrong silently if skipped: a predecessor's last sun tick
-would be lost or overwritten.
+   Finish the existing bounded release/stop/termination cleanup, then hand the
+   files to the successor. The 250 ms stop acknowledgement wait, two-second
+   unresponsive-release bound and ten-second native-termination join remain
+   cleanup bounds, not extra write/drain grace. A join timeout is reported and
+   stays owned. Never grant file-write permission to both generations; saves
+   cut short or unconfirmed in cleanup are not claimed durable.
+
+4. The successor holds, removes stray temporary files and loads the kept data.
+   Those reads now imply predecessor retirement; due work needs no separate
+   settlement latch or permit. Kept-dependent presses remain expected until
+   loading completes, while non-kept work and successor input/output can proceed
+   from commitment. A refused candidate never acquires the files.
+
+This preserves an accepted snooze, a failure's eligible take-back, a permitted
+completion acknowledgement and a queued save when their covering saves finish
+in time. Failure, the deadline or abrupt termination can still leave an older
+record. A successful push acknowledges replacement, not durable completion of
+every predecessor effect. Kept sources still load once rather than reading both
+before and after commitment. Serialized activations finish this hand-over before
+the next candidate can activate.
+
+**Saved revision provenance.** For reaction continuity across live replacement,
+the detach reply includes each comparison point's item, host reading time and
+kept revision map. A source revision identifies its owning-generation lineage
+and applied-change number, for the profile/storage key and kept-source name.
+Successor write revisions retain predecessor lineage rather than comparing
+unrelated worker counters. Expected/body writes and take-backs advance it even
+when a write is equal-valued. Each covering save identifies what it actually
+serialized, not whichever revision is current when its promise resolves.
+At ownership transfer, provide per-source saved-revision evidence tied to the
+loaded value and generation, or mark it unknown. An inherited load retains that
+revision instead of becoming a new successor write. These are internal live
+receipts; the JSON file remains only the data, without history or a journal.
+
+[Reaction comparison](reacting-to-data.md#kept-data-and-unsaved-starting-points)
+requires a later host reading and eligible revisions for each used carried kept
+dependency. A known older load, and unchanged later reads from it, cannot enter
+or replace the carried point. A genuine successor write can advance it; a saved
+newer failure take-back is a real change too. Unknown provenance starts only the
+affected reaction fresh with `its kept revision could not be established`; no
+baseline effect fires, and continuity is relinquished with that log. Never infer
+a saved revision from matching values or a fulfilled generic save promise.
+
+**Historical implementation.** At `d4fa280`,
+`packages/plugin/src/live/shell.ts:845-851` starts release at commitment and
+`:955-970` hands over after issued saves while retirement proceeds alongside.
+`packages/core/src/runtime.ts:1951` can still queue a later save. The contract
+above replaces that release timing and drain coverage; it is not a claim that
+that frozen implementation already provides them.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
@@ -756,9 +801,10 @@ No new member. The changed meanings:
 
 No public API. The worker passes `kept: keptFiles(profileName)`, an internal
 `KeptStore` over the folder above, to `liveWorld`. The shell carries the
-holder hand-over (§3) through the worker protocol, which is internal.
-`PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
-installed shell must be reinstalled.
+retirement-time holder hand-over, covering-save drain and saved-revision
+provenance (§3) through the internal worker protocol. PROTOCOL excludes older
+shells that cannot enforce those boundaries, requiring a fresh install. No
+reaction or execution history is added to the data-only JSON representation.
 
 ### Elsewhere, when it lands
 
@@ -827,8 +873,9 @@ installed shell must be reinstalled.
   reading. They are not a forecast of any score.
 - **The push hand-over is designed from the shell's code**
   (`packages/plugin/src/live/shell.ts`), not tried. A ticket must prove it
-  with the emulated app, which can push and restart: a write in the
-  predecessor after commitment is dropped, and the successor shows the last
-  value the predecessor kept.
+  with the emulated app, which can push and restart: permitted accepted writes
+  and queued saves finish before retirement-time release, subject to the fixed
+  drain deadline and its diagnostic. The successor loads the saved revision;
+  unknown provenance uses the named reaction fallback, not a guessed transition.
 - No hardware, live app, real account or OmniFocus was touched, and no
   evaluation or model call was made.

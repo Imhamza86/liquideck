@@ -247,23 +247,24 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
   as a press (`MountedDeck.perform`).
 - **Already past.** If `at` is not after the clock when the deck works it
   out, it becomes eligible for late work. The later due-work proposal requires
-  commitment, ready kept reads and predecessor settlement before admission
-  after a push, plus its non-reserving admission checks. Loading alone does
+  commitment and ready kept reads after predecessor retirement/save drain,
+  plus its non-reserving admission checks. Loading alone does
   not perform it. See the push boundary below.
 - **Moved or gone.** If the data changes before `at` (a pause, a reset, a
   new start), the deck works it out again. The old moment is forgotten, and
   nothing is aborted, because nothing was waiting.
 
 [Due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
-separates detachment, commitment, kept reads and predecessor settlement. The
-predecessor stops admitting new due work when it detaches, before the candidate
-commits and even if file hand-over is unfinished. Its already-open runs settle
-within the existing grace. The committed successor
-admits due work only after its kept reads and predecessor-settlement permit are
-ready. A moment reached in that interval may be performed late by the successor
-from the record it loads. A refused candidate performs nothing. Kept changes
-refused after commitment, and required continuations dropped on detach, retain
-the limits described in that proposal.
+separates processed detach and acknowledgement commitment from later kept-file
+access. Predecessor accepted work keeps its remaining grace; covering saves,
+including queued/coalesced core saves, drain within the same one-second deadline.
+An already-dispatched due body may apply its completion write without waiting
+before release. Parked writes, new due admissions and continuations stay refused.
+Only after retirement/drain does the successor load kept data and consider due
+admission; no separate settlement permit exists. Saved snooze, take-back and
+completion writes survive hand-over. Save failure, a drain deadline, dropped
+required continuations and abrupt termination retain the limits in that proposal.
+Reaction history uses item/time and kept revision provenance, not due attempts.
 
 ### Late work
 
@@ -572,11 +573,12 @@ No new member. The changed meanings:
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
 No authored deck member for ownership. The later
-[due-work protocol proposal](due-work.md#8-proposed-public-api) also requires
-predecessor due disablement at processed detach and a generation-scoped
-settlement receipt in the plugin's worker protocol. File access alone does not
-certify that accepted predecessor work settled. Its alternative retirement-time
-file hand-over remains an open decision, rather than removing that receipt here.
+[due-work protocol proposal](due-work.md#8-proposed-public-api) requires
+predecessor due disablement at processed detach, retirement/save-drain file
+ownership and reaction revision transfer in the plugin worker protocol.
+Successor kept reads imply predecessor retirement, so there is no due-only
+settlement receipt. Completion writes belong to already-dispatched bodies;
+this does not enable new due admissions, parked writes or continuations.
 
 ### Elsewhere, when it lands
 
