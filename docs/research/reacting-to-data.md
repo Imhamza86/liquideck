@@ -336,8 +336,8 @@ They share validation, clock and commitment boundaries:
   exclusive-group supersession;
 - both are scheduled through `nextDue` and performed by `advanceTo`, with
   one rule for a clock walk: at its end;
-- both wait for the plugin's commitment signal, and only the committed build
-  performs them;
+- both require commitment; due admission also waits for its kept reads and
+  predecessor settlement, while reactions begin at commitment;
 - both log a refusal in the same form as a run's follow-on effects.
 
 A reaction caused by a due change is still an ordinary press: it may supersede

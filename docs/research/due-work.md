@@ -34,7 +34,10 @@ revision, not a future implementation. Two decided contracts govern composition:
 **#301 / PR 365** supplies `committed` and `commit()`, one reacting build at
 commitment, narrow detach and separate file hand-over; **#347 / PR 363** supplies
 field take-back for plain kept data, including the equal-value limit. These
-contracts are the governing dependencies below.
+contracts are the governing dependencies below. This note states the contracts
+that PR 363 and PR 365 adopt; it does not assert that a particular published
+head already implements them. Implementation evidence must name the revision
+that delivers each contract.
 
 | Evidence                                                                                                          | What it establishes                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -79,7 +82,7 @@ can still change or cancel the obligation.
 
 | Choice                                                                                             | Benefit and cost                                                                                                                                                                                                                                                                                            | Decision                                                                                                                                                                         |
 | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Save the consumed obligation, then dispatch                                                        | Makes durable consumption precede the call. A push can detach after the save and before the call, losing an end with no call at all. Requires new save-failure plumbing, since base `save()` does not reject.                                                                                               | Rejected.                                                                                                                                                                        |
+| Save the consumed obligation, then dispatch                                                        | Makes durable consumption precede the call. A push can detach after the save and before the call, losing an end with no call at all. It also makes a failed save a prerequisite for an external action.                                                                                                     | Rejected.                                                                                                                                                                        |
 | Save first; restore due expectations on stop/detach and drain that restoration before file release | Can recover undispatched and interrupted work when restoration makes it owed. Must distinguish begun effects, support partial field restoration, and extend teardown to drain runtime-coalesced saves before file release. Equal later writes can be undone; already-completed external effects can repeat. | Rejected for this proposal. It changes stop semantics to retry uncertain work and cannot persist new predecessor restorations after commitment under the decided ownership rule. |
 | Dispatch synchronously with expected changes, save asynchronously, keep ordinary stop semantics    | Removes the scheduled save-to-dispatch cancellation window and its wait state. An interrupted dispatched action can still leave its consumed marker kept even if the external effect did not finish.                                                                                                        | Recommended. Report that uncertainty explicitly; do not promise completion or automatic retry across push/quit.                                                                  |
 
@@ -137,6 +140,7 @@ is pure planning, not evidence that anything ran.
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | Future or ready description       | Clock; an unsettled execution or waiting ordinary press in a required exclusive group; ordinary precedence on a required source; an unfinished external change scope | Description and dependency subscriptions only; no expected values, group/source reservation or input-order position                             |
 | Expected data loading             | The shared kept-source read                                                                                                                                          | A cancellable subscription. Read completion schedules a new full admission check after ordinary input; it cannot directly start the old action. |
+| Predecessor settlement            | Host receipt after replaced accepted work settles or reaches its existing abort boundary                                                                             | Replacement due eligibility only; no reservation and no ordinary input dependency                                                               |
 | Continuation / later initial part | Its predecessor's required outcome, then group/data/source readiness                                                                                                 | Pending effects of this piece only; no place ahead of input                                                                                     |
 | Due run's read                    | Its ordinary shared source load                                                                                                                                      | Its run's waiter; abort releases this waiter without waiting for the shared read                                                                |
 | Due run's write                   | Load or earlier ordinary precedence; an unfinished ordinary change of that source                                                                                    | Separate cancellable request invisible to ordinary input ordering                                                                               |
@@ -189,8 +193,11 @@ ordering, not preemption of filesystem operations.
    already past; there is no first-read-time cutoff. Unreadable data yields only
    the ordinary source failure until an obligation becomes knowable.
 4. **Fresh admission.** After startable ordinary input/writes and ordinary
-   reactions have run, reconcile complete external changes (§4). If committed,
-   with ownership and stable source data, call `perform(currentBeat)` and plan
+   reactions have run, reconcile complete external changes (§4). This includes
+   explicit results deferred to `commit()`: perform them or admit them to the
+   ordinary queue first, so their source changes or pending operations precede
+   the first due check. If committed, not detached, with ready kept data and
+   the predecessor-settlement permit in §5, call `perform(currentBeat)` and plan
    its full initial set using existing page/name/effect/shape validation.
    If any external group/source/data prerequisite is unavailable, perform
    nothing, retain no expected values or stale effects, and wait for a relevant
@@ -258,6 +265,9 @@ ordering, not preemption of filesystem operations.
     admission and reactions, cancel never-begun pieces and drop their due write
     requests. Do not abort already-dispatched due runs merely for detachment.
     They settle within the existing grace; no new due continuation starts.
+    Successor due admission waits for those accepted operations to settle or
+    reach their existing retirement abort boundary, as well as for its kept
+    reads. Reactions and ordinary input do not wait on this due-only permit.
     Already accepted ordinary presses, including queued serial input, retain
     #301's right to settle and its logged result handling. New predecessor kept
     writes are refused from commitment. At the grace deadline, abort remaining
@@ -329,8 +339,9 @@ Use #347 as decided: restore each changed top-level field still deeply equal
 to what the run expected, preserving other fields. Nested values restore whole;
 absence restores as absence. All written values are plain kept data; no
 whole-value fallback or source-write-count rule is added. The run's own write
-ends its take-back of that source. These rules apply to due runs just as to other runs. Taking back a subset does not mean the whole expected
-change was taken back, and a later source write does not prove that none was.
+ends its take-back of that source. These rules apply to due runs just as to
+other runs. Taking back a subset does not mean the whole expected change was
+taken back, and a later source write does not prove that none was.
 
 An equal later write is the documented limit: D sets `ended: true`; an unrelated
 press also sets `ended: true`; D fails; D can restore `ended: false`. This can
@@ -384,12 +395,52 @@ Use PR 365's `{ committed: false }` and `MountedDeck.commit()` contract.
 `committed` defaults to `true`. At commitment the predecessor stops reacting and
 the candidate commits: exactly one build reacts throughout. File ownership is
 a separate later hand-over. The successor may already react to available data,
-but due admission additionally waits for ownership and the relevant kept loads.
-Do not dispatch from preparation data or claim that commit itself supplies the
-kept record. A refused candidate never commits or performs due work.
+but due admission also needs ready kept reads and a predecessor-settlement
+permit. Neither commitment nor file transfer proves that accepted predecessor
+work has settled. A refused candidate never commits or performs due work.
+
+The host keeps a due-only readiness latch closed for a replacement until every
+replaced generation's accepted work is accounted for. It opens when those runs
+and already accepted queues have settled, or their existing retirement deadline
+has caused the remaining work to be aborted and reported. A fresh ordered report
+must include accepted serial input, not just an earlier zero count of open runs.
+The latch neither delays reactions nor blocks a successor press, read or write.
+It does not reserve a group or source. The wait uses the existing grace and
+retirement bounds, with no deadline restart or new timeout. Unresponsive external
+code can still ignore abort; the permit is a runtime retirement boundary, not
+proof that an external effect ceased.
+
+A coarse gate over all replaced accepted work avoids requiring stable exclusive-
+group identities across builds. The host passes a generation-scoped settlement
+receipt to core's internal runtime control; standalone mounts start ready. This
+is a due admission prerequisite, not another commitment signal or an authored
+deck option. A replacement starts with the latch closed. Late receipts for a
+superseded candidate cannot reopen it. Rapid pushes inherit all still-pending
+predecessor barriers, not merely the immediate predecessor's apparently idle
+runtime, and retain each existing deadline. Delivery of the permit is a host
+event: first synchronise the deck clock and drain ordinary effects, then recheck
+due work. It does not dispatch using the old moment as now. A detached mount
+cannot regain eligibility through commit, a load callback or a late receipt.
+
+Core does not infer file ownership from `committed`. In the plugin, the kept
+store normally resolves a read only after `hold` makes the files ready (base
+`packages/plugin/src/live/kept-files.ts:132`). There is an important exception:
+`release` also releases pending reads for a store that never received the files
+(`:159-162`). A successful read alone therefore cannot authorise due work. Every
+read-ready callback checks committed, not detached, and the settlement latch
+before admitting. If A is replaced by B and then C before B gets the files, B's
+released reads may finish but its detach state forbids both planning and dispatch.
+C still waits for any outstanding A barrier as well as its own reads.
+
+At `commit()`, establish #301's reaction baseline, then process deferred explicit
+results in their accepted order under its ordinary event rules. Effects that
+need loading enter the ordinary queue and retain ordinary precedence. Only after
+that drain and reaction processing may the first due check run; it also checks
+the settlement latch. An end-time change deferred from preparation must be seen
+before an end can be admitted from the initially loaded record.
 
 At the same commitment point the predecessor stops **new** due admissions and
-follow-ons. A never-begun piece logs `the build detached before it began` and
+follow-ons. A never-begun piece logs `this build detached before it began` and
 writes no consumed marker. Due requests parked before application are rejected
 and logged; a detached due run's new `write` is refused before application too.
 An already-applied write/save can settle, but no parked request may wake later
@@ -406,8 +457,9 @@ Already-dispatched due runs have three outcomes within this authority split:
   still subject to refused predecessor writes and may make the body reject.
 - **Fails in the grace:** report ordinary failure and eligible PR 363 field
   take-back in memory. The take-back's save is refused after commitment, even
-  if the successor has not yet received the files. Say `restored in memory;
-not kept: another build of the deck holds its kept data now`. The successor
+  if the successor has not yet received the files. Emit the failure line with
+  `all changed fields restored in memory` when that is the observed disposition,
+  followed by the separate take-back-not-kept line specified below. The successor
   can load the consumed marker, not that unsaved restoration. A failing body
   whose acknowledgement was never kept instead leaves an unconsumed record.
 - **Outlasts the grace:** abort at the deadline and emit the interruption line
@@ -423,15 +475,49 @@ short by bounded disposal. Either may leave a pre-consumption record and cause
 replay; only the already-issued save has permission to finish. No predecessor
 write may race a later successor write back onto the files.
 
-**Precise interruption limit:** an end that consumes in `expect`, whose consumed
-marker was durably kept before commitment, can fail in the grace or be aborted
-at its end without completing its external undo. Its restoration is unsaved or
-absent; the successor finds the marker and does not retry. The failure and refused-take-back
-lines or the deadline interruption line are the available signal.
-A mark-after-success end instead leaves an unended record when its call fails
-or its acknowledgement is refused, allowing one late successor attempt. If the
-old effect already succeeded, that can be a duplicate. No consumption strategy
-proves external completion from a filesystem record alone.
+**Completion limits after detach:** an expectation-consumed marker that was
+persisted before commitment can suppress all recovery in three cases: its open
+call fails in the grace; the call is aborted at the retirement deadline; or a
+successful prefix has an unstarted required resolved effect or follow-on that
+detach prevents from beginning. For example, endFocus may work while its required
+restoreLights follow-on is dropped. The successful prefix does not establish
+that the whole undo completed. The successor loads the consumed marker and
+cannot reconstruct that missing step.
+
+Keep the no-new-continuations rule at detach. Allowing selected continuations
+to start would change #301's authority boundary while still leaving their new
+kept writes refused. Instead, include omitted required steps in this explicit
+loss limit. For the example the exact diagnostic is:
+
+```text
+focus: what was due at 2026-11-12T18:30:00.000Z: restoreLights was not performed: this build detached before the continuation began
+```
+
+Do not consume a multi-step required undo before its first step and assume
+whenWorked makes the rest durable. Put the steps in one run and acknowledge only
+after all succeed; give each step its own due obligation; or persist independent
+post-success step markers while keeping every unfinished step owed. A marker for
+a completed prefix must not clear the remaining obligation. Optional feedback
+can remain a declared follow-on and accept its logged omission.
+
+A mark-after-success end leaves an unended record when its call fails or its
+acknowledgement is refused, allowing a late successor attempt after the settlement
+barrier. A successful old effect may then repeat. Waiting for retirement prevents
+new due admission during the predecessor's grace; it cannot recover an unsaved
+acknowledgement or prove external completion.
+
+**Accepted input whose persistence is refused:** narrow detach still runs an
+already accepted snooze, including queued serial input, but refuses its new kept
+save from commitment. If the old runtime moves endsAt to 18:40 only in memory,
+the successor can still load the persisted 18:30 obligation. It waits for the
+accepted snooze to settle, then can perform that older end late. The signal is
+`focus: could not be kept: another build of the deck holds its kept data now`
+in the predecessor plus the successor's began-late line. This is not direct
+supersession of the old run, but it can counteract the user's unpersisted intent.
+Preserving that intent across replacement would require a different accepted-
+input or persistence hand-over contract; the settlement latch alone does not do
+it. The same limit applies to a snooze save queued in core before commitment
+but first issued to storage afterwards.
 
 ### App quit is unannounced termination
 
@@ -473,15 +559,15 @@ successful dispatch is silent; failure and authority loss are separate outcomes.
 
 - Wait reasons: `its exclusive group is busy`, `a press of its exclusive group
 is waiting`, `the kept data of <name> is loading`, `an earlier ordinary change
-of <name> is pending`, `an external change of <name> has not settled`, or
-  `this build does not yet own its kept data`. Emit once per piece/reason;
+of <name> is pending`, `an external change of <name> has not settled`,
+  `this build does not yet own its kept data`, or `a replaced build still has
+accepted work settling`. Emit once per piece/reason;
   continuation waits have their own deduplication. Before a source loads no
   moment is knowable: do not fabricate a source/moment line for the ownership
   wait. Pure re-planning is not a new wait.
 - Before the first part begins, whole-piece reasons include `a complete
 external change moved or removed its moment`, `its effects were refused:
-<why>`, `perform failed: <why>`, `<name> could not be read: <why>`, `the build
-detached before it began`, `the deck stopped before it began`, `this moment
+<why>`, `perform failed: <why>`, `<name> could not be read: <why>`, `this build detached before it began`, `the deck stopped before it began`, `this moment
 was already attempted in this mount`, and `the next recurring moment is not
 in the future`.
 - After a part begins, name external supersession, stale cancellation,
@@ -499,6 +585,9 @@ write|cross-piece conflict|stop>`. On detach, known unstarted initial parts are
 changed fields restored`, `no changed fields restored`, or `take-back ended
 by this run's own write`. Use `no expected change` for the obligation's source
   when applicable. Every restoration statement explicitly says **in memory**.
+  The runtime must attribute the covering save's outcome to that due take-back,
+  including coalesced saves; a fulfilled `save()` promise does not prove success.
+  C1 supplies this internal attribution without changing the public write result.
   If its covering save fails/refuses, also emit the due-qualified not-kept line
   and ordinary `<name>: could not be kept: <why>`. Do not infer persistence or
   promise retry from restored fields.
@@ -648,16 +737,21 @@ temporary files and recording calls; software restart models no real install.
 | Replug while waiting / open          | At T, piece waits on an ordinary group run, or end already dispatched with E in memory       | Preserve wait/run; no repeated wait line. Resolve blocker for one end, or settle existing end with no second call.                                                                                                                                                        |
 | Plugin restart                       | Persist U at 18:29; no due admission                                                         | Restart shell through emulated app at 18:31 with same profile/files. After commit, ownership and load: one end, began-late at 18:31 in full ISO form. Persist E; second restart at 18:32 makes no call.                                                                   |
 | Reinstall                            | Persist U at 18:29; old runs gone                                                            | Replace bundle fixture, retain profile files and mount at 18:31: one late end. Starting from E instead: none. A renamed profile is a different storage identity.                                                                                                          |
-| Push: waiting piece                  | U at T; ordinary run prevents first admission                                                | Commit successor at T+300 ms. Predecessor logs detached-before-begin and writes no consumed marker. Successor is committed but waits for ownership/load, then admits one late end from U. Accepted ordinary work remains owned within grace.                              |
+| Push: waiting piece                  | U at T; ordinary run prevents first admission                                                | Commit at T+300 ms. Predecessor logs detached-before-begin and writes no due marker. Successor waits for kept reads and predecessor settlement, then may admit from U; accepted ordinary work keeps its grace.                                                            |
+| Push: blocker at file hand-over      | U at T; same-group ordinary run still open when successor reads finish                       | At ownership there is no successor due call; log its settling-work wait once. Let the old run settle at T+600 ms: permit then admits one late end. Repeat at its retirement abort boundary with the required interruption report.                                         |
+| Push: queued snooze loses its save   | U due at T; serial snooze accepted before commitment                                         | Run snooze in predecessor grace: memory moves to 18:40, save refuses. After settlement, successor loads old U and admits the 18:30 end late. Assert could-not-be-kept and began-late; this is the unsaved accepted-input limit.                                           |
+| Commit: deferred result before due   | U ready at 18:31; uncommitted run result changes endsAt to 18:40                             | Commit drains the deferred explicit result before the first due check. No 18:30 end starts; 18:40 stays scheduled. Repeat with the result queued on the kept read until file access arrives.                                                                              |
+| Push: replaced before file access    | A settling; B commits, then C commits before B receives files                                | Releasing B unblocks its reads, but B never plans or dispatches due work. C waits for A's inherited settlement barrier and its own reads. Late readiness receipts for B cannot reactivate B.                                                                              |
 | Push: end works in grace             | Expect-consumed E saved before commitment; end dispatched at T and still open at T+300 ms    | Commit, then let end work at T+600 ms. No interruption line. Known feedback follow-ons get detached-before-continuation lines at settlement and do not start. Successor loads E and makes no call; hand-over need not await this result.                                  |
+| Push: required follow-on dropped     | E saved; endFocus open with required restoreLights follow-on                                 | Commit at T+300 ms; endFocus works at T+600 ms. No interruption line. Assert restoreLights's exact detached-before-continuation line and no restoreLights call. Successor loads E and cannot recover that step.                                                           |
 | Push: end fails in grace             | Same durable E and open end                                                                  | Commit at T+300 ms, reject at T+600 ms. Eligible fields restore only in predecessor memory. Assert failure plus take-back-not-kept and could-not-be-kept. Successor loads E, not restored U, and makes no call. This is expectation-time consumption's loss limit.        |
 | Push: end outlasts grace             | Same durable E and open end                                                                  | Abort at existing deadline, logging grace interruption then rather than at commitment. Successor loads E and makes no call. Later outcomes start no effect/log.                                                                                                           |
-| Push: mark after success, fails      | Persisted U; no consuming expect; end dispatched at T                                        | Commit at T+300 ms; fail in grace. U stays stored; successor after ownership/load admits one late end. Failure logs no expected change. There is no consumed marker to restore. New call can overlap old disposal if file ownership arrives earlier.                      |
+| Push: mark after success, fails      | Persisted U; no consuming expect; end dispatched at T                                        | Commit at T+300 ms; fail in grace. U remains stored. Successor waits for the predecessor-settlement permit and its kept reads before one late end. Failure logs no expected change; no marker needs restoration.                                                          |
 | Push: mark after success, succeeds   | U persisted; external call open; no acknowledgement yet                                      | Commit then external success in grace attempts body's ended write. Refuse it before application, log refused write/failure as applicable. Successor loads U and repeats once, possibly repeating a successful undo. An acknowledgement follow-on is dropped, not started. |
 | Push: parked due write               | Dispatched due awaits a request not yet applied at T                                         | Commit at T+300 ms; reject/drop request then. It cannot apply after its blocker later clears. New writes refuse too. Process resulting run success/failure within grace, not a premature interruption line.                                                               |
 | Push: file save already issued       | End dispatch at T; E save issued to storage and unresolved                                   | Commit. If issued save completes before ownership, successor sees E. If bounded disposal cuts it short, U may remain and successor can repeat; assert storage/lifecycle warning. World dispatch was already recorded.                                                     |
 | Push: save queued only in core       | Storage save with U in flight; consumed E is core-queued when end dispatches                 | Commit before core issues E. Finish the first save; E save refuses at released storage, logging could-not-be-kept. Successor loads U and admits a late end. Replay is from refused queued persistence, not a cut-short file save.                                         |
-| Refused push / uncommitted candidate | Predecessor U at 18:29; candidate committed:false                                            | Refuse candidate: no candidate perform/world; predecessor may end at T. Successful control commits candidate reactions immediately while due waits separately for ownership/load. Assert one reacting build on both sides of commitment.                                  |
+| Refused push / uncommitted candidate | Predecessor U at 18:29; candidate committed:false                                            | Refuse candidate: no candidate perform/world; predecessor may end at T. Successful control commits reactions immediately; due waits for kept reads and predecessor settlement. Assert one reacting build across commitment.                                               |
 | Accepted serial input at push        | Ordinary press accepted before commitment, queued behind its predecessor; due piece pending  | Detach must not discard this explicit request or its result. In grace it starts/settles or is aborted with #301's log. Predecessor due remains disabled; ordinary refused persistence remains reported.                                                                   |
 | Explicit final stop                  | U and never-begun piece, or dispatched end at T                                              | Waiting piece logs stopped-before-begin. Open dispatch gets final-stop interruption and abort. No later due effect/line. This is not evidence of app-quit notification.                                                                                                   |
 | App quit: waiting                    | U persisted; at T group prevents admission                                                   | Abrupt loss at T+300 ms requires no final line. Relaunch 18:31: U gives one late end. Live behaviour beyond §5's observation remains unknown.                                                                                                                             |
@@ -668,7 +762,11 @@ temporary files and recording calls; software restart models no real install.
 Applying expected changes and synchronous world dispatch share one admission
 turn. Before admission a detached pending piece changed no due data; a call
 that throws synchronously gets failure handling. The push cases independently
-assert execution outcome, memory restoration and the file actually loaded.
+assert execution outcome, memory restoration, the file actually loaded and the
+predecessor-settlement permit. Repeat the queued-snooze case with a save queued
+in core before commitment, not just a queued press starting afterwards. Repeat
+the dropped-required-follow-on case with restoreLights returned by the run,
+rather than declared with whenWorked; both must have the same named omission.
 Quit-like process loss supplies no invented grace or guaranteed final diagnostic.
 
 ## 7. How deck-kit teaches it
@@ -703,9 +801,14 @@ beats in the same mount.
 The designer teaches that due-caused reactions retain ordinary supersession and
 need their own late-feedback guard. Exclusive has one meaning: a later admitted
 same-group action supersedes an earlier one. Separate groups allow overlap;
-whenWorked expresses a sequence. For required undo prefer the end before
-optional feedback. A detached run may settle in grace, but starts no new due
-follow-on; ordinary accepted input follows #301's separate result contract.
+whenWorked expresses a runtime sequence, not durable completion across a push.
+Required multi-step undo belongs in one run with acknowledgement after all steps,
+in separate due obligations, or behind independent post-success step markers
+that leave the remaining steps owed. A detached successful prefix can lose even
+a required follow-on, with its named drop line and no recovery from a consumed
+marker. Optional feedback may accept that loss. Ordinary accepted input follows
+#301's separate result contract; its failed persistence can still leave an old
+obligation in the successor despite the settling wait.
 Retain PR 363's equal-later-field limit and exclusive-group remedy. No field
 versioning or causal no-undo guarantee is added. Each implementation slice
 updates its own TSDoc/examples/teaching and dated instrument entry; there is no
@@ -761,8 +864,12 @@ The same API acceptance must cover:
   advanceTo uses the endpoint. Wake/frame queries do not execute perform.
 - PR 365's MountOptions.committed defaults true; candidates use false and
   commit at commitment, separately from file ownership. Extend its narrow
-  internal detach boundary for due work; add no second commit signal. Explicit
-  stop still ends all remaining work and changes no public stop signature.
+  internal detach boundary for due work. Internal runtime control also carries
+  the generation-scoped predecessor-settlement permit, initially closed for a
+  replacement. It gates due admission only, not reactions, explicit input or
+  commit itself, and exposes no authored deck member. The C1 host protocol must
+  deliver it without allowing late receipts to reactivate detached builds.
+  Explicit stop still ends work and changes no public stop signature.
 - MountOptions.log adds §5's forms and memory-versus-persistence qualification.
   No new public save-success API or automatic retry mechanism is proposed.
 - The test deck adds no member. Fired exposes pure late choice; workRun settles
@@ -784,16 +891,37 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | C1. Discover and dispatch due work        | Add due API, dueSources, validation/eager loads, fresh planning, attempts, equality/jump/late-load dispatch, non-reserving group/data waits and ordinary same-set exclusivity. Refuse every due-origin run write with a named error, rather than queue it. Conservatively suspend admission/continuations while ordinary operations touching the source remain open. Tests use only public mount/World and test-deck seams: invisible discovery, late choice, start settlement, group waits and same-group supersession. Publish the write limitation and the consuming-expect interruption limit alongside the feature. | A; due API, discovery and initial admission acceptance; PR 363/365 contracts |
 | C2. Permit non-blocking due writes        | Replace C1's explicit refusal with separate cancellable requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Add the post-success acknowledgement helper/example and prove no write before world success, with replay on refused acknowledgement. Keep conservative source-operation waits.                                                                                                                                                                                                     | C1; due-write ordering acceptance                                            |
 | C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection. Tests pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection and past-next recurrence/restart. This delivers the full scope policy in §4; until then C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input.                                                                                                             | C2; net-scope and conflict-policy acceptance                                 |
-| D. Prove generation and storage hand-over | Integrate due detach/grace handling with the distinct commit/file-ownership phases. File-backed emulated-app tests cover works/fails/outlasts-grace, queued versus issued saves, both consumption strategies, accepted serial input, restart/reinstall/replug, and abrupt-termination recovery. No real-quit observation gates it.                                                                                                                                                                                                                                                                                       | C3; PR 365 hand-over and interruption-policy acceptance                      |
+| D. Prove generation and storage hand-over | Add file-backed host evidence for C1/C2 readiness and detach controls. Cover grace outcomes, refused persistence, dropped required continuations, rapid pushes, accepted serial snooze, restart/reinstall/replug and abrupt termination. No new runtime gate waits until this slice.                                                                                                                                                                                                                                                                                                                                     | C3; C1/C2 host controls; interruption-policy acceptance                      |
 | E. Integrate teaching and API evidence    | Cross-package checks and executable authoring examples cover late guards, no-op/restart, start settlement, both consumption strategies and recurrence. API reports, public docs, deck-kit pages and instrument entry agree with the fully composed feature. Body helpers have their own sentinel tests; no claim that test deck runs them.                                                                                                                                                                                                                                                                               | C1–D and applicable API/design/teaching acceptance                           |
 
-C1 is usable through ordinary mounting and clock movement. Its refusal is a
-clear limited contract, not an input-queue write implementation that may block
-presses. C2 adds one visible capability, enabling the mark-after-success shape.
-C3 refines conservative waiting into whole-change semantics and adds cross-piece
-coverage. Each must pass its declared tests before the next lands. D is host
-integration and file-backed evidence; core detach/refusal rules required by C1
-or C2 belong in those slices and do not wait for D to become safe.
+**C1 owns the first safe replacement boundary.** Alongside its initial due
+path it wires predecessor disablement at commitment, cancels never-begun pieces
+with `this build detached before it began`, and establishes the successor's
+generation-scoped settlement latch. Its mounted-core/host-control proving test
+commits a replacement just before T, advances the old clock through T, and sees
+no predecessor admission; the successor sees no admission until both its read
+and the predecessor-settlement permit are ready. Ordinary successor input still
+starts while due waits. These use the production detach/readiness boundary,
+not a test-only way to fire due work. C1 also attributes save outcomes to due
+take-backs: fail a covering or coalesced save and assert the memory disposition
+plus the not-kept line, without changing write's public promise semantics.
+
+**C2 owns safe pending writes at replacement.** It rejects parked and new due
+requests on detach before application, proving rejection even if the old blocker
+later clears. Until C3 supplies cross-piece scopes, C1/C2 refuse a due-origin
+expected change or run write to another listed due source. This conservative
+rule does not prevent writes to the piece's own source or ordinary non-due kept
+sources in C2. Test allowed own/non-due writes and the refusal before changing
+another due source. C1 still refuses every due run write; its cross-source
+expectation check closes the same interim gap.
+
+**C3 enables cross-piece changes** with the attribution, net comparison and
+conflict tests in §4, replacing that explicit interim refusal. C1/C2 can wait
+more conservatively but must not cancel on an intermediate ordinary write or
+add any ordinary input barrier. Each slice ships its actual limited contract
+and teaching. D adds complete file-backed evidence for gates already required
+and wired in C1/C2; it does not defer predecessor disablement or successor
+settlement gating until after the plugin can execute due work.
 
 ## 10. Open questions and limits
 
@@ -822,11 +950,16 @@ PR 365 composition rules are decided dependencies, not reopened alternatives.
 5. **Persistence and interruption.** Recommend synchronous dispatch with
    asynchronous saving, no automatic detach/final-stop take-back, and explicit
    grace outcomes. Expect-consumed durable markers can suppress recovery after
-   failure/abort because predecessor restoration saves are refused from
-   commitment. Prefer post-success marking for idempotent required undo, which
+   failure/abort or an omitted required continuation after a successful prefix:
+   predecessor restoration saves are refused and detached continuations cannot
+   start. A predecessor's accepted but unpersisted snooze can also leave the old
+   moment owed in the successor. Require the settlement latch to avoid overlap
+   during grace; it cannot preserve that refused data. Prefer post-success
+   marking for idempotent required undo, which
    permits duplicate/retry from an unacknowledged record without new machinery.
    C1 needs acceptance of expectation-time loss, C2 enables the stronger authoring
-   choice, and D/E prove and teach both. Nothing promises a graceful app quit;
+   choice, and D/E prove and teach both, including safe durable multi-step undo.
+   Nothing promises a graceful app quit;
    the optional observation in §5 refines that assumption but gates no slice.
 6. **Complete scopes and conflict policy.** Recommend per-source net scopes
    through external-operation settlement, including cross-source due writers.
@@ -842,15 +975,18 @@ PR 365 composition rules are decided dependencies, not reopened alternatives.
 Limits that remain:
 
 - No exactly-once external completion. Durable expectation-time consumption
-  can lose required undo on a failure inside push grace or at its abort bound,
-  as well as at abrupt quit/crash. Mark-after-success avoids consuming before
+  can lose required undo on a failure inside push grace, its abort bound, or a
+  dropped required continuation after a successful prefix, as well as abrupt
+  quit/crash. Mark-after-success avoids consuming before
   success but permits duplicates when acknowledgement cannot be saved. A queued
   core save refused after commitment can replay even without a cut-short file
   write. Logs distinguish execution, in-memory restoration and failed storage.
-- Exactly one build reacts at a time, but old already-dispatched calls can
-  overlap successor execution while settling in grace. File ownership does not
-  prove the old world call finished. No deadline is increased and no new
-  durable execution journal, retry cadence or fairness guarantee is added.
+- Exactly one build reacts at a time. Successor due admission additionally waits
+  for predecessor settlement/retirement and its kept reads, without delaying
+  ordinary successor input. A deadline abort cannot prove an external effect
+  obeyed it. Refused predecessor persistence can still cause replay or let an
+  old obligation counteract an accepted but unsaved snooze. No deadline grows,
+  and no durable execution journal, retry cadence or fairness guarantee is added.
 - Reactions remain ordinary presses and may supersede a press. PR 363 can
   restore an equal later field value; use an exclusive group for the documented
   remedy. Exclusive has one supersession meaning within every admitted set.

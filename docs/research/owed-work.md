@@ -3,8 +3,8 @@
 **Later proposal, 2026-11-12:** [Due work](due-work.md) replaces this note's
 per-write reckoning and no-registration recommendation, and specifies
 non-reserving waits, pure `perform(now)` admission planning, field take-back and
-explicit restart/interruption boundaries. Both remain proposals; the original
-rationale below is retained.
+explicit restart/interruption boundaries, including the push paragraph in §4.
+Both remain proposals; the other original rationale below is retained.
 
 **Proposal, 2026-11-11; design only.** [Kept sources](kept-sources.md) keep
 the deck's own world data across a plugin restart, but not the runs that act
@@ -251,14 +251,15 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
   new start), the deck works it out again. The old moment is forgotten, and
   nothing is aborted, because nothing was waiting.
 
-Only the holder of the kept data performs due work. That is the rule the push
-hand-over already sets for writes (kept-sources §3): a candidate build mounts
-and reads what is kept, but performs nothing until it is committed. The
-predecessor stops performing due work when it is detached. If a moment falls
-due during the hand-over, the predecessor still holds the data and performs
-it. Its expected change is written at once, so when the successor reads the
-files again, the work is no longer due. A refused candidate never performed
-anything.
+[Due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
+separates commitment, kept reads and predecessor settlement. At commitment the
+predecessor stops admitting new due work, even if file hand-over is unfinished;
+its already-open runs settle within the existing grace. The committed successor
+admits due work only after its kept reads and predecessor-settlement permit are
+ready. A moment reached in that interval may be performed late by the successor
+from the record it loads. A refused candidate performs nothing. Kept changes
+refused after commitment, and required continuations dropped on detach, retain
+the limits described in that proposal.
 
 ### Late work
 
