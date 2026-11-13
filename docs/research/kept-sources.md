@@ -246,23 +246,31 @@ Untouched files likewise keep their earlier storage receipt; ownership transfer 
 a new revision. No inherited evidence means an explicit unknown entry, never an absent one.
 The data-only JSON file contains no reaction history or execution journal.
 
-[Reaction recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points) loads through
-actual reaction reads, not merely the carried dependency list. A carried source stays
-pending only while the current branch reads it and its load is open or that read will retry
-it. A later input, successful source report or clock event may start one shared retry after
-failure. Load-failure reevaluation starts no retry, and no extra timer is added. If the
-branch does not read the source, or cannot load/retry it, resolve unknown and take the whole
-reaction's logged fresh baseline. A source still required may remain unavailable;
-current-read retries and ordinary I/O logs describe that wait. Pending evidence for a
-still-read source cannot be skipped when another source reaches its load/check boundary.
+[Reaction recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points)
+loads only through actual reads. Decide that a carried source is no longer read
+only on a complete observation: every read has completed or failed. If a kept
+load or unanswered poll blocks the evaluation, unreached carried sources remain
+pending, without an eager recovery load.
 
-An older non-due source reaches its boundary at the first successful load; an older due
-source also completes its first check of that loaded record. Rebase once after all
-still-read carried dependencies resolve, unless an unknown source selects the separate fresh
-fallback. The first check is one planning/admission turn, not external body settlement.
-Asynchronous writes after rebasing may repeat an entry, and an ordinary press's change
-immediately before it may be absorbed as the fresh baseline; the press body and save still
-proceed normally.
+A failed source still read by the current branch retries once for each ordinary
+input and once for each successful report from another source. Clock beats never
+trigger a retry. At most one retry is in flight; other readers join it. A
+retry's own failure starts nothing. Retrying is unavailable only while the
+profile is under the unconfirmed-writer rule or its store has been released.
+
+A complete observation resolves an omitted source as unread, or an unavailable
+source as unknown, but neither bypasses a proven-older source's outstanding
+load/first-check boundary. Once those holds finish and the current observation
+is complete, take one fresh baseline with no entry. An unread source uses its
+own reason; unavailable/unprovable provenance uses the established unknown
+reason. Reevaluate the final branch: if a dropped source is read again and
+matches, the rollback rebase can apply instead. The shared log forms and
+precedence are in the linked reaction contract.
+
+Asynchronous writes after rebasing may repeat an entry. A press's change can
+also be absorbed by the recovery baseline. The unread/unknown path can absorb
+the transition that drops a failed read, a Done press's included, even though
+the press body and save continue normally.
 
 **Historical implementation.** At `d4fa280`,
 `packages/plugin/src/live/shell.ts:845-851` starts release at commitment and
@@ -394,10 +402,18 @@ be what is kept.
 | The last save failed (disk full, permissions) | what the deck holds | `true` | Logged once per reason; saved again at the next write and at each replug |
 | A press's change awaiting its run | the change applied | as above | `expected: true` |
 
-During carried-reaction recovery, a still-read source may also retry once on a
-later normal reaction-read event, as specified in
-[reaction recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points).
-An inherited dependency never triggers a load on its own.
+During carried-reaction recovery the following retry rule supplements normal
+kept-source retries:
+
+A failed source still read by the current branch retries once for each ordinary
+input and once for each successful report from another source. Clock beats never
+trigger a retry. At most one retry is in flight; other readers join it. A
+retry's own failure starts nothing. Retrying is unavailable only while the
+profile is under the unconfirmed-writer rule or its store has been released.
+
+The complete-observation and hold ordering are defined in [reaction
+recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points). An
+inherited dependency never starts a load on its own.
 
 `missingSecret` is always `undefined`, since a kept source declares no
 secrets.
