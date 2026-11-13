@@ -16,9 +16,33 @@ export const focus = defineKeptSource({
 ```
 
 An action writes it through its expected change, `focus.patch(...)`, which
-applies at the press and is taken back if the run fails. A run can also
-`read` and `write` it. The TSDoc on `defineKeptSource` and `KeptSource`
-in `@liquideck/core` has the full contract.
+applies at the press. If the run fails or is superseded before it writes
+that source itself, the deck takes back the fields that still hold what
+the press wrote. A run can also `read` and `write` it. The TSDoc on
+`defineKeptSource` and `KeptSource` in `@liquideck/core` has the full contract.
+
+## When an action fails
+
+For plain object data, the deck compares each top-level field before and
+after the press. A field whose value changed is restored to its value
+before the press only while its current value deeply equals what the
+press wrote. Fields the press left unchanged are left alone, and fields
+that now hold another value stay as they are. A later write of the same
+value still allows the field to be restored: this comparison follows
+values, rather than recording who last wrote each field.
+
+For example, `end` changes `{ ended: false, extra: 0 }` to
+`{ ended: true, extra: 0 }`. While its run is open, a successful `annotate`
+action changes only `extra` to `7`. If `end` then fails, the kept data is
+`{ ended: false, extra: 7 }`, including after a restart.
+
+A nested object is one top-level value: it is compared and restored as a
+whole. The deck never merges individual fields inside it. Dates compare
+by their time, arrays by their elements, and plain objects by their keys
+and values. A value that is not a plain object retains the whole-source
+rule: the deck restores the value before the press only if no later write
+to that source occurred. A run's own write to a source ends its take-back
+of that source. Stopping the deck takes nothing back.
 
 ## Where it lives
 

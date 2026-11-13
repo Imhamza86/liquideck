@@ -498,8 +498,15 @@ typed as its values and a table keyed by it needs no cast.
 
 **A kept source** is `defineKeptSource({ name, shape, initial })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
-secrets. An action changes it: its `expect` is written at the press and
-taken back if the run fails, and a run can also `write` it. A key reads it
+secrets. An action changes it: its `expect` is written at the press. If the
+run fails or is superseded before it writes that source itself, each
+top-level field the press changed is taken back only while its current
+value deeply equals what the press wrote. Other fields stay as they are.
+Nested objects are compared and restored whole, without merging inside
+them. Dates compare by time, arrays by elements and plain objects by keys
+and values. A later write of an equal value still allows restoration.
+Non-plain values are restored whole only when no later write occurred.
+A run can also `write` the source, ending its own take-back. A key reads it
 with `view.data` like any source, and sees `value`, `stale` and `expected`.
 Its `value` is `undefined` for a moment as the deck starts, while what is
 kept loads, so a key draws that as it draws any missing value. It survives a

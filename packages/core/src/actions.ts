@@ -151,9 +151,11 @@ export interface ActionOptions<Payload> {
    * `Source.patch`. It is laid over the data from the press until the first
    * report fetched after the run finished, and dropped at once if the run
    * fails or is superseded in an exclusive group. For a kept source it is
-   * written at the press instead, and taken back if the run fails or is
-   * superseded (see `KeptSource.patch`). Left out, the deck shows the
-   * world's data unchanged while the run is open.
+   * written at the press instead. If the run fails or is superseded before
+   * writing that source itself, changed top-level fields still equal to
+   * what the press wrote are restored; non-plain values are restored whole
+   * only without a later write (see `KeptSource.patch`). Left out, the deck
+   * shows the world's data unchanged while the run is open.
    *
    * @param payload - What the action was called with.
    * @returns One expected change, or several for several sources.

@@ -55,6 +55,16 @@ under [`grading/history/`](grading/history/) for historical validation only.
 Do not relabel, rerun or regrade historical results. Old X tags do not
 establish a current framework limitation.
 
+### Instrument change: 2026-11-12 — kept-source take-back
+
+The subject's deck-kit now describes take-back by top-level field value:
+a failed or superseded action restores each field it changed only while
+that field still deeply equals what its press wrote. Other fields remain,
+nested values are compared whole, and a later equal-value write still
+allows restoration. Non-plain values retain whole-source write ownership.
+A run's own write ends its take-back. Existing instruments and prior
+results are unchanged.
+
 ### Instrument change: 2026-11-08
 
 Adds the approved prospective protocol, exact research-note paths, RT23,

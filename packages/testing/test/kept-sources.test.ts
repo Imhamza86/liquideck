@@ -48,6 +48,24 @@ const timer = key({
 const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, timer)])] });
 
 describe("a kept source on the test deck (§7)", () => {
+  it("takes back a failed end while keeping a later annotation", async () => {
+    const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
+    const { end, annotate } = defineActions({
+      end: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
+      annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
+    });
+    const status = key({ read: (view) => view.data(work), show: ({ value }) => label(`${String(value?.ended)} ${String(value?.extra)}`), tap: end(), hold: annotate() });
+    const project = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, status)])] });
+    const running = await startDeck(project, { at: AT });
+    await running.key(0, 0).tap();
+    await running.key(0, 0).hold();
+    await running.workRun(annotate);
+    await running.failRun(end, "ending failed");
+    expect((await running.read(work)).value).toEqual({ ended: false, extra: 7 });
+    expect(running.key(0, 0).texts).toEqual(["false 7"]);
+    expect(running.logged).toEqual(["end failed: ending failed"]);
+  });
+
   it("starts at initial, with nothing served", async () => {
     const running = await startDeck(deck, { at: AT });
     expect(running.key(0, 0).texts).toEqual(["stopped"]);

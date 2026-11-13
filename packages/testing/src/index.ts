@@ -23,8 +23,12 @@
  * The test deck holds each kept source in memory, starting it at its
  * `initial`, or at what the test serves it from the start. A press's change
  * to a kept source is kept at the press, as on the device, and taken back
- * when the test fails the run. Keeping it is the deck's job, not the
- * world's, so the test deck still runs no action of the deck's. Two things
+ * when the test fails the run: changed top-level fields still deeply equal
+ * to what the press wrote are restored, leaving other fields alone. Nested
+ * objects are restored whole; a later equal-value write still allows
+ * restoration. Non-plain values are restored whole only without a later
+ * write. A run's own write ends its take-back. Keeping it is the deck's job,
+ * not the world's, so the test deck still runs no action of the deck's. Two things
  * differ from a polled source. `serve` on a kept source the deck has read
  * is a write through the deck's own `write`, made by a stand-in action
  * the test deck performs and never records in `fired`, so ordering, a
@@ -411,9 +415,13 @@ export interface TestDeck {
   perform(effects: Effects): Promise<void>;
   /**
    * The oldest open run of this action fails. Its expected change to a polled
-   * source or feed drops, and its change to a kept source is taken back, as
-   * on the device, unless something else wrote that source since. The
-   * follow-on its `Do` was given (`whenWorked`) is dropped unperformed,
+   * source or feed drops. For a kept source the run has not itself written,
+   * changed top-level fields still deeply equal to what its press wrote are
+   * restored to their values before the press, leaving other fields alone.
+   * Nested objects are restored whole, and a later equal-value write still
+   * allows restoration. Non-plain values are restored whole only without a
+   * later write to the source, as on the device. The follow-on its `Do` was
+   * given (`whenWorked`) is dropped unperformed,
    * and the deck logs `<action> failed: <message>`. A run the deck aborted
    * (superseded in an exclusive group) is not open, so it is passed over.
    *

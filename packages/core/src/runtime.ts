@@ -39,7 +39,10 @@
  *   it is first read and saved back one save at a time. A press's expected
  *   change to a kept source is written at the press rather than laid over
  *   the data, and taken back if its run fails or is superseded before
- *   writing the kept source itself, unless something else wrote it since.
+ *   writing the kept source itself. Changed top-level fields still equal
+ *   to what the press wrote are restored, with nested values compared
+ *   whole; other fields remain. Non-plain values are restored whole only
+ *   if no later write to the source occurred.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
  * - **UI state.** One value per state definition (each definition belongs
@@ -551,7 +554,7 @@ interface KeptHold {
   readFailure: string | undefined;
   /** Why the last save failed; `undefined` once a save worked. A kept source is stale while this is set. */
   saveFailure: string | undefined;
-  /** How many writes have been applied, so a take-back can tell whether anything wrote since its press. */
+  /** How many writes have been applied, so a non-plain value's take-back can detect later writes. */
   writes: number;
   /** What waits for the read in progress to settle, in the order it began waiting. */
   readonly waiting: (() => void)[];
@@ -570,6 +573,8 @@ interface TakeBack {
   readonly state: SourceState;
   /** The value from just before the press. */
   readonly before: unknown;
+  /** The press's result, so each changed field can be compared against what is held now. */
+  readonly written: unknown;
   /** The count of writes just after the press, so a later write by anything else is seen. */
   readonly writesAt: number;
 }
@@ -829,7 +834,8 @@ const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
  * dates by their time, arrays element by element, plain objects key by key,
  * and anything else (a function, a class instance) by identity. What `read`
  * returns is compared this way, so a key whose read came to the same thing
- * is not shown again.
+ * is not shown again. Kept-field take-back uses the same comparison to
+ * distinguish the press's value from a later different value.
  */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -847,6 +853,13 @@ export function sameValue(a: unknown, b: unknown): boolean {
   if (keysA.length !== keysB.length) return false;
   const recordB = b as Record<string, unknown>;
   return keysA.every((key) => Object.hasOwn(recordB, key) && sameValue((a as Record<string, unknown>)[key], recordB[key]));
+}
+
+/** A record whose top-level fields have independent value ownership; class instances remain indivisible. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 const runnings = new WeakMap<MountedDeck, Running>();
@@ -1709,7 +1722,7 @@ class Running {
       if (hold === undefined) continue;
       const before = state.value;
       void this.keepValue(state, next);
-      const takeBack: TakeBack = { state, before, writesAt: hold.writes };
+      const takeBack: TakeBack = { state, before, written: next, writesAt: hold.writes };
       run.takeBacks.push(takeBack);
       hold.takeBacks.add(takeBack);
     }
@@ -1981,7 +1994,7 @@ class Running {
       }, () => undefined);
   }
 
-  /** A run failed or was superseded: take back each change its press wrote, unless something else wrote that kept source since. */
+  /** A run failed or was superseded: restore changed fields still equal to what it wrote, or a non-plain value if no later write occurred. */
   private takeBack(run: Run): void {
     const writes = this.takeBackWrites([run]);
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
@@ -1990,19 +2003,41 @@ class Running {
 
   /**
    * The writes that taking back these runs, in turn, would make, without
-   * making them: each run's change to a kept source goes back to the value
-   * from before its press when nothing else has written that kept source
-   * since. Each write it plans counts as one, as `keepValue` counts it.
+   * making them. A plain record's changed top-level fields return to their
+   * values before the press only while they still deeply equal what it
+   * wrote. Nested values are indivisible. Other fields retain their current
+   * values. Non-plain data retains whole-source write ownership.
+   *
+   * Every planned write supplies the value and write count for the next
+   * run, matching successive `takeBack` calls during exclusive supersession.
+   * Preflight must see the same data that actual supersession will keep.
    */
   private takeBackWrites(runs: readonly Run[]): readonly { readonly state: SourceState; readonly value: unknown }[] {
-    const writes = new Map<SourceState, number>();
+    const after = new Map<SourceState, { readonly value: unknown; readonly writes: number }>();
     const planned: { readonly state: SourceState; readonly value: unknown }[] = [];
     for (const run of runs) {
-      for (const { state, before, writesAt } of run.takeBacks) {
-        const count = writes.get(state) ?? state.kept?.writes;
-        if (count !== writesAt) continue;
-        planned.push({ state, value: before });
-        writes.set(state, count + 1);
+      for (const { state, before, written, writesAt } of run.takeBacks) {
+        const prior = after.get(state);
+        const count = prior?.writes ?? state.kept?.writes;
+        if (count === undefined) continue;
+        const current = prior === undefined ? state.value : prior.value;
+        let value = before;
+        if (isPlainRecord(before) && isPlainRecord(written) && isPlainRecord(current)) {
+          const restored = { ...current };
+          let changed = false;
+          // Preserve optional-field absence and treat every field name as
+          // data, including __proto__, while ownership compares values.
+          for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
+            if (sameValue(before[field], written[field]) || !sameValue(current[field], written[field])) continue;
+            if (Object.hasOwn(before, field)) Object.defineProperty(restored, field, { value: before[field], enumerable: true, configurable: true, writable: true });
+            else Reflect.deleteProperty(restored, field);
+            changed = true;
+          }
+          if (!changed) continue;
+          value = restored;
+        } else if (count !== writesAt) continue;
+        planned.push({ state, value });
+        after.set(state, { value, writes: count + 1 });
       }
     }
     return planned;

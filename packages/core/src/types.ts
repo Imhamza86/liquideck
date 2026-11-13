@@ -266,11 +266,17 @@ export interface KeptSource<Data> extends Source<Data> {
   /**
    * What an action changes this kept source to. The deck writes the change
    * when it performs the action, at the press, before the run starts. It
-   * takes the change back, writing the value from before the press, if the
-   * run fails or is superseded in an exclusive group before the run has
-   * written this kept source itself, unless something else wrote it in
-   * the meantime. Until then, readings are `expected`. Nothing is taken
-   * back when the deck stops.
+   * takes the change back if the run fails or is superseded in an exclusive
+   * group before the run has written this kept source itself. For plain
+   * object data, each top-level field whose value changed at the press is
+   * restored to its value before the press only if its current value deeply
+   * equals what the press wrote. Unchanged fields and fields now holding
+   * another value stay as they are. Nested objects are compared and restored
+   * whole, without merging; dates compare by time and arrays by elements.
+   * A later write of an equal value still allows restoration. Non-plain
+   * values are restored whole only if no later write to the source occurred.
+   * Until the run works, fails, is superseded or writes this source,
+   * readings are `expected`. Nothing is taken back when the deck stops.
    *
    * @example
    * ```ts

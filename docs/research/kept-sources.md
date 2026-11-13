@@ -228,10 +228,14 @@ For a kept source the deck does more than lay the change over the data:
    world. Every reader sees it at once, and it is durable from that moment.
 2. **If the run works**, nothing more happens. The change is already kept.
 3. **If the run fails, or is superseded in an exclusive group, before it has
-   written this kept source itself**, the deck takes the change back. It
-   writes the value from just before the press, unless something else wrote
-   the kept source in the meantime. In that case the later write is newer
-   truth and stays.
+   written this kept source itself**, the deck takes back each changed
+   top-level field whose current value still deeply equals what the press
+   wrote. Each is restored to its value before the press; other fields stay
+   as they are. Nested objects are compared and restored whole, and another
+   write of an equal value still allows restoration. A non-plain value is
+   restored whole only if no later write to the source occurred. The
+   [kept-source contract](../kept-sources.md#when-an-action-fails) specifies
+   these comparisons for every take-back described below.
 4. **If the deck stops** (a push, a quit), nothing is taken back. The runtime
    already ignores the outcome of runs once it has stopped
    (`if (this.stopped) return` in `runtime.ts`). The press's change stays kept.
