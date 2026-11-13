@@ -238,7 +238,10 @@ the next candidate can activate.
 
 **Saved revision provenance.** For reaction continuity across live replacement,
 the detach reply includes each comparison point's item, host reading time and
-kept revision map. A source revision identifies its owning-generation lineage
+kept revision map. PR 365 also reports each source's held revision and latest
+revision confirmed saved in that reply. B extends this minimal report for the
+retirement/drain and known/unknown provenance below. A source revision identifies
+its owning-generation lineage
 and applied-change number, for the profile/storage key and kept-source name.
 Successor write revisions retain predecessor lineage rather than comparing
 unrelated worker counters. Expected/body writes and take-backs advance it even
@@ -830,11 +833,12 @@ No new member. The changed meanings:
 No authored API for hand-over. Slice B in the
 [due-work implementation plan](due-work.md#9-implementation-slices) owns
 retirement-time file access, covering-save reports and storage provenance for
-all kept-data decks, before and independently of the due API. Its kept-store/host
-protocol and PROTOCOL change carry those messages. PR 365 owns reaction detach,
-item/time/revision transfer and comparison, including the bounded rollback hold;
-it consumes B's storage receipts. C1 consumes both boundaries and adds due-only
-controls, without duplicating either protocol. Older incompatible shells need
+all kept-data decks, independently of the due API. It builds on PR 365's minimal
+held/saved revision report and adds kept-store/host messages with its PROTOCOL
+change. PR 365 owns that report, reaction detach, item/time/revision transfer and
+comparison, including the bounded rollback hold; its non-due recovery tests use
+its own report. C1 consumes both boundaries and adds due-only controls without
+duplicating either protocol. Older incompatible shells need
 reinstall. The files still contain only data, not reaction/execution history.
 
 ### Elsewhere, when it lands

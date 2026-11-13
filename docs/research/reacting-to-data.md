@@ -355,6 +355,12 @@ Each transferred point carries these internal fields:
 - for each kept dependency used by that reading, its source identity and applied
   revision, qualified by the owning-generation lineage.
 
+PR 365's detach reply also includes, for each kept source, its held revision and
+latest revision confirmed saved. These report the source at detach; they do not
+replace the revision used by an earlier reaction reading. PR 365 proves non-due
+rollback recovery with this report. B extends it with retirement/drain, ordinary
+save attribution and known/unknown storage provenance.
+
 Source identity is the profile/storage key and kept-source name, not an object
 address. Successor write revisions retain the predecessor lineage; independent
 worker counters alone never establish ordering between generations.
@@ -886,8 +892,9 @@ No new type member. The changed meanings:
 PR 365 owns reaction hand-over; it adds no authoring member for it. Its worker
 protocol carries the detach request/reply with reading identities, items, host reading
 times and per-kept-source revisions, then candidate commit against that transfer
-(§4). B supplies generation-bound saved-revision provenance and retirement/drain;
-PR 365 consumes it without duplicating that storage protocol. The host lifecycle
+(§4), plus each source's held revision and latest revision confirmed saved.
+B builds on this report with retirement/drain, ordinary save attribution and
+known/unknown provenance, without defining the minimal report again. The host lifecycle
 must preserve that ordering and reject late replies. The protocol version must
 exclude a shell that cannot carry the transfer. Standalone commit without a
 predecessor uses ordinary fresh baselines. Due work shares the commitment
