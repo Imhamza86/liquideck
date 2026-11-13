@@ -499,15 +499,24 @@ typed as its values and a table keyed by it needs no cast.
 **A kept source** is `defineKeptSource({ name, shape, initial })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
 secrets. An action changes it: its `expect` is written at the press. If the
-run fails or is superseded before it writes that source itself, each
-top-level field the press changed is taken back only while its current
-value deeply equals what the press wrote. Other fields stay as they are.
-Nested objects are compared and restored whole, without merging inside
-them. Dates compare by time, arrays by elements and plain objects by keys
-and values. A later write of an equal value still allows restoration.
-Non-plain values are restored whole only when no later write occurred.
-A run can also `write` the source, ending its own take-back. A key reads it
-with `view.data` like any source, and sees `value`, `stale` and `expected`.
+run fails, or a later run of its exclusive group aborts it, before it writes
+that source itself, the deck takes back changed top-level fields only while
+they still hold what its press wrote. Actions changing different fields
+cannot undo each other. A nested object counts as one field: put values
+that must change together inside one. A run can also `write` the source,
+ending its own take-back. See the
+[`KeptSource.patch` TSDoc](https://github.com/mike-north/liquideck/blob/main/packages/core/src/types.ts)
+for the comparison details.
+
+A later equal write can still be undone. If `end` is pressed twice and
+the second run works, the first run failing restores `ended: false` even
+though the world is ended. The deck sees values, not which fields a change
+meant to set; even an annotation can carry `ended: true` forward. Nothing
+fetches kept data to correct it. Put actions that can be pressed again while
+running in an exclusive group: the next run takes the earlier press back
+before writing its own change.
+
+A key reads it with `view.data` like any source, and sees `value`, `stale` and `expected`.
 Its `value` is `undefined` for a moment as the deck starts, while what is
 kept loads, so a key draws that as it draws any missing value. It survives a
 replug, a plugin restart, a push and a reinstall. A run does not survive a

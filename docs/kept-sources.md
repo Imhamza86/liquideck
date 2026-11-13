@@ -36,13 +36,28 @@ For example, `end` changes `{ ended: false, extra: 0 }` to
 action changes only `extra` to `7`. If `end` then fails, the kept data is
 `{ ended: false, extra: 7 }`, including after a restart.
 
+This has a limit: a failed earlier run can undo an equal write that worked.
+Press `end` twice, let the second run work, then fail the first: `ended`
+returns to `false` even though the world is ended. The deck cannot infer
+which fields a change meant to set; even `annotate` carries forward
+`ended: true`. Kept data is never fetched again to correct it. Put actions
+that can be pressed again while running in an exclusive group. The next
+run takes the earlier press back before writing its own change, so a late
+failure cannot undo the successful repeated press.
+
 A nested object is one top-level value: it is compared and restored as a
 whole. The deck never merges individual fields inside it. Dates compare
 by their time, arrays by their elements, and plain objects by their keys
-and values. A value that is not a plain object retains the whole-source
-rule: the deck restores the value before the press only if no later write
-to that source occurred. A run's own write to a source ends its take-back
-of that source. Stopping the deck takes nothing back.
+and values. Fields that must change together, such as `running` and
+`startedAt`, belong in one nested object so they are restored together.
+
+The whole-source rule applies when the entire kept value before the press,
+its result or the current value is not a plain object, for example when a
+patch or `write` returns a class instance. Then the deck restores the value
+before the press only if no later write to that source occurred. This
+does not apply to a Date or array field inside a plain object. A run's own
+write to a source ends its take-back of that source. Stopping the deck
+takes nothing back.
 
 ## Where it lives
 

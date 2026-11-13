@@ -153,8 +153,9 @@ export interface ActionOptions<Payload> {
    * fails or is superseded in an exclusive group. For a kept source it is
    * written at the press instead. If the run fails or is superseded before
    * writing that source itself, changed top-level fields still equal to
-   * what the press wrote are restored; non-plain values are restored whole
-   * only without a later write (see `KeptSource.patch`). Left out, the deck
+   * what the press wrote are restored. When the whole kept data is not a
+   * plain object, only whole-source restoration without a later write
+   * applies (see `KeptSource.patch`). Left out, the deck
    * shows the world's data unchanged while the run is open.
    *
    * @param payload - What the action was called with.

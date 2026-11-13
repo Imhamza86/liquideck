@@ -41,8 +41,8 @@
  *   the data, and taken back if its run fails or is superseded before
  *   writing the kept source itself. Changed top-level fields still equal
  *   to what the press wrote are restored, with nested values compared
- *   whole; other fields remain. Non-plain values are restored whole only
- *   if no later write to the source occurred.
+ *   whole; other fields remain. If the kept data as a whole is not plain,
+ *   it is restored whole only if no later source write occurred.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
  * - **UI state.** One value per state definition (each definition belongs
@@ -845,14 +845,11 @@ export function sameValue(a: unknown, b: unknown): boolean {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((each, index) => sameValue(each, b[index]));
   }
-  const protoA: unknown = Object.getPrototypeOf(a);
-  const protoB: unknown = Object.getPrototypeOf(b);
-  if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) return false;
+  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
-  const recordB = b as Record<string, unknown>;
-  return keysA.every((key) => Object.hasOwn(recordB, key) && sameValue((a as Record<string, unknown>)[key], recordB[key]));
+  return keysA.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
 }
 
 /** A record whose top-level fields have independent value ownership; class instances remain indivisible. */
@@ -860,6 +857,32 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
+}
+
+/** An absent optional field has no value; an inherited property is never kept data. */
+function ownField(record: Readonly<Record<string, unknown>>, field: string): unknown {
+  return Object.hasOwn(record, field) ? record[field] : undefined;
+}
+
+/**
+ * Restore a press's still-matching changed fields without touching other
+ * current fields. Nested values are indivisible. Undefined means no field
+ * can be taken back, so the caller need not make another kept write.
+ */
+function restoreFields(before: Readonly<Record<string, unknown>>, written: Readonly<Record<string, unknown>>, current: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
+  const restored = { ...current };
+  let changed = false;
+  for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
+    const oldValue = ownField(before, field);
+    const writtenValue = ownField(written, field);
+    if (sameValue(oldValue, writtenValue) || !sameValue(ownField(current, field), writtenValue)) continue;
+    // Preserve optional-field absence and make every name an own data
+    // property, including __proto__, rather than invoking a prototype setter.
+    if (Object.hasOwn(before, field)) Object.defineProperty(restored, field, { value: oldValue, enumerable: true, configurable: true, writable: true });
+    else Reflect.deleteProperty(restored, field);
+    changed = true;
+  }
+  return changed ? restored : undefined;
 }
 
 const runnings = new WeakMap<MountedDeck, Running>();
@@ -1994,7 +2017,7 @@ class Running {
       }, () => undefined);
   }
 
-  /** A run failed or was superseded: restore changed fields still equal to what it wrote, or a non-plain value if no later write occurred. */
+  /** A run failed or was superseded: restore its still-matching changed fields; non-plain whole data requires no later source write. */
   private takeBack(run: Run): void {
     const writes = this.takeBackWrites([run]);
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
@@ -2006,7 +2029,8 @@ class Running {
    * making them. A plain record's changed top-level fields return to their
    * values before the press only while they still deeply equal what it
    * wrote. Nested values are indivisible. Other fields retain their current
-   * values. Non-plain data retains whole-source write ownership.
+   * values. When any whole value is non-plain, the source retains
+   * whole-source write ownership.
    *
    * Every planned write supplies the value and write count for the next
    * run, matching successive `takeBack` calls during exclusive supersession.
@@ -2023,17 +2047,8 @@ class Running {
         const current = prior === undefined ? state.value : prior.value;
         let value = before;
         if (isPlainRecord(before) && isPlainRecord(written) && isPlainRecord(current)) {
-          const restored = { ...current };
-          let changed = false;
-          // Preserve optional-field absence and treat every field name as
-          // data, including __proto__, while ownership compares values.
-          for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
-            if (sameValue(before[field], written[field]) || !sameValue(current[field], written[field])) continue;
-            if (Object.hasOwn(before, field)) Object.defineProperty(restored, field, { value: before[field], enumerable: true, configurable: true, writable: true });
-            else Reflect.deleteProperty(restored, field);
-            changed = true;
-          }
-          if (!changed) continue;
+          const restored = restoreFields(before, written, current);
+          if (restored === undefined) continue;
           value = restored;
         } else if (count !== writesAt) continue;
         planned.push({ state, value });

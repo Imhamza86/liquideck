@@ -61,9 +61,16 @@ The subject's deck-kit now describes take-back by top-level field value:
 a failed or superseded action restores each field it changed only while
 that field still deeply equals what its press wrote. Other fields remain,
 nested values are compared whole, and a later equal-value write still
-allows restoration. Non-plain values retain whole-source write ownership.
-A run's own write ends its take-back. Existing instruments and prior
-results are unchanged.
+allows restoration. When the kept data as a whole is not a plain object,
+it retains whole-source write ownership. A run's own write ends its take-back.
+The teaching names why independent fields are separate and a nested value
+is one field, and links the TSDoc for comparison details. It also explains
+that an earlier failure can undo an equal later successful write, because
+values cannot reveal a change's field intent, and recommends an exclusive
+group for actions that may be pressed again while running. The skill uses
+its existing wording for a later run aborting the earlier one and separates
+reading and lifetime from take-back. Existing instruments and prior results
+are unchanged.
 
 ### Instrument change: 2026-11-08
 

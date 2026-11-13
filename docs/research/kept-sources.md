@@ -232,8 +232,11 @@ For a kept source the deck does more than lay the change over the data:
    top-level field whose current value still deeply equals what the press
    wrote. Each is restored to its value before the press; other fields stay
    as they are. Nested objects are compared and restored whole, and another
-   write of an equal value still allows restoration. A non-plain value is
-   restored whole only if no later write to the source occurred. The
+   write of an equal value still allows restoration. When the whole value
+   before the press, its result or the current value is not a plain object,
+   the whole-source rule applies: restore only if no later source write
+   occurred. A patch or `write` returning a class instance can cause this;
+   a Date field inside a plain object cannot. The
    [kept-source contract](../kept-sources.md#when-an-action-fails) specifies
    these comparisons for every take-back described below.
 4. **If the deck stops** (a push, a quit), nothing is taken back. The runtime
@@ -255,6 +258,35 @@ This is how 032's double statements become one. `pauseFocus` and
 `cancelLightsTimer` wrote in their runs and stated the same value again in
 `expect` (`src/sources/focus.ts:98-99`, `src/sources/govee.ts:637`). Now the
 `expect` is the write, and the run does nothing else.
+
+### Why fields are independent, and where that stops
+
+Three choices determine what an earlier failure may restore:
+
+- **Compare top-level field values (chosen).** One kept source can hold
+  several independent facts. A successful annotation need not preserve a
+  failed end, and restoring an end need not erase that annotation.
+- **Block take-back after a later press of the same action.** This would
+  protect two presses of `end`, but not two different actions writing the
+  same value. It also adds an action-identity rule to a field-value contract.
+- **Keep whole-source ownership and split every independent field into its
+  own kept source.** That avoids interference by changing the data's
+  boundaries, but abandons independent restoration within one source, which
+  is the purpose of the field rule.
+
+Value comparison has a cost. Press non-exclusive `end` twice, let the
+second run work, then fail the first: `ended` returns to `false` although
+the world is ended. Kept data has no later fetch to correct this. The deck
+cannot infer which fields a change meant to set: `annotate` also carries
+`ended: true` forward when it returns the record with only `extra` changed.
+Place actions that may be pressed again while running in an exclusive
+group. The next run takes the earlier press back before applying its own
+change, so the earlier run's late failure cannot undo the successful press.
+
+A field restore may produce a combination no individual press wrote. That
+is intended for independent facts. Fields that must move together, such as
+`{ running, startedAt }`, belong in one nested object, because that object
+is compared and restored as a whole.
 
 ### Writing mid-run
 
@@ -304,12 +336,34 @@ await write(sun, () => ({ on: true, tickedAt: at }));
   write.
 - A take-back is a write: it is ordered and saved like any other.
 
-The known edge is two non-exclusive runs that change one kept source and then
-fail in reverse order. The first failure takes back its change. The second
-then finds that something wrote since, so it leaves its own change in place,
-even though its run failed. Exclusive groups, which every 032 timer already
-uses, cannot hit this. A deck that changes one kept source from several
-non-exclusive actions can.
+The ordering edge concerns non-exclusive runs that change the same field.
+Starting at count 0, A writes 1 and B writes 2. If B fails first, it restores
+1, then A's failure restores 0: reverse-order failure takes both back. In
+forward order A finds 2 rather than the 1 it wrote and leaves it. B then
+restores 1, so a failed action's value remains. Runs changing different
+top-level fields do not interfere this way: both failures restore their
+own fields in either order. Exclusive groups, which every 032 timer already
+uses, take the earlier run back before the next press writes and avoid
+this ordering edge.
+
+### Take-back across lifetimes
+
+Each check starts at `{ ended: false, extra: 0 }`, presses `end` to set
+`ended: true`, then successfully annotates `extra: 7` while `end` stays open.
+
+| Event | Expected reading and evidence |
+| --- | --- |
+| Replug before failure | The run stays open and kept data is not reloaded. Failing `end` afterwards leaves `{ ended: false, extra: 7 }`. The core runtime test checks the reading and the unchanged load count. |
+| Push with `end` open | Stopping the predecessor takes nothing back. The successor reads `{ ended: true, extra: 7 }` from the plugin's file. The plugin test pushes a newly labelled build through the shell and waits for that build's picture and the saved file. |
+| Restart after failure | After `end` fails, stop and mount a fresh deck over the saved data. It reads `{ ended: false, extra: 7 }`, with no expected change. The core runtime test checks a new load as well as what was kept. |
+| Reinstall after failure | Fail `end`, wait for the real plugin file to contain `{ ended: false, extra: 7 }`, stop the shell, remove its packed output and pack again under the same profile and temporary home. The fresh installation reads and shows those restored fields. |
+
+[Core runtime tests](../../packages/core/test/runtime/take-back-fields.test.ts)
+cover replug and restart, and
+[plugin lifecycle tests](../../packages/plugin/test/live/take-back-lifecycle.test.ts)
+cover push and reinstall through an emulated app and the real kept-file
+store. These checks exercise plugin storage and worker lifetimes; they do
+not establish physical replug or Stream Deck app installation behaviour.
 
 ## 5. Staleness and failure
 
@@ -625,11 +679,17 @@ export interface KeptSource<Data> extends Source<Data> {
   /**
    * What an action changes this kept source to. The deck writes the change
    * when it performs the action, at the press, before the run starts. It
-   * takes the change back, writing the value from before the press, if the
-   * run fails or is superseded in an exclusive group before the run has
-   * written this kept source itself, unless something else wrote it in
-   * the meantime. Until then, readings are `expected`. Nothing is taken
-   * back when the deck stops.
+   * takes the change back if the run fails or is superseded in an exclusive
+   * group before the run has written this kept source itself. For plain
+   * object data, restore each changed top-level field only while its value
+   * deeply equals what the press wrote. Nested values are restored whole;
+   * other fields remain. A later equal write can be undone even if its run
+   * worked: use an exclusive group for actions pressed again while running.
+   * If any whole kept value involved is not plain, restore the whole source
+   * only without a later write. Section 4 gives the reasons and limits.
+   * Readings are `expected` until the run works, fails, is superseded or
+   * writes this source.
+   * Nothing is taken back when the deck stops.
    *
    * @param change - The kept data in, the kept data out; pure.
    * @returns The expected change, for an action's `expect`.

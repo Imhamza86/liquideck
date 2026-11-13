@@ -273,8 +273,18 @@ export interface KeptSource<Data> extends Source<Data> {
    * equals what the press wrote. Unchanged fields and fields now holding
    * another value stay as they are. Nested objects are compared and restored
    * whole, without merging; dates compare by time and arrays by elements.
-   * A later write of an equal value still allows restoration. Non-plain
-   * values are restored whole only if no later write to the source occurred.
+   * A later write of an equal value still allows restoration. The deck sees
+   * values, not which fields a change intended to set: even an unrelated
+   * patch can carry forward the same value. An earlier failed `end` can
+   * therefore restore `ended: false` after a second `end` worked. Kept data
+   * is never fetched again to correct this. Put actions that can be pressed
+   * again while running in an exclusive group: the next run takes the
+   * earlier press back before writing its own change.
+   *
+   * If the whole value before the press, its result or the current whole
+   * value is not a plain object, restoration instead covers the whole source
+   * only when no later write occurred. A class instance returned by `patch`
+   * or a run's `write` can cause this; a Date field in a plain object cannot.
    * Until the run works, fails, is superseded or writes this source,
    * readings are `expected`. Nothing is taken back when the deck stops.
    *
