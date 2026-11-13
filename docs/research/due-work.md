@@ -33,8 +33,10 @@ The code references are frozen: **base** is
 revision, not a future implementation. Three contracts govern composition:
 **#301 / PR 365** supplies detach-first reaction transfer, shared-clock reading
 times, kept revision maps and revision-qualified comparison with bounded rollback
-holds. Its detach reply also reports each kept source's held revision and latest
-revision confirmed saved. **Slice B** builds on that report with retirement-time
+holds. It also introduces the applied-revision identity: build lineage,
+monotonic per-source counter and coalesced-save labels for the revision actually
+written. Its detach reply reports held and latest confirmed-saved revisions. **Slice B** builds
+on that report with retirement-time
 file access, the covering-save drain, ordinary save attribution and known/unknown
 storage provenance for kept-data decks, independently of the due API.
 **#347 / PR 363** supplies plain-data field take-back and its equal-value limit.
@@ -51,7 +53,7 @@ revision. C1 consumes these dependencies rather than rebuilding their hand-over.
 | Base `packages/core/src/runtime.ts:1141`, `:1175`, `:1200`; `packages/stream-deck-app/src/surface.ts:213`, `:240` | `nextDue` drives wakes and considers future times; equal-clock work needs event-end dispatch.                                                                                                                                                                                                                                     |
 | Base `packages/core/src/runtime.ts:1757`, `:1951`, `:2398`, `:2228`                                               | Load/save callbacks need containment; drawing does not discover closed content or invisible sources.                                                                                                                                                                                                                              |
 | Base `packages/testing/src/index.ts:16`, `:127`, `:428`, `:453`                                                   | The test deck runs no body. `workRun` resolves a recorded body to nothing and performs its declared follow-on. Its recording world is not a deck-author API.                                                                                                                                                                      |
-| #301 / PR 365 reaction contract                                                                                   | Detach transfers item, host time and kept revisions, plus each source's held revision and latest revision confirmed saved. PR 365 owns the minimal report and reaction comparison, bounded holds and logged fresh fallbacks. B extends the report with retirement/drain and storage provenance; PR 365's non-due tests need no B. |
+| #301 / PR 365 reaction contract                                                                                   | PR 365 supplies source revision lineage/counters and serialized-save labels, and reports held/latest confirmed-saved revisions at detach. It owns reaction transfer, comparison and whole-carried-set recovery. Before B it uses its report; unknown revisions start fresh, logged. Time alone never qualifies a kept dependency. |
 | Slice B kept-data hand-over                                                                                       | Extend PR 365's report with retirement-time file access, covering-save drain, ordinary attribution and known/unknown provenance. Own the added storage protocol, deadline and unconfirmed-release diagnostics. No due API dependency or duplicate minimal revision report.                                                        |
 | Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | Historical base: release at commitment refuses later writes and waits only for issued saves. The retirement-time contract below replaces that timing and includes core-queued covering saves.                                                                                                                                     |
 | Base `packages/core/src/runtime.ts:1938`, `:1951`; `packages/plugin/src/live/kept-files.ts:140`                   | A save queued in core behind another save can first reach storage after commitment and be refused. This differs from an already-issued file save completing or being cut short.                                                                                                                                                   |
@@ -105,14 +107,15 @@ by the [kept-sources hand-over](kept-sources.md#3-where-it-lives) specified here
 | Release at retirement after a bounded covering-save drain | Required. Accepted ordinary work and already-dispatched due bodies can finish their permitted writes before release. Include queued/coalesced core saves and issued storage operations. A successor kept read therefore also follows predecessor retirement; no due-only settlement latch or receipt exists. | Kept-dependent controls stay loading and presses stay expected through retirement/drain. Commitment, available non-kept reactions and ordinary successor input do not wait for the files. |
 
 The drain shares the **one-second retirement deadline**, measured from the
-host's first detach request for that predecessor. History waiting, accepted-work
+host's first detach request for that predecessor, supplied by PR 365. History
+waiting, accepted-work
 settlement and saves use the remaining time together. No reply, commit, zero-run
 report, newly queued save or later push restarts it. When accepted queues and
 runs are empty, drain the core's latest covering saves before stopping; do not
 terminate merely because the open-run count reached zero. Drain can finish
 early. At the deadline, abort remaining runs and stop accepting body writes;
-no extra drain interval follows. Already-applied failure take-backs and completion
-writes are included, not new stop-time restorations.
+no extra drain interval follows. Include already-applied failure take-backs and
+writes from active dispatched bodies, not new stop-time restorations.
 
 A covering save records the current accepted revision, or a later revision that
 includes or supersedes it. Merely waiting for storage operations already issued
@@ -135,9 +138,9 @@ join failure stays reported and owned; it is not a successful-save receipt.
 Confirmed release prevents new predecessor saves. If release is unconfirmed,
 hand over two seconds after the release request under the existing release
 bound; the failed-worker path also hands over when the native-termination join
-has waited its existing ten seconds. Keep the
-join owned and reported, but do not leave successor kept controls loading until
-an unbounded join finishes. At a hand-over without confirmed revocation, log:
+has waited its existing ten seconds. Keep that join owned and reported, without
+leaving successor kept controls loading for an unbounded join. At a hand-over without confirmed
+revocation, log:
 
 ```text
 kept data: previous worker did not confirm release; handing over with unconfirmed saves
@@ -148,9 +151,9 @@ It cannot revoke permission inside an unreachable worker: an old issued or late
 save may still replace the file. Treat the whole profile's kept provenance as
 unknown until release or termination is confirmed, including later pushes that
 occur meanwhile. Use the reaction fresh fallback; successor data can still be
-overwritten. Keep the outstanding native-join result owned across those pushes. A confirmed release
-with settled saves
-can retain valid provenance even if an unrelated termination join times out.
+overwritten. Keep the outstanding native-join result owned across those pushes.
+A confirmed release with settled saves can retain valid provenance even if an
+unrelated termination join times out.
 An issued save cut short or unconfirmed supplies no claimed saved revision.
 
 A write from a still-active, already-dispatched due body is allowed during the
@@ -180,6 +183,13 @@ atomic. The author chooses when the obligation is consumed:
 | Consume in `expect` before the call                              | A durable consumed marker suppresses another mount's call if the call is aborted, a required follow-on is dropped, or an eligible failure take-back cannot be saved.            | Optional feedback such as a chime, when avoiding a repeat matters more than a missed effect. |
 | Mark ended with the run's own `write` **after** external success | An absent acknowledgement still owes the end. Failure or an unsaved/refused acknowledgement leaves a later mount free to repeat it. Attempt memory prevents same-mount looping. | Required idempotent undo, such as turning Do Not Disturb off. Recommended for that example.  |
 | World owns the timed end                                         | The world can finish even while the plugin is absent.                                                                                                                           | Prefer this where the world supplies the capability.                                         |
+
+A post-success replay may repeat a reaction entry after rollback rebasing. Its
+first check can start an asynchronous end without changing data, then establish
+a fresh focusing baseline. A later successful ended write enters idle again,
+even if the predecessor already entered idle. The rollback log reports the
+fresh start's cause; it does not describe which entry may repeat. This reaction
+limit is separate from possible repetition of the external end itself.
 
 Mark-after-success uses existing run writes, not a durable execution journal or
 a stop-time take-back. The dispatched body may acknowledge after success during
@@ -560,8 +570,8 @@ cannot replace the carried point or enter a state; a later beat of that same
 old data cannot escape the check. Preserve the whole point until a comparison
 is eligible, including across another push.
 
-Revision identity includes an owning-generation lineage, source identity and a
-monotonic applied-change number. Source identity is the profile/storage key and
+PR 365 introduces revision identity: an owning-build lineage, source identity
+and a monotonic per-source applied-change number. Source identity is the profile/storage key and
 kept-source name, not an object address. Successor writes record the predecessor
 lineage, so worker-local counters are never ordered across unrelated generations.
 Expected writes, body writes and take-backs
@@ -577,44 +587,64 @@ the discarded saved revision to initial or enter from that reset. This is
 transient hand-over metadata, not a durable
 action journal, field ownership rule or change to the JSON data-only format.
 
-PR 365 compares a candidate reading only when its host time is strictly later
-and every carried kept dependency it uses has the same/later proven revision
-or an applied successor write. An eligible observation advances the whole point,
-even for an equal item. A proven older load cannot enter or replace that point.
-Repeated beats of that old revision do not make it eligible.
+For a transferred point, snapshot the complete set of carried kept dependencies.
+Start their loads/provenance resolution even if the candidate's current branch
+has not read one yet. A loading source or awaited provenance report is pending, not matched
+and not unknown. A failed read stays pending until its first successful load;
+ordinary I/O diagnostics remain, and the reaction cannot enter from that source.
+Do not shrink the carried set to whichever dependencies answered first or are
+used by the latest branch. New dependencies keep ordinary first-report rules.
 
-A rollback hold ends at a one-time recovery boundary. For a source without due,
-that boundary is completion of its load. For a due source it is completion of
-the successor's first due check of that loaded record, including any immediately
-applied replay writes and reaction processing. This means the first event-end
-planning/admission turn, not the lifetime of an open external call. Nothing owed,
-a future moment, an empty plan, planning failure/refusal or an unavailable group
-all complete the check. Ordinary due waits and open bodies remain owned, but
-cannot prolong this reaction hold. Later body failure or success follows normal
-entry rules after the fresh baseline; no retry/check restarts the hold.
+PR 365 compares only strictly later candidate readings with eligible revisions.
+A proven older load cannot enter or replace the point. For recovery, track each
+carried dependency as pending, matched at the same/later proven revision, or
+proven older with its own recovery boundary. A non-due source's boundary is its
+first successful load; a due source's boundary is the first due check of its
+first successfully loaded record. That check includes immediate replay writes
+and reaction processing, not the lifetime of an external call. Nothing owed,
+future/no-op, failure/refusal or a busy group completes the check; the due wait
+or open body stays owned without extending its boundary.
 
-At that boundary discard the reaction's carried comparison point and take its
-latest completed candidate observation as a fresh baseline, with no entry. If
-there is none yet, the next completed observation establishes it with no entry;
-normal source readiness is not another revision hold. Log once for that reaction:
+If at least one carried dependency is proven older, rebase once only after
+**every carried kept dependency** has resolved: each is matched, or proven older
+and past its load/first-check boundary. Until then keep
+the entire carried point, including when another source's boundary already
+passed. Classify recovery from the loaded provenance: a later write can advance
+the value but cannot erase an older source's outstanding first-check boundary.
+Pending provenance blocks the whole-reaction rebase. If any dependency
+is explicitly unprovable, use the unknown-revision fresh fallback for the whole
+reaction instead; do not label a still-loading source unprovable just to finish.
+No comparison may use time alone when revision evidence is absent. While any
+carried provenance is pending, neither compare nor rebase the point. If all are
+matched and no rollback occurred, use ordinary eligible comparison with no
+older-revision fresh-start line.
+
+At the all-resolved boundary take the latest completed candidate observation as
+the fresh baseline, with no entry, and log once:
 
 ```text
 the reaction <name>: starting fresh on push: its kept data went back to an older saved revision
 ```
 
-For several already-known older used dependencies, finish each one's load or
-first-check boundary, then rebase the whole reaction once. All checks are single
-turns; no outstanding world call or future fetch can extend them. Do not add
-new waiting dependencies or reset the boundary after intervening observations.
-Once fresh, later calendar/clock entries no longer depend on the predecessor's
-revision. A replay that synchronously writes E still equals carried idle before
-rebasing, so it adds no idle entry. A later asynchronous write may enter after
-rebasing; the fresh-start line explicitly names that continuity limit.
+If no observation is complete, its next completed reading establishes the
+baseline with no entry. An I/O failure does not complete a successful-load
+boundary; a later successful load still receives its first due check before
+rebasing. Neither retries, new observations nor future fetches restart a finished
+boundary. All carried dependencies must resolve, rather than waiting indefinitely
+for an already-resolved source to be written again.
 
-PR 365 owns this bounded comparison and fallback; C1 only reports its first
-loaded-record due-check completion. New dependencies use ordinary loading rules,
-not invented predecessor provenance. A shape-reset source instead establishes a
-new successor revision and starts its readers fresh with the shape-reset reason.
+For calendar plus non-due dnd and due focus, a disk-full save can leave both
+kept sources older. Dnd loading first finishes only its own boundary. While focus
+and its provenance are pending, retain the carried idle point and do not arm
+a fresh focusing baseline. When U finally loads, process its first due check:
+synchronous E replay cannot enter idle while dnd remains behind. Then both
+boundaries have passed and the latest idle observation becomes the single fresh
+baseline. A entered idle once, B zero; one rollback fresh-start line.
+
+PR 365 owns the comparison and bounded recovery; C1 reports completion of the
+first due check after a successful load. A later asynchronous replay write can enter after
+the rebase. The fresh-start diagnostic names rollback, not a guarantee against
+that repeat. Shape-reset and unknown-revision fallbacks remain distinct.
 
 Saved-revision evidence must cover every storage operation that could have
 replaced that source's file; an unconfirmed later operation makes the receipt
@@ -631,7 +661,7 @@ and suppress the rollback until its bounded fresh-start boundary, rather than
 calling every failure unknown. When
 termination or an unconfirmed file operation makes the loaded revision
 unprovable, start only the affected reaction fresh from completed candidate
-readings, or its first completed load if still loading. Log
+readings, or after its first successful load if still loading. Log
 `the reaction <name>: starting fresh on push: its kept revision could not be established`.
 No baseline effect fires; later real changes enter normally. Do not guess a
 revision from equal values, a later load time or a fulfilled generic save promise.
@@ -928,15 +958,20 @@ within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source
 | Restart after skipped recurrence     | Tick due T with 15-minute period starts 18:50, wrongly writes nextAt=18:45 from old schedule | Own next moment is past: one recurrence-skip line, no replay on later beats. Restart 18:51 from 18:45 permits one initial late tick. Control derives 19:05 from run's 18:50 now and stays live without restart.                                                           |
 | Restart after late no-op             | Optional feedback's U selects undefined at 18:50                                             | One selected-no-effects line, no call/late-began; later beats quiet. Restart from same U at 18:51: one no-effects line again. A durable data-only consume action prevents repeated diagnostics.                                                                           |
 
-Additional reaction walks cover a non-due kept DND preference behind its carried
-revision: rebase/log at load, then a later calendar entry must run once. With
-calendar plus several old kept dependencies, end each one-time load/first-check
-boundary and rebase once; subsequent calendar/clock entries must not need another
-kept write. Repeat with replay failure, no-op, refusal, future/nothing owed,
-busy group and an open asynchronous body. These finish the first-check boundary,
-log the fresh start and leave any actual due wait/run owned normally. A shape
-reset gets the shape-specific fresh baseline; a bounded unconfirmed release gets
-the host warning and unknown-provenance fallback.
+Additional reaction walks cover every carried dependency, including pending
+provenance and read failures. A non-due preference alone rebases at its first
+successful load. With dnd older first and focus pending, do not rebase until
+focus's first successful load and check; synchronous E adds no B idle entry.
+An asynchronous post-success E write after the one rebase can enter idle again:
+A idle once, B idle once. The rollback reason alone does not explain that repeat.
+Planning failure, empty/no owed work, refusal, waiting group and an open body
+complete a due check but never waive another carried dependency's pending state.
+
+| Recovery order                                                                               | Expected outcome                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Disk full: dnd/r2 loads first; carried dnd/r3 and focus E/r1; focus provenance still pending | Keep carried idle, no fresh baseline/log yet. Load focus U/r0, process synchronous E replay while dnd is behind, then rebase once to idle. A idle once, B zero; one rollback line.          |
+| Dnd or focus read fails before later success                                                 | Read failure leaves provenance pending. No rebase on failure; after first successful focus load, its first due check still precedes the single rebase. No extra idle on synchronous replay. |
+| Post-success replay remains asynchronous                                                     | Once all carried dependencies resolve and the first check starts an open end, rebase to focusing with no entry and one rollback line. Later successful E write enters idle: A once, B once. |
 
 Applying expected changes and synchronous world dispatch share one admission
 turn. Before admission a detached pending piece changed no due data; a call
@@ -1033,27 +1068,29 @@ omission is not detectable, so registration/restart teaching is substantive.
 | dueSources: due-only discovery   | Directly names the mount-loading responsibility and leaves non-due decks unchanged. Adding due requires one list edit and a restart test, including closed content.                                                                                                                                          | Recommended.                                                                  |
 | due: due-only discovery          | Short but too easily confused with the source's obligation callback.                                                                                                                                                                                                                                         | Rejected for the deck member.                                                 |
 
-The same API acceptance must cover:
+Due work relies on PR 365's committed/commit boundary, revision identity,
+item/time/revision transfer, report and recovery rules, plus B's retirement-time
+file access, drain and storage provenance. These dependencies land independently
+of due API acceptance. Committed defaults true; plugin candidates commit after
+processed detach/history or its fenced fallback. No due-attempt history transfers.
+C1 reuses these boundaries; B and PR 365 retain their separate protocol ownership.
+
+The due API acceptance must cover:
 
 - due descriptions, pure reevaluation, source/moment identity and terminal/no-op
   attempt memory. An explicit DueWork-or-undefined return can break an inference
   cycle when the description's actions expect that source.
 - RunContext.write's due-origin ordering, overtaking/drop, cross-piece conflicts
   and authority refusal. Normal write ordering is unchanged. C1 temporarily
-  refuses all due-origin writes explicitly; C2 enables the documented requests.
+  refuses all due-origin writes explicitly; C2 enables the documented requests,
+  including non-waiting writes from active dispatched bodies during grace.
+  Processed detach disables due admission and pending work. No new host
+  readiness permit, authored member or public stop signature is proposed.
 - Exclusive keeps existing supersession. Due admission waits for external
   contention rather than changing its meaning inside a set. The own-set
   supersession diagnostic and non-cancellation of its successor are explicit.
 - nextDue includes future due moments; equality/past dispatch at event end;
   advanceTo uses the endpoint. Wake/frame queries do not execute perform.
-- PR 365's MountOptions.committed defaults true; candidates use false and
-  commit after detach/history or the fenced, logged fallback. File ownership
-  follows retirement/drain. Extend early detach for due work, with the
-  already-dispatched-body write exception. Transfer reaction item/time/kept
-  revision maps and saved-revision provenance internally, but no due-moment
-  attempt map. B owns the storage protocol and PR 365 the reaction protocol;
-  C1 reuses their boundaries. No due-only settlement permit or authored deck
-  member is added. Explicit stop changes no public signature.
 - MountOptions.log adds §5's forms and memory-versus-persistence qualification.
   No new public save-success API or automatic retry mechanism is proposed.
 - The test deck adds no member. Fired exposes pure late choice; workRun settles
@@ -1072,7 +1109,7 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | Slice                                     | Outcome and proving test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Depends on                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
 | A. Contain settlement reporting           | Throwing logger/fallback cannot strand a kept load/save, queued press or independent source. Existing public mounted-deck tests demonstrate failure before and progress after. Useful without due work.                                                                                                                                                                                                                                                                                                                                                                                                                  | Diagnostic containment acceptance                                            |
-| B. Retire before file hand-over           | Keep predecessor file access through accepted ordinary work and the one-second covering-save drain. Ordinary snooze, field take-back and core-queued save survive push; a zero-run report cannot bypass queued saves. Test exact drain-deadline and unconfirmed-release lines, known/unknown provenance and bounded join failure. Build on PR 365's report for retirement/drain messages, ordinary attribution and known/unknown provenance. No due API or reaction entry logic. Assert normal input proceeds while kept controls load. Preserve native joins across later pushes and report physical write uncertainty. | A; PR 365 revision report; kept persistence/#347 field contract; no due API. |
+| B. Retire before file hand-over           | Keep predecessor file access through accepted ordinary work and the one-second covering-save drain. Ordinary snooze, field take-back and core-queued save survive push; a zero-run report cannot bypass queued saves. Test exact drain-deadline and unconfirmed-release lines, known/unknown provenance and bounded join failure. Build on PR 365's report for retirement/drain messages, ordinary attribution and known/unknown provenance. No due API or reaction entry logic. Assert normal input proceeds while kept controls load. Preserve native joins across later pushes and report physical write uncertainty. | A; PR 365's counter/report/detach request; kept persistence/#347; no due API |
 | C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume PR 365's processed-detach signal: disable due admission, cancel never-begun pieces and refuse body writes. Expose first loaded-record due-check settlement to PR 365's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                                     | B; #301 / PR 365; due API/admission and discovery acceptance                 |
 | C2. Permit non-blocking due writes        | Replace C1's explicit refusal with separate cancellable requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Permit non-waiting writes by already-dispatched bodies before release/deadline. Prove saved acknowledgement prevents replay, with failure/deadline controls. Keep conservative source-operation waits.                                                                                                                                                                             | C1; due-write ordering acceptance                                            |
 | C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection. Tests pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection and past-next recurrence/restart. This delivers the full scope policy in §4; until then C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input.                                                                                                             | C2; net-scope and conflict-policy acceptance                                 |
@@ -1081,8 +1118,10 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 
 **B owns ordinary kept-data retirement and storage provenance.** It ships
 before C1, building on PR 365's minimal revision report without a due API gate.
-It adds accepted-queue and covering-save outcomes, ordinary save attribution and
-known/unknown storage provenance. Its added core/host/storage messages change
+It uses PR 365's applied-revision counter and detach request, which anchors B's
+one-second deadline. B adds accepted-queue and covering-save outcomes, ordinary
+save attribution and known/unknown storage provenance; it defines no counter. Its added
+core/host/storage messages change
 PROTOCOL; the held/saved revision report remains PR 365's contract. Emulated pushes prove
 ordinary snooze, field take-back and coalesced/queued saves without any due source.
 At zero open runs with saves still queued, files remain unheld by the successor.
@@ -1091,12 +1130,17 @@ unresponsive two-second release and failed ten-second join outcomes. B supplies
 unknown provenance where an old writer remains possible, not a false revocation
 receipt. It supplies ordinary save attribution; C1 attaches due-specific context.
 
-**PR 365 owns reaction hand-over and the minimal revision report.** Its
-predecessor detach reply includes each kept source's held revision and latest
+**PR 365 owns revision identity, reaction hand-over and the minimal report.**
+It introduces owning-build lineage and monotonic per-source applied revisions;
+coalesced saves retain the revision actually serialized. Its predecessor detach
+reply includes each kept source's held revision and latest
 revision confirmed saved, alongside the reaction points, reading identities and
 host times. It supplies revision comparison, bounded rollback holds and named
-fresh fallbacks. PR 365 proves non-due rollback recovery from its own report;
-B then extends that report for retirement/drain and storage provenance rather
+fresh fallbacks. Before B lands, it compares using its own saved-revision report.
+Any dependency whose revision cannot be established starts the whole reaction
+fresh with the named log; comparison never falls back to time alone. PR 365's
+non-due rollback tests use its own report, with no B dependency. B extends it for
+retirement/drain and storage provenance rather
 than defining it again. C1 later supplies the internal first
 due-check settlement notification for the due variant. No public testing API
 or due-only host readiness permit is needed.
@@ -1135,7 +1179,8 @@ or predecessor due disablement until an integration-only slice.
 ## 10. Open questions and limits
 
 Recommendations below need acceptance before the dependent slices.
-PR 365 owns reaction transfer/comparison and its bounded hold. B owns ordinary
+PR 365 owns the revision counter/report, detach request, reaction comparison and
+whole-carried-set recovery. B owns ordinary
 kept-data retirement, save draining and storage provenance, independently of the
 due API. #347 owns field take-back. C1 consumes all three, and C2 adds writes
 from active dispatched due bodies. These are distinct composition dependencies.

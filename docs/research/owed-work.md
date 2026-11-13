@@ -261,8 +261,9 @@ including queued/coalesced core saves, drain within the same one-second deadline
 An active already-dispatched due body may write without waiting
 before release. Parked writes, new due admissions and continuations stay refused.
 Only after retirement/drain does the successor load kept data and consider due
-admission; no separate settlement permit exists. Saved snooze, take-back and
-completion writes survive hand-over. Save failure, a drain deadline, dropped
+admission; no separate settlement permit exists. Permitted writes from active dispatched bodies
+and ordinary failure take-backs
+survive hand-over when saved, including an accepted snooze. Save failure, a drain deadline, dropped
 required continuations and abrupt termination retain the limits in that proposal.
 Reaction history uses item/time and kept revision provenance, not due attempts.
 

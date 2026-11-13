@@ -188,7 +188,8 @@ successor, while the predecessor keeps the files until retirement.
 2. Before release, drain saves covering those accepted changes, including
    core-queued/coalesced saves and storage operations already issued. An empty
    open-run count alone is insufficient. The drain and work settlement share
-   one absolute **one-second deadline from the host's first detach request**.
+   one absolute **one-second deadline from the host's first detach request**,
+   which PR 365 introduces. B depends on that request, not a commitment timer.
    Reply, commitment, new saves or later pushes do not reset it. When queues,
    runs and covering saves settle early, retirement can finish early. A failed
    save is reported as failure, not automatically retried or treated as kept.
@@ -206,9 +207,9 @@ successor, while the predecessor keeps the files until retirement.
    cleanup bounds, not extra write/drain grace. A join timeout is reported and
    stays owned. Two seconds after an unconfirmed release request, hand over
    under the existing release bound; the failed-worker path likewise hands over
-   after its native-termination join has waited ten seconds. Do not wait indefinitely for the join.
-   If the old
-   store's revocation cannot be confirmed, the host logs:
+   after its native-termination join has waited ten seconds. Keep the join owned
+   without waiting indefinitely. If the old store's revocation cannot be
+   confirmed, the host logs:
 
    ```text
    kept data: previous worker did not confirm release; handing over with unconfirmed saves
@@ -240,28 +241,32 @@ the next candidate can activate.
 the detach reply includes each comparison point's item, host reading time and
 kept revision map. PR 365 also reports each source's held revision and latest
 revision confirmed saved in that reply. B extends this minimal report for the
-retirement/drain and known/unknown provenance below. A source revision identifies
-its owning-generation lineage
-and applied-change number, for the profile/storage key and kept-source name.
+retirement/drain and known/unknown provenance below. PR 365 introduces the source revision's
+owning-build lineage and monotonic
+applied-change number, keyed by profile/storage key and kept-source name.
 Successor write revisions retain predecessor lineage rather than comparing
 unrelated worker counters. Expected/body writes and take-backs advance it even
-when a write is equal-valued. Each covering save identifies what it actually
-serialized, not whichever revision is current when its promise resolves.
+when a write is equal-valued. PR 365 labels coalesced saves with the revision
+actually serialized, not the revision current when a promise resolves. B uses
+this counter for its receipts and drain without defining it again.
 At ownership transfer, provide per-source saved-revision evidence tied to the
 loaded value and generation, or mark it unknown. An inherited load retains that
 revision instead of becoming a new successor write. These are internal live
 receipts; the JSON file remains only the data, without history or a journal.
 
 [Reaction comparison](reacting-to-data.md#kept-data-and-unsaved-starting-points)
-requires a later host reading and eligible revisions for each used carried kept
-dependency. A known older load cannot enter or replace the carried point. PR 365 ends the
-hold at that source's load if it has no due, or at its first loaded-record due
-check otherwise, then rebases/logs the reaction with no entry. Checks are single
-planning/admission turns, not waits for open external calls. Later real entries
-do not require a kept write. A saved newer failure take-back remains a real change. Unknown provenance starts only the
-affected reaction fresh with `its kept revision could not be established`; no
-baseline effect fires, and continuity is relinquished with that log. Never infer
-a saved revision from matching values or a fulfilled generic save promise.
+keeps every carried kept dependency in the recovery set, including pending ones.
+A known older load cannot enter or replace the point. Rebase once only when every
+carried dependency is matched, or proven older and past its first successful
+load (non-due) or first check of its first successfully loaded record (due).
+An early older dnd response cannot rebase before pending focus loads/replays.
+Failed reads leave provenance pending. Explicitly unprovable revision evidence
+instead starts the whole reaction fresh with `its kept revision could not be established`.
+No fallback guesses revisions from matching values or generic save promises.
+The first due check is a planning/admission turn, not external body settlement;
+asynchronous post-success writes after rebasing may repeat a reaction entry.
+A saved newer take-back remains a real change. PR 365 already uses its own report
+before B, with named fresh fallback rather than time-only comparison.
 
 **Historical implementation.** At `d4fa280`,
 `packages/plugin/src/live/shell.ts:845-851` starts release at commitment and
@@ -833,9 +838,11 @@ No new member. The changed meanings:
 No authored API for hand-over. Slice B in the
 [due-work implementation plan](due-work.md#9-implementation-slices) owns
 retirement-time file access, covering-save reports and storage provenance for
-all kept-data decks, independently of the due API. It builds on PR 365's minimal
-held/saved revision report and adds kept-store/host messages with its PROTOCOL
-change. PR 365 owns that report, reaction detach, item/time/revision transfer and
+all kept-data decks, independently of the due API. It builds on PR 365's revision counter,
+held/saved report and detach request,
+then adds kept-store/host messages with its PROTOCOL change. The detach request
+anchors B's drain deadline; B does not introduce another counter. PR 365 owns that report,
+reaction detach, item/time/revision transfer and
 comparison, including the bounded rollback hold; its non-due recovery tests use
 its own report. C1 consumes both boundaries and adds due-only controls without
 duplicating either protocol. Older incompatible shells need
