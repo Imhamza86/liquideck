@@ -30,9 +30,9 @@ retain ordinary lazy discovery.
 The code references are frozen: **base** is
 `d4fa280049ac4e2283a3d2af339740e1cb51bb33`, and **attempt** is
 `1e7e1abbb05b156b66c3cd28c1ee825108624ea4`. A `path:line` names that
-revision, not a future implementation. Two decided contracts govern composition:
-**#301 / PR 365** supplies `committed` and `commit()`, one reacting build at
-commitment, narrow detach and separate file hand-over; **#347 / PR 363** supplies
+revision, not a future implementation. Two contracts govern composition:
+**#301 / PR 365** supplies detach-first reaction history transfer before commit,
+narrow detach, a shared host clock and separate file hand-over; **#347 / PR 363** supplies
 field take-back for plain kept data, including the equal-value limit. These
 contracts are the governing dependencies below. This note states the contracts
 that PR 363 and PR 365 adopt; it does not assert that a particular published
@@ -48,7 +48,7 @@ that delivers each contract.
 | Base `packages/core/src/runtime.ts:1141`, `:1175`, `:1200`; `packages/stream-deck-app/src/surface.ts:213`, `:240` | `nextDue` drives wakes and considers future times; equal-clock work needs event-end dispatch.                                                                                                                                                                                                                                     |
 | Base `packages/core/src/runtime.ts:1757`, `:1951`, `:2398`, `:2228`                                               | Load/save callbacks need containment; drawing does not discover closed content or invisible sources.                                                                                                                                                                                                                              |
 | Base `packages/testing/src/index.ts:16`, `:127`, `:428`, `:453`                                                   | The test deck runs no body. `workRun` resolves a recorded body to nothing and performs its declared follow-on. Its recording world is not a deck-author API.                                                                                                                                                                      |
-| PR 365's decided commitment contract                                                                              | Candidates mount `{ committed: false }`; `commit()` enables reactions at commitment, before file ownership. Predecessor reactions and new follow-ons stop then, while open runs and already accepted presses get the existing grace. Results of explicit requests are performed or deferred with a log, never silently discarded. |
+| PR 365's commitment contract                                                                                      | Candidates mount uncommitted. Detach returns reaction items and read times before candidate commit. A matching reader compares only newer candidate readings; changed readers or missing replies start fresh, logged. Due work separately waits for kept reads and predecessor settlement. Accepted work keeps its bounded grace. |
 | Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | Grace is bounded. Predecessor writes are refused from commitment. File hand-over waits for saves already issued to storage, not open runs or every runtime-queued save.                                                                                                                                                           |
 | Base `packages/core/src/runtime.ts:1938`, `:1951`; `packages/plugin/src/live/kept-files.ts:140`                   | A save queued in core behind another save can first reach storage after commitment and be refused. This differs from an already-issued file save completing or being cut short.                                                                                                                                                   |
 | `findings/02-slot-and-device-discovery.md:36`; [kept sources](kept-sources.md), §3                                | App quit produced key disappearances followed by process termination; no graceful stop was established. App quit is a plugin restart event like a crash.                                                                                                                                                                          |
@@ -261,9 +261,10 @@ ordering, not preemption of filesystem operations.
    post-success acknowledgement according to §1; required undo should normally
    use the latter. A still-due failure gets its failure outcome and one
    still-due diagnostic after settlement, with no same-mount retry.
-10. **Detach and final stop differ.** At commitment, disable predecessor due
-    admission and reactions, cancel never-begun pieces and drop their due write
-    requests. Do not abort already-dispatched due runs merely for detachment.
+10. **Detach and final stop differ.** Before candidate commitment, detach the
+    predecessor, disable its due admission and reactions, cancel never-begun
+    pieces and drop their pending due write requests. Do not abort already-
+    dispatched due runs merely for detachment.
     They settle within the existing grace; no new due continuation starts.
     Successor due admission waits for those accepted operations to settle or
     reach their existing retirement abort boundary, as well as for its kept
@@ -392,19 +393,35 @@ distinguishes shared validation from that external admission priority.
 ### Commitment, detach and file ownership
 
 Use PR 365's `{ committed: false }` and `MountedDeck.commit()` contract.
-`committed` defaults to `true`. At commitment the predecessor stops reacting and
-the candidate commits: exactly one build reacts throughout. File ownership is
-a separate later hand-over. The successor may already react to available data,
-but due admission also needs ready kept reads and a predecessor-settlement
-permit. Neither commitment nor file transfer proves that accepted predecessor
-work has settled. A refused candidate never commits or performs due work.
+`committed` defaults to `true`. The predecessor first detaches, stopping new
+reactions, due admissions and follow-ons while accepted work can settle. It
+returns its last reaction items and their reading times; only then does the
+candidate commit against those starting points. Matching requires the same
+name and reading contract. Only the candidate's genuinely later observations
+can count, on the single host clock described in
+[reactions' push walk](reacting-to-data.md#replug-restart-push).
+Changed or renamed readers start fresh, with a named log. A failed predecessor
+or missing reply at the existing grace bound also commits fresh, logged; a late
+reply cannot modify an already committed or replaced candidate.
+
+A successful hand-over enables the candidate only after the predecessor has
+stopped entering reactions. It may bridge an interval with neither enabled;
+transferred observations, not simultaneous reacting or aligned polls, preserve
+the entry. Detach/reply waiting and accepted-work settlement use the existing
+retirement deadline; receiving the reply or committing does not restart it.
+Kept-file hand-over is later and separate. Due admission still needs ready kept
+reads and a predecessor-settlement permit. Fresh fallback after a missing reply
+is not evidence that the old executions or saves have settled. A candidate
+refused before replacement starts never commits or performs due work.
 
 The host keeps a due-only readiness latch closed for a replacement until every
 replaced generation's accepted work is accounted for. It opens when those runs
 and already accepted queues have settled, or their existing retirement deadline
 has caused the remaining work to be aborted and reported. A fresh ordered report
 must include accepted serial input, not just an earlier zero count of open runs.
-The latch neither delays reactions nor blocks a successor press, read or write.
+It is ordered after the last input routed to the predecessor before candidate
+commitment, including input accepted while the detach reply was pending. The
+reaction-history reply alone is not a settlement receipt. The latch neither delays reactions nor blocks a successor press, read or write.
 It does not reserve a group or source. The wait uses the existing grace and
 retirement bounds, with no deadline restart or new timeout. Unresponsive external
 code can still ignore abort; the permit is a runtime retirement boundary, not
@@ -432,15 +449,17 @@ before admitting. If A is replaced by B and then C before B gets the files, B's
 released reads may finish but its detach state forbids both planning and dispatch.
 C still waits for any outstanding A barrier as well as its own reads.
 
-At `commit()`, establish #301's reaction baseline, then process deferred explicit
-results in their accepted order under its ordinary event rules. Effects that
-need loading enter the ordinary queue and retain ordinary precedence. Only after
-that drain and reaction processing may the first due check run; it also checks
-the settlement latch. An end-time change deferred from preparation must be seen
-before an end can be admitted from the initially loaded record.
+At `commit()`, install #301's transferred reaction points, or its logged fresh
+baselines on a mismatch/fallback. Reconcile eligible candidate observations and
+process deferred explicit results in their accepted order under the ordinary
+event rules. No cached reading is retimestamped as a commit-time observation.
+Effects that need loading enter the ordinary queue and retain ordinary precedence.
+Only after that drain and reaction processing may the first due check run; it
+also checks the settlement latch. A transferred reaction entry or an explicit
+result that changes a due source must precede admission from the initial record.
 
-At the same commitment point the predecessor stops **new** due admissions and
-follow-ons. A never-begun piece logs `this build detached before it began` and
+The predecessor stops **new** due admissions and follow-ons when it detaches,
+before the candidate commits. A never-begun piece logs `this build detached before it began` and
 writes no consumed marker. Due requests parked before application are rejected
 and logged; a detached due run's new `write` is refused before application too.
 An already-applied write/save can settle, but no parked request may wake later
@@ -518,6 +537,37 @@ Preserving that intent across replacement would require a different accepted-
 input or persistence hand-over contract; the settlement latch alone does not do
 it. The same limit applies to a snooze save queued in core before commitment
 but first issued to storage afterwards.
+
+### Due obligations do not transfer reading history
+
+The reaction snapshot is needed because independently polled builds can observe
+entries in different orders. Due work has a different source of authority: the
+kept record loaded after file hand-over. Its callback is derived from that data,
+not from the transition between two remembered readings. The successor already
+waits for predecessor settlement before admitting. It needs the detach receipt
+and retirement permit, but no map of old due moments, read times or attempts.
+
+Seeing or planning a moment does not mean it was performed. Even an actual
+attempt need not mean its ending succeeded or was kept. Copying that moment into
+the successor's suppression memory could lose required work: a mark-after-success
+end can fail, or its acknowledgement can be refused, leaving the same moment owed
+on disk. The successor must be allowed to attempt it after the settlement gate.
+Conversely, a saved consumed record owes nothing even if the predecessor once
+read that moment. A timestamped old description cannot replace either result.
+
+Thus attempt history remains mount-local. Reusing a source name and unchanged
+`due` does not suppress an obligation that its loaded data still describes.
+Changing `due` under the same kept-source name applies the candidate's callback
+to the loaded record and its existing shape rules; it does not trigger a
+reaction-style fresh baseline that discards the end. Renaming a kept source has
+the existing file-identity consequence, not a moment-history match. Persisted
+consumption or post-success acknowledgement remains the only cross-build
+completion evidence this design uses, with the failure/replay limits above.
+
+Both builds use the host's clock for read times, clock advancement and actual
+admission. Due work uses that shared time for `at` and lateness, not to decide
+which build's remembered description is newer. This transfers no extra due
+history and promises no exactly-once external completion.
 
 ### App quit is unannounced termination
 
@@ -730,6 +780,12 @@ Let `T = 2026-11-12T18:30:00.000Z`. `U` is the stored record
 `{ endsAt: T, ended: false }`; `E` is `{ endsAt: T, ended: true }`.
 The authoring consumption point is explicit in each case. Every host test uses
 temporary files and recording calls; software restart models no real install.
+In every push row, detach and its history reply precede the stated candidate
+commit; unless a reply is explicitly delayed, the fake clock need not advance
+between those ordered operations. Only fallback commits without a history
+reply, with its named fresh-baseline log. File reads and the settlement gate
+remain later, independent requirements. Reaction-cadence rows use seconds
+within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source.
 
 | Event                                | Starting data and clock                                                                      | Event and expected action / line                                                                                                                                                                                                                                          |
 | ------------------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -737,7 +793,12 @@ temporary files and recording calls; software restart models no real install.
 | Replug while waiting / open          | At T, piece waits on an ordinary group run, or end already dispatched with E in memory       | Preserve wait/run; no repeated wait line. Resolve blocker for one end, or settle existing end with no second call.                                                                                                                                                        |
 | Plugin restart                       | Persist U at 18:29; no due admission                                                         | Restart shell through emulated app at 18:31 with same profile/files. After commit, ownership and load: one end, began-late at 18:31 in full ISO form. Persist E; second restart at 18:32 makes no call.                                                                   |
 | Reinstall                            | Persist U at 18:29; old runs gone                                                            | Replace bundle fixture, retain profile files and mount at 18:31: one late end. Starting from E instead: none. A renamed profile is a different storage identity.                                                                                                          |
-| Push: waiting piece                  | U at T; ordinary run prevents first admission                                                | Commit at T+300 ms. Predecessor logs detached-before-begin and writes no due marker. Successor waits for kept reads and predecessor settlement, then may admit from U; accepted ordinary work keeps its grace.                                                            |
+| Push: waiting piece                  | U at T; ordinary run prevents first admission                                                | Detach before commit at T+300 ms: log detached-before-begin and write no due marker. Successor commits against reaction history but waits for kept reads and predecessor settlement before admitting from U.                                                              |
+| Push: reaction newer read            | A none at :00; B meeting at :20; detach/reply then commit :22                                | Meeting begins :10. B compares :20 against A's :00 and enters once; A enters zero. B's :50 and 11:01:20 polls add nothing. Due still waits for reads/settlement; no fresh-baseline warning.                                                                               |
+| Push: reaction stale read            | B none at :25; A enters meeting :30; detach/reply then commit :32                            | Meeting begins :27. Ignore B's :25 against A's :30. B polls :55 and 11:01:25 with the same meeting: no entry. Total one, in A. Do not retimestamp B's cached item at commit.                                                                                              |
+| Push: changed reaction read          | Same name, different source or derivation; B reads :20, commits :22                          | After detach reply, changed reading starts fresh and logs its name/reason. No reaction entry at baseline, even when the observed values equal. Due derives from its own kept record after gates, not the reaction reset.                                                  |
+| Push: renamed reaction               | New name, same reader; B reads meeting :20, commits :22                                      | Detach reply has no matching name. Start that reaction fresh with its named log, no baseline entry. Later real changes enter normally. Due source/file identity is unchanged by a reaction rename.                                                                        |
+| Push: detach reply missing           | B meeting :20; detach requested :22, reply unavailable                                       | Keep B uncommitted until failure or the existing deadline. Commit fresh with the named warning; ignore late history. Due still waits for retirement and kept reads. Fallback does not claim the old call settled.                                                         |
 | Push: blocker at file hand-over      | U at T; same-group ordinary run still open when successor reads finish                       | At ownership there is no successor due call; log its settling-work wait once. Let the old run settle at T+600 ms: permit then admits one late end. Repeat at its retirement abort boundary with the required interruption report.                                         |
 | Push: queued snooze loses its save   | U due at T; serial snooze accepted before commitment                                         | Run snooze in predecessor grace: memory moves to 18:40, save refuses. After settlement, successor loads old U and admits the 18:30 end late. Assert could-not-be-kept and began-late; this is the unsaved accepted-input limit.                                           |
 | Commit: deferred result before due   | U ready at 18:31; uncommitted run result changes endsAt to 18:40                             | Commit drains the deferred explicit result before the first due check. No 18:30 end starts; 18:40 stays scheduled. Repeat with the result queued on the kept read until file access arrives.                                                                              |
@@ -746,12 +807,12 @@ temporary files and recording calls; software restart models no real install.
 | Push: required follow-on dropped     | E saved; endFocus open with required restoreLights follow-on                                 | Commit at T+300 ms; endFocus works at T+600 ms. No interruption line. Assert restoreLights's exact detached-before-continuation line and no restoreLights call. Successor loads E and cannot recover that step.                                                           |
 | Push: end fails in grace             | Same durable E and open end                                                                  | Commit at T+300 ms, reject at T+600 ms. Eligible fields restore only in predecessor memory. Assert failure plus take-back-not-kept and could-not-be-kept. Successor loads E, not restored U, and makes no call. This is expectation-time consumption's loss limit.        |
 | Push: end outlasts grace             | Same durable E and open end                                                                  | Abort at existing deadline, logging grace interruption then rather than at commitment. Successor loads E and makes no call. Later outcomes start no effect/log.                                                                                                           |
-| Push: mark after success, fails      | Persisted U; no consuming expect; end dispatched at T                                        | Commit at T+300 ms; fail in grace. U remains stored. Successor waits for the predecessor-settlement permit and its kept reads before one late end. Failure logs no expected change; no marker needs restoration.                                                          |
+| Push: mark after success, fails      | Persisted U; no consuming expect; end dispatched at T                                        | Detach/reply then commit at T+300 ms; old end fails in grace. U remains stored. After kept reads and settlement, successor attempts T once despite the old attempt. No due history is copied; failure logs no expected change.                                            |
 | Push: mark after success, succeeds   | U persisted; external call open; no acknowledgement yet                                      | Commit then external success in grace attempts body's ended write. Refuse it before application, log refused write/failure as applicable. Successor loads U and repeats once, possibly repeating a successful undo. An acknowledgement follow-on is dropped, not started. |
-| Push: parked due write               | Dispatched due awaits a request not yet applied at T                                         | Commit at T+300 ms; reject/drop request then. It cannot apply after its blocker later clears. New writes refuse too. Process resulting run success/failure within grace, not a premature interruption line.                                                               |
+| Push: parked due write               | Dispatched due awaits an unapplied request at T                                              | At detach, before commit at T+300 ms, reject/drop the request. It cannot apply when its old blocker clears; new due writes refuse too. Process the old run within the existing grace, with no premature interruption line.                                                |
 | Push: file save already issued       | End dispatch at T; E save issued to storage and unresolved                                   | Commit. If issued save completes before ownership, successor sees E. If bounded disposal cuts it short, U may remain and successor can repeat; assert storage/lifecycle warning. World dispatch was already recorded.                                                     |
 | Push: save queued only in core       | Storage save with U in flight; consumed E is core-queued when end dispatches                 | Commit before core issues E. Finish the first save; E save refuses at released storage, logging could-not-be-kept. Successor loads U and admits a late end. Replay is from refused queued persistence, not a cut-short file save.                                         |
-| Refused push / uncommitted candidate | Predecessor U at 18:29; candidate committed:false                                            | Refuse candidate: no candidate perform/world; predecessor may end at T. Successful control commits reactions immediately; due waits for kept reads and predecessor settlement. Assert one reacting build across commitment.                                               |
+| Refused push / uncommitted candidate | Predecessor U at 18:29; candidate committed:false                                            | A candidate refused before detach performs nothing. A successful replacement waits for detach/history reply, then commits reactions. Due additionally waits for kept reads and predecessor settlement. Failed-reply fallback starts fresh, logged.                        |
 | Accepted serial input at push        | Ordinary press accepted before commitment, queued behind its predecessor; due piece pending  | Detach must not discard this explicit request or its result. In grace it starts/settles or is aborted with #301's log. Predecessor due remains disabled; ordinary refused persistence remains reported.                                                                   |
 | Explicit final stop                  | U and never-begun piece, or dispatched end at T                                              | Waiting piece logs stopped-before-begin. Open dispatch gets final-stop interruption and abort. No later due effect/line. This is not evidence of app-quit notification.                                                                                                   |
 | App quit: waiting                    | U persisted; at T group prevents admission                                                   | Abrupt loss at T+300 ms requires no final line. Relaunch 18:31: U gives one late end. Live behaviour beyond §5's observation remains unknown.                                                                                                                             |
@@ -762,8 +823,11 @@ temporary files and recording calls; software restart models no real install.
 Applying expected changes and synchronous world dispatch share one admission
 turn. Before admission a detached pending piece changed no due data; a call
 that throws synchronously gets failure handling. The push cases independently
-assert execution outcome, memory restoration, the file actually loaded and the
-predecessor-settlement permit. Repeat the queued-snooze case with a save queued
+assert detach-reply ordering, reaction starting points, execution outcome,
+memory restoration, the file loaded and the predecessor-settlement permit.
+Repeat the changed-reader row with the same source but a changed projection,
+and the same name but another source. Use fake clock ticks for the full
+30-second cadence; inspect both builds after the later polls, not a first match. Repeat the queued-snooze case with a save queued
 in core before commitment, not just a queued press starting afterwards. Repeat
 the dropped-required-follow-on case with restoreLights returned by the run,
 rather than declared with whenWorked; both must have the same named omission.
@@ -863,8 +927,10 @@ The same API acceptance must cover:
 - nextDue includes future due moments; equality/past dispatch at event end;
   advanceTo uses the endpoint. Wake/frame queries do not execute perform.
 - PR 365's MountOptions.committed defaults true; candidates use false and
-  commit at commitment, separately from file ownership. Extend its narrow
-  internal detach boundary for due work. Internal runtime control also carries
+  commit after the predecessor's detach/history reply or logged bounded
+  fallback, separately from file ownership. Extend the same early detach
+  boundary for due work; transfer no due-moment observation map. Internal runtime
+  control also carries
   the generation-scoped predecessor-settlement permit, initially closed for a
   replacement. It gates due admission only, not reactions, explicit input or
   commit itself, and exposes no authored deck member. The C1 host protocol must
@@ -895,13 +961,16 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | E. Integrate teaching and API evidence    | Cross-package checks and executable authoring examples cover late guards, no-op/restart, start settlement, both consumption strategies and recurrence. API reports, public docs, deck-kit pages and instrument entry agree with the fully composed feature. Body helpers have their own sentinel tests; no claim that test deck runs them.                                                                                                                                                                                                                                                                               | C1–D and applicable API/design/teaching acceptance                           |
 
 **C1 owns the first safe replacement boundary.** Alongside its initial due
-path it wires predecessor disablement at commitment, cancels never-begun pieces
-with `this build detached before it began`, and establishes the successor's
+path it wires predecessor disablement at detach before candidate commitment,
+cancels never-begun pieces with `this build detached before it began`, and
+establishes the successor's
 generation-scoped settlement latch. Its mounted-core/host-control proving test
-commits a replacement just before T, advances the old clock through T, and sees
-no predecessor admission; the successor sees no admission until both its read
-and the predecessor-settlement permit are ready. Ordinary successor input still
-starts while due waits. These use the production detach/readiness boundary,
+detaches the predecessor just before T and withholds its reply while advancing
+the old clock through T: there is no old due admission and the candidate stays
+uncommitted. After reply and candidate commit, no due admission occurs until
+both its kept read and predecessor-settlement permit are ready. Repeat with the
+logged missing-reply fallback, which must not grant that permit by itself.
+Ordinary successor input still starts while due waits. These use the production detach/readiness boundary,
 not a test-only way to fire due work. C1 also attributes save outcomes to due
 take-backs: fail a covering or coalesced save and assert the memory disposition
 plus the not-kept line, without changing write's public promise semantics.
@@ -981,7 +1050,10 @@ Limits that remain:
   success but permits duplicates when acknowledgement cannot be saved. A queued
   core save refused after commitment can replay even without a cut-short file
   write. Logs distinguish execution, in-memory restoration and failed storage.
-- Exactly one build reacts at a time. Successor due admission additionally waits
+- Successful pushes wait for the predecessor's detach reply before enabling
+  candidate reactions, so no pair reacts concurrently. Missing history starts
+  fresh with a log and no entry-continuity guarantee. Due work transfers no
+  reading history. Successor due admission additionally waits
   for predecessor settlement/retirement and its kept reads, without delaying
   ordinary successor input. A deadline abort cannot prove an external effect
   obeyed it. Refused predecessor persistence can still cause replay or let an

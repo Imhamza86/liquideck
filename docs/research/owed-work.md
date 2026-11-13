@@ -252,9 +252,10 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
   nothing is aborted, because nothing was waiting.
 
 [Due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
-separates commitment, kept reads and predecessor settlement. At commitment the
-predecessor stops admitting new due work, even if file hand-over is unfinished;
-its already-open runs settle within the existing grace. The committed successor
+separates detachment, commitment, kept reads and predecessor settlement. The
+predecessor stops admitting new due work when it detaches, before the candidate
+commits and even if file hand-over is unfinished. Its already-open runs settle
+within the existing grace. The committed successor
 admits due work only after its kept reads and predecessor-settlement permit are
 ready. A moment reached in that interval may be performed late by the successor
 from the record it loads. A refused candidate performs nothing. Kept changes
