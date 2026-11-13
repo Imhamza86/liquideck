@@ -29,8 +29,8 @@ export interface EmulatedAppOptions {
     readonly collapseInstallWait?: boolean;
     readonly now?: () => number;
     readonly profile: ProfileLayout;
-    readonly setTimer?: SetTimer;
     readonly switchDelayMs?: number;
+    readonly timer?: Timer;
     readonly violation?: (message: string) => void;
 }
 
@@ -75,10 +75,9 @@ export interface HostedDeck {
 
 // @public
 export interface HostOptions {
-    readonly elapsedNow?: () => number;
     readonly log: (line: string, cause?: unknown) => void;
     readonly now?: () => number;
-    readonly setTimer?: SetTimer;
+    readonly timer?: Timer;
     readonly world: World;
 }
 
@@ -125,9 +124,6 @@ export interface ProfilePage {
 }
 
 // @public
-export type SetTimer = (fire: () => void, ms: number) => () => void;
-
-// @public
 export interface SlotAppearance {
     readonly coordinates: SlotCoordinates | undefined;
     readonly deviceId: string;
@@ -162,5 +158,11 @@ export const SWITCH_DELAY_MS: {
     readonly shortest: 30;
     readonly longest: 123;
 };
+
+// @public
+export interface Timer {
+    readonly now: () => number;
+    readonly schedule: (fire: () => void, ms: number) => () => void;
+}
 
 ```

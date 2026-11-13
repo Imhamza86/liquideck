@@ -13,7 +13,7 @@
  * This is internal test infrastructure for `@liquideck/stream-deck-app`.
  */
 
-import { SWITCH_DELAY_MS, type PageRequest, type SetTimer } from "../src/index.js";
+import { SWITCH_DELAY_MS, type PageRequest, type Timer } from "../src/index.js";
 
 /**
  * A wall clock and its timers, moved only by the test.
@@ -21,8 +21,8 @@ import { SWITCH_DELAY_MS, type PageRequest, type SetTimer } from "../src/index.j
 export interface FakeTime {
   /** The wall clock, in milliseconds since the epoch. */
   readonly now: () => number;
-  /** Set a timer on this clock. */
-  readonly setTimer: SetTimer;
+  /** Elapsed time and scheduled callbacks, advanced together by this fixture. */
+  readonly timer: Timer;
   /** How many timers are set and not yet fired or cancelled. */
   readonly pending: () => number;
   /** Move the clock by `ms`, firing each timer at its moment, oldest moment first. */
@@ -58,17 +58,21 @@ export function fakeTime(): FakeTime {
     now = target;
   };
 
-  return {
+  const timer: Timer = {
     now: () => now,
-    setTimer(fire, ms) {
+    schedule(fire, ms) {
       order += 1;
-      const timer = { at: now + ms, order, fire };
-      timers.push(timer);
+      const waiting = { at: now + ms, order, fire };
+      timers.push(waiting);
       return () => {
-        const index = timers.indexOf(timer);
+        const index = timers.indexOf(waiting);
         if (index !== -1) timers.splice(index, 1);
       };
     },
+  };
+  return {
+    now: timer.now,
+    timer,
     pending: () => timers.length,
     advance,
     flush() {
@@ -89,7 +93,7 @@ export function nodeTime(): FakeTime {
   const time = fakeTime();
   return {
     ...time,
-    setTimer: (fire, ms) => time.setTimer(fire, Math.max(1, Math.trunc(ms))),
+    timer: { ...time.timer, schedule: (fire, ms) => time.timer.schedule(fire, Math.max(1, Math.trunc(ms))) },
     advance: (ms) => { time.advance(Math.trunc(ms)); },
   };
 }
@@ -105,7 +109,7 @@ export function nodeTime(): FakeTime {
  */
 export function earlyNodeTime(earlyBy: number): FakeTime {
   const time = nodeTime();
-  return { ...time, setTimer: (fire, ms) => time.setTimer(fire, Math.max(1, Math.trunc(ms) - earlyBy)) };
+  return { ...time, timer: { ...time.timer, schedule: (fire, ms) => time.timer.schedule(fire, Math.max(1, Math.trunc(ms) - earlyBy)) } };
 }
 
 /**

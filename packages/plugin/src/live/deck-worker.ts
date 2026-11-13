@@ -106,17 +106,20 @@ try {
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
-    // Hosting already accepts the timer seam. Observe completed draws here,
-    // without exposing a new public surface lifecycle or changing app timing.
-    setTimer(fire, ms) {
-      scheduleVersion += 1;
-      const timer = setTimeout(() => {
-        const waiters = [...frameWaiters];
-        frameWaiters.clear();
-        fire();
-        for (const done of waiters) done();
-      }, ms);
-      return () => { clearTimeout(timer); };
+    // A replay waits for its scheduled draw, while later animation and
+    // polling keep their ordinary timer lifecycle.
+    timer: {
+      now: () => performance.now(),
+      schedule(fire, ms) {
+        scheduleVersion += 1;
+        const handle = setTimeout(() => {
+          const waiters = [...frameWaiters];
+          frameWaiters.clear();
+          fire();
+          for (const done of waiters) done();
+        }, ms);
+        return () => { clearTimeout(handle); };
+      },
     },
     world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });

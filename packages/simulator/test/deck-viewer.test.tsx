@@ -29,7 +29,7 @@
  * @see https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events — the pointer events the viewer listens for
  * @see https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key — the key names it reads
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, dial, key, liveWorld, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
 
@@ -201,14 +201,17 @@ function fakeTime() {
   };
   return {
     now: () => now,
-    setTimer: (fire: () => void, ms: number): (() => void) => {
-      order += 1;
-      const timer = { at: now + ms, order, fire };
-      timers.push(timer);
-      return () => {
-        const index = timers.indexOf(timer);
-        if (index !== -1) timers.splice(index, 1);
-      };
+    timer: {
+      now: () => now,
+      schedule(fire: () => void, ms: number): () => void {
+        order += 1;
+        const waiting = { at: now + ms, order, fire };
+        timers.push(waiting);
+        return () => {
+          const index = timers.indexOf(waiting);
+          if (index !== -1) timers.splice(index, 1);
+        };
+      },
     },
     /** How far off each pending timer is, in ms. */
     delays: () => timers.map((timer) => timer.at - now),
@@ -264,8 +267,7 @@ function shown(deck: Deck, width = 1600, world: World = nowhere) {
   const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
     world,
     now: time.now,
-    elapsedNow: time.now,
-    setTimer: time.setTimer,
+    timer: time.timer,
     log: (line) => { logged.push(line); },
   });
   const elements = root.all();
@@ -618,4 +620,35 @@ describe("the deck viewer in a window narrower than the device", () => {
     viewer.stop();
     expect(doc.resizeListeners()).toBe(0);
   });
+});
+
+/** The viewer's native timer uses the same elapsed clock for scheduling and budget debt. */
+it("paces the viewer's production default on performance time through a wall-clock step", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.setSystemTime(0);
+  const elapsed = (): number => {
+    const moment = vi.getMockedSystemTime();
+    if (moment === null) throw new Error("The native timer clock must be hand-driven");
+    return moment.getTime();
+  };
+  vi.spyOn(performance, "now").mockImplementation(() => elapsed());
+  let offset = 0;
+  const doc = new FakeDocument();
+  doc.documentElement.clientWidth = 1600;
+  const root = doc.createElement("main");
+  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, counterKey())])] });
+  const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { world: nowhere, now: () => 1800000000000 + elapsed() + offset });
+  try {
+    vi.advanceTimersByTime(10);
+    const control = root.all().find(e => e.dataset["row"] === "0" && e.dataset["column"] === "0");
+    if (control === undefined) throw new Error("The counter key must be installed");
+    expect(textOn(control)).toBe("0");
+    offset = 5000;
+    control.fire("pointerdown", { pointerId: 7 }); control.fire("pointerup", { pointerId: 7 });
+    // Installation sends 42 images; that debt cannot drain before +78 ms.
+    vi.advanceTimersByTime(67);
+    expect(textOn(control)).toBe("0");
+    vi.advanceTimersByTime(13);
+    expect(textOn(control)).toBe("1");
+  } finally { viewer.stop(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });

@@ -7,7 +7,7 @@
  * SDK settlement is separately owned: a slow promise consumes no additional
  * capacity and cannot prevent later transmissions or queue shutdown.
  */
-import type { SetTimer, StreamDeckApp } from "@liquideck/stream-deck-app";
+import type { StreamDeckApp, Timer } from "@liquideck/stream-deck-app";
 
 import { command, type AppCommand } from "./protocol.js";
 
@@ -44,14 +44,12 @@ interface Pending {
 export class Transmission {
   /** Only this fixed seam receives actual SDK calls; workers never receive its objects. */
   private readonly app: StreamDeckApp;
-  /** Capacity is measured on one monotonic clock across every worker generation. */
-  private readonly now: () => number;
-  /** The queue owns cancellation of every capacity wakeup on that clock. */
-  private readonly setTimer: SetTimer;
+  /** One elapsed clock and its capacity wake-ups span every worker generation. */
+  private readonly timer: Timer;
   /** Each target keeps at most one pending image; already-issued SDK promises are not queued work. */
   private readonly queued = new Map<string, Pending>();
   /** Earliest next image invocation on the monotonic transmission clock. */
-  private nextAt = 0;
+  private nextAt: number;
   /** At most one capacity wakeup belongs to this queue. */
   private cancel: (() => void) | undefined;
   /** Closing releases queued owners without pretending to cancel an issued SDK operation. */
@@ -61,22 +59,23 @@ export class Transmission {
    * Construct the relay's private transmission clock and output seam.
    *
    * @param app - The SDK seam that receives actual calls.
-   * @param now - Monotonic milliseconds, replaceable by a deterministic test clock.
-   * @param setTimer - Capacity wakeups on that same clock, each returning its cancellation.
+   * @param timer - Elapsed time and capacity wake-ups; left out, native performance time and timeouts.
    *
    * @internal
    */
   constructor(
     app: StreamDeckApp,
-    now: () => number = () => performance.now(),
-    setTimer: SetTimer = (fire, ms) => {
-      const timer = setTimeout(fire, ms);
-      return () => { clearTimeout(timer); };
+    timer: Timer = {
+      now: () => performance.now(),
+      schedule(fire, ms) {
+        const handle = setTimeout(fire, ms);
+        return () => { clearTimeout(handle); };
+      },
     },
   ) {
     this.app = app;
-    this.now = now;
-    this.setTimer = setTimer;
+    this.timer = timer;
+    this.nextAt = timer.now();
   }
 
   /**
@@ -124,13 +123,13 @@ export class Transmission {
       }
       // Native timers truncate fractional delays. Rounding upward preserves
       // capacity even for a sustained stream of single-image updates.
-      const wait = Math.ceil(this.nextAt - this.now());
+      const wait = Math.ceil(this.nextAt - this.timer.now());
       if (wait > 0) {
-        this.cancel = this.setTimer(() => { this.pump(); }, wait);
+        this.cancel = this.timer.schedule(() => { this.pump(); }, wait);
         return;
       }
       this.queued.delete(key);
-      this.nextAt = this.now() + IMAGE_INTERVAL_MS;
+      this.nextAt = this.timer.now() + IMAGE_INTERVAL_MS;
       try {
         void command(this.app, pending.output).then(
           () => { for (const waiter of pending.waiters) waiter.resolve(); },

@@ -1,6 +1,6 @@
 /** The stable relay paces actual image calls, independent of SDK settlement or deck generation. */
 import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
-import type { SetTimer, StreamDeckApp } from "@liquideck/stream-deck-app";
+import type { StreamDeckApp, Timer } from "@liquideck/stream-deck-app";
 import { expect, it } from "vitest";
 
 import type { AppCommand } from "../../src/live/protocol.js";
@@ -15,12 +15,15 @@ function barrier() {
 }
 
 /** Every timer runs at its scheduled moment; no wall-clock load can change these transmission assertions. */
-function fixture() {
-  let now = 0;
+function fixture(origin = 0) {
+  let now = origin;
   const timers = new Set<{ readonly at: number; readonly fire: () => void }>();
-  const setTimer: SetTimer = (fire, ms) => {
-    const timer = { at: now + ms, fire }; timers.add(timer);
-    return () => { timers.delete(timer); };
+  const timer: Timer = {
+    now: () => now,
+    schedule(fire, ms) {
+      const waiting = { at: now + ms, fire }; timers.add(waiting);
+      return () => { timers.delete(waiting); };
+    },
   };
   const sent: { readonly method: string; readonly slot: string; readonly image: string; readonly at: number }[] = [];
   const navigation: number[] = [];
@@ -36,7 +39,7 @@ function fixture() {
     alertSlot() { return Promise.resolve(); },
   };
   return {
-    transmission: new Transmission(app, () => now, setTimer), sent, navigation,
+    transmission: new Transmission(app, timer), sent, navigation,
     acknowledge(callback: (picture: string) => Promise<void>) { acknowledge = callback; },
     pending: () => timers.size,
     advance(ms: number) {
@@ -120,4 +123,19 @@ it("shutdown discards queued work and cancels its timer while retaining ownershi
   await p.transmission.send(output("later", "later"), () => true);
   p.advance(1_000);
   expect(p.sent.map(send => send.image)).toEqual(["first"]);
+});
+
+/** Elapsed time may start before zero without reserving nonexistent capacity. */
+it.each([-5000, 0, 5000])("transmits immediately at elapsed origin %i and paces the next image", async (origin) => {
+  const p = fixture(origin);
+  try {
+    const first = p.transmission.send(output("first", "first"), () => true);
+    expect(p.sent).toHaveLength(1);
+    const second = p.transmission.send(output("second", "second"), () => true);
+    p.advance(1);
+    expect(p.sent).toHaveLength(1);
+    p.advance(1);
+    expect(p.sent).toHaveLength(2);
+    await Promise.all([first, second]);
+  } finally { p.transmission.stop(); }
 });

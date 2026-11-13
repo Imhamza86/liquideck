@@ -75,7 +75,7 @@ import { BEAT_MS, IMAGES_PER_SECOND, type Control, type DeviceFacts, type DialNu
 
 import type { AppListeners, SlotCoordinates, SlotKind, StreamDeckApp } from "./app.js";
 import type { ProfileLayout } from "./profile-layout.js";
-import { hostTimer, type SetTimer } from "./timer.js";
+import { hostTimer, type Timer } from "./timer.js";
 
 /**
  * How long a page request takes to flip the device, in ms: the shortest and
@@ -191,12 +191,12 @@ export interface EmulatedAppOptions {
   /**
    * The wall clock, in milliseconds since the epoch. Defaults to `Date.now`.
    *
-   * Pass the same clock and timer as the hosted deck's `HostOptions`, or the
-   * backlog check measures a different time from the frames.
+   * Pass the same wall clock and timer as the hosted deck's `HostOptions`
+   * when driving the app and deck together.
    */
   readonly now?: () => number;
-  /** How the app's answers are scheduled. Defaults to the host's `setTimeout`. */
-  readonly setTimer?: SetTimer;
+  /** Elapsed time and scheduled app answers. Left out, native performance time and timeouts. */
+  readonly timer?: Timer;
   /**
    * How long each page request takes to flip the device, in ms, within
    * {@link SWITCH_DELAY_MS}. Defaults to the shortest seen. A delay outside
@@ -453,7 +453,7 @@ export function emulateWithInternals(options: EmulatedAppSettings): EmulatedAppI
 function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDeckApp; readonly internals: EmulatedAppInternals } {
   const { device } = options.profile;
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? hostTimer;
+  const timer = options.timer ?? hostTimer;
   const maxBacklogMs = options.maxBacklogMs ?? BEAT_MS;
   const delayOf = options.switchDelayMs ?? SWITCH_DELAY_MS.shortest;
   const violation =
@@ -649,7 +649,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
         throw new RangeError(`A switch delay of ${String(delay)} ms is outside the ${String(SWITCH_DELAY_MS.shortest)}–${String(SWITCH_DELAY_MS.longest)} ms seen.`);
       }
       pageRequests.push(request);
-      const cancel = setTimer(() => {
+      const cancel = timer.schedule(() => {
         pending.delete(cancel);
         flip(pageIndex);
       }, delay);
@@ -667,9 +667,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       installed = true;
       pluginOperations.push("install");
       const collapse = options.collapseInstallWait === true;
-      setTimer(() => {
+      timer.schedule(() => {
         requireListeners().deviceConnected();
-        setTimer(() => { flip(0); }, collapse ? 0 : INSTALL_SWITCH_MS);
+        timer.schedule(() => { flip(0); }, collapse ? 0 : INSTALL_SWITCH_MS);
       }, collapse ? 0 : INSTALL_CONNECT_MS);
     },
 
@@ -693,7 +693,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     tap(key, heldMs = 0) {
       app.keyDown(key);
       if (heldMs === 0) app.keyUp(key);
-      else setTimer(() => { app.keyUp(key); }, heldMs);
+      else timer.schedule(() => { app.keyUp(key); }, heldMs);
     },
 
     turn(dial, ticks) {

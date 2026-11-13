@@ -39,7 +39,7 @@ const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("b
 const GOOD_IMAGE = `data:image/svg+xml;base64,${SVG}`;
 
 /** How a test sets the emulation up, past the deck and the clock. */
-type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "setTimer">;
+type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "timer">;
 
 /**
  * An emulated app with a deck's profile on it, whose events are written
@@ -48,7 +48,7 @@ type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "setTimer">;
  */
 function recorded(deck: Deck = threePages(), setup: Setup = {}): { app: EmulatedAppInternals; time: FakeTime; events: string[] } {
   const time = fakeTime();
-  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, ...setup });
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, ...setup });
   const events: string[] = [];
   const names = new Map<string, string>();
   const nameOf = (slot: string) => names.get(slot) ?? slot;

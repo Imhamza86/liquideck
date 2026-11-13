@@ -409,7 +409,7 @@ export function Icon(props: {
  * whitespace, including non-breaking and ideographic spaces, and joins
  * adjacent words with one
  * ordinary space; without `scroll`, whitespace around the words is not
- * drawn. The text shrinks before it is cut: text needing more than `maxLines` even at the
+ * drawn. Without `scroll`, the text shrinks before it is cut: text needing more than `maxLines` even at the
  * smallest size is cut to that many lines, the last ending in `…`.
  * The label keeps its usual fitting in either mode.
  * @returns The words, for a key.

@@ -22,7 +22,7 @@
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
 import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   INSTALLED_MS,
@@ -89,7 +89,7 @@ function host(deck: Deck, setup: HostSetup = {}) {
   const app = emulateWithInternals({
     profile: profileLayout(describeDeck(setup.profileDeck ?? deck)),
     now: time.now,
-    setTimer: time.setTimer,
+    timer: time.timer,
     maxBacklogMs: setup.maxBacklogMs ?? 1_000,
     ...(setup.switchDelayMs === undefined ? {} : { switchDelayMs: setup.switchDelayMs }),
   });
@@ -99,8 +99,7 @@ function host(deck: Deck, setup: HostSetup = {}) {
     world: setup.world ?? world,
     log: (line, cause) => { logged.push(cause === undefined ? line : `${line}: ${cause instanceof Error ? cause.message : JSON.stringify(cause)}`); },
     now: setup.wallNow ?? time.now,
-    elapsedNow: time.now,
-    setTimer: time.setTimer,
+    timer: time.timer,
   });
   app.install();
   // Start ordinary behavior checks after the initial physical frame has had
@@ -643,8 +642,8 @@ it("shares the default whole-deck image budget with unused slices across a quick
   // Use the ordinary app seam's default throwing FIFO limit, never a relaxed
   // threshold. Both clocks share the same fixed moment and timed swipe.
   const time = fakeTime();
-  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, collapseInstallWait: true });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, elapsedNow: time.now, setTimer: time.setTimer });
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, collapseInstallWait: true });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer: time.timer });
   try {
     app.install();
     time.flush();
@@ -683,7 +682,7 @@ it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued bl
     showDevicePage() { throw new Error("No navigation expected"); },
     alertSlot() { return Promise.resolve(); },
   };
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, elapsedNow: time.now, setTimer: time.setTimer });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, timer: time.timer });
   if (events === undefined) throw new Error("Surface must listen");
   const valid: SlotAppearance = { slot: "key", kind: "key", deviceId: "device", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
   events.slotAppeared(valid);
@@ -906,7 +905,7 @@ describe("held-end wake-up cadence", () => {
   it.each([[1, 0.5, 0], [50, 25, 8]] as const)("caps held-end wake-ups for period %s and dwell %s at the frame rate", (period, dwell, imagesPerSecond) => {
     const clock = fakeTime();
     let fired = 0;
-    const time: FakeTime = { ...clock, setTimer: (fire, ms) => clock.setTimer(() => { fired += 1; fire(); }, ms) };
+    const time: FakeTime = { ...clock, timer: { ...clock.timer, schedule: (fire, ms) => clock.timer.schedule(() => { fired += 1; fire(); }, ms) } };
     const tree: Node = { type: "animate", period, dwell, translate: [[0, 0], [-100, 0]], children: [label("fast ends")] };
     const { app, hosted } = host(oneKey(key({ show: () => tree })), { time });
     const start = (Math.floor(time.now() / FRAME_MS) + 1) * FRAME_MS;
@@ -933,18 +932,21 @@ describe("late animation timers", () => {
     const stallBy = 2 * FRAME_MS + 10;
     const time: FakeTime = {
       ...clock,
-      setTimer: (fire, ms) => {
-        dueAt = clock.now() + ms;
-        let cancel = clock.setTimer(() => {
-          if (stallNext) {
-            stallNext = false;
-            cancel = clock.setTimer(() => { fired += 1; fire(); }, stallBy);
-          } else {
-            fired += 1;
-            fire();
-          }
-        }, ms);
-        return () => { cancel(); };
+      timer: {
+        ...clock.timer,
+        schedule(fire, ms) {
+          dueAt = clock.now() + ms;
+          let cancel = clock.timer.schedule(() => {
+            if (stallNext) {
+              stallNext = false;
+              cancel = clock.timer.schedule(() => { fired += 1; fire(); }, stallBy);
+            } else {
+              fired += 1;
+              fire();
+            }
+          }, ms);
+          return () => { cancel(); };
+        },
       },
     };
     const tree: Node = { type: "animate", period: 1000, rotate: [0, 360], children: [label("moving")] };
@@ -971,13 +973,13 @@ describe("late animation timers", () => {
 /** Wall-clock corrections must not postpone feedback until the former time returns. */
 describe("wall-clock step feedback", () => {
   it.each([
-    [-5000, true, 200], [-5000, false, 200], [-70, true, 200],
-    [-62, true, 200], [-137, true, 200], [70, true, 200], [-70, true, 1],
-  ] as const)("draws feedback within one frame after a %i ms step, with motion %s and a tap after %i ms", (step, moving, tapAfter) => {
+    [-5000, true, 200, 3], [-5000, false, 200, 0], [-70, true, 200, 4],
+    [-62, true, 200, 3], [-137, true, 200, 4], [70, true, 200, 3], [-70, true, 1, 0],
+  ] as const)("draws feedback within one frame after a %i ms step, with motion %s and a tap after %i ms", (step, moving, tapAfter, expectedCallbacks) => {
     const elapsed = fakeTime();
     let offset = 0;
     let callbacks = 0;
-    const timers: FakeTime = { ...elapsed, setTimer: (fire, ms) => elapsed.setTimer(() => { callbacks += 1; fire(); }, ms) };
+    const timers: FakeTime = { ...elapsed, timer: { ...elapsed.timer, schedule: (fire, ms) => elapsed.timer.schedule(() => { callbacks += 1; fire(); }, ms) } };
     const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
     const deck = defineDeck({
       device: STREAM_DECK_PLUS_XL,
@@ -987,6 +989,8 @@ describe("wall-clock step feedback", () => {
       ])],
     });
     const { app, hosted, time } = host(deck, { time: timers, wallNow: () => elapsed.now() + offset });
+    // A whole beat is also a frame line; host installation phase cannot affect this window.
+    time.advance(Math.ceil(time.now() / BEAT_MS) * BEAT_MS - time.now());
     const slot = app.slotAt({ kind: "key", row: 0, column: 1 });
     const image = app.imageAt(slot);
     const before = app.imageCommands.filter((command) => command.slot === slot).length;
@@ -994,10 +998,10 @@ describe("wall-clock step feedback", () => {
     const priorCallbacks = callbacks;
     offset = step;
     time.advance(tapAfter);
-    // The settled starting phase yields four timer callbacks in 200 ms,
-    // including re-arming after a backward step just under one frame.
+    // Counts follow a grid-aligned start and the re-gridded lines for each
+    // offset. They do not distinguish a small early draw from a re-arm.
     if (moving && tapAfter === 200) {
-      expect(callbacks - priorCallbacks).toBe(4);
+      expect(callbacks - priorCallbacks).toBe(expectedCallbacks);
     }
     app.tap({ row: 0, column: 1 });
     expect(hosted.deck.key(0, 1).texts).toEqual(["1"]);
@@ -1014,10 +1018,10 @@ describe("image budget across wall-clock steps", () => {
     const elapsed = fakeTime();
     let offset = 0;
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", []), page("b", [])] });
-    const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: elapsed.now, setTimer: elapsed.setTimer, collapseInstallWait: true });
+    const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: elapsed.now, timer: elapsed.timer, collapseInstallWait: true });
     const hosted = hostInspectableDeck(app, deck, {
       world: recording().world, log: () => undefined,
-      now: () => elapsed.now() + offset, elapsedNow: () => elapsed.now() - FAKE_TIME_START, setTimer: elapsed.setTimer,
+      now: () => elapsed.now() + offset, timer: { ...elapsed.timer, now: () => elapsed.now() - FAKE_TIME_START },
     });
     try {
       app.install();
@@ -1037,4 +1041,82 @@ describe("image budget across wall-clock steps", () => {
       hosted.stop();
     }
   });
+});
+
+/** A timer's elapsed origin cannot create debt before any image has been sent. */
+it.each([-5000, 0, 5000])("draws the first frame immediately with elapsed origin %i", (origin) => {
+  const time = fakeTime();
+  const deck = oneKey(key({ show: () => label("origin") }));
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, collapseInstallWait: true });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer: { ...time.timer, now: () => origin + time.now() - FAKE_TIME_START } });
+  try {
+    app.install();
+    time.flush();
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(10000);
+    expect(time.pending()).toBe(0);
+  } finally { hosted.stop(); }
+});
+
+/** Default host timers must pace output on performance time, not the wall clock. */
+it("uses the production timer's monotonic clock for its default budget", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.setSystemTime(0);
+  const elapsed = (): number => {
+    const moment = vi.getMockedSystemTime();
+    if (moment === null) throw new Error("The native timer clock must be hand-driven");
+    return moment.getTime();
+  };
+  vi.spyOn(performance, "now").mockImplementation(() => elapsed());
+  let offset = 0;
+  let events: AppListeners | undefined;
+  const images: string[] = [];
+  const app: StreamDeckApp = {
+    listen(next) { events = next; },
+    setKeyImage(_slot, image) { images.push(image); return Promise.resolve(); },
+    setSliceImage(_slot, image) { images.push(image); return Promise.resolve(); },
+    showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
+  };
+  const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+  const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: () => FAKE_TIME_START + elapsed() + offset });
+  try {
+    if (events === undefined) throw new Error("The host must listen before slots appear");
+    for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+      events.slotAppeared({ slot: `key-${String(row)}-${String(column)}`, kind: "key", deviceId: "device", pageIndex: 0, coordinates: { row, column } });
+    }
+    for (let column = 0; column < 6; column += 1) {
+      events.slotAppeared({ slot: `slice-${String(column)}`, kind: "dial", deviceId: "device", pageIndex: 0, coordinates: { row: 0, column } });
+    }
+    vi.advanceTimersByTime(0);
+    expect(images).toHaveLength(42);
+    offset = 5000;
+    events.keyDown("key-0-0"); events.keyUp("key-0-0");
+    // 42 images at 540/s leave debt through 77 ms even after the wall jumps.
+    vi.advanceTimersByTime(77);
+    expect(images).toHaveLength(42);
+    vi.advanceTimersByTime(1);
+    expect(images).toHaveLength(43);
+  } finally {
+    hosted.stop(); vi.restoreAllMocks(); vi.useRealTimers();
+  }
+});
+
+/** An armed line exactly one frame ahead is still owed before asking core for a frame. */
+it("does not sample a frame while its armed line is exactly one frame ahead", () => {
+  const elapsed = fakeTime();
+  let offset = 0;
+  const tree: Node = { type: "animate", period: 1000, rotate: [0, 360], children: [label("boundary")] };
+  const { hosted, time } = host(oneKey(key({ show: () => tree })), { time: elapsed, wallNow: () => elapsed.now() + offset });
+  time.advance(Math.ceil(time.now() / BEAT_MS) * BEAT_MS - time.now());
+  const frames = vi.spyOn(hosted.deck, "frame");
+  try {
+    // The next 62.5 ms target fires at +63 ms. Moving wall time back 63
+    // leaves exactly 62.5 ms until that target, not 62 or 63.
+    offset = -63;
+    time.advance(63);
+    expect(frames).not.toHaveBeenCalled();
+    time.advance(63);
+    expect(frames).toHaveBeenCalledTimes(1);
+  } finally { frames.mockRestore(); hosted.stop(); }
 });

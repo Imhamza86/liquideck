@@ -48,7 +48,7 @@
 import { controlId, describeDeck } from "@liquideck/core";
 import type { Control, Deck, DialNumber, World } from "@liquideck/core";
 import { emulateStreamDeckApp, hostDeck, profileLayout } from "@liquideck/stream-deck-app";
-import type { AppListeners, SetTimer, SlotAppearance, StreamDeckApp, SwipeDirection } from "@liquideck/stream-deck-app";
+import type { AppListeners, Timer, SlotAppearance, StreamDeckApp, SwipeDirection } from "@liquideck/stream-deck-app";
 
 /** The gap between keys and between dials, in CSS px. */
 const GAP = 16;
@@ -233,14 +233,8 @@ export interface DeckViewerOptions {
   readonly log?: (line: string, cause?: unknown) => void;
   /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
-  /** Monotonic milliseconds for image-budget pacing; a hand-driven timer supplies its elapsed clock. Defaults to `performance.now`. */
-  readonly elapsedNow?: () => number;
-  /**
-   * How the deck's frames, the app's answers and a batched turn are
-   * scheduled: call `fire` after `ms`, and return how to cancel. Defaults to
-   * `setTimeout`. A test hands in its own to drive time.
-   */
-  readonly setTimer?: SetTimer;
+  /** Elapsed time and scheduled work on one timer; left out, native performance time and timeouts. */
+  readonly timer?: Timer;
 }
 
 /**
@@ -280,12 +274,13 @@ interface StripDrag {
 export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer {
   const now = options.now ?? (() => Date.now());
   const log = options.log ?? ((line: string, cause?: unknown) => { console.error(line, cause); });
-  const setTimer: SetTimer =
-    options.setTimer ??
-    ((fire, ms) => {
+  const timer: Timer = options.timer ?? {
+    now: () => performance.now(),
+    schedule(fire, ms) {
       const handle = setTimeout(fire, ms);
       return () => { clearTimeout(handle); };
-    });
+    },
+  };
   const description = describeDeck(deck);
   const layout = profileLayout(description);
   const { device } = layout;
@@ -323,7 +318,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     }
   }
 
-  const app = emulateStreamDeckApp({ profile: layout, now, setTimer, collapseInstallWait: true, violation });
+  const app = emulateStreamDeckApp({ profile: layout, now, timer, collapseInstallWait: true, violation });
 
   /** Mark the page the device shows. */
   function deviceShows(page: string): void {
@@ -385,7 +380,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     },
   };
 
-  const hosted = hostDeck(watched, deck, { world: options.world, log, now, elapsedNow: options.elapsedNow ?? (() => performance.now()), setTimer });
+  const hosted = hostDeck(watched, deck, { world: options.world, log, now, timer });
 
   /**
    * Do something to the device as the user, once the device shows the deck:
@@ -537,7 +532,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     }
     const started: { ticks: number; cancel: () => void } = { ticks, cancel: () => undefined };
     gathering.set(dial, started);
-    started.cancel = setTimer(() => {
+    started.cancel = timer.schedule(() => {
       gathering.delete(dial);
       if (started.ticks !== 0) act("A dial turning", () => { app.turn(dial, started.ticks); });
     }, TURN_BATCH_MS);

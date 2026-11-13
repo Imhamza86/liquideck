@@ -412,7 +412,8 @@ The label rule is stated once: a key's label stays fitted and never
 scrolls. The motion description names `dwell`. In scrolling text, space,
 tab, line feed, vertical tab, form feed and carriage return collapse before
 fitting, drawing and projection. Other Unicode spaces stay in the drawn
-text; projection keeps its usual trimming at the edges. The testing
+text; projection trims any remaining whitespace, including non-breaking
+spaces, from the ends. The testing
 guidance explains why a whole parts-picture
 comparison is supplemented by a projection to prove motion, and why a deck
 test need not repeat the period computed from the overflow.

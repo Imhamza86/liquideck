@@ -39,7 +39,7 @@
 import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
-import { hostTimer, type SetTimer } from "./timer.js";
+import { hostTimer, type Timer } from "./timer.js";
 
 /**
  * How a deck is hosted.
@@ -60,17 +60,8 @@ export interface HostOptions {
   readonly log: (line: string, cause?: unknown) => void;
   /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
-  /**
-   * Monotonic milliseconds used only to drain the image budget, independent
-   * of wall-clock corrections. Defaults to `performance.now`. A hand-driven
-   * timer supplies an elapsed clock that advances with those timers.
-   */
-  readonly elapsedNow?: () => number;
-  /**
-   * How a frame is scheduled: call `fire` after `ms`, and return how to
-   * cancel. Defaults to `setTimeout`. A test hands in its own to drive time.
-   */
-  readonly setTimer?: SetTimer;
+  /** Elapsed time and frame wake-ups on one timer. Left out, native performance time and timeouts. */
+  readonly timer?: Timer;
 }
 
 /**
@@ -146,8 +137,8 @@ function controlOf(slot: SlotAppearance): Control | undefined {
  *
  * @param app - The Stream Deck app, real or emulated.
  * @param deck - The user project's deck.
- * @param options - The world, the log, and the wall clock, elapsed clock
- * and timer when not the real ones.
+ * @param options - The world, the log, and the wall clock and timer when
+ * not the real ones.
  * @returns The running deck, and how to stop it.
  * @throws Error with the deck's refusals, as {@link @liquideck/core#mountDeck}
  * lists them, before the app is listened to or anything is drawn.
@@ -168,15 +159,14 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
  *
  * @param app - The Stream Deck app, real or emulated.
  * @param deck - The user project's deck.
- * @param options - The world, the log, and the wall clock, elapsed clock
- * and timer when not the real ones.
+ * @param options - The world, the log, and the wall clock and timer when
+ * not the real ones.
  * @returns The running deck, how to stop it, and the mounted deck.
  * @throws Error with the deck's refusals, as `mountDeck` lists them.
  */
 export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): InspectableHostedDeck {
   const now = options.now ?? (() => Date.now());
-  const elapsedNow = options.elapsedNow ?? (() => performance.now());
-  const setTimer = options.setTimer ?? hostTimer;
+  const timer = options.timer ?? hostTimer;
   /** The control each visible slot stands for, by slot id. */
   const controls = new Map<string, Control>();
   /** The visible slot showing each control, by control id. */
@@ -186,7 +176,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   let cancel: (() => void) | undefined;
   let stopped = false;
   /** An elapsed-time deadline: a complete physical frame drains before another can start, regardless of wall-clock steps. */
-  let nextDrawAt = 0;
+  let nextDrawAt = timer.now();
 
   const running = mountDeck(deck, {
     at: new Date(now()),
@@ -220,7 +210,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // successive small frames cannot transmit faster than the shared rate.
     // Retain the requested frame line independently of the wall clock a
     // timeout observes: native callbacks can arrive just before that line.
-    cancel = setTimer(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - elapsedNow())));
+    cancel = timer.schedule(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - timer.now())));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -265,7 +255,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // transmission, including physical slots with no corresponding core frame.
     // Queue capacity drains in elapsed time, not deck time: a wall-clock
     // step must neither erase debt nor postpone feedback after it drains.
-    nextDrawAt = elapsedNow() + sentImages * 1_000 / IMAGES_PER_SECOND;
+    nextDrawAt = timer.now() + sentImages * 1_000 / IMAGES_PER_SECOND;
     // Use the observed wall clock's frame grid after stalls and clock
     // steps. Counting a fresh interval would drift; keeping an obsolete
     // armed line after a backward step would postpone drawing again.

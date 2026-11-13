@@ -1,22 +1,36 @@
 /**
- * Timers on the host's own clock.
- *
- * The surface and the emulated app both schedule work, and both run in Node
- * (the plugin, the tests) and in a browser (the simulator's page). Both
- * hosts provide `setTimeout` and `clearTimeout`, so that is all this uses.
+ * Elapsed time and scheduled work on one host. The surface spends image
+ * capacity on this clock; the app schedules its answers on the same timer.
+ * Deck moments remain on the separate wall clock.
  */
 
 /**
- * Call `fire` after `ms` milliseconds, and return how to cancel it.
+ * A timer with the elapsed clock its delays use. The clock is monotonic;
+ * its origin is arbitrary, including before zero. Image pacing measures
+ * differences between readings, never their distance from zero.
  *
- * A test hands in its own, to drive time.
+ * A hand-driven timer advances this clock when it runs scheduled work.
  *
  * @public
  */
-export type SetTimer = (fire: () => void, ms: number) => () => void;
+export interface Timer {
+  /** Elapsed milliseconds on this timer's clock, independent of wall-clock corrections. */
+  readonly now: () => number;
+  /**
+   * Run a callback after a delay on this clock.
+   *
+   * @param fire - The work to run once the delay has elapsed.
+   * @param ms - The delay in elapsed milliseconds.
+   * @returns How to cancel work that has not run yet.
+   */
+  readonly schedule: (fire: () => void, ms: number) => () => void;
+}
 
-/** The host's `setTimeout`, as a {@link SetTimer}. */
-export const hostTimer: SetTimer = (fire, ms) => {
-  const handle = setTimeout(fire, ms);
-  return () => { clearTimeout(handle); };
+/** Native elapsed time and timeouts for the Node or browser host. */
+export const hostTimer: Timer = {
+  now: () => performance.now(),
+  schedule(fire, ms) {
+    const handle = setTimeout(fire, ms);
+    return () => { clearTimeout(handle); };
+  },
 };
