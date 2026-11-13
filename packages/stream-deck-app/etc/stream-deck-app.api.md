@@ -92,6 +92,9 @@ export interface ImageCommand {
 export const INSTALLED_MS: number;
 
 // @public
+export const nativeTimer: Timer;
+
+// @public
 export const OBSERVED_DECLARATION: ProfileDeclaration;
 
 // @public

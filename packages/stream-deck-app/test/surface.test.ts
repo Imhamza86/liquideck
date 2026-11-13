@@ -88,7 +88,7 @@ function host(deck: Deck, setup: HostSetup = {}) {
   const time: FakeTime = setup.time ?? fakeTime();
   const app = emulateWithInternals({
     profile: profileLayout(describeDeck(setup.profileDeck ?? deck)),
-    now: time.now,
+    now: setup.wallNow ?? time.now,
     timer: time.timer,
     maxBacklogMs: setup.maxBacklogMs ?? 1_000,
     ...(setup.switchDelayMs === undefined ? {} : { switchDelayMs: setup.switchDelayMs }),
@@ -974,7 +974,7 @@ describe("late animation timers", () => {
 describe("wall-clock step feedback", () => {
   it.each([
     [-5000, true, 200, 3], [-5000, false, 200, 0], [-70, true, 200, 4],
-    [-62, true, 200, 3], [-137, true, 200, 4], [70, true, 200, 3], [-70, true, 1, 0],
+    [-62, true, 200, 3], [-64, true, 200, 4], [-137, true, 200, 4], [70, true, 200, 3], [-70, true, 1, 0],
   ] as const)("draws feedback within one frame after a %i ms step, with motion %s and a tap after %i ms", (step, moving, tapAfter, expectedCallbacks) => {
     const elapsed = fakeTime();
     let offset = 0;
@@ -1000,9 +1000,7 @@ describe("wall-clock step feedback", () => {
     time.advance(tapAfter);
     // Counts follow a grid-aligned start and the re-gridded lines for each
     // offset. They do not distinguish a small early draw from a re-arm.
-    if (moving && tapAfter === 200) {
-      expect(callbacks - priorCallbacks).toBe(expectedCallbacks);
-    }
+    expect(callbacks - priorCallbacks).toBe(expectedCallbacks);
     app.tap({ row: 0, column: 1 });
     expect(hosted.deck.key(0, 1).texts).toEqual(["1"]);
     time.advance(FRAME_MS);
@@ -1018,10 +1016,11 @@ describe("image budget across wall-clock steps", () => {
     const elapsed = fakeTime();
     let offset = 0;
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", []), page("b", [])] });
-    const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: elapsed.now, timer: elapsed.timer, collapseInstallWait: true });
+    const wallNow = () => elapsed.now() + offset;
+    const timer = { ...elapsed.timer, now: () => elapsed.now() - FAKE_TIME_START };
+    const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: wallNow, timer, collapseInstallWait: true });
     const hosted = hostInspectableDeck(app, deck, {
-      world: recording().world, log: () => undefined,
-      now: () => elapsed.now() + offset, timer: { ...elapsed.timer, now: () => elapsed.now() - FAKE_TIME_START },
+      world: recording().world, log: () => undefined, now: wallNow, timer,
     });
     try {
       app.install();
@@ -1044,43 +1043,42 @@ describe("image budget across wall-clock steps", () => {
 });
 
 /** A timer's elapsed origin cannot create debt before any image has been sent. */
-it.each([-5000, 0, 5000])("draws the first frame immediately with elapsed origin %i", (origin) => {
+it.each([-5000, 0, 5000])("paces feedback after the first frame with elapsed origin %i", (origin) => {
   const time = fakeTime();
-  const deck = oneKey(key({ show: () => label("origin") }));
-  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, collapseInstallWait: true });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer: { ...time.timer, now: () => origin + time.now() - FAKE_TIME_START } });
+  const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+  const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
+  const timer = { ...time.timer, now: () => origin + time.now() - FAKE_TIME_START };
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer, collapseInstallWait: true });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer });
   try {
-    app.install();
-    time.flush();
+    app.install(); time.flush();
     expect(app.imageCommands).toHaveLength(42);
-    time.advance(10000);
-    expect(time.pending()).toBe(0);
+    app.tap({ row: 0, column: 0 });
+    time.advance(77);
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(43);
+    expect(hosted.deck.key(0, 0).texts).toEqual(["1"]);
   } finally { hosted.stop(); }
 });
 
 /** Default host timers must pace output on performance time, not the wall clock. */
-it("uses the production timer's monotonic clock for its default budget", () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  vi.setSystemTime(0);
-  const elapsed = (): number => {
-    const moment = vi.getMockedSystemTime();
-    if (moment === null) throw new Error("The native timer clock must be hand-driven");
-    return moment.getTime();
-  };
-  vi.spyOn(performance, "now").mockImplementation(() => elapsed());
-  let offset = 0;
-  let events: AppListeners | undefined;
-  const images: string[] = [];
-  const app: StreamDeckApp = {
-    listen(next) { events = next; },
-    setKeyImage(_slot, image) { images.push(image); return Promise.resolve(); },
-    setSliceImage(_slot, image) { images.push(image); return Promise.resolve(); },
-    showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
-  };
-  const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
-  const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: () => FAKE_TIME_START + elapsed() + offset });
+it("uses the production timer's monotonic milliseconds for its default budget", () => {
+  let hosted: InspectableHostedDeck | undefined;
   try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    vi.setSystemTime(FAKE_TIME_START);
+    let events: AppListeners | undefined;
+    const images: string[] = [];
+    const app: StreamDeckApp = {
+      listen(next) { events = next; },
+      setKeyImage(_slot, image) { images.push(image); return Promise.resolve(); },
+      setSliceImage(_slot, image) { images.push(image); return Promise.resolve(); },
+      showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
+    };
+    const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+    const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
+    hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined });
     if (events === undefined) throw new Error("The host must listen before slots appear");
     for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
       events.slotAppeared({ slot: `key-${String(row)}-${String(column)}`, kind: "key", deviceId: "device", pageIndex: 0, coordinates: { row, column } });
@@ -1090,19 +1088,18 @@ it("uses the production timer's monotonic clock for its default budget", () => {
     }
     vi.advanceTimersByTime(0);
     expect(images).toHaveLength(42);
-    offset = 5000;
+    vi.advanceTimersByTime(20);
+    vi.setSystemTime(Date.now() + 5000);
     events.keyDown("key-0-0"); events.keyUp("key-0-0");
-    // 42 images at 540/s leave debt through 77 ms even after the wall jumps.
-    vi.advanceTimersByTime(77);
+    // 42 / 540 s rounds to 78 ms, including the 20 ms already elapsed.
+    vi.advanceTimersByTime(57);
     expect(images).toHaveLength(42);
     vi.advanceTimersByTime(1);
     expect(images).toHaveLength(43);
-  } finally {
-    hosted.stop(); vi.restoreAllMocks(); vi.useRealTimers();
-  }
+  } finally { hosted?.stop(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });
 
-/** An armed line exactly one frame ahead is still owed before asking core for a frame. */
+/** Pins core sampling work at the owed line; device images alone cannot distinguish an early empty sample. */
 it("does not sample a frame while its armed line is exactly one frame ahead", () => {
   const elapsed = fakeTime();
   let offset = 0;

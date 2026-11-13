@@ -17,8 +17,9 @@ import { hostDeck, type AppListeners, type HostedDeck, type StreamDeckApp } from
 import { routeConsole } from "../deck-console.js";
 import { loadDeckModule } from "../deck-module.js";
 import { keptFiles, keptFolder, type KeptFiles } from "./kept-files.js";
-import { userHome } from "./user-home.js";
 import { deliver, isWorkerStart, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
+import { replayTimer } from "./replay-timer.js";
+import { userHome } from "./user-home.js";
 
 if (parentPort === null) throw new Error("The deck runtime must run in a worker.");
 const port = parentPort;
@@ -106,21 +107,7 @@ try {
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
-    // A replay waits for its scheduled draw, while later animation and
-    // polling keep their ordinary timer lifecycle.
-    timer: {
-      now: () => performance.now(),
-      schedule(fire, ms) {
-        scheduleVersion += 1;
-        const handle = setTimeout(() => {
-          const waiters = [...frameWaiters];
-          frameWaiters.clear();
-          fire();
-          for (const done of waiters) done();
-        }, ms);
-        return () => { clearTimeout(handle); };
-      },
-    },
+    timer: replayTimer(frameWaiters, () => { scheduleVersion += 1; }),
     world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }

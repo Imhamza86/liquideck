@@ -48,7 +48,7 @@
 import { controlId, describeDeck } from "@liquideck/core";
 import type { Control, Deck, DialNumber, World } from "@liquideck/core";
 import { emulateStreamDeckApp, hostDeck, profileLayout } from "@liquideck/stream-deck-app";
-import type { AppListeners, Timer, SlotAppearance, StreamDeckApp, SwipeDirection } from "@liquideck/stream-deck-app";
+import { nativeTimer, type AppListeners, type SlotAppearance, type StreamDeckApp, type SwipeDirection, type Timer } from "@liquideck/stream-deck-app";
 
 /** The gap between keys and between dials, in CSS px. */
 const GAP = 16;
@@ -274,13 +274,7 @@ interface StripDrag {
 export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckViewerOptions): DeckViewer {
   const now = options.now ?? (() => Date.now());
   const log = options.log ?? ((line: string, cause?: unknown) => { console.error(line, cause); });
-  const timer: Timer = options.timer ?? {
-    now: () => performance.now(),
-    schedule(fire, ms) {
-      const handle = setTimeout(fire, ms);
-      return () => { clearTimeout(handle); };
-    },
-  };
+  const timer: Timer = options.timer ?? nativeTimer;
   const description = describeDeck(deck);
   const layout = profileLayout(description);
   const { device } = layout;

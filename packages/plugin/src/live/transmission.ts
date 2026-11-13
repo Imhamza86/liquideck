@@ -7,7 +7,7 @@
  * SDK settlement is separately owned: a slow promise consumes no additional
  * capacity and cannot prevent later transmissions or queue shutdown.
  */
-import type { StreamDeckApp, Timer } from "@liquideck/stream-deck-app";
+import { nativeTimer, type StreamDeckApp, type Timer } from "@liquideck/stream-deck-app";
 
 import { command, type AppCommand } from "./protocol.js";
 
@@ -65,13 +65,7 @@ export class Transmission {
    */
   constructor(
     app: StreamDeckApp,
-    timer: Timer = {
-      now: () => performance.now(),
-      schedule(fire, ms) {
-        const handle = setTimeout(fire, ms);
-        return () => { clearTimeout(handle); };
-      },
-    },
+    timer: Timer = nativeTimer,
   ) {
     this.app = app;
     this.timer = timer;

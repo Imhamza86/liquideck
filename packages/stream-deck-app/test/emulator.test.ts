@@ -44,11 +44,12 @@ type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "timer">;
 /**
  * An emulated app with a deck's profile on it, whose events are written
  * down as they come: `appear key r,c page`, `disappear key r,c`, `connect`,
- * `down key r,c`, `up key r,c`.
+ * `down key r,c`, `up key r,c`. The optional wall offset changes recorded
+ * moments without changing the elapsed timer.
  */
-function recorded(deck: Deck = threePages(), setup: Setup = {}): { app: EmulatedAppInternals; time: FakeTime; events: string[] } {
+function recorded(deck: Deck = threePages(), setup: Setup = {}, wallOffset: () => number = () => 0): { app: EmulatedAppInternals; time: FakeTime; events: string[] } {
   const time = fakeTime();
-  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, ...setup });
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: () => time.now() + wallOffset(), timer: time.timer, ...setup });
   const events: string[] = [];
   const names = new Map<string, string>();
   const nameOf = (slot: string) => names.get(slot) ?? slot;
@@ -407,4 +408,32 @@ it("plugin operations must name installs and restarts without retaining the life
   expect(app.installedProfile).toBe(profile);
   expect(app.slotAt({ kind: "key", row: 0, column: 0 })).toBe(slot);
   expect(events).toContain("appear key 0,0 0");
+});
+
+/** Queue capacity drains in elapsed time while wall moments can be corrected. */
+it.each([-300, 5000])("preserves FIFO debt across a shared wall-clock step of %i ms", async (step) => {
+  let offset = 0;
+  const violations: string[] = [];
+  const { app, time } = recorded(threePages(), { collapseInstallWait: true, violation: message => { violations.push(message); } }, () => offset);
+  app.install();
+  time.flush();
+  const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+  // The install frame's 42 images occupy 77.778 ms at the public 540/s rate.
+  for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+  expect(violations).toEqual([]);
+  offset = step;
+  if (step < 0) {
+    time.advance(78);
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(violations).toEqual([]);
+  } else {
+    // No elapsed time passed: 84 images owe 155.556 ms, so images 68–84
+    // exceed the unchanged 125 ms FIFO bound even after the wall jumps.
+    for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(violations).toHaveLength(17);
+    expect(violations.every(message => message.includes("frame budget"))).toBe(true);
+  }
+  // Page requests are wall moments, unlike the elapsed queue deadline.
+  await app.showDevicePage(app.deviceId, 1);
+  expect(app.pageRequests.at(-1)?.at).toBe(time.now() + offset);
 });

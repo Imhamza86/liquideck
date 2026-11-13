@@ -1,7 +1,7 @@
 /** The stable relay paces actual image calls, independent of SDK settlement or deck generation. */
 import { BEAT_MS, IMAGES_PER_SECOND } from "@liquideck/core";
 import type { StreamDeckApp, Timer } from "@liquideck/stream-deck-app";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type { AppCommand } from "../../src/live/protocol.js";
 import { Transmission } from "../../src/live/transmission.js";
@@ -138,4 +138,29 @@ it.each([-5000, 0, 5000])("transmits immediately at elapsed origin %i and paces 
     expect(p.sent).toHaveLength(2);
     await Promise.all([first, second]);
   } finally { p.transmission.stop(); }
+});
+
+/** Capacity already spent must drain on the native default's millisecond clock. */
+it("paces the production transmission default through a wall-clock correction", async () => {
+  let transmission: Transmission | undefined;
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    vi.setSystemTime(1800000000000);
+    const sent: string[] = [];
+    const app: StreamDeckApp = {
+      listen() { throw new Error("Transmission does not listen"); },
+      setKeyImage(_slot, picture) { sent.push(picture); return Promise.resolve(); },
+      setSliceImage: () => Promise.resolve(), showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
+    };
+    transmission = new Transmission(app);
+    await transmission.send(output("one", "one"), () => true);
+    vi.advanceTimersByTime(1);
+    vi.setSystemTime(Date.now() + 5000);
+    const second = transmission.send(output("two", "two"), () => true);
+    vi.advanceTimersByTime(0);
+    expect(sent).toEqual(["one"]);
+    vi.advanceTimersByTime(1);
+    expect(sent).toEqual(["one", "two"]);
+    await second;
+  } finally { transmission?.stop(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });

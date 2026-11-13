@@ -39,7 +39,7 @@
 import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
-import { hostTimer, type Timer } from "./timer.js";
+import { nativeTimer, type Timer } from "./timer.js";
 
 /**
  * How a deck is hosted.
@@ -60,7 +60,10 @@ export interface HostOptions {
   readonly log: (line: string, cause?: unknown) => void;
   /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
-  /** Elapsed time and frame wake-ups on one timer. Left out, native performance time and timeouts. */
+  /**
+   * Elapsed time and frame wake-ups on one timer. Left out, {@link nativeTimer}.
+   * To drive time, pass a hand-driven timer and a wall `now` that moves with it.
+   */
   readonly timer?: Timer;
 }
 
@@ -166,7 +169,7 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
  */
 export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): InspectableHostedDeck {
   const now = options.now ?? (() => Date.now());
-  const timer = options.timer ?? hostTimer;
+  const timer = options.timer ?? nativeTimer;
   /** The control each visible slot stands for, by slot id. */
   const controls = new Map<string, Control>();
   /** The visible slot showing each control, by control id. */

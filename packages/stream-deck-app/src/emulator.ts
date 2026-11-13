@@ -75,7 +75,7 @@ import { BEAT_MS, IMAGES_PER_SECOND, type Control, type DeviceFacts, type DialNu
 
 import type { AppListeners, SlotCoordinates, SlotKind, StreamDeckApp } from "./app.js";
 import type { ProfileLayout } from "./profile-layout.js";
-import { hostTimer, type Timer } from "./timer.js";
+import { nativeTimer, type Timer } from "./timer.js";
 
 /**
  * How long a page request takes to flip the device, in ms: the shortest and
@@ -189,13 +189,11 @@ export interface EmulatedAppOptions {
   /** The deck's profile, from {@link profileLayout}: the pages and slots the device shows. */
   readonly profile: ProfileLayout;
   /**
-   * The wall clock, in milliseconds since the epoch. Defaults to `Date.now`.
-   *
-   * Pass the same wall clock and timer as the hosted deck's `HostOptions`
-   * when driving the app and deck together.
+   * The wall clock for {@link PageRequest.at}, in milliseconds since the
+   * epoch. Defaults to `Date.now`. Image backlog and delays use `timer`.
    */
   readonly now?: () => number;
-  /** Elapsed time and scheduled app answers. Left out, native performance time and timeouts. */
+  /** Elapsed time for image backlog and scheduled app answers. Left out, {@link nativeTimer}. */
   readonly timer?: Timer;
   /**
    * How long each page request takes to flip the device, in ms, within
@@ -453,7 +451,7 @@ export function emulateWithInternals(options: EmulatedAppSettings): EmulatedAppI
 function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDeckApp; readonly internals: EmulatedAppInternals } {
   const { device } = options.profile;
   const now = options.now ?? (() => Date.now());
-  const timer = options.timer ?? hostTimer;
+  const timer = options.timer ?? nativeTimer;
   const maxBacklogMs = options.maxBacklogMs ?? BEAT_MS;
   const delayOf = options.switchDelayMs ?? SWITCH_DELAY_MS.shortest;
   const violation =
@@ -491,8 +489,8 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   /** The index of the profile page the device shows, or `undefined` while it shows none. */
   let shown: number | undefined;
   let nextSlot = 0;
-  /** When the modelled FIFO finishes the last image queued so far. */
-  let fifoFreeAt = 0;
+  /** Elapsed-clock deadline for the last queued image; wall corrections cannot drain or refill this queue. */
+  let fifoFreeAt = timer.now();
 
   function requireListeners(): AppListeners {
     if (listeners === undefined) {
@@ -529,7 +527,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       violation(`${command} for ${slot} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`);
       return Promise.resolve();
     }
-    const current = now();
+    const current = timer.now();
     fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {
