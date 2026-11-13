@@ -35,7 +35,7 @@ export function keptViolations(schema: ObjectSchema, value: unknown): readonly s
 function checkRecords(schema: DataSchema, value: unknown, path: string, violations: string[]): void {
   if (schema.type === "object") {
     if (!isPlainRecord(value)) {
-      violations.push(`${path}: expected a plain object`);
+      violations.push(`${path}: kept data must be plain data matching its shape (plain objects, lists of plain objects, strings, finite numbers, booleans and valid Dates; optional fields may be absent or undefined); a non-plain object such as a class instance was given`);
       return;
     }
     for (const [field, property] of Object.entries(schema.properties)) {

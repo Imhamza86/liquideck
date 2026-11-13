@@ -9,8 +9,30 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { readKept } from "../src/kept-data.js";
+import { keptViolations, readKept } from "../src/kept-data.js";
 import { schemaFor } from "../src/schema.js";
+
+describe("the kept plain-data contract", () => {
+  it("names the nested path, supported data and refused class instance", () => {
+    /** This record-shaped instance has identity that JSON cannot retain. */
+    class Detail {
+      readonly count = 1;
+    }
+    const schema = schemaFor({ detail: { count: "integer" } });
+    expect(keptViolations(schema, { detail: new Detail() })).toEqual([
+      "$.detail: kept data must be plain data matching its shape (plain objects, lists of plain objects, strings, finite numbers, booleans and valid Dates; optional fields may be absent or undefined); a non-plain object such as a class instance was given",
+    ]);
+  });
+
+  it("accepts the stated values, including Dates and absent or undefined optional fields", () => {
+    const schema = schemaFor({ record: { count: "integer" }, rows: [{ label: "string" }], text: "string", ratio: "number", on: "boolean", at: "date", "optional?": "string" });
+    const record = { count: 1 };
+    Object.setPrototypeOf(record, null);
+    const data = { record, rows: [{ label: "one" }], text: "plain", ratio: 1.5, on: true, at: new Date("2026-11-02T11:05:00Z") };
+    expect(keptViolations(schema, data)).toEqual([]);
+    expect(keptViolations(schema, { ...data, optional: undefined })).toEqual([]);
+  });
+});
 
 describe("readKept", () => {
   it("turns a date nested in an object into a Date", () => {

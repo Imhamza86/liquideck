@@ -498,9 +498,11 @@ typed as its values and a table keyed by it needs no cast.
 
 **A kept source** is `defineKeptSource({ name, shape, initial })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
-secrets. Its records are plain objects, including nested records and list
-items: `initial`, a patch and a run's `write` refuse class instances rather
-than silently changing what they mean. Date fields remain Dates.
+secrets. Kept data is plain data matching its shape: plain objects, lists
+of plain objects, strings, finite numbers, booleans and valid Dates;
+optional fields may be absent or undefined. In record positions,
+`initial`, a patch and a run's `write` refuse class instances rather than
+silently changing what they mean.
 
 For a kept source `{ ended: false, extra: 0 }`, `end` sets `ended: true` and
 `annotate` applies `{ ...data, extra: 7 }`. The expected change is kept at

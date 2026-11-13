@@ -64,6 +64,8 @@ group, and treats a nested object as one field. A run's own write ends
 its take-back; the installed declarations give the comparison details.
 Kept records refuse class instances in initial data, patches and writes,
 including nested records and list items, while Date fields remain Dates.
+The opening defines plain kept data, including the allowed lists, scalar
+values and Dates, before explaining the class refusal.
 
 The teaching explains that an earlier failure can undo an equal later
 successful write: an annotation patch carries the same ended value as a

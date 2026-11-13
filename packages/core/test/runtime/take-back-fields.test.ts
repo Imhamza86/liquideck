@@ -11,6 +11,9 @@ import { MONDAY, flush, label, oneKey, onePage, recordingWorld } from "./helpers
 /** Independent fields let annotation succeed while ending remains pending. */
 const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
 
+/** The refusal explains the allowed data and rejected object category without printing its contents. */
+const PLAIN_DATA_REFUSAL = "kept data must be plain data matching its shape (plain objects, lists of plain objects, strings, finite numbers, booleans and valid Dates; optional fields may be absent or undefined); a non-plain object such as a class instance was given";
+
 /** Each press records a run whose outcome the test controls. */
 const { end, annotate, reopen } = defineActions({
   end: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
@@ -281,7 +284,7 @@ describe("a failed press's top-level take-back", () => {
     await flush();
     expect(recording.runs.map(({ request }) => request.action)).toEqual(laterWrite ? ["update"] : []);
     expect(running.read(work)).toMatchObject({ value: { ended: false, extra: laterWrite ? 7 : 0 }, expected: false });
-    expect(logs).toEqual(["finish was not performed: work: a write outside its shape was refused: $: expected a plain object"]);
+    expect(logs).toEqual([`finish was not performed: work: a write outside its shape was refused: $: ${PLAIN_DATA_REFUSAL}`]);
   });
 
   it("refuses a class replacement while an earlier end remains open", async () => {
@@ -303,15 +306,15 @@ describe("a failed press's top-level take-back", () => {
   });
 
   it("refuses a class initial value rather than silently changing what a key can read", () => {
-    expect(() => defineKeptSource({ name: "entry", shape: { ended: "boolean", extra: "integer" }, initial: new Entry(false, 0) })).toThrow(/initial value outside its shape: \$: expected a plain object/);
+    expect(() => defineKeptSource({ name: "entry", shape: { ended: "boolean", extra: "integer" }, initial: new Entry(false, 0) })).toThrow(`initial value outside its shape: $: ${PLAIN_DATA_REFUSAL}`);
   });
 
   it("refuses a class inside an initial nested record", () => {
-    expect(() => defineKeptSource({ name: "nested", shape: { entry: { ended: "boolean", extra: "integer" } }, initial: { entry: new Entry(false, 0) } })).toThrow(/\$\.entry: expected a plain object/);
+    expect(() => defineKeptSource({ name: "nested", shape: { entry: { ended: "boolean", extra: "integer" } }, initial: { entry: new Entry(false, 0) } })).toThrow(`$.entry: ${PLAIN_DATA_REFUSAL}`);
   });
 
   it("refuses a class inside an initial list item", () => {
-    expect(() => defineKeptSource({ name: "listed", shape: { entries: [{ ended: "boolean", extra: "integer" }] }, initial: { entries: [new Entry(false, 0)] } })).toThrow(/\$\.entries\[0\]: expected a plain object/);
+    expect(() => defineKeptSource({ name: "listed", shape: { entries: [{ ended: "boolean", extra: "integer" }] }, initial: { entries: [new Entry(false, 0)] } })).toThrow(`$.entries[0]: ${PLAIN_DATA_REFUSAL}`);
   });
 
   it("refuses class data from a run's write, keeping the original reading and saved file", async () => {
@@ -324,7 +327,7 @@ describe("a failed press's top-level take-back", () => {
     expect(recording.runs).toHaveLength(1);
     const context = recording.runs[0]?.request.context;
     if (context === undefined) throw new Error("The update run must have started.");
-    await expect(context.write(work, () => new Entry(true, 7))).rejects.toThrow("$: expected a plain object");
+    await expect(context.write(work, () => new Entry(true, 7))).rejects.toThrow(`$: ${PLAIN_DATA_REFUSAL}`);
     expect(running.read(work).value).toStrictEqual({ ended: false, extra: 0 });
     expect(recording.saves).toEqual([]);
   });

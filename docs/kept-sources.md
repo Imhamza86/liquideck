@@ -55,11 +55,13 @@ by their time, arrays by their elements, and plain objects by their keys
 and values. Fields that must change together, such as `running` and
 `startedAt`, belong in one nested object so they are restored together.
 
-Kept records must be ordinary or null-prototype objects, including nested
-records and items in a list. A class instance in `initial`, a patch or a
-run's `write` is refused as outside the shape. Silently flattening it would
-change what a key can observe through `instanceof` or a method. Date fields
-remain Dates; lists remain lists. A take-back preserves a current record's
+Kept data is plain data matching its shape: plain objects, lists of plain
+objects, strings, finite numbers, booleans and valid Dates; optional fields
+may be absent or undefined. Plain objects may be ordinary or have a null
+prototype. A class instance in a record position in `initial`, a patch or
+a run's `write` is refused as outside the shape, including nested records
+and list items. Silently flattening it would change what a key can observe
+through `instanceof` or a method. A take-back preserves a current record's
 null prototype. Data loaded from JSON is rebuilt as ordinary records.
 
 A run's own write to a source ends its take-back of that source. Stopping
