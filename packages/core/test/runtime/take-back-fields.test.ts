@@ -12,7 +12,7 @@ import { MONDAY, flush, label, oneKey, onePage, recordingWorld } from "./helpers
 const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
 
 /** The refusal explains the allowed data and rejected object category without printing its contents. */
-const PLAIN_DATA_REFUSAL = "kept data must be plain data matching its shape (plain objects, lists of plain objects, strings, finite numbers, booleans and valid Dates; optional fields may be absent or undefined); a non-plain object such as a class instance was given";
+const PLAIN_DATA_REFUSAL = "kept data must be plain data matching its shape (plain objects with enumerable string data fields, dense ordinary lists of plain objects, strings, finite numbers other than negative zero, booleans and valid ordinary Dates without attached fields; optional fields may be absent or undefined); a non-plain object such as a class instance was given";
 
 /** Each press records a run whose outcome the test controls. */
 const { end, annotate, reopen } = defineActions({
@@ -337,30 +337,84 @@ describe("a failed press's top-level take-back", () => {
     const { replace } = defineActions({ replace: action(() => undefined, { expect: () => nested.patch(() => ({ entry: new Entry(true, 7) })) }) });
     const deck = oneKey(key({ read: (view) => view.data(nested).value?.entry, show: (value) => label(value instanceof Entry ? "instance" : "plain") }));
     const recording = recordingWorld();
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: () => undefined });
+    const logs: string[] = [];
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     await flush();
     running.perform(replace());
     await flush();
     expect(running.key(0, 0).texts).toEqual(["plain"]);
     expect(recording.runs).toEqual([]);
     expect(running.read(nested).value).toStrictEqual({ entry: { ended: false, extra: 0 } });
+    expect(logs).toEqual([`replace was not performed: nested: a write outside its shape was refused: $.entry: ${PLAIN_DATA_REFUSAL}`]);
+  });
+
+  it("refuses a class list item from a press before running it", async () => {
+    const listed = defineKeptSource({ name: "listed", shape: { rows: [{ ended: "boolean", extra: "integer" }] }, initial: { rows: [] } });
+    const { add } = defineActions({ add: action(() => undefined, { expect: () => listed.patch(() => ({ rows: [new Entry(true, 5)] })) }) });
+    const recording = recordingWorld();
+    const logs: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    running.read(listed);
+    await flush();
+    running.perform(add());
+    await flush();
+    expect(recording.runs).toEqual([]);
+    expect(recording.saves).toEqual([]);
+    expect(running.read(listed).value).toEqual({ rows: [] });
+    expect(logs).toEqual([`add was not performed: listed: a write outside its shape was refused: $.rows[0]: ${PLAIN_DATA_REFUSAL}`]);
+  });
+
+  it.each(["nested", "list"] as const)("refuses a class in a run write's %s position", async (position) => {
+    const combined = defineKeptSource({ name: "combined", shape: { entry: { ended: "boolean", extra: "integer" }, rows: [{ ended: "boolean", extra: "integer" }] }, initial: { entry: { ended: false, extra: 0 }, rows: [] } });
+    const { update } = defineActions({ update: action(() => undefined) });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    running.read(combined);
+    await flush();
+    running.perform(update());
+    const context = recording.runs[0]?.request.context;
+    if (context === undefined) throw new Error("The update run must be open.");
+    await expect(context.write(combined, (data) => position === "nested" ? { ...data, entry: new Entry(true, 5) } : { ...data, rows: [new Entry(true, 5)] })).rejects.toThrow(`${position === "nested" ? "$.entry" : "$.rows[0]"}: ${PLAIN_DATA_REFUSAL}`);
+    expect(recording.saves).toEqual([]);
+    expect(running.read(combined).value).toEqual({ entry: { ended: false, extra: 0 }, rows: [] });
+  });
+
+  it("refuses an invalid Date at the kept press without starting or saving it", async () => {
+    const dated = defineKeptSource({ name: "dated", shape: { at: "date" }, initial: { at: new Date(MONDAY) } });
+    const { invalidDate } = defineActions({ invalidDate: action(() => undefined, { expect: () => dated.patch(() => ({ at: new Date("nope") })) }) });
+    const recording = recordingWorld();
+    const logs: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    running.read(dated);
+    await flush();
+    running.perform(invalidDate());
+    await flush();
+    expect(recording.runs).toEqual([]);
+    expect(recording.saves).toEqual([]);
+    expect(running.read(dated).value).toEqual({ at: MONDAY });
+    expect(logs).toEqual(["invalidDate was not performed: dated: a write outside its shape was refused: $.at: expected a date, got Date(invalid)"]);
   });
 
   it.each([false, true])("a refused class seed leaves the same field take-back with a restart %s", async (restart) => {
-    const { seed } = defineActions({ seed: action(() => undefined, { expect: () => work.patch(() => new Entry(false, 0)) }) });
+    const { seed } = defineActions({ seed: action(() => undefined, { expect: () => work.patch(() => new Entry(true, 5)) }) });
     const recording = recordingWorld();
-    let running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const logs: string[] = [];
+    let running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(work);
     await flush();
     running.perform(seed());
-    recording.runs.find(({ request }) => request.action === "seed")?.work();
     await flush();
+    expect(recording.saves).toEqual([]);
+    expect(recording.runs).toEqual([]);
+    expect(logs).toEqual([`seed was not performed: work: a write outside its shape was refused: $: ${PLAIN_DATA_REFUSAL}`]);
     if (restart) {
       running.stop();
       running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
       running.read(work);
       await flush();
     }
+    expect(recording.keptReads.get("work")).toBe(restart ? 2 : 1);
+    expect(running.read(work).value).toStrictEqual({ ended: false, extra: 0 });
     running.perform(end());
     running.perform(annotate(7));
     recording.runs.find(({ request }) => request.action === "annotate")?.work();

@@ -1,0 +1,156 @@
+/**
+ * Kept values must keep their data meaning after JSON storage. Lists have
+ * present record items, records have inert string fields, Dates have their
+ * ordinary prototype, and numeric values retain their sign on reload.
+ */
+import { describe, expect, it } from "vitest";
+
+import { keptViolations, readKept } from "../src/kept-data.js";
+import { schemaFor, schemaViolations } from "../src/schema.js";
+
+/** One simple list contract makes missing items and skipped checks visible. */
+const rowsSchema = schemaFor({ rows: [{ n: "integer" }] });
+
+/** The plain-data refusal identifies the path without dumping the rejected value. */
+function expectPlainRefusal(violations: readonly string[], path: string): void {
+  expect(violations.some((line) => line.startsWith(`${path}: kept data must be plain data`))).toBe(true);
+}
+
+describe("kept lists", () => {
+  it.each([false, true])("refuses missing list items with an earlier populated item %s", (populated) => {
+    const rows = new Array<{ n: number }>(populated ? 2 : 1);
+    if (populated) rows[0] = { n: 1 };
+    expectPlainRefusal(keptViolations(rowsSchema, { rows }), `$.rows[${populated ? "1" : "0"}]`);
+  });
+
+  it("checks missing items in the general schema walker too", () => {
+    const rows = new Array<{ n: number }>(1);
+    expect(schemaViolations(rowsSchema, { rows })).toEqual(["$.rows[0]: expected an object, got undefined"]);
+  });
+
+  it("refuses an Array subclass even when all items fit", () => {
+    class Rows extends Array<{ n: number }> {}
+    const rows = new Rows();
+    rows.push({ n: 1 });
+    expectPlainRefusal(keptViolations(rowsSchema, { rows }), "$.rows");
+  });
+
+  it("does not let an overridden forEach hide an invalid item from schema validation", () => {
+    /** A caller-provided iterator must not decide what gets validated. */
+    class Rows extends Array<{ n: number }> {
+      override forEach(): void { /* This iterator deliberately omits every element. */ }
+    }
+    const rows = new Rows();
+    rows.push({ n: 1.5 });
+    expect(schemaViolations(rowsSchema, { rows })).toEqual(["$.rows[0].n: expected an integer, got 1.5"]);
+  });
+
+  it("refuses an accessor item without calling it", () => {
+    let reads = 0;
+    const rows = [{ n: 1 }];
+    Object.defineProperty(rows, "0", { get: () => { reads += 1; return { n: 1 }; }, enumerable: true });
+    expectPlainRefusal(keptViolations(rowsSchema, { rows }), "$.rows[0]");
+    expect(reads).toBe(0);
+  });
+
+  it("refuses list metadata that JSON would drop", () => {
+    const rows = [{ n: 1 }];
+    Object.defineProperty(rows, Symbol("metadata"), { value: 2 });
+    expectPlainRefusal(keptViolations(rowsSchema, { rows }), "$.rows");
+  });
+});
+
+describe("kept record fields", () => {
+  const schema = schemaFor({ n: "integer" });
+
+  it("refuses getters without evaluating them", () => {
+    let reads = 0;
+    const data = Object.defineProperty({}, "n", { get: () => { reads += 1; return 1; }, enumerable: true });
+    expectPlainRefusal(keptViolations(schema, data), "$.n");
+    expect(reads).toBe(0);
+  });
+
+  it("refuses symbol-keyed fields", () => {
+    const data = { n: 1, [Symbol("metadata")]: 2 };
+    expectPlainRefusal(keptViolations(schema, data), "$");
+  });
+
+  it("refuses an optional setter field instead of treating it as absent data", () => {
+    const data = Object.defineProperty({}, "n", { set: () => undefined, enumerable: true });
+    expectPlainRefusal(keptViolations(schemaFor({ "n?": "integer" }), data), "$.n");
+  });
+
+  it("checks descriptors before diagnosing an unexpected field kind", () => {
+    let reads = 0;
+    const wrongKind = Object.defineProperty({}, "value", { get: () => { reads += 1; return 1; }, enumerable: true });
+    expectPlainRefusal(keptViolations(schema, { n: wrongKind }), "$.n.value");
+    expect(reads).toBe(0);
+  });
+
+  it("refuses a non-enumerable field instead of silently dropping it", () => {
+    const data = Object.defineProperty({}, "n", { value: 1 });
+    expectPlainRefusal(keptViolations(schemaFor({ "n?": "integer" }), data), "$.n");
+  });
+
+  it("accepts frozen data fields and null-prototype records", () => {
+    const data = { n: 1 };
+    Object.setPrototypeOf(data, null);
+    Object.freeze(data);
+    expect(keptViolations(schema, data)).toEqual([]);
+  });
+
+  it("refuses cycles before walking or encoding the data", () => {
+    const data: { n: number; loop?: unknown } = { n: 1 };
+    data.loop = data;
+    expectPlainRefusal(keptViolations(schema, data), "$.loop");
+  });
+});
+
+describe("kept Dates and numbers", () => {
+  it("refuses a Date subclass instead of losing its identity on reload", () => {
+    class Moment extends Date {}
+    expectPlainRefusal(keptViolations(schemaFor({ at: "date" }), { at: new Moment("2026-11-02T11:05Z") }), "$.at");
+  });
+
+  it("refuses metadata attached to a Date", () => {
+    const at = new Date("2026-11-02T11:05Z");
+    Object.defineProperty(at, Symbol("metadata"), { value: 1 });
+    expectPlainRefusal(keptViolations(schemaFor({ at: "date" }), { at }), "$.at");
+  });
+
+  it.each(["integer", "number"] as const)("refuses negative zero in a %s field and accepts positive zero", (kind) => {
+    const schema = schemaFor({ n: kind });
+    expectPlainRefusal(keptViolations(schema, { n: -0 }), "$.n");
+    expect(keptViolations(schema, { n: 0 })).toEqual([]);
+  });
+
+  it("accepts an ordinary valid frozen Date", () => {
+    const at = Object.freeze(new Date("2026-11-02T11:05Z"));
+    expect(keptViolations(schemaFor({ at: "date" }), { at })).toEqual([]);
+  });
+
+  it.each(["+010000-01-01T00:00:00.000Z", "-000001-01-01T00:00:00.000Z"])("preserves a native Date's extended ISO year %s", (iso) => {
+    const schema = schemaFor({ at: "date" });
+    const at = new Date(iso);
+    expect(keptViolations(schema, { at })).toEqual([]);
+    expect(readKept(schema, { at })).toEqual({ data: { at } });
+    expect(readKept(schema, { at: iso })).toEqual({ data: { at } });
+  });
+
+  it("checks raw loaded values before conversion can flatten a nested class", () => {
+    class Detail {
+      readonly n = 1;
+    }
+    const result = readKept(schemaFor({ detail: { n: "integer" } }), { detail: new Detail() });
+    expect(result).toHaveProperty("violations");
+    if (!("violations" in result)) throw new Error("A class must not become loaded plain data.");
+    expectPlainRefusal(result.violations, "$.detail");
+  });
+
+  it("does not turn a Date into an empty record when the shape expects an object", () => {
+    const result = readKept(schemaFor({}), new Date("2026-11-02T11:05Z"));
+    expect(result).toHaveProperty("violations");
+    if (!("violations" in result)) throw new Error("An object-shaped root cannot load a Date.");
+    expect(result.violations[0]).toContain("$: expected an object");
+  });
+});

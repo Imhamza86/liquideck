@@ -55,6 +55,16 @@ under [`grading/history/`](grading/history/) for historical validation only.
 Do not relabel, rerun or regrade historical results. Old X tags do not
 establish a current framework limitation.
 
+### Instrument change: 2026-11-13 — kept data before storage conversion
+
+Deck-kit describes the kept-data boundary before storage conversion:
+records have enumerable string data fields, lists are dense and use the
+built-in prototype, and Dates are ordinary valid Dates without attached
+fields. Class instances, holes, accessors, symbol keys and negative zero
+are refused. Frozen data fields and null-prototype records remain valid.
+Starting data follows the same rule, so a test cannot silently flatten a
+class to make it fit. Existing instruments and prior results are unchanged.
+
 ### Instrument change: 2026-11-12 — kept-source take-back
 
 The subject's deck-kit describes take-back by changed top-level fields

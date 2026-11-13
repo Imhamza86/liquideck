@@ -226,9 +226,12 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
       violations.push(`${path}: expected a list, got ${show(value)}`);
       return;
     }
-    value.forEach((item: unknown, index) => {
+    // Every index needs a value, even when a prototype supplies one for
+    // a hole. The caller's iteration methods never decide what is checked.
+    for (let index = 0; index < value.length; index += 1) {
+      const item: unknown = Object.hasOwn(value, index) ? value[index] : undefined;
       collectViolations(schema.items, item, `${path}[${String(index)}]`, violations);
-    });
+    }
     return;
   }
   if ("format" in schema) {

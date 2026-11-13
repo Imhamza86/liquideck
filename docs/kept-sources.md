@@ -55,14 +55,22 @@ by their time, arrays by their elements, and plain objects by their keys
 and values. Fields that must change together, such as `running` and
 `startedAt`, belong in one nested object so they are restored together.
 
-Kept data is plain data matching its shape: plain objects, lists of plain
-objects, strings, finite numbers, booleans and valid Dates; optional fields
-may be absent or undefined. Plain objects may be ordinary or have a null
-prototype. A class instance in a record position in `initial`, a patch or
-a run's `write` is refused as outside the shape, including nested records
-and list items. Silently flattening it would change what a key can observe
-through `instanceof` or a method. A take-back preserves a current record's
-null prototype. Data loaded from JSON is rebuilt as ordinary records.
+Kept data is plain data matching its shape: plain objects with enumerable
+string data fields, dense ordinary lists of plain objects, strings, finite
+numbers other than negative zero, booleans and valid ordinary Dates without
+attached fields; optional fields may be absent or undefined. Records may
+be ordinary or have a null prototype, and frozen data fields are allowed.
+
+Lists must contain every item and use the built-in Array prototype; Dates
+use the built-in Date prototype. Class instances, Array and Date subclasses,
+getters, setters, symbol keys and non-enumerable fields are refused before
+conversion. Lists and Dates cannot carry attached fields, and the data
+cannot contain cycles. Negative zero is refused because JSON reloads it as
+positive zero. These checks apply to `initial`, patches, run writes and
+test-deck starting data, including nested records and list items.
+
+A take-back preserves the current record's null prototype. Loaded data is
+rebuilt as ordinary records only after it has passed the plain-data check.
 
 A run's own write to a source ends its take-back of that source. Stopping
 the deck takes nothing back.
@@ -216,7 +224,9 @@ other. Each reload starts from `initial`.
 
 The test deck from `@liquideck/testing` also holds kept data in memory, one
 test deck at a time. `serving(source, data)` starts it as if `data` were
-kept, as after a restart. `serve` stands in for a write mid-run, through
+kept, as after a restart. The raw starting value is checked before storage
+conversion; a class or other unfit value starts the source at its `initial`
+and logs why, rather than being flattened to fit. `serve` stands in for a write mid-run, through
 the deck's own `write`. `fail` makes saving fail from then on, seen at the
 next save, until the next `serve`; before the deck first reads the kept
 source, it makes it unreadable. `read` sees what is kept.

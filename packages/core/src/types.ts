@@ -285,8 +285,11 @@ export interface KeptSource<Data> extends Source<Data> {
    * as `annotate` changing `extra`, outside that group.
    *
    * Kept records, including nested records and list items, must be ordinary
-   * or null-prototype objects. Class instances are refused as outside the
-   * shape; they are never silently converted. Date fields remain Dates.
+   * or null-prototype objects with enumerable string data fields. Lists
+   * are dense and use the built-in Array prototype; Dates use the built-in
+   * Date prototype without attached fields. Class instances, accessors,
+   * symbol keys, list holes and negative zero are refused before conversion.
+   * Frozen data fields are allowed. Date fields remain Dates.
    * Until the run works, fails, is superseded or writes this source,
    * readings are `expected`. Nothing is taken back when the deck stops.
    *
@@ -299,8 +302,8 @@ export interface KeptSource<Data> extends Source<Data> {
    * });
    * ```
    *
-   * If `change` throws or returns data outside the shape, including a class
-   * instance in a record position, the press is not
+   * If `change` throws or returns data outside the shape or plain-data
+   * rule, the press is not
    * performed: nothing is kept, no run starts, and the deck logs
    * `<action> was not performed: <kept source>: <why>`.
    *

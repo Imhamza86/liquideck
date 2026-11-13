@@ -311,12 +311,14 @@ export interface KeptSourceSpec<Shape extends DataShape> {
   /**
    * The data before anything has been kept, and what the deck starts from
    * when what was kept no longer fits `shape`: a stopped timer, no level
-   * saved. Kept data is plain data matching `shape`: plain objects, lists
-   * of plain objects, strings, finite numbers, booleans and valid Dates;
+   * saved. Kept data is plain data matching `shape`: plain objects with
+   * enumerable string data fields, dense ordinary lists of plain objects,
+   * strings, finite numbers other than negative zero, booleans and valid
+   * ordinary Dates without attached fields;
    * optional fields may be absent or undefined. Integer fields must hold
    * whole numbers. Plain objects may be ordinary or have a null prototype.
-   * Class instances in record positions are refused rather than stripped
-   * of their identity, including nested records and list items.
+   * Class instances, Array and Date subclasses, accessors and symbol keys
+   * are refused before any conversion, including nested records and list items.
    * `defineKeptSource` throws a RangeError otherwise.
    */
   readonly initial: DataOf<Shape>;

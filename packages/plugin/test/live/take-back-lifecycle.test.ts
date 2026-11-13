@@ -36,7 +36,7 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
 
 /**
  * A deck with independent end and annotation presses. End stays open until
- * the test creates its failure marker, or until the shell stops its build.
+ * the test creates its failure marker, another end aborts it, or the shell stops its build.
  * Build labels identify which worker produced an observed picture.
  */
 function deckSource(label: string, failure: string): string {
@@ -46,14 +46,19 @@ import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineKeptS
 
 /** Independent facts held by the deck across builds. */
 const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
-const { end, annotate } = defineActions({
+const { end } = defineActions({ exclusive: true }, {
   end: action(async (_: undefined, { signal }) => {
     while (!existsSync(${JSON.stringify(failure)}) && !signal.aborted) await new Promise((resolve) => setTimeout(resolve, 10));
-    if (signal.aborted) throw signal.reason;
+    if (signal.aborted) {
+      // The notice runs after rejection handlers, so a test observes
+      // the processed abort while this worker is still alive.
+      setTimeout(() => console.info("END_ABORT_PROCESSED"), 0);
+      throw signal.reason;
+    }
     throw new Error("ending failed");
   }, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
-  annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
 });
+const { annotate } = defineActions({ annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }) });
 const status = key({
   read: (view) => view.data(work),
   show: ({ value }) => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + " " + String(value?.ended) + " " + String(value?.extra)] }),
@@ -141,4 +146,18 @@ it("hands the open end and successful annotation to the successor without taking
   expect(pushed.code).toBe(0);
   await shows(running.app, "pushed true 7");
   await saved(p.dataFile, { ended: true, extra: 7 });
+}, 30_000);
+
+it("observes an aborted end rejecting while a replacement end remains kept", async () => {
+  const p = await project();
+  const running = await install(p, "live");
+  await shows(running.app, "live false 0");
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 1 });
+  await shows(running.app, "live true 7");
+  running.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(running.logs.some((line) => line.endsWith("END_ABORT_PROCESSED"))).toBe(true); });
+  await shows(running.app, "live true 7");
+  await saved(p.dataFile, { ended: true, extra: 7 });
+  expect(running.logs.filter((line) => line.includes("end failed"))).toEqual([]);
 }, 30_000);

@@ -58,8 +58,10 @@ export interface RunContext<Secret extends string> {
    * once the save has settled; a failed save leaves the value held and
    * the kept source stale, and does not reject. Every record in kept data,
    * including nested records and list items, must be ordinary or have a
-   * null prototype; a class instance is outside the shape. Date fields
-   * remain Dates. Writing the kept source
+   * null prototype with enumerable string data fields. Lists are dense,
+   * Dates use the built-in prototype without attached fields, and negative
+   * zero is refused. Class instances, accessors and symbol keys are outside
+   * the plain-data rule (see `KeptSource.patch`). Writing the kept source
    * ends the take-back of this run's own expected change to it. A
    * property, like `after`.
    *
@@ -157,8 +159,8 @@ export interface ActionOptions<Payload> {
    * written at the press instead. If the run fails or is superseded before
    * writing that source itself, changed top-level fields still equal to
    * what the press wrote are restored (see `KeptSource.patch`). Kept data
-   * contains plain records; a class instance in a record position refuses
-   * the press. Left out, the deck
+   * follows the plain-data rule; an invalid value refuses the press before
+   * its run starts. Left out, the deck
    * shows the world's data unchanged while the run is open.
    *
    * @param payload - What the action was called with.

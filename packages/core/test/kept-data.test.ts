@@ -20,7 +20,7 @@ describe("the kept plain-data contract", () => {
     }
     const schema = schemaFor({ detail: { count: "integer" } });
     expect(keptViolations(schema, { detail: new Detail() })).toEqual([
-      "$.detail: kept data must be plain data matching its shape (plain objects, lists of plain objects, strings, finite numbers, booleans and valid Dates; optional fields may be absent or undefined); a non-plain object such as a class instance was given",
+      "$.detail: kept data must be plain data matching its shape (plain objects with enumerable string data fields, dense ordinary lists of plain objects, strings, finite numbers other than negative zero, booleans and valid ordinary Dates without attached fields; optional fields may be absent or undefined); a non-plain object such as a class instance was given",
     ]);
   });
 

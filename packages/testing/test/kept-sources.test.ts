@@ -48,6 +48,20 @@ const timer = key({
 const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, timer)])] });
 
 describe("a kept source on the test deck (§7)", () => {
+  it.each(["serving", "unread serve"] as const)("checks %s data before a class can be flattened", async (how) => {
+    class Entry {
+      readonly ended = true;
+      readonly extra = 3;
+    }
+    const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
+    const running = await startDeck(deck, { at: AT, ...(how === "serving" ? { data: [serving(work, new Entry())] } : {}) });
+    if (how === "unread serve") await running.serve(work, new Entry());
+    expect((await running.read(work)).value).toEqual({ ended: false, extra: 0 });
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("work: what was kept does not fit its shape ($: kept data must be plain data");
+    expect(running.logged[0]).toContain("starting from its initial value");
+  });
+
   it("takes back a failed end while keeping a later annotation", async () => {
     const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
     const { end, annotate } = defineActions({

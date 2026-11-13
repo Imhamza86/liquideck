@@ -303,15 +303,33 @@ is compared and restored as a whole.
 ### Plain kept records
 
 Every record position in kept data must be an ordinary or null-prototype
-object, including nested records and list items. `initial`, expected
-patches and a run's `write` refuse class instances as outside the shape.
+object with enumerable string data fields, including nested records and
+list items. Lists have no missing indices, use the built-in Array prototype
+and carry no attached fields. Dates use the built-in Date prototype with
+no attached fields. `initial`, expected patches, a run's `write` and raw
+test-deck starting data are checked before any storage conversion.
 A key can observe a class through `instanceof` or a method, so silently
 flattening an instance would change the data it reads. Files load as plain
 records; preserving a class only until the next restart would also make
 take-back depend on when the deck last loaded.
 
+Accessors are refused because serialization would call them and freeze
+their result. Symbol keys, non-enumerable fields and fields attached to
+lists or Dates are refused because storage would omit them. Negative zero
+is refused because JSON reads it back as positive zero, which a key can
+distinguish with `Object.is`. Cycles cannot be encoded. Frozen data fields
+remain valid: their values are still ordinary data, and readonly ownership
+does not depend on storing property flags.
+
+The test deck passes starting values to the core decoder before conversion.
+It uses the same plain-data check as writes, then revives Dates and uses
+the storage form for admitted values. A class in `serving`, or `serve`
+before the first read, therefore starts the source at `initial` and logs
+the violation; no class identity is silently discarded to make it fit.
+
 Field-level restoration is the only take-back rule. The runtime regression
-tries to seed an `Entry` class, then performs `end` and `annotate(7)` and
+tries to seed an `Entry` class with `{ ended: true, extra: 5 }`, checks that
+the refusal is logged and nothing is saved, then performs `end` and `annotate(7)` and
 fails `end`. With or without a restart after the refused seed, the data is
 `{ ended: false, extra: 7 }` and no seed run was started. This also checks
 that a plain later annotation cannot make a class press result admissible.
@@ -395,6 +413,10 @@ cover replug and restart, and
 cover push and reinstall through an emulated app and the real kept-file
 store. These checks exercise plugin storage and worker lifetimes; they do
 not establish physical replug or Stream Deck app installation behaviour.
+The push check does not establish that the predecessor's open run was
+aborted. A separate check presses `end` again in its exclusive group while
+the worker stays alive, observes the abort rejection after its handlers
+have run, and checks that `ended` stays true with no failure log.
 
 ## 5. Staleness and failure
 
@@ -730,8 +752,11 @@ export interface KeptSource<Data> extends Source<Data> {
    * as `annotate` changing `extra`, outside that group.
    *
    * Kept records, including nested records and list items, must be ordinary
-   * or null-prototype objects. Class instances are refused as outside the
-   * shape; they are never silently converted. Date fields remain Dates.
+   * or null-prototype objects with enumerable string data fields. Lists
+   * are dense and use the built-in Array prototype; Dates use the built-in
+   * Date prototype without attached fields. Class instances, accessors,
+   * symbol keys, list holes and negative zero are refused before conversion.
+   * Frozen data fields are allowed. Date fields remain Dates.
    * Until the run works, fails, is superseded or writes this source,
    * readings are `expected`. Nothing is taken back when the deck stops.
    *
@@ -744,8 +769,8 @@ export interface KeptSource<Data> extends Source<Data> {
    * });
    * ```
    *
-   * If `change` throws or returns data outside the shape, including a class
-   * instance in a record position, the press is not
+   * If `change` throws or returns data outside the shape or plain-data
+   * rule, the press is not
    * performed: nothing is kept, no run starts, and the deck logs
    * `<action> was not performed: <kept source>: <why>`.
    *

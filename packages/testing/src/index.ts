@@ -26,8 +26,10 @@
  * when the test fails the run: changed top-level fields still deeply equal
  * to what the press wrote are restored, leaving other fields alone. Nested
  * objects are restored whole; a later equal-value write still allows
- * restoration. Kept records must be plain; class initial values, patches
- * and writes are refused, including nested records and list items.
+ * restoration. Kept data follows core's plain-data rule, including dense
+ * ordinary lists, built-in Dates and inert string data fields. Starting
+ * data is checked before conversion too: an invalid value starts from the
+ * source's initial data and logs why, rather than being flattened to fit.
  * A run's own write ends its take-back. Keeping it is the deck's job,
  * not the world's, so the test deck still runs no action of the deck's. Two things
  * differ from a polled source. `serve` on a kept source the deck has read
@@ -103,6 +105,8 @@ export interface Serving<Data> {
    * What the source's fetches answer from the start, data outside its
    * shape answering as a failed fetch; for a kept source, what is kept at
    * the start, data outside its shape starting it from `initial`, logged.
+   * Kept starting data is checked against the plain-data rule before any
+   * storage conversion, so invalid class instances are not flattened.
    */
   readonly data: Data;
 }
@@ -111,6 +115,9 @@ export interface Serving<Data> {
  * Pair a polled source with the data its fetches answer from the start, or
  * a kept source with what is kept when the deck starts, as after a restart
  * mid-timer. A kept source left out starts at its `initial`.
+ * Served kept data must follow the same plain-data rule as `initial`;
+ * invalid data starts that source at `initial` and logs the refusal when
+ * the deck first reads it.
  *
  * @example
  * ```ts
@@ -648,8 +655,10 @@ class RecordingWorld implements World {
     this.asked += 1;
     const answers = this.answersFor(source);
     if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
-    // What a world keeps is plain JSON: dates as ISO strings, an undefined field left out.
-    return Promise.resolve(answers.served && answers.data !== undefined ? (JSON.parse(JSON.stringify(answers.data)) as unknown) : undefined);
+    // The core decoder validates served values before converting Dates
+    // and omitted optionals to storage form; conversion here would hide
+    // invalid class instances, accessors or sparse lists from that check.
+    return Promise.resolve(answers.served ? answers.data : undefined);
   }
 
   keep(source: KeptSource<unknown>, data: unknown): Promise<void> {
