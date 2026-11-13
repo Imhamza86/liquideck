@@ -45,23 +45,16 @@ Before you say you are done, read your imports against the layer rule. No file o
 
 ## Reactions
 
-When entering a state should change the world, make `reaction({ read, enter })`
-beside the key in `src/keys/` and list it in `DeckSpec.reactions`.
-Choose a string or number that identifies one entry; `undefined` means none.
-Put the work there once: a press changes the mode and the reaction handles
-the entry, so the press does not repeat its actions. The reaction is
-deck-wide, including pages that are not showing.
+Decide which item identifies one entry, and keep that entry's work on one
+path: the press changes the mode and the reaction handles its entry.
+Choose whether remembering the entry or changing the page is part of the
+ask; UI that merely follows data stays derived in `read`. List each
+reaction on the deck once.
 
-A state found at startup or in a source's first report is a starting point,
-including a first answer after an initial outage. Nothing fires for it.
-Staying in the state or replugging does nothing; a clock walk reacts at
-its endpoint. Failures are logged and are not retried.
-
-Must it happen even if the deck was not running when the state began?
-Then a reaction cannot meet the requirement. UI that follows data is
-derived in `read`, not latched by a reaction; a message from a reaction is
-for remembering an entry only when that is the requirement. Read
-`the-model` for the item, ordering and starting-point rules.
+Use [the-model's reaction guidance](../skills/the-model/SKILL.md#reacting-to-an-entry)
+for where to place it, item identity, starting points, failures, the clock,
+and the requirement that cannot be met while the deck is down. Include
+that unmet requirement and its reason in what you hand back.
 
 ## The Marketplace line
 

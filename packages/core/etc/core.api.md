@@ -514,6 +514,7 @@ export interface MountedDeck {
     appeared(control: Control): void;
     readonly clock: Date;
     commit(): void;
+    detach(): void;
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
     dialTurn(number: DialNumber, ticks: number): void;
@@ -540,7 +541,7 @@ export interface MountedDeck {
 export interface MountOptions {
     readonly at: Date;
     readonly changed?: () => void;
-    readonly held?: boolean;
+    readonly committed?: boolean;
     readonly log?: (line: string) => void;
     readonly world: World;
 }

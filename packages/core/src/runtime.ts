@@ -95,13 +95,19 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Mount held when preparing a replacement deck. It draws and receives
-   * data, but performs no reaction or other effect it starts by itself.
-   * Explicit input and `perform` remain explicit requests. Left out or
-   * false, the deck is committed at mount. Call {@link MountedDeck.commit}
-   * to take fresh reaction starting points and begin reacting.
+   * Whether reactions may enter from mount. Defaults to true. Set false
+   * while preparing a replacement, then call {@link MountedDeck.commit}.
+   *
+   * An uncommitted deck fetches sources, connects feeds, moves its clock
+   * and draws. Input and `perform` are admitted normally. Results and
+   * `whenWorked` follow-ons of those requested runs are performed as they
+   * settle, including before commitment. Each nonempty admitted result logs
+   * `the run of <action>: performing requested effects while the deck is uncommitted`;
+   * a `whenWorked` set logs the same message under
+   * `the follow-on of <action>`. Neither is replayed at commitment.
+   * Only reactions wait.
    */
-  readonly held?: boolean;
+  readonly committed?: boolean;
   /**
    * Where the deck logs, one whole line each, in one of these forms:
    *
@@ -162,6 +168,12 @@ export interface MountOptions {
    *   refusal of one never drops the other. An action in the follow-on whose
    *   change to kept data cannot be made is logged in the kept-data form
    *   above, naming that action, not as the follow-on of the run.
+   *
+   * - requested effects admitted before commitment:
+   *   `the run of <action>: performing requested effects while the deck is uncommitted`,
+   *   or the same message under `the follow-on of <action>`;
+   * - a `whenWorked` follow-on suppressed at detachment:
+   *   `the follow-on of <action>: not performed because the deck detached`.
    *
    * Left out, the console's error stream.
    */
@@ -276,11 +288,28 @@ export interface MountedDeck {
    */
   readonly openRuns: number;
   /**
-   * Commit a held deck. Each reaction takes what it reads now as its
-   * starting point, without entering it; subsequent changes enter as usual.
-   * Calling again, or after `stop`, does nothing.
+   * Begin reacting on a deck mounted with
+   * {@link MountOptions.committed | committed: false}. Each reaction takes
+   * what it reads now as its starting point without entering it; later
+   * changes enter normally. Requested runs keep the behavior documented
+   * by {@link MountOptions.committed}.
+   *
+   * On a deck mounted committed, already committed, detached or stopped,
+   * this does nothing.
    */
   commit(): void;
+  /**
+   * Retire this deck's reactions without aborting its open runs. It reads
+   * no more reactions and starts no `whenWorked` follow-ons; a suppressed
+   * follow-on logs `the follow-on of <action>: not performed because the deck detached`.
+   * Results of already-requested runs and presses already admitted but
+   * waiting for kept data continue normally until `stop`.
+   *
+   * Detachment is permanent: `commit` cannot resume it. Repeated calls,
+   * or calls after `stop`, do nothing. A retiring surface calls `stop`
+   * when its bounded opportunity to settle has ended.
+   */
+  detach(): void;
 
   /**
    * What a key of the page showing shows now.
@@ -987,8 +1016,10 @@ class Running {
    */
   private order = 0;
   private stopped = false;
-  /** A held candidate observes data without starting autonomous effects. */
+  /** An uncommitted candidate observes data without entering reactions. */
   private committed: boolean;
+  /** A retiring deck keeps requested work alive but never starts a new reaction. */
+  private detached = false;
   /** Reaction memory belongs to the whole deck, independent of visible pages. */
   private readonly reactions: ReactionEntry[];
   /** Sources first learned during the current event, for its baseline rule. */
@@ -1000,7 +1031,7 @@ class Running {
 
   constructor(spec: DeckSpec, options: MountOptions) {
     this.spec = spec;
-    this.committed = options.held !== true;
+    this.committed = options.committed !== false;
     const listed = spec.reactions ?? [];
     if (new Set(listed).size !== listed.length) throw new Error("A reaction is listed twice. List each reaction once.");
     this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined }));
@@ -1015,12 +1046,18 @@ class Running {
     this.page = startPage;
     this.checkPresses();
     this.mounted = this.face();
-    this.drawEverything();
-    this.readReactions(true, true);
-    this.fireDue();
-    // A feed can report its initial empty data synchronously as it connects.
-    // Finish that starting point before a later input can enter a state.
-    this.readReactions(false, true);
+    try {
+      this.drawEverything();
+      this.readReactions(true, true);
+      this.fireDue();
+      // A feed can report empty data synchronously as it connects. Finish
+      // that starting point before a later input can enter a state.
+      this.readReactions(false, true);
+    } catch (error) {
+      // A refused mount has no returned handle to dispose its connections.
+      this.stop();
+      throw error;
+    }
   }
 
   heldCount(): number {
@@ -1201,7 +1238,7 @@ class Running {
       if (at !== undefined && at > this.clock && (next === undefined || at < next)) next = at;
     };
     // A reaction's beat wakes the surface, but is never a step of a clock walk.
-    if (reactionWake && !this.stopped && this.reactions.some((entry) => entry.tracked?.deps.now === true)) consider(this.beat() + BEAT_MS);
+    if (reactionWake && !this.stopped && !this.detached && this.reactions.some((entry) => entry.tracked?.deps.now === true)) consider(this.beat() + BEAT_MS);
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
@@ -1301,11 +1338,16 @@ class Running {
     this.firstReports.add(source.source);
   }
 
-  /** Commitment discards preparation's history; no entry is owed by a held mount. */
+  /** Commitment discards preparation's history; no entry is owed by an uncommitted mount. */
   private commit(): void {
-    if (this.stopped || this.committed) return;
+    if (this.stopped || this.detached || this.committed) return;
     this.committed = true;
     this.readReactions(true);
+  }
+
+  /** Detachment preserves explicit work while permanently retiring entry memory. */
+  private detach(): void {
+    this.detached = true;
   }
 
   /**
@@ -1315,7 +1357,7 @@ class Running {
    * First reports reset only the reactions that read that particular source.
    */
   private readReactions(baseline = false, mounting = false): void {
-    if (this.stopped || this.reacting) return;
+    if (this.stopped || this.detached || this.reacting) return;
     this.reacting = true;
     const entered = new Set<ReactionEntry>();
     const repeated = new Set<ReactionEntry>();
@@ -2211,7 +2253,8 @@ class Running {
           if (run.status !== "open") { this.notify(); return; }
           this.finishRun(run);
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
-          this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
+          if (this.detached && run.followOn.length > 0) this.log(`the follow-on of ${run.action}: not performed because the deck detached`);
+          else this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
           this.notify();
         },
         (error: unknown) => {
@@ -2234,7 +2277,6 @@ class Running {
    * `<claimedAs>: <why>`.
    */
   private performAfterRun(effects: readonly Do[], what: string, claimedAs: string): void {
-    if (!this.committed) return;
     let admitted: readonly AdmittedEffect[];
     try {
       admitted = this.admit(effects, what, claimedAs);
@@ -2242,6 +2284,7 @@ class Running {
       this.log(`${claimedAs}: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
+    if (!this.committed && effects.length > 0) this.log(`${claimedAs}: performing requested effects while the deck is uncommitted`);
     try {
       this.performAdmitted(admitted);
     } catch (error) {
@@ -2727,6 +2770,7 @@ class Running {
     const self = this;
     return {
       commit: () => { self.commit(); },
+      detach: () => { self.detach(); },
       get clock() {
         return new Date(self.clock);
       },

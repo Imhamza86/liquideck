@@ -20,12 +20,13 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * port; its id identifies that fresh sample rather than a cached idle report.
  * `hold` hands the committed build the deck's kept-data files, and `release`
  * takes them from its detached predecessor, which answers `released` once its
- * saves under way have finished. Holding also commits the deck: reactions
- * take fresh starting points. Releasing stops the detached deck.
+ * saves under way have finished. `commit` starts the candidate's reactions
+ * at acknowledgement, independently of that later kept-data hand-over.
+ * Releasing detaches the predecessor's reactions without aborting its work.
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "hold" | "release" | "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit" | "hold" | "release" | "stop" };
 /** What the shell starts a deck worker with, as its `workerData`: the profile
  * name the shell checked against the build, which keys the folder the deck's
  * kept data lives in.

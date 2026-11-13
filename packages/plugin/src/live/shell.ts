@@ -4,9 +4,9 @@
  * Only the attached worker receives inputs; a prospective worker's replay
  * output is buffered until its actual slot cache has been validated. Running
  * acknowledgement is the commit point. Detached predecessors remain recoverable
- * before it. Afterward the predecessor's deck stops, while its already-open
- * action executions have a bounded opportunity to settle before worker
- * termination, with every cleanup wait
+ * before it. At commitment reactions move to the candidate, independently
+ * of kept-data ownership. The predecessor's requested executions retain
+ * a bounded opportunity to settle before stop and termination, with every cleanup wait
  * owned by the serialized lifecycle and shutdown. Actual SDK image transmission shares
  * one budget across staged and direct output, independently of worker frames.
  * Pictures retain their receipt-time appearance through staging and queueing;
@@ -53,8 +53,8 @@ interface Preparation {
   worker: DeckWorker | undefined;
   /** Coalesced output per target. Replay replaces pictures, but an unsent navigation intent must survive retries. */
   readonly commands: Map<string, StampedCommand>;
-  /** Slot changes withheld from the old surface can be delivered if the candidate is refused. */
-  readonly rollback: AppEvent[];
+  /** On first mount, input waits for commitment because there is no predecessor to handle it. */
+  readonly inputs: AppEvent[];
   /** Any invalid arrival before commitment requires refusal, even if that slot later disappears. */
   invalid: boolean;
 }
@@ -169,7 +169,14 @@ class DeckWorker {
   /** Send only seam data, never an SDK object or a core marker. */
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
-  /** Hand this committed generation the deck's kept-data files: its kept sources load from them now. */
+  /** Give this generation entry authority at acknowledgement, independently of its files. */
+  commit(): void {
+    if (!this.healthy) return;
+    try { this.send({ type: "commit" }); }
+    catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /** Hand this already-committed generation the deck's kept-data files: its kept sources load now. */
   hold(): void {
     if (!this.healthy) return;
     try { this.send({ type: "hold" }); }
@@ -177,8 +184,8 @@ class DeckWorker {
   }
 
   /**
-   * Stop this detached deck and take its kept-data files. It starts no new
-   * reactions or follow-ons; this resolves once its saves already under way have
+   * Detach this deck's reactions and whenWorked follow-ons, and take its
+   * kept-data files without aborting requested work. This resolves once saves already under way have
    * finished, or after a bounded wait. It never rejects; a predecessor that
    * cannot answer is logged, and its successor holds the files regardless.
    */
@@ -198,7 +205,7 @@ class DeckWorker {
   }
 
   /**
-   * Give already-stopped deck executions a fixed grace before worker disposal.
+   * Give detached executions a fixed grace before stop and worker disposal.
    * Every sample crosses
    * the same ordered port as old input, so queued presses and serial actions
    * cannot hide behind a cached zero. Missing or invalid reports consume the
@@ -232,7 +239,10 @@ class DeckWorker {
         shutdown.removeEventListener("abort", end);
         resolve();
       };
-      const deadline = setTimeout(end, RUN_SETTLE_MS);
+      const deadline = setTimeout(() => {
+        this.log("The replaced deck did not settle within its one-second grace; stopping it.");
+        end();
+      }, RUN_SETTLE_MS);
       const sample = (): void => {
         const id = ++this.nextRunReport;
         this.runReport = { id, take: count => {
@@ -415,7 +425,17 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   const forward = (event: AppEvent): void => {
     if (stopped) return;
     const pending = preparing;
-    if (pending?.worker !== undefined && pending.worker === active && (event.method === "slotAppeared" || event.method === "slotDisappeared")) pending.rollback.push(event);
+    if (pending?.worker !== undefined && pending.worker === active && active !== accepted) {
+      const appearance = event.method === "slotAppeared" || event.method === "slotDisappeared";
+      if (appearance) {
+        // Both surfaces need the current slot cache. Only the candidate's
+        // images are staged, while the predecessor still handles real input.
+        active.send(event);
+        accepted?.send(event);
+      } else if (accepted?.healthy === true) accepted.send(event);
+      else pending.inputs.push(event);
+      return;
+    }
     active?.send(event);
   };
   const listeners: AppListeners = {
@@ -501,8 +521,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   function transmit(staged: StampedCommand, worker: DeckWorker): Promise<void> {
     const { command: output, appearance } = staged;
     const image = output.method === "setKeyImage" || output.method === "setSliceImage";
-    return transmission.send(output, () => worker === active && worker.healthy && (!stopped || worker === restoring)
-      && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance))));
+    return transmission.send(output, () => {
+      const stage = preparing;
+      // Replay transfers picture authority, not ownership of the user's
+      // presses. Until acknowledgement the accepted deck can still navigate
+      // or alert; those requests must not be discarded with its old pictures.
+      const acceptedInput = !image && worker === accepted && stage?.worker !== undefined && stage.worker === active;
+      return (worker === active || acceptedInput) && worker.healthy && (!stopped || worker === restoring)
+        && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance)));
+    });
   }
 
   /** Missing-project pictures share image capacity without borrowing authority from an absent worker. */
@@ -764,8 +791,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     let candidate: DeckWorker | undefined;
     const previous = active;
     const previousId = activeId;
-    const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false };
-    /** A detached predecessor may cache progress whose dropped output must be reconstructed on restoration. */
+    const stage: Preparation = { worker: undefined, commands: new Map(), inputs: [], invalid: false };
+    /** The predecessor keeps progressing while output is staged; refusal must reconstruct its latest picture. */
     let predecessorDetached = false;
     /** Slot events during the attempt clear this; a deck left waiting for a push must not be reselected by them. */
     const observedBefore = observedCurrent;
@@ -801,8 +828,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         return;
       }
       validateAppearances();
-      // The old surface stops receiving inputs and outputs at replay, but its
-      // worker is kept alive until commitment so refusal can restore its state.
+      // Replay stages candidate output. Until acknowledgement the accepted
+      // predecessor still owns inputs and reactions, with a current slot cache.
       active = candidate;
       predecessorDetached = true;
       if (previous !== undefined && previousId !== undefined) detached = { worker: previous, id: previousId };
@@ -851,6 +878,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           // a join that gives up, after about ten seconds, hands them over
           // regardless.
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
+          mounting.commit();
+          for (const event of stage.inputs) mounting.send(event);
           releasePreparedOutput(stage, mounting);
         });
       }
@@ -878,7 +907,6 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         if (active !== undefined) {
           const predecessor = active;
           try {
-            for (const event of stage.rollback) predecessor.send(event);
             if (predecessorDetached) {
               restoring = predecessor;
               try { await predecessor.replay([...appearances.values()]); }
@@ -962,8 +990,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       retiring.add(previous);
       // The predecessor's grace also waits for it to let go of the files, so
       // a save it had under way finishes before worker disposal. The deck
-      // has already stopped. A predecessor that is blocked, or whose save
-      // outlasts the grace, is terminated at it, which can leave
+      // has detached while its requested work continues. A predecessor that
+      // is blocked, or whose save outlasts the grace, is stopped and terminated, leaving
       // its temporary file; the successor removes that file when it is handed
       // the folder, and loads the value kept before the save.
       await previous.settle(shutdown.signal, released);

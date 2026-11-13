@@ -389,7 +389,6 @@ keys. These forms change no other admission or observation criteria.
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
 
-
 ### Instrument change: 2026-11-12 — reactions on entering a state
 
 Deck-kit now teaches deck-wide reactions, with one path for entries from
@@ -403,3 +402,11 @@ This changes the authoring instruction set for later runs. Later results
 are not directly comparable with earlier baselines. Existing entries,
 historical evidence and grading denominators remain intact; no study is
 run or rescored here.
+
+
+The reaction guidance also distinguishes an off entry from an undo, defines
+clock movement on waking and in tests, and states the next step for work
+that must happen while the deck is down: record the unmet requirement and
+do not build it as a reaction. Placement, page changes and the unplug test
+have one explanation in the model guidance. Feed events are distinguished
+from polled and kept sources' first successful reports.

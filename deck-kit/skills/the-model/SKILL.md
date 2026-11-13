@@ -94,10 +94,15 @@ export function ring(list: keyof typeof RINGS) {
 
 ## Reacting to an entry
 
-Use a reaction when entering a state should change the world, whether a
-press or new data enters it. Keep it beside the key in `src/keys/` and
-list it once in the deck's `reactions`. It runs for the whole deck, even
-when that key's page is hidden.
+Use a reaction when entering a state should change the world, remember the
+entry, or show a page. Showing the Meeting page when a meeting starts is a
+proper use: a page change is an entry action, not a picture derived in
+`read`.
+
+Make a reaction in its own file in `src/keys/`, or in the file of the key
+that shows its state when they share a value or constants. When no key
+shows that state, give the reaction its own file there. List it once in
+the deck's `reactions`; it runs whatever page is showing.
 
 From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
 
@@ -111,40 +116,57 @@ export const liveChime = reaction({
 
 The item says what counts as one entry: a string or number, compared with
 `===`. A different defined item enters; `undefined` means none. An
-event ID would enter for each event, while a single mode name enters only
-when that mode comes on. There is no separate leave callback; return a
-defined item for an off state if entering off should itself act.
+event ID enters for each event, while a single mode name enters only when
+the mode comes on. Avoid `NaN`: it differs from itself and enters again
+on each tracked read.
+
+An off item is for an entry of its own, never for undoing the on entry.
+If the deck restarts after the mode ended, off is its starting point, so
+the undo would never happen. There is no separate leave callback.
 
 Put the entry's work in one place. The mic press changes the mic; the
-reaction chimes. Repeating the chime in the press would chime twice. Its
-`enter` accepts what a press accepts: actions, messages and page changes.
-Reactions run in listing order after the event's own effects. They can
-enter only once in that event; a repeated entry is logged and suppressed.
+reaction chimes. Repeating the chime in the press would chime twice.
+`enter` accepts actions, messages and page changes. UI that follows data
+is derived in `read`, never latched by a reaction. Use a message only
+when remembering the entry is itself the requirement.
 
-What the deck finds at startup is a starting point, as is each source's
-first report. A restart, push or reinstall during a state does nothing.
-Even a source that fails from the start and first answers mid-state gives
-a starting point, so nothing fires then. Replugging and staying in the
-same item do nothing. A clock walk reacts only where it ends, skipping a
-state it passes through entirely. A failed reaction is logged and never
-retried for that entry.
+Reactions run in listing order after the effects of what changed the
+item. Each can enter only once in that change; another entry caused by
+their effects is logged and suppressed.
 
-Must the work happen even if the deck was not running when the state
-began? Then a reaction cannot satisfy the requirement. A reaction cannot
-promise an undo after a restart.
+A clock walk is one movement of the deck clock to a target time, even
+when expiries or other work happen along the way. On waking, a real deck
+moves to the wall clock in one walk. Sleeping through a whole meeting
+never enters it; waking during it enters the state where the walk ends.
+In a test, `live.advance(ms)` is one walk with the same endpoint rule.
 
-UI that follows data is derived in `read`, never latched by a reaction.
-Use a message from a reaction only when remembering the entry is itself
-the requirement, rather than copying data into UI state.
+Check these starting-point and no-repeat cases:
+
+- What the deck finds at mount or commitment is a starting point. A
+  restart, push or reinstall during a state does not enter it.
+- A polled or kept source's first successful report is a starting point.
+  If it fails from the start and first answers mid-state, nothing fires.
+- A feed starts with empty data at its first connection attempt; later
+  emitted events can enter, including after an initial connection failure.
+- Staying in the same item, redrawing or replugging does not enter it.
+- A state crossed in full by a clock walk does not enter.
+- A refused entry or failed run is logged and is not retried for that entry.
+
+Must the work happen even if the deck was down when the state began?
+Then a reaction cannot meet it. Record the requirement under what the
+design cannot do, explain that startup is a starting point and cannot
+recover the missed entry, and do not build that behavior as a reaction.
+The same limit rules out an off-item undo.
 
 ## UI state, its owner and its lifetime
 
 `state({ initial, on, expires? })` makes a definition. Its value
 lives in the running deck, once per owner. Each handler in `on` is pure:
-the state and a message, `{ now, payload }`, in; the new state out. A handler
-cannot fire an action, so UI state can never owe the world anything.
-A reaction may read UI state and act once on entering a state; nothing it
-does may leave UI state owing the world an undo.
+the state and a message, `{ now, payload }`, in; the new state out.
+A reaction may read UI state, so apply the unplug test to its world change:
+if the deck is unplugged now, does the world need something undone? If
+yes, the state is data, not UI state, and its undo cannot be a reaction.
+Losing UI state may cost a tap; it must never leave the world needing an undo.
 `night.toggle()` makes the message; a press returns it.
 
 From [`src/state/night.ts`](../../examples/src/state/night.ts):

@@ -1,6 +1,6 @@
 /**
  * Reactions obey the entry, starting-point, event and walk rules in
- * docs/research/reacting-to-data.md, and the held-mount commitment contract.
+ * docs/research/reacting-to-data.md, and the commitment contract.
  * Expectations describe those rules, independently of runtime output.
  */
 import { describe, expect, it } from "vitest";
@@ -158,6 +158,7 @@ describe("reaction entries", () => {
       if (n === 1 || n === 2) throw new Error("broken read");
       return n || undefined;
     }, enter: (n) => light(String(n)) })), { at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    deck.perform(mode.set(3));
     deck.perform(mode.set(1)); deck.perform(mode.set(2));
     expect(logged).toEqual(["the reaction fragile: broken read"]);
     deck.perform(mode.set(3));
@@ -167,15 +168,15 @@ describe("reaction entries", () => {
   it("reads and performs nothing after stop, including commit", () => {
     let reads = 0;
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: (view) => { reads += 1; return view.now.getTime(); }, enter: light("never") })), { at: MONDAY, world: world.world, held: true });
+    const deck = mountDeck(deckWith(reaction({ read: (view) => { reads += 1; return view.now.getTime(); }, enter: light("never") })), { at: MONDAY, world: world.world, committed: false });
     deck.stop(); deck.commit(); deck.advanceTo(later(1_000)); deck.frame();
     expect(reads).toBe(1);
     expect(world.runs).toEqual([]);
   });
 
-  it("holds reactions until commitment and uses commitment's state as a starting point", () => {
+  it("defers reactions until commitment and uses commitment's state as a starting point", () => {
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: item, enter: (n) => light(String(n)) })), { at: MONDAY, world: world.world, held: true });
+    const deck = mountDeck(deckWith(reaction({ read: item, enter: (n) => light(String(n)) })), { at: MONDAY, world: world.world, committed: false });
     deck.perform(mode.set(1)); deck.frame();
     expect(world.runs).toEqual([]);
     deck.commit();
@@ -189,21 +190,26 @@ describe("reaction entries", () => {
   it("takes a first report after commitment as a starting point", async () => {
     const source = defineSource({ name: "lateCommit", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("never") })), { at: MONDAY, world: world.world, held: true });
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("never") })), { at: MONDAY, world: world.world, committed: false });
     deck.commit();
     world.answer(source, { on: true }); await flush();
     expect(world.runs).toEqual([]);
   });
 
-  it("does not start a run's autonomous follow-on while held or replay it at commitment", async () => {
+  it("performs and logs an explicit run result while uncommitted without replaying it at commitment", async () => {
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(), { at: MONDAY, world: world.world, held: true });
-    deck.perform(before());
+    const logged: string[] = [];
+    const deck = mountDeck(deckWith(), { at: MONDAY, world: world.world, committed: false, log: line => { logged.push(line); } });
+    deck.perform(before().whenWorked(light("requested follow-on")));
     world.runs[0]?.work(light("follow-on"));
     await flush();
-    expect(world.runs.map(({ request }) => request.action)).toEqual(["before"]);
+    expect(world.runs.map(({ request }) => request.action)).toEqual(["before", "light", "light"]);
+    expect(logged).toEqual([
+      "the run of before: performing requested effects while the deck is uncommitted",
+      "the follow-on of before: performing requested effects while the deck is uncommitted",
+    ]);
     deck.commit();
-    expect(world.runs).toHaveLength(1);
+    expect(world.runs).toHaveLength(3);
   });
 
   it("reads initial state at mount without entering, even when already committed", () => {

@@ -454,13 +454,11 @@ it.each(["current", "status"] as const)("navigation survives a press during %s p
   await observeCommands(await preparedWorker(p));
   const preparing = barrier();
   const releaseMetadata = barrier();
-  const stagedNavigation = barrier();
   const releasePage = barrier();
   cleanup.push(() => { releaseMetadata.release(); releasePage.release(); return Promise.resolve(); });
   let candidateDrew = false;
   let armed = true;
   p.onImage(image => { if (svg(image).includes(">C0<")) candidateDrew = true; return Promise.resolve(); });
-  p.onLog(line => { if (line.includes("NAVIGATION_STAGED")) stagedNavigation.release(); });
   p.onPage(() => releasePage.ready);
   if (gap === "current") {
     fileGate.beforeRead = path => {
@@ -483,10 +481,12 @@ it.each(["current", "status"] as const)("navigation survives a press during %s p
   await preparing.ready;
   p.events.keyDown(navigation.slot);
   p.events.keyUp(navigation.slot);
-  await stagedNavigation.ready;
-  expect(p.pageRequests).toEqual([]);
-  // Force a real cache-version retry as well as the metadata gap. The worker
-  // already remembers its asked-for page and cannot reconstruct this request.
+  // The accepted deck owns this press until acknowledgement. Its page
+  // request is live work, even though candidate pictures are being prepared.
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
+  // Force a real cache-version retry as well as the metadata gap. The
+  // accepted surface already remembers its asked-for page; repainting it
+  // cannot reconstruct this request.
   p.events.slotAppeared({ ...p.slot, slot: "late-home-key", coordinates: { row: 0, column: 2 } });
   releaseMetadata.release();
   await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
@@ -531,17 +531,20 @@ it.each([
   const original = await readFile(counter, "utf8");
   await writeFile(counter, original.replace("String(taps)", '"FAILED-CANDIDATE"'));
   const worker = await preparedWorker(p);
-  // A delivered input explicitly fails the candidate after the real image
-  // reaches the app seam. No sleep guesses whether replay is in progress.
+  // Fault injection is independent of input ownership: before commitment,
+  // SDK input belongs to the accepted predecessor. The file is released only
+  // once the candidate's real SDK image acknowledgement is held.
+  const failCandidate = join(p.root, "fail-candidate");
   await writeFile(worker, `
     import { parentPort as failedPort } from 'node:worker_threads';
-    failedPort.on('message', async message => {
-      if (message.type === 'event' && message.method === 'keyDown') {
-        failedPort.postMessage({type:'failed',reason:'SENTINEL_CANDIDATE_FAILURE'});
-        if (${JSON.stringify(continuation)} === 'blocked') await new Promise(() => undefined);
-        failedPort.postMessage({type:'log',level:'info',line:'FAILURE_DELIVERED'});
-      }
-    });
+    import { access as failAccess } from 'node:fs/promises';
+    import { setTimeout as failWait } from 'node:timers/promises';
+    void (async () => {
+      while (!(await failAccess(${JSON.stringify(failCandidate)}).then(() => true, () => false))) await failWait(1);
+      failedPort.postMessage({type:'failed',reason:'SENTINEL_CANDIDATE_FAILURE'});
+      if (${JSON.stringify(continuation)} === 'blocked') await new Promise(() => undefined);
+      failedPort.postMessage({type:'log',level:'info',line:'FAILURE_DELIVERED'});
+    })();
     ${await readFile(worker, "utf8")}`);
   const entered = barrier();
   const held = barrier();
@@ -561,6 +564,7 @@ it.each([
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   p.events.keyDown(p.slot.slot);
+  await writeFile(failCandidate, "fail");
   // Refusal and rollback must complete before this SDK promise settles.
   const result = await pushed;
   const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
@@ -692,12 +696,13 @@ it("paces actual SDK transmission across a held initial acknowledgement, buffere
 }, 30_000);
 
 
-it("keeps queued transmission scoped to the visible page and current generation while preserving staged navigation and final pictures", async () => {
+it("keeps queued transmission scoped to the visible page and current generation while preserving requested navigation and final pictures", async () => {
   const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
-    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage } from '@liquideck/core';
     import { counter } from './keys/counter.js';
     export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[
-      page('Home',[at(0,0,counter())]),page('Away',[at(0,0,key({show:()=>null}))])
+      page('Home',[at(0,0,counter()),at(0,1,key({show:()=>null,tap:showPage('Away')}))]),
+      page('Away',[at(0,0,key({show:()=>null}))])
     ]});
   `));
   const visible = new Set([p.slot.slot]);
@@ -719,7 +724,6 @@ it("keeps queued transmission scoped to the visible page and current generation 
   await observeCommands(await preparedWorker(p));
   const statusPrepared = barrier();
   const releaseStatus = barrier();
-  const navigationStaged = barrier();
   cleanup.push(() => { releaseStatus.release(); return Promise.resolve(); });
   fileGate.beforeWrite = (path, data) => {
     if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
@@ -730,7 +734,6 @@ it("keeps queued transmission scoped to the visible page and current generation 
   let produced = 0;
   p.onLog(line => {
     if (line.includes("FRAME_PRODUCED")) produced += 1;
-    if (line.includes("NAVIGATION_STAGED")) navigationStaged.release();
   });
   const hiddenSends: string[] = [];
   const obsoleteSends: string[] = [];
@@ -757,8 +760,12 @@ it("keeps queued transmission scoped to the visible page and current generation 
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await statusPrepared.ready;
   await until(() => { expect(produced).toBeGreaterThanOrEqual(108); });
-  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
-  await navigationStaged.ready;
+  // The pre-acknowledgement press is interpreted by the accepted deck,
+  // so exercise a navigation control already present in that deck.
+  const navigation = home.find(slot => slot.coordinates?.row === 0 && slot.coordinates.column === 1);
+  if (navigation === undefined) throw new Error("The accepted navigation control must have a slot.");
+  p.events.keyDown(navigation.slot); p.events.keyUp(navigation.slot);
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
   fileGate.beforeWrite = () => Promise.resolve();
   releaseStatus.release();
   expect((await pushed).code).toBe(0);

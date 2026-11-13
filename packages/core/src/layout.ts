@@ -185,9 +185,9 @@ export interface DeckSpec {
    */
   readonly pages: readonly Page[];
   /**
-   * Deck-wide entry responses, read in this order, even on hidden pages.
-   * Left out, none. Mounting refuses a reaction listed twice or whose
-   * initial read throws.
+   * What the deck does on entering a state, read in this order whatever
+   * page is showing. Left out, none. `mountDeck` throws when one is listed
+   * twice or its `read` throws as the deck mounts.
    */
   readonly reactions?: readonly Reaction[];
   /**

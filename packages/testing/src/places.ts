@@ -141,7 +141,7 @@ const HOLDS: Readonly<Record<PlacePath, string>> = {
   "src/keys/": "keys, dials, the strip layer, containers, reactions, and the components they draw with",
   "src/roles.ts": "the roles controls name",
   "src/style.ts": "the deck's style",
-  "src/deck.ts": "pages, placements, dials, the strip and the deck",
+  "src/deck.ts": "pages, placements, dials, the strip, reactions and the deck",
 };
 
 /** The file extensions of a module the check reads. A declaration file (`.d.ts`) holds no code and has no place. */

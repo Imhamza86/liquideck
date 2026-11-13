@@ -21,21 +21,80 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
   await expect.poll(async () => { await assertion(); return true; }, { timeout: 15_000 }).toBe(true);
 }
 
-/** Every build shares the served state but records its own identity on entry. */
-function source(label: string, input: string, output: string, waitFor = "", report = "", holdRun = false): string {
+/** Controlled world and worker barriers keep lifecycle tests independent of image timing. */
+interface SourceOptions {
+  /** Give both builds a page action at the same control. */
+  readonly navigation?: boolean;
+  /** Source fetches wait until this file exists. */
+  readonly waitFor?: string;
+  /** Each completed fetch records its served value at this path. */
+  readonly report?: string;
+  /** Keep a reaction's execution open so disposal cannot hide duplicates. */
+  readonly holdRun?: boolean;
+  /** Delay the released answer, independently of commitment, until this file exists. */
+  readonly releaseUntil?: string;
+  /** Enable manual entry and actions whose results record completion. */
+  readonly presses?: boolean;
+  /** Requested executions queue behind this file, exposing their retirement grace. */
+  readonly finishUntil?: string;
+}
+
+/** Each build records its identity; port receipts acknowledge commit and kept-data ownership separately. */
+function source(label: string, input: string, output: string, options: SourceOptions = {}): string {
+  const away = options.navigation === true ? `, page("away", [at(0, 0, key({
+    show: () => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label + " away")}] }),
+  }))])` : "";
   return `
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, key, page, reaction } from "@liquideck/core";
+import { parentPort } from "node:worker_threads";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, key, page, reaction, showPage, state } from "@liquideck/core";
+if (parentPort) {
+  parentPort.on("message", message => {
+    if (message.type === "hold") console.info("HOLD:" + ${JSON.stringify(label)});
+    if (message.type === "commit") console.info("COMMIT:" + ${JSON.stringify(label)});
+  });
+  const post = parentPort.postMessage.bind(parentPort);
+  parentPort.postMessage = message => {
+    if (message.type !== "released" || !${JSON.stringify(options.releaseUntil ?? "")}) return post(message);
+    console.info("RELEASE-WAIT:" + ${JSON.stringify(label)});
+    void (async () => {
+      while (!existsSync(${JSON.stringify(options.releaseUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+      post(message);
+    })();
+  };
+}
 const data = defineSource({ name: "mode", shape: { on: "boolean" }, cadenceMs: 20, fetch: async () => {
-  while (${JSON.stringify(waitFor)} && !existsSync(${JSON.stringify(waitFor)})) await new Promise(resolve => setTimeout(resolve, 5));
+  while (${JSON.stringify(options.waitFor ?? "")} && !existsSync(${JSON.stringify(options.waitFor ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
   const value = JSON.parse(await readFile(${JSON.stringify(input)}, "utf8"));
-  if (${JSON.stringify(report)}) await writeFile(${JSON.stringify(report)}, JSON.stringify(value));
+  if (${JSON.stringify(options.report ?? "")}) await writeFile(${JSON.stringify(options.report ?? "")}, JSON.stringify(value));
   return value;
 } });
-const { light } = defineActions({ light: action(async () => { await appendFile(${JSON.stringify(output)}, ${JSON.stringify(label + "\n")}); ${holdRun ? "await new Promise(() => {});" : ""} }) });
-const mode = key({ read: view => view.data(data).value?.on ?? false, show: on => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + (on ? " on" : " off")] }) });
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, mode)])], reactions: [reaction({ read: view => view.data(data).value?.on ? "on" : undefined, enter: light() })] });
+const manual = state({ initial: false, on: { on: () => true } });
+let tail = Promise.resolve();
+const { light, asked, finished } = defineActions({
+  light: action(async () => { await appendFile(${JSON.stringify(output)}, ${JSON.stringify(label + "\n")}); ${options.holdRun === true ? "await new Promise(() => {});" : ""} }),
+  asked: action((id, { signal }) => {
+    console.info("QUEUED:" + id);
+    signal.addEventListener("abort", () => console.info("ABORT-ASK:" + id), { once: true });
+    const running = tail.then(async () => {
+      await appendFile(${JSON.stringify(output)}, "asked:" + ${JSON.stringify(label)} + ":" + id + "\\n");
+      while (${JSON.stringify(options.finishUntil ?? "")} && !existsSync(${JSON.stringify(options.finishUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+      return finished(id);
+    });
+    tail = running.then(() => undefined);
+    return running;
+  }),
+  finished: action(async id => { await appendFile(${JSON.stringify(output)}, "finished:" + ${JSON.stringify(label)} + ":" + id + "\\n"); }),
+});
+let nextId = 0;
+const on = view => view.state(manual) || view.data(data).value?.on || false;
+const mode = key({
+  read: on,
+  show: active => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + (active ? " on" : " off")] }),
+  ${options.navigation === true ? 'tap: showPage("away"),' : options.presses === true ? "tap: () => [manual.on(), asked(nextId++)]," : ""}
+});
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, mode)])${away}], reactions: [reaction({ read: view => on(view) ? "on" : undefined, enter: light() })] });
 `;
 }
 
@@ -65,8 +124,10 @@ async function start(p: Project) {
   const logs: string[] = [];
   /** A pending app acknowledgement holds commitment without suspending either worker's data. */
   const barrier = { hold: false, entered: false, result: Promise.withResolvers<undefined>() };
+  let onPage = (device: string, index: number): Promise<void> => app.showDevicePage(device, index);
   const seam = {
     ...app,
+    showDevicePage: (device: string, index: number) => onPage(device, index),
     async setKeyImage(slot: string, image: string) {
       if (barrier.hold) { barrier.entered = true; await barrier.result.promise; }
       await app.setKeyImage(slot, image);
@@ -80,7 +141,15 @@ async function start(p: Project) {
     return Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8").includes(text);
   };
   await until(() => { expect(shows("old on")).toBe(true); });
-  return { shell, app, logs, shows, barrier };
+  // A first image can precede acknowledgement. Gate later replacement
+  // output only after this original mount really owns input and kept data.
+  await until(() => {
+    expect(logs).toContain("[info] COMMIT:old");
+    expect(logs).toContain("[info] HOLD:old");
+  });
+  return { shell, app, logs, shows, barrier,
+    onPage: (next: typeof onPage) => { onPage = next; },
+  };
 }
 
 it("performs an entry once and leaves an already-on state alone across restart, push and reinstall", async () => {
@@ -100,17 +169,21 @@ it("performs an entry once and leaves an already-on state alone across restart, 
   expect(await readFile(p.output, "utf8")).toBe("old\n");
   await restarted.shell.stop();
   await writeFile(p.deckModule, source("old", p.input, p.output));
-  await start(p);
-  expect(await readFile(p.output, "utf8")).toBe("old\n");
+  const reinstalled = await start(p);
+  await writeFile(p.input, '{"on":false}');
+  await until(() => { expect(reinstalled.shows("old off")).toBe(true); });
+  await writeFile(p.input, '{"on":true}');
+  await until(async () => { expect(await readFile(p.output, "utf8")).toBe("old\nold\n"); });
 }, 60_000);
 
 it("does nothing for a candidate's first report arriving after hold", async () => {
   const p = await project();
   const current = await start(p);
   const gate = join(p.root, "fetch-ready");
-  await writeFile(p.deckModule, source("late", p.input, p.output, gate));
+  await writeFile(p.deckModule, source("late", p.input, p.output, { waitFor: gate }));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
-  await until(() => { expect(current.shows("late off")).toBe(true); });
+  await until(() => { expect(current.logs).toContain("[info] HOLD:late"); });
+  expect(current.shows("late off")).toBe(true);
   expect(await readFile(p.output, "utf8")).toBe("");
   await writeFile(gate, "");
   await until(() => { expect(current.shows("late on")).toBe(true); });
@@ -126,12 +199,12 @@ it.each(["accepted", "refused"] as const)("leaves entry authority with the prede
   const p = await project();
   // Keep the predecessor's action unsettled so retirement cannot hide a
   // duplicate reaction by reclaiming its thread before the next entry.
-  await writeFile(p.deckModule, source("old", p.input, p.output, "", "", true));
+  await writeFile(p.deckModule, source("old", p.input, p.output, { holdRun: true }));
   const current = await start(p);
   await writeFile(p.input, '{"on":false}');
   await until(() => { expect(current.shows("old off")).toBe(true); });
   const report = join(p.root, "candidate-report.json");
-  await writeFile(p.deckModule, source("candidate", p.input, p.output, "", report));
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { report }));
   current.barrier.hold = true;
   const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
   try {
@@ -155,4 +228,98 @@ it.each(["accepted", "refused"] as const)("leaves entry authority with the prede
     await writeFile(p.input, '{"on":true}');
     await until(async () => { expect(await readFile(p.output, "utf8")).toBe("old\ncandidate\n"); });
   }
+}, 60_000);
+
+
+it.each(["data", "press"] as const)("reacts to %s between commitment and kept-data hand-over", async kind => {
+  const p = await project();
+  const release = join(p.root, "release-files");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { releaseUntil: release }));
+  const current = await start(p);
+  await writeFile(p.input, '{"on":false}');
+  await until(() => { expect(current.shows("old off")).toBe(true); });
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { presses: true }));
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  try {
+    await until(() => {
+      expect(current.logs).toContain("[info] RELEASE-WAIT:old");
+      expect(current.logs).toContain("[info] COMMIT:candidate");
+    });
+    expect(current.logs).not.toContain("[info] HOLD:candidate");
+    if (kind === "data") await writeFile(p.input, '{"on":true}');
+    else current.app.tap({ row: 0, column: 0 });
+    await until(async () => {
+      const lines = (await readFile(p.output, "utf8")).trim().split("\n").sort();
+      expect(lines).toEqual(kind === "data" ? ["candidate"] : ["asked:candidate:0", "candidate", "finished:candidate:0"]);
+    });
+  } finally { await writeFile(release, ""); }
+  expect((await pushed).code).toBe(0);
+}, 60_000);
+
+it("keeps the predecessor responsible for presses while replay is still preparing", async () => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true }));
+  const current = await start(p);
+  await writeFile(p.input, '{"on":false}');
+  await until(() => { expect(current.shows("old off")).toBe(true); });
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { presses: true }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  try {
+    await until(() => { expect(current.barrier.entered).toBe(true); });
+    current.app.tap({ row: 0, column: 0 });
+    await until(async () => {
+      expect((await readFile(p.output, "utf8")).trim().split("\n").sort()).toEqual(["asked:old:0", "finished:old:0", "old"]);
+    });
+  } finally { current.barrier.hold = false; current.barrier.result.resolve(undefined); }
+  expect((await pushed).code).toBe(0);
+}, 60_000);
+
+it.each([1, 2])("lets %i asked-for serial presses finish across a push without abort", async presses => {
+  const p = await project();
+  const finished = join(p.root, "finish-asked");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finished }));
+  const current = await start(p);
+  await writeFile(p.input, '{"on":false}');
+  await until(() => { expect(current.shows("old off")).toBe(true); });
+  for (let id = 0; id < presses; id += 1) {
+    current.app.tap({ row: 0, column: 0 });
+    await until(() => { expect(current.logs).toContain("[info] QUEUED:" + String(id)); });
+  }
+  await writeFile(p.deckModule, source("candidate", p.input, p.output));
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  expect(current.logs.some(line => line.includes("ABORT-ASK:"))).toBe(false);
+  await writeFile(finished, "");
+  const expected = ["old", ...Array.from({ length: presses }, (_, id) => ["asked:old:" + String(id), "finished:old:" + String(id)]).flat()].sort();
+  await until(async () => { expect((await readFile(p.output, "utf8")).trim().split("\n").sort()).toEqual(expected); });
+  expect(current.logs.some(line => line.includes("ABORT-ASK:"))).toBe(false);
+}, 60_000);
+
+
+it("preserves accepted navigation during replay without sending predecessor pictures or replaying its request", async () => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { navigation: true }));
+  const current = await start(p);
+  const requests: { readonly device: string; readonly index: number }[] = [];
+  current.onPage((device, index) => { requests.push({ device, index }); return Promise.resolve(); });
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { navigation: true }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  try {
+    await until(() => { expect(current.barrier.entered).toBe(true); });
+    current.app.tap({ row: 0, column: 0 });
+    await until(() => { expect(requests.map(request => request.index)).toEqual([1]); });
+    expect(current.logs).not.toContain("[info] COMMIT:candidate");
+  } finally { current.barrier.hold = false; current.barrier.result.resolve(undefined); }
+  expect((await pushed).code).toBe(0);
+  const request = requests[0];
+  if (request === undefined) throw new Error("The accepted navigation request must be preserved.");
+  // Deliver the device's page answer after commitment. The candidate must
+  // follow its physical index without sending the old intent a second time.
+  await current.app.showDevicePage(request.device, request.index);
+  await until(() => { expect(current.shows("candidate away")).toBe(true); });
+  expect(requests.map(item => item.index)).toEqual([1]);
+  expect(current.app.imageCommands.some(command =>
+    Buffer.from(command.image.split(",")[1] ?? "", "base64").toString("utf8").includes("old away"),
+  )).toBe(false);
 }, 60_000);

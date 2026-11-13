@@ -15,11 +15,11 @@ import type { DeckDescription } from "@liquideck/core";
  * Installed appearances must carry their generated profile key as well as a
  * physical page index. Earlier fixed shells cannot learn this validation, fresh
  * open-run reports, bounded retirement or the hand-over of kept data between
- * a push's two builds, or commitment of a held deck, merely by replacing deck code.
+ * a push's two builds, or commitment of an uncommitted deck, merely by replacing deck code.
  *
  * @internal
  */
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 /** Recovery for a retained generated profile; an update install cannot establish replacement.
  *

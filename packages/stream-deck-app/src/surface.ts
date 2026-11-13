@@ -49,11 +49,13 @@ export interface HostOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
   /**
-   * Prepare a deck without starting reactions or other autonomous effects.
-   * It still draws and receives data. Left out, committed at mount.
-   * {@link HostedDeck.commit} takes fresh reaction starting points.
+   * Whether to host committed, as
+   * {@link @liquideck/core#MountOptions.committed} describes; defaults true.
+   * With false it draws on the app's slots, follows page and input events
+   * and fetches data, but reactions wait for {@link HostedDeck.commit}.
+   * Requested run results follow core's same documented policy.
    */
-  readonly held?: boolean;
+  readonly committed?: boolean;
   /**
    * Where a refusal at a press, a failed run, or a failed image command or
    * page request is logged.
@@ -73,16 +75,26 @@ export interface HostOptions {
 }
 
 /**
- * A deck hosted on a Stream Deck.
+ * The handle on a deck hosted on the app's slots: commit it if mounted
+ * uncommitted, then detach its reactions and observe its open runs before
+ * stopping it.
  *
  * @public
  */
 export interface HostedDeck {
   /**
-   * Commit a held deck, taking each reaction's current item as its starting
-   * point. Already committed or stopped hosts ignore this call.
+   * Commit as {@link @liquideck/core#MountedDeck.commit} does, taking fresh
+   * reaction starting points. On an already committed, detached or stopped
+   * deck this does nothing. Requested run results follow
+   * {@link @liquideck/core#MountOptions.committed}.
    */
   commit(): void;
+  /**
+   * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
+   * reactions and `whenWorked` follow-ons without aborting requested work.
+   * Call `stop` after the bounded opportunity to settle ends.
+   */
+  detach(): void;
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as
@@ -161,6 +173,7 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
   const hosted = hostInspectableDeck(app, deck, options);
   return {
     commit: () => { hosted.commit(); },
+    detach: () => { hosted.detach(); },
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
   };
@@ -193,7 +206,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const running = mountDeck(deck, {
     at: new Date(now()),
     world: options.world,
-    ...(options.held === undefined ? {} : { held: options.held }),
+    ...(options.committed === undefined ? {} : { committed: options.committed }),
     log: (line) => { options.log(line); },
     changed: () => { schedule(0); },
   });
@@ -379,6 +392,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   return {
     commit: () => { running.commit(); },
+    detach: () => { running.detach(); },
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {
