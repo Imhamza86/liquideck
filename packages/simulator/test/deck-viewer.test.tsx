@@ -264,6 +264,7 @@ function shown(deck: Deck, width = 1600, world: World = nowhere) {
   const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
     world,
     now: time.now,
+    elapsedNow: time.now,
     setTimer: time.setTimer,
     log: (line) => { logged.push(line); },
   });

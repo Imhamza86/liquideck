@@ -18,7 +18,7 @@ it.each(["resolve", "reject"] as const)("reports real %s settlement after stop, 
     setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(),
     showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
-  const hosted = hostDeck(app, deck, { world: liveWorld(), log: () => undefined, now: time.now, setTimer: time.setTimer });
+  const hosted = hostDeck(app, deck, { world: liveWorld(), log: () => undefined, now: time.now, elapsedNow: time.now, setTimer: time.setTimer });
   try {
     expect(hosted.openRuns).toBe(0);
     listeners?.slotAppeared({ slot: "key", kind: "key", deviceId: "sentinel", pageIndex: 0, coordinates: { row: 0, column: 0 } });
@@ -56,7 +56,7 @@ it("reports zero while a successful execution's expected change still awaits sou
     setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(),
     showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
-  const hosted = hostDeck(app, deck, { world: liveWorld(), log: () => undefined, now: time.now, setTimer: time.setTimer });
+  const hosted = hostDeck(app, deck, { world: liveWorld(), log: () => undefined, now: time.now, elapsedNow: time.now, setTimer: time.setTimer });
   try {
     await setImmediate();
     listeners?.slotAppeared({ slot: "key", kind: "key", deviceId: "sentinel", pageIndex: 0, coordinates: { row: 0, column: 0 } });

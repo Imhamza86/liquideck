@@ -155,13 +155,13 @@ export interface AnimateNode {
   /**
    * How long a periodic animation holds each end, in milliseconds within
    * its period: first end, travel to the second, second end, travel back.
-   * It holds its end without moving during either dwell, so a control with
-   * no other motion needs no new images then. Each travel takes `(period - 2 * dwell) / 2`.
-   * `easing` shapes each travel; nothing moves during either dwell.
+   * This animation holds each end without moving during its dwell, so a
+   * control with no other motion needs no new images then; `easing` shapes
+   * each travel, which takes `(period - 2 * dwell) / 2`.
    * Left out, zero, negative or non-finite, it counts as 0. A finite value
    * at least half the period counts as half: it holds the first end for
    * half the period and the second for the other half, jumping between
-   * them without travel. Timing never throws. Ignored without a positive
+   * them without travel. Ignored without a positive
    * `period`, including on a one-shot animation.
    */
   readonly dwell?: number | undefined;

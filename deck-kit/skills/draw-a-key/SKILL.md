@@ -45,7 +45,7 @@ deck style relies on:
   past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
 - `scroll` on `Words` or `Lines` keeps long text readable over time instead
-  of cutting it. Fitting text stays still.
+  of cutting it. The text stays still when it fits on one line at the scroll size.
 - `Animate` and `Breathe`: motion (below).
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
@@ -107,11 +107,14 @@ It caps the size at 40 px for one line, or 30 for several, reduced further
 by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
 
-A title that fits is never cut. For a title that may overflow, keep the cut
-when the words that fit at a glance are enough; use `scroll` when the whole
-title must become readable while the control stays on screen. The label
-beneath `Words` never scrolls and keeps its usual fitting. For text drawn
-with positioned SVG, use `cutLine` as described below.
+By default, `Words` wraps a title onto up to three still lines and shrinks
+it down to 12 px at normal size before cutting it. Use `maxLines` for a
+cut when the design calls for fewer lines and the visible words are enough.
+Choose `scroll` when titles can be longer than the default wrap holds and
+the whole title must become readable while the control stays on screen:
+it uses one line. The label beneath `Words` never scrolls and keeps its
+usual fitting. For text drawn with positioned SVG, use `cutLine` as
+described below.
 
 With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
@@ -119,16 +122,19 @@ left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
 width, though the block's height can require a smaller size. Each line
 still too wide scrolls independently.
 
-A scrolling line collapses runs of space, tab, line feed (`\n`), vertical
-tab (`\v`), form feed (`\f`) and carriage return (`\r`) to single spaces,
-and drops those characters at the edges. XML forbids vertical tabs and form
-feeds, and the part computes motion from the line it actually draws.
-Other Unicode spaces stay in the drawn text; the projection reports the
-collapsed words with its usual trimming at the edges.
+With `scroll`, `"A\nB"` is drawn and projects as `"A B"`. Runs of space,
+tab, line feed (`\n`), vertical tab (`\v`), form feed (`\f`) and carriage
+return (`\r`) become single spaces, and those characters are dropped at
+the edges. Other Unicode spaces stay in the drawing but are trimmed at
+the ends by the projection. XML forbids vertical tabs and form feeds;
+motion is computed from the line drawn.
 
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
-beat and a 1.5-second `dwell` at each end. No new images are sent during a
-dwell unless something else changes. These are fixed values of the parts.
+beat and a 1.5-second `dwell` at each end. A key sends no new images during
+its title's dwell unless something else changes. Each scrolling line of a
+slice dwells independently; a slice sends no new images only while all its
+scrolling lines dwell at once, unless something else changes. These are
+fixed values of the parts.
 Motion follows the deck clock's zero, so a new title may appear partway
 through its scroll and changing it does not restart the motion.
 

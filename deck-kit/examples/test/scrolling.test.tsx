@@ -5,6 +5,7 @@ import {
   Words,
   at,
   defineDeck,
+  key,
   page,
   projectTree,
 } from "@liquideck/core";
@@ -14,17 +15,21 @@ import { expect, it } from "vitest";
 import { titleKey, trackDial } from "../src/keys/scrolling.js";
 
 /** The complete title shown on the key and the slice. */
-const TITLE = "Cedar Harbor Evening Broadcast";
+const TITLE = "Cedar Harbor Evening Broadcast from the Northern Headland and the Lighthouse after Midnight";
 /** The fitted key label and the slice's second line. */
 const ARTIST = "Seabird Quartet";
 
 it("shows complete text and declares motion on the key and slice without advancing time", async () => {
   const deck = defineDeck({
     device: STREAM_DECK_PLUS_XL,
-    pages: [page("music", [at(0, 0, titleKey(TITLE, ARTIST))])],
+    pages: [page("music", [at(0, 0, titleKey(TITLE, ARTIST)), at(0, 1, key({ show: () => <Words text={TITLE} label={ARTIST} /> }))])],
     dials: { 1: trackDial([TITLE, ARTIST, "2:14 / 6:08"]) },
   });
   const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+  // This title exceeds the default three-line wrap, so scrolling preserves
+  // words that the still key has to cut. Assert the live keys in both modes.
+  expect(live.key(0, 1).texts[0]).toMatch(/…$/u);
+  expect(projectTree(live.key(0, 1).shows).moves).toBeUndefined();
   expect(live.key(0, 0).shows).toEqual(
     <Words text={TITLE} label={ARTIST} scroll />,
   );

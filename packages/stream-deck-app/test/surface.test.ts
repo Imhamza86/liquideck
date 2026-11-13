@@ -99,6 +99,7 @@ function host(deck: Deck, setup: HostSetup = {}) {
     world: setup.world ?? world,
     log: (line, cause) => { logged.push(cause === undefined ? line : `${line}: ${cause instanceof Error ? cause.message : JSON.stringify(cause)}`); },
     now: setup.wallNow ?? time.now,
+    elapsedNow: time.now,
     setTimer: time.setTimer,
   });
   app.install();
@@ -643,7 +644,7 @@ it("shares the default whole-deck image budget with unused slices across a quick
   // threshold. Both clocks share the same fixed moment and timed swipe.
   const time = fakeTime();
   const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, collapseInstallWait: true });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, setTimer: time.setTimer });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, elapsedNow: time.now, setTimer: time.setTimer });
   try {
     app.install();
     time.flush();
@@ -682,7 +683,7 @@ it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued bl
     showDevicePage() { throw new Error("No navigation expected"); },
     alertSlot() { return Promise.resolve(); },
   };
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, setTimer: time.setTimer });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, elapsedNow: time.now, setTimer: time.setTimer });
   if (events === undefined) throw new Error("Surface must listen");
   const valid: SlotAppearance = { slot: "key", kind: "key", deviceId: "device", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
   events.slotAppeared(valid);
@@ -968,8 +969,11 @@ describe("late animation timers", () => {
 });
 
 /** Wall-clock corrections must not postpone feedback until the former time returns. */
-describe("backward wall-clock steps", () => {
-  it.each([true, false])("draws tap feedback within one frame after a 5-second step, with motion %s", (moving) => {
+describe("wall-clock step feedback", () => {
+  it.each([
+    [-5000, true, 200], [-5000, false, 200], [-70, true, 200],
+    [-62, true, 200], [-137, true, 200], [70, true, 200], [-70, true, 1],
+  ] as const)("draws feedback within one frame after a %i ms step, with motion %s and a tap after %i ms", (step, moving, tapAfter) => {
     const elapsed = fakeTime();
     let offset = 0;
     let callbacks = 0;
@@ -988,15 +992,49 @@ describe("backward wall-clock steps", () => {
     const before = app.imageCommands.filter((command) => command.slot === slot).length;
     // The wall clock changes, while elapsed timers and the device queue keep running.
     const priorCallbacks = callbacks;
-    offset = -5000;
-    time.advance(200);
-    // A moving page also keeps checking frames before the user supplies another event.
-    if (moving) expect(callbacks - priorCallbacks).toBeGreaterThanOrEqual(3);
+    offset = step;
+    time.advance(tapAfter);
+    // The settled starting phase yields four timer callbacks in 200 ms,
+    // including re-arming after a backward step just under one frame.
+    if (moving && tapAfter === 200) {
+      expect(callbacks - priorCallbacks).toBe(4);
+    }
     app.tap({ row: 0, column: 1 });
     expect(hosted.deck.key(0, 1).texts).toEqual(["1"]);
     time.advance(FRAME_MS);
     expect(app.imageCommands.filter((command) => command.slot === slot)).toHaveLength(before + 1);
     expect(app.imageAt(slot)).not.toBe(image);
     hosted.stop();
+  });
+});
+
+/** Image queue debt follows elapsed time even when the wall clock jumps. */
+describe("image budget across wall-clock steps", () => {
+  it.each([[-1, 0], [1, 0], [-5000, 20], [5000, 20]] as const)("keeps the full 42-image drain wait after a %i ms wall-clock step at %i ms elapsed", (step, beforeStep) => {
+    const elapsed = fakeTime();
+    let offset = 0;
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", []), page("b", [])] });
+    const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: elapsed.now, setTimer: elapsed.setTimer, collapseInstallWait: true });
+    const hosted = hostInspectableDeck(app, deck, {
+      world: recording().world, log: () => undefined,
+      now: () => elapsed.now() + offset, elapsedNow: () => elapsed.now() - FAKE_TIME_START, setTimer: elapsed.setTimer,
+    });
+    try {
+      app.install();
+      elapsed.flush();
+      expect(app.imageCommands).toHaveLength(42);
+      elapsed.advance(beforeStep);
+      offset = step;
+      app.swipe("next");
+      // Forty-two commands at 540/s consume 77.778 ms: the next native
+      // timeout may send the replacement frame at 78 ms, never before it.
+      elapsed.advance(77 - beforeStep);
+      expect(app.imageCommands).toHaveLength(42);
+      elapsed.advance(1);
+      expect(app.imageCommands).toHaveLength(84);
+      expect(hosted.deck.page).toBe("b");
+    } finally {
+      hosted.stop();
+    }
   });
 });

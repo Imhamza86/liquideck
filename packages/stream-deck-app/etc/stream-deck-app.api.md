@@ -75,6 +75,7 @@ export interface HostedDeck {
 
 // @public
 export interface HostOptions {
+    readonly elapsedNow?: () => number;
     readonly log: (line: string, cause?: unknown) => void;
     readonly now?: () => number;
     readonly setTimer?: SetTimer;

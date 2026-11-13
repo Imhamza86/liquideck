@@ -233,6 +233,8 @@ export interface DeckViewerOptions {
   readonly log?: (line: string, cause?: unknown) => void;
   /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
+  /** Monotonic milliseconds for image-budget pacing; a hand-driven timer supplies its elapsed clock. Defaults to `performance.now`. */
+  readonly elapsedNow?: () => number;
   /**
    * How the deck's frames, the app's answers and a batched turn are
    * scheduled: call `fire` after `ms`, and return how to cancel. Defaults to
@@ -383,7 +385,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     },
   };
 
-  const hosted = hostDeck(watched, deck, { world: options.world, log, now, setTimer });
+  const hosted = hostDeck(watched, deck, { world: options.world, log, now, elapsedNow: options.elapsedNow ?? (() => performance.now()), setTimer });
 
   /**
    * Do something to the device as the user, once the device shows the deck:
