@@ -254,18 +254,17 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
   new start), the deck works it out again. The old moment is forgotten, and
   nothing is aborted, because nothing was waiting.
 
-[Due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
-separates processed detach and acknowledgement commitment from later kept-file
-access. Predecessor accepted work keeps its remaining grace; covering saves,
-including queued/coalesced core saves, drain within the same one-second deadline.
-An active already-dispatched due body may write without waiting
-before release. Parked writes, new due admissions and continuations stay refused.
-Only after retirement/drain does the successor load kept data and consider due
-admission; no separate settlement permit exists. Permitted writes from active dispatched bodies
-and ordinary failure take-backs
-survive hand-over when saved, including an accepted snooze. Save failure, a drain deadline, dropped
-required continuations and abrupt termination retain the limits in that proposal.
-Reaction history uses item/time and kept revision provenance, not due attempts.
+[Due work's push boundary](due-work.md#commitment-detach-and-file-ownership) separates
+processed detach and acknowledgement commitment from later kept-file access. Predecessor
+accepted work keeps its remaining grace; covering saves, including queued/coalesced core
+saves, drain within the same one-second deadline. An active already-dispatched due body may
+write without waiting before release. Parked writes, new due admissions and continuations
+stay refused. Only after retirement/drain does the successor load kept data and consider due
+admission; no separate settlement permit exists. Permitted writes from active dispatched
+bodies and ordinary failure take-backs survive hand-over when saved, including an accepted
+snooze. Save failure, a drain deadline, dropped required continuations and abrupt
+termination retain the limits in that proposal. Reaction history uses item/time and kept
+revision provenance, not due attempts.
 
 ### Late work
 
@@ -573,14 +572,12 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
-No authored deck member for ownership. The later
-[due-work protocol proposal](due-work.md#8-proposed-public-api) requires
-B's retirement/save-drain ownership and PR 365's reaction revision transfer
-with bounded rollback recovery. C1 reuses both and disables due at processed
-detach; it does not duplicate their plugin protocols.
-Successor kept reads imply predecessor retirement, so there is no due-only
-settlement receipt. Writes in grace belong to active already-dispatched bodies;
-this does not enable new due admissions, parked writes or continuations.
+No authored deck member for ownership. The later [hand-over
+dependencies](due-work.md#hand-over-dependencies) define delivery and protocol ownership. C1
+reuses those boundaries and disables due at processed detach. Successor kept reads imply the
+retirement boundary, so no due-only settlement receipt exists. Writes in grace belong to
+active dispatched bodies; new due admissions, parked writes and continuations remain
+disabled.
 
 ### Elsewhere, when it lands
 

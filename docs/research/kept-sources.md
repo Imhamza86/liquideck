@@ -189,7 +189,8 @@ successor, while the predecessor keeps the files until retirement.
    core-queued/coalesced saves and storage operations already issued. An empty
    open-run count alone is insufficient. The drain and work settlement share
    one absolute **one-second deadline from the host's first detach request**,
-   which PR 365 introduces. B depends on that request, not a commitment timer.
+   as fixed in the [hand-over dependencies](due-work.md#hand-over-dependencies).
+   This is not a commitment timer.
    Reply, commitment, new saves or later pushes do not reset it. When queues,
    runs and covering saves settle early, retirement can finish early. A failed
    save is reported as failure, not automatically retried or treated as kept.
@@ -237,36 +238,31 @@ every predecessor effect. Kept sources still load once rather than reading both
 before and after commitment. Serialized activations finish this hand-over before
 the next candidate can activate.
 
-**Saved revision provenance.** For reaction continuity across live replacement,
-the detach reply includes each comparison point's item, host reading time and
-kept revision map. PR 365 also reports each source's held revision and latest
-revision confirmed saved in that reply. B extends this minimal report for the
-retirement/drain and known/unknown provenance below. PR 365 introduces the source revision's
-owning-build lineage and monotonic
-applied-change number, keyed by profile/storage key and kept-source name.
-Successor write revisions retain predecessor lineage rather than comparing
-unrelated worker counters. Expected/body writes and take-backs advance it even
-when a write is equal-valued. PR 365 labels coalesced saves with the revision
-actually serialized, not the revision current when a promise resolves. B uses
-this counter for its receipts and drain without defining it again.
-At ownership transfer, provide per-source saved-revision evidence tied to the
-loaded value and generation, or mark it unknown. An inherited load retains that
-revision instead of becoming a new successor write. These are internal live
-receipts; the JSON file remains only the data, without history or a journal.
+**Saved revision provenance.** The [hand-over dependency
+contract](due-work.md#hand-over-dependencies) defines the counter, report, loaded-value
+binding and delivery ownership. A source this build neither successfully loaded nor wrote
+retains its inherited held/saved report unchanged, even if its read failed or remains open.
+Untouched files likewise keep their earlier storage receipt; ownership transfer alone is not
+a new revision. No inherited evidence means an explicit unknown entry, never an absent one.
+The data-only JSON file contains no reaction history or execution journal.
 
-[Reaction comparison](reacting-to-data.md#kept-data-and-unsaved-starting-points)
-keeps every carried kept dependency in the recovery set, including pending ones.
-A known older load cannot enter or replace the point. Rebase once only when every
-carried dependency is matched, or proven older and past its first successful
-load (non-due) or first check of its first successfully loaded record (due).
-An early older dnd response cannot rebase before pending focus loads/replays.
-Failed reads leave provenance pending. Explicitly unprovable revision evidence
-instead starts the whole reaction fresh with `its kept revision could not be established`.
-No fallback guesses revisions from matching values or generic save promises.
-The first due check is a planning/admission turn, not external body settlement;
-asynchronous post-success writes after rebasing may repeat a reaction entry.
-A saved newer take-back remains a real change. PR 365 already uses its own report
-before B, with named fresh fallback rather than time-only comparison.
+[Reaction recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points) loads through
+actual reaction reads, not merely the carried dependency list. A carried source stays
+pending only while the current branch reads it and its load is open or that read will retry
+it. A later input, successful source report or clock event may start one shared retry after
+failure. Load-failure reevaluation starts no retry, and no extra timer is added. If the
+branch does not read the source, or cannot load/retry it, resolve unknown and take the whole
+reaction's logged fresh baseline. A source still required may remain unavailable;
+current-read retries and ordinary I/O logs describe that wait. Pending evidence for a
+still-read source cannot be skipped when another source reaches its load/check boundary.
+
+An older non-due source reaches its boundary at the first successful load; an older due
+source also completes its first check of that loaded record. Rebase once after all
+still-read carried dependencies resolve, unless an unknown source selects the separate fresh
+fallback. The first check is one planning/admission turn, not external body settlement.
+Asynchronous writes after rebasing may repeat an entry, and an ordinary press's change
+immediately before it may be absorbed as the fresh baseline; the press body and save still
+proceed normally.
 
 **Historical implementation.** At `d4fa280`,
 `packages/plugin/src/live/shell.ts:845-851` starts release at commitment and
@@ -397,6 +393,11 @@ be what is kept.
 | The file cannot be read (permissions, I/O) | `undefined` | `true` | Logged once per reason; read again at each replug and before each write |
 | The last save failed (disk full, permissions) | what the deck holds | `true` | Logged once per reason; saved again at the next write and at each replug |
 | A press's change awaiting its run | the change applied | as above | `expected: true` |
+
+During carried-reaction recovery, a still-read source may also retry once on a
+later normal reaction-read event, as specified in
+[reaction recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points).
+An inherited dependency never triggers a load on its own.
 
 `missingSecret` is always `undefined`, since a kept source declares no
 secrets.
@@ -835,18 +836,12 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
-No authored API for hand-over. Slice B in the
-[due-work implementation plan](due-work.md#9-implementation-slices) owns
-retirement-time file access, covering-save reports and storage provenance for
-all kept-data decks, independently of the due API. It builds on PR 365's revision counter,
-held/saved report and detach request,
-then adds kept-store/host messages with its PROTOCOL change. The detach request
-anchors B's drain deadline; B does not introduce another counter. PR 365 owns that report,
-reaction detach, item/time/revision transfer and
-comparison, including the bounded rollback hold; its non-due recovery tests use
-its own report. C1 consumes both boundaries and adds due-only controls without
-duplicating either protocol. Older incompatible shells need
-reinstall. The files still contain only data, not reaction/execution history.
+No authored API for hand-over. Delivery responsibilities, protocol prerequisites and
+saved-revision binding are defined in [hand-over
+dependencies](due-work.md#hand-over-dependencies). Untouched report entries and storage
+receipts pass through intermediate builds without rewriting their provenance. An
+incompatible installed shell needs reinstall. JSON remains data only, without reaction or
+execution history.
 
 ### Elsewhere, when it lands
 

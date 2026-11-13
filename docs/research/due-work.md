@@ -27,22 +27,13 @@ retain ordinary lazy discovery.
 
 ## Evidence
 
-The code references are frozen: **base** is
-`d4fa280049ac4e2283a3d2af339740e1cb51bb33`, and **attempt** is
-`1e7e1abbb05b156b66c3cd28c1ee825108624ea4`. A `path:line` names that
-revision, not a future implementation. Three contracts govern composition:
-**#301 / PR 365** supplies detach-first reaction transfer, shared-clock reading
-times, kept revision maps and revision-qualified comparison with bounded rollback
-holds. It also introduces the applied-revision identity: build lineage,
-monotonic per-source counter and coalesced-save labels for the revision actually
-written. Its detach reply reports held and latest confirmed-saved revisions. **Slice B** builds
-on that report with retirement-time
-file access, the covering-save drain, ordinary save attribution and known/unknown
-storage provenance for kept-data decks, independently of the due API.
-**#347 / PR 363** supplies plain-data field take-back and its equal-value limit.
-These are distinct responsibilities. A frozen published head need not already
-implement its whole contract; implementation evidence must name the delivering
-revision. C1 consumes these dependencies rather than rebuilding their hand-over.
+The code references are frozen: **base** is `d4fa280049ac4e2283a3d2af339740e1cb51bb33`, and
+**attempt** is `1e7e1abbb05b156b66c3cd28c1ee825108624ea4`. A `path:line` names that
+revision, not a future implementation. The [hand-over dependencies](#hand-over-dependencies)
+define delivery ownership and ordering once, including the revision counter, report and
+storage receipts. The field contract remains #347 / PR 363. A frozen published head need not
+already implement the complete composition; implementation evidence must name the delivering
+revision.
 
 | Evidence                                                                                                          | What it establishes                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,8 +44,8 @@ revision. C1 consumes these dependencies rather than rebuilding their hand-over.
 | Base `packages/core/src/runtime.ts:1141`, `:1175`, `:1200`; `packages/stream-deck-app/src/surface.ts:213`, `:240` | `nextDue` drives wakes and considers future times; equal-clock work needs event-end dispatch.                                                                                                                                                                                                                                     |
 | Base `packages/core/src/runtime.ts:1757`, `:1951`, `:2398`, `:2228`                                               | Load/save callbacks need containment; drawing does not discover closed content or invisible sources.                                                                                                                                                                                                                              |
 | Base `packages/testing/src/index.ts:16`, `:127`, `:428`, `:453`                                                   | The test deck runs no body. `workRun` resolves a recorded body to nothing and performs its declared follow-on. Its recording world is not a deck-author API.                                                                                                                                                                      |
-| #301 / PR 365 reaction contract                                                                                   | PR 365 supplies source revision lineage/counters and serialized-save labels, and reports held/latest confirmed-saved revisions at detach. It owns reaction transfer, comparison and whole-carried-set recovery. Before B it uses its report; unknown revisions start fresh, logged. Time alone never qualifies a kept dependency. |
-| Slice B kept-data hand-over                                                                                       | Extend PR 365's report with retirement-time file access, covering-save drain, ordinary attribution and known/unknown provenance. Own the added storage protocol, deadline and unconfirmed-release diagnostics. No due API dependency or duplicate minimal revision report.                                                        |
+| #301 / PR 365 reaction contract                                                                                   | Consult [hand-over dependencies](#hand-over-dependencies) for the report and comparison contract. A transferred point and a loaded disk value require distinct revision evidence. An unloaded intermediate forwards inherited evidence; before-drain uncertainty is reported rather than resolved by time or by the memory value. |
+| Slice B kept-data hand-over                                                                                       | See [hand-over dependencies](#hand-over-dependencies) for retirement/drain and storage-receipt delivery. The operational boundary is file access after retirement, with explicit uncertainty at cleanup bounds. Untouched data retains its inherited storage evidence.                                                            |
 | Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | Historical base: release at commitment refuses later writes and waits only for issued saves. The retirement-time contract below replaces that timing and includes core-queued covering saves.                                                                                                                                     |
 | Base `packages/core/src/runtime.ts:1938`, `:1951`; `packages/plugin/src/live/kept-files.ts:140`                   | A save queued in core behind another save can first reach storage after commitment and be refused. This differs from an already-issued file save completing or being cut short.                                                                                                                                                   |
 | `findings/02-slot-and-device-discovery.md:36`; [kept sources](kept-sources.md), §3                                | App quit produced key disappearances followed by process termination; no graceful stop was established. App quit is a plugin restart event like a crash.                                                                                                                                                                          |
@@ -106,16 +97,14 @@ by the [kept-sources hand-over](kept-sources.md#3-where-it-lives) specified here
 | Release at commitment; finish only issued saves           | Rejected. Can refuse an accepted snooze, a failure take-back, a completion acknowledgement and a core-queued save. Loading can finish before old work settles, requiring another due readiness gate.                                                                                                         | Shorter kept-data loading, but avoidable lost intent and replay.                                                                                                                          |
 | Release at retirement after a bounded covering-save drain | Required. Accepted ordinary work and already-dispatched due bodies can finish their permitted writes before release. Include queued/coalesced core saves and issued storage operations. A successor kept read therefore also follows predecessor retirement; no due-only settlement latch or receipt exists. | Kept-dependent controls stay loading and presses stay expected through retirement/drain. Commitment, available non-kept reactions and ordinary successor input do not wait for the files. |
 
-The drain shares the **one-second retirement deadline**, measured from the
-host's first detach request for that predecessor, supplied by PR 365. History
-waiting, accepted-work
-settlement and saves use the remaining time together. No reply, commit, zero-run
-report, newly queued save or later push restarts it. When accepted queues and
-runs are empty, drain the core's latest covering saves before stopping; do not
-terminate merely because the open-run count reached zero. Drain can finish
-early. At the deadline, abort remaining runs and stop accepting body writes;
-no extra drain interval follows. Include already-applied failure take-backs and
-writes from active dispatched bodies, not new stop-time restorations.
+The drain shares the **one-second retirement deadline**, measured from the host's first
+detach request for that predecessor, supplied by PR 365. History waiting, accepted-work
+settlement and saves use the remaining time together. No reply, commit, zero-run report,
+newly queued save or later push restarts it. When accepted queues and runs are empty, drain
+the core's latest covering saves before stopping; do not terminate merely because the
+open-run count reached zero. Drain can finish early. At the deadline, abort remaining runs
+and stop accepting body writes; no extra drain interval follows. Include already-applied
+failure take-backs and writes from active dispatched bodies, not new stop-time restorations.
 
 A covering save records the current accepted revision, or a later revision that
 includes or supersedes it. Merely waiting for storage operations already issued
@@ -130,16 +119,15 @@ one host-owned line for that predecessor:
 kept data: save drain reached the retirement deadline; some accepted changes may not have been saved
 ```
 
-Then use the existing stop/release/termination bounds to finish hand-over; no
-new save may be accepted during that cleanup. The existing 250 ms stop wait,
-two-second unresponsive-release bound and ten-second native-termination join
-are distinct cleanup bounds, not extra time to run or drain writes. A bounded
-join failure stays reported and owned; it is not a successful-save receipt.
-Confirmed release prevents new predecessor saves. If release is unconfirmed,
-hand over two seconds after the release request under the existing release
-bound; the failed-worker path also hands over when the native-termination join
-has waited its existing ten seconds. Keep that join owned and reported, without
-leaving successor kept controls loading for an unbounded join. At a hand-over without confirmed
+Then use the existing stop/release/termination bounds to finish hand-over; no new save may
+be accepted during that cleanup. The existing 250 ms stop wait, two-second
+unresponsive-release bound and ten-second native-termination join are distinct cleanup
+bounds, not extra time to run or drain writes. A bounded join failure stays reported and
+owned; it is not a successful-save receipt. Confirmed release prevents new predecessor
+saves. If release is unconfirmed, hand over two seconds after the release request under the
+existing release bound; the failed-worker path also hands over when the native-termination
+join has waited its existing ten seconds. Keep that join owned and reported, without leaving
+successor kept controls loading for an unbounded join. At a hand-over without confirmed
 revocation, log:
 
 ```text
@@ -570,30 +558,33 @@ cannot replace the carried point or enter a state; a later beat of that same
 old data cannot escape the check. Preserve the whole point until a comparison
 is eligible, including across another push.
 
-PR 365 introduces revision identity: an owning-build lineage, source identity
-and a monotonic per-source applied-change number. Source identity is the profile/storage key and
-kept-source name, not an object address. Successor writes record the predecessor
-lineage, so worker-local counters are never ordered across unrelated generations.
-Expected writes, body writes and take-backs
-advance it when applied; equal-value writes still count as new operations.
-Coalesced saves retain the identity of the revision actually written, not the
-revision current when their promise resolves. At file hand-over, storage supplies
-per-source saved-revision provenance bound to the data the successor loads.
-An inherited load retains that revision; mounting/loading must not manufacture
-a newer successor revision. A shape-invalid file set aside in favour of initial
-is different: assign the initial value a new successor revision and start its
-readers fresh with `its kept data was reset for a changed shape`. Do not attach
-the discarded saved revision to initial or enter from that reset. This is
-transient hand-over metadata, not a durable
-action journal, field ownership rule or change to the JSON data-only format.
+Revision identifiers, save labels and reports follow the [hand-over
+dependencies](#hand-over-dependencies). At file hand-over, bind storage provenance to the
+data actually loaded; the report is not the reaction point's reading revision. Untouched
+evidence passes through intermediate builds under that contract, including builds whose own
+read never completed. An inherited load retains that revision; mounting/loading must not
+manufacture a newer successor revision. A shape-invalid file set aside in favour of initial
+is different: assign the initial value a new successor revision and start its readers fresh
+with `its kept data was reset for a changed shape`. Do not attach the discarded saved
+revision to initial or enter from that reset. This is transient hand-over metadata, not a
+durable action journal, field ownership rule or change to the JSON data-only format.
 
-For a transferred point, snapshot the complete set of carried kept dependencies.
-Start their loads/provenance resolution even if the candidate's current branch
-has not read one yet. A loading source or awaited provenance report is pending, not matched
-and not unknown. A failed read stays pending until its first successful load;
-ordinary I/O diagnostics remain, and the reaction cannot enter from that source.
-Do not shrink the carried set to whichever dependencies answered first or are
-used by the latest branch. New dependencies keep ordinary first-report rules.
+Retain the carried dependency set for provenance resolution, without starting loads merely
+because a source appears in that set. A dependency is pending only while the reaction's
+current evaluation actually reads that source and its shared load is outstanding, or that
+read will retry a failed load. A later normal reaction-read event may request one shared
+retry after failure; failure callbacks do not recursively retry or introduce a new wake
+cadence. Only a later ordinary input, successful source report or clock event may start the
+retry; load-failure reevaluation itself cannot. Reads that remain unavailable keep their
+ordinary I/O diagnostics.
+
+If the current branch does not read a carried source, or no load/retry can be made for it,
+resolve that dependency as unknown. Take the whole reaction's unknown-revision fresh start
+with its named log, even if no source rolled back. Do not wait for a replug, a write or a
+report that this branch will never request. Pending metadata alone cannot keep an otherwise
+complete calendar/clock reading from establishing its fresh baseline. If the branch still
+reads the unavailable source and retries it on later ordinary reads, pending may last while
+that data is unavailable; this is a required-data wait, not a promise of a wall-clock bound.
 
 PR 365 compares only strictly later candidate readings with eligible revisions.
 A proven older load cannot enter or replace the point. For recovery, track each
@@ -605,18 +596,19 @@ and reaction processing, not the lifetime of an external call. Nothing owed,
 future/no-op, failure/refusal or a busy group completes the check; the due wait
 or open body stays owned without extending its boundary.
 
-If at least one carried dependency is proven older, rebase once only after
-**every carried kept dependency** has resolved: each is matched, or proven older
-and past its load/first-check boundary. Until then keep
-the entire carried point, including when another source's boundary already
-passed. Classify recovery from the loaded provenance: a later write can advance
-the value but cannot erase an older source's outstanding first-check boundary.
-Pending provenance blocks the whole-reaction rebase. If any dependency
-is explicitly unprovable, use the unknown-revision fresh fallback for the whole
-reaction instead; do not label a still-loading source unprovable just to finish.
-No comparison may use time alone when revision evidence is absent. While any
-carried provenance is pending, neither compare nor rebase the point. If all are
-matched and no rollback occurred, use ordinary eligible comparison with no
+If at least one carried dependency is proven older, rebase once only after **every carried
+kept dependency** has resolved: each is matched, or proven older and past its
+load/first-check boundary. Until then keep the entire carried point, including when another
+source's boundary already passed. Classify recovery from the loaded provenance: a later
+write can advance the value but cannot erase an older source's outstanding first-check
+boundary. During rollback recovery, observations are recorded but cannot enter or advance
+the carried point before every required boundary finishes. This includes an ordinary press's
+change. Pending provenance blocks the whole-reaction rebase. If any dependency is explicitly
+unprovable, use the unknown-revision fresh fallback for the whole reaction instead. Keep an
+outstanding load pending while it is still actually read; an unread or unloadable carried
+source must take the unknown path. No comparison may use time alone when revision evidence
+is absent. While any carried provenance is pending, neither compare nor rebase the point. If
+all are matched and no rollback occurred, use ordinary eligible comparison with no
 older-revision fresh-start line.
 
 At the all-resolved boundary take the latest completed candidate observation as
@@ -626,12 +618,12 @@ the fresh baseline, with no entry, and log once:
 the reaction <name>: starting fresh on push: its kept data went back to an older saved revision
 ```
 
-If no observation is complete, its next completed reading establishes the
-baseline with no entry. An I/O failure does not complete a successful-load
-boundary; a later successful load still receives its first due check before
-rebasing. Neither retries, new observations nor future fetches restart a finished
-boundary. All carried dependencies must resolve, rather than waiting indefinitely
-for an already-resolved source to be written again.
+If no observation is complete, its next completed reading establishes the baseline with no
+entry. An I/O failure does not complete a successful-load boundary; a later successful load
+still receives its first due check before rebasing. Neither retries, new observations nor
+future fetches restart a finished boundary. A source still read by the current branch can
+remain pending while unavailable. Its later normal reads retry; a branch that drops it
+resolves unknown and logs a fresh start. No eager recovery load or timer is added.
 
 For calendar plus non-due dnd and due focus, a disk-full save can leave both
 kept sources older. Dnd loading first finishes only its own boundary. While focus
@@ -641,10 +633,16 @@ synchronous E replay cannot enter idle while dnd remains behind. Then both
 boundaries have passed and the latest idle observation becomes the single fresh
 baseline. A entered idle once, B zero; one rollback fresh-start line.
 
-PR 365 owns the comparison and bounded recovery; C1 reports completion of the
-first due check after a successful load. A later asynchronous replay write can enter after
-the rebase. The fresh-start diagnostic names rollback, not a guarantee against
-that repeat. Shape-reset and unknown-revision fallbacks remain distinct.
+An ordinary press applied after load can also be absorbed by this fresh baseline. For
+example, a queued start-focus press writes F before the first due check; the check sees a
+future end and rebases to focusing without entering it. The press's body runs and F is saved
+normally, but the focusing reaction does not run for that transition. The rollback line
+names the fresh start, not the lost press entry. This is an explicit recovery limit,
+alongside asynchronous replay after rebasing; ordinary input does not acquire a new wait or
+bypass this boundary.
+
+Delivery ownership and first-check notifications follow the [hand-over
+contract](#hand-over-dependencies).
 
 Saved-revision evidence must cover every storage operation that could have
 replaced that source's file; an unconfirmed later operation makes the receipt
@@ -653,15 +651,17 @@ promise or an idle run count cannot supply that proof. Propagate the storage
 outcome and serialized revision across core/worker/host, rather than guessing
 from the candidate's current data.
 
-Evidence still pending before file hand-over does not trigger fresh fallback;
-retain the carried point until the load/provenance result is available.
+Before file hand-over, a source still read by the reaction can remain pending on its
+ordinary load. An unread or unloadable carried source instead resolves unknown; inherited
+report entries still pass through unchanged.
 
 A failed save may leave a **known older** stored revision: keep that provenance
-and suppress the rollback until its bounded fresh-start boundary, rather than
-calling every failure unknown. When
-termination or an unconfirmed file operation makes the loaded revision
-unprovable, start only the affected reaction fresh from completed candidate
-readings, or after its first successful load if still loading. Log
+and suppress the rollback until its specified recovery boundary while the source
+remains read. Save failure alone does not make the revision unknown. If termination
+or an unconfirmed file operation makes the loaded revision unprovable, take the
+whole reaction's fresh fallback from its latest completed candidate observation.
+If current reads still prevent a completed observation, the next complete one
+establishes the baseline; do not wait for an unread carried source. Log
 `the reaction <name>: starting fresh on push: its kept revision could not be established`.
 No baseline effect fires; later real changes enter normally. Do not guess a
 revision from equal values, a later load time or a fulfilled generic save promise.
@@ -965,13 +965,18 @@ focus's first successful load and check; synchronous E adds no B idle entry.
 An asynchronous post-success E write after the one rebase can enter idle again:
 A idle once, B idle once. The rollback reason alone does not explain that repeat.
 Planning failure, empty/no owed work, refusal, waiting group and an open body
-complete a due check but never waive another carried dependency's pending state.
+complete a due check but never waive another still-read carried dependency's
+pending state. Dropped or unloadable carried sources use the unknown fallback.
 
 | Recovery order                                                                               | Expected outcome                                                                                                                                                                            |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Disk full: dnd/r2 loads first; carried dnd/r3 and focus E/r1; focus provenance still pending | Keep carried idle, no fresh baseline/log yet. Load focus U/r0, process synchronous E replay while dnd is behind, then rebase once to idle. A idle once, B zero; one rollback line.          |
-| Dnd or focus read fails before later success                                                 | Read failure leaves provenance pending. No rebase on failure; after first successful focus load, its first due check still precedes the single rebase. No extra idle on synchronous replay. |
+| Dnd or focus read fails before later success                                                 | While still read, failure leaves provenance pending; later successful load/check precedes rebase. No extra idle on synchronous replay. Dropping that read takes unknown fallback.           |
 | Post-success replay remains asynchronous                                                     | Once all carried dependencies resolve and the first check starts an open end, rebase to focusing with no entry and one rollback line. Later successful E write enters idle: A once, B once. |
+| Failed carried dnd is dropped by the current branch; no rollback occurred                    | A carried quiet/dnd r3. Read fails; meeting ends and B reads only calendar. Resolve unknown, baseline off with no entry and one fresh line. Later meeting entry works.                      |
+| Candidate never reads a carried source                                                       | Do not load it for recovery. Resolve unknown and take the logged whole-reaction fresh start; no indefinitely awaited metadata.                                                              |
+| Ordinary start-focus press arrives while recovering                                          | Apply queued F at load before the first check. Press runs and saves; its end stays future. Rebase to focusing with no entry and the rollback line: a lost reaction entry.                   |
+| B forwards before loading or after read failure                                              | Forward A's point, inherited revision pair and untouched post-drain receipt. C loads U, suppresses E replay, then rebases once. A idle once; B/C zero.                                      |
 
 Applying expected changes and synchronous world dispatch share one admission
 turn. Before admission a detached pending piece changed no due data; a call
@@ -1068,12 +1073,10 @@ omission is not detectable, so registration/restart teaching is substantive.
 | dueSources: due-only discovery   | Directly names the mount-loading responsibility and leaves non-due decks unchanged. Adding due requires one list edit and a restart test, including closed content.                                                                                                                                          | Recommended.                                                                  |
 | due: due-only discovery          | Short but too easily confused with the source's obligation callback.                                                                                                                                                                                                                                         | Rejected for the deck member.                                                 |
 
-Due work relies on PR 365's committed/commit boundary, revision identity,
-item/time/revision transfer, report and recovery rules, plus B's retirement-time
-file access, drain and storage provenance. These dependencies land independently
-of due API acceptance. Committed defaults true; plugin candidates commit after
-processed detach/history or its fenced fallback. No due-attempt history transfers.
-C1 reuses these boundaries; B and PR 365 retain their separate protocol ownership.
+Due work relies on the [hand-over dependencies](#hand-over-dependencies),
+which land independently of due API acceptance. C1 uses those existing boundaries
+without adding a due-only host readiness permit or transferring due-attempt
+history.
 
 The due API acceptance must cover:
 
@@ -1116,34 +1119,60 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | D. Prove generation and storage hand-over | Add file-backed host evidence for C1/C2 readiness and detach controls. Cover grace outcomes, failed/deadline saves, dropped required continuations, serialized successive pushes, accepted serial snooze, restart/reinstall/replug and abrupt termination. No new runtime gate waits until this slice.                                                                                                                                                                                                                                                                                                                   | C3; C1/C2 host controls; interruption-policy acceptance                      |
 | E. Integrate teaching and API evidence    | Cross-package checks and executable authoring examples cover late guards, no-op/restart, start settlement, both consumption strategies and recurrence. API reports, public docs, deck-kit pages and instrument entry agree with the fully composed feature. Body helpers have their own sentinel tests; no claim that test deck runs them.                                                                                                                                                                                                                                                                               | C1–D and applicable API/design/teaching acceptance                           |
 
-**B owns ordinary kept-data retirement and storage provenance.** It ships
-before C1, building on PR 365's minimal revision report without a due API gate.
-It uses PR 365's applied-revision counter and detach request, which anchors B's
-one-second deadline. B adds accepted-queue and covering-save outcomes, ordinary
-save attribution and known/unknown storage provenance; it defines no counter. Its added
-core/host/storage messages change
-PROTOCOL; the held/saved revision report remains PR 365's contract. Emulated pushes prove
-ordinary snooze, field take-back and coalesced/queued saves without any due source.
-At zero open runs with saves still queued, files remain unheld by the successor.
-Pin the one-second budget, early completion, failed save, exact deadline line,
-unresponsive two-second release and failed ten-second join outcomes. B supplies
-unknown provenance where an old writer remains possible, not a false revocation
-receipt. It supplies ordinary save attribution; C1 attaches due-specific context.
+### Hand-over dependencies
 
-**PR 365 owns revision identity, reaction hand-over and the minimal report.**
-It introduces owning-build lineage and monotonic per-source applied revisions;
-coalesced saves retain the revision actually serialized. Its predecessor detach
-reply includes each kept source's held revision and latest
-revision confirmed saved, alongside the reaction points, reading identities and
-host times. It supplies revision comparison, bounded rollback holds and named
-fresh fallbacks. Before B lands, it compares using its own saved-revision report.
-Any dependency whose revision cannot be established starts the whole reaction
-fresh with the named log; comparison never falls back to time alone. PR 365's
-non-due rollback tests use its own report, with no B dependency. B extends it for
-retirement/drain and storage provenance rather
-than defining it again. C1 later supplies the internal first
-due-check settlement notification for the due variant. No public testing API
-or due-only host readiness permit is needed.
+**PR 365 lands first.** It introduces the per-source applied-revision identity:
+profile/storage key and source name, owning-build lineage and monotonic number. Applied
+expected changes, body writes and take-backs advance it, including writes of equal values.
+Coalesced saves keep the revision actually serialized; callback completion cannot relabel a
+save with a later memory revision. PR 365 supplies the detach request, processed
+detach/history, reading identity, item and original host time/kept-revision maps,
+comparison, recovery and named fresh fallbacks. Its detach report records each source's held
+revision and latest revision confirmed saved, separately from the revision used by an
+earlier reaction observation.
+
+Every source named by a transferred point or inherited report has an explicit report entry.
+If a build has neither successfully loaded nor written a source, it reports the held and
+confirmed-saved revisions it inherited, unchanged. A failed or outstanding load does not
+erase that inherited pair. If there was no inherited provenance, report explicit unknown for
+that source; never omit the source or treat a missing entry as a report that might arrive
+later. Comparison points retain their own item/time/revisions independently of these
+per-source report entries.
+
+Before B, a successor may bind a loaded value to the reported confirmed-saved revision only
+if no value was written after that confirmed save and no unsaved write remained when the
+reply was captured. Otherwise the loaded revision is unknown, with the named whole-reaction
+fresh fallback. Do not label disk data with the held memory revision or stale reply-time
+saved revision just because its load is later. A save still pending at the reply can
+complete afterwards; a core-queued save can instead be refused. Time alone never qualifies
+the result. PR 365 proves non-due recovery with this conservative report contract, without
+B.
+
+**B follows PR 365 and precedes C1.** It uses that counter, report and detach request, whose
+first occurrence starts B's one-second retirement/drain deadline. B owns retirement-time
+file access, accepted-queue and covering-save reports, ordinary save attribution and
+known/unknown storage receipts; its added core, host and storage protocol changes PROTOCOL. The
+counter's label says which data was serialized; B's attribution says whether the covering
+save succeeded, failed, was refused or remained unconfirmed at the deadline. B introduces no
+second counter and has no due API gate. #347 supplies its ordinary field semantics; A
+supplies reporting containment.
+
+B's post-drain receipt, bound to the source and loaded data, supersedes the reply-time saved
+figure. A source whose file an intermediate build never wrote or replaced keeps its earlier
+receipt unchanged, even if that build's read is outstanding or failed. Merely passing file
+ownership neither advances its revision nor changes known evidence to unknown. An inherited
+unknown receipt stays unknown; a build that inherited none emits explicit unknown, not
+absence. The existing unconfirmed-writer rule still makes the profile unknown until the
+release or termination is confirmed. A new confirmed storage result can update its source
+receipt.
+
+B's emulated pushes prove ordinary snooze, field take-back and coalesced/queued saves
+without due sources. Zero open runs cannot bypass queued saves. Pin early completion, failed
+saves, the exact one-second deadline line, the two-second unresponsive release and failed
+ten-second join outcomes, and untouched receipts forwarded through unloaded/failed-read
+intermediates. C1 adds due-qualified context to B's ordinary attribution; it does not
+implement the report or drain. PR 365 and B retain their respective protocol changes; no
+authored testing API or due-only host readiness permit is added.
 
 **C1 consumes the replacement boundaries and adds due controls.** On processed
 detach, disable due admission, cancel never-begun pieces and refuse due body
@@ -1178,12 +1207,10 @@ or predecessor due disablement until an integration-only slice.
 
 ## 10. Open questions and limits
 
-Recommendations below need acceptance before the dependent slices.
-PR 365 owns the revision counter/report, detach request, reaction comparison and
-whole-carried-set recovery. B owns ordinary
-kept-data retirement, save draining and storage provenance, independently of the
-due API. #347 owns field take-back. C1 consumes all three, and C2 adds writes
-from active dispatched due bodies. These are distinct composition dependencies.
+Recommendations below need acceptance before their dependent due slices.
+Delivery ownership and ordering remain in the
+[hand-over dependencies](#hand-over-dependencies); the questions below do not
+reopen those contracts.
 
 1. **Wait versus skip.** Recommend non-reserving waits with explicit overtaking
    and possible starvation. This rejects #359's busy-skip preference because a
@@ -1224,12 +1251,9 @@ from active dispatched due bodies. These are distinct composition dependencies.
    it does not make a recurring timer self-healing. Teach next-from-run-now and
    pin both rows in tests. C3–E wait on this choice.
 
-The hand-over contract in §§1/5 is fixed for composition: keep predecessor file
-access through retirement/drain; allow a non-waiting write from an
-already-dispatched body; compare reaction readings using time and kept revisions.
-B implements file ownership/drain, PR 365 implements reaction transfer/comparison,
-and C1/C2 add due admission and body-write behaviour. D/E prove the composition.
-These rules do not approve the proposed due authoring API above.
+The [hand-over contract](#hand-over-dependencies) fixes the composition for
+C1/C2 and the D/E integration evidence. It does not approve the proposed due
+public API.
 
 Limits that remain:
 
@@ -1240,8 +1264,10 @@ Limits that remain:
   commitment; it cannot make a filesystem operation or external effect succeed.
 - Detach/history precedes reaction commit; fallback fences old authority and
   starts fresh with a log. Known older kept revisions never enter from a rollback
-  load; its bounded hold ends at load or first due-check completion with a
-  named fresh baseline. Unknown provenance also uses a named fresh fallback
+  load. Recovery completes after each still-read carried source resolves and
+  each older one passes its load/first-check boundary. Unread or unloadable
+  carried sources resolve unknown with a named fresh start. Unknown provenance also uses a
+  named fresh fallback
   with no continuity guarantee. Due work transfers no attempt
   history and admits only after its post-retirement kept read. Native/external
   operations can outlive a bounded cleanup; their uncertainty remains reported.
