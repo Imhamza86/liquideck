@@ -160,7 +160,9 @@ export interface MountOptions {
    *   `its reading could not be established`, `its kept revision could not be established`,
    *   `its kept data went back to an older saved revision`, or
    *   `its kept data was reset after its shape changed`;
-   *   a baseline enters nothing and waits for required observations to complete;
+   *   an unread or unavailable carried dependency uses the unknown-revision
+   *   reason. A baseline enters nothing and waits for required observations to
+   *   complete; only sources the current branch reads can keep a load pending;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
@@ -231,17 +233,20 @@ export interface KeptRevision {
  * even if memory advanced while it was pending. Pending saves leave the final
  * file revision unproven. This report neither drains saves nor transfers files.
  * Source names are scoped by the host's profile/storage namespace.
+ * A build that has not successfully loaded or written a source forwards its
+ * inherited report intact, including sources it never read. Without inherited
+ * evidence, a known source has an explicit report with undefined revisions.
  *
  * @public
  */
 export interface KeptRevisionReport {
   /** Kept source's storage name within the mounted profile. */
   readonly name: string;
-  /** Revision held in memory; absent while its load is unproven. */
+  /** Revision held by this build, or inherited held evidence before its own load; undefined when neither is known. */
   readonly held: KeptRevision | undefined;
-  /** Latest revision whose load or save was confirmed; absent if unknown. */
+  /** Latest revision confirmed loaded or saved, forwarded unchanged before this build loads; undefined if unknown. */
   readonly saved: KeptRevision | undefined;
-  /** An outstanding save can still replace the confirmed saved revision. */
+  /** An outstanding save can still replace the confirmed saved revision; inherited with the rest of an untouched report. */
   readonly saving: boolean;
 }
 
@@ -254,7 +259,7 @@ export interface KeptRevisionReport {
 export interface ReactionHistory {
   /** Last eligible points, retaining their original observation times. */
   readonly readings: readonly ReactionReading[];
-  /** All discovered kept sources, including those no reaction read. */
+  /** Every discovered or inherited kept source, including explicit unknown reports when evidence was unavailable. */
   readonly kept: readonly KeptRevisionReport[];
 }
 
@@ -385,7 +390,7 @@ export interface MountedDeck {
    * predecessor history is supplied. With the history returned by `detach`,
    * match by name, read function and consulted sources, then compare only
    * the latest completed candidate observation with the predecessor's point.
-   * Its time must be strictly later, and each carried kept dependency still
+   * Its time must be strictly later, and each carried kept dependency
    * must have the same or a later applied revision in the inherited lineage.
    * Older observations cannot undo an entry the predecessor already saw.
    * Cached source data must also catch up to the predecessor's reports:
@@ -398,6 +403,14 @@ export interface MountedDeck {
    * shape reset also starts fresh with its named reason. These baselines enter
    * nothing; later normal changes remain eligible. History based on data the
    * predecessor never received starts fresh.
+   * A carried source outside the current read branch has unknown revision for
+   * this comparison, even when its report can be forwarded to another build.
+   * It is not loaded just to establish continuity. A load can remain pending
+   * through a failed attempt only while the current branch still reads it;
+   * abandoning that read uses the unknown-revision fresh start instead.
+   * A later ordinary evaluation can retry a failed kept read, sharing its one
+   * outstanding attempt across reactions. Failure delivery and its redraw do
+   * not themselves request another attempt or add a retry wake.
    * New, renamed or changed readings start fresh and log
    * `the reaction <name>: starting fresh because no matching predecessor reading was received`.
    * Both mounts must use the same {@link MountOptions.readingTime} clock.
@@ -415,9 +428,12 @@ export interface MountedDeck {
    * Results of already-requested runs and presses already admitted but
    * waiting for kept data continue normally until `stop`. Input and `perform`
    * still admit new explicit work: the surface must stop routing input here.
-   * Returns each reaction's last eligible reading and every discovered kept
+   * Returns each reaction's last eligible reading and every discovered or inherited kept
    * source's held and latest confirmed saved revision. An ignored observation
    * cannot replace an inherited point, even across another push before load.
+   * Until a source loads or is written, its inherited held/saved evidence passes
+   * through unchanged. A source with no inherited evidence is reported explicitly
+   * with unknown revisions, including when no source object was read here.
    * The report describes detach time; it neither drains saves nor proves
    * retirement-time storage ownership or the result of later file operations.
    *
@@ -1487,10 +1503,10 @@ class Running {
     }
   }
 
-  /** An asynchronous world outcome is one event; notify the surface after its entries. */
-  private notify(): void {
+  /** An asynchronous outcome is one event; load failures cannot recursively request a retry. */
+  private notify(retryKeptReads = true): void {
     if (this.stopped) return;
-    if (this.eventDepth === 0) this.readReactions();
+    if (this.eventDepth === 0) this.readReactions(false, false, undefined, retryKeptReads);
     this.changed();
   }
 
@@ -1565,7 +1581,17 @@ class Running {
       this.readReactions(true);
       return;
     }
-    this.predecessorKept = new Map(history.kept.map(report => [report.name, report]));
+    const inherited = new Map(history.kept.map(report => [report.name, report]));
+    // A carried dependency's missing receipt is an explicit lack of evidence,
+    // so further pushes cannot lose its name and invent a fresh provenance root.
+    for (const point of history.readings) {
+      for (const dependency of point.kept) {
+        if (!inherited.has(dependency.name)) {
+          inherited.set(dependency.name, { name: dependency.name, held: undefined, saved: undefined, saving: false });
+        }
+      }
+    }
+    this.predecessorKept = inherited;
     for (const state of this.sourceStates.values()) this.bindKept(state);
     const entered = new Set<ReactionEntry>();
     this.event(() => {
@@ -1596,17 +1622,26 @@ class Running {
     this.detached = true;
     this.detachedHistory = {
       readings: this.reactions.flatMap(({ last }) => last === undefined ? [] : [this.point(last)]),
-      kept: [...this.sourceStates.values()].flatMap(state => {
-        const hold = state.kept;
-        if (hold === undefined) return [];
-        // A push before this load completes must retain the original saved
-        // evidence. No local write can have superseded it while still loading.
-        const prior = hold.loadedRevision === undefined ? this.predecessorKept?.get(state.source.name) : undefined;
-        return [{ name: state.source.name, held: this.keptRevision(hold.current),
-          saved: prior?.saved ?? this.keptRevision(hold.saved), saving: prior?.saving ?? hold.saving }];
-      }),
+      kept: this.keptReports(),
     };
     return this.detachedHistory;
+  }
+
+  /**
+   * Preserve received provenance until this build has its own loaded value.
+   * Inherited sources need no local object or I/O to remain in the reply.
+   */
+  private keptReports(): readonly KeptRevisionReport[] {
+    const reports = new Map(this.predecessorKept);
+    for (const state of this.sourceStates.values()) {
+      const hold = state.kept;
+      if (hold === undefined || (hold.loadedRevision === undefined && reports.has(state.source.name))) {
+        continue;
+      }
+      reports.set(state.source.name, { name: state.source.name, held: this.keptRevision(hold.current),
+        saved: this.keptRevision(hold.saved), saving: hold.saving });
+    }
+    return [...reports.values()];
   }
 
   /** Counters order one branch; actual successor writes order descendants. */
@@ -1638,7 +1673,8 @@ class Running {
   /**
    * Kept provenance gates the whole comparison before clock/UI time shortcuts.
    * Non-due rollback boundaries end at load, after synchronous queued work.
-   * The carried set survives branch changes; failed loads remain pending.
+   * Only actively read dependencies can keep an unfinished/failed load pending.
+   * Unused or unavailable carried data ends continuity with the unknown reason.
    * Every carried dependency settles before one baseline and one diagnostic.
    */
   private acceptObservation(entry: ReactionEntry, observed: CandidateReading): boolean {
@@ -1650,24 +1686,29 @@ class Running {
     if (prior === undefined) return true;
     let reason: string | undefined;
     let pending = false;
+    const unknownRevision = "its kept revision could not be established";
     for (const previous of prior.kept) {
+      const dependency = observed.kept.find(value => value.name === previous.name);
+      if (dependency === undefined) { reason = unknownRevision; continue; }
       const source = this.sourceNames.get(previous.name);
       const state = source === undefined ? undefined : this.sourceStates.get(source);
-      // Missing evidence and failed reads are still pending. Only a completed
-      // load with an explicit unprovable report takes the unknown fallback.
-      if (state?.kept?.status !== "loaded" || !this.predecessorKept?.has(previous.name)) { pending = true; continue; }
+      if (state?.kept === undefined) { reason = unknownRevision; continue; }
+      // A source still used by the read can recover through its ordinary load
+      // lifecycle. Its removal from the branch instead resolves it above.
+      if (state.kept.status !== "loaded") { pending = true; continue; }
       if (state.kept.reset) {
-        reason = "its kept data was reset after its shape changed";
+        if (reason !== unknownRevision) {
+          reason = "its kept data was reset after its shape changed";
+        }
         continue;
       }
-      const dependency = observed.kept.find(value => value.name === previous.name);
-      const revision = this.keptRevision(dependency === undefined ? state.kept.current : dependency.revision);
+      const revision = this.keptRevision(dependency.revision);
       const order = revision === undefined || previous.revision === undefined ? undefined : this.revisionOrder(revision, previous.revision);
       // Immediate queued replay may restore the item, but cannot erase proof
       // that its loaded starting value crossed a rollback boundary.
       const loaded = this.keptRevision(state.kept.loadedRevision);
       const loadedOrder = loaded === undefined || previous.revision === undefined ? undefined : this.revisionOrder(loaded, previous.revision);
-      if (order === undefined || loadedOrder === undefined) reason = "its kept revision could not be established";
+      if (order === undefined || loadedOrder === undefined) reason = unknownRevision;
       else if ((order < 0 || loadedOrder < 0) && reason === undefined) reason = "its kept data went back to an older saved revision";
     }
     if (pending) return false;
@@ -1706,7 +1747,7 @@ class Running {
    * may enter only once within the event, even if its own effects re-key it.
    * First reports reset only the reactions that read that particular source.
    */
-  private readReactions(baseline = false, mounting = false, alreadyEntered?: ReadonlySet<ReactionEntry>): void {
+  private readReactions(baseline = false, mounting = false, alreadyEntered?: ReadonlySet<ReactionEntry>, retryKeptReads = true): void {
     if (this.stopped || this.detached || this.reacting) return;
     this.reacting = true;
     const entered = new Set(alreadyEntered);
@@ -1717,15 +1758,15 @@ class Running {
         before = this.revision;
         if (this.reactions.length > 0) this.resolveContainers();
         for (const entry of this.reactions) {
-          // A carried dependency may be outside the current read branch. Its
-          // settlement must still complete the whole-point recovery boundary.
-          if (!baseline && entry.inherited === undefined && entry.freshReason === undefined && entry.tracked !== undefined && this.fresh(entry.tracked)) continue;
+          // Repainting the same tracked inputs is not a new read event. This
+          // also prevents a load failure's redraw from becoming a retry loop.
+          if (!baseline && entry.tracked !== undefined && this.fresh(entry.tracked)) continue;
           const prior = entry.tracked;
           const deps = newDeps();
           let item: string | number | undefined;
           const who = `the reaction ${entry.name}`;
           try {
-            item = inPhase({ kind: "drawing", what: who }, () => entry.spec.read(this.view(deps)));
+            item = inPhase({ kind: "drawing", what: who }, () => entry.spec.read(this.view(deps, retryKeptReads)));
             entry.failure = undefined;
           } catch (error) {
             if (mounting) throw error;
@@ -1782,7 +1823,7 @@ class Running {
    * A view of the deck now. Given `deps`, it records what it touched: the
    * clock and the page through their getters, so only a read marks them.
    */
-  private view(deps: Deps | undefined): View {
+  private view(deps: Deps | undefined, retryKeptReads = false): View {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the view's getters read the running deck
     const self = this;
     return {
@@ -1796,6 +1837,9 @@ class Running {
       },
       data<Data>(source: Source<Data>): Reading<Data> {
         const state = self.sourceState(source);
+        // Actual reaction reads may recover failed loads. `load` marks the
+        // source loading before calling the world, so readers share one attempt.
+        if (retryKeptReads && state.kept?.status === "unreadable") self.load(state);
         deps?.sources.set(source, state.version);
         return self.reading(state) as Reading<Data>;
       },
@@ -2359,12 +2403,14 @@ class Running {
       hold.readFailure = error instanceof Error ? error.message : String(error);
       this.logFailure(state, `could not be read: ${hold.readFailure}`);
     };
-    const settled = () => {
+    const settled = (succeeded: boolean) => {
       this.bumpSource(state);
       for (const waiting of hold.waiting.splice(0)) waiting();
       if (this.stopped) return;
       this.startWaitingPresses();
-      this.notify();
+      // Deliver failed data to readers without letting that delivery start the
+      // next attempt. A later invalidated ordinary read may try again.
+      this.notify(succeeded);
     };
     let asked: Promise<unknown>;
     try {
@@ -2373,8 +2419,8 @@ class Running {
       asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
     asked.then(
-      (json) => { loaded(json); settled(); },
-      (error: unknown) => { failed(error); settled(); },
+      (json) => { loaded(json); settled(true); },
+      (error: unknown) => { failed(error); settled(false); },
     );
   }
 

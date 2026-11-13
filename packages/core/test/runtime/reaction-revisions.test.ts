@@ -318,7 +318,7 @@ it("counts a body write and a failure take-back as applied operations", async ()
 });
 
 
-it("keeps all carried dependencies pending when the current branch omits one", async () => {
+it("starts fresh when its current branch abandons an outstanding carried load", async () => {
   const first = defineKeptSource({ name: "branchFirst", shape: { n: "integer" }, initial: { n: 0 } });
   const second = defineKeptSource({ name: "branchSecond", shape: { n: "integer" }, initial: { n: 0 } });
   const { set, mark } = defineActions({ set: action(() => undefined, { expect: () => first.patch(() => ({ n: 1 })) }), mark: action<string>(() => undefined) });
@@ -336,10 +336,10 @@ it("keeps all carried dependencies pending when the current branch omits one", a
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: { ...nextWorld.world, load: source => source.name === first.name ? a.promise : b.promise }, log: line => { logs.push(line); } });
   candidate.commit(old.detach()); a.resolve({ n: 0 }); await flush();
   candidate.advanceTo(later(3_000));
-  expect(logs).toEqual([]);
+  expect(logs).toEqual(["the reaction branch: starting fresh on push: its kept revision could not be established"]);
   expect(nextWorld.runs).toEqual([]);
   b.resolve({ n: 0 }); await flush();
-  expect(logs).toEqual(["the reaction branch: starting fresh on push: its kept data went back to an older saved revision"]);
+  expect(logs).toEqual(["the reaction branch: starting fresh on push: its kept revision could not be established"]);
   expect(nextWorld.runs).toEqual([]);
   old.stop(); candidate.stop();
 });
@@ -367,7 +367,7 @@ it("keeps a failed carried load pending until a successful retry establishes its
 });
 
 
-it("retains carried history when a candidate begins on a branch that has not read one dependency", async () => {
+it("keeps an unread-dependency fresh start after a later branch discovers that source", async () => {
   const first = defineKeptSource({ name: "unseenFirst", shape: { n: "integer" }, initial: { n: 0 } });
   const second = defineKeptSource({ name: "unseenSecond", shape: { n: "integer" }, initial: { n: 0 } });
   const { set } = defineActions({ set: action(() => undefined, { expect: () => first.patch(() => ({ n: 1 })) }) });
@@ -386,8 +386,8 @@ it("retains carried history when a candidate begins on a branch that has not rea
   const nextWorld = recordingWorld(); const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } });
   candidate.commit(original); await flush();
-  expect(logs).toEqual([]);
+  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its kept revision could not be established"]);
   candidate.advanceTo(later(4_000)); await flush();
-  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its kept data went back to an older saved revision"]);
+  expect(logs).toEqual(["the reaction unseen: starting fresh on push: its kept revision could not be established"]);
   old.stop(); candidate.stop();
 });

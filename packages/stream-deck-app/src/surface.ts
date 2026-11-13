@@ -98,6 +98,8 @@ export interface HostedDeck {
    * reactions and `whenWorked` follow-ons without aborting requested work.
    * Input remains admitted; stop routing it to this host. Returns eligible
    * reaction readings and the independent detach-time held/saved source report.
+   * Sources not yet loaded retain their inherited report, including sources
+   * this host has not read. Missing inherited evidence is explicitly unknown.
    * Call `stop` after settlement ends; the report does not drain file operations.
    */
   detach(): ReactionHistory;

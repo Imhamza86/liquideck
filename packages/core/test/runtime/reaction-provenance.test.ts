@@ -1,0 +1,132 @@
+/** Live replacement preserves file evidence without keeping abandoned reads waiting. */
+import { expect, it } from "vitest";
+import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineKeptSource, mountDeck, page, reaction, state, type View } from "../../src/index.js";
+import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
+
+it("starts fresh when its current branch never reads a carried source", async () => {
+  const source = defineKeptSource({ name: "unread", shape: { n: "integer" }, initial: { n: 0 } });
+  const mode = state({ initial: "manual", on: { select: (_value: string, message: { readonly payload: string }) => message.payload } });
+  const { set, mark } = defineActions({ set: action(() => undefined, { expect: () => source.patch(() => ({ n: 1 })) }), mark: action<string>(() => undefined) });
+  const read = (view: View) => view.now.getTime() >= later(1_000).getTime() ? view.state(mode) : String(view.data(source).value?.n);
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "unread", read, enter: mark })] });
+  const originalWorld = recordingWorld();
+  originalWorld.failing.save = "not saved";
+  const original = mountDeck(definition, { at: MONDAY, world: originalWorld.world, log: () => undefined });
+  await flush(); original.advanceTo(later(500)); original.perform(set()); await flush();
+  const history = original.detach();
+  const nextWorld = recordingWorld(); const logs: string[] = [];
+  const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } });
+  candidate.commit(history); await flush();
+  expect(logs).toEqual(["the reaction unread: starting fresh on push: its kept revision could not be established"]);
+  expect(nextWorld.keptReads.size).toBe(0);
+  expect(nextWorld.runs).toEqual([]);
+  candidate.advanceTo(later(3_000)); candidate.perform(mode.select("working")); await flush();
+  candidate.advanceTo(later(4_000)); await flush();
+  expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(["working"]);
+  expect(logs).toHaveLength(1);
+  original.stop(); candidate.stop();
+});
+
+it("ends the revision wait when a failed load leaves its current branch", async () => {
+  const source = defineKeptSource({ name: "failedBranch", shape: { n: "integer" }, initial: { n: 0 } });
+  const mode = state({ initial: "manual", on: { select: (_value: string, message: { readonly payload: string }) => message.payload } });
+  const { mark } = defineActions({ mark: action<string>(() => undefined) });
+  const read = (view: View) => view.now.getTime() >= later(3_000).getTime() ? view.state(mode) : String(view.data(source).value?.n);
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "failed branch", read, enter: mark })] });
+  const original = mountDeck(definition, { at: MONDAY, world: recordingWorld().world });
+  await flush();
+  const nextWorld = recordingWorld(); nextWorld.failing.read = "sentinel read failure";
+  const logs: string[] = [];
+  const candidate = mountDeck(definition, { at: later(2_000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } });
+  candidate.commit(original.detach()); await flush();
+  expect(nextWorld.keptReads.get(source.name)).toBe(1);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
+  candidate.advanceTo(later(3_000)); await flush();
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed branch: starting fresh on push: its kept revision could not be established"]);
+  expect(nextWorld.runs).toEqual([]);
+  candidate.advanceTo(later(4_000)); candidate.perform(mode.select("working")); await flush();
+  candidate.advanceTo(later(5_000)); await flush();
+  expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(["working"]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toHaveLength(1);
+  expect(nextWorld.keptReads.get(source.name)).toBe(1);
+  original.stop(); candidate.stop();
+});
+
+it.each(["unread", "loading", "failed"] as const)("forwards both inherited revisions through a middle build whose source is %s", async middleState => {
+  const source = defineKeptSource({ name: "forwardedReport", shape: { n: "integer" }, initial: { n: 0 } });
+  const { set } = defineActions({ set: action(() => undefined, { expect: () => source.patch(() => ({ n: 1 })) }) });
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "report", read: view => view.data(source).value?.n, enter: [] })] });
+  const originalWorld = recordingWorld(); originalWorld.failing.save = "not saved";
+  const original = mountDeck(definition, { at: MONDAY, world: originalWorld.world, log: () => undefined });
+  await flush(); original.advanceTo(later(500)); original.perform(set()); await flush();
+  const first = original.detach();
+  expect(first.kept[0]?.held?.revision).toBe(1);
+  expect(first.kept[0]?.saved?.revision).toBe(0);
+  const middleWorld = recordingWorld();
+  const middleDefinition = middleState === "unread" ? defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }) : definition;
+  const middle = mountDeck(middleDefinition, { at: later(1_000), committed: false, world: { ...middleWorld.world,
+    load: () => middleState === "failed" ? Promise.reject(new Error("unavailable")) : new Promise(() => undefined),
+  }, log: () => undefined });
+  middle.commit(first); await flush();
+  const forwarded = middle.detach();
+  expect(forwarded.kept).toEqual(first.kept);
+  const lastWorld = recordingWorld();
+  const last = mountDeck(definition, { at: later(2_000), committed: false, world: lastWorld.world, log: () => undefined });
+  last.commit(forwarded); await flush();
+  const final = last.detach();
+  expect(final.kept[0]?.saved).toEqual(first.kept[0]?.saved);
+  expect(final.kept[0]?.held).toEqual(first.kept[0]?.saved);
+  expect(lastWorld.runs).toEqual([]);
+  original.stop(); middle.stop(); last.stop();
+});
+
+it("reports an explicit unknown when a carried source has no inherited persistence evidence", async () => {
+  const source = defineKeptSource({ name: "missingReport", shape: { n: "integer" }, initial: { n: 0 } });
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "missing report", read: view => view.data(source).value?.n, enter: [] })] });
+  const original = mountDeck(definition, { at: MONDAY, world: recordingWorld().world });
+  await flush();
+  const history = original.detach();
+  const middleWorld = recordingWorld();
+  const middle = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { at: later(1_000), committed: false, world: middleWorld.world });
+  middle.commit({ readings: history.readings, kept: [] });
+  expect(middle.detach().kept).toEqual([{ name: source.name, held: undefined, saved: undefined, saving: false }]);
+  expect(middleWorld.keptReads.size).toBe(0);
+  original.stop(); middle.stop();
+});
+
+it("shares one failed-load retry per later ordinary read without retrying its failure redraw", async () => {
+  const source = defineKeptSource({ name: "retryingRead", shape: { n: "integer" }, initial: { n: 0 } });
+  /** UI changes invalidate the reads without introducing a clock wake. */
+  const wake = state({ initial: 0, on: { pulse: (value: number) => value + 1 } });
+  const { set, mark } = defineActions({ set: action(() => undefined, { expect: () => source.patch(() => ({ n: 1 })) }), mark: action<string>(() => undefined) });
+  const read = (view: View) => view.state(wake) < 0 ? undefined : view.data(source).value?.n;
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [
+    reaction({ name: "first reader", read, enter: item => mark(`first:${String(item)}`) }),
+    reaction({ name: "second reader", read, enter: item => mark(`second:${String(item)}`) }),
+  ] });
+  const original = mountDeck(definition, { at: MONDAY, world: recordingWorld().world });
+  await flush();
+  const nextWorld = recordingWorld(); const logs: string[] = [];
+  let attempts = 0;
+  const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...nextWorld.world, load: () => {
+    attempts += 1;
+    return attempts < 3 ? Promise.reject(new Error("temporarily unreadable")) : Promise.resolve({ n: 0 });
+  } }, log: line => { logs.push(line); } });
+  candidate.commit(original.detach()); await flush(); await flush();
+  expect(attempts).toBe(1);
+  expect(candidate.nextDue()).toBeUndefined();
+  candidate.advanceTo(later(2_000)); candidate.frame(); await flush();
+  expect(attempts).toBe(1);
+  candidate.perform(wake.pulse()); await flush(); await flush();
+  expect(attempts).toBe(2);
+  candidate.advanceTo(later(2_000)); candidate.frame(); await flush();
+  expect(attempts).toBe(2);
+  expect(candidate.nextDue()).toBeUndefined();
+  candidate.advanceTo(later(3_000)); candidate.perform(wake.pulse()); await flush();
+  expect(attempts).toBe(3);
+  expect(nextWorld.runs).toEqual([]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
+  candidate.perform(set()); await flush();
+  expect(nextWorld.runs.filter(({ request }) => request.action === "mark").map(({ request }) => request.payload)).toEqual(["first:1", "second:1"]);
+  original.stop(); candidate.stop();
+});
