@@ -5,6 +5,9 @@
  * plan describes those bytes' semantics before pinning the mapping digest.
  * Composition witnesses establish segment provenance, not their order or
  * pairing with fields/instants; those relationships require mapping review.
+ * An optionalRead preserves a missing final own key as an absent report field.
+ * Its destination must be declared optional; present values keep ordinary read
+ * provenance, and missing intermediate steps never become optional.
  */
 import { isDeepStrictEqual } from "node:util";
 
@@ -40,7 +43,7 @@ type Predicate = { readonly path: DataPath } & (
 interface SortKey { readonly of: "input" | "output"; readonly path: DataPath; readonly direction: "ascending" | "descending"; readonly order: readonly Scalar[] }
 /** Each expression has one bounded responsibility; there is no executable escape hatch. */
 type Expression =
-  | { readonly op: "read" | "emptyAbsent"; readonly path: DataPath }
+  | { readonly op: "read" | "emptyAbsent" | "optionalRead"; readonly path: DataPath }
   | { readonly op: "instant"; readonly path: DataPath; readonly format: "iso" | "epoch" }
   | { readonly op: "record"; readonly fields: Readonly<Record<string, Expression>> }
   | { readonly op: "list"; readonly path: DataPath; readonly filter: Predicate | null; readonly sort: readonly SortKey[]; readonly item: Expression }
@@ -193,6 +196,12 @@ function expression(raw: unknown, depth = 0): Expression {
   if (depth > 16 || !isRecord(raw)) throw new Error("Unsupported or excessively nested translation.");
   const op = raw["op"];
   if (op === "read" || op === "emptyAbsent") { closedData(raw, ["op", "path"], "expression"); return { op, path: dataPath(raw["path"]) }; }
+  if (op === "optionalRead") {
+    closedData(raw, ["op", "path"], "optional read");
+    const path = dataPath(raw["path"]);
+    if (path.length === 0) throw new Error("Optional reads require a final field key.");
+    return { op, path };
+  }
   if (op === "instant") {
     closedData(raw, ["op", "path", "format"], "instant");
     if (raw["format"] !== "iso" && raw["format"] !== "epoch") throw new Error("Unsupported instant representation.");
@@ -260,6 +269,30 @@ export function parseTranslationPlan(raw: unknown, family: string): TranslationP
   });
   return { value: expression(raw["value"]), omitted, counts };
 }
+/**
+ * Only declared optional record fields may receive optional reads, including in
+ * unused branches. List elements and complete reports are never optional fields;
+ * feed sequences each carry the source's report shape.
+ * @internal
+ */
+export function validateOptionalReads(plan: TranslationPlan, shape: unknown): void {
+  const visit = (expr: Expression, target: unknown, optional = false): void => {
+    if (expr.op === "optionalRead" && !optional) throw new Error("Optional reads require a declared optional report field.");
+    if (expr.op === "record") for (const [field, value] of Object.entries(expr.fields)) {
+      const record = isRecord(target) ? target : {};
+      // A required spelling takes precedence: an optional alias cannot make a
+      // required destination disappear in an ambiguous source shape.
+      const required = Object.hasOwn(record, field);
+      const optionalKey = `${field}?`;
+      visit(value, record[required ? field : optionalKey], !required && Object.hasOwn(record, optionalKey));
+    }
+    if (expr.op === "list") visit(expr.item, Array.isArray(target) ? target[0] : undefined);
+    if (expr.op === "sequence") expr.items.forEach((item) => { visit(item, target); });
+    if (expr.op === "choose") { visit(expr.yes, target, optional); visit(expr.no, target, optional); }
+    if (expr.op === "cases") expr.cases.forEach((entry) => { visit(entry.value, target, optional); });
+  };
+  visit(plan.value, shape);
+}
 /** All literals/end conventions remain part of exact frozen citation validation. */
 export function planCitations(plan: TranslationPlan): readonly MappingCitation[] {
   const found: MappingCitation[] = [];
@@ -295,6 +328,17 @@ export function translateReport(plan: TranslationPlan, input: unknown, clock: Tr
   const evaluate = (expr: Expression, scope: unknown, prefix: DataPath): unknown => {
     switch (expr.op) {
       case "read": { const value = read(scope, expr.path, prefix); deliver(value, [...prefix, ...expr.path]); return structuredClone(value); }
+      case "optionalRead": {
+        // Only the final own key may be absent. dataAt retains the ordinary
+        // failure for a missing parent; a non-record parent is also invalid.
+        const parent = dataAt(scope, expr.path.slice(0, -1));
+        const key = expr.path.at(-1);
+        if (typeof parent !== "object" || parent === null || key === undefined) throw new Error(`Mapped report lacks ${JSON.stringify(expr.path)}.`);
+        if (!Object.hasOwn(parent, key)) return undefined;
+        const value = read(scope, expr.path, prefix);
+        deliver(value, [...prefix, ...expr.path]);
+        return structuredClone(value);
+      }
       case "emptyAbsent": { const value = read(scope, expr.path, prefix); deliver(value, [...prefix, ...expr.path]); return value === "" ? undefined : structuredClone(value); }
       case "instant": {
         const value = read(scope, expr.path, prefix);

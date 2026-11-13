@@ -6,6 +6,8 @@
  * A kept shape may name a unique same-file top-level const of inert literal
  * syntax, optionally asserted once as const; retained full-file evidence proves
  * that its binding is neither reassigned nor shadowed. Initial data stays literal.
+ * Shorthand shape properties retain those same binding rules. Shorthand cadence
+ * is still explicit, and optional reads can omit only declared optional fields.
  */
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -24,7 +26,7 @@ import type { WholeDeckFamily } from "./whole-deck-data.ts";
 import { WHOLE_DECK_CONTRACT } from "./whole-deck-protocol.ts";
 import { deckInstant, inScoringZone } from "./truth.ts";
 import { decodeValue } from "./wire.ts";
-import { closedData as closed, dataLeaves as leaves, mappingCitation as citation, citedScalars, cadenceCitation, FRAMEWORK_CADENCE_FILE, parseTranslationPlan, planCitations, translateReport } from "./whole-deck-translation.ts";
+import { closedData as closed, dataLeaves as leaves, mappingCitation as citation, citedScalars, cadenceCitation, FRAMEWORK_CADENCE_FILE, parseTranslationPlan, planCitations, translateReport, validateOptionalReads } from "./whole-deck-translation.ts";
 import type { MappingCitation, TranslationClock, TranslationPlan } from "./whole-deck-translation.ts";
 
 /** One actual source report in the author's representation. */
@@ -141,6 +143,10 @@ function propertyName(property: ts.ObjectLiteralElementLike): string | undefined
   const name = property.name;
   return name !== undefined && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
 }
+/** Shape shorthand is a named value; cadence shorthand remains visible to the explicit-cadence check. */
+function closedSourceProperty(property: ts.ObjectLiteralElementLike): boolean {
+  return propertyName(property) !== undefined && (ts.isPropertyAssignment(property) || ts.isMethodDeclaration(property) || ts.isShorthandPropertyAssignment(property) && ["shape", "cadenceMs", "name"].includes(property.name.text) && property.objectAssignmentInitializer === undefined);
+}
 /** Inert source declaration parsing proves omission without executing a fetch or a source factory. */
 function declaredSpec(declaration: MappingCitation, factory: string, name: string): ts.ObjectLiteralExpression {
   const matches: ts.ObjectLiteralExpression[] = [];
@@ -156,7 +162,7 @@ function declaredSpec(declaration: MappingCitation, factory: string, name: strin
   };
   visit(ts.createSourceFile(declaration.file, declaration.quote, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS));
   const [spec] = matches;
-  if (matches.length !== 1 || spec === undefined || spec.properties.some((property) => (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) || propertyName(property) === undefined)) throw new Error("Source declaration needs one closed authored source specification.");
+  if (matches.length !== 1 || spec === undefined || spec.properties.some((property) => !closedSourceProperty(property))) throw new Error("Source declaration needs one closed authored source specification.");
   return spec;
 }
 /** Analyze only the supplied source text: declaration binding never resolves modules or reads live files. */
@@ -238,7 +244,7 @@ function defaultSourceSpec(declaration: MappingCitation, text: string, name: str
   if (!ts.isVariableDeclaration(binding) || binding.initializer !== call || statement === undefined || !ts.isVariableStatement(statement) || statement.parent !== syntax || !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) throw new Error("Default cadence requires a direct exported source at the cited line.");
   coreSourceBinding(syntax, call);
   const spec = call.arguments[0];
-  if (call.arguments.length !== 1 || spec === undefined || !ts.isObjectLiteralExpression(spec) || spec.properties.some((property) => (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) || propertyName(property) === undefined)) throw new Error("Source declaration needs one closed authored source specification.");
+  if (call.arguments.length !== 1 || spec === undefined || !ts.isObjectLiteralExpression(spec) || spec.properties.some((property) => !closedSourceProperty(property))) throw new Error("Source declaration needs one closed authored source specification.");
   const names = spec.properties.filter((property) => propertyName(property) === "name");
   const named = names[0];
   if (names.length !== 1 || named === undefined || !ts.isPropertyAssignment(named) || !ts.isStringLiteral(named.initializer) || named.initializer.text !== name) throw new Error("Default-cadence declaration does not name the loaded source.");
@@ -385,6 +391,7 @@ function keptInitial(declaration: MappingCitation, actual: RuntimeSource, shapeE
   const spec = declaredSpec(declaration, "defineKeptSource", actual.name);
   const properties = new Map(spec.properties.map((property): [string, ts.Expression] => {
     const name = propertyName(property);
+    if (ts.isShorthandPropertyAssignment(property) && name === "shape") return [name, property.name];
     if (!ts.isPropertyAssignment(property) || name === undefined) throw new Error("A kept declaration requires literal fields.");
     return [name, property.initializer];
   }));
@@ -469,6 +476,7 @@ export function validateWholeDeckMapping(raw: unknown, loaded: readonly RuntimeS
     if (purpose === "kept" && !kept) throw new Error("A kept purpose requires the kept source kind.");
     if (purpose !== "app" && purpose !== "kept" && (keep !== null || !isDeepStrictEqual(actual.shape, RECORDS[purpose].shape))) throw new Error("A deck-owned record must match its reviewed neutral record shape.");
     const plan = parseTranslationPlan(entry["plan"], family);
+    validateOptionalReads(plan, actual.shape);
     const inputs = family !== "record" ? declared[family] : purpose === "kept" ? { Normal: initial } : purpose !== "app" ? { Normal: RECORDS[purpose].value } : {};
     if (!isDeepStrictEqual(Object.keys(entry["variants"]).sort(), Object.keys(inputs).sort())) throw new Error("Mapping must preserve the fixed family variants.");
     const variants: Record<string, Report> = {};
@@ -527,7 +535,7 @@ export async function readWholeDeckMapping(file: string, project: string, loaded
       const declaration = citation(entry["declaration"]);
       const spec = declaredSpec(declaration, "defineKeptSource", String(entry["name"]));
       const shape = spec.properties.find((property) => propertyName(property) === "shape");
-      if (shape !== undefined && ts.isPropertyAssignment(shape) && ts.isIdentifier(shape.initializer)) {
+      if (shape !== undefined && (ts.isPropertyAssignment(shape) && ts.isIdentifier(shape.initializer) || ts.isShorthandPropertyAssignment(shape))) {
         evidence.set(String(entry["name"]), { keptShape: { sourceText: await readCitedText(declaration, project) } });
       }
     }
