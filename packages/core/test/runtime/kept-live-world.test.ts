@@ -10,6 +10,21 @@ import { describe, expect, it } from "vitest";
 import { action, defineActions, defineKeptSource, defineSource, liveWorld, mountDeck, type KeptStore } from "../../src/index.js";
 import { MONDAY, flush, onePage } from "./helpers.js";
 
+it("passes the store's current retry authority through without reading data", () => {
+  let allowed = true;
+  let reads = 0;
+  const world = liveWorld({ kept: {
+    canRetryRead: () => allowed,
+    read: () => { reads += 1; return Promise.resolve(undefined); },
+    write: () => Promise.resolve(),
+  } });
+  expect(world.canRetryKeptRead?.()).toBe(true);
+  allowed = false;
+  expect(world.canRetryKeptRead?.()).toBe(false);
+  expect(reads).toBe(0);
+  expect(liveWorld().canRetryKeptRead?.()).toBe(true);
+});
+
 const focus = defineKeptSource({
   name: "focus",
   shape: { "endsAt?": "date", "pausedLeftMs?": "integer" },

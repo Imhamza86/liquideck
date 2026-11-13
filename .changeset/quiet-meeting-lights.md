@@ -29,13 +29,19 @@ and logs the rollback. Unprovable revisions also receive a logged fresh start.
 UI or clock changes cannot bypass revision checks. Future normal entries
 remain eligible after a baseline.
 
-A read that drops a carried kept source establishes a logged unknown-revision
-baseline. That source cannot leave an unrelated branch waiting for data. A
-replacement that has not loaded a source still relays its inherited held and
-saved evidence to the next build, even without a local read of that source.
-Still-read kept sources may retry a failed load on a later ordinary reaction
-evaluation. Readers share the attempt; failure delivery adds no retry loop or
-new wake cadence.
+A transfer waits for an evaluation's reads to finish before identifying a
+kept dependency its branch has left behind. That case has a separate diagnostic
+from unprovable revision evidence. Its fresh baseline waits for any older-data
+recovery still in progress and uses the latest completed observation. Recovery
+and kept-data fresh starts can absorb an entry caused by a press; the press
+itself and its data changes still run.
+
+A replacement that has not loaded a source relays its inherited held and saved
+evidence to the next build, even without a local read. Failed reads still used
+by a reaction share one retry on ordinary input or another source's successful
+report. Clock changes and failure delivery grant no retry and add no wake.
+Storage/world ports can withdraw retry authority after release or while a
+previous writer is unconfirmed.
 
 Read analysis loads the pinned TypeScript compiler only during deck builds.
 Analysis failure or an unresolved read leaves the build usable and starts the

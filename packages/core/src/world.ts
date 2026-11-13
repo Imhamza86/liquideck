@@ -75,6 +75,13 @@ export interface Connection {
  */
 export interface World {
   /**
+   * Whether another kept read is permitted after failure. A storage host returns
+   * false only after release or while a previous profile writer is unconfirmed;
+   * ordinary I/O errors remain retryable. Omitted means retries are permitted.
+   * This query performs no I/O and supplies no revision evidence.
+   */
+  canRetryKeptRead?(): boolean;
+  /**
    * Perform a run. The deck ignores the outcome of a run it has already
    * superseded or stopped.
    *
@@ -116,6 +123,9 @@ export interface World {
    * strings), or `undefined` when nothing has been kept. The deck reads its data from
    * it by the kept source's shape, when the kept source is first read and,
    * while it could not be read, before each write and at a replug.
+   * A still-read reaction may also retry after ordinary input or another
+   * source's successful report, subject to {@link World.canRetryKeptRead}.
+   * A clock beat or failed attempt does not itself request another load.
    *
    * @param source - The kept source.
    * @returns What is kept. Rejects when it cannot be read; the deck then
@@ -162,6 +172,13 @@ export interface World {
  * @public
  */
 export interface KeptStore {
+  /**
+   * Whether failed reads may be attempted again under the profile's storage
+   * authority. False means released storage or an unconfirmed previous writer,
+   * never a transient I/O failure. Omitted means retries are permitted.
+   * The query does not start a read or change ownership.
+   */
+  canRetryRead?(): boolean;
   /**
    * The text kept under a name.
    *
@@ -267,6 +284,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
   const unfit = new Map<string, string>();
 
   return {
+    canRetryKeptRead: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action);
       const next = await request.run(request.payload, { ...request.context, secrets });
