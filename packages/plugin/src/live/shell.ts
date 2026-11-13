@@ -183,25 +183,34 @@ class DeckWorker {
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
   /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership. */
-  commit(history: ReactionHistory): void {
+  commit(history?: ReactionHistory): void {
     if (!this.healthy) return;
     try { this.send({ type: "commit", history }); }
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
   }
 
-  /** Stop reaction admission before answering with the predecessor's observation frontier. */
-  async detach(): Promise<ReactionHistory> {
-    if (!this.healthy) return { readings: [], kept: [] };
+  /**
+   * Obtain the predecessor frontier within its existing grace. Shutdown cancels
+   * this wait so retirement never depends on a reply from a worker being disposed.
+   */
+  async detach(shutdown: AbortSignal): Promise<ReactionHistory> {
+    if (!this.healthy) return { opaque: undefined, unavailable: "failed" };
     return new Promise(resolve => {
-      const end = (readings: ReactionHistory, missing = false): void => {
+      const end = (history: ReactionHistory): void => {
         if (this.detached === undefined) return;
         clearTimeout(deadline);
+        shutdown.removeEventListener("abort", cancelled);
         this.detached = undefined;
-        if (missing) this.log("The replaced deck did not answer detachment within its grace; successor reactions are starting fresh.");
-        resolve(readings);
+        resolve(history);
       };
-      const deadline = setTimeout(() => { end({ readings: [], kept: [] }, true); }, RUN_SETTLE_MS);
-      this.detached = { take: readings => { end(readings); }, fail: () => { end({ readings: [], kept: [] }, true); } };
+      const deadline = setTimeout(() => {
+        this.log("The replaced deck did not answer detachment within its grace; successor reactions are starting fresh.");
+        end({ opaque: undefined, unavailable: "timeout" });
+      }, RUN_SETTLE_MS);
+      const cancelled = (): void => { end({ opaque: undefined, unavailable: "failed" }); };
+      this.detached = { take: history => { end(history); }, fail: cancelled };
+      shutdown.addEventListener("abort", cancelled, { once: true });
+      if (shutdown.aborted) { cancelled(); return; }
       try { this.send({ type: "detach" }); }
       catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
     });
@@ -923,11 +932,19 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           // save it had issued cannot land after the successor's first read;
           // a join that gives up, after about ten seconds, hands them over
           // regardless.
-          const readings = previous?.healthy === true ? previous.detach() : Promise.resolve({ readings: [], kept: [] });
+          // Absence is a cold start. A failed generation is a push without
+          // trusted history and must not poison a new load's provenance.
+          const readings = previous === undefined ? Promise.resolve(undefined)
+            : previous.healthy ? previous.detach(shutdown.signal) : Promise.resolve<ReactionHistory>({ opaque: undefined, unavailable: "failed" });
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
           const pending = { worker: mounting, inputs: stage.inputs };
           committing = pending;
           entryReady = readings.then(history => {
+            // Shutdown owns disposal, not a late transfer of entry or input authority.
+            if (shutdown.signal.aborted) {
+              if (committing === pending) committing = undefined;
+              return;
+            }
             mounting.commit(history);
             for (const event of pending.inputs) mounting.send(event);
             if (committing === pending) committing = undefined;
@@ -1048,6 +1065,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // its temporary file; the successor removes that file when it is handed
       // the folder, and loads the value kept before the save.
       await previous.settle(shutdown.signal, released);
+      // A healthy worker's bounded detach reply is still authoritative even
+      // after its runs settle. Disposal must not turn that reply into failure.
+      await entryReady;
       await retire(previous);
     }
     await handOver;

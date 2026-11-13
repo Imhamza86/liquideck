@@ -32,7 +32,7 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory } | { readonly type: "detach" | "hold" | "release" | "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory | undefined } | { readonly type: "detach" | "hold" | "release" | "stop" };
 /** What the shell starts a deck worker with, as its `workerData`: the profile
  * name the shell checked against the build, which keys the folder the deck's
  * kept data lives in.

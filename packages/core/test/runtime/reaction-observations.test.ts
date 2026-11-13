@@ -1,4 +1,6 @@
 /** Replacement decisions use settled reads and preserve the complete recovery turn. */
+import { olderEvidence } from "./reaction-history-fixtures.js";
+import { snapshotOf } from "../../src/reaction-history.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineKeptSource, defineSource, key, mountDeck, page, reaction, state, type View } from "../../src/index.js";
 import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
@@ -47,7 +49,7 @@ it.each([
   old.stop(); candidate.stop();
 });
 
-it("keeps a transient unread branch inside the older load's recovery turn", async () => {
+it.each([true, false])("keeps synchronous replay inside the load recovery turn (receipt evidence: %s)", async receipt => {
   const focus = defineKeptSource({ name: "replayFocus", shape: { running: "boolean" }, initial: { running: true } });
   const dnd = defineKeptSource({ name: "replayDnd", shape: { n: "integer" }, initial: { n: 0 } });
   const { end, quiet, mark } = defineActions({
@@ -70,10 +72,10 @@ it("keeps a transient unread branch inside the older load's recovery turn", asyn
   old.perform(quiet()); old.perform(quiet()); old.perform(quiet()); await flush();
   old.advanceTo(later(1_000)); oldWorld.failing.save = "disk full"; old.perform(end()); await flush();
   const history = old.detach();
-  expect(history.readings[0]?.item).toBe("idle");
-  expect(history.kept.find(report => report.name === focus.name)?.held?.revision).toBe(1);
-  expect(history.kept.find(report => report.name === focus.name)?.saved?.revision).toBe(0);
-  expect(history.kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
+  expect(snapshotOf(history).readings[0]?.item).toBe("idle");
+  expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.held?.revision).toBe(1);
+  expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(0);
+  expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
   const load = Promise.withResolvers<unknown>(); const nextWorld = recordingWorld();
   const logs: string[] = []; const during: string[][] = [];
   let replayed = false;
@@ -86,13 +88,13 @@ it("keeps a transient unread branch inside the older load's recovery turn", asyn
     candidate.perform(end());
     during.push([...logs]);
   } });
-  candidate.commit(history); await flush();
+  candidate.commit(receipt ? olderEvidence(history) : history); await flush();
   load.resolve({ running: true }); await flush();
   expect(replayed).toBe(true);
   expect(during).toEqual([[], []]);
   expect(nextWorld.runs.map(({ request }) => request.action)).toEqual(["end"]);
   expect([...oldWorld.runs, ...nextWorld.runs].filter(({ request }) => request.action === "mark").map(({ request }) => request.payload)).toEqual(["idle"]);
-  expect(logs).toEqual(["the reaction replay: starting fresh on push: its kept data went back to an older saved revision"]);
+  expect(logs).toEqual([`the reaction replay: starting fresh on push: ${receipt ? "its kept data went back to an older saved revision" : "its kept revision could not be established"}`]);
   old.stop(); candidate.stop();
 });
 
@@ -176,7 +178,7 @@ it.each(["released", "unconfirmed-writer"] as const)("holds history without retr
   expect(attempts).toBe(1);
   expect(nextWorld.runs).toEqual([]);
   expect(logs.filter(line => line.startsWith("the reaction"))).toHaveLength(0);
-  expect(candidate.detach().readings).toEqual(history.readings);
+  expect(snapshotOf(candidate.detach()).readings).toEqual(snapshotOf(history).readings);
   old.stop(); candidate.stop();
 });
 
@@ -197,19 +199,33 @@ it("rejects an explicit kept read after retry authority is withdrawn instead of 
   running.stop();
 });
 
-it("retains history when a failed polled read temporarily omits a dependency", async () => {
-  const focus = defineSource({ name: "failedSelector", shape: { running: "boolean" }, fetch: () => Promise.resolve({ running: true }) });
+it("retains a point through a failed selector and uses it when that selector recovers", async () => {
+  const focus = defineSource({ name: "failedSelector", shape: { running: "boolean" }, cadenceMs: 1_000, fetch: () => Promise.resolve({ running: true }) });
   const dnd = defineKeptSource({ name: "failedSelectorDnd", shape: { on: "boolean" }, initial: { on: false } });
-  const read = (view: View) => view.data(focus).value?.running === true ? String(view.data(dnd).value?.on) : "unavailable";
-  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "failed selector", read, enter: [] })] });
+  const manual = state({ initial: false, on: { select: () => true } });
+  const { mark } = defineActions({ mark: action<string>(() => undefined) });
+  const read = (view: View) => {
+    const selected = view.state(manual);
+    if (view.data(focus).value?.running !== true) return "unavailable";
+    const quiet = view.data(dnd).value;
+    return quiet === undefined ? undefined : selected ? "manual" : String(quiet.on);
+  };
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "failed selector", read, enter: mark })] });
   const oldWorld = recordingWorld(); const old = mountDeck(definition, { at: MONDAY, world: oldWorld.world });
   oldWorld.answer(focus, { running: true }); await flush();
-  const nextWorld = recordingWorld(); const logs: string[] = [];
-  const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...nextWorld.world, fetch: () => Promise.reject(new Error("selector unavailable")) }, log: line => { logs.push(line); } });
-  candidate.commit(old.detach()); await flush();
+  const nextWorld = recordingWorld(); const logs: string[] = []; let polls = 0;
+  const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...nextWorld.world, fetch: (source, reads) => ++polls === 1 ? Promise.reject(new Error("selector unavailable")) : nextWorld.world.fetch(source, reads) }, log: line => { logs.push(line); } });
+  const history = old.detach(); candidate.commit(history); await flush();
+  candidate.perform(manual.select());
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(nextWorld.keptReads.size).toBe(0);
   expect(nextWorld.runs).toEqual([]);
+  candidate.advanceTo(later(2_000)); nextWorld.answer(focus, { running: true }); await flush();
+  expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(["manual"]);
+  const carried = snapshotOf(candidate.detach()).readings[0];
+  expect(carried?.item).toBe("manual");
+  expect(snapshotOf(history).readings[0]?.item).toBe("false");
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   old.stop(); candidate.stop();
 });
 

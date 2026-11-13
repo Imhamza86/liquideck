@@ -2,6 +2,8 @@
  * Failed reads retain inherited points; retry permission belongs to the observing reaction.
  * Withheld permission models an unconfirmed writer, whose later confirmation can allow a retry.
  */
+import { olderEvidence } from "./reaction-history-fixtures.js";
+import { snapshotOf } from "../../src/reaction-history.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineKeptSource, defineSource, key, mountDeck, page, reaction, state, type View } from "../../src/index.js";
 import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
@@ -25,9 +27,9 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   a.perform(quiet()); a.perform(quiet()); a.perform(quiet()); await flush();
   a.perform(start()); a.perform(start()); a.perform(start()); a.perform(start()); await flush();
   const history = a.detach();
-  expect(history.readings[0]?.item).toBe("deep");
-  expect(history.kept.find(report => report.name === focus.name)?.saved?.revision).toBe(4);
-  expect(history.kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
+  expect(snapshotOf(history).readings[0]?.item).toBe("deep");
+  expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(4);
+  expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
   const bWorld = recordingWorld(); const logs: string[] = []; let attempts = 0;
   const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryKeptRead: () => retryAllowed, load: source => {
     if (source.name !== focus.name) return Promise.resolve({ on: true, n: 3 });
@@ -37,12 +39,14 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   b.commit(history); await flush();
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(bWorld.runs).toEqual([]);
+  b.perform(input.pulse()); await flush();
+  expect(attempts).toBe(retryAllowed ? 2 : 1);
   retryAllowed = true; b.perform(input.pulse()); await flush();
   expect(attempts).toBe(2);
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(aWorld.runs.filter(({ request }) => request.action === "mark").map(({ request }) => request.payload)).toEqual(["deep"]);
   expect(bWorld.runs).toEqual([]);
-  expect(b.detach().readings[0]?.item).toBe("deep");
+  expect(snapshotOf(b.detach()).readings[0]?.item).toBe("deep");
   a.stop(); b.stop();
 });
 
@@ -57,7 +61,7 @@ it("waits for a calendar value after a failed first poll before comparing quiet"
   // Load DND independently so the meeting is a real transition, not its first report.
   a.read(dnd); await flush();
   a.advanceTo(later(1_000)); aWorld.answer(calendar, { meeting: true }); await flush();
-  const history = a.detach(); expect(history.readings[0]?.item).toBe("quiet");
+  const history = a.detach(); expect(snapshotOf(history).readings[0]?.item).toBe("quiet");
   const bWorld = recordingWorld(); const logs: string[] = []; let polls = 0;
   const b = mountDeck(definition, { at: later(2_000), committed: false, world: { ...bWorld.world,
     fetch: () => { polls += 1; return polls === 1 ? Promise.reject(new Error("calendar unavailable")) : Promise.resolve({ meeting: true }); },
@@ -71,7 +75,7 @@ it("waits for a calendar value after a failed first poll before comparing quiet"
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(aWorld.runs.map(({ request }) => request.payload)).toEqual(["quiet"]);
   expect(bWorld.runs).toEqual([]);
-  expect(b.detach().readings[0]?.item).toBe("quiet");
+  expect(snapshotOf(b.detach()).readings[0]?.item).toBe("quiet");
   a.stop(); b.stop();
 });
 
@@ -94,11 +98,11 @@ it.each([true, false])("does not baseline disk-full recovery after a failed focu
   a.perform(quiet()); a.perform(quiet()); await flush();
   aWorld.failing.save = "disk full"; a.perform(quiet()); a.perform(end()); await flush();
   const history = a.detach();
-  expect(history.readings[0]?.item).toBe("idle");
-  expect(history.kept.find(report => report.name === focus.name)?.saved?.revision).toBe(0);
-  expect(history.kept.find(report => report.name === focus.name)?.held?.revision).toBe(1);
-  expect(history.kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(2);
-  expect(history.kept.find(report => report.name === dnd.name)?.held?.revision).toBe(3);
+  expect(snapshotOf(history).readings[0]?.item).toBe("idle");
+  expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(0);
+  expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.held?.revision).toBe(1);
+  expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(2);
+  expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.held?.revision).toBe(3);
   const bWorld = recordingWorld(); const logs: string[] = []; const during: string[][] = [];
   const focusLoad = Promise.withResolvers<unknown>(); let attempts = 0; let replayed = false;
   const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryKeptRead: () => retryAllowed, load: source => {
@@ -110,9 +114,11 @@ it.each([true, false])("does not baseline disk-full recovery after a failed focu
     replayed = true; during.push(logs.filter(line => line.startsWith("the reaction")));
     b.perform(end()); during.push(logs.filter(line => line.startsWith("the reaction")));
   } });
-  b.commit(history); await flush();
+  b.commit(olderEvidence(history)); await flush();
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(bWorld.runs).toEqual([]);
+  b.perform(input.pulse()); await flush();
+  expect(attempts).toBe(retryAllowed ? 2 : 1);
   retryAllowed = true; b.perform(input.pulse()); focusLoad.resolve({ running: true }); await flush();
   expect(replayed).toBe(true); expect(during).toEqual([[], []]);
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed walk: starting fresh on push: its kept data went back to an older saved revision"]);

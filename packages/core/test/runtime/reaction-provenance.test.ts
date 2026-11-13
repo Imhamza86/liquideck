@@ -1,4 +1,5 @@
 /** Live replacement preserves file evidence without keeping abandoned reads waiting. */
+import { snapshotOf, historyOf } from "../../src/reaction-history.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineKeptSource, mountDeck, page, reaction, state, type View } from "../../src/index.js";
 import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
@@ -60,8 +61,8 @@ it.each(["unread", "loading", "failed"] as const)("forwards both inherited revis
   const original = mountDeck(definition, { at: MONDAY, world: originalWorld.world, log: () => undefined });
   await flush(); original.advanceTo(later(500)); original.perform(set()); await flush();
   const first = original.detach();
-  expect(first.kept[0]?.held?.revision).toBe(1);
-  expect(first.kept[0]?.saved?.revision).toBe(0);
+  expect(snapshotOf(first).kept[0]?.held?.revision).toBe(1);
+  expect(snapshotOf(first).kept[0]?.saved?.revision).toBe(0);
   const middleWorld = recordingWorld();
   const middleDefinition = middleState === "unread" ? defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }) : definition;
   const middle = mountDeck(middleDefinition, { at: later(1_000), committed: false, world: { ...middleWorld.world,
@@ -69,13 +70,13 @@ it.each(["unread", "loading", "failed"] as const)("forwards both inherited revis
   }, log: () => undefined });
   middle.commit(first); await flush();
   const forwarded = middle.detach();
-  expect(forwarded.kept).toEqual(first.kept);
+  expect(snapshotOf(forwarded).kept).toEqual(snapshotOf(first).kept);
   const lastWorld = recordingWorld();
   const last = mountDeck(definition, { at: later(2_000), committed: false, world: lastWorld.world, log: () => undefined });
   last.commit(forwarded); await flush();
   const final = last.detach();
-  expect(final.kept[0]?.saved).toEqual(first.kept[0]?.saved);
-  expect(final.kept[0]?.held).toEqual(first.kept[0]?.saved);
+  expect(snapshotOf(final).kept[0]?.saved).toBeUndefined();
+  expect(snapshotOf(final).kept[0]?.held).toBeUndefined();
   expect(lastWorld.runs).toEqual([]);
   original.stop(); middle.stop(); last.stop();
 });
@@ -88,8 +89,8 @@ it("reports an explicit unknown when a carried source has no inherited persisten
   const history = original.detach();
   const middleWorld = recordingWorld();
   const middle = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { at: later(1_000), committed: false, world: middleWorld.world });
-  middle.commit({ readings: history.readings, kept: [] });
-  expect(middle.detach().kept).toEqual([{ name: source.name, held: undefined, saved: undefined, saving: false }]);
+  middle.commit(historyOf({ ...snapshotOf(history), kept: [] }));
+  expect(snapshotOf(middle.detach()).kept).toEqual([{ name: source.name, held: undefined, saved: undefined, saving: false }]);
   expect(middleWorld.keptReads.size).toBe(0);
   original.stop(); middle.stop();
 });

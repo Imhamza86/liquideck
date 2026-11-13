@@ -80,7 +80,10 @@ export interface World {
    * {@link liveWorld} delegates to {@link KeptStore.canRetryRead}.
    * False represents released storage or an unconfirmed previous profile writer,
    * never an ordinary I/O failure. This query performs no I/O, changes no
-   * ownership and supplies no revision evidence.
+   * ownership and supplies no revision evidence. Its answer applies to failed
+   * reloads requested by reactions, writes, explicit kept reads and replug.
+   * When false, presses waiting on the failed load stop waiting and are refused
+   * with its read failure; no forbidden reload is started for them.
    *
    * @returns Whether a retry is permitted, without promising a successful load.
    * Omitting this method permits retries.
@@ -131,6 +134,8 @@ export interface World {
    * A still-read reaction may also retry after ordinary input or a successful
    * report from another source it reads, subject to {@link World.canRetryKeptRead}.
    * A clock beat or failed attempt does not itself request another load.
+   * The same permission query governs reloads at writes and replug. With
+   * permission withdrawn, waiting presses proceed to their read-failure refusal.
    *
    * @param source - The kept source.
    * @returns What is kept. Rejects when it cannot be read; the deck then

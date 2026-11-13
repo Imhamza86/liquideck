@@ -67,7 +67,12 @@ export interface HostOptions {
    * is absent for the deck's own log lines.
    */
   readonly log: (line: string, cause?: unknown) => void;
-  /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
+  /**
+   * Shared host clock in milliseconds since the epoch, used for scheduling and
+   * hand-over observation times. Predecessor and successor must use the same
+   * provider; separate worker-local clocks cannot order their observations.
+   * Defaults to `Date.now`.
+   */
   readonly now?: () => number;
   /**
    * How a frame is scheduled: call `fire` after `ms`, and return how to
@@ -91,8 +96,13 @@ export interface HostedDeck {
    * share `now`. On an already committed, detached or stopped
    * deck this does nothing. Requested run results follow
    * {@link @liquideck/core#MountOptions.committed}.
+   *
+   * @param history - The opaque value returned by the predecessor's `detach`,
+   * passed unchanged, or an unavailable-history reason from the host. Omit it
+   * for a first mount or reinstall.
+   * @returns Nothing.
    */
-  commit(readings?: ReactionHistory): void;
+  commit(history?: ReactionHistory): void;
   /**
    * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
    * reactions and `whenWorked` follow-ons without aborting requested work.
@@ -101,6 +111,9 @@ export interface HostedDeck {
    * Sources not yet loaded retain their inherited report, including sources
    * this host has not read. Missing inherited evidence is explicitly unknown.
    * Call `stop` after settlement ends; the report does not drain file operations.
+   *
+   * @returns An opaque history token to pass unchanged to the next host's `commit`.
+   * Hosts must not inspect or modify its payload.
    */
   detach(): ReactionHistory;
   /**
@@ -180,7 +193,7 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
-    commit: (readings) => { hosted.commit(readings); },
+    commit: (history) => { hosted.commit(history); },
     detach: () => hosted.detach(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
@@ -400,7 +413,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
-    commit: (readings) => { running.commit(readings); },
+    commit: (history) => { running.commit(history); },
     detach: () => running.detach(),
     deck: running,
     get openRuns() { return running.openRuns; },

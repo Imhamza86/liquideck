@@ -70,7 +70,7 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
-    commit(readings?: ReactionHistory): void;
+    commit(history?: ReactionHistory): void;
     detach(): ReactionHistory;
     readonly openRuns: number;
     stop(): void;

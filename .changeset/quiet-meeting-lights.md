@@ -13,17 +13,26 @@ clock walks react at their endpoint. Tests record reaction actions in
 Uncommitted mounts draw and discard entries until commitment. A standalone
 commit takes fresh starting points. During a push the predecessor detaches
 and supplies its last reaction items and reading times before the successor
-commits. Matching names, read definitions (including their helpers and captured
-constants), and sources continue from that history;
+commits. Matching names and read definitions (including their helpers, captured
+constants and source contracts) continue from that history; the branch may
+consult a different subset of those sources. Give reactions stable names for
+continuity when their source locations move;
 only newer candidate observations can enter. New, renamed or changed readings
 start fresh with a diagnostic. A failed or unanswered predecessor also gives
 each reaction a logged fresh start within the retirement grace. Both builds
-date observations using the shell's clock.
+date observations using the shell's clock. Every consulted source must reach
+the predecessor's report time before an observation can enter; UI and kept
+changes cannot advance another source's reports. A performed entry is included
+in the transferred point even if it used cached auxiliary data after a failed
+refresh. First mounts commit without predecessor history and issue no push
+warning. A failed predecessor and a missing detach reply have distinct reasons.
 
 The transfer preserves source observation times and the kept revisions each
 reading used. Each owning build advances a kept source's operation counter;
 saves retain the operation they serialized. The separate detach report names
-held and confirmed saved revisions. An older file cannot produce a reverse
+held and confirmed saved revisions. Before storage receipts are available,
+only an unchanged fully saved value can match a load; other loads have unknown
+provenance. Constructed evidence can establish an older file, which cannot produce a reverse
 entry: after required loads settle, the successor establishes a fresh baseline
 and logs the rollback. Unprovable revisions also receive a logged fresh start.
 UI or clock changes cannot bypass revision checks. Future normal entries
@@ -48,6 +57,10 @@ changes and failure delivery grant no retry and add no wake.
 Storage/world ports can withdraw retry authority after release or while a
 previous writer is unconfirmed.
 
+Hand-over history is opaque to authors. Hosts pass its payload through without
+reading its encoding or revision identities. The reply remains eligible until
+the existing detach grace ends, even after the predecessor's runs settle.
+
 Read analysis loads the pinned TypeScript compiler only during deck builds.
 Analysis failure or an unresolved read leaves the build usable and starts the
 affected reaction fresh with a diagnostic during replacement.
@@ -59,5 +72,5 @@ Kept-data ownership transfers separately afterward. Detaching the predecessor di
 follow-ons while already-requested work retains its bounded chance to finish.
 Withheld navigation and alerts from a retired build return failures and are
 logged, as is input queued for a candidate whose preparation is refused.
-The worker protocol is now 9, requiring a reinstall when updating an installed
+The worker protocol is now 10, requiring a reinstall when updating an installed
 shell from the preceding protocol.

@@ -79,6 +79,14 @@ interface SourceOptions {
   readonly unnamed?: boolean;
   /** A valid spec factory whose returned read is not statically resolved. */
   readonly specFactory?: boolean;
+  /** Persisted input exercises cold-start provenance without any writes. */
+  readonly kept?: boolean;
+  /** A file-triggered process exit exercises a predecessor failure during preparation. */
+  readonly crashWhen?: string;
+  /** Fail precisely while producing the detach reply. */
+  readonly crashDuringDetach?: boolean;
+  /** Hold a real reply while another push is requested. */
+  readonly detachUntil?: string;
 }
 
 /** Each build records its identity; port receipts acknowledge commit and kept-data ownership separately. */
@@ -86,11 +94,21 @@ function source(label: string, input: string, output: string, options: SourceOpt
   const away = options.navigation === true || options.navigateAfterRun === true ? `, page("away", [at(0, 0, key({
     show: () => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label + " away")}] }),
   }))])` : "";
+  const dataDefinition = options.kept === true
+    ? 'defineKeptSource({ name: "mode", shape: { on: "boolean" }, initial: { on: true } })'
+    : `defineSource({ name: "mode", shape: { on: "boolean" }, cadenceMs: ${String(options.cadenceMs ?? 20)}, fetch: async () => {
+  while (${JSON.stringify(options.waitFor ?? "")} && !existsSync(${JSON.stringify(options.waitFor ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+  if (${JSON.stringify(options.crashWhen ?? "")} && existsSync(${JSON.stringify(options.crashWhen ?? "")})) { parentPort?.postMessage({ type: "failed", reason: "sentinel predecessor crash" }); console.info("CRASH:" + ${JSON.stringify(label)}); process.exit(1); }
+  const value = JSON.parse(await readFile(${JSON.stringify(input)}, "utf8"));
+  if (${JSON.stringify(options.report ?? "")}) await writeFile(${JSON.stringify(options.report ?? "")}, JSON.stringify(value));
+  if (${JSON.stringify(options.report ?? "")}) console.info("FETCH:" + ${JSON.stringify(label)} + ":" + String(value.on));
+  return value;
+} })`;
   return `
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { parentPort } from "node:worker_threads";
-import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, key, page, reaction, showPage, state } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, defineKeptSource, key, page, reaction, showPage, state } from "@liquideck/core";
 if (parentPort) {
   parentPort.on("message", message => {
     if (message.type === "hold") console.info("HOLD:" + ${JSON.stringify(label)});
@@ -100,6 +118,15 @@ if (parentPort) {
   const post = parentPort.postMessage.bind(parentPort);
   parentPort.postMessage = message => {
     if (message.type === "stopped") console.info("STOP:" + ${JSON.stringify(label)});
+    if (message.type === "detached" && ${String(options.crashDuringDetach === true)}) process.exit(1);
+    if (message.type === "detached" && ${JSON.stringify(options.detachUntil ?? "")}) {
+      console.info("DETACH-WAIT:" + ${JSON.stringify(label)});
+      void (async () => {
+        while (!existsSync(${JSON.stringify(options.detachUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+        post(message);
+      })();
+      return;
+    }
     if (message.type === "detached" && ${String(options.noDetachReply === true)}) { console.info("DETACH-WAIT"); return; }
     if (message.type !== "released" || !${JSON.stringify(options.releaseUntil ?? "")}) return post(message);
     console.info("RELEASE-WAIT:" + ${JSON.stringify(label)});
@@ -109,13 +136,7 @@ if (parentPort) {
     })();
   };
 }
-const data = defineSource({ name: "mode", shape: { on: "boolean" }, cadenceMs: ${String(options.cadenceMs ?? 20)}, fetch: async () => {
-  while (${JSON.stringify(options.waitFor ?? "")} && !existsSync(${JSON.stringify(options.waitFor ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
-  const value = JSON.parse(await readFile(${JSON.stringify(input)}, "utf8"));
-  if (${JSON.stringify(options.report ?? "")}) await writeFile(${JSON.stringify(options.report ?? "")}, JSON.stringify(value));
-  if (${JSON.stringify(options.report ?? "")}) console.info("FETCH:" + ${JSON.stringify(label)} + ":" + String(value.on));
-  return value;
-} });
+const data = ${dataDefinition};
 const manual = state({ initial: false, on: { on: () => true } });
 let tail = Promise.resolve();
 const { light, asked, finished } = defineActions({
@@ -195,7 +216,7 @@ async function start(p: Project, ready = true, now?: () => number, initialPictur
     expect(logs).toContain("[info] COMMIT:old");
     expect(logs).toContain("[info] HOLD:old");
   });
-  return { shell, app, logs, shows, barrier,
+  return { shell, app, logs, shows, barrier, folder: options.folder,
     onPage: (next: typeof onPage) => { onPage = next; },
   };
 }
@@ -301,7 +322,7 @@ it("starts a same-named reaction fresh when its read helper changes", async () =
   await writeFile(p.deckModule, source("candidate", p.input, p.output, { invertDerived: true, cadenceMs: 30_000 }));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
   await until(() => { expect(current.shows("candidate off")).toBe(true); });
-  await until(() => { expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toHaveLength(2); });
+  await until(() => { expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toEqual(["[warn] the reaction mode: starting fresh on push: its reading changed"]); });
   expect(await readFile(p.output, "utf8")).toBe("");
 }, 60_000);
 
@@ -447,6 +468,9 @@ it("logs every input queued on a first mount whose replay is refused", async () 
     expect(current.logs.some(line => line.includes("queued keyDown was not delivered") && line.includes("sentinel first replay refusal"))).toBe(true);
     expect(current.logs.some(line => line.includes("queued keyUp was not delivered") && line.includes("sentinel first replay refusal"))).toBe(true);
   });
+  expect(current.logs.filter(line => line.includes("queued keyDown was not delivered"))).toHaveLength(1);
+  expect(current.logs.filter(line => line.includes("queued keyUp was not delivered"))).toHaveLength(1);
+  expect(current.logs).not.toContain("[info] COMMIT:old");
   expect(await readFile(p.output, "utf8")).toBe("");
 }, 60_000);
 
@@ -496,6 +520,7 @@ it("starts each successor reaction fresh when its predecessor withholds the deta
   expect((await pushed).code).toBe(0);
   await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT"); });
   expect(current.logs).not.toContain("[info] COMMIT:candidate");
+  expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
   now += 999;
   await vi.advanceTimersByTimeAsync(999);
   expect(current.logs).not.toContain("[info] COMMIT:candidate");
@@ -503,7 +528,7 @@ it("starts each successor reaction fresh when its predecessor withholds the deta
   await vi.advanceTimersByTimeAsync(1);
   await until(() => {
     expect(current.logs).toContain("[info] COMMIT:candidate");
-    expect(current.logs.some(line => line.includes("reaction mode: starting fresh"))).toBe(true);
+    expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toEqual(["[warn] the reaction mode: starting fresh on push: the predecessor did not reply within its grace"]);
   });
   expect((await readFile(p.output, "utf8")).split("\n")).not.toContain("candidate");
   vi.restoreAllMocks(); vi.useRealTimers();
@@ -536,4 +561,102 @@ it("preserves accepted navigation during replay without sending predecessor pict
   expect(current.app.imageCommands.some(command =>
     Buffer.from(command.image.split(",")[1] ?? "", "base64").toString("utf8").includes("old away"),
   )).toBe(false);
+}, 60_000);
+
+
+it.each([false, true])("starts with no push warning and preserves unwritten kept data (kept: %s)", async kept => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { kept }));
+  const current = await start(p);
+  expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { kept }));
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] HOLD:candidate"); });
+  expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
+  expect(await readFile(p.output, "utf8")).toBe("");
+}, 60_000);
+
+it.each(["preparation", "detach"] as const)("logs a failed predecessor distinctly when it exits during %s", async when => {
+  const p = await project(); const crash = join(p.root, "crash-old");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { crashWhen: crash, crashDuringDetach: when === "detach" }));
+  const current = await start(p);
+  await writeFile(p.deckModule, source("candidate", p.input, p.output));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  if (when === "preparation") {
+    await writeFile(crash, "");
+    await until(() => { expect(current.logs).toContain("[info] CRASH:old"); });
+  }
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[warn] the reaction mode: starting fresh on push: the predecessor failed"); });
+  expect(current.logs.some(line => line.includes("did not answer detachment within its grace"))).toBe(false);
+  expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toEqual(["[warn] the reaction mode: starting fresh on push: the predecessor failed"]);
+  expect(await readFile(p.output, "utf8")).toBe("");
+  await writeFile(p.input, '{"on":false}'); await until(() => { expect(current.shows("candidate off")).toBe(true); });
+  await writeFile(p.input, '{"on":true}'); await until(async () => { expect(await readFile(p.output, "utf8")).toBe("candidate\n"); });
+}, 60_000);
+
+
+it("serializes two pushes behind the predecessor reply and carries the intermediate entry", async () => {
+  const p = await project(); const gate = join(p.root, "detach-ready");
+  let now = Date.UTC(2026, 10, 2, 10, 40);
+  await writeFile(p.input, '{"on":false}');
+  await writeFile(p.deckModule, source("old", p.input, p.output, { cadenceMs: 30_000, detachUntil: gate }));
+  const current = await start(p, true, () => now, "old off");
+  await writeFile(p.input, '{"on":true}'); now += 20_000;
+  await writeFile(p.deckModule, source("middle", p.input, p.output, { cadenceMs: 30_000 }));
+  current.barrier.hold = true;
+  const middle = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  const request = await readFile(join(current.folder, "request.json"), "utf8");
+  holdGrace(); now += 2_000; current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT:old"); });
+  expect((await middle).code).toBe(0);
+  await writeFile(p.deckModule, source("last", p.input, p.output, { cadenceMs: 30_000 }));
+  const last = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(async () => { expect(await readFile(join(current.folder, "request.json"), "utf8")).not.toBe(request); });
+  expect(current.logs).not.toContain("[info] COMMIT:middle"); expect(current.logs).not.toContain("[info] COMMIT:last");
+  await writeFile(gate, "");
+  expect((await last).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] COMMIT:last"); });
+  await until(async () => { expect(await readFile(p.output, "utf8")).toBe("middle\n"); });
+  expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
+  await writeFile(p.input, '{"on":false}'); now += 30_000; current.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(current.shows("last off")).toBe(true); });
+  await writeFile(p.input, '{"on":true}'); now += 30_000; current.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await readFile(p.output, "utf8")).toBe("middle\nlast\n"); });
+  vi.restoreAllMocks(); vi.useRealTimers();
+}, 60_000);
+
+
+it("carries unwritten kept data from a cold shell into its first replacement", async () => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { kept: true }));
+  const current = await start(p); const boundary = current.logs.length;
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { kept: true }));
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] HOLD:candidate"); expect(current.shows("candidate on")).toBe(true); });
+  expect(current.logs.slice(boundary).filter(line => line.includes("starting fresh"))).toEqual([]);
+  expect(await readFile(p.output, "utf8")).toBe("");
+}, 60_000);
+
+
+it("cancels a pending detach reply on shutdown without spending its grace", async () => {
+  const p = await project(); const gate = join(p.root, "late-detach");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { detachUntil: gate }));
+  const current = await start(p);
+  await writeFile(p.deckModule, source("candidate", p.input, p.output));
+  current.barrier.hold = true;
+  const pushing = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace(); current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushing).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT:old"); });
+  let settled = false; const stopping = current.shell.stop().then(() => { settled = true; });
+  try { await until(() => { expect(settled).toBe(true); }); }
+  finally { await writeFile(gate, ""); await stopping; }
+  expect(current.logs).not.toContain("[info] COMMIT:candidate");
+  vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);

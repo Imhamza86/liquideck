@@ -1,9 +1,19 @@
 /** Hosting passes the commitment lifecycle through without changing entry rules. */
 import { setImmediate } from "node:timers/promises";
-import { STREAM_DECK_PLUS_XL, action, at, key, defineActions, defineDeck, liveWorld, page, reaction, type Do } from "@liquideck/core";
-import { expect, it } from "vitest";
+import { STREAM_DECK_PLUS_XL, action, at, key, defineActions, defineDeck, liveWorld, page, reaction, type Do, mountDeck } from "@liquideck/core";
+import { expect, it, vi } from "vitest";
 import { hostDeck, type StreamDeckApp } from "../src/index.js";
 import { fakeTime } from "./fake-time.js";
+
+/** Observe the seam while leaving real core behavior and all host getters intact. */
+vi.mock("@liquideck/core", async importOriginal => {
+  const actual = await importOriginal<typeof import("@liquideck/core")>();
+  return { ...actual, mountDeck: vi.fn((...args: Parameters<typeof actual.mountDeck>) => {
+    const mounted = actual.mountDeck(...args);
+    vi.spyOn(mounted, "commit"); vi.spyOn(mounted, "detach");
+    return mounted;
+  }) };
+});
 
 it("draws before commitment, takes commitment's state as its baseline, and stops all later reactions", async () => {
   let on = false;
@@ -83,4 +93,29 @@ it("detaches reactions and follow-ons while admitted run results and later input
     expect(fired).toEqual(["result", "result"]);
     expect(logs).toContain("the follow-on of wait: not performed because the deck detached");
   } finally { hosted.stop(); }
+});
+
+
+it("returns the core's opaque history and forwards the identical token at commitment", async () => {
+  let value = 0; const fired: number[] = [];
+  const { mark } = defineActions({ mark: action<number>(n => { fired.push(n); }) });
+  const read = (view: import("@liquideck/core").View) => { view.now.getTime(); return value; };
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "hosted", read, enter: mark })] });
+  const app: StreamDeckApp = { listen: () => undefined, setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(), showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve() };
+  const time = fakeTime(); const options = { world: liveWorld(), log: () => undefined, now: time.now, setTimer: time.setTimer };
+  const old = hostDeck(app, definition, options);
+  value = 1; time.advance(125); await setImmediate();
+  const before = vi.mocked(mountDeck).mock.results.at(-1);
+  const history = old.detach();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy is inspected, never invoked without its receiver
+  expect(before?.type === "return" ? before.value.detach : undefined).toHaveReturnedWith(history);
+  const candidate = hostDeck(app, definition, { ...options, committed: false });
+  const after = vi.mocked(mountDeck).mock.results.at(-1);
+  candidate.commit(history);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy is inspected, never invoked without its receiver
+  expect(after?.type === "return" ? after.value.commit : undefined).toHaveBeenCalledWith(history);
+  time.advance(125); await setImmediate();
+  expect(fired).toEqual([1]);
+  value = 2; time.advance(125); await setImmediate(); expect(fired).toEqual([1, 2]);
+  old.stop(); candidate.stop();
 });

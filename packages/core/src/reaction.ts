@@ -20,7 +20,9 @@ export interface ReactionSpec<Item extends string | number> {
   /**
    * Shown in the log and matched during replacement. Defaults to the file
    * and line that called `reaction(...)`; builds preserve that authored
-   * location rather than a generated chunk path. Renaming starts fresh.
+   * location rather than a generated chunk path. Give a reaction a stable name
+   * when its history must continue across pushes: inserting a line above an
+   * unnamed reaction changes its default name. Renaming starts fresh.
    */
   readonly name?: string;
   /**

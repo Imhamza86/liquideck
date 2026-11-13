@@ -104,6 +104,9 @@ that shows its state when they share a value or constants. When no key
 shows that state, give the reaction its own file there. List it once in
 the deck's `reactions`; it runs whatever page is showing.
 
+Give a reaction an explicit, stable `name` when its history should survive pushes.
+An unnamed reaction uses its file and line, so moving it can start fresh.
+
 From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
 
 ```ts

@@ -68,7 +68,7 @@ describe("reaction entries", () => {
     nextWorld.answer(change === "source" ? b : a, { on: true, other: true }); await flush();
     candidate.commit(old.detach());
     expect(nextWorld.runs).toEqual([]);
-    expect(logs).toContain(`the reaction ${change === "renamed" ? "renamedLights" : "lights"}: starting fresh because no matching predecessor reading was received`);
+    expect(logs).toContain(`the reaction ${change === "renamed" ? "renamedLights" : "lights"}: starting fresh on push: ${change === "renamed" || change === "new" ? "no matching predecessor reaction" : "its reading changed"}`);
     old.stop(); candidate.stop();
   });
 
@@ -92,7 +92,7 @@ describe("reaction entries", () => {
     old.stop(); candidate.stop();
   });
 
-  it("admits explicit expected changes while inherited source reports are still ahead", async () => {
+  it("waits for report catch-up before entries from explicit expected changes", async () => {
     const source = defineSource({ name: "calendar", shape: { on: "boolean" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ on: false }) });
     const read = (view: View) => view.data(source).value?.on ? "meeting" : undefined;
     const { setMode } = defineActions({ setMode: action<boolean>(() => undefined, { expect: on => source.patch(() => ({ on })) }) });
@@ -105,6 +105,10 @@ describe("reaction entries", () => {
     old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
     candidate.commit(old.detach());
     candidate.advanceTo(later(32_000));
+    candidate.perform(setMode(false)); candidate.perform(setMode(true));
+    expect([...oldWorld.runs, ...nextWorld.runs].filter(({ request }) => request.action === "light").map(({ request }) => request.payload)).toEqual(["old"]);
+    candidate.advanceTo(later(55_000)); nextWorld.answer(source, { on: true }); await flush();
+    expect([...oldWorld.runs, ...nextWorld.runs].filter(({ request }) => request.action === "light").map(({ request }) => request.payload)).toEqual(["old"]);
     candidate.perform(setMode(false)); candidate.perform(setMode(true));
     expect([...oldWorld.runs, ...nextWorld.runs].filter(({ request }) => request.action === "light").map(({ request }) => request.payload)).toEqual(["old", "new"]);
     old.stop(); candidate.stop();

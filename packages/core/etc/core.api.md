@@ -415,20 +415,6 @@ export interface Intrinsics {
 }
 
 // @public
-export interface KeptRevision {
-    readonly lineage: readonly string[];
-    readonly revision: number;
-}
-
-// @public
-export interface KeptRevisionReport {
-    readonly held: KeptRevision | undefined;
-    readonly name: string;
-    readonly saved: KeptRevision | undefined;
-    readonly saving: boolean;
-}
-
-// @public
 export interface KeptSource<Data> extends Source<Data> {
     readonly [keptBrand]: Data;
     patch(change: (data: Data) => Data): ExpectedChange;
@@ -623,24 +609,8 @@ export function reaction<Item extends string | number>(spec: ReactionSpec<Item>)
 
 // @public
 export interface ReactionHistory {
-    readonly kept: readonly KeptRevisionReport[];
-    readonly readings: readonly ReactionReading[];
-}
-
-// @public
-export interface ReactionReading {
-    readonly at: number;
-    readonly item: string | number | undefined;
-    readonly kept: readonly {
-        readonly name: string;
-        readonly revision: KeptRevision | undefined;
-    }[];
-    readonly name: string;
-    readonly reading: string;
-    readonly sources: readonly {
-        readonly name: string;
-        readonly at: number | undefined;
-    }[];
+    readonly opaque: unknown;
+    readonly unavailable?: "failed" | "timeout";
 }
 
 // @public
