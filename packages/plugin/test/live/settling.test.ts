@@ -363,6 +363,10 @@ it.each(["resolve", "reject"] as const)("lets a detached predecessor execution %
   expect(p.old.worker.threadId).toBe(-1);
   expect(p.images.filter(image => text(image).includes("OLD"))).toHaveLength(2);
   expect(p.pages).toEqual([]);
+  expect(p.logs.some(line => line.includes("showDevicePage was not sent") && line.includes("retired"))).toBe(true);
+  const reply = p.old.sent.find(({ value }) => record(value) && value.type === "reply" && "id" in value && value.id === 987655)?.value;
+  expect(reply).toHaveProperty("error");
+  expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
   const later = await p.candidate("LATER");
   await p.select(later.id);
   expect(text(p.images.at(-1))).toContain("LATER0");
@@ -398,6 +402,7 @@ it.each(["serial", "gated", "exclusive"] as const)("waits for real %s executions
   expect(lines(p.old)).not.toContain("ABORT:1");
   if (kind === "serial") expect(lines(p.old)).toContain("START:1");
   expect(text(p.images.at(-1))).toContain("NEW0");
+  expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
 });
 
 it.each(["responsive", "unresponsive"] as const)("keeps %s hung work until exactly the one-second grace bound, then owns stop and native termination", async response => {
@@ -565,14 +570,14 @@ it.each(["shutdown", "crash"] as const)("owns both workers when %s interrupts a 
 });
 
 it("refuses an incompatible fixed shell contract without retiring the old execution or changing its images", async () => {
-  expect(PROTOCOL).toBe(7);
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
   await until(() => { expect(text(p.images.at(-1))).toContain("OLD1"); });
   const images = [...p.images];
   const candidate = await p.candidate();
-  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: 3, profileKey: candidate.profileKey });
+  // The preceding contract must stay incompatible as the active protocol advances.
+  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: PROTOCOL - 1, profileKey: candidate.profileKey });
   await writeCurrent(candidate.folder, candidate.id);
   await until(async () => { const status = await readStatus(candidate.folder); expect(status?.id).toBe(candidate.id); expect(status?.state).toBe("refused"); });
   expect(await readCurrent(candidate.folder)).toBe(p.original.id);

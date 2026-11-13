@@ -35,7 +35,7 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionReading, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { hostTimer, type SetTimer } from "./timer.js";
@@ -52,7 +52,9 @@ export interface HostOptions {
    * Whether to host committed, as
    * {@link @liquideck/core#MountOptions.committed} describes; defaults true.
    * With false it draws on the app's slots, follows page and input events
-   * and fetches data, but reactions wait for {@link HostedDeck.commit}.
+   * and fetches data. Entries before {@link HostedDeck.commit} are discarded,
+   * not deferred; commitment starts fresh unless given detached predecessor
+   * readings on the shared host clock.
    * Requested run results follow core's same documented policy.
    */
   readonly committed?: boolean;
@@ -83,18 +85,21 @@ export interface HostOptions {
  */
 export interface HostedDeck {
   /**
-   * Commit as {@link @liquideck/core#MountedDeck.commit} does, taking fresh
-   * reaction starting points. On an already committed, detached or stopped
+   * Commit as {@link @liquideck/core#MountedDeck.commit} does: without readings
+   * take fresh starting points; with a detached predecessor's readings continue
+   * matching reactions using only newer candidate observations. Both hosts must
+   * share `now`. On an already committed, detached or stopped
    * deck this does nothing. Requested run results follow
    * {@link @liquideck/core#MountOptions.committed}.
    */
-  commit(): void;
+  commit(readings?: readonly ReactionReading[]): void;
   /**
    * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
    * reactions and `whenWorked` follow-ons without aborting requested work.
-   * Call `stop` after the bounded opportunity to settle ends.
+   * Input remains admitted; stop routing it to this host. Returns the last
+   * reaction readings for the successor. Call `stop` after settlement ends.
    */
-  detach(): void;
+  detach(): readonly ReactionReading[];
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as
@@ -172,8 +177,8 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
-    commit: () => { hosted.commit(); },
-    detach: () => { hosted.detach(); },
+    commit: (readings) => { hosted.commit(readings); },
+    detach: () => hosted.detach(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
   };
@@ -205,6 +210,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   const running = mountDeck(deck, {
     at: new Date(now()),
+    readingTime: now,
     world: options.world,
     ...(options.committed === undefined ? {} : { committed: options.committed }),
     log: (line) => { options.log(line); },
@@ -391,8 +397,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
-    commit: () => { running.commit(); },
-    detach: () => { running.detach(); },
+    commit: (readings) => { running.commit(readings); },
+    detach: () => running.detach(),
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {

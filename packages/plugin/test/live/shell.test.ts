@@ -202,9 +202,11 @@ it("UAT: a worker draws through the seam under the app's Node flags, argv, envir
   const harness = join(p.root, "uat.mjs");
   await writeFile(harness, `
     import { Worker } from 'node:worker_threads';
-    const worker = new Worker(${JSON.stringify(join(p.options.folder, p.oldId ?? "", "worker.js"))}, { workerData: { profileName: ${JSON.stringify(p.options.profileKey.name)} } });
+    const clock = new BigInt64Array(new SharedArrayBuffer(16));
+    const worker = new Worker(${JSON.stringify(join(p.options.folder, p.oldId ?? "", "worker.js"))}, { workerData: { profileName: ${JSON.stringify(p.options.profileKey.name)}, clock: clock.buffer } });
     worker.on('error', error => { console.error(error); process.exitCode = 1; });
     worker.on('message', message => {
+      if (message.type === 'time') { Atomics.store(clock, 1, BigInt(Date.now())); Atomics.add(clock, 0, 1n); Atomics.notify(clock, 0); }
       if (message.type === 'mounted') worker.postMessage({ type: 'replay', appearances: [{slot:'key',kind:'key',deviceId:'emulated',coordinates:{row:0,column:0},pageIndex:0}] });
       if (message.type === 'command') {
         if (message.method === 'setKeyImage') {

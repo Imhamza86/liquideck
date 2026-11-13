@@ -16,6 +16,7 @@ import { build, type Plugin } from "esbuild";
 import { REQUIRE_SHIM, filesUnder } from "../pack/stage.js";
 import { PROTOCOL, profileKeyOf, writeJson, type ProfileKey } from "./live-folder.js";
 import { publishBuild } from "./build-storage.js";
+import { readingIdentities } from "./reaction-identity.js";
 
 /** The inputs common to pack and push; the profile name remains part of the key.
  *
@@ -148,16 +149,25 @@ function loadsAsCommonJs(file: string, source: string, cache: Map<string, string
  * rewritten: they resolve against the bundle. A dependency whose file is
  * missing fails in its own read with the real path in the error.
  */
-function moduleLocation(): Plugin {
+function withModuleLocation(file: string, source: string, types: Map<string, string | undefined>): string | undefined {
+  if (!/\.c?js$/.test(file) || !/\b__(?:dirname|filename)\b/.test(source) || !loadsAsCommonJs(file, source, types)) return undefined;
+  return `(function (__dirname, __filename) {${source.replace(/^#!/, "//")}\n}).call(this, ${JSON.stringify(dirname(file))}, ${JSON.stringify(file)});\n`;
+}
+
+/** Compose source annotations with CommonJS location preservation before esbuild lowers either. */
+function deckSources(identities: ReturnType<typeof readingIdentities>): Plugin {
   const types = new Map<string, string | undefined>();
   return {
-    name: "module-location",
+    name: "deck-sources",
     setup(builder) {
-      builder.onLoad({ filter: /\.c?js$/, namespace: "file" }, async (args) => {
+      builder.onLoad({ filter: /\.[cm]?[jt]sx?$/, namespace: "file" }, async (args) => {
         const source = await readFile(args.path, "utf8");
-        if (!/\b__(?:dirname|filename)\b/.test(source) || !loadsAsCommonJs(args.path, source, types)) return undefined;
-        const contents = `(function (__dirname, __filename) {${source.replace(/^#!/, "//")}\n}).call(this, ${JSON.stringify(dirname(args.path))}, ${JSON.stringify(args.path)});\n`;
-        return { contents, loader: "js", resolveDir: dirname(args.path) };
+        const stamped = identities.stamp(args.path);
+        const wrapped = withModuleLocation(args.path, stamped ?? source, types);
+        const contents = wrapped ?? stamped;
+        if (contents === undefined) return undefined;
+        const loader = args.path.endsWith(".tsx") ? "tsx" : /\.[cm]?ts$/.test(args.path) ? "ts" : args.path.endsWith(".jsx") ? "jsx" : "js";
+        return { contents, loader, resolveDir: dirname(args.path) };
       });
     },
   };
@@ -208,7 +218,7 @@ export async function buildDeck(options: DeckBuildOptions): Promise<DeckBuild> {
       ],
       outdir: staging, bundle: true, splitting: true, platform: "node", format: "esm", target: "node24",
       jsx: "automatic", jsxImportSource: "@liquideck/core", banner: { js: REQUIRE_SHIM }, legalComments: "eof", logLevel: "silent",
-      plugins: [entries(options.deckModule), moduleLocation()],
+      plugins: [entries(options.deckModule), deckSources(readingIdentities(options.deckModule))],
     });
     const deck = await describe(join(staging, "describe.js"));
     await rm(join(staging, "describe.js"));

@@ -513,8 +513,8 @@ export interface MountedDeck {
     advanceTo(moment: Date): void;
     appeared(control: Control): void;
     readonly clock: Date;
-    commit(): void;
-    detach(): void;
+    commit(readings?: readonly ReactionReading[]): void;
+    detach(): readonly ReactionReading[];
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
     dialTurn(number: DialNumber, ticks: number): void;
@@ -543,6 +543,7 @@ export interface MountOptions {
     readonly changed?: () => void;
     readonly committed?: boolean;
     readonly log?: (line: string) => void;
+    readonly readingTime?: () => number;
     readonly world: World;
 }
 
@@ -604,6 +605,18 @@ export interface Reaction {
 
 // @public
 export function reaction<Item extends string | number>(spec: ReactionSpec<Item>): Reaction;
+
+// @public
+export interface ReactionReading {
+    readonly at: number;
+    readonly item: string | number | undefined;
+    readonly name: string;
+    readonly reading: string;
+    readonly sources: readonly {
+        readonly name: string;
+        readonly at: number | undefined;
+    }[];
+}
 
 // @public
 export interface ReactionSpec<Item extends string | number> {

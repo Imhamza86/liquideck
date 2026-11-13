@@ -10,11 +10,27 @@ deck. Initial readings and first source reports establish starting points;
 clock walks react at their endpoint. Tests record reaction actions in
 `fired`, and the places check keeps reactions beside controls.
 
-Uncommitted mounts draw without entering reactions, then take fresh
-starting points on commitment. Explicitly requested run results are performed
-and logged even before commitment. The plugin commits its replacement when
-the replay is acknowledged; kept-data ownership transfers separately
-afterward. Detaching the predecessor disables reactions and `whenWorked`
+Uncommitted mounts draw and discard entries until commitment. A standalone
+commit takes fresh starting points. During a push the predecessor detaches
+and supplies its last reaction items and reading times before the successor
+commits. Matching names, read definitions (including their helpers and captured
+constants), and sources continue from that history;
+only newer candidate observations can enter. New, renamed or changed readings
+start fresh with a diagnostic. A failed or unanswered predecessor also gives
+each reaction a logged fresh start within the retirement grace. Both builds
+date observations using the shell's clock.
+
+The transfer also preserves source observation times. Clock ticks and failed
+polls cannot replace inherited items using older cached data; the successor
+waits for its sources to catch up. Tracked UI, page and explicit expected or
+kept-data changes remain eligible.
+
+Explicitly requested run results are performed and logged even before
+commitment. The shell accepts the replacement after replay acknowledgement
+and waits for the predecessor's detach reply before enabling its reactions.
+Kept-data ownership transfers separately afterward. Detaching the predecessor disables reactions and `whenWorked`
 follow-ons while already-requested work retains its bounded chance to finish.
-The worker protocol is now 7, requiring a reinstall when updating an installed
+Withheld navigation and alerts from a retired build return failures and are
+logged, as is input queued for a candidate whose preparation is refused.
+The worker protocol is now 8, requiring a reinstall when updating an installed
 shell from the preceding protocol.

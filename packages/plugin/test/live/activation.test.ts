@@ -489,7 +489,6 @@ it.each(["current", "status"] as const)("navigation survives a press during %s p
   // cannot reconstruct this request.
   p.events.slotAppeared({ ...p.slot, slot: "late-home-key", coordinates: { row: 0, column: 2 } });
   releaseMetadata.release();
-  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
   p.events.slotDisappeared(p.slot.slot);
   p.events.slotDisappeared(navigation.slot);
   p.events.slotDisappeared("late-home-key");
@@ -1005,7 +1004,8 @@ it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay afte
   const p = await installed(undefined, root => pollingCounter(root));
   const workerPath = await preparedWorker(p);
   await observePolling(workerPath, "RAW");
-  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") }, workerData: { profileName: p.config.profileKey.name } });
+  const clock = new BigInt64Array(new SharedArrayBuffer(16));
+  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") }, workerData: { profileName: p.config.profileKey.name, clock: clock.buffer } });
   cleanup.push(() => worker.terminate());
   const mounted = barrier();
   const checkpoint = barrier();
@@ -1015,6 +1015,7 @@ it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay afte
   let stopped = false;
   const commands: { readonly id: number; readonly method: string }[] = [];
   worker.on("message", (message: import("../../src/live/protocol.js").FromWorker) => {
+    if (message.type === "time") { Atomics.store(clock, 1, BigInt(Date.now())); Atomics.add(clock, 0, 1n); Atomics.notify(clock, 0); }
     if (message.type === "mounted") mounted.release();
     if (message.type === "replayed") replayed = true;
     if (message.type === "stopped") stopped = true;

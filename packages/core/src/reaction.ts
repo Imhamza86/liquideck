@@ -14,7 +14,11 @@ import type { View } from "./types.js";
  * @public
  */
 export interface ReactionSpec<Item extends string | number> {
-  /** Shown in the log; defaults to the file and line that called `reaction(...)`. */
+  /**
+   * Shown in the log and matched during replacement. Defaults to the file
+   * and line that called `reaction(...)`; builds preserve that authored
+   * location rather than a generated chunk path. Renaming starts fresh.
+   */
   readonly name?: string;
   /**
    * The current item, tracked like a control's read. Only a change to
@@ -40,14 +44,19 @@ export interface ReactionSpec<Item extends string | number> {
    * A refused set performs nothing and logs `the reaction <name>: <why>`.
    * An effect that throws logs the same line; effects before it may have
    * happened. A failed run logs `<action> failed: <why>`. All count as the
-   * entry and are not retried (see {@link MountOptions.log}).
+   * entry and are not retried. A refused kept-data change logs
+   * `<action> was not performed: <source>: <why>`, or
+   * `<action> was not performed: <source> could not be read: <why>` when its
+   * data is unavailable. That line names the action and source; the other
+   * effects in the entry still run (see {@link MountOptions.log}).
    */
   readonly enter: Press<Item>;
 }
 
 /**
  * A deck-wide reaction, made by {@link reaction} and listed once in
- * {@link DeckSpec.reactions}. Its entry history lasts only for this mount.
+ * {@link DeckSpec.reactions}. Its entry history belongs to the running deck;
+ * a surface can hand it to a successor at commitment.
  * Starting points, failure behavior and the choice of an item are described
  * by {@link reaction}; committing an uncommitted mount uses
  * {@link MountedDeck.commit}.
@@ -61,14 +70,18 @@ export interface Reaction {
 
 /** The spec behind a reaction, with its item type erased at the runtime boundary. */
 interface Definition {
-  /** The name used in diagnostic lines. */
+  /** The diagnostic and hand-over name, with an authored call site when omitted. */
   readonly name: string;
+  /** Build-stamped dependency identity, or an identity local to this exact read function. */
+  readonly reading: string;
   /** The author's read and press, sharing the same item type. */
   readonly spec: ReactionSpec<string | number>;
 }
 
 /** Definitions are immutable identities; entry history belongs to the running deck. */
 const definitions = new WeakMap<Reaction, Definition>();
+/** Unbundled reads match only the same function object; closure text cannot identify its values. */
+const readings = new WeakMap<ReactionSpec<string | number>["read"], string>();
 
 /**
  * The definition a reaction was made from.
@@ -92,16 +105,19 @@ export function reactionDefinition(value: Reaction): Definition {
  * `NaN` enters on each later tracked read. Put a mode's entry effects here
  * once; its presses change the mode without repeating that work.
  *
- * What it finds at mount, at {@link MountedDeck.commit}, or in a polled
+ * What it finds at mount, at a fresh {@link MountedDeck.commit}, or in a polled
  * or kept source's first successful report is a starting point, not an
  * entry. A source that fails from the start and first answers mid-state
- * also gives a starting point, so nothing fires for it. A feed starts
+ * also gives a starting point, so nothing fires for it. A push can continue
+ * matching reactions from the predecessor's detached readings instead;
+ * {@link MountedDeck.commit} describes that hand-over. A feed starts
  * with empty data at its first connection attempt; later emitted events
  * can enter, including after an initial connection failure.
  *
  * A failed reaction is not retried for that entry. Refused or throwing
- * entry effects log `the reaction <name>: <why>`; failed runs log
- * `<action> failed: <why>`. See {@link ReactionSpec.read} for a throwing
+ * entry effects log `the reaction <name>: <why>`, except refused kept-data
+ * changes, which name the action and source as {@link ReactionSpec.enter}
+ * describes. Failed runs log `<action> failed: <why>`. See {@link ReactionSpec.read} for a throwing
  * read, and {@link ReactionSpec.enter} for effect admission.
  *
  * Must the work happen even if the deck was not running when the state
@@ -127,9 +143,23 @@ export function reactionDefinition(value: Reaction): Definition {
  *
  * @public
  */
-export function reaction<Item extends string | number>(spec: ReactionSpec<Item>): Reaction {
+export function reaction<Item extends string | number>(spec: ReactionSpec<Item>): Reaction;
+
+// Only the build tool supplies the extra arguments, after author type checking.
+// Keeping it off the public overload preserves the spec object and its receiver
+// without exposing metadata as an author-maintained identity or copying getters.
+export function reaction<Item extends string | number>(spec: ReactionSpec<Item>, readingIdentity?: string, readingName?: string): Reaction {
   const value: Reaction = Object.freeze({ kind: "reaction" });
+  // Retain the function only as a WeakMap key; execution still uses the spec
+  // as its receiver, so identity must not replace it with a bound function.
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const read = spec.read;
+  let reading = readingIdentity ?? readings.get(read);
+  if (reading === undefined) {
+    reading = `local:${globalThis.crypto.randomUUID()}`;
+    readings.set(read, reading);
+  }
   // Erase the item only at storage: read and enter always remain paired.
-  definitions.set(value, { name: spec.name ?? callerLocation(import.meta.url, "reaction"), spec: spec as unknown as ReactionSpec<string | number> });
+  definitions.set(value, { name: spec.name ?? readingName ?? callerLocation(import.meta.url, "reaction"), reading, spec: spec as unknown as ReactionSpec<string | number> });
   return value;
 }

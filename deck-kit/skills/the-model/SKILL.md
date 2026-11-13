@@ -142,8 +142,19 @@ In a test, `live.advance(ms)` is one walk with the same endpoint rule.
 
 Check these starting-point and no-repeat cases:
 
-- What the deck finds at mount or commitment is a starting point. A
-  restart, push or reinstall during a state does not enter it.
+- What the deck finds at mount or a fresh commitment is a starting point.
+  A restart or reinstall during a state does not enter it. During a push,
+  the predecessor detaches and hands its last items and observation times
+  to the successor before the successor commits. A reaction with the same
+  name, read definition (including helpers and captured constants) and sources continues from that item, using only
+  newer successor observations. This covers staggered polling: an entry
+  seen only by the candidate still happens once, and one the predecessor
+  already performed is not repeated. Both use the shell's clock. A new,
+  renamed or changed reading starts fresh and is logged; so does each
+  reaction when the predecessor fails or cannot answer within its grace.
+  Older cached source data cannot replace the inherited item just because
+  the clock advanced or a poll failed. Source reports must catch up first;
+  tracked UI, page and explicit expected or kept-data changes can still enter normally.
 - A polled or kept source's first successful report is a starting point.
   If it fails from the start and first answers mid-state, nothing fires.
 - A feed starts with empty data at its first connection attempt; later

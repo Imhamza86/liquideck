@@ -245,17 +245,29 @@ runs. It performs `enter` only for a change to a defined item. So:
 | --- | --- | --- |
 | Replug | Everything: the worker and its memory stay | Nothing, unless a new report really changes an item |
 | Plugin restart (app quit, crash, login, reboot) | Nothing: the last items go, as UI state goes | Nothing for what the deck finds. Each first report is a starting point, so a restart mid-meeting does not set the lights, which is G06-05 for the lights |
-| Push | The candidate takes its own starting points; the predecessor keeps reacting until it is detached | An entry during the hand-over is performed once, by the predecessor. The candidate performs no reaction until it is committed, and what it reads at commitment is its starting point |
+| Push | The predecessor detaches and replies with each reaction's last item and observation time; the shell waits for that reply before committing the candidate | Match by reaction name, read function and consulted sources. Continue from the predecessor's item, considering only candidate observations later than that reading. New, renamed or changed readings start fresh and are logged. If the predecessor fails or cannot answer within the retirement grace, each candidate reaction starts fresh and is logged |
 | Reinstall | As a restart | As a restart |
 | Simulator page reload | As a restart | As a restart |
 | Clock jump (the Mac slept) | Everything | An entry where the walk ends, once; none for a state entered and left during the jump |
 
-The push row needs one thing the plugin does not have today: a worker is not
-told when it is committed (`packages/plugin/src/live/protocol.ts:24`). Until
-now that was harmless, because a candidate receives no input and so starts
-nothing. Reactions and due work are the first effects a deck starts by itself,
-and both must wait for commitment ([owed work §4](owed-work.md#when-the-deck-performs-it)).
-The worker protocol gains one commitment signal, built once for both.
+Both workers use the host's observation clock, including source reports between
+draws; worker wall clocks are never compared. This prevents staggered 30-second
+polls from missing an entry or repeating one already performed. Observations at
+the same timestamp are outside the hand-over's transition window. Kept-file
+release proceeds separately from the detach reply and reaction commitment.
+The build identifies a read by its definition and the helpers and constants it
+refers to, alongside the source identities it reads. Changing an unrelated
+entry action does not reset that reading's history.
+Source report times travel with that history. A candidate cannot replace an
+inherited item using older cached data after a clock tick or failed poll.
+It waits for source reports to catch up; tracked UI, page and explicit expected
+or kept-data changes remain eligible independently. If the predecessor never received the source's first
+report, the candidate starts fresh under the normal first-report rule.
+
+Reactions and due work are effects a deck starts by itself, and both wait for
+commitment ([owed work §4](owed-work.md#when-the-deck-performs-it)). The worker
+protocol carries the commitment signal for both, as well as the detach reply
+that orders reaction authority between the two builds.
 
 The cost of not surviving a restart is that an entry the deck did not see is
 lost. A meeting that starts while the plugin is down does not set the lights

@@ -6,7 +6,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { emulateStreamDeckApp, profileLayout } from "@liquideck/stream-deck-app";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
@@ -15,10 +15,29 @@ import { useTemporaryHome } from "../temporary-home.js";
 
 useTemporaryHome();
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
+/** Poll native I/O without spending the deliberately frozen retirement grace. */
+const nativeTimer = setTimeout;
+const nativeClear = clearTimeout;
+const nativeNow = performance.now.bind(performance);
+/** Freeze the retirement deadline while native worker/replay I/O keeps progressing. */
+function holdGrace(): void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const deadline = setTimeout;
+  const cancelDeadline = clearTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) => args[1] === 1_000 ? deadline(...args) : nativeTimer(...args));
+  vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => { cancelDeadline(timer); nativeClear(timer); });
+}
 /** Await observable state rather than assuming a worker's startup speed. */
 async function until(assertion: () => void | Promise<void>): Promise<void> {
-  await expect.poll(async () => { await assertion(); return true; }, { timeout: 15_000 }).toBe(true);
+  const deadline = nativeNow() + 15_000;
+  for (;;) {
+    try { await assertion(); return; }
+    catch (error) {
+      if (nativeNow() >= deadline) throw error;
+      await new Promise<void>(resolve => { nativeTimer(resolve, 5); });
+    }
+  }
 }
 
 /** Controlled world and worker barriers keep lifecycle tests independent of image timing. */
@@ -37,11 +56,23 @@ interface SourceOptions {
   readonly presses?: boolean;
   /** Requested executions queue behind this file, exposing their retirement grace. */
   readonly finishUntil?: string;
+  /** A faulty predecessor can detach but fail to send its barrier answer. */
+  readonly noDetachReply?: boolean;
+  /** Use the real source cadence while a controlled host clock drives poll wakeups. */
+  readonly cadenceMs?: number;
+  /** Change the helper behind an unchanged reaction read wrapper. */
+  readonly invertDerived?: boolean;
+  /** Explicitly requested run results may navigate only while their build still owns input. */
+  readonly navigateAfterRun?: boolean;
+  /** Clock-derived state must not turn a stale cached report into a new observation. */
+  readonly clock?: boolean;
+  /** Default names must refer to the authored call site, not a build's chunk path. */
+  readonly unnamed?: boolean;
 }
 
 /** Each build records its identity; port receipts acknowledge commit and kept-data ownership separately. */
 function source(label: string, input: string, output: string, options: SourceOptions = {}): string {
-  const away = options.navigation === true ? `, page("away", [at(0, 0, key({
+  const away = options.navigation === true || options.navigateAfterRun === true ? `, page("away", [at(0, 0, key({
     show: () => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label + " away")}] }),
   }))])` : "";
   return `
@@ -53,9 +84,12 @@ if (parentPort) {
   parentPort.on("message", message => {
     if (message.type === "hold") console.info("HOLD:" + ${JSON.stringify(label)});
     if (message.type === "commit") console.info("COMMIT:" + ${JSON.stringify(label)});
+    if (message.type === "event" && message.method === "keyUp") console.info("INPUT:" + ${JSON.stringify(label)});
   });
   const post = parentPort.postMessage.bind(parentPort);
   parentPort.postMessage = message => {
+    if (message.type === "stopped") console.info("STOP:" + ${JSON.stringify(label)});
+    if (message.type === "detached" && ${String(options.noDetachReply === true)}) { console.info("DETACH-WAIT"); return; }
     if (message.type !== "released" || !${JSON.stringify(options.releaseUntil ?? "")}) return post(message);
     console.info("RELEASE-WAIT:" + ${JSON.stringify(label)});
     void (async () => {
@@ -64,10 +98,11 @@ if (parentPort) {
     })();
   };
 }
-const data = defineSource({ name: "mode", shape: { on: "boolean" }, cadenceMs: 20, fetch: async () => {
+const data = defineSource({ name: "mode", shape: { on: "boolean" }, cadenceMs: ${String(options.cadenceMs ?? 20)}, fetch: async () => {
   while (${JSON.stringify(options.waitFor ?? "")} && !existsSync(${JSON.stringify(options.waitFor ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
   const value = JSON.parse(await readFile(${JSON.stringify(input)}, "utf8"));
   if (${JSON.stringify(options.report ?? "")}) await writeFile(${JSON.stringify(options.report ?? "")}, JSON.stringify(value));
+  if (${JSON.stringify(options.report ?? "")}) console.info("FETCH:" + ${JSON.stringify(label)} + ":" + String(value.on));
   return value;
 } });
 const manual = state({ initial: false, on: { on: () => true } });
@@ -80,7 +115,7 @@ const { light, asked, finished } = defineActions({
     const running = tail.then(async () => {
       await appendFile(${JSON.stringify(output)}, "asked:" + ${JSON.stringify(label)} + ":" + id + "\\n");
       while (${JSON.stringify(options.finishUntil ?? "")} && !existsSync(${JSON.stringify(options.finishUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
-      return finished(id);
+      return ${options.navigateAfterRun === true ? '[finished(id), showPage("away")]' : "finished(id)"};
     });
     tail = running.then(() => undefined);
     return running;
@@ -88,13 +123,13 @@ const { light, asked, finished } = defineActions({
   finished: action(async id => { await appendFile(${JSON.stringify(output)}, "finished:" + ${JSON.stringify(label)} + ":" + id + "\\n"); }),
 });
 let nextId = 0;
-const on = view => view.state(manual) || view.data(data).value?.on || false;
+const on = view => ${options.clock === true ? "view.now.getTime() >= 0 && " : ""}${options.invertDerived === true ? "!" : ""}(view.state(manual) || view.data(data).value?.on || false);
 const mode = key({
   read: on,
   show: active => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + (active ? " on" : " off")] }),
   ${options.navigation === true ? 'tap: showPage("away"),' : options.presses === true ? "tap: () => [manual.on(), asked(nextId++)]," : ""}
 });
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, mode)])${away}], reactions: [reaction({ read: view => on(view) ? "on" : undefined, enter: light() })] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, mode)])${away}], reactions: [reaction({ ${options.unnamed === true ? "" : 'name: "mode",'} read: view => on(view) ? "on" : undefined, enter: light() })] });
 `;
 }
 
@@ -117,13 +152,13 @@ async function project() {
 type Project = Awaited<ReturnType<typeof project>>;
 
 /** Install or restart the packed shell on a fresh emulated app. */
-async function start(p: Project) {
+async function start(p: Project, ready = true, now?: () => number, initialPicture = "old on") {
   const packed = await packDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck" });
   const options = JSON.parse(await readFile(join(packed.stageDir, "bin/live.json"), "utf8")) as { folder: string; profileKey: ProfileKey };
   const app = emulateStreamDeckApp({ profile: profileLayout(packed.deck), collapseInstallWait: true });
   const logs: string[] = [];
   /** A pending app acknowledgement holds commitment without suspending either worker's data. */
-  const barrier = { hold: false, entered: false, result: Promise.withResolvers<undefined>() };
+  const barrier = { hold: !ready, entered: false, result: Promise.withResolvers<undefined>() };
   let onPage = (device: string, index: number): Promise<void> => app.showDevicePage(device, index);
   const seam = {
     ...app,
@@ -133,17 +168,17 @@ async function start(p: Project) {
       await app.setKeyImage(slot, image);
     },
   };
-  const shell = await startShell(seam, { ...options, env: { HOME: p.home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: line => { logs.push(line); } });
+  const shell = await startShell(seam, { ...options, ...(now === undefined ? {} : { now }), env: { HOME: p.home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: line => { logs.push(line); } });
   cleanup.push(() => shell.stop());
   app.install();
   const shows = (text: string): boolean => {
     const image = app.imageAt(app.slotAt({ kind: "key", row: 0, column: 0 })) ?? "";
     return Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8").includes(text);
   };
-  await until(() => { expect(shows("old on")).toBe(true); });
+  if (ready) await until(() => { expect(shows(initialPicture)).toBe(true); });
   // A first image can precede acknowledgement. Gate later replacement
   // output only after this original mount really owns input and kept data.
-  await until(() => {
+  if (ready) await until(() => {
     expect(logs).toContain("[info] COMMIT:old");
     expect(logs).toContain("[info] HOLD:old");
   });
@@ -192,6 +227,69 @@ it("does nothing for a candidate's first report arriving after hold", async () =
   await until(() => { expect(current.shows("late off")).toBe(true); });
   await writeFile(p.input, '{"on":true}');
   await until(async () => { expect(await readFile(p.output, "utf8")).toBe("late\n"); });
+}, 60_000);
+
+it.each([["lost", false, false], ["twice", false, false], ["lost", true, false], ["twice", true, false], ["lost", false, true]] as const)("continues 30-second polls across a push without a %s entry on the shared host clock (clock: %s, unnamed: %s)", async (scenario, clock, unnamed) => {
+  const p = await project();
+  let now = Date.UTC(2026, 10, 2, 10, 40);
+  const beginning = now;
+  const firstReport = join(p.root, "old-report.json");
+  await writeFile(p.input, '{"on":false}');
+  await writeFile(p.deckModule, source("old", p.input, p.output, { cadenceMs: 30_000, clock, unnamed, report: firstReport }));
+  const current = await start(p, true, () => now, "old off");
+  await until(() => { expect(current.logs).toContain("[info] FETCH:old:false"); });
+  const inputReceipts = current.logs.filter(line => line === "[info] INPUT:old").length;
+  current.app.tap({ row: 0, column: 0 });
+  // FIFO input follows the settled fetch's microtasks and its timestamp
+  // requests, proving the predecessor's empty report was read at :00.
+  await until(() => { expect(current.logs.filter(line => line === "[info] INPUT:old")).toHaveLength(inputReceipts + 1); });
+  if (scenario === "lost") await writeFile(p.input, '{"on":true}');
+  now = beginning + (scenario === "lost" ? 20_000 : 25_000);
+  const report = join(p.root, "candidate-report.json");
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { cadenceMs: 30_000, report, clock, unnamed }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  try {
+    await until(async () => {
+      expect(current.barrier.entered).toBe(true);
+      expect(JSON.parse(await readFile(report, "utf8"))).toEqual({ on: scenario === "lost" });
+    });
+    if (scenario === "twice") {
+      await writeFile(p.input, '{"on":true}');
+      now = beginning + 30_000;
+      // Input wakes the host at the poll deadline, without changing deck state.
+      current.app.tap({ row: 0, column: 0 });
+      await until(async () => { expect(await readFile(p.output, "utf8")).toBe("old\n"); });
+    }
+    now = beginning + (scenario === "lost" ? 22_000 : 32_000);
+  } finally { current.barrier.hold = false; current.barrier.result.resolve(undefined); }
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] COMMIT:candidate"); });
+  // A frozen timestamp is not later than the detach snapshot. Drive the
+  // first post-transfer beat before requiring the clock-derived entry.
+  now += 125;
+  current.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await readFile(p.output, "utf8")).toBe(scenario === "lost" ? "candidate\n" : "old\n"); });
+  now = beginning + (scenario === "lost" ? 50_000 : 55_000);
+  current.app.tap({ row: 0, column: 0 });
+  await until(async () => {
+    expect(current.shows("candidate on")).toBe(true);
+    expect(JSON.parse(await readFile(report, "utf8"))).toEqual({ on: true });
+  });
+  expect(await readFile(p.output, "utf8")).toBe(scenario === "lost" ? "candidate\n" : "old\n");
+}, 60_000);
+
+it("starts a same-named reaction fresh when its read helper changes", async () => {
+  const p = await project();
+  let now = Date.UTC(2026, 10, 2, 10, 40);
+  await writeFile(p.deckModule, source("old", p.input, p.output, { cadenceMs: 30_000 }));
+  const current = await start(p, true, () => now);
+  now += 20_000;
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { invertDerived: true, cadenceMs: 30_000 }));
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  await until(() => { expect(current.shows("candidate off")).toBe(true); });
+  await until(() => { expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toHaveLength(2); });
+  expect(await readFile(p.output, "utf8")).toBe("");
 }, 60_000);
 
 
@@ -254,6 +352,9 @@ it.each(["data", "press"] as const)("reacts to %s between commitment and kept-da
     });
   } finally { await writeFile(release, ""); }
   expect((await pushed).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] STOP:old"); });
+  await until(() => { expect(current.shows("candidate on")).toBe(true); });
+  expect((await readFile(p.output, "utf8")).trim().split("\n").sort()).toEqual(kind === "data" ? ["candidate"] : ["asked:candidate:0", "candidate", "finished:candidate:0"]);
 }, 60_000);
 
 it("keeps the predecessor responsible for presses while replay is still preparing", async () => {
@@ -273,6 +374,9 @@ it("keeps the predecessor responsible for presses while replay is still preparin
     });
   } finally { current.barrier.hold = false; current.barrier.result.resolve(undefined); }
   expect((await pushed).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] STOP:old"); });
+  await until(() => { expect(current.shows("candidate off")).toBe(true); });
+  expect((await readFile(p.output, "utf8")).trim().split("\n").sort()).toEqual(["asked:old:0", "finished:old:0", "old"]);
 }, 60_000);
 
 it.each([1, 2])("lets %i asked-for serial presses finish across a push without abort", async presses => {
@@ -287,12 +391,95 @@ it.each([1, 2])("lets %i asked-for serial presses finish across a push without a
     await until(() => { expect(current.logs).toContain("[info] QUEUED:" + String(id)); });
   }
   await writeFile(p.deckModule, source("candidate", p.input, p.output));
-  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  // Freeze only after replay reaches its SDK barrier, so real worker setup
+  // and image capacity cannot consume any of the predecessor's run grace.
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace();
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
   expect(current.logs.some(line => line.includes("ABORT-ASK:"))).toBe(false);
   await writeFile(finished, "");
   const expected = ["old", ...Array.from({ length: presses }, (_, id) => ["asked:old:" + String(id), "finished:old:" + String(id)]).flat()].sort();
   await until(async () => { expect((await readFile(p.output, "utf8")).trim().split("\n").sort()).toEqual(expected); });
+  await until(() => { expect(current.logs).toContain("[info] STOP:old"); });
   expect(current.logs.some(line => line.includes("ABORT-ASK:"))).toBe(false);
+  expect(current.logs.some(line => line.includes("did not settle within its one-second grace"))).toBe(false);
+  vi.restoreAllMocks(); vi.useRealTimers();
+}, 60_000);
+
+it("logs every input queued on a first mount whose replay is refused", async () => {
+  const p = await project();
+  const current = await start(p, false);
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  current.app.tap({ row: 0, column: 0 });
+  current.barrier.hold = false;
+  current.barrier.result.reject(new Error("sentinel first replay refusal"));
+  await until(() => {
+    expect(current.logs.some(line => line.includes("queued keyDown was not delivered") && line.includes("sentinel first replay refusal"))).toBe(true);
+    expect(current.logs.some(line => line.includes("queued keyUp was not delivered") && line.includes("sentinel first replay refusal"))).toBe(true);
+  });
+  expect(await readFile(p.output, "utf8")).toBe("");
+}, 60_000);
+
+it("logs and rejects navigation requested by serial results after their build retires", async () => {
+  const p = await project();
+  const finish = join(p.root, "finish-navigation");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finish, navigateAfterRun: true }));
+  const current = await start(p);
+  for (let id = 0; id < 2; id += 1) {
+    current.app.tap({ row: 0, column: 0 });
+    await until(() => { expect(current.logs).toContain(`[info] QUEUED:${String(id)}`); });
+  }
+  const pages: number[] = [];
+  current.onPage((_device, index) => { pages.push(index); return Promise.resolve(); });
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { navigation: true }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace();
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
+  await writeFile(finish, "");
+  await until(() => { expect(current.logs).toContain("[info] STOP:old"); });
+  expect(pages).toEqual([]);
+  expect(current.logs).toContain("showDevicePage was not sent because its deck retired or stopped.");
+  // A rejected command is observable through the hosted surface's normal
+  // failure path, rather than a successful reply for a request never sent.
+  expect(current.logs.some(line => line.includes("Failed to ask the device") && line.includes("showDevicePage was not sent"))).toBe(true);
+  vi.restoreAllMocks(); vi.useRealTimers();
+}, 60_000);
+
+it("starts each successor reaction fresh when its predecessor withholds the detach answer", async () => {
+  const p = await project();
+  const finish = join(p.root, "finish-asked");
+  let now = Date.UTC(2026, 10, 2, 10, 40);
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finish, noDetachReply: true, cadenceMs: 30_000 }));
+  const current = await start(p, true, () => now);
+  current.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(current.logs).toContain("[info] QUEUED:0"); });
+  now += 20_000;
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { cadenceMs: 30_000 }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace();
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT"); });
+  expect(current.logs).not.toContain("[info] COMMIT:candidate");
+  now += 999;
+  await vi.advanceTimersByTimeAsync(999);
+  expect(current.logs).not.toContain("[info] COMMIT:candidate");
+  now += 1;
+  await vi.advanceTimersByTimeAsync(1);
+  await until(() => {
+    expect(current.logs).toContain("[info] COMMIT:candidate");
+    expect(current.logs.some(line => line.includes("reaction mode: starting fresh"))).toBe(true);
+  });
+  expect((await readFile(p.output, "utf8")).split("\n")).not.toContain("candidate");
+  vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);
 
 

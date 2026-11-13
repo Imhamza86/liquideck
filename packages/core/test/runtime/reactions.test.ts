@@ -16,6 +16,123 @@ const deckWith = (...reactions: readonly Reaction[]) => defineDeck({ device: STR
 const item = (view: View) => view.state(mode) || undefined;
 
 describe("reaction entries", () => {
+  it("counts a hand-over entry toward the once-per-event limit", () => {
+    const read = (view: View) => view.state(mode) || undefined;
+    const old = mountDeck(deckWith(reaction({ name: "mode", read, enter: [] })), { at: MONDAY, world: recordingWorld().world });
+    const world = recordingWorld();
+    const logs: string[] = [];
+    const candidate = mountDeck(deckWith(reaction({ name: "mode", read, enter: n => [light(String(n)), mode.set(n + 1)] })), { at: later(20_000), world: world.world, committed: false, log: line => { logs.push(line); } });
+    candidate.perform(mode.set(1));
+    candidate.commit(old.detach());
+    expect(world.runs.map(({ request }) => request.payload)).toEqual(["1"]);
+    expect(logs).toContain("the reaction mode: entered again within one event; not performed");
+    old.stop(); candidate.stop();
+  });
+
+  it.each([
+    ["lost", false], ["twice", false], ["lost", true], ["twice", true],
+  ] as const)("hands over skewed 30-second polls without a %s entry (clock: %s)", async (scenario, clock) => {
+    const source = defineSource({ name: "calendar", shape: { on: "boolean" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ on: false }) });
+    const oldWorld = recordingWorld();
+    const nextWorld = recordingWorld();
+    const read = (view: View) => { if (clock && view.now.getTime() < 0) return undefined; return view.data(source).value?.on ? "meeting" : undefined; };
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { at: MONDAY, world: oldWorld.world });
+    oldWorld.answer(source, { on: false }); await flush();
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), { at: later(scenario === "lost" ? 20_000 : 25_000), world: nextWorld.world, committed: false });
+    nextWorld.answer(source, { on: scenario === "lost" }); await flush();
+    if (scenario === "twice") {
+      old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
+    }
+    const committedAt = scenario === "lost" ? 22_000 : 32_000;
+    if (clock) old.advanceTo(later(committedAt));
+    candidate.advanceTo(later(committedAt));
+    candidate.commit(old.detach());
+    if (clock) candidate.advanceTo(later(committedAt + 125));
+    expect([...oldWorld.runs, ...nextWorld.runs].map(({ request }) => request.payload)).toEqual([scenario === "lost" ? "new" : "old"]);
+    candidate.advanceTo(later(scenario === "lost" ? 50_000 : 55_000));
+    nextWorld.answer(source, { on: true }); await flush();
+    expect([...oldWorld.runs, ...nextWorld.runs].map(({ request }) => request.payload)).toEqual([scenario === "lost" ? "new" : "old"]);
+    old.stop(); candidate.stop();
+  });
+
+  it.each(["source", "derived", "renamed", "new"] as const)("starts fresh and names a %s reading at hand-over", async change => {
+    const a = defineSource({ name: "calendar", shape: { on: "boolean", other: "boolean" }, fetch: () => Promise.resolve({ on: false, other: false }) });
+    const b = defineSource({ name: "otherCalendar", shape: { on: "boolean", other: "boolean" }, fetch: () => Promise.resolve({ on: true, other: true }) });
+    const read = (view: View) => view.data(a).value?.on ? "meeting" : undefined;
+    const oldWorld = recordingWorld();
+    const old = mountDeck(deckWith(...(change === "new" ? [] : [reaction({ name: "lights", read, enter: [] })])), { at: MONDAY, world: oldWorld.world });
+    if (change !== "new") { oldWorld.answer(a, { on: false, other: false }); await flush(); }
+    const nextWorld = recordingWorld();
+    const logs: string[] = [];
+    const candidate = mountDeck(deckWith(reaction({ name: change === "renamed" ? "renamedLights" : "lights", read: change === "source" ? view => view.data(b).value?.on ? "meeting" : undefined : change === "derived" ? view => view.data(a).value?.other ? "meeting" : undefined : read, enter: light("never") })), { at: later(20_000), world: nextWorld.world, committed: false, log: line => { logs.push(line); } });
+    nextWorld.answer(change === "source" ? b : a, { on: true, other: true }); await flush();
+    candidate.commit(old.detach());
+    expect(nextWorld.runs).toEqual([]);
+    expect(logs).toContain(`the reaction ${change === "renamed" ? "renamedLights" : "lights"}: starting fresh because no matching predecessor reading was received`);
+    old.stop(); candidate.stop();
+  });
+
+  it("keeps inherited history when a failed candidate poll only invalidates older cached data", async () => {
+    const source = defineSource({ name: "calendar", shape: { on: "boolean" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ on: false }) });
+    const read = (view: View) => view.data(source).value?.on ? "meeting" : undefined;
+    const oldWorld = recordingWorld();
+    const nextWorld = recordingWorld();
+    let fail = false;
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { at: MONDAY, world: oldWorld.world });
+    oldWorld.answer(source, { on: false }); await flush();
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), { at: later(25_000), world: { ...nextWorld.world, fetch: (...args) => fail ? Promise.reject(new Error("offline")) : nextWorld.world.fetch(...args) }, committed: false, log: () => undefined });
+    nextWorld.answer(source, { on: false }); await flush();
+    old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
+    candidate.commit(old.detach());
+    fail = true;
+    candidate.advanceTo(later(55_000)); await flush();
+    fail = false;
+    candidate.replugged(); nextWorld.answer(source, { on: true }); await flush();
+    expect([...oldWorld.runs, ...nextWorld.runs].map(({ request }) => request.payload)).toEqual(["old"]);
+    old.stop(); candidate.stop();
+  });
+
+  it("admits explicit expected changes while inherited source reports are still ahead", async () => {
+    const source = defineSource({ name: "calendar", shape: { on: "boolean" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ on: false }) });
+    const read = (view: View) => view.data(source).value?.on ? "meeting" : undefined;
+    const { setMode } = defineActions({ setMode: action<boolean>(() => undefined, { expect: on => source.patch(() => ({ on })) }) });
+    const oldWorld = recordingWorld();
+    const nextWorld = recordingWorld();
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { at: MONDAY, world: oldWorld.world });
+    oldWorld.answer(source, { on: false }); await flush();
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), { at: later(25_000), world: nextWorld.world, committed: false });
+    nextWorld.answer(source, { on: false }); await flush();
+    old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
+    candidate.commit(old.detach());
+    candidate.advanceTo(later(32_000));
+    candidate.perform(setMode(false)); candidate.perform(setMode(true));
+    expect([...oldWorld.runs, ...nextWorld.runs].filter(({ request }) => request.action === "light").map(({ request }) => request.payload)).toEqual(["old", "new"]);
+    old.stop(); candidate.stop();
+  });
+
+  it.each([false, true])("tracks conditional reads during catch-up (source-free branch: %s)", async sourceFree => {
+    const source = defineSource({ name: "calendar", shape: { on: "boolean" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ on: false }) });
+    const read = (view: View) => {
+      const changed = view.now.getTime() - MONDAY.getTime() > 31_000;
+      if (changed && sourceFree) return "clock";
+      const on = view.data(source).value?.on;
+      if (changed && view.state(mode) > 0) return "manual";
+      return on ? "meeting" : undefined;
+    };
+    const oldWorld = recordingWorld();
+    const nextWorld = recordingWorld();
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { at: MONDAY, world: oldWorld.world });
+    oldWorld.answer(source, { on: false }); await flush();
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: it => light(`new:${it}`) })), { at: later(25_000), world: nextWorld.world, committed: false });
+    nextWorld.answer(source, { on: false }); await flush();
+    old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
+    candidate.commit(old.detach());
+    candidate.advanceTo(later(32_000));
+    candidate.advanceTo(later(55_000)); nextWorld.answer(source, { on: true }); await flush();
+    expect([...oldWorld.runs, ...nextWorld.runs].map(({ request }) => request.payload)).toEqual(sourceFree ? ["old", "new:clock"] : ["old"]);
+    old.stop(); candidate.stop();
+  });
+
   it("performs after the event's own effects, in listing order, and only on a new defined item", () => {
     const world = recordingWorld();
     const deck = mountDeck(deckWith(

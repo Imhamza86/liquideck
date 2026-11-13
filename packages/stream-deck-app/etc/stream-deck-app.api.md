@@ -9,6 +9,7 @@ import { Deck } from '@liquideck/core';
 import type { DeckDescription } from '@liquideck/core';
 import { DeviceFacts } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
+import { ReactionReading } from '@liquideck/core';
 import { World } from '@liquideck/core';
 
 // @public
@@ -69,8 +70,8 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
-    commit(): void;
-    detach(): void;
+    commit(readings?: readonly ReactionReading[]): void;
+    detach(): readonly ReactionReading[];
     readonly openRuns: number;
     stop(): void;
 }

@@ -3,7 +3,7 @@
  * profile, while each build owns its core and surface inside a fresh worker.
  * Only the attached worker receives inputs; a prospective worker's replay
  * output is buffered until its actual slot cache has been validated. Running
- * acknowledgement is the commit point. Detached predecessors remain recoverable
+ * acknowledgement is the commit point. Predecessors remain recoverable
  * before it. At commitment reactions move to the candidate, independently
  * of kept-data ownership. The predecessor's requested executions retain
  * a bounded opportunity to settle before stop and termination, with every cleanup wait
@@ -11,14 +11,15 @@
  * one budget across staged and direct output, independently of worker frames.
  * Pictures retain their receipt-time appearance through staging and queueing;
  * finite replay admission follows that budget independently of SDK settlement.
- * Old commands are acknowledged and dropped, including commands queued before
- * a graceful stop.
+ * Obsolete pictures complete without transmission; withheld navigation and
+ * alerts receive a logged failure, including requests from settling old runs.
  */
 import { randomUUID } from "node:crypto";
 import { renameSync, watch } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import type { ReactionReading } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
@@ -31,6 +32,8 @@ import { Transmission } from "./transmission.js";
  * @internal
  */
 export interface ShellOptions extends ShellConfig {
+  /** One reading clock for every build; tests replace it with controlled epoch milliseconds. */
+  readonly now?: () => number;
   /** Where deck logs and refusals go. */
   readonly log: (line: string) => void;
   /** Worker environment; absent on hardware so the app's environment is inherited. A deck's `PATH` is replaced either way. */
@@ -102,7 +105,7 @@ const NO_APPEARANCES = `No installed slots have appeared; the installed profile 
 class ProfileEvidenceError extends Error {}
 
 
-/** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
+/** A worker with bounded lifecycle barriers; all exits release outstanding waiters. */
 class DeckWorker {
   readonly worker: Worker;
   readonly mounted: Promise<void>;
@@ -121,15 +124,24 @@ class DeckWorker {
   private runReport: { readonly id: number; readonly take: (count: number) => void } | undefined;
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
+  /** A detach reply owns its deadline independently of kept-file release. */
+  private detached: { readonly take: (readings: readonly ReactionReading[]) => void; readonly fail: () => void } | undefined;
 
   constructor(path: string, options: ShellOptions, workerEnvironment: () => NodeJS.ProcessEnv, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
     this.log = options.log;
-    const start: WorkerStart = { profileName: options.profileKey.name };
+    const start: WorkerStart = { profileName: options.profileKey.name, clock: new SharedArrayBuffer(16) };
+    const clock = new BigInt64Array(start.clock);
     this.worker = new Worker(path, { env: workerEnvironment(), workerData: start });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
-      if (message.type === "failed") this.fail(new Error(message.reason));
+      if (message.type === "time") {
+        Atomics.store(clock, 1, BigInt(Math.trunc(options.now?.() ?? Date.now())));
+        Atomics.add(clock, 0, 1n);
+        Atomics.notify(clock, 0);
+      }
+      else if (message.type === "detached") this.detached?.take(message.readings);
+      else if (message.type === "failed") this.fail(new Error(message.reason));
       else if (isWorkerAnswer(message.type)) this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
         const report = this.runReport;
@@ -158,6 +170,7 @@ class DeckWorker {
   private fail(error: Error): void {
     if (this.failure !== undefined) return;
     this.failure = error;
+    this.detached?.fail();
     this.lifecycle.abort(error);
     for (const barrier of this.barriers.values()) barrier.reject(error);
     if (!this.stopping) this.failed(error, this);
@@ -169,11 +182,29 @@ class DeckWorker {
   /** Send only seam data, never an SDK object or a core marker. */
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
-  /** Give this generation entry authority at acknowledgement, independently of its files. */
-  commit(): void {
+  /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership. */
+  commit(readings: readonly ReactionReading[]): void {
     if (!this.healthy) return;
-    try { this.send({ type: "commit" }); }
+    try { this.send({ type: "commit", readings }); }
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /** Stop reaction admission before answering with the predecessor's observation frontier. */
+  async detach(): Promise<readonly ReactionReading[]> {
+    if (!this.healthy) return [];
+    return new Promise(resolve => {
+      const end = (readings: readonly ReactionReading[], missing = false): void => {
+        if (this.detached === undefined) return;
+        clearTimeout(deadline);
+        this.detached = undefined;
+        if (missing) this.log("The replaced deck did not answer detachment within its grace; successor reactions are starting fresh.");
+        resolve(readings);
+      };
+      const deadline = setTimeout(() => { end([], true); }, RUN_SETTLE_MS);
+      this.detached = { take: readings => { end(readings); }, fail: () => { end([], true); } };
+      try { this.send({ type: "detach" }); }
+      catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+    });
   }
 
   /** Hand this already-committed generation the deck's kept-data files: its kept sources load now. */
@@ -184,8 +215,8 @@ class DeckWorker {
   }
 
   /**
-   * Detach this deck's reactions and whenWorked follow-ons, and take its
-   * kept-data files without aborting requested work. This resolves once saves already under way have
+   * Take this deck's kept-data files after detachment without aborting requested
+   * work. This resolves once saves already under way have
    * finished, or after a bounded wait. It never rejects; a predecessor that
    * cannot answer is logged, and its successor holds the files regardless.
    */
@@ -420,10 +451,17 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  /** Acknowledgement owns input immediately, but delivery waits for the reaction hand-over. */
+  let committing: { readonly worker: DeckWorker; readonly inputs: AppEvent[] } | undefined;
 
   /** An SDK event belongs only to the attached surface; appearances also form the next build's replay. */
   const forward = (event: AppEvent): void => {
     if (stopped) return;
+    const pendingCommit = committing;
+    if (pendingCommit !== undefined && pendingCommit.worker === active && event.method !== "slotAppeared" && event.method !== "slotDisappeared") {
+      pendingCommit.inputs.push(event);
+      return;
+    }
     const pending = preparing;
     if (pending?.worker !== undefined && pending.worker === active && active !== accepted) {
       const appearance = event.method === "slotAppeared" || event.method === "slotDisappeared";
@@ -521,15 +559,21 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   function transmit(staged: StampedCommand, worker: DeckWorker): Promise<void> {
     const { command: output, appearance } = staged;
     const image = output.method === "setKeyImage" || output.method === "setSliceImage";
-    return transmission.send(output, () => {
+    return Promise.resolve().then(() => transmission.send(output, () => {
       const stage = preparing;
       // Replay transfers picture authority, not ownership of the user's
       // presses. Until acknowledgement the accepted deck can still navigate
       // or alert; those requests must not be discarded with its old pictures.
       const acceptedInput = !image && worker === accepted && stage?.worker !== undefined && stage.worker === active;
-      return (worker === active || acceptedInput) && worker.healthy && (!stopped || worker === restoring)
+      const allowed = (worker === active || acceptedInput) && worker.healthy && (!stopped || worker === restoring)
         && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance)));
-    });
+      if (!allowed && !image) {
+        const why = `${output.method} was not sent because its deck retired or stopped.`;
+        options.log(why);
+        throw new Error(why);
+      }
+      return allowed;
+    }));
   }
 
   /** Missing-project pictures share image capacity without borrowing authority from an absent worker. */
@@ -803,6 +847,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     let reacknowledging = false;
     /** The detached predecessor letting go of the kept-data files, from commitment on. */
     let released: Promise<void> | undefined;
+    /** Entry authority is joined with retirement and kept-file ownership before lifecycle work ends. */
+    let entryReady: Promise<void> | undefined;
     try {
       await validateBuild(id);
       validateAppearances();
@@ -877,9 +923,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           // save it had issued cannot land after the successor's first read;
           // a join that gives up, after about ten seconds, hands them over
           // regardless.
+          const readings = previous?.healthy === true ? previous.detach() : Promise.resolve([]);
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
-          mounting.commit();
-          for (const event of stage.inputs) mounting.send(event);
+          const pending = { worker: mounting, inputs: stage.inputs };
+          committing = pending;
+          entryReady = readings.then(history => {
+            mounting.commit(history);
+            for (const event of pending.inputs) mounting.send(event);
+            if (committing === pending) committing = undefined;
+          });
           releasePreparedOutput(stage, mounting);
         });
       }
@@ -890,6 +942,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (isCommitted()) { options.log(`Accepted deck cleanup failed: ${String(error)}`); }
       else {
         let reason = error instanceof Error ? error.message : String(error);
+        for (const event of stage.inputs) options.log(`The queued ${event.method} was not delivered because the prepared deck was refused: ${reason}`);
         preparing = undefined;
         active = previous?.healthy === true ? previous : undefined;
         accepted = active;
@@ -998,6 +1051,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       await retire(previous);
     }
     await handOver;
+    await entryReady;
     if (isCommitted() && active === candidate) {
       const obsolete = [...acceptedBuilds].filter(known => known !== latestAcceptedBuild && known !== previousAcceptedBuild);
       for (const removed of await pruner.prune(obsolete)) acceptedBuilds.delete(removed);

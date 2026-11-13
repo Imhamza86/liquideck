@@ -66,7 +66,7 @@ export {
   type StripLayerSpec,
 } from "./controls.js";
 export { across, at, columns, defineDeck, page, showPage, step, type Deck, type DeckSpec, type DialNumber, type Page, type Placement } from "./layout.js";
-export { mountDeck, type MountOptions, type MountedDeck, type ShownControl } from "./runtime.js";
+export { mountDeck, type MountOptions, type MountedDeck, type ReactionReading, type ShownControl } from "./runtime.js";
 export { liveWorld, type Connection, type KeptStore, type LiveWorldOptions, type RunRequest, type World } from "./world.js";
 export { HOLD_MS, IMAGES_PER_SECOND, controlId, describeDeck, type Control, type ControlImage, type DeckDescription, type Frame, type KeyControl, type SliceControl } from "./surface.js";
 export { STREAM_DECK_PLUS_XL, deviceFacts, type DeviceFacts, type DeviceType } from "./device.js";

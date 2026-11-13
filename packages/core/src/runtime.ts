@@ -85,6 +85,12 @@ import type { World } from "./world.js";
  */
 export interface MountOptions {
   /**
+   * Timestamp successful reaction and source observations in milliseconds since the epoch.
+   * Defaults to the deck clock. Surfaces handing reactions between mounts
+   * must supply the same clock to both, including asynchronous source reports.
+   */
+  readonly readingTime?: () => number;
+  /**
    * The deck clock when the deck mounts. The clock is set to it exactly; a
    * view reads the beat it is in. An expiry or an `after` snaps to the
    * beat unless its moment was made exact (an expiry through
@@ -105,7 +111,9 @@ export interface MountOptions {
    * `the run of <action>: performing requested effects while the deck is uncommitted`;
    * a `whenWorked` set logs the same message under
    * `the follow-on of <action>`. Neither is replayed at commitment.
-   * Only reactions wait.
+   * Entries observed before commitment are discarded, not deferred. A plain
+   * `commit()` takes fresh starting points. During replacement, pass the
+   * predecessor's detached readings to continue matching reactions instead.
    */
   readonly committed?: boolean;
   /**
@@ -128,6 +136,8 @@ export interface MountOptions {
    *   the shape:
    *   `<action> was not performed: <kept source> could not be read: <why>`,
    *   or `<action> was not performed: <kept source>: <why>`;
+   *   this also covers actions requested by reactions; the remaining effects
+   *   still run, and the line identifies the action and source;
    * - a run's write to a kept source that was dropped or failed (see
    *   {@link RunContext.write}), once per write:
    *   `<kept source>: a write from the run of <action> was dropped: <why>`
@@ -143,6 +153,8 @@ export interface MountOptions {
    *   per consecutive reason and leaves its item unchanged;
    * - a reaction entering again in the same event:
    *   `the reaction <name>: entered again within one event; not performed`;
+   * - a reaction without matching predecessor history at commitment:
+   *   `the reaction <name>: starting fresh because no matching predecessor reading was received`;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
@@ -188,6 +200,27 @@ export interface MountOptions {
    * learns of such changes only by calling `frame()` on its own schedule.
    */
   readonly changed?: () => void;
+}
+
+/**
+ * A reaction's last successful observation at detachment. Plain data lets a
+ * surface carry entry history between workers without sharing runtime objects.
+ * Names and reading identities must both match; timestamps use the common
+ * clock supplied through {@link MountOptions.readingTime}.
+ *
+ * @public
+ */
+export interface ReactionReading {
+  /** The reaction's diagnostic identity. */
+  readonly name: string;
+  /** The read function and the sources it consulted, rather than its effects. */
+  readonly reading: string;
+  /** The last item, including absence of an active state. */
+  readonly item: string | number | undefined;
+  /** Time of this observation on the shared reading clock. */
+  readonly at: number;
+  /** Known source values, dated by their last report or explicit expected/kept change; undefined times mean unknown data. */
+  readonly sources: readonly { readonly name: string; readonly at: number | undefined }[];
 }
 
 /**
@@ -290,26 +323,39 @@ export interface MountedDeck {
   /**
    * Begin reacting on a deck mounted with
    * {@link MountOptions.committed | committed: false}. Each reaction takes
-   * what it reads now as its starting point without entering it; later
-   * changes enter normally. Requested runs keep the behavior documented
+   * what it reads now as its starting point without entering it when no
+   * predecessor readings are supplied. With readings returned by `detach`,
+   * match by name, read function and consulted sources, then compare only
+   * candidate observations newer than the predecessor's last reading.
+   * Older observations cannot undo an entry the predecessor already saw.
+   * Cached source data must also catch up to the predecessor's reports:
+   * a clock tick or stale-status invalidation does not make that data newer.
+   * Tracked UI, page and explicit data changes remain eligible independently. History
+   * based on data the predecessor never received starts fresh.
+   * New, renamed or changed readings start fresh and log
+   * `the reaction <name>: starting fresh because no matching predecessor reading was received`.
+   * Both mounts must use the same {@link MountOptions.readingTime} clock.
+   * Requested runs keep the behavior documented
    * by {@link MountOptions.committed}.
    *
    * On a deck mounted committed, already committed, detached or stopped,
    * this does nothing.
    */
-  commit(): void;
+  commit(readings?: readonly ReactionReading[]): void;
   /**
    * Retire this deck's reactions without aborting its open runs. It reads
    * no more reactions and starts no `whenWorked` follow-ons; a suppressed
    * follow-on logs `the follow-on of <action>: not performed because the deck detached`.
    * Results of already-requested runs and presses already admitted but
-   * waiting for kept data continue normally until `stop`.
+   * waiting for kept data continue normally until `stop`. Input and `perform`
+   * still admit new explicit work: the surface must stop routing input here.
+   * Returns each reaction's last successful reading for its successor.
    *
    * Detachment is permanent: `commit` cannot resume it. Repeated calls,
-   * or calls after `stop`, do nothing. A retiring surface calls `stop`
-   * when its bounded opportunity to settle has ended.
+   * including after `stop`, return the same readings. A retiring surface
+   * calls `stop` when its bounded opportunity to settle has ended.
    */
-  detach(): void;
+  detach(): readonly ReactionReading[];
 
   /**
    * What a key of the page showing shows now.
@@ -559,6 +605,8 @@ interface Tracked {
 /** A reaction's entry history and tracked reading, private to one mount. */
 interface ReactionEntry {
   readonly name: string;
+  /** Stable within a build's read dependency closure; local functions retain object identity. */
+  readonly reading: string;
   readonly spec: ReactionSpec<string | number>;
   /** The last successfully read item, even when its entry was refused. */
   item: string | number | undefined;
@@ -566,6 +614,20 @@ interface ReactionEntry {
   tracked: Tracked | undefined;
   /** A throwing read logs once for each consecutive reason and keeps the last item. */
   failure: string | undefined;
+  /** Successful observations made during preparation, in observation order. */
+  readonly preparing: CandidateReading[];
+  /** Last successful observation; a throwing read must not replace it. */
+  last: ReactionReading | undefined;
+  /** Ignore stale candidate observations until this inherited reading time is passed. */
+  inherited: ReactionReading | undefined;
+}
+
+/** Candidate-only provenance; a clock tick must not make cached source data newer. */
+interface CandidateReading extends ReactionReading {
+  /** A tracked UI/page change is new input even while a source has not caught up. */
+  readonly inputChanged: boolean;
+  /** Expected and kept-data changes carry their own explicit input time. */
+  readonly sourceInputAt: number | undefined;
 }
 
 /** What the deck last heard from one source. */
@@ -574,6 +636,10 @@ interface SourceState {
   value: unknown;
   /** A successful first report establishes starting points, unlike an expected change. */
   reported: boolean;
+  /** Host-clock time of the latest successful report, independent of drawing or stale flags. */
+  reportedAt: number | undefined;
+  /** Most recent explicit change to the source's visible value, including expected overlays. */
+  inputAt: number | undefined;
   stale: boolean;
   /**
    * The reason the source's last failure was logged, while it is failing;
@@ -1018,6 +1084,8 @@ class Running {
   private stopped = false;
   /** An uncommitted candidate observes data without entering reactions. */
   private committed: boolean;
+  /** One surface clock dates observations, even when a world reports between deck ticks. */
+  private readonly readingTime: () => number;
   /** A retiring deck keeps requested work alive but never starts a new reaction. */
   private detached = false;
   /** Reaction memory belongs to the whole deck, independent of visible pages. */
@@ -1030,11 +1098,12 @@ class Running {
   private reacting = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
+    this.readingTime = options.readingTime ?? (() => this.clock);
     this.spec = spec;
     this.committed = options.committed !== false;
     const listed = spec.reactions ?? [];
     if (new Set(listed).size !== listed.length) throw new Error("A reaction is listed twice. List each reaction once.");
-    this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined }));
+    this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, preparing: [], last: undefined, inherited: undefined }));
     this.clock = options.at.getTime();
     this.world = options.world;
     this.log = options.log ?? ((line) => { console.error(line); });
@@ -1314,13 +1383,13 @@ class Running {
 
   // ------------------------------------------------------------ reactions
 
-  /** Finish one input atomically before looking for entries its effects caused. */
-  private event(work: () => void): void {
+  /** Finish one input atomically; commitment carries its already-performed entries into settling. */
+  private event(work: () => void, entered?: ReadonlySet<ReactionEntry>): void {
     this.eventDepth += 1;
     try { work(); }
     finally {
       this.eventDepth -= 1;
-      if (this.eventDepth === 0) this.readReactions();
+      if (this.eventDepth === 0) this.readReactions(false, false, entered);
     }
   }
 
@@ -1333,21 +1402,68 @@ class Running {
 
   /** Remember learning separately from changes, including recovery after initial failure. */
   private reported(source: SourceState): void {
+    source.reportedAt = this.readingTime();
     if (source.reported) return;
     source.reported = true;
     this.firstReports.add(source.source);
   }
 
-  /** Commitment discards preparation's history; no entry is owed by an uncommitted mount. */
-  private commit(): void {
+  /** Continue only matching history after the predecessor's observation frontier. */
+  private commit(readings?: readonly ReactionReading[]): void {
     if (this.stopped || this.detached || this.committed) return;
+    if (readings === undefined) {
+      this.committed = true;
+      this.readReactions(true);
+      for (const entry of this.reactions) entry.preparing.length = 0;
+      return;
+    }
     this.committed = true;
-    this.readReactions(true);
+    const entered = new Set<ReactionEntry>();
+    this.event(() => {
+      for (const entry of this.reactions) {
+        const matches = readings.filter(prior => prior.name === entry.name && prior.reading === entry.last?.reading && prior.sources.every(source => source.at !== undefined));
+        const prior = matches.length === 1 && this.reactions.filter(other => other.name === entry.name).length === 1 ? matches[0] : undefined;
+        if (prior === undefined) {
+          this.log(`the reaction ${entry.name}: starting fresh because no matching predecessor reading was received`);
+        } else {
+          entry.item = prior.item;
+          entry.last = prior;
+          entry.inherited = prior;
+          for (const observed of entry.preparing) {
+            if (!this.afterPredecessor(observed, prior)) continue;
+            entry.last = observed;
+            entry.inherited = undefined;
+            if (observed.item !== undefined && observed.item !== entry.item) entered.add(entry);
+            this.enterReaction(entry, observed.item);
+          }
+        }
+        entry.preparing.length = 0;
+      }
+    }, entered);
   }
 
-  /** Detachment preserves explicit work while permanently retiring entry memory. */
-  private detach(): void {
+  /** Detach before returning the frozen observation frontier; explicit work stays admitted. */
+  private detach(): readonly ReactionReading[] {
     this.detached = true;
+    return this.reactions.flatMap(({ last }) => last === undefined ? [] : [{ name: last.name, reading: last.reading, item: last.item, at: last.at, sources: last.sources }]);
+  }
+
+  /** A newer read is insufficient when it still consults older source reports. */
+  private afterPredecessor(observed: CandidateReading, prior: ReactionReading): boolean {
+    return observed.at > prior.at && (observed.inputChanged || (observed.sourceInputAt !== undefined && observed.sourceInputAt > prior.at) || observed.sources.every(source => {
+      const previous = prior.sources.find(candidate => candidate.name === source.name);
+      return previous === undefined || (source.at !== undefined && previous.at !== undefined && source.at >= previous.at);
+    }));
+  }
+
+  /** Record an item before performing it, so refusals cannot create retries. */
+  private enterReaction(entry: ReactionEntry, item: string | number | undefined): void {
+    const previous = entry.item;
+    entry.item = item;
+    if (item === undefined || item === previous) return;
+    const who = `the reaction ${entry.name}`;
+    try { this.pressOn(item, entry.spec.enter, who); }
+    catch (error) { this.log(`${who}: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   /**
@@ -1356,10 +1472,10 @@ class Running {
    * may enter only once within the event, even if its own effects re-key it.
    * First reports reset only the reactions that read that particular source.
    */
-  private readReactions(baseline = false, mounting = false): void {
+  private readReactions(baseline = false, mounting = false, alreadyEntered?: ReadonlySet<ReactionEntry>): void {
     if (this.stopped || this.detached || this.reacting) return;
     this.reacting = true;
-    const entered = new Set<ReactionEntry>();
+    const entered = new Set(alreadyEntered);
     const repeated = new Set<ReactionEntry>();
     try {
       let before: number;
@@ -1385,9 +1501,25 @@ class Running {
             entry.tracked = { deps, beat: this.beat(), page: this.page };
           }
           const learning = [...this.firstReports].some((source) => prior?.deps.sources.has(source) === true || deps.sources.has(source));
+          // The item alone cannot identify a reading across builds: the same
+          // name can now read another source or derive another state from it.
+          const reading = JSON.stringify([entry.reading, [...deps.sources.keys()].map(source => [source.name, source.shape, sourceInternals(source).kind]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))]);
+          const inputChanged = prior !== undefined && ((deps.page && prior.page !== this.page) || [...deps.states].some(([state, version]) => (prior.deps.states.get(state) ?? 0) !== version));
+          const sources = [...deps.sources.keys()].map(source => {
+            const state = this.sourceStates.get(source);
+            const at = Math.max(state?.reportedAt ?? -Infinity, state?.inputAt ?? -Infinity);
+            return { name: source.name, at: at === -Infinity ? undefined : at };
+          });
+          const sourceInputAt = Math.max(...[...deps.sources.keys()].map(source => this.sourceStates.get(source)?.inputAt ?? -Infinity));
+          const observed: CandidateReading = { name: entry.name, reading, item, at: this.readingTime(), sources, inputChanged, sourceInputAt: sourceInputAt === -Infinity ? undefined : sourceInputAt };
+          if (!this.committed) entry.preparing.push(observed);
+          if (entry.inherited !== undefined && !this.afterPredecessor(observed, entry.inherited)) continue;
+          entry.last = observed;
+          const inherited = entry.inherited !== undefined;
+          entry.inherited = undefined;
           const previous = entry.item;
           entry.item = item;
-          if (baseline || !this.committed || learning || item === undefined || item === previous) continue;
+          if (baseline || !this.committed || (learning && !inherited) || item === undefined || item === previous) continue;
           if (entered.has(entry)) {
             if (!repeated.has(entry)) this.log(`${who}: entered again within one event; not performed`);
             repeated.add(entry);
@@ -1482,6 +1614,8 @@ class Running {
         source,
         value: undefined,
         reported: false,
+        reportedAt: undefined,
+        inputAt: undefined,
         stale: false,
         failure: undefined,
         missingSecret: undefined,
@@ -1524,6 +1658,12 @@ class Running {
   private bumpSource(state: SourceState): void {
     state.version += 1;
     this.touched();
+  }
+
+  /** Explicit data effects advance the hand-over frontier; status-only invalidations do not. */
+  private sourceInput(state: SourceState): void {
+    state.inputAt = this.readingTime();
+    this.bumpSource(state);
   }
 
   // ------------------------------------------------------------ UI state
@@ -1585,7 +1725,7 @@ class Running {
           laid.splice(laid.indexOf(overlay), 1);
           if (laid.length === 0) this.overlays.delete(overlay.source);
         }
-        this.bumpSource(this.sourceState(overlay.source));
+        this.sourceInput(this.sourceState(overlay.source));
       }
     }
     this.release(run);
@@ -1911,7 +2051,7 @@ class Running {
       const laid = this.overlays.get(source) ?? [];
       laid.push(overlay);
       this.overlays.set(source, laid);
-      this.bumpSource(this.sourceState(source));
+      this.sourceInput(this.sourceState(source));
     }
     this.held.add(run);
     this.perform(run, payload, hasPayload);
@@ -2117,7 +2257,7 @@ class Running {
   private keepValue(state: SourceState, value: unknown): Promise<void> {
     state.value = value;
     if (state.kept !== undefined) state.kept.writes += 1;
-    this.bumpSource(state);
+    this.sourceInput(state);
     return this.save(state);
   }
 
@@ -2769,8 +2909,8 @@ class Running {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the face's getters read the running deck
     const self = this;
     return {
-      commit: () => { self.commit(); },
-      detach: () => { self.detach(); },
+      commit: (readings) => { self.commit(readings); },
+      detach: () => self.detach(),
       get clock() {
         return new Date(self.clock);
       },

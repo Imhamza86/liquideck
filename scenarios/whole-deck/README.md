@@ -403,7 +403,6 @@ are not directly comparable with earlier baselines. Existing entries,
 historical evidence and grading denominators remain intact; no study is
 run or rescored here.
 
-
 The reaction guidance also distinguishes an off entry from an undo, defines
 clock movement on waking and in tests, and states the next step for work
 that must happen while the deck is down: record the unmet requirement and

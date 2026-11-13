@@ -69,12 +69,12 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
-  else if (message.type === "commit") hosted?.commit();
+  else if (message.type === "commit") hosted?.commit(message.readings);
+  else if (message.type === "detach") send({ type: "detached", readings: hosted?.detach() ?? [] });
   else if (message.type === "hold") kept?.hold();
   else if (message.type === "release") {
     // Entry authority moves at commitment; kept-data ownership can follow
     // later. Open runs and admitted presses still get their normal grace.
-    hosted?.detach();
     void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
   }
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
@@ -103,8 +103,21 @@ try {
   // folder, under the home folder this worker's environment names. With no
   // absolute HOME there is no folder: the deck still mounts, and its kept
   // sources read as unavailable, logging why.
-  if (!isWorkerStart(workerData)) throw new Error("The deck worker was started without its profile name.");
+  if (!isWorkerStart(workerData)) throw new Error("The deck worker needs its profile name and host clock.");
   const { profileName } = workerData;
+  const clock = new BigInt64Array(workerData.clock);
+  /**
+   * Synchronous reads date async reports at observation, rather than at the
+   * last draw. Only the shell writes the timestamp; no worker wall clock is
+   * compared with another build's. The sequence prevents a lost wakeup when
+   * the shell answers before this worker begins waiting.
+   */
+  const now = (): number => {
+    const before = Atomics.load(clock, 0);
+    send({ type: "time" });
+    if (Atomics.wait(clock, 0, before, 10_000) === "timed-out") throw new Error("The host did not answer a clock reading.");
+    return Number(Atomics.load(clock, 1));
+  };
   let folder: string | Error;
   try { folder = keptFolder(userHome(process.env), profileName); }
   catch (error) { folder = error instanceof Error ? error : new Error(String(error)); }
@@ -113,6 +126,7 @@ try {
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
     committed: false,
+    now,
     // Hosting already accepts the timer seam. Observe completed draws here,
     // without exposing a new public surface lifecycle or changing app timing.
     setTimer(fire, ms) {
