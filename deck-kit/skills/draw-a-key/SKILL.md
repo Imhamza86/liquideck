@@ -107,21 +107,20 @@ It caps the size at 40 px for one line, or 30 for several, reduced further
 by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
 
-Use `scroll` when the whole title should become readable while the control
-stays on screen, such as a track title. Keep the ordinary cut for a short
-title whose important words should be visible together. Without `scroll`,
-`Words` wraps to at most three lines before cutting; lower that limit with
-`maxLines` only when the design asks for fewer lines. The label beneath
-`Words` never scrolls and keeps its usual fitting. For text drawn with
-positioned SVG, use `cutLine` as described below.
+A title that fits is never cut. For a title that may overflow, keep the cut
+when the words that fit at a glance are enough; use `scroll` when the whole
+title must become readable while the control stays on screen. The label
+beneath `Words` never scrolls and keeps its usual fitting. For text drawn
+with positioned SVG, use `cutLine` as described below.
 
 With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
 left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
 width, though the block's height can require a smaller size. Each line
-still too wide scrolls independently. Whitespace within a scrolling line,
-including `\n`, collapses to single spaces, with leading and trailing
-whitespace dropped; its projection reports that same line.
+still too wide scrolls independently. In a scrolling line, runs of space,
+tab, carriage return (`\r`) and line feed (`\n`) collapse to single spaces;
+those same characters are dropped at the edges. Other Unicode spaces are
+kept, and its projection reports that same line.
 
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
 beat and a 1.5-second `dwell` at each end. No new images are sent during a
@@ -145,11 +144,13 @@ export function trackDial(lines: readonly string[]) {
 }
 ```
 
+<a id="testing-a-scrolling-picture"></a>
+
 A scrolling control's test asserts the whole text and that `moves` is
-present. Comparing a parts picture whole calls `Words` itself, so that
-comparison cannot show that the title scrolls; add a projection to prove
-that it does. The test need not advance time to read the title, or restate
-the period the part computes from how far the text overflows. Advancing
+present. The expected picture is built by calling `Words`, so it equals
+whatever `Words` draws and cannot show that this title overflows. Add a
+projection to prove that the title scrolls. The test need not advance time
+to read the title, or restate the period the part computes from how far the text overflows. Advancing
 time changes the rendered position, while `shows` remains the same declared
 picture.
 
@@ -380,6 +381,11 @@ the nodes it moves. It declares:
   drawn. Two keys breathing at one period breathe together. A periodic
   animation with no `start` runs from the clock's zero. A one-shot with no
   `start` never starts.
+
+The dwell is part of the period, not added to it: each way travels for
+`(period − 2 × dwell) / 2`. For example, `period={2000}` with `dwell={500}`
+travels for 500 ms each way. A dwell of half the period or more leaves no
+travel, only a jump between the ends.
 
 The `start` snaps to the beat unless it is `exact(...)`. Nesting animations
 is nesting nodes. A key does not tick its own animation and does not read

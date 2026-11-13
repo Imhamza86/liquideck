@@ -17,7 +17,7 @@
  *   starts.
  * - With neither, it holds its first end.
  */
-import { snapToBeat } from "../clock.js";
+import { FRAME_MS, snapToBeat } from "../clock.js";
 import type { AnimateNode, Easing, Node } from "./tree.js";
 
 /**
@@ -116,6 +116,8 @@ export function isMoving(tree: Node | null, now: Date): boolean {
  * animation's first travel, or the end of either dwell. A dwell filling
  * each half still wakes for its jumps, though it never moves. An
  * animation already moving, or one that never starts, has no such moment.
+ * Wake-ups round up to the frame grid, so even sub-frame dwell periods
+ * cannot make the surface draw or wake faster than the animation rate.
  *
  * @param tree - A finished tree, or `null`.
  * @param now - The deck clock.
@@ -161,7 +163,9 @@ export function nextMotionStart(
     const at = nextMotionStart(child, now);
     if (at !== undefined && (next === undefined || at < next)) next = at;
   }
-  return next;
+  // The wait above is strictly positive before adding epoch time. Rounding
+  // its result to a frame cannot reintroduce a zero-delay boundary wake-up.
+  return next === undefined ? undefined : Math.ceil(next / FRAME_MS) * FRAME_MS;
 }
 
 /**

@@ -95,6 +95,19 @@ export function nodeTime(): FakeTime {
 }
 
 /**
+ * Node-like time whose timeout callbacks observe a wall clock one millisecond
+ * before the requested target when the minimum delay permits it. Frame
+ * scheduling must retain its armed grid line across that early callback.
+ *
+ * @returns A whole-millisecond clock with early timeout observations.
+ * @internal
+ */
+export function earlyNodeTime(): FakeTime {
+  const time = nodeTime();
+  return { ...time, setTimer: (fire, ms) => time.setTimer(fire, Math.max(1, Math.trunc(ms) - 1)) };
+}
+
+/**
  * A seeded source of random numbers in [0, 1): the same seed gives the same
  * sequence on every run (mulberry32).
  *

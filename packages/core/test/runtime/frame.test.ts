@@ -14,7 +14,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received — the device events a surface turns into these inputs
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   BEAT_MS,
@@ -41,6 +41,7 @@ import {
   type Node,
   type Placement,
 } from "../../src/index.js";
+import * as motion from "../../src/draw/motion.js";
 import { MONDAY, hold, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
@@ -397,14 +398,14 @@ describe("describeDeck", () => {
 
 describe("waking after an end rest", () => {
   it("rounds a fractional dwell up when reporting its next due Date, never waking before travel", () => {
-    // A Date has whole milliseconds. Waking at 1,500 would still be in the
-    // 1,500.25 ms rest and would report that same due Date again forever.
+    // The 1,500.25 ms dwell ends before the next frame at 1,562.5 ms.
+    // Its surface-facing Date rounds that frame upward to 1,563 ms.
     const tree: Node = { type: "animate", period: 8000, dwell: 1500.25, translate: [[0, 0], [-100, 0]], children: [label("x")] };
     const running = mountDeck(oneKey(key({ show: () => tree })), { at: new Date(0), world: recordingWorld().world });
     running.frame();
-    expect(running.nextDue()?.getTime()).toBe(1501);
+    expect(running.nextDue()?.getTime()).toBe(1563);
     running.advanceTo(new Date(1500));
-    expect(running.nextDue()?.getTime()).toBe(1501);
+    expect(running.nextDue()?.getTime()).toBe(1563);
     running.advanceTo(new Date(1501));
     expect(running.frame().moving).toBe(true);
   });
@@ -425,6 +426,22 @@ describe("fractional animation wake-ups at epoch scale", () => {
       expect(next.getTime()).toBeGreaterThan(clock);
       running.advanceTo(next);
       running.frame();
+    }
+  });
+});
+
+
+/** The surface-facing guard remains defensive even if a motion boundary loses precision. */
+describe("the nextDue boundary guard", () => {
+  it("keeps a stale animation due moment after the clock independently of motion rounding", () => {
+    const running = mount(oneKey(key({ show: () => turning("x") })));
+    running.frame();
+    const clock = running.clock.getTime();
+    const start = vi.spyOn(motion, "nextMotionStart").mockReturnValue(clock);
+    try {
+      expect(running.nextDue()?.getTime()).toBe(clock + 1);
+    } finally {
+      start.mockRestore();
     }
   });
 });

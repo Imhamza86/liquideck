@@ -125,8 +125,8 @@ export type Easing = "linear" | "in" | "out" | "in-out" | "sine";
 
 /**
  * Motion, declared: what moves (a rotation, translation, scale or opacity
- * between two ends), when it starts and for how long or how often, and how
- * it eases. The root evaluates it each frame with one `now`, so every
+ * between two ends), when it starts and for how long or how often, how long
+ * a periodic one holds each end, and how it eases. The root evaluates it each frame with one `now`, so every
  * animation on the deck is in phase with the clock, not with when its key
  * was first drawn.
  *

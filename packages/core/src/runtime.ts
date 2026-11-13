@@ -430,10 +430,11 @@ export interface MountedDeck {
    * When something next falls due: an expiry, an `after`, the next beat
    * while a container on the page showing reads the clock in its `shows`,
    * a polled source's next fetch (see `nextFetch`), a reconnection, or when
-   * an animation holding an end next travels or changes ends. A fractional
-   * animation wake-up rounds up to the next whole millisecond a `Date` can
-   * represent, so it never wakes before the rest ends. After `stop` no
-   * source's fetch or reconnection is due, as `nextFetch` says.
+   * an animation holding an end next travels or changes ends. Every due
+   * moment, including fractional `after` timers and poll cadences, rounds
+   * up to a whole millisecond a `Date` can represent and stays strictly
+   * after the clock. Animation wake-ups also round up to the frame grid.
+   * After `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */

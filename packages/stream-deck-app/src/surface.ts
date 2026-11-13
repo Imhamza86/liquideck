@@ -199,13 +199,18 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
    * Coalesce changes until the next frame fits the shared image budget. Drawing
    * is deferred as a whole, so a page or slot invalidated during that wait can
    * never leak an obsolete picture from a separate per-image queue.
+   *
+   * @param ms - The requested delay before applying the image budget.
+   * @param armedLine - The frame grid line that moving animations requested, when any.
    */
-  function schedule(ms: number): void {
+  function schedule(ms: number, armedLine?: number): void {
     if (stopped) return;
     cancel?.();
     // Native timers truncate fractional delays; round budget debt upward so
     // successive small frames cannot transmit faster than the shared rate.
-    cancel = setTimer(draw, Math.max(ms, Math.ceil(nextDrawAt - now())));
+    // Retain the requested frame line independently of the wall clock a
+    // timeout observes: native callbacks can arrive just before that line.
+    cancel = setTimer(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - now())));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -213,8 +218,12 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     running.advanceTo(new Date(now()));
   }
 
-  /** Send the deck's frame to the device, and decide when to draw next. */
-  function draw(): void {
+  /**
+   * Send the deck's frame to the device, and decide when to draw next.
+   *
+   * @param armedLine - The timer's requested frame line, even if the observed wall clock is still before it.
+   */
+  function draw(armedLine?: number): void {
     cancel = undefined;
     if (stopped) return;
     sync();
@@ -240,10 +249,11 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // Keep motion on the clock's frame grid. Budget debt can delay one draw;
     // counting a fresh frame from that delay would accumulate drift and
     // miss beats when all controls move at the lower frame rate.
-    const next = frame.moving ? (Math.floor(now() / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
+    const gridFrom = Math.max(now(), armedLine ?? now());
+    const next = frame.moving ? (Math.floor(gridFrom / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
     // Node truncates fractional delays; round upward so a grid line is
     // reached once instead of drawing immediately before and after it.
-    if (next !== undefined) schedule(Math.max(0, Math.ceil(next - now())));
+    if (next !== undefined) schedule(Math.max(0, Math.ceil(next - now())), frame.moving ? next : undefined);
   }
 
   /**

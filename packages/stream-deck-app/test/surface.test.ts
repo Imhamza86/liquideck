@@ -36,7 +36,7 @@ import {
 } from "../src/index.js";
 import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
-import { FAKE_TIME_START, between, fakeTime, nodeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
+import { FAKE_TIME_START, between, earlyNodeTime, fakeTime, nodeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
@@ -856,6 +856,41 @@ describe("scrolling cadence with Node timers", () => {
     expect(observed.filter((command) => command.kind === "slice")).toHaveLength(sliceImages);
     expect(observed).toHaveLength(keyImages + sliceImages);
     expect(observed.length).toBeLessThanOrEqual(IMAGES_PER_SECOND);
+    hosted.stop();
+  });
+});
+
+
+/** A timeout's observed wall time may precede its armed frame line. */
+describe("early animation timers", () => {
+  it("draws one scrolling key at most sixteen times per active second when timeouts fire early", () => {
+    // Thirty Ws at size 20 travel 9,000 ms and have a 21,000 ms period.
+    const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    const { time, app, hosted } = host(oneKey(key({ show: () => Words({ text: title, scroll: true }) })), { time: earlyNodeTime() });
+    const cycle = Math.ceil(time.now() / 21000) * 21000;
+    time.advance(cycle + 1500 - time.now());
+    const before = app.imageCommands.length;
+    time.advance(1000);
+    const observed = app.imageCommands.slice(before);
+    expect(observed.filter((command) => command.kind === "key")).toHaveLength(16);
+    expect(observed.filter((command) => command.kind === "slice")).toHaveLength(0);
+    hosted.stop();
+  });
+
+  it.each([[1, 0.5], [50, 25]] as const)("caps held-end wake-ups for period %s and dwell %s at the frame rate", (period, dwell) => {
+    const clock = fakeTime();
+    let fired = 0;
+    const time: FakeTime = { ...clock, setTimer: (fire, ms) => clock.setTimer(() => { fired += 1; fire(); }, ms) };
+    const tree: Node = { type: "animate", period, dwell, translate: [[0, 0], [-100, 0]], children: [label("fast ends")] };
+    const { app, hosted } = host(oneKey(key({ show: () => tree })), { time });
+    const start = (Math.floor(time.now() / FRAME_MS) + 1) * FRAME_MS;
+    time.advance(start - time.now());
+    const images = app.imageCommands.length;
+    const callbacks = fired;
+    time.advance(1000);
+    // Both timer work and changed images obey the 16-per-second frame cap.
+    expect(fired - callbacks).toBeLessThanOrEqual(16);
+    expect(app.imageCommands.length - images).toBeLessThanOrEqual(16);
     hosted.stop();
   });
 });

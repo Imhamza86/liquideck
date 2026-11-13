@@ -154,6 +154,23 @@ describe("scrolling Words", () => {
     expect(nodes(tree).find((node) => node.type === "text")).toMatchObject({ fontSize: 29, children: ["WW WW"] });
   });
 
+  it.each([
+    ["U+00A0", "\u00a0"], ["U+202F", "\u202f"], ["U+2009", "\u2009"],
+    ["U+3000", "\u3000"], ["U+FEFF", "\ufeff"],
+  ] as const)("keeps the %s character instead of replacing it with an SVG-collapsible space", (_name, space) => {
+    const text = `9:41${space}AM`;
+    expect(projectTree(Words({ text, scroll: true })).texts).toEqual([text]);
+    expect(projectTree(Lines({ lines: [text], scroll: true })).texts).toEqual([text]);
+  });
+
+  it("drops leading SVG whitespace as well as trailing whitespace before measuring scrolling text", () => {
+    const authored = " \t\r\nWW\n \tWW \r\n";
+    const words = Words({ text: authored, scroll: true });
+    expect(words).toEqual(Words({ text: "WW WW", scroll: true }));
+    expect(nodes(words).find((node) => node.type === "text")).toMatchObject({ fontSize: 29, children: ["WW WW"] });
+    expect(Lines({ lines: [authored], scroll: true })).toEqual(Lines({ lines: ["WW WW"], scroll: true }));
+  });
+
   it("drops trailing whitespace without changing the scroll's geometry or projection", () => {
     const plain = Words({ text: TITLE, scroll: true });
     const trailing = Words({ text: `${TITLE} \n\t`, scroll: true });

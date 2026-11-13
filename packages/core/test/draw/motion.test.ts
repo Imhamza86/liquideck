@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { BEAT_MS, exact, type Node } from "../../src/index.js";
-import { nextMotionStart } from "../../src/draw/motion.js";
+import { nextMotionStart, progressAt } from "../../src/draw/motion.js";
 
 /** A clock moment 10 beats (1 250 ms) after the epoch, on a beat. */
 const NOW = new Date(10 * BEAT_MS);
@@ -23,9 +23,9 @@ describe("nextMotionStart", () => {
     expect(nextMotionStart(oneShot(3_000, 500), NOW)).toBe(3_000);
   });
 
-  it("snaps a start between beats to the beat at or after it, and keeps an exact start", () => {
+  it("snaps ordinary starts to the beat and draws an exact start on the next frame", () => {
     expect(nextMotionStart(oneShot(3_001, 500), NOW)).toBe(3_125);
-    expect(nextMotionStart({ type: "animate", start: exact(new Date(3_001)), duration: 500, children: [text] }, NOW)).toBe(3_001);
+    expect(nextMotionStart({ type: "animate", start: exact(new Date(3_001)), duration: 500, children: [text] }, NOW)).toBe(3_062.5);
   });
 
   it("counts a zero-length one-shot: it jumps to its second end at its start", () => {
@@ -69,5 +69,34 @@ describe("nextMotionStart", () => {
 
   it("reads every child, not only the first", () => {
     expect(nextMotionStart(group(text, oneShot(3_000, 500)), NOW)).toBe(3_000);
+  });
+});
+
+
+/** Wake-up precision is a contract of motion itself, independently of the runtime's guard. */
+describe("epoch-scale fractional animation wake-ups", () => {
+  // This epoch is exactly on both the beat and frame grids. A fractional
+  // dwell smaller than its double's ULP must still leave a positive wait.
+  const epoch = 1800000000000;
+  const tiny = { type: "animate", period: 1000, dwell: 0.000001, children: [text] } as const;
+
+  it("rounds the first dwell's remaining wait before adding the epoch", () => {
+    expect(nextMotionStart(tiny, new Date(epoch))).toBe(epoch + 62.5);
+  });
+
+  it("rounds the second dwell's remaining wait before adding the epoch", () => {
+    expect(nextMotionStart(tiny, new Date(epoch + 500))).toBe(epoch + 562.5);
+  });
+
+  it("rounds the wait through a future start and fractional dwell before adding the epoch", () => {
+    expect(nextMotionStart({ ...tiny, start: new Date(epoch + 1000) }, new Date(epoch))).toBe(epoch + 1062.5);
+  });
+
+  it("allocates the dwell within the period, leaving five hundred milliseconds of travel each way", () => {
+    const node = { ...tiny, period: 2000, dwell: 500 };
+    expect(progressAt(node, new Date(250))).toEqual({ at: 0, moving: false });
+    expect(progressAt(node, new Date(750))).toEqual({ at: 0.5, moving: true });
+    expect(progressAt(node, new Date(1250))).toEqual({ at: 1, moving: false });
+    expect(progressAt(node, new Date(1750))).toEqual({ at: 0.5, moving: true });
   });
 });

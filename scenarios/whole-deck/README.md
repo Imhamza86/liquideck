@@ -387,8 +387,15 @@ The scrolling guidance distinguishes a short title's ordinary three-line
 wrap and cut from scrolling the whole title. `maxLines` lowers the line
 limit only when the design calls for fewer lines; it does not add room.
 The label rule is stated once: a key's label stays fitted and never
-scrolls. The motion description names `dwell`. Scrolling whitespace is
-collapsed before fitting, drawing and projection, so line breaks count as
-ordinary spaces. The testing guidance explains why a whole parts-picture
+scrolls. The motion description names `dwell`. In scrolling text, space, tab, carriage return and line feed collapse
+before fitting, drawing and projection; other Unicode spaces are preserved. The testing guidance explains why a whole parts-picture
 comparison is supplemented by a projection to prove motion, and why a deck
 test need not repeat the period computed from the overflow.
+
+The guidance now makes the choice about a title that may overflow: cut it
+when the visible words suffice at a glance, and scroll it when the whole
+title must become readable. Its explanation of `dwell` places both dwells
+inside the period, gives the remaining travel time each way, and explains
+the jumps when no travel remains. `build-a-key` links the scrolling-picture
+test guidance, which distinguishes a parts-picture equality from a
+projection proving that a particular title overflows and moves.
