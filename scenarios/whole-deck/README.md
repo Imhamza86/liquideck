@@ -365,6 +365,30 @@ subject's instructions, the reader's input, role and argv, the questions, and
 the original 70, RT23 four and cross 27 denominators did not change. Existing
 instrument entries and historical evidence remain intact.
 
+### Instrument change: 2026-11-12 — shorthand shapes and optional field reads
+
+The mapping contract was extended again after a whole-deck subject completed
+its work and before that run received a score. A source declaration may now
+spell its shape with `shape,`. For a polled source this preserves proof of an
+omitted cadence; `cadenceMs,` still declares a cadence and cannot cite the
+framework default. A kept source's shorthand shape uses the same retained
+same-file literal `const` proof as a named shape property, with an optional
+`as const` assertion. Admission rejects imported, mutable, reassigned, shadowed
+and nonliteral shape bindings. Source names still need string literals, and
+spreads and computed declaration keys remain inadmissible.
+
+The finite translation vocabulary also gains `optionalRead`: it delivers a
+present final own key with ordinary read provenance and leaves the output field
+absent when that key is absent. Only a declared optional report field may receive
+it, including when sparse list rows rename different fields. A missing parent
+still fails; required fields cannot use it. Unsupported literals cannot fill an
+absent field, and present optional data still requires input accounting and,
+for task payloads, delivery provenance. Ordinary `read` still rejects absent
+keys. These forms change no other admission or observation criteria.
+
+The subject's instructions, the reader's input, role and argv, the questions,
+and the original 70, RT23 four and cross 27 denominators are unchanged.
+
 ### Instrument change: 2026-11-12 — scrolling text on keys and slices
 
 Core's `Words` and `Lines` now accept `scroll`. `draw-a-key` explains when
