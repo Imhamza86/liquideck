@@ -4,7 +4,7 @@
  * posting payload so the unmodified evidence remains available.
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { preparePosting } from "./review-posting.ts";
@@ -66,6 +66,11 @@ try {
     json(values.merged),
     required.headSha,
     required.reviewers,
+  );
+  // Retain every raw field beside the posting payload, including records omitted by the merge.
+  writeFileSync(
+    join(dirname(values.out), "raw-findings.json"),
+    JSON.stringify(raw, null, 2) + "\n",
   );
   writeFileSync(values.out, JSON.stringify(prepared.log, null, 2) + "\n");
   console.log(
