@@ -14,7 +14,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received — the device events a surface turns into these inputs
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   BEAT_MS,
@@ -41,6 +41,7 @@ import {
   type Node,
   type Placement,
 } from "../../src/index.js";
+import * as motion from "../../src/draw/motion.js";
 import { MONDAY, hold, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
 const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
@@ -391,5 +392,56 @@ describe("describeDeck", () => {
     expect(described.stripLayer).toBe(true);
     expect(described.device.type).toBe(13);
     expect(describeDeck(onePage()).stripLayer).toBe(false);
+  });
+});
+
+
+describe("waking after an end rest", () => {
+  it("rounds a fractional dwell up when reporting its next due Date, never waking before travel", () => {
+    // The 1,500.25 ms dwell ends before the next frame at 1,562.5 ms.
+    // Its surface-facing Date rounds that frame upward to 1,563 ms.
+    const tree: Node = { type: "animate", period: 8000, dwell: 1500.25, translate: [[0, 0], [-100, 0]], children: [label("x")] };
+    const running = mountDeck(oneKey(key({ show: () => tree })), { at: new Date(0), world: recordingWorld().world });
+    running.frame();
+    expect(running.nextDue()?.getTime()).toBe(1563);
+    running.advanceTo(new Date(1500));
+    expect(running.nextDue()?.getTime()).toBe(1563);
+    running.advanceTo(new Date(1501));
+    expect(running.frame().moving).toBe(true);
+  });
+});
+
+
+describe("fractional animation wake-ups at epoch scale", () => {
+  it("always reports a due Date after the clock over repeated dwell boundaries", () => {
+    // A double at this epoch loses sub-millisecond remainders. Even when
+    // dwell fills a half-period, each reported jump must be strictly later.
+    const tree: Node = { type: "animate", period: 14225.76237805651, dwell: 7113.83358625576, translate: [[0, 0], [-100, 0]], children: [label("x")] };
+    const running = mountDeck(oneKey(key({ show: () => tree })), { at: new Date(1794449096786), world: recordingWorld().world });
+    running.frame();
+    for (let step = 0; step < 12; step += 1) {
+      const clock = running.clock.getTime();
+      const next = running.nextDue();
+      if (next === undefined) throw new Error("A periodic held-end jump must schedule a wake-up");
+      expect(next.getTime()).toBeGreaterThan(clock);
+      running.advanceTo(next);
+      running.frame();
+    }
+  });
+});
+
+
+/** The surface-facing guard remains defensive even if a motion boundary loses precision. */
+describe("the nextDue boundary guard", () => {
+  it("keeps a stale animation due moment after the clock independently of motion rounding", () => {
+    const running = mount(oneKey(key({ show: () => turning("x") })));
+    running.frame();
+    const clock = running.clock.getTime();
+    const start = vi.spyOn(motion, "nextMotionStart").mockReturnValue(clock);
+    try {
+      expect(running.nextDue()?.getTime()).toBe(clock + 1);
+    } finally {
+      start.mockRestore();
+    }
   });
 });

@@ -1,6 +1,6 @@
 ---
 name: draw-a-key
-description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, cutting text to a width, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
+description: This skill should be used when writing what a LiquiDeck key, dial slice or strip layer draws, on `@liquideck/core`. Typical triggers are a key's look, a look that changes with a status, a picture the framework's parts do not draw, cutting text to a width, scrolling long text, motion such as a breathing ring or a sliding toast, a date or time in a label, and the deck's look by time of day or mode. It gives the drawing tree, the parts, how to write a date on a key, declared animation, lookup tables for looks, and the deck style by role.
 ---
 
 # Draw a key
@@ -44,6 +44,9 @@ deck style relies on:
   wants a title on one or two lines, set it, and the text is cut with `…`
   past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
+- `scroll` on `Words` or `Lines` keeps long text readable over time instead
+  of cutting it. Text shrinks to fit one line, no smaller than the width
+  floor listed below; text that fits at that floor stays still.
 - `Animate` and `Breathe`: motion (below).
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
@@ -104,6 +107,96 @@ itself cut with `…`.
 It caps the size at 40 px for one line, or 30 for several, reduced further
 by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
+
+For a key, start with what the title must show:
+
+- If every word must be readable and a still block could cut it, set
+  `scroll`. It draws one line; remove `maxLines` or set it to 1. Combining
+  `scroll` with `maxLines` 2 or 3 throws a `RangeError`.
+- Otherwise keep the still block, or set `maxLines` when the design needs
+  fewer lines and a visible prefix is sufficient.
+- If the design requires both several lines and every word, resolve the
+  tradeoff with the user as in [before-any-code](../before-any-code/SKILL.md).
+
+The label beneath `Words` never scrolls and keeps its usual fitting.
+
+For a slice, use ordinary `Lines` when its fitted or cut entries are
+sufficient. Choose `scroll` when a line needs to be read in full through
+motion instead of keeping only the visible prefix.
+
+For positioned SVG, use `cutLine` when a prefix suffices and tell the user
+which text is cut. If every word must be readable, use a layout with `Words`
+or `Lines` and `scroll`; these parts occupy the full image width. If that
+layout does not fit the face, resolve the design with the user and report
+the framework limitation to the orchestrating agent.
+
+With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
+14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
+left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
+width, though the block's height can require a smaller size. Each line
+still too wide scrolls independently.
+
+Both parts move at 2.5 font sizes a second, with travel rounded up to the
+beat and a 1.5-second `dwell` at each end. A key sends no new images during
+its title's dwell unless something else changes. Each scrolling line of a
+slice dwells independently; a slice sends no new images only while all its
+scrolling lines dwell at once, unless something else changes. These are
+fixed values of the parts.
+Motion follows the deck clock's zero, so a new title may appear partway
+through its scroll and changing it does not restart the motion.
+
+From [`src/keys/scrolling.tsx`](../../examples/src/keys/scrolling.tsx):
+
+```tsx
+export function titleKey(title: string, artist: string) {
+  return key({ show: () => <Words text={title} label={artist} scroll /> });
+}
+```
+
+From [`src/keys/scrolling.tsx`](../../examples/src/keys/scrolling.tsx):
+
+```tsx
+export function trackDial(lines: readonly string[]) {
+  return dial({ show: () => <Lines lines={lines} scroll /> });
+}
+```
+
+<a id="testing-a-scrolling-picture"></a>
+
+Compare the expected key picture by calling `Words`, and the expected
+slice picture by calling `Lines`. That equality alone cannot establish
+which text needs to scroll, since the expected picture uses the same part.
+Project the live control's `shows` to assert the complete text and that
+`moves` is present. With `scroll`, `"A\nB"` is drawn and projects as
+`"A B"`; projection also trims whitespace at either end, including
+non-breaking spaces retained in the drawing. Use that joined, trimmed text
+in the expected `texts`.
+For `Words`, the label never scrolls, so `moves` proves that the title moves.
+For `Lines`, `texts` includes every line but `moves` describes only the first
+animation. A deck test therefore proves that something on the live slice
+moves. The part's fitting rule decides which line does: a line moves only
+when it does not fit. The test below makes that whole-slice claim.
+
+The test need not advance time to read the text, or restate the period the
+part computes from how far the text overflows. Advancing time changes the
+rendered position, while `shows` remains the same declared picture.
+
+From [`test/scrolling.test.tsx`](../../examples/test/scrolling.test.tsx):
+
+```tsx
+  expect(live.key(0, 0).shows).toEqual(
+    <Words text={TITLE} label={ARTIST} scroll />,
+  );
+  expect(live.dial(1).shows).toEqual(
+    <Lines lines={[TITLE, ARTIST, "2:14 / 6:08"]} scroll />,
+  );
+  expect(projectTree(live.key(0, 0).shows).texts).toEqual([TITLE, ARTIST]);
+  expect(projectTree(live.key(0, 0).shows).moves).toBeDefined();
+  expect(projectTree(live.dial(1).shows).texts).toEqual([
+    TITLE, ARTIST, "2:14 / 6:08",
+  ]);
+  expect(projectTree(live.dial(1).shows).moves).toBeDefined();
+```
 
 A row of tasks shows each title on two lines at most, with its due date
 beneath:
@@ -307,11 +400,17 @@ the nodes it moves. It declares:
 - **what moves:** `rotate`, `translate`, `scale` or `opacity`, each between
   two ends. A clip is a static `clipPath` on any element.
 - **when:** a `start`, and a `duration` for a one-shot or a `period` for one
-  that runs there and back. Then an `easing`.
+  that runs there and back, with an optional `dwell` in milliseconds at
+  each end of a period. Then an `easing`.
 - **phase:** taken from the deck's clock, never from when the key was first
   drawn. Two keys breathing at one period breathe together. A periodic
   animation with no `start` runs from the clock's zero. A one-shot with no
   `start` never starts.
+
+The dwell is part of the period, not added to it: each way travels for
+`(period − 2 × dwell) / 2`. For example, `period={2000}` with `dwell={500}`
+travels for 500 ms each way. A dwell of half the period or more leaves no
+travel, only a jump between the ends.
 
 The `start` snaps to the beat unless it is `exact(...)`. Nesting animations
 is nesting nodes. A key does not tick its own animation and does not read

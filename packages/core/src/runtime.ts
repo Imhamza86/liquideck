@@ -557,9 +557,16 @@ export interface MountedDeck {
    * When something next falls due: an expiry, an `after`, the next beat
    * while a container on the page showing reads the clock in its `shows`,
    * the next beat for a reaction that read the clock, a polled source's
-   * next fetch (see `nextFetch`) or a reconnection. Reaction beats wake a
-   * surface without becoming steps of a clock walk. After
-   * `stop` no source's fetch or reconnection is due, as `nextFetch` says.
+   * next fetch (see `nextFetch`), a reconnection, or when an animation
+   * holding an end next travels or changes ends. Reaction beats wake a
+   * surface without becoming steps of a clock walk. Every due moment stays
+   * strictly after the clock. A periodic animation's remaining wait first
+   * rounds up to a positive whole millisecond before it is added to the
+   * clock. When it has a dwell, that wake-up then rounds up to the frame
+   * grid. Finally, every due moment, including fractional `after` timers
+   * and poll cadences, rounds up to a whole millisecond a `Date` can
+   * represent. An exact one-shot start keeps its declared millisecond.
+   * After `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
@@ -1437,7 +1444,7 @@ class Running {
 
   /**
    * The earliest moment after the exact clock at which an animation in the
-   * trees last drawn starts. It reads those trees and runs no deck code, so
+   * trees last drawn starts, leaves a rest or jumps between held ends. It reads those trees and runs no deck code, so
    * asking when the surface should next draw never runs a `show` or a style.
    */
   private nextAnimationStart(): number | undefined {
@@ -3452,7 +3459,10 @@ class Running {
       advanceTo: (moment) => { self.event(() => { self.advanceTo(moment); }, undefined, false); },
       nextDue: () => {
         const next = earliest(self.nextDue(), self.nextAnimationStart());
-        return next === undefined ? undefined : new Date(next);
+        // Dates store whole milliseconds. Round fractional wake-ups upward
+        // and keep the result strictly after the clock even when epoch-scale
+        // floating-point precision has erased a positive remainder.
+        return next === undefined ? undefined : new Date(Math.max(self.clock + 1, Math.ceil(next)));
       },
       nextFetch: (source) => {
         const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;

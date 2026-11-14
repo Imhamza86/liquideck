@@ -458,6 +458,11 @@ export const test = base.extend<{ live: TestDeck }>({
   passes on a paint the picture no longer shows, and cannot say which part
   is dimmed.
 
+  For scrolling pictures, follow the
+  [scrolling-picture test guidance](../draw-a-key/SKILL.md#testing-a-scrolling-picture)
+  to check the complete text and that `moves` is present; the part computes
+  the period.
+
 - **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
   `press()` and `touch()`. `live.serve(source, data)` sets what a polled
   source's fetches answer, and `live.fail(source, message)` makes them fail

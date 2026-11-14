@@ -17,8 +17,9 @@ import { hostDeck, type AppListeners, type HostedDeck, type StreamDeckApp } from
 import { routeConsole } from "../deck-console.js";
 import { loadDeckModule } from "../deck-module.js";
 import { keptFiles, keptFolder, type KeptFiles } from "./kept-files.js";
-import { userHome } from "./user-home.js";
 import { deliver, isWorkerStart, type AppCommand, type FromWorker, type ToWorker } from "./protocol.js";
+import { replayTimer } from "./replay-timer.js";
+import { userHome } from "./user-home.js";
 
 if (parentPort === null) throw new Error("The deck runtime must run in a worker.");
 const port = parentPort;
@@ -131,18 +132,7 @@ try {
   hosted = hostDeck(app, deck, {
     committed: false,
     now,
-    // Hosting already accepts the timer seam. Observe completed draws here,
-    // without exposing a new public surface lifecycle or changing app timing.
-    setTimer(fire, ms) {
-      scheduleVersion += 1;
-      const timer = setTimeout(() => {
-        const waiters = [...frameWaiters];
-        frameWaiters.clear();
-        fire();
-        for (const done of waiters) done();
-      }, ms);
-      return () => { clearTimeout(timer); };
-    },
+    timer: replayTimer(frameWaiters, () => { scheduleVersion += 1; }),
     world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }

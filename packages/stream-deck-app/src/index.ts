@@ -37,4 +37,4 @@ export {
 } from "./emulator.js";
 export { profileLayout, type ProfileLayout, type ProfilePage } from "./profile-layout.js";
 export { hostDeck, type HostOptions, type HostedDeck } from "./surface.js";
-export type { SetTimer } from "./timer.js";
+export { nativeTimer, type Timer } from "./timer.js";
