@@ -34,14 +34,14 @@ type ConsumerForm = Parameters<typeof createExpressivenessFixture>[0];
 const consumers = new Map<ConsumerForm, LoadedDeck>();
 /** Consumers and case-owned files remain available until all admissions finish. */
 const consumerDirectories: string[] = [];
-beforeAll(async () => {
-  for (const form of ["default", "composition", "kept", "combined"] as const) {
+/** Each contract owns a fixture and native import budget, independent of the other contracts' cumulative cost. */
+for (const form of ["default", "composition", "kept", "combined"] as const) {
+  beforeAll(async () => {
     const fixture = await createExpressivenessFixture(form);
     consumerDirectories.push(fixture.dir);
     consumers.set(form, await loadDeck(fixture.project, join(fixture.dir, "baseline.mjs")));
-  }
-  // Four different source contracts require separate bundle/imports even when the full check contends for the loader.
-}, 15_000);
+  }, 15_000);
+}
 afterAll(async () => { await Promise.all(consumerDirectories.map((dir) => rm(dir, { recursive: true, force: true }))); });
 
 /** Every case owns its mutable files and mapping; its unedited contract reuses only public handles. */
