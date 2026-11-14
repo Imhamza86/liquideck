@@ -454,9 +454,13 @@ The clock has one time base and two rates:
   it: `view.now`, a message's `now`, an expiry, an action's `after(ms)`, an
   event's arrival and an animation's start. Things started close together
   are visibly in step.
-- **The frame tick**, `FRAME_MS`, 15 frames a second, is how motion is drawn
-  between beats. Only controls whose picture holds a moving `animate` node
-  are drawn on it. A picture is sent to the device only when it changed.
+- **The frame tick**, `FRAME_MS`, draws motion between beats. With at most 33
+  moving keys and slices on the page shown (the image budget,
+  `IMAGES_PER_SECOND`, divided by 16), motion is drawn at 16 frames a second.
+  With more, every moving picture moves on the beat. A moving strip layer
+  counts as six slices. Only controls whose picture holds a
+  moving `animate` node are drawn on the frame tick. A picture is sent to the
+  device only when it changed.
 
 Exact timing is the explicit opt-out: `exact(moment)` for an expiry or an
 animation's start, `after(ms, { exact: true })` in an action. `after` exists
