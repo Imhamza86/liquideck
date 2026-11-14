@@ -17,13 +17,7 @@ declare const __LIQUIDECK_REQUIRE_READING_IDENTITY__: boolean;
  * @public
  */
 export interface ReactionSpec<Item extends string | number> {
-  /**
-   * Shown in the log and matched during replacement. Defaults to the file
-   * and line that called `reaction(...)`; builds preserve that authored
-   * location rather than a generated chunk path. Give a reaction a stable name
-   * when its history must continue across pushes: inserting a line above an
-   * unnamed reaction changes its default name. Renaming starts fresh.
-   */
+  /** The log name; defaults to the source file and line of the `reaction(...)` call. */
   readonly name?: string;
   /**
    * The current item, tracked like a control's read. Only a change to
@@ -33,9 +27,8 @@ export interface ReactionSpec<Item extends string | number> {
    * unchanged and log once per consecutive reason as
    * `the reaction <name>: <why>` (see {@link MountOptions.log}).
    *
-   * Source data is shared report evidence. Reads must leave those values,
-   * nested records and dates unchanged; actions create changed values instead
-   * of editing the reported objects.
+   * Leave source values unchanged, including nested records and dates. Other
+   * controls and reactions read those same objects; actions return new values.
    *
    * Items use `===`: `NaN` is different from itself, so returning it
    * enters again on each later tracked read.
@@ -63,12 +56,10 @@ export interface ReactionSpec<Item extends string | number> {
 }
 
 /**
- * A deck-wide reaction, made by {@link reaction} and listed once in
- * {@link DeckSpec.reactions}. Its entry history belongs to the running deck;
- * a surface can hand it to a successor at commitment.
- * Starting points, failure behavior and the choice of an item are described
- * by {@link reaction}; committing an uncommitted mount uses
- * {@link MountedDeck.commit}.
+ * Work the deck starts when a derived item enters a state, such as turning on
+ * desk lights when meeting mode begins. It performs effects as a press does and
+ * belongs in {@link DeckSpec.reactions}. {@link reaction} describes its start
+ * and failure rules.
  *
  * @public
  */
@@ -131,15 +122,14 @@ export function reactionDefinition(value: Reaction): Definition {
  * describes. Failed runs log `<action> failed: <why>`. See {@link ReactionSpec.read} for a throwing
  * read, and {@link ReactionSpec.enter} for effect admission.
  *
- * Captured values are treated as fixed at declaration. Build analysis follows
- * destructuring initializers but cannot track later edits to captured objects.
- * Mutable bindings, reassigned bindings, enclosing function parameters and
- * unresolved imports give the read no established identity, so a push starts
- * that reaction fresh with its diagnostic. Source data passed to a read must
- * also stay unchanged, including nested values and dates.
+ * For continuity on a push, give reactions distinct, stable names and use
+ * fixed captures in their reads. Captured values are treated as fixed at
+ * declaration. A read that captures a mutable or reassigned binding, an
+ * enclosing function's parameter or an unresolved import starts fresh. Later
+ * edits to captured objects are not tracked. Source values must stay unchanged.
  *
  * Must the work happen even if the deck was not running when the state
- * began? Then a reaction cannot meet the requirement. UI that follows
+ * began? That requirement is due work. UI that follows
  * data is derived in a control's `read`, not copied into UI state here.
  *
  * @example
@@ -156,7 +146,7 @@ export function reactionDefinition(value: Reaction): Definition {
  * });
  * ```
  *
- * @param spec - The entry's identity and what to perform on entering.
+ * @param spec - How to read the item, its entry effects and its log name.
  * @returns The reaction, for {@link DeckSpec.reactions}.
  *
  * @public

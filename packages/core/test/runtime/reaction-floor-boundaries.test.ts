@@ -23,7 +23,7 @@ it("allows a nonmatching later feed event to meet a report floor", async () => {
   now = T0 + 32_000; candidate.commit(old.detach()); await flush();
   now = T0 + 40_000; b.conns[0]?.emit({ where: "car" }); await flush();
   expect(marks(a, b)).toEqual(["old:home", "new:car"]);
-  expect(logs).toEqual(["the reaction presence: waiting on push: presence has not caught up","the reaction presence: on push: presence met the report time but may still lag in events"]);
+  expect(logs).toEqual(["the reaction presence: waiting on push: presence has not caught up","the reaction presence: on push: presence met the report time but may still lag in events", "the reaction presence: on push: UI state or page may have restarted"]);
   old.stop(); candidate.stop();
 });
 

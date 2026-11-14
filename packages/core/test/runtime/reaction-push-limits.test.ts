@@ -27,7 +27,7 @@ it.each([2, 3])("limit: a repeated event can match an earlier occurrence (capaci
   now = T0 + 10_003; b.conns[0]?.emit({ where: "home" }); await flush();
   const performed = marks(a, b);
   expect(performed).toEqual(["old:home", "old:car", "old:home", "new:dim-car", "new:dim-home"]);
-  expect(logs).toEqual(["the reaction presence: on push: presence used an earlier matching report"]);
+  expect(logs).toEqual(["the reaction presence: on push: presence used an earlier matching report", "the reaction presence: on push: UI state or page may have restarted"]);
   old.stop(); candidate.stop();
 });
 it("limit: a short branch visit can end before a cadence-bound hold", async () => {
@@ -75,7 +75,7 @@ it.each([1,2,3])("limit: repeated switch content can hide a pending event (capac
   now = T0 + 14_000; b.conns[0]?.emit({ on: true }); await flush();
   expect(marks(a)).toEqual(["old:on", "old:off", "old:on"]);
   expect(marks(b)).toEqual(keep===1?[]:["new:off","new:on"]);
-  expect(logs).toEqual(keep===1?["the reaction mic: waiting on push: mic has not caught up"]:["the reaction mic: on push: mic used an earlier matching report"]);
+  expect(logs).toEqual(keep===1?["the reaction mic: waiting on push: mic has not caught up"]:["the reaction mic: on push: mic used an earlier matching report", "the reaction mic: on push: UI state or page may have restarted"]);
   old.stop(); candidate.stop();
 });
 
@@ -107,7 +107,7 @@ it("limit: an early prepared third build can compare against an older forwarded 
   expect(marks(aw)).toEqual(["A:X", "A:V"]);
   expect(reports.map(r=>({name:r.name,at:r.at-T0}))).toEqual([{name:"cal",at:1_000}]);
   expect(marks(bw)).toEqual([]);expect(marks(cw)).toEqual(["C:X","C:V"]);
-  expect(bl).toEqual(["the reaction cal: on push: cal used an earlier matching report"]);expect(cl).toEqual([]);
+  expect(bl).toEqual(["the reaction cal: on push: cal used an earlier matching report"]);expect(cl).toEqual(["the reaction cal: on push: UI state or page may have restarted"]);
   a.stop(); b.stop(); c.stop();
 });
 

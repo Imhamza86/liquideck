@@ -90,68 +90,27 @@ export interface HostOptions {
  */
 export interface HostedDeck {
   /**
-   * Commit as {@link @liquideck/core#MountedDeck.commit} does: without history
-   * take fresh starting points; with a detached predecessor's history continue
-   * matching reactions using newer observations qualified by kept revisions. Both hosts must
-   * share `now`. On an already committed, detached or stopped
-   * deck this does nothing. Requested run results follow
-   * {@link @liquideck/core#MountOptions.committed}.
+   * Enable automatic entries on this app's prepared slots. Uses
+   * {@link @liquideck/core#MountedDeck.commit} for history matching, starting
+   * points, storage ordering and repeated-call behavior. Pass both hosts the
+   * same {@link HostOptions.now} provider.
    *
-   * The host must withhold successor kept-data reads until the predecessor's
-   * saves have drained; detachment alone does not establish that boundary.
-   *
-   * ### Known limits at a push
-   *
-   * - Repeating feed values can match an older occurrence in the new connection.
-   *   A fresh read before the latest event arrives can repeat an entry; a retained
-   *   occurrence need not identify the same delivery. The line is
-   *   `the reaction <name>: on push: <source> used an earlier matching report`.
-   * - Matching data from an older completed observation releases that source's
-   *   floor even when observation-time ordering still refuses the comparison.
-   *   A later read of newer cached data that is still behind the predecessor can
-   *   repeat states already entered. The same earlier-matching-report line identifies it.
-   * - A custom host that prepares a third build before the intermediate build
-   *   commits can repeat entries after an older matching report supplies the
-   *   forwarded time. The earlier-matching-report line appears in that intermediate
-   *   build. The plugin serializes these activations.
-   * - A feed delayed by multiple events can supply an intermediate event with a
-   *   sufficiently recent receipt time. This can repeat the intermediate and final
-   *   entries. The line is
-   *   `the reaction <name>: on push: <source> met the report time but may still lag in events`.
-   * - A branch can enter and leave a state while one of its polled sources waits
-   *   for its next report. Those short-lived entries can be missed during the hold,
-   *   which fits within one cadence when polling succeeds on schedule.
-   *   It logs `the reaction <name>: waiting on push: <source> has not caught up`.
-   *
-   * @param history - The predecessor's unchanged `detach()` token. Omit for a
-   * first mount or reinstall; use `commitWithoutHistory` for a missing reply.
-   * @returns Nothing.
+   * @param history - An unchanged token from the preceding host, if available.
    */
   commit(history?: ReactionHistory): void;
   /**
-   * Commit with the fresh-baseline behavior of
-   * {@link @liquideck/core#MountedDeck.commitWithoutHistory}.
-   * Unknown causes are logged and treated as `failed`. The storage precondition
-   * of `commit` also applies. Committed, detached or stopped hosts ignore it.
+   * Activate prepared slots after a missing history reply, as
+   * {@link @liquideck/core#MountedDeck.commitWithoutHistory} specifies.
    *
-   * @param cause - Failed predecessor or unanswered detach request.
-   * @returns Nothing.
+   * @param cause - Why the preceding host supplied no history.
    */
   commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
-   * Detach as {@link @liquideck/core#MountedDeck.detach} does: retire
-   * reactions and `whenWorked` follow-ons without aborting requested work.
-   * Input remains admitted; stop routing it to this host. Returns eligible
-   * reaction readings, unresolved report floors, latest successful report
-   * evidence and the independent detach-time held/saved source report.
-   * Sources not yet loaded retain their inherited report, including sources
-   * this host has not read. Missing inherited evidence is explicitly unknown.
-   * The host must withhold a successor's kept-data reads until this predecessor's
-   * saves have drained. Call `stop` after settlement ends; this token does not
-   * drain file operations or establish that storage boundary.
+   * Retire automatic entries on these slots while their requested work settles.
+   * Stop forwarding input to this host, then stop it at the end of its grace.
+   * {@link @liquideck/core#MountedDeck.detach} owns the history and save-ordering contract.
    *
-   * @returns An opaque history token to pass unchanged to the next host's `commit`.
-   * Hosts carry the token unchanged.
+   * @returns The token to forward to the next host's `commit`.
    */
   detach(): ReactionHistory;
   /**

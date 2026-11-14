@@ -42,7 +42,11 @@ it.each([
   expect(logs).toEqual(kind === "polled" ? ["the reaction conditional: waiting on push: conditionalFocus has not caught up"] : []);
   expect(loads.filter(name => name === dnd.name)).toHaveLength(1);
   dndLoad.resolve({ on: false }); await flush();
-  expect(logs).toEqual(kind === "polled" ? ["the reaction conditional: waiting on push: conditionalFocus has not caught up"] : []);
+  // Only a differing initial comparison using local state emits the push notice.
+  expect(logs).toEqual([
+    ...(kind === "polled" ? ["the reaction conditional: waiting on push: conditionalFocus has not caught up"] : []),
+    ...(changed ? ["the reaction conditional: on push: UI state or page may have restarted"] : []),
+  ]);
   expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(changed ? ["manual"] : []);
   candidate.advanceTo(later(3_000)); candidate.frame(); await flush();
   expect(nextWorld.runs.map(({ request }) => request.payload)).toEqual(changed ? ["manual"] : []);
@@ -166,7 +170,7 @@ it.each(["released", "unconfirmed-writer"] as const)("holds history without retr
   oldWorld.answer(reports, { n: 0 }); await flush();
   const nextWorld = recordingWorld(); let attempts = 0; const logs: string[] = [];
   const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...nextWorld.world,
-    canRetryKeptRead: () => false,
+    canRetryLoad: () => false,
     load: () => { attempts += 1; return Promise.reject(new Error(`storage ${authority}`)); },
   }, log: line => { logs.push(line); } });
   const history = old.detach(); candidate.commit(history); await flush();
@@ -187,7 +191,7 @@ it("rejects an explicit kept read after retry authority is withdrawn instead of 
   const { inspect } = defineActions({ inspect: action(() => undefined) });
   const world = recordingWorld(); let attempts = 0;
   const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { at: MONDAY, world: { ...world.world,
-    canRetryKeptRead: () => false,
+    canRetryLoad: () => false,
     load: () => { attempts += 1; return Promise.reject(new Error("storage released")); },
   }, log: () => undefined });
   running.perform(inspect());
@@ -225,7 +229,10 @@ it("retains a point through a failed selector and uses it when that selector rec
   const carried = snapshotOf(candidate.detach()).readings[0];
   expect(carried?.item).toBe("manual");
   expect(snapshotOf(history).readings[0]?.item).toBe("false");
-  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed selector: waiting on push: failedSelector has not caught up"]);
+  expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([
+    "the reaction failed selector: waiting on push: failedSelector has not caught up",
+    "the reaction failed selector: on push: UI state or page may have restarted",
+  ]);
   old.stop(); candidate.stop();
 });
 

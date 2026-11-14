@@ -161,6 +161,8 @@ export interface MountOptions {
    *   `the reaction <name>: on push: <source> used an earlier matching report`;
    * - a feed satisfying the time floor with a different latest event:
    *   `the reaction <name>: on push: <source> met the report time but may still lag in events`;
+   * - an inherited item changing while the read uses local UI or the page:
+   *   `the reaction <name>: on push: UI state or page may have restarted`;
    * - an unknown unavailable-history cause:
    *   `Unavailable reaction history cause was not recognised; treating it as failed.`;
    * - an unrecognised history token:
@@ -327,110 +329,25 @@ export interface MountedDeck {
    */
   readonly openRuns: number;
   /**
-   * Begin reacting on a deck mounted with
-   * {@link MountOptions.committed | committed: false}. Each reaction takes
-   * what it reads now as its starting point without entering it when no
-   * predecessor history is supplied. With the history returned by `detach`,
-   * match by name and authored reading identity, then compare only
-   * the latest successful candidate observation with the predecessor's point.
-   * Its time must be strictly later, and each carried kept dependency
-   * must have the same or a later applied revision in the inherited lineage.
-   * Older observations cannot undo an entry the predecessor already saw.
-   * Cached source data must also catch up to the predecessor's reports:
-   * a clock tick or stale-status invalidation does not make that data newer.
-   * The predecessor supplies the latest report from every source it read,
-   * including sources outside a reaction's last branch. A consulted source meets
-   * its floor with a report at least as recent, or an equal canonical value digest.
-   * Only digests cross the boundary; feed delivery stamps are excluded.
-   * A comparison ends observation-time ordering. Each source's floor remains
-   * until that source catches up or the reaction starts fresh, including across
-   * later pushes. A withheld reaction logs once per source.
-   * A feed meets its floor when it retains the predecessor's latest event, or
-   * its report time meets the floor. New connections retain only events received
-   * by that connection; whole-list reads can therefore see fewer events after a
-   * push. A new connection with no events cannot meet an event's floor. Local event receipt timestamps and counters do not identify the event.
-   * Equal cached data remains usable when a refresh fails; differing cached data
-   * waits for the next successful report.
-   * UI changes and writes cannot advance another source's reports or bypass a
-   * kept revision. Before storage receipts exist, a load can match fully saved
-   * held evidence or remain unknown; it cannot prove rollback. Evidence that
-   * does prove an older saved revision holds
-   * comparison through the successful load's delivery, including synchronous
-   * accepted work and reaction processing.
-   * After the required loads and recovery boundaries finish, proven older data
-   * produces one fresh baseline with the older-revision diagnostic. Unknown provenance or a
-   * shape reset also starts fresh with its named reason. These baselines enter
-   * nothing; later normal changes remain eligible. If causes overlap, unknown
-   * provenance has priority, then a shape reset, an omitted dependency, and
-   * finally a proven rollback. A reset identifies an actual data change, which
-   * is more informative than a dependency absent from the current branch.
-   * History based on data the predecessor never received starts fresh.
-   * An omitted carried source is classified only from an evaluation whose reads
-   * have supplied data or failed. While an initial read is outstanding, a later
-   * conditional dependency remains unresolved. Omission resolves that dependency
-   * without loading it, using the no-longer-read reason. It cannot end another
-   * source's unfinished older-data recovery. Required carried reads must succeed
-   * before recovery ends. An evaluation that reached a failed read or an
-   * unanswered first poll cannot establish a baseline. After the boundaries,
-   * the latest successful observation determines the baseline and its reason;
-   * synchronous replay may have restored the read and made the rollback reason
-   * appropriate instead.
-   * The inherited source report remains available for the next build.
-   * Each ordinary input or a successful report from another source this reaction
-   * reads may request one shared retry of its failed kept read. Reports from
-   * sources outside this reaction's reads grant none. Clock beats,
-   * failure delivery and redraws grant no retry. Storage can withdraw retry
-   * authority after release or while its previous writer is unconfirmed.
+   * Start reactions on a deck mounted with {@link MountOptions.committed | committed: false}.
+   * Without history, current data establishes starting points and enters nothing.
+   * With detached history, reactions with matching names and reads continue from
+   * their previous items. Comparison waits for newer observations and source data
+   * that catches up; incompatible or unavailable history starts fresh and logs why.
+   * Required kept data that cannot be loaded continues to withhold entries.
    *
-   * Both an older-data rebase and a fresh start for omitted or unprovable kept
-   * data can absorb a state entry, including one caused by a press during the hold. The press
-   * and its data effects still run; the baseline does not perform that entry.
-   * A later asynchronous replay can enter again after the baseline. A required
-   * source that remains unreadable instead retains the inherited point and
-   * suppresses entries until a read succeeds, even if retry permission is withdrawn.
-   * New, renamed or changed readings start fresh with the distinct reason
-   * documented by {@link MountOptions.log}. Naming preserves identity across moves
-   * within a file. Across files, captured helpers, constants and source contracts
-   * include their resolved paths, so moving those definitions can start fresh.
-   * An unnamed file-and-line name may change even after a line insertion.
-   * Both mounts must use the same {@link MountOptions.readingTime} clock.
-   * Requested runs keep the behavior documented
-   * by {@link MountOptions.committed}.
+   * Both mounts must share {@link MountOptions.readingTime}. The host must delay
+   * this deck's kept-data reads until the predecessor's saves finish; detaching
+   * the predecessor does not wait for those saves. Requested work follows
+   * {@link MountOptions.committed} independently of reaction commitment.
    *
-   * On a deck mounted committed, already committed, detached or stopped,
-   * this does nothing.
+   * History does not restore UI state or the page. A push can still miss or
+   * repeat entries; the comparisons, diagnostics and limits are described in
+   * {@link https://github.com/mike-north/liquideck/blob/main/docs/research/reacting-to-data.md#push-history-and-its-cost | the push design}.
+   * Already committed, detached or stopped decks ignore this call.
    *
-   * The host must withhold a successor's kept-data reads until the
-   * predecessor's outstanding saves have drained. Detachment alone does not
-   * establish that storage boundary.
-   * An unrecognised token is logged and treated as a failed predecessor.
-   *
-   * ### Known limits at a push
-   *
-   * - Repeating feed values can match an older occurrence in the new connection.
-   *   A fresh read before the latest event arrives can repeat an entry; a retained
-   *   occurrence need not identify the same delivery. The line is
-   *   `the reaction <name>: on push: <source> used an earlier matching report`.
-   * - Matching data from an older completed observation releases that source's
-   *   floor even when observation-time ordering still refuses the comparison.
-   *   A later read of newer cached data that is still behind the predecessor can
-   *   repeat states already entered. The same earlier-matching-report line identifies it.
-   * - A custom host that prepares a third build before the intermediate build
-   *   commits can repeat entries after an older matching report supplies the
-   *   forwarded time. The earlier-matching-report line appears in that intermediate
-   *   build. The plugin serializes these activations.
-   * - A feed delayed by multiple events can supply an intermediate event with a
-   *   sufficiently recent receipt time. This can repeat the intermediate and final
-   *   entries. The line is
-   *   `the reaction <name>: on push: <source> met the report time but may still lag in events`.
-   * - A branch can enter and leave a state while one of its polled sources waits
-   *   for its next report. Those short-lived entries can be missed during the hold,
-   *   which fits within one cadence when polling succeeds on schedule.
-   *   It logs `the reaction <name>: waiting on push: <source> has not caught up`.
-   *
-   * @param history - The predecessor's unchanged `detach()` token. Omit for
-   * a first mount or reinstall; use `commitWithoutHistory` for a missing reply.
-   * @returns Nothing.
+   * @param history - The predecessor's unchanged detached token. Omit at a first
+   * mount or reinstall; use {@link MountedDeck.commitWithoutHistory} for a missing reply.
    */
   commit(history?: ReactionHistory): void;
   /**
@@ -441,36 +358,21 @@ export interface MountedDeck {
    * An unknown cause is logged and treated as `failed`.
    *
    * @param cause - Failed predecessor or unanswered detach request.
-   * @returns Nothing.
    */
   commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
-   * Retire this deck's reactions without aborting its open runs. It reads
-   * no more reactions and starts no `whenWorked` follow-ons; a suppressed
-   * follow-on logs `the follow-on of <action>: not performed because the deck detached`.
-   * Results of already-requested runs and presses already admitted but
-   * waiting for kept data continue normally until `stop`. Input and `perform`
-   * still admit new explicit work: the surface must stop routing input here.
-   * Carries every unresolved source report floor and each source's latest
-   * successful report evidence alongside reaction observations.
-   * Returns each reaction's last eligible reading and every discovered or inherited kept
-   * source's held and latest confirmed saved revision. An ignored observation
-   * cannot replace an inherited point, even across another push before load.
-   * Until a source loads or is written, its inherited held/saved evidence passes
-   * through unchanged. A successful load with no known inherited binding reports
-   * its own revision-zero root as both held and saved. A source with no inherited
-   * evidence and no successful load is reported explicitly
-   * with unknown revisions, including when no source object was read here.
-   * The host must delay a successor's kept-data reads until this predecessor's
-   * saves have drained. This token describes detach time and does not drain saves
-   * or establish that storage boundary.
+   * Retire reactions and `whenWorked` follow-ons while requested runs and
+   * already admitted presses continue settling. Explicit input is still accepted,
+   * so the surface must stop routing input here and call {@link MountedDeck.stop}
+   * when its grace ends. Suppressed follow-ons are logged.
    *
-   * Detachment is permanent: `commit` cannot resume it. Repeated calls,
-   * including after `stop`, return the same history. A retiring surface
-   * calls `stop` when its bounded opportunity to settle has ended.
+   * The returned token continues reaction history through {@link MountedDeck.commit};
+   * it does not preserve UI state, persist anything or wait for saves. The host
+   * must finish those saves before allowing the next deck to read kept data.
+   * Detachment is permanent. Repeated calls, including after stop, return the
+   * same token, and commitment cannot resume this deck.
    *
-   * @returns An opaque token for the next mount's `commit`; hosts pass it
-   * unchanged without inspecting or persisting its internal records.
+   * @returns Opaque history to forward unchanged to the next deck's `commit`.
    */
   detach(): ReactionHistory;
 
@@ -765,6 +667,8 @@ interface ReportValue {
 interface CandidateReading extends ReactionReading {
   /** Lazy fingerprints belong to this observation's captured reports. */
   readonly sources: readonly (ReactionReading["sources"][number] & { readonly events: readonly string[] | undefined })[];
+  /** Local UI and page values can restart even when the carried item survives. */
+  readonly local: boolean;
   /** Every consulted read supplied usable data; failures cannot provide a comparison point. */
   readonly complete: boolean;
   /** Reads have supplied data or failed, enough to identify dependencies omitted by this branch. */
@@ -1830,7 +1734,7 @@ class Running {
 
   /** One input or a consulted source's successful report may recover another failed read. */
   private mayRetry(source: Source<unknown>, retry: ReactionRetry): boolean {
-    return this.world.canRetryKeptRead?.() !== false && (retry.input || [...retry.reports].some(reported => reported !== source));
+    return this.world.canRetryLoad?.() !== false && (retry.input || [...retry.reports].some(reported => reported !== source));
   }
 
   /**
@@ -1904,6 +1808,11 @@ class Running {
       const definition = this.sourceNames.get(source.name);
       return definition === undefined || this.sourceStates.get(definition)?.value === undefined;
     }) || !this.afterPredecessor(observed, prior)) return false;
+    // History carries the item, not local UI or page values. This notice
+    // identifies a possible reset, without claiming which input changed it.
+    if (observed.local && observed.item !== undefined && observed.item !== prior.item) {
+      this.log(`the reaction ${entry.name}: on push: UI state or page may have restarted`);
+    }
     entry.last = this.point(observed);
     entry.inherited = undefined;
     return true;
@@ -2013,7 +1922,7 @@ class Running {
             const hold = this.sourceStates.get(source)?.kept;
             return hold === undefined ? [] : [{ name: source.name, revision: hold.current }];
           });
-          const observed: CandidateReading = { name: entry.name, reading, item, at: this.readingTime(), sources, kept, complete: [...deps.sources.keys()].every(source => this.readSucceeded(source)), settled: [...deps.sources.keys()].every(source => this.readSettled(source)) };
+          const observed: CandidateReading = { name: entry.name, reading, item, at: this.readingTime(), sources, kept, local: deps.page || deps.states.size > 0, complete: [...deps.sources.keys()].every(source => this.readSucceeded(source)), settled: [...deps.sources.keys()].every(source => this.readSettled(source)) };
           entry.observed = observed;
           if (this.complete(observed)) entry.completed = observed;
           const inherited = entry.inherited !== undefined;
@@ -2598,7 +2507,7 @@ class Running {
     if (hold === undefined) return;
     // Retry authority applies equally to reaction reads, replug and explicit
     // kept-data operations. A closed store cannot be bypassed by another path.
-    if (hold.status === "unreadable" && this.world.canRetryKeptRead?.() === false) return;
+    if (hold.status === "unreadable" && this.world.canRetryLoad?.() === false) return;
     hold.status = "loading";
     const loaded = (json: unknown) => {
       this.reported(state);
@@ -2668,7 +2577,7 @@ class Running {
    */
   private whenLoaded(state: SourceState, then: () => void): void {
     const hold = state.kept;
-    if (hold === undefined || hold.status === "loaded" || (hold.status === "unreadable" && this.world.canRetryKeptRead?.() === false)) {
+    if (hold === undefined || hold.status === "loaded" || (hold.status === "unreadable" && this.world.canRetryLoad?.() === false)) {
       then();
       return;
     }

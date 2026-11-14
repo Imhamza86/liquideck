@@ -120,3 +120,15 @@ unresolved imports start fresh. Later property edits to captured objects are
 not analyzed; captured values are treated as fixed at declaration. Reported
 source values, including nested objects and dates, must not be mutated by reads
 or expected changes.
+
+A pushed build also starts its UI state and page anew. If a reaction keeps its
+old item but a Done dismissal or page choice is lost, that difference can
+perform the entry again. The first accepted differing item that reads UI state
+or the page logs `the reaction <name>: on push: UI state or page may have restarted`.
+This line identifies a possible cause; it does not establish that a reset was
+the only change. Later ordinary entries after the comparison do not log it.
+
+Hosts query retry permission through `World.canRetryLoad` and
+`KeptStore.canRetryLoad`. The query grants another data-load attempt, never a
+retry of failed reaction effects. History and entry behavior are otherwise
+unchanged.

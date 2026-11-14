@@ -58,7 +58,7 @@ it.each([1, 2, 3])("accepts a shared event with different retained history (capa
   now = T0 + 3_600_000; candidate.advanceTo(new Date(now)); await flush();
   const performed = marks(a, b);
   expect(performed).toEqual(["old:home", "old:car", "old:office", "new:dim-office"]);
-  expect(logs).toEqual(["the reaction presence: on push: presence used an earlier matching report"]);
+  expect(logs).toEqual(["the reaction presence: on push: presence used an earlier matching report", "the reaction presence: on push: UI state or page may have restarted"]);
   old.stop(); candidate.stop();
 });
 

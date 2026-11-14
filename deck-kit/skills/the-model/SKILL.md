@@ -99,16 +99,22 @@ entry, or show a page. Showing the Meeting page when a meeting starts is a
 proper use: a page change is an entry action, not a picture derived in
 `read`.
 
-Make a reaction in its own file in `src/keys/`, or in the file of the key
-that shows its state when they share a value or constants. When no key
-shows that state, give the reaction its own file there. List it once in
-the deck's `reactions`; it runs whatever page is showing.
+Give each reaction its own file in `src/keys/`. Keep it in a key's file only
+when it needs a constant owned by that file, so the definition stays with its
+reason. List the reaction once in the deck's `reactions`; it runs on every page.
 
-Give a reaction an explicit, stable `name` when its history should survive pushes.
+Name each reaction explicitly and keep that `name` stable across pushes.
 An unnamed reaction uses its file and line, so moving it can start fresh.
 A name preserves moves within a file. Moving captured helpers, constants or
-source definitions across files can change the reading identity because their
-resolved paths participate in it.
+source definitions across files can start it fresh too.
+
+Use a different name for each listed reaction. Duplicate names cannot carry
+history through a push; both reactions start fresh. Multiple unnamed reactions
+made at one factory call site share a default name, so name those instances.
+A read that captures a factory's parameter, a `let` or `var`, a reassigned
+binding or an import that cannot be resolved also starts fresh on every push.
+Use fixed declarations when continuity matters. Later property edits to a
+captured object are not tracked, so treat captured values as fixed.
 
 From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
 
@@ -137,6 +143,10 @@ reaction chimes. Repeating the chime in the press would chime twice.
 is derived in `read`, never latched by a reaction. Use a message only
 when remembering the entry is itself the requirement.
 
+Apply [the unplug test](#the-rule-what-must-be-undone-lives-in-the-world) before making a reaction act on UI
+state. If its world change would need undoing after an unplug, it belongs in
+data with an action, rather than an off-item reaction.
+
 Reactions run in listing order after the effects of what changed the
 item. Each can enter only once in that change; another entry caused by
 their effects is logged and suppressed.
@@ -149,19 +159,9 @@ In a test, `live.advance(ms)` is one walk with the same endpoint rule.
 
 Check these starting-point and no-repeat cases:
 
-- What the deck finds at mount or a fresh commitment is a starting point.
-  A restart or reinstall during a state does not enter it. During a push,
-  the predecessor detaches and hands its last items and observation times
-  to the successor before the successor commits. A reaction with the same
-  name, read definition (including helpers and captured constants) and sources continues from that item, using only
-  newer successor observations. This covers staggered polling: an entry
-  seen only by the candidate still happens once, and one the predecessor
-  already performed is not repeated. Both use the shell's clock. A new,
-  renamed or changed reading starts fresh and is logged; so does each
-  reaction when the predecessor fails or cannot answer within its grace.
-  Older cached source data cannot replace the inherited item just because
-  the clock advanced or a poll failed. Source reports must catch up first;
-  tracked UI, page and explicit expected or kept-data changes can still enter normally.
+- A start or reinstall learns its starting point without entering it.
+- A push can continue an unchanged, uniquely named reaction; a fresh start
+  is logged. Local UI or the page can restart, so a lost Done choice can enter again.
 - A polled or kept source's first successful report is a starting point.
   If it fails from the start and first answers mid-state, nothing fires.
 - A feed starts with empty data at its first connection attempt; later
@@ -181,11 +181,8 @@ The same limit rules out an off-item undo.
 `state({ initial, on, expires? })` makes a definition. Its value
 lives in the running deck, once per owner. Each handler in `on` is pure:
 the state and a message, `{ now, payload }`, in; the new state out.
-A reaction may read UI state, so apply the unplug test to its world change:
-if the deck is unplugged now, does the world need something undone? If
-yes, the state is data, not UI state, and its undo cannot be a reaction.
-Losing UI state may cost a tap; it must never leave the world needing an undo.
-`night.toggle()` makes the message; a press returns it.
+A handler cannot start an action: the UI value carries no obligation to the
+world. `night.toggle()` makes the message; a press returns it.
 
 From [`src/state/night.ts`](../../examples/src/state/night.ts):
 
@@ -633,11 +630,11 @@ The layer rule:
 
 - A source imports nothing from a key, the deck's state, the style or the
   deck.
-- A key may import the source and action definitions it reads and fires.
+- Keys and reactions import the source and action definitions they read and perform.
 - UI state that only one control reads is made beside it in `src/keys/`
   (in its factory, its `content`, or at its file's module scope for a value
   the whole deck has once), not in `src/state/`. `state(...)` is allowed in
   both places, and the check does not count readers.
-- Only `src/deck.ts` places controls.
+- `src/deck.ts` alone places controls and lists deck-wide reactions.
 
 `pnpm run check` holds a project to these places (`build-a-key`, step 7).

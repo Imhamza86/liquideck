@@ -429,7 +429,7 @@ export interface KeptSourceSpec<Shape extends DataShape> {
 
 // @public
 export interface KeptStore {
-    canRetryRead?(): boolean;
+    canRetryLoad?(): boolean;
     read(name: string): Promise<string | undefined>;
     write(name: string, text: string): Promise<void>;
 }
@@ -842,7 +842,7 @@ export function Words(props: {
 
 // @public
 export interface World {
-    canRetryKeptRead?(): boolean;
+    canRetryLoad?(): boolean;
     connect(source: Feed<unknown>, connection: Connection): Promise<void>;
     fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
     keep(source: KeptSource<unknown>, data: unknown): Promise<void>;

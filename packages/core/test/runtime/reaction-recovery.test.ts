@@ -31,7 +31,7 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(4);
   expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
   const bWorld = recordingWorld(); const logs: string[] = []; let attempts = 0;
-  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryKeptRead: () => retryAllowed, load: source => {
+  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryLoad: () => retryAllowed, load: source => {
     if (source.name !== focus.name) return Promise.resolve({ on: true, n: 3 });
     attempts += 1;
     return attempts === 1 ? Promise.reject(new Error("focus temporarily unavailable")) : Promise.resolve({ running: true, n: 4 });
@@ -105,7 +105,7 @@ it.each([true, false])("does not baseline disk-full recovery after a failed focu
   expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.held?.revision).toBe(3);
   const bWorld = recordingWorld(); const logs: string[] = []; const during: string[][] = [];
   const focusLoad = Promise.withResolvers<unknown>(); let attempts = 0; let replayed = false;
-  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryKeptRead: () => retryAllowed, load: source => {
+  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryLoad: () => retryAllowed, load: source => {
     if (source.name === dnd.name) return Promise.resolve({ n: 2 });
     attempts += 1;
     return attempts === 1 ? Promise.reject(new Error("focus load failed")) : focusLoad.promise;

@@ -4,9 +4,10 @@
 declare const historyBrand: unique symbol;
 
 /**
- * A replacement's transient history, produced only by {@link MountedDeck.detach}.
- * Pass it unchanged to the next mount. It is neither author data nor a stable
- * persistence format, and exposes no payload or construction API.
+ * Reaction history for a push, returned by {@link MountedDeck.detach}.
+ * Forward it unchanged to {@link MountedDeck.commit}. Structured cloning
+ * preserves it across workers. It is opaque and is not a persistence format
+ * or author-maintained data.
  *
  * @public
  */

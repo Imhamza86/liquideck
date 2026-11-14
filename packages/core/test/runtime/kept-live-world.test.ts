@@ -14,15 +14,15 @@ it("passes the store's current retry authority through without reading data", ()
   let allowed = true;
   let reads = 0;
   const world = liveWorld({ kept: {
-    canRetryRead: () => allowed,
+    canRetryLoad: () => allowed,
     read: () => { reads += 1; return Promise.resolve(undefined); },
     write: () => Promise.resolve(),
   } });
-  expect(world.canRetryKeptRead?.()).toBe(true);
+  expect(world.canRetryLoad?.()).toBe(true);
   allowed = false;
-  expect(world.canRetryKeptRead?.()).toBe(false);
+  expect(world.canRetryLoad?.()).toBe(false);
   expect(reads).toBe(0);
-  expect(liveWorld().canRetryKeptRead?.()).toBe(true);
+  expect(liveWorld().canRetryLoad?.()).toBe(true);
 });
 
 const focus = defineKeptSource({

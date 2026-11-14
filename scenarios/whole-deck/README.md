@@ -409,3 +409,20 @@ that must happen while the deck is down: record the unmet requirement and
 do not build it as a reaction. Placement, page changes and the unplug test
 have one explanation in the model guidance. Feed events are distinguished
 from polled and kept sources' first successful reports.
+
+### Instrument change: 2026-11-13 — reaction continuity and reader coverage
+
+The reaction instructions now explain stable distinct names, changes to a read
+or its captured definitions, and captures that require a fresh start on every
+push. Factory parameters and duplicate default names have explicit rules. UI
+state and page choices can restart even when an item carries on, including a
+Done dismissal. The placement default is one reaction file; a key-owned
+constant is the reason to keep it with that key instead.
+
+The designer's hand-back includes requirements that a reaction cannot meet
+while the deck is down. Missing reaction data or actions go to the curator
+through the existing handoff, as they do for a press. The reader's map now
+includes reaction definitions and the deck's list, and predictions include
+entry order after an interaction. Its read-only permissions stay the same.
+These instruction changes apply to later runs; prior evidence, grades and
+all earlier instrument entries remain intact.
