@@ -268,7 +268,7 @@ continuations and abrupt termination retain the limits in that proposal.
 Reaction history uses item/time and kept revision provenance, not due attempts.
 Decide branch omission only from a complete observation, and defer its fresh
 baseline until proven-older holds finish; see [reaction
-recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points).
+recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points).
 
 ### Late work
 

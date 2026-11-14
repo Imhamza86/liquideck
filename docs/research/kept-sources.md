@@ -246,13 +246,13 @@ Untouched files likewise keep their earlier storage receipt; ownership transfer 
 a new revision. No inherited evidence means an explicit unknown entry, never an absent one.
 The data-only JSON file contains no reaction history or execution journal.
 
-[Reaction recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points)
+[Reaction recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points)
 loads only through actual reads. Decide that a carried source is no longer read
 only on a complete observation: every read has completed or failed. If a kept
 load or unanswered poll blocks the evaluation, unreached carried sources remain
 pending, without an eager recovery load.
 
-Use the single [reaction retry rule](reacting-to-data.md#read-retry). Its report
+Use the single reaction retry rule (#301). Its report
 scope remains an [open hand-over question](due-work.md#open-questions).
 
 A complete observation resolves an omitted source as unread, or an unavailable
@@ -403,11 +403,11 @@ be what is kept.
 During carried-reaction recovery the following retry rule supplements normal
 kept-source retries:
 
-Use the single [reaction retry rule](reacting-to-data.md#read-retry). Its report
+Use the single reaction retry rule (#301). Its report
 scope remains an [open hand-over question](due-work.md#open-questions).
 
 The complete-observation and hold ordering are defined in [reaction
-recovery](reacting-to-data.md#kept-data-and-unsaved-starting-points). An
+recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points). An
 inherited dependency never starts a load on its own.
 
 `missingSecret` is always `undefined`, since a kept source declares no
