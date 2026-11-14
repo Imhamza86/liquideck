@@ -131,11 +131,13 @@ reviewers' SARIF files in `work/findings/`; `mergedCount` is the plugin merge's
 count before adding the posting note. The preparation also compares the sets of
 finding ids and reports `missingFindingIds`: a new synthetic result can replace
 a lost finding without changing the count. Check `counts.json` before every post.
-If counts differ or any raw id is absent, `post.sarif.json` puts the complete raw
-list in a PR-scoped body appendix, retaining all fields and missing concerns.
-Neither original logs nor the plugin's merged file are edited. Do not truncate
-the list to fit a post: if the host refuses its size, save the full file and
-report the posting failure.
+If counts differ or any raw id is absent, `post.sarif.json` puts a compact raw
+index in a PR-scoped body appendix. Every raw id has a severity, source location
+(or pull-request-wide scope) and a title from its first sentence, capped at 120
+characters. Ids missing from the merge are marked explicitly. Full raw logs,
+including every field, are saved in `raw-findings.json` beside the posting
+payload. The posted index refers to the review's records without local paths.
+Neither original logs nor the plugin's merged file are edited.
 
 The posting note includes `<!-- code-review:v1 finding:pr-review-pipeline part:1/1 -->`
 so the poster recognises the consolidated review body as pipeline-owned. Counts
@@ -292,6 +294,24 @@ block the API review. Inspect the full plan and record the demotions beside it.
 Exit 4 requires a new head's fresh material and reviews; exit 5 is a partial-post
 stop; exit 6 is a foreign-draft stop and archive. Unexpected command or validation
 failures also stop the attempt.
+
+Before every live post, run the required offline length check on that dry-run
+plan and stop on any failure:
+
+```bash
+node scripts/teaching-design-review/check-post-length.ts --plan scratch/pr-review/pr-<n>/plan.json > scratch/pr-review/pr-<n>/lengths.json
+```
+
+The plan exposes the exact `body` and `threads[].body` strings the poster sends,
+including demotions, fix text and ownership markers. The check accepts at most
+65,536 characters in the review body and in each inline comment. It counts
+UTF-16 units conservatively for non-BMP text and preserves all whitespace.
+Missing or malformed bodies stop the attempt too. A failed check preserves the
+pending draft: keep the posting files and report the failure before invoking
+the live poster, which deletes an earlier owned draft before creating its
+replacement. Do not truncate ids or bypass the check. Re-run the dry run and
+length check if the SARIF, plugin, worktree or PR diff changes; the plan must
+describe the exact attempt being posted.
 
 If `post.sarif.json` equals the saved `previous-post.sarif.json` at the same head,
 report the existing completed review instead of posting the same results twice.
