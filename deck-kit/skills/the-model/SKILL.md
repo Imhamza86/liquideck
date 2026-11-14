@@ -531,7 +531,8 @@ every later group press aborts it and takes its change back before applying
 the replacement. Leave `annotate` outside that group; grouping it would
 make an annotation abort `end` and take back the change to `ended` too.
 If the earlier run must finish, leave the actions ungrouped and accept that
-a late failure can undo a later equal write.
+a late failure can undo a later equal write. If ungrouped runs set different
+values and fail in press order, a failed run’s value can also remain kept.
 
 Restoring flat fields separately can combine values no press produced.
 That is useful for independent facts. For one fact whose parts must stay
@@ -541,8 +542,7 @@ group. The focus example above uses that protection: `startFocus`,
 `pausedLeftMs` need no nesting. When actions outside the group must stay
 independent while setting parts of that fact, use a nested object.
 Restoration treats it as one value: a later change to any part prevents
-taking back the whole object, leaving other parts of a failed change in
-place.
+taking back the whole object, so the failed change to that object remains.
 
 A key reads a kept source with `view.data` like any source, and sees `value`, `stale` and `expected`.
 Its `value` is `undefined` for a moment as the deck starts, while what is

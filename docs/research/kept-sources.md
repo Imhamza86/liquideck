@@ -260,7 +260,8 @@ flight could predate the write. A kept source has no such report in flight.
 
 This is how 032's double statements become one. `pauseFocus` and
 `cancelLightsTimer` wrote in their runs and stated the same value again in
-`expect` (`src/sources/focus.ts:98-99`, `src/sources/govee.ts:637`). Now the
+`expect` (the run 032 archive is unpublished in this revision). The in-repo
+§8 sketch shows the proposed replacement. Now the
 `expect` is the write, and the run does nothing else.
 
 ### Why fields are independent, and where that stops
@@ -329,8 +330,16 @@ That makes the extra markers and their restoration rules unnecessary for
 these uses. Revisit the change record if a deck needs successful A-B-A
 changes preserved while the corresponding runs remain independent.
 
-This choice also keeps independent facts in one source without a second
-read or file. It does not remove the author's need to anticipate overlap.
+Splitting the source under the old rule avoids both the suppressed retry and
+the equal-value loss in the `ended`/`extra` example: it costs another
+`view.data` call and file. The field rule instead keeps independent facts
+in one source, but asks authors to manage same-field overlap. That cost is
+real for §8’s Do Not Disturb belief too: splitting `extra` cannot protect
+independent writers of `dndSet.on`. The choice favors modeling related data
+together and restoring independent fields without requiring a source per
+field, while accepting the equal-value risk. Whole-source restoration plus
+splitting remains a plausible alternative when that risk outweighs the extra
+storage and reads. It does not remove the author's need to anticipate overlap.
 Splitting requires choosing independent storage concerns; value comparison
 requires identifying actions that can set the same field and should
 replace each other's runs. Put those actions, including repeated `end` or
@@ -373,8 +382,13 @@ true, a separate `setDnd(true)` succeeds, and start then fails, the equal
 value is restored to false even though Do Not Disturb is on. The `mac`
 fallback can therefore report the wrong belief. Grouping the actions would
 also cancel the focus run, and nesting this single field changes nothing.
-The sketch accepts this limitation; a deck requiring that belief to reflect
-successful independent writes needs a different coordination design.
+One alternative is for both actions to write `dndSet` after their Shortcut
+succeeds, leaving `mac` optimistic at the press. A run’s own write ends its
+take-back, so a failed start cannot erase the independent success. But a
+stop after the Shortcut succeeds and before its write loses that belief.
+The sketch retains the press-time kept expectation and accepts the equal-value
+loss; the alternative deserves a decision for a deck that prefers the
+post-success gap.
 
 A list is also one top-level value. If one `logCoffee` press appends A and
 another appends B successfully, `rows` now holds both entries. It differs
@@ -509,8 +523,11 @@ log. It establishes that the branch ran and the replacement stayed kept;
 it does not identify the rejection reason.
 
 **Device observations still owed.** A physical replug with `end` still
-open and `extra: 7` saved should leave the kept-file load count unchanged;
-failing the run should then show `false 7`. This checks the replug row in
+open and `extra: 7` saved should leave the kept-file load count unchanged.
+Use an instrumented device test deck that logs `work loaded` on each kept-file
+load and whose controlled `end` run waits until a separate test key makes it
+fail. Compare the log count before and after replug, then press that key;
+the display should show `false 7`. This checks the replug row in
 §3. An installation through the Stream Deck app should load the restored
 `work.json` and draw the same data, checking the reinstall row. These are open lifecycle facts, separate from the software
 checks and from choosing the field restoration rule.
@@ -1065,6 +1082,20 @@ clarifications. The owed-work question remains a separate proposal.
    mid-timer. That was already true in 032. Resuming owed work is a separate
    concept, perhaps a kept source that names the action due at a time.
    *Recommendation:* a parking-lot issue, not part of this ticket.
+9. **When to keep the Do Not Disturb belief.** Should the §8 actions write
+   `dndSet` after their Shortcuts succeed instead of expecting it at the
+   press? That avoids an earlier failure undoing an equal independent
+   success, but a stop between the Shortcut and the write loses the belief.
+   *Recommendation:* evaluate the post-success write for a deck where
+   independent changes are common; retain the sketch until that tradeoff
+   is decided.
+
+10. **Split independent fields instead?** Whole-source restoration with
+    separate sources protects the successful equal end as well as a failed
+    end followed by an annotation, at the cost of extra reads and files.
+    *Recommendation:* retain field restoration for related data, with explicit
+    grouping for replacement actions; reconsider splitting when its stronger
+    protection is worth the storage boundary.
 
 ## Limits
 
