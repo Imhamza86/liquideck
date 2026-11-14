@@ -41,7 +41,7 @@ Press `end` twice, let the second run work, then fail the first: `ended`
 returns to `false` even though the world is ended. The deck cannot infer
 which fields a change meant to set; even `annotate` carries forward
 `ended: true`. Kept data is never fetched again to correct it. Put actions
-that write the same top-level field in one exclusive group when the later
+that can set the same top-level field in one exclusive group when the later
 press should replace the earlier run. Repeated `end` and different actions
 such as `end` and `finish` can share that group. Every later group press
 aborts the earlier run and takes its press back before writing its own
@@ -52,8 +52,12 @@ an annotation abort `end` and take its change back too.
 A nested object is one top-level value: it is compared and restored as a
 whole. The deck never merges individual fields inside it. Dates compare
 by their time, arrays by their elements, and plain objects by their keys
-and values. Fields that must change together, such as `running` and
-`startedAt`, belong in one nested object so they are restored together.
+and values. If all actions that can set a fact's fields share one
+exclusive group, those fields can stay flat: the next press takes the
+previous change back before replacing it. If actions outside that group
+must stay independent while setting parts of the fact, nest those parts
+so they restore as one value. Any later change inside that nested value
+prevents restoring all of it, so parts of a failed change can remain.
 
 Kept data is plain data matching its shape: plain objects with enumerable
 string data fields, dense ordinary lists of plain objects, strings, finite

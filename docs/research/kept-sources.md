@@ -1,15 +1,22 @@
 # Kept sources: world data the deck keeps itself
 
-**Proposal, 2026-11-10; design only.** [The source-plumbing research](source-plumbing.md#r-deck-owned-records-44-source-lines-80-with-what-they-bring)
-found one gap that belongs to the framework: storage for the part of the world
-only the deck knows about. Its recommendation was a framework-kept "record",
-declared with a name, a shape and a starting value; read through `view.data`
-like a source; changed by an action whose expected change and write are one
-statement; kept across a replug and a plugin restart; held in memory by the
-test deck. This document designs that concept so an implementation ticket can
-follow without more product questions. Nothing here is accepted. The proposed
-API is collected in [its own section](#9-proposed-public-api) and goes to the
-product lead, then API review, before any ticket.
+**Design rationale and implementation notes, begun 2026-11-10.**
+[The source-plumbing research](source-plumbing.md#r-deck-owned-records-44-source-lines-80-with-what-they-bring)
+identified world data that only the deck can keep. A kept source gives that
+data a name, a shape and an initial value, reads it through `view.data`,
+and saves action changes across a restart.
+
+Sections 1–2 explain the implemented concept and its naming rationale.
+Sections 3–7 cover storage, writes, failure, shape checks and the test deck;
+they retain original sketches where paragraphs marked **As built** explain
+the implementation's different behaviour. The field take-back in §4 is
+built; the alternative change record weighed there is not. Section 8 is a
+proposed rewrite of the example deck's records, not a delivered deck.
+Section 9 retains the original API sketch, with the current `patch` comment
+identified separately; installed declarations describe the current API.
+Section 10 retains product choices and the separate owed-work proposal.
+Implemented behaviour is evidence for review, not approval of every design
+alternative or remaining proposal in this document.
 
 The short answer:
 
@@ -43,7 +50,7 @@ The short answer:
 | The current surface | `packages/core/etc/core.api.md` (`Source`, `Feed`, `Reading`, `ActionOptions.expect`, `RunContext`, `FetchContext`, `World`), `packages/testing/etc/testing.api.md` (`TestDeck`, `serving`) |
 | How expected changes behave today | `packages/core/src/runtime.ts` (module comment; `supersede`, `failRunWith`, `dropOverlays`) |
 | Where the plugin keeps things today | `packages/plugin/src/live/live-folder.ts`, `build-deck.ts`, `shell.ts`, `pack/pack-deck.ts`; `packages/secrets/src/user-secrets.ts` |
-| The 032 deck's records, read-only | the operator's `scratch/reports/whole-deck-032-evidence/project/src/sources/{system,focus,govee,mac,audio}.ts` and `test/{world,focus.test,govee.test,audio.test}.tsx` |
+| The example deck's six records | `src/sources/{system,focus,govee,mac,audio}.ts` and `test/{world,focus.test,govee.test,audio.test}.tsx` in that deck |
 
 ## 1. The name
 
@@ -53,14 +60,14 @@ fetching it. The BRIEF already draws that line in the opposite direction: data
 "comes back after a replug, fetched again rather than held". So the name should
 say *source* (what a key reads) and *kept* (how it differs).
 
-**Proposed: kept source.** `defineKeptSource({ name, shape, initial })` makes
+**Public name: kept source.** `defineKeptSource({ name, shape, initial })` makes
 a `KeptSource<Data>`, which is a `Source<Data>`. In prose: "the focus timer is
 a kept source", "what is kept for `focus`".
 
 | Name weighed | Why it lost |
 | --- | --- |
 | record (`defineRecord`, `Record<Data>`) | It shadows TypeScript's global `Record`, which every deck uses (`Readonly<Record<Secret, string>>` is in core's own surface), so `import { Record }` would break code. It also collides with the test deck's *recording* world and the prose "records each run". |
-| store | The model says "there is no global store", and "store" was kept out of the model because it suggests one place for all business data. Here each concern gets its own shape. It also collides with `SecretStore` and with the verb on keys ("store goveeApiKey"). An agent who knows Redux would put UI state in it. |
+| store | The model says "there is no global store", and "store" was kept out of the model because it suggests one place for all business data. Here each concern gets its own shape. It also collides with `SecretStore` and with the verb on keys ("store goveeApiKey"). Its Redux meaning also invites putting UI state in it. |
 | state, persistent state | It is data, not UI state. Calling it state blurs the line the model is built on: UI state never owes the world anything, and this data is exactly what the deck owes the world. |
 | memory, remembered | The BRIEF uses "remember" for UI state ("anything else the deck must remember"). "In memory" is how the test deck holds it, which is the opposite of durable. |
 | note | Apple Notes (032 has a `newNote` action), deck projects' `notes/` folder, and "note that" in prose. |
@@ -258,47 +265,102 @@ This is how 032's double statements become one. `pauseFocus` and
 
 ### Why fields are independent, and where that stops
 
-Three choices determine what an earlier failure may restore:
+Four rules offer different protection when another action overlaps a
+failed press:
 
-- **Compare top-level field values (chosen).** One kept source can hold
-  several independent facts. A successful annotation need not preserve a
-  failed end, and restoring an end need not erase that annotation.
-- **Block take-back after a later press of the same action.** This would
-  protect two presses of `end`, but not two different actions writing the
-  same value. It also adds an action-identity rule to a field-value contract.
-- **Keep the earlier whole-source rule and give each independent fact its
-  own kept source.** Separate sources for `ended` and `extra` produce
-  `{ ended: false, extra: 7 }` for the failed end followed by a successful
-  annotation. They also retain `ended: true` when a repeated end succeeds
-  before the earlier one fails. A key showing both facts needs a second
-  `view.data` call, the plugin keeps a second file, and the author must
-  decide to split the data before seeing any failure.
+- **Compare top-level values (implemented and retained here).** Restore a
+  field the press changed while its current value still equals what the
+  press set. An independent annotation neither prevents restoring `ended`
+  nor gets erased by that restoration.
+- **Record each field's value changes.** Give a field a new runtime marker
+  only when a write changes its value. Restore it only while the marker
+  still belongs to the failed press. An annotation that leaves `ended`
+  unchanged would not advance that field's marker, so this also preserves
+  independent fields. It additionally protects a later end that followed
+  a reopen, as the trace below shows.
+- **Protect a later press by action identity.** A second `end` could block
+  the first one's take-back. Two different actions that set the same value
+  would still need a rule, and restoration would depend on action names
+  as well as the source's data.
+- **Keep whole-source restoration and split independent facts.** Giving
+  `ended` and `extra` separate kept sources lets a failed end restore
+  `ended: false` without erasing a later annotation. It also preserves a
+  later successful end. A combined key then needs two `view.data` calls,
+  and the plugin keeps two files.
 
-One source can describe several related facts that still change
-independently. Keeping those facts together avoids extra sources, reads
-and files and lets an author add an annotation without first anticipating
-an overlapping failure. That is worth accepting the equal-value cost
-below. An exclusive group can express when a later action should replace
-an earlier run, without making storage boundaries carry that intent.
+The difference between values and a change record is visible when `ended`
+leaves a value and later returns to it: the A-B-A case. Start at `false`,
+press `end` once and leave that run open, then let `reopen` and a second
+`end` both work. Marker numbers below label writes that actually changed
+`ended`; unchanged fields do not get a new marker.
 
-Value comparison has a cost. Press non-exclusive `end` twice, let the
-second run work, then fail the first: `ended` returns to `false` although
-the world is ended. Kept data has no later fetch to correct this. The deck
-cannot infer which fields a change meant to set: `annotate` also carries
-`ended: true` forward when it returns the record with only `extra` changed.
-Use one exclusive group for actions writing the same field when a later
-press should replace the earlier run, including repeats or different
-actions such as `end` and `finish`. The group aborts the earlier run and
-takes back its pending expected change before the replacement writes.
-Leave an action such as `annotate` outside that group: putting it inside
-would abort `end` even though it changes a different field. Field
-independence prevents failure interference between runs outside a shared
-exclusive group; it does not override that group's cancellation rule.
+| Step | Value comparison: `ended` | Change record: `ended`, latest marker |
+| --- | --- | --- |
+| Initial | `false` | `false`, 0 |
+| First `end` sets it | `true` | `true`, 1 |
+| `reopen` sets it and works | `false` | `false`, 2 |
+| Second `end` sets it and works | `true` | `true`, 3 |
+| First `end` fails | Restored to `false`: current `true` equals its written value | Stays `true`: marker 3 differs from the first end's marker 1 |
 
-A field restore may produce a combination no individual press wrote. That
-is intended for independent facts. Fields that must move together, such as
-`{ running, startedAt }`, belong in one nested object, because that object
-is compared and restored as a whole.
+The value result is pinned by the case with an intervening reopen in
+[`take-back-fields.test.ts`](../../packages/core/test/runtime/take-back-fields.test.ts).
+It loses the later successful end even though two real changes intervened.
+A change record prevents that loss. Neither rule distinguishes two
+successive `end` presses with no reopen: the second leaves `ended: true`
+unchanged, so the first failure can still restore `false`. Both the A-B-A
+loss and this repeated-press loss matter because kept data has no fetch
+that will reconcile it with the world.
+
+A change record must also handle undoing overlapping failures. Starting
+at count 0, A sets 1 and B sets 2. If B fails first, restoring 1 must expose
+A's earlier marker again, so A can then restore 0. Counting B's take-back
+as a new change instead would leave 1 behind. This needs each pending
+field restoration to retain the prior marker as well as the prior value,
+and needs planned and actual take-backs to restore the same markers. It
+is feasible; a monotonically increasing count alone is insufficient.
+
+This design keeps value comparison. It describes restoration entirely in
+terms of the values a source holds, and reverse-order failures need no
+additional per-field history. The change record's A-B-A protection is a
+real advantage, but does not remove the need to group replacement actions:
+the repeated-end case still requires cancellation. For the timer examples,
+those actions already form one exclusive group, which prevents both cases.
+That makes the extra markers and their restoration rules unnecessary for
+these uses. Revisit the change record if a deck needs successful A-B-A
+changes preserved while the corresponding runs remain independent.
+
+This choice also keeps independent facts in one source without a second
+read or file. It does not remove the author's need to anticipate overlap.
+Splitting requires choosing independent storage concerns; value comparison
+requires identifying actions that can set the same field and should
+replace each other's runs. Put those actions, including repeated `end` or
+`end` and `finish`, in one exclusive group. Leave `annotate`, which only
+sets `extra` and carries `ended` forward, outside it. Otherwise an annotation
+would abort `end` and take its expected change back. Field independence
+applies between runs outside a shared cancellation group.
+
+Under the [owed-work proposal](owed-work.md#failures), restoring
+`ended: false` makes the end due again. The runtime would not repeat that
+same due moment during the current run of the deck, but would try it at
+the next start. The equal-value losses can therefore repeat an end that
+already happened. The whole-source rule has the opposite failure: an
+annotation can leave a failed end marked `ended: true`, so it is not owed
+and would not be retried. The field rule accepts the risk of repeating
+completed work rather than suppressing a failed end's retry. This is a
+consequence for proposed owed work; current kept sources do not schedule
+that retry themselves.
+
+A field restore can combine values that no single press produced. For
+independent facts that is useful. For one fact whose parts must stay
+together, there are two choices. If all actions that can set those parts
+are replacements for one another, use one exclusive group and keep the
+fields flat. This is why §8's `endsAt` and `pausedLeftMs` need no nesting:
+`startFocus`, `pauseFocus` and `resetFocus` share that group. If actions
+outside the group must remain independent while setting parts of the
+fact, nest those values so restoration treats them as a unit. A change to
+any nested part then prevents taking back the whole nested value, which
+can leave the failed press's other parts in place. Nesting trades that
+partial persistence for avoiding a mixture produced by separate restores.
 
 ### Plain kept records
 
@@ -423,6 +485,13 @@ branch on the next turn, and checks that `ended` stays true with no failure
 log. It establishes that the branch ran and the replacement stayed kept;
 it does not identify the rejection reason.
 
+**Device observations still owed.** A physical replug with `end` still
+open and an annotation saved should retain the worker and avoid a fresh
+kept-file read; failing that run should then show `false 7`. An installation
+through the Stream Deck app should load the restored `work.json` and show
+the same data. These are open lifecycle facts, separate from the software
+checks and from choosing the field restoration rule.
+
 ## 5. Staleness and failure
 
 A kept source is never stale merely because time passed. Nothing about it
@@ -466,8 +535,8 @@ from the old version fits the new shape only when the change was adding an
 optional field. Removing a field, adding a required one or narrowing a
 `oneOf` all make the old data unfit.
 
-**Proposed rule (hard pivot): kept data outside the current shape is set
-aside, and the kept source starts at `initial`.** The deck logs it once
+**As built, kept data outside the current shape is set aside, and the
+kept source starts at `initial`.** The deck logs it once
 (`focus: what was kept does not fit its shape; starting from its initial
 value`). It renames the file to `<name>.set-aside.json`, replacing an earlier
 one, so a hand edit or the last value is not lost silently. The renaming
@@ -547,13 +616,11 @@ const write = (_: unknown, change: (data: typeof kept) => typeof kept) => { kept
 A testing-library helper for this would go against
 [the decision to leave the seam](source-plumbing.md#s-and-t1-test-seams-and-client-stand-ins-37-source-257-test).
 
-**How it fits concept 2.** Concept 2 is a reading member and a way to deliver
-effects without a key. With it, a curator tests a kept source as a source:
-deliver `pauseFocus(42_000)`, then check that `live.reading(focus).value` is
-`{ endsAt: undefined, pausedLeftMs: 42_000 }`. No probe deck and no invented
-key text are needed. Kept sources add no member to concept 2. They are one
-more reason to settle its member's name for every source, not only polled
-ones.
+**Direct reads and effects, as built.** The reading-member sketch in the
+table is implemented as `await live.read(focus)`. A test can deliver
+`await live.perform(pauseFocus(42_000))` without a key, then check the
+returned reading. These are the same `read` and `perform` members used
+for other sources; kept sources need no separate testing member.
 
 ## 8. Power check against 032
 
@@ -682,9 +749,12 @@ against the model's one-clock rule.
 
 ## 9. Proposed public API
 
-The signatures below retain the original proposal. The `KeptSource.patch`
-TSDoc is **as built** and matches its declaration exactly; the installed
-package declarations give the current API.
+This section preserves the original API proposal and integration notes.
+Kept sources are now implemented, but these sketches are not an exact copy
+of the current surface. The exception is the `KeptSource.patch` TSDoc below:
+it is **as built** and matches its declaration exactly. Installed package
+declarations give the current API; suggested changes to other consumers
+below retain proposal status.
 
 ### `@liquideck/core`
 
@@ -927,11 +997,13 @@ installed shell must be reinstalled.
   `src/sources/`.
 - **Deck-kit**: `the-model` and the curator role teach kept sources, the
   expected change being the write, the path for other tools, and that a pid or
-  liveness check stays in a fetch. This changes the instrument: it needs the
-  scenario's instrument log updated before the next baseline, and scores after
-  it are not comparable with 032.
+  liveness check stays in a fetch.
 
 ## 10. Open questions for the product lead
+
+These questions retain the original alternatives and recommendations.
+Sections 1–7 describe the implemented choices, including their **As built**
+clarifications. The owed-work question remains a separate proposal.
 
 1. **The name.** Is it *kept source* (`defineKeptSource`)? *Recommendation:*
    yes, for the reasons in §1. API review will judge it either way.
@@ -973,17 +1045,19 @@ installed shell must be reinstalled.
 
 ## Limits
 
-- **One deck's evidence.** The six records are from whole-deck run 032,
-  written by one agent from one ask. A deck with a kept list that grows, such
-  as a log of coffees, would test the whole-file save and has no size limit
+- **Coverage of the examples.** Section 8 maps the six record uses in the
+  example deck's sources. A growing kept list, such as a log of coffees,
+  would exercise whole-file saves differently; no size bound is established
   here.
-- **Not built, not measured.** Nothing in this document was implemented or
-  run. The line estimates are the source-plumbing research's, adjusted by
-  reading. They are not a forecast of any score.
-- **The push hand-over is designed from the shell's code**
-  (`packages/plugin/src/live/shell.ts`), not tried. A ticket must prove it
-  with the emulated app, which can push and restart: a write in the
-  predecessor after commitment is dropped, and the successor shows the last
-  value the predecessor kept.
-- No hardware, live app, real account or OmniFocus was touched, and no
-  evaluation or model call was made.
+- **Built behaviour and proposals.** The implemented kept-source behaviour
+  is described in §§1–7, with differences from original sketches marked
+  **As built**. The source and test citations in §4 establish software
+  behaviour, not acceptance of the alternatives weighed there. Section 8's
+  deck rewrite, the remaining API/integration sketches in §9 and the
+  separate owed-work design remain proposals. The `patch` comment in §9
+  alone is an exact current declaration excerpt.
+- **Lifecycle evidence.** The core and plugin tests cited in §4 cover
+  runtime replug, restart and emulated push/reinstallation over temporary
+  kept files. They do not establish the physical device and app observations
+  still owed there. Those observations concern §3's lifecycle claims; the
+  field comparison itself is runtime logic.

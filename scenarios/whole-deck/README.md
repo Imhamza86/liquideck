@@ -425,3 +425,13 @@ keys. These forms change no other admission or observation criteria.
 
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
+
+### Instrument change: 2026-11-13 — explaining kept-source choices
+
+Deck-kit now introduces kept values through their JSON save and read, and
+leaves the full data contract in the installed declarations. Its grouping
+test is whether actions can set the same field; an annotation carries the
+other values forward. The focus example explains how its exclusive group
+protects flat fields, and when an independently running action instead
+calls for a nested value and whole-value restoration. Earlier entries and
+results are preserved.

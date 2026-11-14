@@ -297,11 +297,17 @@ remembers, in memory, the moment it last performed for each kept source. If
 the work is still due at that same moment afterwards, the deck does not
 perform it again until it next starts. That covers two cases:
 
-- **The run failed.** `endFocus` could not turn Do Not Disturb off, so its
-  expected change was taken back, and the end is due again at the same moment.
-  The run's failure is already logged (`endFocus failed: …`). Performing again
-  at once would repeat a failing Shortcut in a loop. The work stays owed,
-  and the deck tries it again when it next starts.
+- **The run failed.** `endFocus` could not turn Do Not Disturb off. The
+  [kept-source take-back rule](kept-sources.md#the-expected-change-is-the-write)
+  restores each top-level field that its press changed only while the field
+  still equals what that press set; nested values are restored whole.
+  A later annotation of another field does not block restoring `ended`.
+  With `ended` restored to `false`, the end is due again at the same moment.
+  An equal later end can also be taken back, so this can leave completed
+  work owed again; it favours another attempt over leaving a failed end
+  marked complete. The run's failure is already logged (`endFocus failed: …`).
+  Performing again at once would repeat a failing Shortcut in a loop. The
+  work stays owed, and the deck tries it again when it next starts.
 - **The effects did not change the data.** A `perform` whose effects leave
   the kept source still due is a mistake in the deck. The deck logs it once:
   `focus: what was due at 2026-11-02T11:05:00.000Z is still due after it was performed; it is performed again when the deck next starts`.

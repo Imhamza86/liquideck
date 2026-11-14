@@ -498,41 +498,45 @@ typed as its values and a table keyed by it needs no cast.
 
 **A kept source** is `defineKeptSource({ name, shape, initial })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
-secrets. Kept data is plain data matching its shape: plain objects with
-enumerable string data fields, dense ordinary lists of plain objects,
-strings, finite numbers, booleans and valid
-ordinary Dates without attached fields; optional fields may be absent or
-undefined. Lists and Dates use their built-in prototypes. Class instances,
-list holes, getters, setters and symbol keys are refused before conversion,
-including in test starting data. Frozen data fields and null-prototype
-records are allowed. The same rule applies to `initial`, a patch and a run's
-`write`. Numeric zero is held as positive zero, matching the saved value.
-Use actual data values; Proxy wrappers can run traps during checking and
-storage and are unsupported.
+secrets. The deck saves its data as JSON and reads it back, rebuilding
+Dates. Use plain object literals, lists of records, scalar values and Dates
+that match the shape; class instances, getters and missing list items are
+refused because that save and read cannot preserve them. This also applies
+to the data supplied by `serving(source, data)`. The `KeptSourceSpec.initial`
+and `KeptSource.patch` doc comments in the installed `@liquideck/core`
+declarations give the complete data rules.
 
 For a kept source `{ ended: false, extra: 0 }`, `end` sets `ended: true` and
-`annotate` applies `{ ...data, extra: 7 }`. The expected change is kept at
-the press. If the run fails, or a later run of its exclusive group aborts
-it, before it writes that source itself, the deck takes back the fields
-it changed that still hold what it wrote. Outside a shared exclusive group,
-actions changing different fields cannot undo each other's changes. A
-nested object counts as one field, so put values that must change together
-inside one. A run's own `write` ends its take-back. The `KeptSource` doc
-comments in the installed `@liquideck/core` declarations give the comparison
-details.
+`annotate` sets `extra: 7` with `{ ...data, extra: 7 }`. The expected change
+is kept at the press. If the run fails, or a later run of its exclusive
+group aborts it, before it writes that source itself, the deck restores the
+fields it changed that still hold the values it set. Outside a shared
+exclusive group, actions that set different fields cannot undo each
+other's changes. A run can also `write` a kept source from its context;
+that ends its own take-back of the source.
 
-A later equal write can still be undone: if the second `end` works and
-the first then fails, `ended` returns to `false` although the world is
-ended. The `{ ...data, extra: 7 }` patch also writes `ended: true` again,
-so the equal value cannot distinguish a second `end` from an annotation.
+For take-back, fields can stay flat when all actions that can set them
+belong to one exclusive group: the next press aborts the earlier run and
+takes its change back before applying the replacement. That protects the flat
+`endsAt` and `pausedLeftMs` in the focus example above: `startFocus`,
+`pauseFocus` and `resetFocus` share a group. When actions outside that group
+can set parts of a fact that must be restored together, put those values
+in one nested object. A nested object is compared and restored whole. The
+cost is that a later change to any part prevents restoring the whole
+object, so other parts of the failed change can remain.
+
+A later equal value can still be undone: if a second `end` works and the
+first then fails, `ended` returns to `false` although the world is ended.
+The annotation's `{ ...data, extra: 7 }` carries `ended: true` forward;
+that unchanged value cannot distinguish an annotation from another `end`.
 Nothing fetches kept data to correct it.
 
-Put actions writing the same top-level field in one exclusive group when
-a later press should replace the earlier run: repeated `end`, or different
-actions such as `end` and `finish`. This costs the earlier run: every later
-group press aborts it and takes its press back before writing the new
-change. Leave `annotate` outside that group; putting it inside would make
-an annotation abort `end` and take back the change to `ended` too.
+Put actions that can set the same top-level field in one exclusive group
+when a later press should replace the earlier run: repeated `end`, or
+different actions such as `end` and `finish`. This cancels the earlier run:
+every later group press aborts it and takes its change back before applying
+the replacement. Leave `annotate` outside that group; grouping it would
+make an annotation abort `end` and take back the change to `ended` too.
 
 A key reads a kept source with `view.data` like any source, and sees `value`, `stale` and `expected`.
 Its `value` is `undefined` for a moment as the deck starts, while what is
