@@ -52,7 +52,7 @@ The short answer:
 
 | Evidence | Location |
 | --- | --- |
-| The model, the clock and the frame budget | `BRIEF.md`, "The model" and "Facts from Phase 1"; `packages/core/src/clock.ts` (`BEAT_MS`, `FRAME_MS`); `packages/core/src/surface.ts` (`IMAGES_PER_SECOND`); `packages/core/src/runtime.ts:415-423` (`MOVING_PER_FRAME`), `:1755-1790` (`frame`) |
+| The model, the clock and the frame budget | `BRIEF.md`, "The model" and "Facts from Phase 1"; `packages/core/src/clock.ts` (`BEAT_MS`, `FRAME_MS`); `packages/core/src/surface.ts` (`IMAGES_PER_SECOND`); `packages/core/src/runtime.ts:490-498` (`MOVING_PER_FRAME`), `:1755-1790` (`frame`) |
 | Fitting today | `packages/core/src/draw/fit.ts` (`fitText`, `cutLine`, `lineSize`); `packages/core/src/draw/parts.ts:66` (`KEY_TEXT_WIDTH`), `:200-204` (labels), `:324-347` (`Words`, `maxLines`), `:366-388` (`Lines`) |
 | Motion today | `packages/core/src/draw/tree.ts` (`AnimateNode`), `draw/motion.ts` (`progressAt`, `isMoving`), `draw/svg.ts` (`poseOf`, `FONT_FAMILY`), `draw/projection.ts` (`TreeMotion`) |
 | How SVG becomes a key image | The plugin sends `svgDataUrl` to the app (`packages/plugin/src/elgato.ts:194-213`), which rasterises it. The simulator draws it as a CSS background in the browser (`packages/simulator/src/deck-viewer.ts:334-339`). Neither measures text |
@@ -337,7 +337,7 @@ expect(projectTree(live.key(2, 7).shows)).toMatchObject({ texts: ["Pyramid Song 
 
 A moving control is drawn on the frame tick, 16 times a second, up to
 `MOVING_PER_FRAME` (33) controls; past that, every moving control is drawn
-on the beat, 8 times a second (`runtime.ts:415-423`, `clock.ts`). The
+on the beat, 8 times a second (`runtime.ts:490-498`, `clock.ts`). The
 budget is 540 images a second. The figures use the beat-rounded travel
 period, with periods shown to the nearest tenth of a second.
 
@@ -391,7 +391,7 @@ reading speed or rasterisation on the device.
 | --- | --- | --- |
 | `GLYPH` and `textWidth` (`scroll.tsx:11-15`) | Gone: the parts decide | None |
 | `Scrolling` on the Now playing key (`music.tsx:54-55`) | `<Words text={title} label={artist} scroll />` | The artist is cut, not scrolled |
-| `Scrolling` on the music dial (`music.tsx:101-102`) and the progress line | `<Lines lines={[title, artist, progress]} scroll />` | None; the three lines share one size, 23 px instead of 24, 18 and 20 |
+| `Scrolling` on the music dial (`music.tsx:101-102`) and the progress line | `<Lines lines={[title, artist, progress]} scroll />` | The 24 px title becomes 20 px while any line scrolls; all three lines share 23 px when they fit, instead of 24, 18 and 20 |
 | `cut` on strip blocks (`strip.tsx:56`) | `cutLine(title, { width, fontSize: 16 })` | None |
 | `cut` before ` (stale)` (`calendar.tsx:90`) | A label of the title and the mark, cut as a whole | The mark can be cut off ([question 6](#8-open-questions)) |
 | `cut` on a label (`meeting.tsx:78`) | Nothing: `Words` already fits its label | None |

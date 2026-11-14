@@ -814,15 +814,18 @@ describe("scrolling text at the surface", () => {
       // period fits within the 6,000 ms observation after the change.
       time.advance(1750);
       expect(app.imageCommands.length).toBeGreaterThan(42);
+      const before = app.imageCommands.length;
       if (change === "fits") app.tap({ row: 0, column: 0 });
       else app.swipe("next");
-      time.advance(1000);
-      const settled = app.imageCommands.length;
-      time.advance(6000);
-      expect(app.imageCommands).toHaveLength(settled);
+      // At most one image of debt remains: ceil(1,000 / 540) = 2 ms.
+      time.advance(2);
+      expect(app.imageCommands.slice(before)).toHaveLength(change === "fits" ? 1 : 42);
       const image = app.imageAt(app.slotAt(KEY_0_0)) ?? "";
       const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
       expect(svg).toContain(change === "fits" ? "Hi" : "away");
+      const settled = app.imageCommands.length;
+      time.advance(6000);
+      expect(app.imageCommands).toHaveLength(settled);
     } finally { hosted.stop(); }
   });
 
