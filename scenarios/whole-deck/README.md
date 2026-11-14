@@ -414,3 +414,42 @@ its flat fields; nesting keeps a fact together when other actions remain
 independent, at the cost of leaving it unchanged by a take-back if any
 part was changed later. The action context includes kept-source `read`
 and `write`. Entries already on main and prior results are unchanged.
+
+### Instrument change: 2026-11-14 — text choices and scrolling pictures
+
+`draw-a-key` teaches `scroll` on `Words` for a key and `Lines` for a slice.
+A key's title area determines the choice: the usual still block, a smaller
+`maxLines` block whose visible prefix is sufficient, or one scrolling line
+that eventually exposes every word. Slice guidance separately chooses
+between fitted/cut entries and full text made readable through motion.
+For positioned SVG, it teaches `cutLine` and disclosure of cuts when a
+prefix suffices; otherwise a full-width scrolling part can show every word.
+If that layout does not fit, the choice goes back to the user and the
+framework limitation is reported to the orchestrating agent.
+The scroll size is defined as a width-fitting font floor before use;
+width floors are 32, 20 and 14 px for the key sizes and 20 px for a slice,
+whose height can require a smaller shared size. A key label stays fitted
+and never scrolls. Fitting text stays still.
+
+The parts move at 2.5 font sizes a second, round travel to the beat, and
+hold each end for a 1.5-second `dwell`. Lines on a slice move and rest
+independently. A slice sends no new scrolling images only while all its
+moving lines are at rest, unless another change needs a picture. Motion
+uses the deck clock's zero, so changed text can begin partway through its
+cycle. The animation guidance explains `dwell` within the period and the
+end changes when no travel remains.
+
+Whitespace guidance uses `"A\nB"` becoming `"A B"` in the drawing and
+projection, and explains projection trimming at the edges. Tests compare
+whole `Words`/`Lines` pictures and project complete text plus declared
+motion; they need not repeat the part's calculated period. The fitted key
+label makes a key's motion claim specific to its title. A slice projection
+exposes its first animation, so its test proves some line moves without
+identifying every moving line. The example also checks the key's stable
+declaration after time advances. `build-a-key` links to this guidance.
+The three excerpts remain compiled and verbatim-checked.
+
+This entry describes the teaching available after run 033. No study or
+new score accompanies it; earlier entries, frozen inputs and results stay
+unchanged. Font appearance, reading speed and rests still need the separate
+device check.

@@ -75,7 +75,7 @@ import { BEAT_MS, IMAGES_PER_SECOND, type Control, type DeviceFacts, type DialNu
 
 import type { AppListeners, SlotCoordinates, SlotKind, StreamDeckApp } from "./app.js";
 import type { ProfileLayout } from "./profile-layout.js";
-import { hostTimer, type SetTimer } from "./timer.js";
+import { nativeTimer, type Timer } from "./timer.js";
 
 /**
  * How long a page request takes to flip the device, in ms: the shortest and
@@ -189,14 +189,18 @@ export interface EmulatedAppOptions {
   /** The deck's profile, from {@link profileLayout}: the pages and slots the device shows. */
   readonly profile: ProfileLayout;
   /**
-   * The wall clock, in milliseconds since the epoch. Defaults to `Date.now`.
-   *
-   * Pass the same clock and timer as the hosted deck's `HostOptions`, or the
-   * backlog check measures a different time from the frames.
+   * The wall clock for {@link PageRequest.at}, in milliseconds since the
+   * epoch. Defaults to `Date.now`. Image backlog and delays use `timer`.
    */
   readonly now?: () => number;
-  /** How the app's answers are scheduled. Defaults to the host's `setTimeout`. */
-  readonly setTimer?: SetTimer;
+  /**
+   * Elapsed time for image backlog and scheduled app answers. Left out,
+   * {@link nativeTimer}. A hand-driven app and host share the timer supplied
+   * to {@link @liquideck/stream-deck-app#HostOptions.timer}; independently
+   * advanced clocks make the FIFO age differently from the host's budget,
+   * which can invent over-budget reports or conceal real backlog.
+   */
+  readonly timer?: Timer;
   /**
    * How long each page request takes to flip the device, in ms, within
    * {@link SWITCH_DELAY_MS}. Defaults to the shortest seen. A delay outside
@@ -453,7 +457,7 @@ export function emulateWithInternals(options: EmulatedAppSettings): EmulatedAppI
 function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDeckApp; readonly internals: EmulatedAppInternals } {
   const { device } = options.profile;
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? hostTimer;
+  const timer = options.timer ?? nativeTimer;
   const maxBacklogMs = options.maxBacklogMs ?? BEAT_MS;
   const delayOf = options.switchDelayMs ?? SWITCH_DELAY_MS.shortest;
   const violation =
@@ -491,8 +495,8 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   /** The index of the profile page the device shows, or `undefined` while it shows none. */
   let shown: number | undefined;
   let nextSlot = 0;
-  /** When the modelled FIFO finishes the last image queued so far. */
-  let fifoFreeAt = 0;
+  /** Elapsed-clock deadline for the last queued image; wall corrections cannot drain or refill this queue. */
+  let fifoFreeAt = timer.elapsed();
 
   function requireListeners(): AppListeners {
     if (listeners === undefined) {
@@ -529,11 +533,11 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       violation(`${command} for ${slot} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`);
       return Promise.resolve();
     }
-    const current = now();
+    const current = timer.elapsed();
     fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {
-      violation(`Over the frame budget: an image sent at ${String(current)} ms would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`);
+      violation(`Over the frame budget: an image would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`);
     }
     imageCommands.push({ kind, slot, image });
     return Promise.resolve();
@@ -649,7 +653,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
         throw new RangeError(`A switch delay of ${String(delay)} ms is outside the ${String(SWITCH_DELAY_MS.shortest)}–${String(SWITCH_DELAY_MS.longest)} ms seen.`);
       }
       pageRequests.push(request);
-      const cancel = setTimer(() => {
+      const cancel = timer.schedule(() => {
         pending.delete(cancel);
         flip(pageIndex);
       }, delay);
@@ -667,9 +671,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       installed = true;
       pluginOperations.push("install");
       const collapse = options.collapseInstallWait === true;
-      setTimer(() => {
+      timer.schedule(() => {
         requireListeners().deviceConnected();
-        setTimer(() => { flip(0); }, collapse ? 0 : INSTALL_SWITCH_MS);
+        timer.schedule(() => { flip(0); }, collapse ? 0 : INSTALL_SWITCH_MS);
       }, collapse ? 0 : INSTALL_CONNECT_MS);
     },
 
@@ -693,7 +697,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     tap(key, heldMs = 0) {
       app.keyDown(key);
       if (heldMs === 0) app.keyUp(key);
-      else setTimer(() => { app.keyUp(key); }, heldMs);
+      else timer.schedule(() => { app.keyUp(key); }, heldMs);
     },
 
     turn(dial, ticks) {

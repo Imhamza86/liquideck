@@ -54,6 +54,7 @@ export function Animate(props: Omit<AnimateNode, "type" | "children"> & {
 export interface AnimateNode {
     readonly children?: readonly Child[];
     readonly duration?: number | undefined;
+    readonly dwell?: number | undefined;
     readonly easing?: Easing | undefined;
     readonly opacity?: readonly [number, number] | undefined;
     readonly period?: number | undefined;
@@ -467,6 +468,7 @@ export function Lines(props: {
     readonly color?: Color | undefined;
     readonly tint?: Color | undefined;
     readonly bar?: number | undefined;
+    readonly scroll?: boolean | undefined;
 }): Node;
 
 // @public
@@ -776,6 +778,7 @@ export function svgDataUrl(svg: string): string;
 // @public
 export interface TreeMotion {
     readonly duration?: number;
+    readonly dwell?: number;
     readonly period?: number;
     readonly start?: Date;
 }
@@ -808,6 +811,7 @@ export function Words(props: {
     readonly glow?: number | undefined;
     readonly size?: "large" | "normal" | "small" | undefined;
     readonly maxLines?: 1 | 2 | 3 | undefined;
+    readonly scroll?: boolean | undefined;
 }): Node;
 
 // @public

@@ -125,8 +125,8 @@ export type Easing = "linear" | "in" | "out" | "in-out" | "sine";
 
 /**
  * Motion, declared: what moves (a rotation, translation, scale or opacity
- * between two ends), when it starts and for how long or how often, and how
- * it eases. The root evaluates it each frame with one `now`, so every
+ * between two ends), when it starts and for how long or how often, how long
+ * a periodic one holds each end, and how it eases. The root evaluates it each frame with one `now`, so every
  * animation on the deck is in phase with the clock, not with when its key
  * was first drawn.
  *
@@ -152,6 +152,19 @@ export interface AnimateNode {
   readonly duration?: number | undefined;
   /** A periodic animation's period, in milliseconds: there and back once a period. */
   readonly period?: number | undefined;
+  /**
+   * How long a periodic animation holds each end, in milliseconds within
+   * its period: first end, travel to the second, second end, travel back.
+   * This animation holds each end without moving during its dwell, so a
+   * control with no other motion needs no new images then; `easing` shapes
+   * each travel, which takes `(period - 2 * dwell) / 2`.
+   * Left out, zero, negative or non-finite, it counts as 0. A finite value
+   * at least half the period counts as half: it holds the first end for
+   * half the period and the second for the other half, jumping between
+   * them without travel. Ignored without a positive
+   * `period`, including on a one-shot animation.
+   */
+  readonly dwell?: number | undefined;
   /** How it moves between its ends. Left out, `"linear"`. */
   readonly easing?: Easing | undefined;
   /** From one angle to another, in degrees clockwise, about the centre of the box drawn into. */

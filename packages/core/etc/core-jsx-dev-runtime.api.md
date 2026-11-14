@@ -8,6 +8,7 @@
 export interface AnimateNode {
     readonly children?: readonly Child[];
     readonly duration?: number | undefined;
+    readonly dwell?: number | undefined;
     readonly easing?: Easing | undefined;
     readonly opacity?: readonly [number, number] | undefined;
     readonly period?: number | undefined;
