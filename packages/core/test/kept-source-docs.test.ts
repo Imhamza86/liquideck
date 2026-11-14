@@ -9,6 +9,7 @@
  *
  * @see ../../../docs/research/kept-sources.md §1 (the name's cost) and §3 (what survives what)
  */
+import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -21,6 +22,21 @@ if (source === undefined) throw new Error(`Cannot read ${entry}`);
 const moduleSymbol = checker.getSymbolAtLocation(source);
 if (moduleSymbol === undefined) throw new Error("The entry has no module symbol.");
 const exported = new Map(checker.getExportsOfModule(moduleSymbol).map((symbol) => [symbol.name, symbol]));
+
+/** The patch comment as written, so the documented as-built sketch cannot drift. */
+function patchComment(text: string): string {
+  const declaration = text.indexOf("export interface KeptSource<Data> extends Source<Data> {");
+  const comment = text.indexOf("  /**", declaration);
+  const patch = text.indexOf("  patch(", comment);
+  if (declaration < 0 || comment < 0 || patch < 0) throw new Error("KeptSource.patch and its doc comment must be present.");
+  return text.slice(comment, patch);
+}
+
+it("keeps the research patch sketch's as-built TSDoc identical to its declaration", () => {
+  const built = readFileSync(new URL("../src/types.ts", import.meta.url), "utf8");
+  const research = readFileSync(new URL("../../../docs/research/kept-sources.md", import.meta.url), "utf8");
+  expect(patchComment(research)).toBe(patchComment(built));
+});
 
 /** The doc comment's text on an export, or on one of its members, with line breaks folded to spaces. */
 function doc(name: string, member?: string): string {

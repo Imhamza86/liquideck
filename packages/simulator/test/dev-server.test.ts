@@ -17,7 +17,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { get } from "node:http";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -45,6 +45,25 @@ async function filesUnder(dir: string): Promise<string[]> {
   }
 }
 
+/** Finds files holding the sentinel, so every surviving file is checked. */
+async function filesHoldingSentinel(files: string[], read: (file: string, encoding: "utf8") => Promise<string> = readFile): Promise<string[]> {
+  const holding: string[] = [];
+  for (const file of files) {
+    let contents: string;
+    try {
+      contents = await read(file, "utf8");
+    } catch (error) {
+      // Vite may replace a cache file after it was listed; only an absent file needs no check.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    if (contents.includes(SENTINEL)) {
+      holding.push(file);
+    }
+  }
+  return holding;
+}
+
 /**
  * A GET sent with headers a browser sets itself, `Host` among them, which
  * `fetch` will not let a caller choose.
@@ -61,6 +80,58 @@ function getAs(address: AddressInfo, path: string, headers: Readonly<Record<stri
     request.on("error", reject);
   });
 }
+
+describe("the written-file secret check", () => {
+  it("ignores a file removed after listing and checks a surviving file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "liquideck-scan-"));
+    try {
+      const removed = join(dir, "removed");
+      const survivor = join(dir, "survivor");
+      await writeFile(removed, "ordinary");
+      await writeFile(survivor, "ordinary");
+      const listed = await filesUnder(dir);
+      await unlink(removed);
+      expect(await filesHoldingSentinel([removed, ...listed.filter((file) => file !== removed)])).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("still finds a sentinel in a surviving file after a listed file disappears", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "liquideck-scan-"));
+    try {
+      const removed = join(dir, "removed");
+      const survivor = join(dir, "survivor");
+      await writeFile(removed, "ordinary");
+      await writeFile(survivor, SENTINEL);
+      const listed = await filesUnder(dir);
+      await unlink(removed);
+      expect(await filesHoldingSentinel([removed, ...listed.filter((file) => file !== removed)])).toEqual([survivor]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("propagates other read errors after a listed file disappears", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "liquideck-scan-"));
+    try {
+      const removed = join(dir, "removed");
+      const survivor = join(dir, "survivor");
+      await writeFile(removed, "ordinary");
+      await writeFile(survivor, "ordinary");
+      const listed = await filesUnder(dir);
+      await unlink(removed);
+      const denied = Object.assign(new Error("read denied"), { code: "EACCES" });
+      const read = async (file: string, encoding: "utf8"): Promise<string> => {
+        if (file === survivor) throw denied;
+        return readFile(file, encoding);
+      };
+      await expect(filesHoldingSentinel([removed, ...listed.filter((file) => file !== removed)], read)).rejects.toBe(denied);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("the dev server", () => {
   it("listens on loopback only and writes no secret's value into anything it serves or stores", async () => {
@@ -86,12 +157,7 @@ describe("the dev server", () => {
     }
 
     const written = [...(await filesUnder(project)), ...(await filesUnder(server.config.root)), ...(await filesUnder(server.config.cacheDir))];
-    const holding: string[] = [];
-    for (const file of written) {
-      if ((await readFile(file, "utf8")).includes(SENTINEL)) {
-        holding.push(file);
-      }
-    }
+    const holding = await filesHoldingSentinel(written);
     await rm(project, { recursive: true, force: true });
     expect(served.join("\n")).not.toContain(SENTINEL);
     expect(holding).toEqual([]);

@@ -273,11 +273,35 @@ export interface KeptSource<Data> extends Source<Data> {
   /**
    * What an action changes this kept source to. The deck writes the change
    * when it performs the action, at the press, before the run starts. It
-   * takes the change back, writing the value from before the press, if the
-   * run fails or is superseded in an exclusive group before the run has
-   * written this kept source itself, unless something else wrote it in
-   * the meantime. Until then, readings are `expected`. Nothing is taken
-   * back when the deck stops.
+   * takes the change back if the run fails or is superseded in an exclusive
+   * group before the run has written this kept source itself. Each
+   * top-level field whose value changed at the press is
+   * restored to its value before the press only if its current value deeply
+   * equals what the press wrote. Unchanged fields and fields now holding
+   * another value stay as they are. Nested objects are compared and restored
+   * whole, without merging; dates compare by time and arrays by elements.
+   * A later write of an equal value still allows restoration. The deck sees
+   * values, not which fields a change intended to set: even an unrelated
+   * patch can carry forward the same value. An earlier failed `end` can
+   * therefore restore `ended: false` after a second `end` worked. Kept data
+   * is never fetched again to correct this. Put actions writing the same
+   * field in one exclusive group when a later press should replace the
+   * earlier run, including repeated `end` or different actions such as `end`
+   * and `finish`. The next group press aborts the earlier run and takes its
+   * press back before writing its own change. Keep unrelated actions, such
+   * as `annotate` changing `extra`, outside that group.
+   *
+   * Kept records, including nested records and list items, must be ordinary
+   * or null-prototype objects with enumerable string data fields. Lists
+   * are dense and use the built-in Array prototype; Dates use the built-in
+   * Date prototype without attached fields. Class instances, accessors,
+   * symbol keys and list holes are refused before conversion.
+   * Frozen data fields are allowed. Date fields remain Dates. Numeric zero
+   * is held as positive zero, as JSON writes it. Proxy wrappers are
+   * unsupported: their traps run during checking and storage, so the
+   * checked values cannot be guaranteed.
+   * Until the run works, fails, is superseded or writes this source,
+   * readings are `expected`. Nothing is taken back when the deck stops.
    *
    * @example
    * ```ts
@@ -288,7 +312,8 @@ export interface KeptSource<Data> extends Source<Data> {
    * });
    * ```
    *
-   * If `change` throws or returns data outside the shape, the press is not
+   * If `change` throws or returns data outside the shape or plain-data
+   * rule, the press is not
    * performed: nothing is kept, no run starts, and the deck logs
    * `<action> was not performed: <kept source>: <why>`.
    *

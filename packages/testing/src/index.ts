@@ -23,8 +23,15 @@
  * The test deck holds each kept source in memory, starting it at its
  * `initial`, or at what the test serves it from the start. A press's change
  * to a kept source is kept at the press, as on the device, and taken back
- * when the test fails the run. Keeping it is the deck's job, not the
- * world's, so the test deck still runs no action of the deck's. Two things
+ * when the test fails the run: changed top-level fields still deeply equal
+ * to what the press wrote are restored, leaving other fields alone. Nested
+ * objects are restored whole; a later equal-value write still allows
+ * restoration. Kept data follows core's plain-data rule, including dense
+ * ordinary lists, built-in Dates and inert string data fields. Starting
+ * data is checked before conversion too: an invalid value starts from the
+ * source's initial data and logs why, rather than being flattened to fit.
+ * A run's own write ends its take-back. Keeping it is the deck's job,
+ * not the world's, so the test deck still runs no action of the deck's. Two things
  * differ from a polled source. `serve` on a kept source the deck has read
  * is a write through the deck's own `write`, made by a stand-in action
  * the test deck performs and never records in `fired`, so ordering, a
@@ -98,6 +105,8 @@ export interface Serving<Data> {
    * What the source's fetches answer from the start, data outside its
    * shape answering as a failed fetch; for a kept source, what is kept at
    * the start, data outside its shape starting it from `initial`, logged.
+   * Kept starting data is checked against the plain-data rule before any
+   * storage conversion, so invalid class instances are not flattened.
    */
   readonly data: Data;
 }
@@ -106,6 +115,9 @@ export interface Serving<Data> {
  * Pair a polled source with the data its fetches answer from the start, or
  * a kept source with what is kept when the deck starts, as after a restart
  * mid-timer. A kept source left out starts at its `initial`.
+ * Served kept data must follow the same plain-data rule as `initial`;
+ * invalid data starts that source at `initial` and logs the refusal when
+ * the deck first reads it.
  *
  * @example
  * ```ts
@@ -413,9 +425,14 @@ export interface TestDeck {
   perform(effects: Effects): Promise<void>;
   /**
    * The oldest open run of this action fails. Its expected change to a polled
-   * source or feed drops, and its change to a kept source is taken back, as
-   * on the device, unless something else wrote that source since. The
-   * follow-on its `Do` was given (`whenWorked`) is dropped unperformed,
+   * source or feed drops. For a kept source the run has not itself written,
+   * changed top-level fields still deeply equal to what its press wrote are
+   * restored to their values before the press, leaving other fields alone.
+   * Nested objects are restored whole, and a later equal-value write still
+   * allows restoration. Kept records are plain objects, with Date fields
+   * compared by time and arrays by their elements, as on the device.
+   * The follow-on its `Do` was
+   * given (`whenWorked`) is dropped unperformed,
    * and the deck logs `<action> failed: <message>`. A run the deck aborted
    * (superseded in an exclusive group) is not open, so it is passed over.
    *
@@ -640,8 +657,10 @@ class RecordingWorld implements World {
     this.asked += 1;
     const answers = this.answersFor(source);
     if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
-    // What a world keeps is plain JSON: dates as ISO strings, an undefined field left out.
-    return Promise.resolve(answers.served && answers.data !== undefined ? (JSON.parse(JSON.stringify(answers.data)) as unknown) : undefined);
+    // The core decoder validates served values before converting Dates
+    // and omitted optionals to storage form; conversion here would hide
+    // invalid class instances, accessors or sparse lists from that check.
+    return Promise.resolve(answers.served ? answers.data : undefined);
   }
 
   keep(source: KeptSource<unknown>, data: unknown): Promise<void> {
