@@ -54,6 +54,7 @@ it("excludes the compiler from the app entry dependency graph", async () => {
   expect(compilerInputs(Object.keys(graph.metafile.inputs))).toEqual([]);
 });
 
+/** A fresh packed shell includes deck analysis, description and artifact graph checks, so construction has its own budget. */
 it("excludes the compiler from the actual packed shell and its dependency graph", async () => {
   const scratch = fileURLToPath(new URL("../../../../scratch/", import.meta.url)); await mkdir(scratch, { recursive: true });
   const root = await mkdtemp(join(scratch, "compiler-start-")); cleanup.push(root);
@@ -74,7 +75,7 @@ it("excludes the compiler from the actual packed shell and its dependency graph"
   await appendFile(join(result.stageDir, "bin/plugin.js"), '\nimport "typescript";\n');
   const changed = await build({ entryPoints: [join(result.stageDir, "bin/plugin.js")], bundle: true, platform: "node", format: "esm", write: false, metafile: true });
   expect(compilerInputs(Object.keys(changed.metafile.inputs)).length).toBeGreaterThan(0);
-});
+}, 15_000);
 
 it("detects an eager compiler import in both an import process and a bundle", async () => {
   const scratch = fileURLToPath(new URL("../../../../scratch/", import.meta.url)); await mkdir(scratch, { recursive: true });

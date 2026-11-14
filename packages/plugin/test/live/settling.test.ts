@@ -118,8 +118,8 @@ async function pruningReceipt(name: string, p: Awaited<ReturnType<typeof install
 }
 
 /** Poll only for observable I/O completion, with a real upper bound independent of the fake grace clock. */
-async function until(assertion: () => void | Promise<void>): Promise<void> {
-  const deadline = nativeNow() + 2_000;
+async function until(assertion: () => void | Promise<void>, timeoutMs = 2_000): Promise<void> {
+  const deadline = nativeNow() + timeoutMs;
   for (;;) {
     try { await assertion(); return; }
     catch (error) {
@@ -173,7 +173,10 @@ async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string
   await writeFile(p.module, deckSource(label, kind));
   const pushing = pushCommand(p);
   cleanup.push(() => pushing);
-  await until(() => { expect(observations.workers.some(worker => produced(worker, `${label}0`))).toBe(true); });
+  // A fresh CLI push builds and analyzes the deck before this native worker
+  // can produce output. Its construction budget is separate from the frozen
+  // retirement clock and the default two-second outcome waits.
+  await until(() => { expect(observations.workers.some(worker => produced(worker, `${label}0`))).toBe(true); }, 15_000);
   await vi.advanceTimersByTimeAsync(5);
   const result = await pushing;
   expect(result.code).toBe(0);
@@ -186,13 +189,15 @@ async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string
 /** Pointer and request publication are independent of activation while a predecessor is settling. */
 async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previous: string): Promise<string> {
   let selected: string | undefined;
+  // Selection is published only after the new CLI build and read analysis;
+  // it is not an acknowledgement or execution-settlement deadline.
   await until(async () => {
     selected = await readCurrent(p.original.folder);
     expect(selected).not.toBe(previous);
     expect(selected).toBeDefined();
     const request = await readJson<{ readonly id: string }>(join(p.original.folder, "request.json"));
     expect(request?.id).toBe(selected);
-  });
+  }, 15_000);
   if (selected === undefined) throw new Error("A pending push must publish its selection.");
   return selected;
 }

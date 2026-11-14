@@ -1274,6 +1274,10 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
   p.onSliceImage(slot => hold(slot, "slice"));
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   cleanup.push(async () => { collecting = false; for (const entry of held) entry.gate.release(); await pushed; });
+  // The native CLI builds, analyzes and describes a fresh candidate before
+  // producing its first frame. Construction has its own budget; the unchanged
+  // admission bound below still detects a stalled queue once output exists.
+  await expect.poll(() => produced, { timeout: 15_000 }).toBeGreaterThan(0);
   // No SDK acknowledgement has been released. Queue admission must not be
   // serialized behind those results, nor may pacing be bypassed to finish.
   await expect.poll(() => held.length, { timeout: 2_000 }).toBe(42);
