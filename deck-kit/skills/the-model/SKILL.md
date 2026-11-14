@@ -508,7 +508,7 @@ refused because that save and read cannot preserve them. If
 and `KeptSource.patch` doc comments in the installed `@liquideck/core`
 declarations give the complete data rules.
 
-For a kept source `{ ended: false, extra: 0 }`, `end` sets `ended: true` and
+For a kept source whose data is `{ ended: false, extra: 0 }`, `end` sets `ended: true` and
 `annotate` sets `extra: 7` with `{ ...data, extra: 7 }`. The expected change
 is kept at the press. If the run fails, or a later run of its exclusive
 group aborts it, before it writes that source itself, the deck restores the
@@ -519,8 +519,9 @@ that ends its own take-back of the source.
 
 A later equal value can still be undone: if a second `end` works and the
 first then fails, `ended` returns to `false` although the world is ended.
-The annotation's `{ ...data, extra: 7 }` carries `ended: true` forward;
-that unchanged value cannot distinguish an annotation from another `end`.
+While the first `end` is open, a second `end` leaves `ended: true`
+unchanged, as does an annotation using `{ ...data, extra: 7 }`. The deck
+cannot distinguish those equal values.
 Nothing fetches kept data to correct it.
 
 Put actions that can set the same top-level field in one exclusive group
@@ -529,6 +530,8 @@ different actions such as `end` and `finish`. This cancels the earlier run:
 every later group press aborts it and takes its change back before applying
 the replacement. Leave `annotate` outside that group; grouping it would
 make an annotation abort `end` and take back the change to `ended` too.
+If the earlier run must finish, leave the actions ungrouped and accept that
+a late failure can undo a later equal write.
 
 Restoring flat fields separately can combine values no press produced.
 That is useful for independent facts. For one fact whose parts must stay

@@ -37,7 +37,7 @@ The short answer:
   back if the run fails or is superseded before writing the kept source
   itself. A run writes mid-run, with values only it knows, through its
   context's `write`, and reads through `read`.
-- **All six of 032's records fit** with no loss of power. What stays in deck
+- **All six of 032's records fit**, with an equal-write limitation for Do Not Disturb (§8). What stays in deck
   code is checking the world: is the `caffeinate` pid alive, has the sun loop
   ticked lately, did Do Not Disturb really turn on.
 
@@ -50,7 +50,7 @@ The short answer:
 | The current surface | `packages/core/etc/core.api.md` (`Source`, `Feed`, `Reading`, `ActionOptions.expect`, `RunContext`, `FetchContext`, `World`), `packages/testing/etc/testing.api.md` (`TestDeck`, `serving`) |
 | How expected changes behave today | `packages/core/src/runtime.ts` (module comment; `supersede`, `failRunWith`, `dropOverlays`) |
 | Where the plugin keeps things today | `packages/plugin/src/live/live-folder.ts`, `build-deck.ts`, `shell.ts`, `pack/pack-deck.ts`; `packages/secrets/src/user-secrets.ts` |
-| The example deck's six records | Run 032 evidence archive: `project/src/sources/{system,focus,govee,mac,audio}.ts` and `project/test/{world,focus.test,govee.test,audio.test}.tsx` |
+| The example deck's six records | Run 032 source and test archive is not published in this revision; the §8 sketches and runtime tests can be inspected here |
 
 ## 1. The name
 
@@ -367,6 +367,15 @@ any nested part then prevents taking back the whole nested value, which
 can leave the failed press's other parts in place. Nesting trades that
 partial persistence for avoiding a mixture produced by separate restores.
 
+That grouping protects `focus`, but not `dndSet.on`: §8's `startFocus`
+and independent `setDnd` both write it. If it starts false, start writes
+true, a separate `setDnd(true)` succeeds, and start then fails, the equal
+value is restored to false even though Do Not Disturb is on. The `mac`
+fallback can therefore report the wrong belief. Grouping the actions would
+also cancel the focus run, and nesting this single field changes nothing.
+The sketch accepts this limitation; a deck requiring that belief to reflect
+successful independent writes needs a different coordination design.
+
 A list is also one top-level value. If one `logCoffee` press appends A and
 another appends B successfully, `rows` now holds both entries. It differs
 from the list the first press set, so failing that press leaves A as well
@@ -500,10 +509,10 @@ log. It establishes that the branch ran and the replacement stayed kept;
 it does not identify the rejection reason.
 
 **Device observations still owed.** A physical replug with `end` still
-open and an annotation saved should retain the worker and avoid a fresh
-kept-file read; failing that run should then show `false 7`. An installation
-through the Stream Deck app should load the restored `work.json` and show
-the same data. These are open lifecycle facts, separate from the software
+open and `extra: 7` saved should leave the kept-file load count unchanged;
+failing the run should then show `false 7`. This checks the replug row in
+§3. An installation through the Stream Deck app should load the restored
+`work.json` and draw the same data, checking the reinstall row. These are open lifecycle facts, separate from the software
 checks and from choosing the field restoration rule.
 
 ## 5. Staleness and failure
@@ -647,7 +656,7 @@ and what stays deck code.
 | Follow-the-sun (`sun.json`) | `sun` `{ on: "boolean", "tickedAt?": "date" }`, off | `setFollowSun` by `expect`; each tick by `write` | Whether the loop is alive: `on && (expected \|\| ticked within 15 min)`, pure on the reading and `view.now` | None |
 | Lights-off timer (`lights-timer.json`) | `lightsTimer` `{ "offAt?": "date" }`, `undefined` | `setLightsTimer` and `cancelLightsTimer` by `expect` | Whether it is still set: `offAt > now`, pure | None |
 | Which `caffeinate` is the deck's (`awake.json`) | `awakeProcess` `{ "pid?": "integer", "endsAt?": "date" }`, both `undefined` | `keepAwake` and `stopAwake` by `write`, since the pid exists only after the spawn | The `awake` polled source: its fetch reads `awakeProcess` and asks `ps` whether the pid is a live `caffeinate` | None |
-| Believed Do Not Disturb (`dnd.json`) | `dndSet` `{ "on?": "boolean" }`, `undefined` | `setDnd` by `expect`, taken back if the Shortcut fails | `mac`'s fetch: the Assertions file first, then `read(dndSet)` | None |
+| Believed Do Not Disturb (`dnd.json`) | `dndSet` `{ "on?": "boolean" }`, `undefined` | `setDnd` and `startFocus` by `expect` | `mac`'s fetch: the Assertions file first, then `read(dndSet)` | A failed start can undo a successful equal independent `setDnd` write; the fallback can be wrong (§4) |
 | Mic level to restore (`mic.json`) | `micLevel` `{ "level?": "integer" }`, `undefined` | Mute, by `write` of the level the run just read from the system | Mute reads the system level; unmute reads `read(micLevel)` with the 75 default; `micTurn` keeps runs in order | None |
 
 What each needs, in turn:
@@ -754,7 +763,7 @@ async function setMicMuted(muted: boolean, { read, write }: Pick<RunContext<neve
 }
 ```
 
-**Summary.** All six fit without loss. The estimate in the source-plumbing
+**Summary.** All six fit, subject to the Do Not Disturb equal-write loss described above. The estimate in the source-plumbing
 research (about 80 lines: 44 R source lines, four cadences, about four seam
 fields, `expectRecord` and about 26 test stand-in lines) holds, less about
 three lines for the empty runs. The design also removes three wall-clock reads
