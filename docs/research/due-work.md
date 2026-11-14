@@ -52,11 +52,48 @@ revision.
 | Attempt `packages/core/src/runtime.ts:1652`, `:1716`, `:1901`, `:2187`, `:2193`, `:2367`                          | Obsolete data-ready starts, blocked-source propagation, interrupted settlement and false partial-work claims explain the required counterexamples.                                                                                                                                                                                |
 | [Owed work](owed-work.md), §§4, 8–9; [reactions](reacting-to-data.md), §§4–5                                      | Due work is a kept obligation at a moment; reactions are ordinary presses on entries. Both share validation and clock/commitment boundaries without sharing input priority.                                                                                                                                                       |
 
-#359's case list and twelve numbered inputs, plus #361, are restated as proving
-cases in §6. #353 at `0624f02`, `dc5b049`, `7644639` and `1e7e1ab` supplies
-previously reproduced undone presses, per-write staleness, self-deadlock, stale
-time, transitive blocking and settlement failures. This design does not execute
-that branch again.
+### Ticket questions and cases
+
+#359 asks for five decisions: how to find and handle obligations across a
+restart; whether busy work waits or skips without blocking input or run writes;
+how late planning receives time, logs and guards effects; when a failed end can
+be tried again; and how a press's complete change, including later run writes,
+affects waiting or open work. It describes skipping as current behaviour,
+leaving the choice open rather than asking to preserve it.
+
+Its seven reported cases are:
+
+- Two due actions share a group; parking the second can trap a write awaited by
+  the first. A due continuation behind a press can produce the same cycle.
+- A queued due action delays a press, then loses its moment when that press
+  finally starts and supersedes it.
+- Admitting due work over an open press can restore fields from the press.
+- Comparing intermediate writes can discard work whose final moment is
+  unchanged, or plan the same moment twice after an intermediate reset.
+- A group wait lasting twenty minutes can leave planning with the old time and
+  no indication that the eventual call is late.
+- A source used only in closed container content can remain undiscovered, so
+  its obligation neither runs nor produces a diagnostic (#354).
+- Another source write can erase the record that would have allowed a failed
+  end to be attempted after restart; retry cannot be promised independently of
+  the remaining data.
+
+#361 distinguishes sources used only in closed content from sources used by no
+control at all. It requests mount-time loading of both when they have due work,
+without drawing content, while leaving non-due sources lazy. Its future-record
+cases retain the earlier busy-skip, press-supersession, no-retry and once-only
+rules. Its past-record cases request no action and one source/time diagnostic
+for each of the two hidden-source kinds. It asks for test-deck and emulated-shell
+coverage, with matching API teaching and release records. Loading itself only
+reads data. This proposal keeps that loading boundary, then admits eligible
+past work after loading instead of preserving #361's past-record outcome.
+
+The §6 map covers these cases and additional counterexamples from #353 at
+`0624f02`, `dc5b049`, `7644639` and `1e7e1ab`. Its numbers identify the twelve
+attempt counterexamples, not numbered requirements in the saved #359 text.
+Those attempts reproduced undone presses, per-write staleness, self-deadlock,
+stale time, transitive blocking and settlement failures. This design does not
+execute that branch again.
 
 ## 1. Options and reasons
 
@@ -66,7 +103,7 @@ that branch again.
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Skip whenever group, data or input prevents admission | Smallest design only if it also rejects every due-origin write that would wait. An otherwise healthy timer can remain owed indefinitely.           | Main waiting alternative.                                                                                                                           |
 | Queue due work as ordinary input                      | A waiting continuation can hold its predecessor's write; a due write can block unrelated presses through a source.                                 | Rejected.                                                                                                                                           |
-| Wait outside input order                              | Keeps an obligation live while giving ordinary input precedence. Requires separate cancellable due write requests and whole-change reconciliation. | Recommended. This explicitly overturns the busy-skip behaviour listed as worth keeping in #359: an end should run when the group becomes available. |
+| Wait outside input order                              | Keeps an obligation live while giving ordinary input precedence. Requires separate cancellable due write requests and whole-change reconciliation. | Recommended answer to #359's wait-or-skip question. The end waits for its prerequisites without holding ordinary input or an open run's own writes. |
 | Log past-at-load moments without acting               | Prevents a delayed chime, but also leaves a promised undo undone.                                                                                  | Rejected as the complete restart rule; replaces #361's past-at-load skip.                                                                           |
 | Derive from current kept data after restart           | No durable action queue. A late end can suppress optional effects. It cannot infer whether an interrupted external call completed.                 | Recommended, with §5's interruption policy.                                                                                                         |
 | Persist a separate execution/acknowledgement journal  | More recovery phases, but no atomic transaction with an external service.                                                                          | Deferred.                                                                                                                                           |
@@ -96,6 +133,26 @@ by the [kept-sources hand-over](kept-sources.md#3-where-it-lives) specified here
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Release at commitment; finish only issued saves           | Rejected. Can refuse an accepted snooze, a failure take-back, a completion acknowledgement and a core-queued save. Loading can finish before old work settles, requiring another due readiness gate.                                                                                                         | Shorter kept-data loading, but avoidable lost intent and replay.                                                                                                                          |
 | Release at retirement after a bounded covering-save drain | Required. Accepted ordinary work and already-dispatched due bodies can finish their permitted writes before release. Include queued/coalesced core saves and issued storage operations. A successor kept read therefore also follows predecessor retirement; no due-only settlement latch or receipt exists. | Kept-dependent controls stay loading and presses stay expected through retirement/drain. Commitment, available non-kept reactions and ordinary successor input do not wait for the files. |
+
+A separate choice is whether retirement transfers data as well as file access.
+The alternative under decision in **#369** sends the predecessor's last held
+kept values with their applied revisions. The successor validates them against
+its source shapes, adopts them and saves them; files supply a fallback when no
+usable report arrives. That fallback still needs explicit unknown provenance.
+
+Compared with files-only loading, adopting that final memory value would avoid
+loading an older, still-owed value when the predecessor already holds its
+consumed value. For that path it would remove
+the proven-older hold, the first due-check boundary before rebasing, and the
+press-entry absorption caused by rebuilding a baseline from the older file.
+It would not establish whether an external call completed or make saving
+infallible. Costs include sending plain kept values through the worker protocol,
+checking a new build's shapes, and defining adoption/save failures. Files-only
+loading keeps storage as the value-transfer boundary and avoids that protocol
+payload, at the cost of the revision comparison and recovery machinery in §5.
+It remains this note's working assumption pending #369, not a rejection of the
+value-transfer alternative. #369 must reconcile the affected recovery passages
+if that alternative is selected.
 
 The drain shares the **one-second retirement deadline**, measured from the host's first
 detach request for that predecessor, supplied by PR 365. History waiting, accepted-work
@@ -143,6 +200,9 @@ overwritten. Keep the outstanding native-join result owned across those pushes.
 A confirmed release with settled saves can retain valid provenance even if an
 unrelated termination join times out.
 An issued save cut short or unconfirmed supplies no claimed saved revision.
+The [open hand-over questions](#open-questions) assign B (#367) the outstanding
+repair decision after a late old save and eventual confirmation; treating
+provenance as unknown does not repair overwritten data.
 
 A write from a still-active, already-dispatched due body is allowed during the
 remaining grace if it can apply before release. It has the same non-reserving
@@ -331,7 +391,9 @@ ordering, not preemption of filesystem operations.
    finds. It is not a recurring scheduler that remains live without new input.
    Derive the next moment from the run's `now`, not from the old scheduled
    moment; a body lasting longer than its period can still produce a past
-   next moment and hit this bound.
+   next moment and hit this bound. This rule also suppresses a distinct elapsed
+   item selected from a list, not just a repeated recurrence; that expressiveness
+   limit remains an [implementation-owned question](#open-questions).
 9. **Failure and restart.** Apply the fields contract in §5 to failed or
    superseded runs; do not infer restoration from source write counts. A run's
    own write may already have ended its take-back. There is no same-mount retry.
@@ -719,7 +781,9 @@ The observation that could refine this assumption is to quit the app once with
 a due piece waiting and once with a dispatched end open, then inspect both the
 plugin log and the kept file. It would establish whether a final callback/log
 and pending save actually complete. No slice is gated on that observation, and
-this design performs no hardware experiment.
+this design performs no hardware experiment. Restart and reinstall need their
+own observations; app-quit evidence does not classify their stop paths. Their
+[owned questions](#open-questions) include dispatched ends and saves in flight.
 
 ### Log contract
 
@@ -891,7 +955,7 @@ substitute for an attributed own write and can make the piece stale.
 
 ### Case-to-assertion map
 
-| Case / #359 input                | Proving assertion                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Case / attempt counterexample    | Proving assertion                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | On time, equality and clock jump | No call before 18:30, one at it. Equal-clock data dispatches at event end without another advance. Jump to 18:50 re-plans at the endpoint with one late end and 18:50 context, not an intermediate time. Final stop before event-end dispatch makes no call.                                                                                                                                                                              |
 | Deadlock / 3                     | Same-group `[chime(), end()]` dispatches chime then supersedes it with end; no sibling queues a barrier. A later chime write rejects. For sequencing use `chime().whenWorked(end())`: its awaited write settles before end begins. Repeat a due follow-on waiting behind an ordinary press: the press's writes and later input still progress.                                                                                            |
@@ -1091,6 +1155,22 @@ omission is not detectable, so registration/restart teaching is substantive.
 | dueSources: due-only discovery   | Directly names the mount-loading responsibility and leaves non-due decks unchanged. Adding due requires one list edit and a restart test, including closed content.                                                                                                                                          | Recommended.                                                                  |
 | due: due-only discovery          | Short but too easily confused with the source's obligation callback.                                                                                                                                                                                                                                         | Rejected for the deck member.                                                 |
 
+A different API shape registers a source and its obligation callback together
+at the deck. Each obligation then has one declaration: a source has no `due`
+member that could be omitted from a separate list. The encountered-but-unlisted
+due-source refusal disappears, although an entirely omitted registration still
+needs authoring coverage. Defining the callback after the source also avoids
+the self-inference cycle of an initializer whose actions expect that source.
+
+The cost is moving the obligation away from the source's shape and
+`StateSpec.expires`, and making shared scheduling across decks a registration
+that authors must share or repeat. The two-member recommendation keeps a
+source's scheduling meaning beside its data definition and lets each deck list
+that source directly. It pays for that locality with two edits and a possible
+use-time refusal. The single-registration shape is a live API alternative;
+C1's API review must accept that cost or replace the recommendation, rather
+than treating the naming table as the whole API decision.
+
 Due work relies on the [hand-over dependencies](#hand-over-dependencies),
 which land independently of due API acceptance. C1 uses those existing boundaries
 without adding a due-only host readiness permit or transferring due-attempt
@@ -1265,6 +1345,68 @@ accepted.
    direction for that slice's code review, not a settled extension of the
    three-cause rule above.
 
+4. **Advancing through distinct elapsed obligations — owner: C3, with C1's
+   attempt model and E's teaching.** Rule 8 cannot distinguish another item in
+   a list from a recurrence calculated from an old time. With reminder A at
+   18:30 and B at 18:31, B can pass while A's body is open. Likewise, a mount
+   after both times can select only A. When A settles and exposes B, the
+   current rule consumes B without calling it until another mount.
+
+   Selecting every currently elapsed item in `perform(now)` handles the second
+   case only; an item can still elapse after that plan while its run remains
+   open. A single source can reliably expose one pending moment, or advance to
+   a genuinely future moment after settlement, but the earliest-of-a-list
+   pattern in [owed work](owed-work.md#limits) cannot yet
+   promise each independent reminder during one mount. Decide whether to
+   distinguish independent moments from replay, or retain and teach the loss
+   window with the data writes authors must use. No new discriminator or
+   acknowledgement rule is accepted here. Prove both cases, plus the old-time
+   recurrence loop control, before accepting rule 8.
+
+5. **Restart and reinstall stop semantics — owner: D, using C1/C2 stop controls
+   and B's storage outcomes.** Neither the idle restart rows nor app-quit
+   evidence decides whether either event requests final stop before process
+   loss. Establish the software event path and qualify any device-dependent
+   behaviour before asserting a final-stop interruption line.
+
+   Add the following two cases for each event, retaining the profile identity:
+
+   | State at restart or reinstall                                                       | Required assertions after the event                                                                                                                                                                                                                          |
+   | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | An end was dispatched and remains open; disk holds consumed E or still-owed U       | Record whether final stop ran or the process disappeared. E means no new end on relaunch; U permits one late end. An explicit stop uses the final-stop interruption line; abrupt loss promises no final line. External completion remains uncertain.         |
+   | The end succeeded and an acknowledgement save of E is still in flight over stored U | Control whether U or E reaches disk, then assert the corresponding one late end or no call after relaunch, and the save/stop diagnostics the chosen path actually permits. Do not claim a completed end was interrupted merely because its save was pending. |
+
+   Decide each event separately. If both use abrupt loss, state why these are
+   the app-quit dispatched/save cases; if final stop is requested, prove its
+   logs and save boundary instead of inferring a drain from its name. The
+   table gives conditional assertions, not a selected event classification.
+
+6. **Repair after uncertain writer release — owner: B (#367).** A successor
+   may save a new focus F with a future end while the old worker's release is
+   unconfirmed. An old save can then replace F with E. Restarting from E before
+   F's end forgets the new obligation; a provenance warning alone cannot bring
+   it back. Add a file-backed lifecycle walk in that order, asserting the final
+   record, the relaunch call and the uncertainty diagnostic.
+
+   B must also settle what confirmation of release or termination changes:
+   whether the successor saves its current held values again, what confirms
+   that all old issued writes are finished, and when trustworthy receipts can
+   resume. Confirmation that forbids new saves is not by itself evidence that
+   an already-issued save has finished. Test the repair choice and its failed
+   save control. If confirmation never arrives, describe the continuing
+   overwrite exposure across later pushes and restart; no promise to retain F
+   follows from the present timeout. This is B's release-repair question, not
+   a new due gate or an already chosen resave policy.
+
+7. **Observing lifecycle events on a device — owner: D's lifecycle evidence.**
+   Extend the optional app-quit observation to a plugin restart and a bundle
+   reinstall. For each, observe a waiting piece, a dispatched end, and a pending
+   acknowledgement save; inspect callbacks, final diagnostics and the kept file
+   before and after relaunch. Separate those observations from emulated event
+   tests. Until observed, record restart/reinstall notification and save
+   completion as unknown. Like the existing app-quit observation, this work
+   gates no implementation slice and authorizes no experiment in this round.
+
 ## 10. Open questions and limits
 
 Recommendations below need acceptance before their dependent due slices.
@@ -1273,14 +1415,17 @@ Delivery ownership and ordering remain in the
 reopen those contracts.
 
 1. **Wait versus skip.** Recommend non-reserving waits with explicit overtaking
-   and possible starvation. This rejects #359's busy-skip preference because a
-   promised end should run when its prerequisites become available. C1–E wait
+   and possible starvation. This answers #359's wait-or-skip question in favour
+   of running a promised end when its prerequisites become available. C1–E wait
    on this policy; C2 adds its write capability.
 2. **Due-only discovery and naming.** Recommend dueSources, not complete kept
    membership. Complete membership saves a list edit when due is added later,
    but costs every kept deck and detects no wholly unseen source. Due-only
    discovery requires an explicit registration/restart test when due is added,
-   including closed content. C1 and its teaching wait on this API choice.
+   including closed content. The single deck registration considered in §8
+   removes the double declaration and unlisted-due refusal at the stated cost
+   to source-local teaching and reuse. C1 and its teaching wait on this API
+   choice.
 3. **Past-at-load work / #361.** Recommend late admission from loaded records,
    not #361's log-and-skip outcome: skipping a promised undo leaves it undone.
    Revise #361's past-record outcome and proving tests before it is picked up.
@@ -1309,7 +1454,8 @@ reopen those contracts.
    reached next moment for this mount, but normal late admission on a later
    restart from that record. The asymmetry prevents an in-mount replay loop;
    it does not make a recurring timer self-healing. Teach next-from-run-now and
-   pin both rows in tests. C3–E wait on this choice.
+   pin both rows in tests. The distinct-reminder case is also unresolved: see
+   the C3-owned question above before accepting this limit. C3–E wait on it.
 
 The [hand-over contract](#hand-over-dependencies) fixes the composition for
 C1/C2 and the D/E integration evidence. It does not approve the proposed due
