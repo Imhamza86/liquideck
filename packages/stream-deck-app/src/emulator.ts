@@ -195,8 +195,10 @@ export interface EmulatedAppOptions {
   readonly now?: () => number;
   /**
    * Elapsed time for image backlog and scheduled app answers. Left out,
-   * {@link nativeTimer}. When driving time by hand, give this emulation
-   * the timer used by {@link @liquideck/stream-deck-app#HostOptions.timer} too.
+   * {@link nativeTimer}. A hand-driven app and host share the timer supplied
+   * to {@link @liquideck/stream-deck-app#HostOptions.timer}; independently
+   * advanced clocks make the FIFO age differently from the host's budget,
+   * which can invent over-budget reports or conceal real backlog.
    */
   readonly timer?: Timer;
   /**

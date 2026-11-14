@@ -389,63 +389,37 @@ keys. These forms change no other admission or observation criteria.
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
 
-### Instrument change: 2026-11-12 — scrolling text on keys and slices
+### Instrument change: 2026-11-14 — text choices and scrolling pictures
 
-Core's `Words` and `Lines` now accept `scroll`. `draw-a-key` explains default
-wrapping, a cut when fewer lines are wanted, and scrolling a title that can
-exceed the default wrap. It gives
-the fixed scroll sizes (32, 20 and 14 px on keys; 20 px for slice width),
-2.5 font sizes per second with travel rounded up to the beat, and a
-1.5-second `dwell` at each end. A key label remains fitted; a slice's long
-lines move independently at a shared size. Motion follows the deck clock's
-zero, so a changed title does not restart it. The scrolling examples are
-compiled and tested, and their excerpts are checked verbatim. Tests assert
-complete text and declared motion without advancing the clock or restating
-the computed period; fitting text has no motion.
+`draw-a-key` teaches `scroll` on `Words` for a key and `Lines` for a slice.
+A key's title area determines the choice: the usual still block, a smaller
+`maxLines` block whose visible prefix is sufficient, or one scrolling line
+that eventually exposes every word. Slice guidance separately chooses
+between fitted/cut entries and full text made readable through motion.
+The scroll size is defined as a width-fitting font floor before use;
+width floors are 32, 20 and 14 px for the key sizes and 20 px for a slice,
+whose height can require a smaller shared size. A key label stays fitted
+and never scrolls. Fitting text stays still.
 
-The speed and rest still need tuning from a device check. This change is
-later than whole-deck run 033 and does not apply to it. Historical entries,
-grading rules, sealed inputs and results remain unchanged; no run
-accompanies this change.
+The parts move at 2.5 font sizes a second, round travel to the beat, and
+hold each end for a 1.5-second `dwell`. Lines on a slice move and rest
+independently. A slice sends no new scrolling images only while all its
+moving lines are at rest, unless another change needs a picture. Motion
+uses the deck clock's zero, so changed text can begin partway through its
+cycle. The animation guidance explains `dwell` within the period and the
+end changes when no travel remains.
 
-The label rule is stated once: a key's label stays fitted and never
-scrolls. The motion description names `dwell`. In scrolling text, space,
-tab, line feed, vertical tab, form feed and carriage return collapse before
-fitting, drawing and projection. Other Unicode spaces stay in the drawn
-text; projection trims any remaining whitespace, including non-breaking
-spaces, from the ends. The testing
-guidance explains why a whole parts-picture
-comparison is supplemented by a projection to prove motion, and why a deck
-test need not repeat the period computed from the overflow.
+Whitespace guidance uses `"A\nB"` becoming `"A B"` in the drawing and
+projection, and explains projection trimming at the edges. Tests compare
+whole `Words`/`Lines` pictures and project complete text plus declared
+motion; they need not repeat the part's calculated period. The fitted key
+label makes a key's motion claim specific to its title. A slice projection
+exposes its first animation, so its test proves some line moves without
+identifying every moving line. The example also checks the key's stable
+declaration after time advances. `build-a-key` links to this guidance.
+The three excerpts remain compiled and verbatim-checked.
 
-The guidance distinguishes the default wrap into up to three still lines,
-shrinking to 12 px at normal size, a cut using `maxLines`, and one scrolling
-line when titles can exceed that wrap and must become readable. Its explanation of `dwell` places both dwells
-inside the period, gives the remaining travel time each way, and explains
-the jumps when no travel remains. `build-a-key` links the scrolling-picture
-test guidance, which distinguishes a parts-picture equality from a
-projection proving that the title moves on a key, whose label never scrolls.
-A slice comparison calls `Lines`; its projection lists every line but only
-the first animation, proving that some line moves without identifying it.
-The example makes that whole-slice claim. A deck test proves that something
-on the live slice moves; the part's fitting rule decides which line does,
-and only a line that does not fit moves. The whitespace explanation has
-its own paragraph: XML forbids vertical tabs and form feeds, and motion is
-computed from the drawn line. The link in `build-a-key` follows the
-projection fields and points to this guidance without repeating it.
-
-The example title exceeds the ordinary wrap, and its live still and
-scrolling keys demonstrate the choice. The whitespace paragraph opens with `"A\nB"` becoming `"A B"` in
-the drawing and projection, including explicit projection edge trimming.
-A slice sends no new images from scrolling only when all its independently
-phased lines dwell at once.
-
-### Instrument clarification: 2026-11-13 — scrolling choices and projection
-
-`draw-a-key` now defines the scroll size before its first use and gives a
-separate scroll-or-cut choice for slice lines. Its whitespace guidance
-keeps the drawing/projection example and edge trimming; character details
-and XML constraints remain in core's documentation. The scrolling test's
-name covers both its initial projection and the stable declared picture
-after advancing time. Existing excerpts and historical run results are
-unchanged; this clarification does not accompany a new study run.
+This entry describes the teaching available after run 033. No study or
+new score accompanies it; earlier entries, frozen inputs and results stay
+unchanged. Font appearance, reading speed and rests still need the separate
+device check.

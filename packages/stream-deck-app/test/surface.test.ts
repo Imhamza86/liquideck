@@ -108,6 +108,18 @@ function host(deck: Deck, setup: HostSetup = {}) {
   return { time, app, hosted, logged, fired };
 }
 
+/** An immediate install exposes the first frame's full debt on one shared timer without advancing that clock. */
+function immediateHost(deck: Deck, time: FakeTime, wallNow: () => number = time.now) {
+  const violations: string[] = [];
+  const app = emulateWithInternals({
+    profile: profileLayout(describeDeck(deck)), now: wallNow, timer: time.timer, collapseInstallWait: true,
+    violation: message => { violations.push(message); },
+  });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: wallNow, timer: time.timer });
+  app.install(); time.flush();
+  return { app, hosted, violations };
+}
+
 /** A deck of two pages with the given key at 0,0 on `home`, and a page `away` after it. */
 const oneKey = (control: ReturnType<typeof key>) =>
   defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, control)]), page("away", [at(0, 0, key({ show: () => label("away") }))])] });
@@ -1116,4 +1128,93 @@ it("does not sample a frame while its armed line is exactly one frame ahead", ()
     time.advance(63);
     expect(frames).toHaveBeenCalledTimes(1);
   } finally { frames.mockRestore(); hosted.stop(); }
+});
+
+/** A replug invalidates cached pictures without resetting the host's outstanding image capacity. */
+it("waits for the original frame debt before repainting after a replug at 20 ms", () => {
+  const time = fakeTime();
+  const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => label("home") })), time);
+  try {
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(20);
+    app.replug();
+    time.advance(57);
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(84);
+    expect(violations).toEqual([]);
+  } finally { hosted.stop(); }
+});
+
+/** Capacity uses elapsed time, while a rest and its visible pose still follow forward-only deck time. */
+it.each([-5000, 5000])("keeps deck-clock dwell semantics after a %i ms wall correction at 100 ms", (step) => {
+  const time = fakeTime();
+  let offset = 0;
+  const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("rest")] };
+  const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => tree })), time, () => time.now() + offset);
+  const picture = (): string => {
+    const image = app.imageCommands.at(-1)?.image ?? "";
+    return Buffer.from(image.slice(image.indexOf(",") + 1), "base64").toString("utf8");
+  };
+  try {
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(100);
+    offset = step;
+    if (step < 0) {
+      // The 500 ms deck-time rest ends at elapsed 5,500; its next whole-ms frame is 5,563.
+      time.advance(5462);
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(43);
+      expect(picture()).toContain("translate(-12.6 0)");
+    } else {
+      // The original wake-up at elapsed 500 now observes deck phase 1,500: the far end.
+      time.advance(399);
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(43);
+      expect(picture()).toContain("translate(-100 0)");
+      time.advance(62);
+      expect(app.imageCommands).toHaveLength(43);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(44);
+      expect(picture()).toContain("translate(-87.4 0)");
+    }
+    expect(violations).toEqual([]);
+  } finally { hosted.stop(); }
+});
+
+/** Wall corrections change motion phase, independently of the queue's elapsed-time capacity accounting. */
+it.each([-5000, 5000])("keeps deck-clock travel semantics after a %i ms wall correction at 750 ms", (step) => {
+  const time = fakeTime();
+  let offset = 0;
+  const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("travel")] };
+  const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => tree })), time, () => time.now() + offset);
+  const picture = (): string => {
+    const image = app.imageCommands.at(-1)?.image ?? "";
+    return Buffer.from(image.slice(image.indexOf(",") + 1), "base64").toString("utf8");
+  };
+  try {
+    // Four travelling frames follow the 500 ms rest: 563, 625, 688 and 750.
+    time.advance(750);
+    expect(app.imageCommands).toHaveLength(46);
+    expect(picture()).toContain("translate(-50 0)");
+    offset = step;
+    if (step < 0) {
+      // Core holds its reached clock until wall time catches up; the next new pose is at 5,813.
+      time.advance(5062);
+      expect(app.imageCommands).toHaveLength(46);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(47);
+      expect(picture()).toContain("translate(-62.6 0)");
+    } else {
+      time.advance(62);
+      expect(app.imageCommands).toHaveLength(46);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(47);
+      // The return leg has 187 of its 500 ms left, leaving 37.4 px of translation.
+      expect(picture()).toContain("translate(-37.4 0)");
+    }
+    expect(violations).toEqual([]);
+  } finally { hosted.stop(); }
 });

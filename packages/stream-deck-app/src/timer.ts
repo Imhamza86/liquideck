@@ -6,12 +6,15 @@
  */
 
 /**
- * Elapsed time and callbacks that pace a hosted deck's images. The clock
- * is monotonic; its origin is arbitrary, including before zero. Image pacing measures
- * differences between readings, never their distance from zero. This is
- * elapsed time and scheduling, separate from the deck's wall clock.
+ * One host's elapsed clock and scheduled work: frame wake-ups and image
+ * capacity for the surface, plus install, page and input answers and FIFO
+ * capacity for the emulated app. Deck moments use the separate wall `now`.
  *
- * A hand-driven timer advances this clock when it runs scheduled work.
+ * Readings never decrease within a timer's lifetime. Their starting value
+ * may be negative; consumers compare differences, not distance from zero.
+ * A hand-driven implementation publishes a callback's due reading, or a
+ * later reading, before invoking that callback. That implementation runs
+ * each uncancelled request once, after its requested interval has passed.
  *
  * @public
  */
@@ -22,13 +25,16 @@ export interface Timer {
    */
   readonly elapsed: () => number;
   /**
-   * Request a callback after a delay on this clock. Host timers may call
-   * slightly early or late; a consumer enforcing a deadline checks `elapsed`
-   * again when it wakes.
+   * Request one callback on this elapsed clock, unless it is cancelled.
+   * A hand-driven implementation cannot invoke it before its due reading
+   * and must update `elapsed` before the callback observes time. Native
+   * hosts can instead deliver slightly early or late callbacks.
    *
-   * Delays are finite, from 0 through 2,147,483,647 milliseconds inclusive.
-   * Native hosts can truncate fractions and impose a minimum wait. Round
-   * upward when an early callback would break a deadline.
+   * The caller supplies a finite delay between 0 and 2,147,483,647 ms,
+   * inclusive. This is an input precondition; implementations must support
+   * that interval and have no obligation outside it. A caller protecting
+   * a deadline rounds up and rechecks `elapsed` on waking, since native
+   * hosts may truncate fractions or impose a minimum wait.
    *
    * Cancellation affects only this callback while it is pending. Once it
    * fires or is cancelled, additional cancellation calls change nothing.
@@ -46,6 +52,9 @@ export interface Timer {
  * elapsed milliseconds from `performance.now`, with an arbitrary origin
  * unrelated to wall time. Callbacks use `setTimeout`; cancellation uses
  * `clearTimeout`.
+ * Unsupported delay values are forwarded too, without validation. The
+ * host's `setTimeout` rules can turn them into a minimal wait; in Node,
+ * out-of-range or non-finite delays can therefore fire almost immediately.
  *
  * Its members cannot be replaced, so a caller cannot redirect timing for
  * other callers using the same default.

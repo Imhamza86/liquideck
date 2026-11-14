@@ -21,10 +21,10 @@ on that clock, returning cancellation. The timer's origin is arbitrary; the firs
 owes no image capacity. Omitting `timer` selects `nativeTimer`, whose fixed
 members use `performance.now`, `setTimeout` and `clearTimeout`.
 
-Scrolling sleeps during a dwell and resumes with paced frames. Those waits
-and image-capacity deadlines must survive a correction to wall time, so
-the host needs an elapsed clock paired with its callback scheduler. The
-deck clock still determines motion phase.
+Image-capacity debt now ages on elapsed time for every deck. A backward
+wall-clock correction no longer invents a capacity wait, and a forward
+correction no longer removes capacity still owed. This changes budget
+accounting; motion phase and dwell deadlines still follow deck time.
 
 When driving time by hand, give the host and emulated app the same `timer`
 and advance the deck's wall `now` alongside it. The emulated FIFO previously

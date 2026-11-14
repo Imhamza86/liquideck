@@ -39,7 +39,7 @@ function fixture(origin = 0) {
     alertSlot() { return Promise.resolve(); },
   };
   return {
-    transmission: new Transmission(app, timer), sent, navigation,
+    transmission: new Transmission(app, timer), app, timer, sent, navigation,
     acknowledge(callback: (picture: string) => Promise<void>) { acknowledge = callback; },
     pending: () => timers.size,
     advance(ms: number) {
@@ -163,4 +163,46 @@ it("paces the production transmission default through a wall-clock correction", 
     expect(sent).toEqual(["one", "two"]);
     await second;
   } finally { transmission?.stop(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+/** A replacement worker changes authority without replenishing the installed relay's capacity. */
+it("carries predecessor debt into a new generation's first replay image", async () => {
+  const p = fixture();
+  const held = barrier();
+  p.acknowledge(image => image === "old issued" ? held.ready : Promise.resolve());
+  let generation = "old";
+  const first = p.transmission.send(output("old", "old issued"), () => true);
+  const obsolete = p.transmission.send(output("obsolete", "old queued"), () => generation === "old");
+  generation = "new";
+  const replay = p.transmission.send(output("new", "new replay"), () => generation === "new");
+  try {
+    p.advance(1);
+    expect(p.sent.map(image => image.image)).toEqual(["old issued"]);
+    p.advance(1);
+    expect(p.sent.map(image => image.image)).toEqual(["old issued", "new replay"]);
+    expect(p.sent.at(-1)?.at).toBe(2);
+    await Promise.all([obsolete, replay]);
+    held.release(); await first;
+  } finally { held.release(); p.transmission.stop(); }
+});
+
+/** A fresh process lifetime gets its own origin and capacity; unsent predecessor work is retired. */
+it("starts a fresh relay immediately on its new origin without reviving the closed relay's queued images", async () => {
+  const p = fixture();
+  const held = barrier();
+  p.acknowledge(image => image === "old issued" ? held.ready : Promise.resolve());
+  const first = p.transmission.send(output("old", "old issued"), () => true);
+  const discarded = p.transmission.send(output("unsent", "old queued"), () => true);
+  p.transmission.stop();
+  const fresh = new Transmission(p.app, { ...p.timer, elapsed: () => -5000 + p.timer.elapsed() });
+  try {
+    const replay = fresh.send(output("fresh", "fresh first"), () => true);
+    expect(p.sent.map(image => image.image)).toEqual(["old issued", "fresh first"]);
+    expect(p.sent.at(-1)?.at).toBe(0);
+    await replay;
+    p.advance(100);
+    await discarded;
+    expect(p.sent.map(image => image.image)).toEqual(["old issued", "fresh first"]);
+    held.release(); await first;
+  } finally { held.release(); fresh.stop(); p.transmission.stop(); }
 });

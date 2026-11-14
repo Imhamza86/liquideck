@@ -108,15 +108,22 @@ It caps the size at 40 px for one line, or 30 for several, reduced further
 by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
 
-By default, `Words` wraps a title onto up to three still lines and shrinks
-it down to 12 px at normal size before cutting it. Use `maxLines` for a
-cut when the design calls for fewer lines and the visible words are enough.
-Choose `scroll` when titles can be longer than the default wrap holds and
-the whole title must become readable while the control stays on screen:
-it uses one line. The label beneath `Words` never scrolls and keeps its
-usual fitting. On a slice, pick `scroll` when a line that would still be cut
-at 12 px needs to be read in full; keep the cut when its visible prefix is
-enough. For text drawn with positioned SVG, use `cutLine` as described below.
+For a key, start with the title area the design allows:
+
+- Keep the normal still text block when several lines suit the design;
+  the fitting rules above apply.
+- Set `maxLines` when that block must be smaller and its visible prefix
+  is sufficient.
+- Set `scroll` when the title must occupy one line and every word must
+  become readable, even if another layout could fit it on several lines.
+
+The label beneath `Words` never scrolls and keeps its usual fitting.
+
+For a slice, use ordinary `Lines` when its fitted or cut entries are
+sufficient. Choose `scroll` when a line needs to be read in full through
+motion instead of keeping only the visible prefix.
+
+For text drawn with positioned SVG, use `cutLine` as described below.
 
 With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or

@@ -25,7 +25,7 @@ export interface FakeTime {
   readonly timer: Timer;
   /** How many timers are set and not yet fired or cancelled. */
   readonly pending: () => number;
-  /** Move the clock by `ms`, firing each timer at its moment, oldest moment first. */
+  /** Advance by a finite, nonnegative `ms`, firing due timers in order without undoing a nested advance. */
   advance(ms: number): void;
   /** Fire whatever is due now. */
   flush(): void;
@@ -47,6 +47,7 @@ export function fakeTime(): FakeTime {
   const timers: { at: number; order: number; fire: () => void }[] = [];
 
   const advance = (ms: number): void => {
+    if (!Number.isFinite(ms) || ms < 0) throw new RangeError("Clock advances must be finite and nonnegative.");
     const target = now + ms;
     for (;;) {
       const next = timers.filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at || a.order - b.order)[0];
@@ -55,7 +56,8 @@ export function fakeTime(): FakeTime {
       timers.splice(timers.indexOf(next), 1);
       next.fire();
     }
-    now = target;
+    // A callback may have driven farther than this caller originally asked.
+    now = Math.max(now, target);
   };
 
   const timer: Timer = {
@@ -82,9 +84,10 @@ export function fakeTime(): FakeTime {
 }
 
 /**
- * A whole-millisecond wall clock with Node's timeout rounding: fractional
+ * A native-host test double with whole-millisecond time and Node's timeout rounding: fractional
  * delays truncate and delays below one millisecond wait one millisecond.
- * This exposes early frame draws hidden by a clock with fractional timers.
+ * This deliberately permits the native host's early arrivals rather than
+ * the precise due-time guarantee of the ordinary hand-driven fixture.
  *
  * @returns A hand-driven clock whose elapsed time and timers use whole milliseconds.
  * @internal
@@ -99,7 +102,7 @@ export function nodeTime(): FakeTime {
 }
 
 /**
- * Node-like time whose timeout callbacks observe a wall clock before the
+ * An adversarial native-host test double whose callbacks observe a wall clock before the
  * requested target when the minimum delay permits it. Frame
  * scheduling must retain its armed grid line across that early callback.
  *

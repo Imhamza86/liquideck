@@ -483,3 +483,17 @@ it("reports FIFO delay and its limit without an image timestamp", async () => {
   expect(violations).toHaveLength(1);
   expect(violations[0]).toMatch(/^Over the frame budget: an image would wait 125\.\d{2} ms in the app's FIFO \(limit 125 ms\)\.$/);
 });
+
+/** Replugging reports connectivity; it does not replace the app's existing image queue. */
+it.each(["replug", "restartPlugin"] as const)("retains FIFO debt through %s while images are queued", async (event) => {
+  const violations: string[] = [];
+  const { app, time } = installed(threePages(), { violation: message => { violations.push(message); } });
+  const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+  for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+  expect(violations).toEqual([]);
+  time.advance(20);
+  app[event]();
+  for (let i = 0; i < 42; i += 1) await app.setKeyImage(slot, GOOD_IMAGE);
+  // 84 images cost 155.556 ms. After 20 ms drains, images 79–84 still exceed 125 ms.
+  expect(violations).toHaveLength(6);
+});

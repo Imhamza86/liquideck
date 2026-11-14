@@ -62,7 +62,12 @@ export interface HostOptions {
   readonly now?: () => number;
   /**
    * Elapsed time and frame wake-ups on one timer. Left out, {@link nativeTimer}.
-   * To drive time, pass a hand-driven timer and a wall `now` that moves with it.
+   * When driving time, share this timer with
+   * {@link @liquideck/stream-deck-app#EmulatedAppOptions.timer}. Advance
+   * wall `now` and `elapsed` by equal intervals during ordinary progress;
+   * change only `now` when deliberately modelling a wall-clock correction.
+   * Otherwise frames and their image capacity advance independently, so
+   * frame placement can be early or late relative to the budget.
    */
   readonly timer?: Timer;
 }
