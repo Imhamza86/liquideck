@@ -1,9 +1,10 @@
 /** Shorthand and presence-aware reads expand inert mappings without weakening admission or delivery provenance. */
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { LoadedDeck } from "../fixtures/deck.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
 import * as declaredData from "./whole-deck-data.ts";
 import { entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
@@ -18,19 +19,59 @@ import { decodeValue, encodeValue } from "./wire.ts";
 const CLOCK = { start: new Date(0), report: new Date(0) };
 afterEach(() => { vi.restoreAllMocks(); });
 
-/** Tests own consumer loading; valid handles must precede deliberately invalid declaration edits. */
+/**
+ * Admission-only cases share valid public handles for each source contract.
+ * Each inspection mounts its own recording runtime; mutable source files and
+ * mappings still belong to the individual case. Edited declarations that must
+ * execute are loaded separately by the tests that assert their public behavior.
+ */
+let consumers: Readonly<Record<"default" | "kept" | "optional", LoadedDeck>>;
+/** Baseline consumers stay on disk until their public module handles are no longer needed. */
+const consumerDirectories: string[] = [];
+beforeAll(async () => {
+  const defaults = await expressivenessFixture("default");
+  consumerDirectories.push(defaults.dir);
+  const kept = await expressivenessFixture("kept");
+  consumerDirectories.push(kept.dir);
+  const optional = await optionalFieldData();
+  consumerDirectories.push(optional.dir);
+  consumers = {
+    default: await loadDeck(defaults.project, join(defaults.dir, "baseline.mjs")),
+    kept: await loadDeck(kept.project, join(kept.dir, "baseline.mjs")),
+    optional: await loadDeck(optional.project, join(optional.dir, "optional.mjs")),
+  };
+});
+afterAll(async () => { await Promise.all(consumerDirectories.map((dir) => rm(dir, { recursive: true, force: true }))); });
+
+/** Declaration edits stay private to a case, with valid handles preceding deliberate invalid syntax. */
 async function shorthandFixture(form: "default" | "kept", binding?: string, tail = "", property = "shape,") {
   const fixture = await expressivenessFixture(form);
-  const loaded = await loadDeck(fixture.project, join(fixture.dir, "baseline.mjs"));
-  return { ...await shorthandDeclaration(fixture, form, binding, tail, property), loaded };
+  return { ...await shorthandDeclaration(fixture, form, binding, tail, property), loaded: consumers[form] };
 }
 
-/** Optional report data is authored before the test loads its public consumer. */
+/** Optional mapping edits stay private; the unedited consumer has the same declared source contracts. */
 async function optionalFieldFixture() {
   const fixture = await optionalFieldData();
-  const loaded = await loadDeck(fixture.project, join(fixture.dir, "optional.mjs"));
-  return { ...fixture, loaded };
+  return { ...fixture, loaded: consumers.optional };
 }
+
+describe("fixture isolation", () => {
+  it("keeps declaration files and mapping edits private to each case", async () => {
+    const changed = await shorthandFixture("kept");
+    const untouched = await shorthandFixture("kept");
+    await writeFile(join(changed.project, "src/sources.ts"), "changed declaration");
+    changed.entry["name"] = "changed-name";
+    expect(untouched.entry["name"]).toBe("memory");
+    const admitted = await readWholeDeckMapping(untouched.mappingFile, untouched.project, untouched.loaded);
+    expect(admitted.mapping.sources.find((source) => source.name === "memory")?.initial).toEqual({ count: 0, label: "ready" });
+
+    const changedOptional = await optionalFieldFixture();
+    const untouchedOptional = await optionalFieldFixture();
+    delete changedOptional.fields["album"];
+    expect(untouchedOptional.fields["album"]).toEqual({ op: "optionalRead", path: ["album"] });
+    expect(() => validateWholeDeckMapping(untouchedOptional.raw, untouchedOptional.loaded.sources)).not.toThrow();
+  });
+});
 
 describe("source declaration shorthand", () => {
   it("admits shorthand shape with the framework default cadence", async () => {
