@@ -14,8 +14,9 @@ describe("motion timing", () => {
   it("teaches the moving-control limit and beat fallback", async () => {
     const text = await prose("deck-kit/skills/the-model/SKILL.md");
     expect(text).toMatch(/125 ms/);
-    expect(text).toMatch(/(at most|up to) 33 moving controls.{0,80}16 frames a second/i);
-    expect(text).toMatch(/(more than|above) 33.{0,80}(move|motion).{0,40}beat/i);
+    expect(text).toMatch(/(at most|up to) 33 moving (controls|keys and slices).{0,120}16 frames a second/i);
+    expect(text).toMatch(/(more than 33|with more).{0,80}(move|motion).{0,40}beat/i);
+    expect(text).toMatch(/strip layer counts as six/i);
     expect(text).not.toMatch(/15 frames a second/i);
   });
 });

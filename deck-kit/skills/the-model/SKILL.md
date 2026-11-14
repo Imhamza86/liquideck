@@ -454,8 +454,10 @@ The clock has one time base and two rates:
   event's arrival and an animation's start. Things started close together
   are visibly in step.
 - **The frame tick**, `FRAME_MS`, draws motion between beats. With at most 33
-  moving controls, motion is drawn at 16 frames a second; with more than 33,
-  every moving picture moves on the beat. Only controls whose picture holds a
+  moving keys and slices on the page shown (the image budget,
+  `IMAGES_PER_SECOND`, divided by 16), motion is drawn at 16 frames a second.
+  With more, every moving picture moves on the beat. A moving strip layer
+  counts as six slices. Only controls whose picture holds a
   moving `animate` node are drawn on the frame tick. A picture is sent to the
   device only when it changed.
 
