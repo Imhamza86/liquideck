@@ -1275,7 +1275,7 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   cleanup.push(async () => { collecting = false; for (const entry of held) entry.gate.release(); await pushed; });
   // The native CLI builds, analyzes and describes a fresh candidate before
-  // producing its first frame. Construction has its own budget; the unchanged
+  // producing its first frame. Construction has its own budget; the two-second
   // admission bound below still detects a stalled queue once output exists.
   await expect.poll(() => produced, { timeout: 15_000 }).toBeGreaterThan(0);
   // No SDK acknowledgement has been released. Queue admission must not be
