@@ -282,7 +282,7 @@ it("the refused push's installable can start its intended build after a reinstal
   });
 }, 30_000);
 
-it("drops commands from a detached old worker, even those sent during stop", async () => {
+it("drops commands from a retired old worker, even those sent during stop", async () => {
   const p = await project(async (path) => {
     const original = await readFile(path, "utf8");
     // This deliberately disobedient worker emits an SDK command before its

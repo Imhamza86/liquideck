@@ -11,7 +11,7 @@ clock walks react at their endpoint. Tests record reaction actions in
 `fired`, and the places check keeps reactions beside controls.
 
 Uncommitted mounts draw and discard entries until commitment. A standalone
-commit takes fresh starting points. During a push the predecessor detaches
+commit takes fresh starting points. During a push the predecessor retires
 and supplies its last reaction items and reading times before the successor
 commits. Matching names and read definitions (including their helpers, captured
 constants and source contracts) continue from that history; the branch may
@@ -31,15 +31,15 @@ up or the reaction takes a fresh baseline. Other floors remain across later
 comparisons and pushes. Waiting logs once per reaction and source.
 For a feed, retaining the predecessor's latest event establishes catch-up even
 when the new connection has a shorter history. Fingerprints are memoised and
-computed only when detachment or a report floor needs them.
+computed only when retirement or a report floor needs them.
 UI and kept changes cannot advance another source's reports. A performed entry is included
 in the transferred point even if it used cached auxiliary data after a failed
 refresh. First mounts commit without predecessor history and issue no push
-warning. A failed predecessor and a missing detach reply have distinct reasons.
+warning. A failed predecessor and a missing retire reply have distinct reasons.
 
 The transfer preserves source observation times and the kept revisions each
 reading used. Each owning build advances a kept source's operation counter;
-saves retain the operation they serialized. The separate detach report names
+saves retain the operation they serialized. The separate retire report names
 held and confirmed saved revisions. Before storage receipts are available,
 only an unchanged fully saved value can match a load; other loads have unknown
 provenance. Constructed evidence can establish an older file, which cannot produce a reverse
@@ -71,11 +71,11 @@ changes and failure delivery grant no retry and add no wake.
 Storage/world ports can withdraw retry authority after release or while a
 previous writer is unconfirmed.
 
-Hand-over history is opaque to authors. Only detach produces its nominal token, which hosts forward unchanged.
+Hand-over history is opaque to authors. Only retire produces its nominal token, which hosts forward unchanged.
 Hosts use commitWithoutHistory for an unavailable predecessor, with a named and
-runtime-validated cause. The plain commit method takes only detached history.
+runtime-validated cause. The plain commit method takes only retired history.
 Unrecognised tokens are logged and treated as failed history before commitment. The reply remains eligible until
-the existing detach grace ends, even after the predecessor's runs settle.
+the existing retire grace ends, even after the predecessor's runs settle.
 
 Read analysis loads the pinned TypeScript compiler only during deck builds.
 Analysis failure or an unresolved read leaves the build usable and starts the
@@ -83,9 +83,10 @@ affected reaction fresh with a diagnostic during replacement.
 
 Explicitly requested run results are performed and logged even before
 commitment. The shell accepts the replacement after replay acknowledgement
-and waits for the predecessor's detach reply before enabling its reactions.
-Kept-data ownership transfers separately afterward. Detaching the predecessor disables reactions and `whenWorked`
-follow-ons while already-requested work retains its bounded chance to finish.
+and waits for the predecessor's retire reply before enabling its reactions.
+Kept-data ownership transfers separately afterward. Retiring the predecessor ends new automatic entries. Already admitted work,
+its returned effects and `whenWorked` follow-ons retain their bounded chance
+to finish.
 Withheld navigation and alerts from a retired build return failures and are
 logged, as is input queued for a candidate whose preparation is refused.
 The worker protocol is now 10, requiring a reinstall when updating an installed
@@ -132,3 +133,14 @@ Hosts query retry permission through `World.canRetryLoad` and
 `KeptStore.canRetryLoad`. The query grants another data-load attempt, never a
 retry of failed reaction effects. History and entry behavior are otherwise
 unchanged.
+
+Retirement preserves the follow-ons of work already admitted. A successful run
+can perform both its returned effects and its `whenWorked` set before stop;
+both keep the ordinary refusal and failure logs.
+
+The mounted and hosted lifecycle operation is `retire()`, and the mount's host
+clock is `now`, matching the surface's provider. After an unanswered retirement,
+the plugin joins
+the old worker's termination before starting the new deck's reactions. A late
+history reply cannot reset or commit the new deck again. If termination cannot
+be confirmed, the new automatic entries remain held.

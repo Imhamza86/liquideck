@@ -18,7 +18,7 @@ Read the project:
 - `src/deck.ts`: what sits where and which reactions the deck lists;
 - `test/`: what the authors expected.
 
-Read the declaration files under `node_modules/@liquideck/` when a framework symbol's meaning is not clear from its name. `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` gives the model's rules: who owns each piece of state, how long it lasts, how an expected change shows and drops, and the beat.
+Read the declaration files under `node_modules/@liquideck/` when a framework symbol's meaning is not clear from its name. `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` gives the model's rules: who owns each piece of state, how long it lasts, how an expected change shows and drops, the beat, and the entry and ordering rules for reactions.
 
 ## What you may not do
 

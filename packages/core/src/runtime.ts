@@ -87,11 +87,13 @@ import type { World } from "./world.js";
  */
 export interface MountOptions {
   /**
-   * Timestamp successful reaction and source observations in milliseconds since the epoch.
-   * Defaults to the deck clock. Surfaces handing reactions between mounts
-   * must supply the same clock to both, including asynchronous source reports.
+   * The host wall clock, as epoch milliseconds, shared by mounts that exchange
+   * reaction history. It dates reports arriving between frames; it does not
+   * advance the deck clock or replace the time a view reads. Defaults to the
+   * exact deck clock for a standalone mount. A host passes the same provider
+   * to both builds.
    */
-  readonly readingTime?: () => number;
+  readonly now?: () => number;
   /**
    * The deck clock when the deck mounts. The clock is set to it exactly; a
    * view reads the beat it is in. An expiry or an `after` snaps to the
@@ -115,7 +117,7 @@ export interface MountOptions {
    * `the follow-on of <action>`. Neither is replayed at commitment.
    * Entries observed before commitment are discarded, not deferred. A plain
    * `commit()` takes fresh starting points. During replacement, pass the
-   * predecessor's detached readings to continue matching reactions instead.
+   * predecessor's {@link ReactionHistory} to {@link MountedDeck.commit} for continuity.
    */
   readonly committed?: boolean;
   /**
@@ -212,9 +214,7 @@ export interface MountOptions {
    *
    * - requested effects admitted before commitment:
    *   `the run of <action>: performing requested effects while the deck is uncommitted`,
-   *   or the same message under `the follow-on of <action>`;
-   * - a `whenWorked` follow-on suppressed at detachment:
-   *   `the follow-on of <action>: not performed because the deck detached`.
+   *   or the same message under `the follow-on of <action>`.
    *
    * Left out, the console's error stream.
    */
@@ -331,22 +331,22 @@ export interface MountedDeck {
   /**
    * Start reactions on a deck mounted with {@link MountOptions.committed | committed: false}.
    * Without history, current data establishes starting points and enters nothing.
-   * With detached history, reactions with matching names and reads continue from
+   * With retired history, reactions with matching names and reads continue from
    * their previous items. Comparison waits for newer observations and source data
    * that catches up; incompatible or unavailable history starts fresh and logs why.
    * Required kept data that cannot be loaded continues to withhold entries.
    *
-   * Both mounts must share {@link MountOptions.readingTime}. The host must delay
-   * this deck's kept-data reads until the predecessor's saves finish; detaching
+   * Both mounts must share {@link MountOptions.now}. The host must delay
+   * this deck's kept-data reads until the predecessor's saves finish; retiring
    * the predecessor does not wait for those saves. Requested work follows
    * {@link MountOptions.committed} independently of reaction commitment.
    *
    * History does not restore UI state or the page. A push can still miss or
    * repeat entries; the comparisons, diagnostics and limits are described in
    * {@link https://github.com/mike-north/liquideck/blob/main/docs/research/reacting-to-data.md#push-history-and-its-cost | the push design}.
-   * Already committed, detached or stopped decks ignore this call.
+   * Already committed, retired or stopped decks ignore this call.
    *
-   * @param history - The predecessor's unchanged detached token. Omit at a first
+   * @param history - The predecessor's unchanged retired token. Omit at a first
    * mount or reinstall; use {@link MountedDeck.commitWithoutHistory} for a missing reply.
    */
   commit(history?: ReactionHistory): void;
@@ -354,27 +354,32 @@ export interface MountedDeck {
    * Begin reacting when the predecessor could not supply history. Each reaction
    * establishes a fresh baseline under the named cause, once its reads succeed.
    * Uses the storage precondition of {@link MountedDeck.commit}. Already
-   * committed, detached or stopped mounts ignore this call.
+   * committed, retired or stopped mounts ignore this call.
    * An unknown cause is logged and treated as `failed`.
    *
-   * @param cause - Failed predecessor or unanswered detach request.
+   * A timeout does not end the old deck's authority. The host must retire or
+   * stop that deck before making this call, and ignore any later history reply.
+   * First mounts and reinstalls use {@link MountedDeck.commit} without history.
+   *
+   * @param cause - Failed predecessor or unanswered retirement request.
    */
   commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
-   * Retire reactions and `whenWorked` follow-ons while requested runs and
-   * already admitted presses continue settling. Explicit input is still accepted,
+   * End automatic reaction entries permanently. Already requested runs, their
+   * returned effects and `whenWorked` follow-ons, and admitted presses keep
+   * settling until stop. Explicit input is still accepted,
    * so the surface must stop routing input here and call {@link MountedDeck.stop}
-   * when its grace ends. Suppressed follow-ons are logged.
+   * when its grace ends. The usual refusal and failure logs still apply.
    *
    * The returned token continues reaction history through {@link MountedDeck.commit};
    * it does not preserve UI state, persist anything or wait for saves. The host
    * must finish those saves before allowing the next deck to read kept data.
-   * Detachment is permanent. Repeated calls, including after stop, return the
+   * Retirement is permanent. Repeated calls, including after stop, return the
    * same token, and commitment cannot resume this deck.
    *
    * @returns Opaque history to forward unchanged to the next deck's `commit`.
    */
-  detach(): ReactionHistory;
+  retire(): ReactionHistory;
 
   /**
    * What a key of the page showing shows now.
@@ -1150,13 +1155,13 @@ class Running {
   /** An uncommitted candidate observes data without entering reactions. */
   private committed: boolean;
   /** One surface clock dates observations, even when a world reports between deck ticks. */
-  private readonly readingTime: () => number;
+  private readonly hostNow: () => number;
   /** A retiring deck keeps requested work alive but never starts a new reaction. */
-  private detached = false;
+  private retired = false;
   /** A mount is one owning build, in both browser and worker runtimes. */
   private readonly owner = globalThis.crypto.randomUUID();
-  /** Explicit work may settle later, but the detach reply retains its frontier. */
-  private detachedHistory: ReactionHistory | undefined;
+  /** Explicit work may settle later, but the retire reply retains its frontier. */
+  private retiredHistory: ReactionHistory | undefined;
   /** Loads may finish before or after predecessor evidence arrives at commit. */
   private predecessorKept: ReadonlyMap<string, KeptRevisionReport> | undefined;
   /** Rebind local tokens without retimestamping completed observations. */
@@ -1173,7 +1178,7 @@ class Running {
   private reacting = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
-    this.readingTime = options.readingTime ?? (() => this.clock);
+    this.hostNow = options.now ?? (() => this.clock);
     this.spec = spec;
     this.committed = options.committed !== false;
     const listed = spec.reactions ?? [];
@@ -1382,7 +1387,7 @@ class Running {
       if (at !== undefined && at > this.clock && (next === undefined || at < next)) next = at;
     };
     // A reaction's beat wakes the surface, but is never a step of a clock walk.
-    if (reactionWake && !this.stopped && !this.detached && this.reactions.some((entry) => entry.tracked?.deps.now === true)) consider(this.beat() + BEAT_MS);
+    if (reactionWake && !this.stopped && !this.retired && this.reactions.some((entry) => entry.tracked?.deps.now === true)) consider(this.beat() + BEAT_MS);
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
@@ -1478,7 +1483,7 @@ class Running {
   /** Remember learning separately from changes, including recovery after initial failure. */
   private reported(source: SourceState): void {
     this.retryReports.add(source.source);
-    source.reportedAt = this.readingTime();
+    source.reportedAt = this.hostNow();
     if (sourceInternals(source.source).kind !== "kept") {
       source.report = { value: source.value, feed: sourceInternals(source.source).kind === "feed", digest: undefined, events: undefined };
     }
@@ -1493,7 +1498,7 @@ class Running {
       ? Object.fromEntries(Object.entries(event).filter(([key]) => key !== "at" && key !== "seq")) : event;
   }
 
-  /** Memoise a report's identity only when detachment or a floor needs it. */
+  /** Memoise a report's identity only when retirement or a floor needs it. */
   private fingerprint(report: ReportValue): string {
     if (report.digest === undefined) {
       const value = report.feed && Array.isArray(report.value) ? this.eventValue(report.value.at(-1)) : report.value;
@@ -1535,7 +1540,7 @@ class Running {
     return this.revisionBindings.has(token) ? this.revisionBindings.get(token) : token;
   }
 
-  /** A point carries its reading revisions, never newer detach-time values. */
+  /** A point carries its reading revisions, never newer retire-time values. */
   private point(point: ReactionReading): ReactionReading {
     return { name: point.name, reading: point.reading, item: point.item, at: point.at, sources: point.sources,
       kept: point.kept.map(value => ({ name: value.name, revision: this.keptRevision(value.revision) })) };
@@ -1547,19 +1552,19 @@ class Running {
   }
 
   /** Continue only matching history after the predecessor's observation frontier.
-   * @param history - Unchanged detached token, omitted for a first mount.
+   * @param history - Unchanged retired token, omitted for a first mount.
    * @returns Nothing.
    */
   private commit(history?: ReactionHistory): void {
     this.commitHistory(history);
   }
 
-  /** A host reports a missing predecessor separately from a detached token.
-   * @param cause - Failed predecessor or unanswered detach request.
+  /** A host reports a missing predecessor separately from a retired token.
+   * @param cause - Failed predecessor or unanswered retire request.
    * @returns Nothing.
    */
   private commitWithoutHistory(cause: unknown): void {
-    if (this.stopped || this.detached || this.committed) return;
+    if (this.stopped || this.retired || this.committed) return;
     if (cause !== "failed" && cause !== "timeout") {
       this.log("Unavailable reaction history cause was not recognised; treating it as failed.");
       this.commitHistory(undefined, "failed");
@@ -1569,12 +1574,12 @@ class Running {
   }
 
   /** Validate and install one history boundary before enabling reaction entries.
-   * @param history - Unchanged detached token, if available.
+   * @param history - Unchanged retired token, if available.
    * @param unavailable - Host-reported absence, validated by the boundary method.
    * @returns Nothing.
    */
   private commitHistory(history?: ReactionHistory, unavailable?: ReactionHistoryUnavailableCause): void {
-    if (this.stopped || this.detached || this.committed) return;
+    if (this.stopped || this.retired || this.committed) return;
     const snapshot = history === undefined ? undefined : decodeHistory(history);
     if (history !== undefined && snapshot === undefined) {
       this.log("Reaction history was not recognised; successor reactions are starting fresh.");
@@ -1632,17 +1637,17 @@ class Running {
   }
 
   /** Freeze both eligible points and the independent held/saved source report. */
-  private detach(): ReactionHistory {
-    if (this.detachedHistory !== undefined) return this.detachedHistory;
-    this.detached = true;
-    this.detachedHistory = historyOf({
+  private retire(): ReactionHistory {
+    if (this.retiredHistory !== undefined) return this.retiredHistory;
+    this.retired = true;
+    this.retiredHistory = historyOf({
       reactions: this.reactions.map(({ name, reading }) => ({ name, reading })),
       readings: this.reactions.flatMap(({ last }) => last === undefined ? [] : [{ ...this.point(last),
         sources: last.sources.map(source => ({ name: source.name, at: source.at, digest: source.digest })) }]),
       reports: this.sourceReports(),
       kept: this.keptReports(),
     });
-    return this.detachedHistory;
+    return this.retiredHistory;
   }
 
   /** Forward unresolved source floors even after the inherited reading has been compared. */
@@ -1871,7 +1876,7 @@ class Running {
    * First reports reset only the reactions that read that particular source.
    */
   private readReactions(baseline = false, mounting = false, alreadyEntered?: ReadonlySet<ReactionEntry>, input = false): void {
-    if (this.stopped || this.detached || this.reacting) return;
+    if (this.stopped || this.retired || this.reacting) return;
     this.reacting = true;
     const entered = new Set(alreadyEntered);
     const repeated = new Set<ReactionEntry>();
@@ -1922,7 +1927,7 @@ class Running {
             const hold = this.sourceStates.get(source)?.kept;
             return hold === undefined ? [] : [{ name: source.name, revision: hold.current }];
           });
-          const observed: CandidateReading = { name: entry.name, reading, item, at: this.readingTime(), sources, kept, local: deps.page || deps.states.size > 0, complete: [...deps.sources.keys()].every(source => this.readSucceeded(source)), settled: [...deps.sources.keys()].every(source => this.readSettled(source)) };
+          const observed: CandidateReading = { name: entry.name, reading, item, at: this.hostNow(), sources, kept, local: deps.page || deps.states.size > 0, complete: [...deps.sources.keys()].every(source => this.readSucceeded(source)), settled: [...deps.sources.keys()].every(source => this.readSettled(source)) };
           entry.observed = observed;
           if (this.complete(observed)) entry.completed = observed;
           const inherited = entry.inherited !== undefined;
@@ -2840,8 +2845,9 @@ class Running {
           if (run.status !== "open") { this.notify(); return; }
           this.finishRun(run);
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
-          if (this.detached && run.followOn.length > 0) this.log(`the follow-on of ${run.action}: not performed because the deck detached`);
-          else this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
+          // Follow-ons belong to the work already admitted, just like its
+          // returned effects. Retirement gates new automatic entries only.
+          this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
           this.notify();
         },
         (error: unknown) => {
@@ -3358,7 +3364,7 @@ class Running {
     return {
       commit: (history) => { self.commit(history); },
       commitWithoutHistory: (cause) => { self.commitWithoutHistory(cause); },
-      detach: () => self.detach(),
+      retire: () => self.retire(),
       get clock() {
         return new Date(self.clock);
       },

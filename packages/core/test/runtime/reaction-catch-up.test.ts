@@ -21,11 +21,11 @@ it("ends unconsulted floors when an omitted kept dependency requires a fresh bas
     return view.data(calendar).value?.busy === true ? "busy" : "free";
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "fresh floors", read, enter: mark })] });
-  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, readingTime: () => now }); aw.answer(calendar, { busy: false }); await flush();
+  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now }); aw.answer(calendar, { busy: false }); await flush();
   now += 5_000; const bw = recordingWorld(); const logs: string[] = [];
-  const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, readingTime: () => now, log: line => { logs.push(line); } }); bw.answer(calendar, { busy: false }); await flush();
+  const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } }); bw.answer(calendar, { busy: false }); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(calendar, { busy: true }); await flush();
-  now += 2_000; b.perform(mode.select(1)); b.commit(a.detach()); await flush();
+  now += 2_000; b.perform(mode.select(1)); b.commit(a.retire()); await flush();
   now += 1_000; b.perform(mode.select(2)); await flush();
   expect(logs).toEqual(["the reaction fresh floors: starting fresh on push: a carried kept source is no longer read"]);
   expect(marks(bw)).toEqual(["free"]); a.stop(); b.stop();
@@ -40,7 +40,7 @@ it("preserves a valid token even when JavaScript also supplies an unavailable ca
   const world = recordingWorld(); const logs: string[] = [];
   const b = mountDeck(definition, { at: new Date(T0 + 1_000), committed: false, world: world.world, log: line => { logs.push(line); } });
   // Deliberately violate the typed call contract as an untyped host could.
-  b.commit(...([a.detach(), "timeout"] as unknown as [ReactionHistory])); await flush();
+  b.commit(...([a.retire(), "timeout"] as unknown as [ReactionHistory])); await flush();
   expect(marks(world)).toEqual([1]); expect(logs).toEqual([]); a.stop(); b.stop();
 });
 
@@ -51,11 +51,11 @@ it("forwards an unmet report floor through a second replacement", async () => {
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => `${view.state(dim) ? "dim-" : ""}${view.data(source).value?.busy === true ? "busy" : "free"}`;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "forwarded lights", read, enter: mark })] });
-  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, readingTime: () => now }); aw.answer(source, { busy: false }); await flush();
-  now += 5_000; const bw = recordingWorld(); const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, readingTime: () => now, log: () => undefined }); bw.answer(source, { busy: false }); await flush();
-  now += 5_000; const cw = recordingWorld(); const c = mountDeck(definition, { at: new Date(now), committed: false, world: cw.world, readingTime: () => now, log: () => undefined }); cw.answer(source, { busy: false }); await flush();
+  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now }); aw.answer(source, { busy: false }); await flush();
+  now += 5_000; const bw = recordingWorld(); const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined }); bw.answer(source, { busy: false }); await flush();
+  now += 5_000; const cw = recordingWorld(); const c = mountDeck(definition, { at: new Date(now), committed: false, world: cw.world, now: () => now, log: () => undefined }); cw.answer(source, { busy: false }); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(source, { busy: true }); await flush();
-  now += 2_000; b.commit(a.detach()); now += 2_000; c.commit(structuredClone(b.detach()));
+  now += 2_000; b.commit(a.retire()); now += 2_000; c.commit(structuredClone(b.retire()));
   now += 2_000; c.perform(dim.toggle()); await flush(); expect(marks(cw)).toEqual([]);
   now = T0 + 40_000; c.advanceTo(new Date(now)); cw.answer(source, { busy: true }); await flush();
   expect(marks(cw)).toEqual(["dim-busy"]); a.stop(); b.stop(); c.stop();
@@ -68,16 +68,16 @@ it.each([true, false])("uses equal cached reports during a failed refresh (equal
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => `${view.state(dim) ? "dim-" : ""}${view.data(source).value?.busy === true ? "busy" : "free"}`;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "room lights", read, enter: mark })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, readingTime: () => now });
+  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, now: () => now });
   aWorld.answer(source, { busy: false }); await flush();
   const bWorld = recordingWorld(); const logs: string[] = []; let failing = false;
   now += 5_000;
-  const b = mountDeck(definition, { at: new Date(now), committed: false, world: { ...bWorld.world, fetch: (s, r) => failing ? Promise.reject(new Error("sentinel room offline")) : bWorld.world.fetch(s, r) }, readingTime: () => now, log: line => { logs.push(line); } });
+  const b = mountDeck(definition, { at: new Date(now), committed: false, world: { ...bWorld.world, fetch: (s, r) => failing ? Promise.reject(new Error("sentinel room offline")) : bWorld.world.fetch(s, r) }, now: () => now, log: line => { logs.push(line); } });
   bWorld.answer(source, { busy: false }); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aWorld.answer(source, { busy: !equal }); await flush();
   now = T0 + 35_000; failing = true; b.advanceTo(new Date(now)); await flush();
   expect(logs).toContain("room: sentinel room offline");
-  now += 1_000; b.commit(a.detach()); b.perform(dim.toggle()); await flush();
+  now += 1_000; b.commit(a.retire()); b.perform(dim.toggle()); await flush();
   const waiting = "the reaction room lights: waiting on push: room has not caught up";
   expect(logs.filter(line => line.includes("waiting on push"))).toEqual(equal ? [] : [waiting]);
   expect(marks(bWorld)).toEqual(equal ? ["dim-free"] : []);
@@ -96,10 +96,10 @@ it("retires a met floor before a later backward step of the report clock", async
   const { mark } = defineActions({ mark: action<number>(() => undefined) });
   const read = (view: View) => view.data(source).value?.n;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "clocked", read, enter: mark })] });
-  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, readingTime: () => now });
+  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now });
   aw.answer(source, { n: 0 }); await flush();
-  now += 1_000; const bw = recordingWorld(); const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, readingTime: () => now });
-  bw.answer(source, { n: 0 }); await flush(); b.commit(a.detach());
+  now += 1_000; const bw = recordingWorld(); const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now });
+  bw.answer(source, { n: 0 }); await flush(); b.commit(a.retire());
   now -= 10_000; b.advanceTo(new Date(T0 + 2_000)); bw.answer(source, { n: 1 }); await flush();
   expect(marks(bw)).toEqual([1]); a.stop(); b.stop();
 });
@@ -123,7 +123,7 @@ it("reestablishes a saved root after a successful load following an unproven sav
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "root", read, enter: mark })] });
   const aw = recordingWorld(); aw.failing.save = "sentinel unsaved";
   const a = mountDeck(definition, { at: MONDAY, world: aw.world, log: () => undefined }); await flush(); a.perform(update()); await flush();
-  let history = a.detach();
+  let history = a.retire();
   for (const hop of [1, 2, 3]) {
     const logs: string[] = []; const world = recordingWorld();
     const deck = mountDeck(definition, { at: new Date(T0 + hop * 1_000), committed: false, world: world.world, log: line => { logs.push(line); } }); await flush();
@@ -131,7 +131,7 @@ it("reestablishes a saved root after a successful load following an unproven sav
     deck.commit(history); await flush();
     expect(marks(world)).toEqual(hop === 1 ? [] : [hop === 2 ? 10 : 0]);
     expect(logs.filter(line => line.includes("starting fresh"))).toEqual(hop === 1 ? ["the reaction root: starting fresh on push: its kept revision could not be established"] : []);
-    history = deck.detach();
+    history = deck.retire();
     const report = snapshotOf(history).kept[0]; expect(report?.held).toEqual(report?.saved); expect(report?.held).toBeDefined();
     deck.stop();
   }
@@ -145,18 +145,18 @@ it("waits for a previously read branch source before admitting a resumed mode", 
   const read = (view: View) => { const f = view.data(focus).value; if (f === undefined) return undefined; if (!f.running) return "idle"; const d = view.data(dnd).value; return d === undefined ? undefined : d.on ? "quiet" : "focus"; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus mode", read, enter: item => mark(`${label}:${item}`) })] });
   const oldWorld = recordingWorld();
-  const old = mountDeck(deck("old"), { at: MONDAY, world: oldWorld.world, readingTime: () => now, log: () => undefined });
+  const old = mountDeck(deck("old"), { at: MONDAY, world: oldWorld.world, now: () => now, log: () => undefined });
   oldWorld.answer(focus, { running: true }); await flush(); oldWorld.answer(dnd, { on: false }); await flush(); // Both dependencies contribute to the initial mode.
   now = T0 + 5_000;
   const nextWorld = recordingWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: nextWorld.world, readingTime: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
   nextWorld.answer(focus, { running: true }); await flush(); nextWorld.answer(dnd, { on: false }); await flush(); // This connection still holds the earlier quiet-mode switch.
   now = T0 + 30_000; old.advanceTo(new Date(now));
   oldWorld.answer(dnd, { on: true }); await flush();      // The auxiliary source changes before the selector leaves its branch.
   oldWorld.answer(focus, { running: false }); await flush(); // The final observation no longer consults the auxiliary source.
   now = T0 + 35_000; candidate.advanceTo(new Date(now));
   nextWorld.answer(focus, { running: true }); await flush(); // A newer selector report must not validate the old auxiliary value.
-  now = T0 + 36_000; candidate.commit(old.detach()); await flush();
+  now = T0 + 36_000; candidate.commit(old.retire()); await flush();
   now = T0 + 37_000; nextWorld.answer(dnd, { on: true }); await flush(); // The required auxiliary report finally arrives.
   const performed = marks(oldWorld, nextWorld);
   // Resuming with the old switch value would create an extra entry.
@@ -173,11 +173,11 @@ it.each(["candidate first", "predecessor first", "repeat event"] as const)("comp
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "presence", read, enter: item => mark(`${label}:${item}`) })] });
   const feedWorld = () => { const r = recordingWorld(); const conns: Connection[] = []; const world: World = { ...r.world, connect: (_s, c) => { conns.push(c); return new Promise(() => undefined); } }; return { ...r, world, conns }; };
   const a = feedWorld();
-  const old = mountDeck(deck("old"), { at: MONDAY, world: a.world, readingTime: () => now, log: () => undefined });
+  const old = mountDeck(deck("old"), { at: MONDAY, world: a.world, now: () => now, log: () => undefined });
   await flush();
   now = T0 + 5_000;
   const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: b.world, readingTime: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } });
   await flush();
   // Receipt timestamps and local feed counters do not identify the event data.
   if (order === "predecessor first") {
@@ -187,7 +187,7 @@ it.each(["candidate first", "predecessor first", "repeat event"] as const)("comp
     now = T0 + 10_000; b.conns[0]?.emit({ where: "office" }); await flush();
     now = T0 + 10_001; a.conns[0]?.emit({ where: "office" }); await flush();
   }
-  now = T0 + 12_000; candidate.commit(old.detach()); await flush();
+  now = T0 + 12_000; candidate.commit(old.retire()); await flush();
   now = T0 + 20_000; candidate.perform(dim.toggle()); await flush();
   expect(marks(a, b)).toEqual(["old:office", "new:dim-office"]);
   if (order === "repeat event") { now = T0 + 601_000; b.conns[0]?.emit({ where: "office" }); await flush(); }
@@ -205,18 +205,18 @@ it("retains the inherited point when a failed refresh changes the branch after c
   const read = (view: View) => { const f = view.data(focus); if (f.stale) return "unavailable"; if (f.value === undefined) return undefined; return f.value.running ? String(view.data(dnd).value?.on) : "idle"; };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "stale selector", read, enter: mark })] });
   const aWorld = recordingWorld();
-  const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, readingTime: () => now, log: () => undefined });
+  const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, now: () => now, log: () => undefined });
   aWorld.answer(focus, { running: true }); await flush();
   now = T0 + 5_000;
   let failNext = false;
   const bWorld = recordingWorld(); const logs: string[] = [];
-  const b = mountDeck(definition, { at: new Date(now), committed: false, readingTime: () => now, world: { ...bWorld.world, fetch: (s, r) => failNext ? Promise.reject(new Error("sentinel focus unavailable")) : bWorld.world.fetch(s, r) }, log: line => { logs.push(line); } });
+  const b = mountDeck(definition, { at: new Date(now), committed: false, now: () => now, world: { ...bWorld.world, fetch: (s, r) => failNext ? Promise.reject(new Error("sentinel focus unavailable")) : bWorld.world.fetch(s, r) }, log: line => { logs.push(line); } });
   bWorld.answer(focus, { running: true }); await flush();            // A usable observation has already satisfied the report floor.
   now = T0 + 35_000; failNext = true; b.advanceTo(new Date(now)); await flush(); // Failure changes the branch without supplying baseline data.
-  now = T0 + 36_000; const history=a.detach(); b.commit(history); await flush();
+  now = T0 + 36_000; const history=a.retire(); b.commit(history); await flush();
   // The earlier usable observation cannot license a baseline for this failed branch.
   expect(logs.filter(line => line.includes("starting fresh"))).toEqual([]);
-  expect(snapshotOf(b.detach()).readings).toEqual(snapshotOf(history).readings);
+  expect(snapshotOf(b.retire()).readings).toEqual(snapshotOf(history).readings);
   expect(marks(bWorld)).toEqual([]);
   a.stop(); b.stop();
 });

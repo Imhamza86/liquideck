@@ -53,8 +53,8 @@ export interface HostOptions {
    * {@link @liquideck/core#MountOptions.committed} describes; defaults true.
    * With false it draws on the app's slots, follows page and input events
    * and fetches data. Entries before {@link HostedDeck.commit} are discarded,
-   * not deferred; commitment starts fresh unless given detached predecessor
-   * readings on the shared host clock.
+   * not deferred; commitment starts fresh unless {@link HostedDeck.commit}
+   * receives the preceding host's {@link @liquideck/core#ReactionHistory}.
    * Requested run results follow core's same documented policy.
    */
   readonly committed?: boolean;
@@ -83,14 +83,14 @@ export interface HostOptions {
 
 /**
  * The handle on a deck hosted on the app's slots: commit it if mounted
- * uncommitted, then detach its reactions and observe its open runs before
+ * uncommitted, then retire its reactions and observe its open runs before
  * stopping it.
  *
  * @public
  */
 export interface HostedDeck {
   /**
-   * Enable automatic entries on this app's prepared slots. Uses
+   * Start the hosted deck's reactions, independently of which slots show.
    * {@link @liquideck/core#MountedDeck.commit} for history matching, starting
    * points, storage ordering and repeated-call behavior. Pass both hosts the
    * same {@link HostOptions.now} provider.
@@ -99,20 +99,22 @@ export interface HostedDeck {
    */
   commit(history?: ReactionHistory): void;
   /**
-   * Activate prepared slots after a missing history reply, as
-   * {@link @liquideck/core#MountedDeck.commitWithoutHistory} specifies.
+   * Start reactions after the preceding host failed or did not answer retirement.
+   * Follow {@link @liquideck/core#MountedDeck.commitWithoutHistory}, including
+   * ending the old host's authority before continuing after a timeout.
    *
    * @param cause - Why the preceding host supplied no history.
    */
   commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
-   * Retire automatic entries on these slots while their requested work settles.
+   * End this deck's automatic entries while its admitted work, including
+   * `whenWorked` follow-ons, continues until stop.
    * Stop forwarding input to this host, then stop it at the end of its grace.
-   * {@link @liquideck/core#MountedDeck.detach} owns the history and save-ordering contract.
+   * {@link @liquideck/core#MountedDeck.retire} owns the history and save-ordering contract.
    *
    * @returns The token to forward to the next host's `commit`.
    */
-  detach(): ReactionHistory;
+  retire(): ReactionHistory;
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as
@@ -192,7 +194,7 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
   return {
     commit: (history) => { hosted.commit(history); },
     commitWithoutHistory: (cause) => { hosted.commitWithoutHistory(cause); },
-    detach: () => hosted.detach(),
+    retire: () => hosted.retire(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
   };
@@ -224,7 +226,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   const running = mountDeck(deck, {
     at: new Date(now()),
-    readingTime: now,
+    now,
     world: options.world,
     ...(options.committed === undefined ? {} : { committed: options.committed }),
     log: (line) => { options.log(line); },
@@ -413,7 +415,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   return {
     commit: (history) => { running.commit(history); },
     commitWithoutHistory: (cause) => { running.commitWithoutHistory(cause); },
-    detach: () => running.detach(),
+    retire: () => running.retire(),
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {

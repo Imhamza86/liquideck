@@ -20,19 +20,19 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * An open-run query is ordered behind previously forwarded input on the same
  * port; its id identifies that fresh sample rather than a cached idle report.
  * `hold` hands the committed build the deck's kept-data files, and `release`
- * takes them from its detached predecessor, which answers `released` once its
+ * takes them from its retired predecessor, which answers `released` once its
  * saves under way have finished. `commit` starts the candidate's reactions
- * after the predecessor answers `detach`, independently of that later
- * kept-data hand-over. Detachment retires reactions without aborting explicit
+ * after the predecessor answers `retire`, independently of that later
+ * kept-data hand-over. Retirement retires reactions without aborting explicit
  * work and returns their observations plus the per-source held/saved revision
- * report. The report is a detach-time sample, not a file hand-over receipt;
+ * report. The report is a retire-time sample, not a file hand-over receipt;
  * an outstanding save makes the revision behind a later load unproven.
  * A worker requests each reading time
  * from the host through its shared clock mailbox.
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory | undefined } | { readonly type: "commitWithoutHistory"; readonly cause: ReactionHistoryUnavailableCause } | { readonly type: "detach" | "hold" | "release" | "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory | undefined } | { readonly type: "commitWithoutHistory"; readonly cause: ReactionHistoryUnavailableCause } | { readonly type: "retire" | "hold" | "release" | "stop" };
 /** What the shell starts a deck worker with, as its `workerData`: the profile
  * name the shell checked against the build, which keys the folder the deck's
  * kept data lives in.
@@ -59,7 +59,7 @@ export function isWorkerStart(value: unknown): value is WorkerStart {
 /**
  * Lifecycle answers with no payload: mounted, a replay drawn, the kept-data
  * files let go, and stopped. The shell's void barriers share this list;
- * detached readings have their own payload-bearing reply.
+ * retired readings have their own payload-bearing reply.
  *
  * @internal
  */
@@ -89,7 +89,7 @@ export function isWorkerAnswer(type: string): type is WorkerAnswer {
  *
  * @internal
  */
-export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "time" } | { readonly type: "detached"; readonly history: ReactionHistory } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "time" } | { readonly type: "retired"; readonly history: ReactionHistory } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
 
 /** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
  *

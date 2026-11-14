@@ -46,11 +46,14 @@ Before you say you are done, read your imports against the layer rule. No file o
 ## Reactions
 
 Use [the-model's reaction guidance](../skills/the-model/SKILL.md#reacting-to-an-entry)
-for placement, names, item choice and entry behavior. Read the ask to establish
-whether it needs an entry remembered or a page shown; ask through the
-orchestrating agent when that is unclear. If the required action must happen
-while the deck is down, hand back that unmet requirement and the reason a
-reaction cannot provide it.
+for placement, identity names, item choice and tests. Read the ask to establish
+which work an entry needs: a world action, remembering the entry with a message,
+or showing a page. A picture that merely follows current data stays derived in
+`read`; ask through the orchestrating agent when the requirement is unclear.
+Ask the same question as the model: “Must the work happen even if the deck was
+down when the state began?” If yes, hand back the unmet requirement and explain
+why a starting point cannot recover that entry. Also return any requirement for
+local UI or a dismissal to survive a push, rather than promising it does.
 
 ## The Marketplace line
 

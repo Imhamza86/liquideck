@@ -40,9 +40,9 @@ it.each(["failed","timeout","Timeout",undefined,3])("validates a separate unavai
   deck.stop();
 });
 
-it.each(["committed","detached","stopped"] as const)("ignores unavailable-history calls after %s", terminal=>{
+it.each(["committed","retired","stopped"] as const)("ignores unavailable-history calls after %s", terminal=>{
   const logs:string[]=[];
   const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"terminal",read:()=>1,enter:[]})]}),{at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
-  if(terminal==="committed")deck.commit();else if(terminal==="detached")deck.detach();else deck.stop();
+  if(terminal==="committed")deck.commit();else if(terminal==="retired")deck.retire();else deck.stop();
   deck.commitWithoutHistory("bad" as "failed");expect(logs).toEqual([]);deck.stop();
 });

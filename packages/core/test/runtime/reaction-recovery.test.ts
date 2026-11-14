@@ -26,7 +26,7 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world }); await flush();
   a.perform(quiet()); a.perform(quiet()); a.perform(quiet()); await flush();
   a.perform(start()); a.perform(start()); a.perform(start()); a.perform(start()); await flush();
-  const history = a.detach();
+  const history = a.retire();
   expect(snapshotOf(history).readings[0]?.item).toBe("deep");
   expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(4);
   expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
@@ -46,7 +46,7 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([]);
   expect(aWorld.runs.filter(({ request }) => request.action === "mark").map(({ request }) => request.payload)).toEqual(["deep"]);
   expect(bWorld.runs).toEqual([]);
-  expect(snapshotOf(b.detach()).readings[0]?.item).toBe("deep");
+  expect(snapshotOf(b.retire()).readings[0]?.item).toBe("deep");
   a.stop(); b.stop();
 });
 
@@ -61,7 +61,7 @@ it("waits for a calendar value after a failed first poll before comparing quiet"
   // Load DND independently so the meeting is a real transition, not its first report.
   a.read(dnd); await flush();
   a.advanceTo(later(1_000)); aWorld.answer(calendar, { meeting: true }); await flush();
-  const history = a.detach(); expect(snapshotOf(history).readings[0]?.item).toBe("quiet");
+  const history = a.retire(); expect(snapshotOf(history).readings[0]?.item).toBe("quiet");
   const bWorld = recordingWorld(); const logs: string[] = []; let polls = 0;
   const b = mountDeck(definition, { at: later(2_000), committed: false, world: { ...bWorld.world,
     fetch: () => { polls += 1; return polls === 1 ? Promise.reject(new Error("calendar unavailable")) : Promise.resolve({ meeting: true }); },
@@ -75,7 +75,7 @@ it("waits for a calendar value after a failed first poll before comparing quiet"
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction meetingLights: waiting on push: meetingCalendar has not caught up"]);
   expect(aWorld.runs.map(({ request }) => request.payload)).toEqual(["quiet"]);
   expect(bWorld.runs).toEqual([]);
-  expect(snapshotOf(b.detach()).readings[0]?.item).toBe("quiet");
+  expect(snapshotOf(b.retire()).readings[0]?.item).toBe("quiet");
   a.stop(); b.stop();
 });
 
@@ -97,7 +97,7 @@ it.each([true, false])("does not baseline disk-full recovery after a failed focu
   const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, log: () => undefined }); await flush();
   a.perform(quiet()); a.perform(quiet()); await flush();
   aWorld.failing.save = "disk full"; a.perform(quiet()); a.perform(end()); await flush();
-  const history = a.detach();
+  const history = a.retire();
   expect(snapshotOf(history).readings[0]?.item).toBe("idle");
   expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(0);
   expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.held?.revision).toBe(1);
@@ -138,7 +138,7 @@ it("does not grant retries from successful reports outside the reaction's reads"
   const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, load: () => {
     attempts += 1; return Promise.reject(new Error("kept unavailable"));
   } }, log: () => undefined });
-  b.commit(a.detach()); await flush(); expect(attempts).toBe(1);
+  b.commit(a.retire()); await flush(); expect(attempts).toBe(1);
   bWorld.answer(reports, { n: 1 }); await flush(); expect(attempts).toBe(1);
   b.perform(input.pulse()); await flush(); expect(attempts).toBe(2);
   a.stop(); b.stop();

@@ -190,7 +190,7 @@ it.each(["mounted", "replayed"] as const)("refuses an invalid appearance receive
   await alerted.ready;
   // The refusal must not be hidden behind an earlier fresh success record.
   expect((await readStatus(p.config.folder))?.id).not.toBe(candidateId);
-  // A never-detached predecessor leaves pictures alone. After detachment,
+  // A never-retired predecessor leaves pictures alone. After retirement,
   // restoration redraws its current picture even without candidate exposure.
   expect(p.images).toEqual(phase === "mounted" ? before : [...before, ...before.slice(-1)]);
   releaseAlerts.release();
@@ -783,8 +783,8 @@ it("keeps queued transmission scoped to the visible page and current generation 
   `);
   const nextPush = command(p.root, ["push", p.module, "--out", p.out]);
   await finalEntered.ready;
-  const detachedProduced = produced;
-  await until(() => { expect(produced).toBeGreaterThanOrEqual(detachedProduced + 36); });
+  const retiredProduced = produced;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(retiredProduced + 36); });
   finalHeld.release();
   expect((await nextPush).code).toBe(0);
   for (const slot of away) expect(svg(p.images.findLast(image => image.slot === slot.slot)?.image)).toContain("FINAL");
@@ -943,13 +943,13 @@ async function observePolling(worker: string, label: string): Promise<void> {
       pollPost(message);
       if(message.type==='command' && message.method==='setKeyImage') {
         const picture=Buffer.from(message.args[1].split(',')[1]??'','base64').toString('utf8');
-        if(picture.includes('>7<')) pollPost({type:'log',level:'info',line:'DETACHED_SEVEN_PRODUCED'});
+        if(picture.includes('>7<')) pollPost({type:'log',level:'info',line:'RETIRED_SEVEN_PRODUCED'});
       }
     };
     ${await readFile(worker, "utf8")}`);
 }
 
-it("redraws current predecessor state after detached source completion even when the candidate exposed no SDK picture", async () => {
+it("redraws current predecessor state after retired source completion even when the candidate exposed no SDK picture", async () => {
   const p = await installed(worker => observePolling(worker, "OLD"), root => pollingCounter(root, true));
   const before = [...p.images];
   const counter = join(p.root, "src/keys/counter.tsx");
@@ -961,13 +961,13 @@ it("redraws current predecessor state after detached source completion even when
   const progressed = barrier();
   p.onLog(line => {
     if (line.includes("LIFECYCLE_HELD")) held.release();
-    if (line.includes("DETACHED_SEVEN_PRODUCED")) progressed.release();
+    if (line.includes("RETIRED_SEVEN_PRODUCED")) progressed.release();
   });
   const previousStatus = await readStatus(p.config.folder);
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await held.ready;
   // The predecessor's real fetch completes and its surface caches the new
-  // picture while detached. The shell must discard that obsolete output.
+  // picture while retired. The shell must discard that obsolete output.
   await writeFile(join(p.root, "source-ready"), "ready");
   await progressed.ready;
   expect(p.images).toEqual(before);
@@ -1411,7 +1411,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
     await p.shell.stop();
     terminationSpy.mockRestore();
   });
-  const moved = join(p.root, "detached-live");
+  const moved = join(p.root, "retired-live");
   if (path === "failure") p.events.deviceConnected();
   else await rename(p.config.folder, moved);
   await disposed.ready;
@@ -1434,7 +1434,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
     // CLI request; folder recovery must not be mistaken for join ownership.
     advance(5_000);
   }
-  // A successor can progress while the detached predecessor's native result
+  // A successor can progress while the retired predecessor's native result
   // is still outstanding. Its I/O must not erase that cleanup obligation.
   const counter = join(p.root, "src/keys/counter.tsx");
   await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"SUCCESSOR"+String(taps)'));
@@ -1468,7 +1468,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   expect(outcome).toBe("rejected");
   expect(shutdownError).toBeInstanceOf(AggregateError);
   if (!(shutdownError instanceof AggregateError)) throw new Error("Unsettled cleanup must be reported as incomplete shutdown.");
-  expect(shutdownError.errors.map(String)).toEqual(["Error: The detached deck worker did not terminate within 10 seconds."]);
+  expect(shutdownError.errors.map(String)).toEqual(["Error: The retired deck worker did not terminate within 10 seconds."]);
   expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
   const beforeRelease = [...p.images];
   const logsBeforeRelease = [...p.logs];
@@ -2135,7 +2135,7 @@ it("keeps a deck whose redraw failed after a refused push down when installed sl
   const waits = ownDeadlines(10_000, cleanup);
   const gate = join(p.root, "release-mounted");
   cleanup.push(() => writeFile(gate, "release"));
-  // Holding the candidate's replay means the predecessor is already detached.
+  // Holding the candidate's replay means the predecessor is already retired.
   await holdWorker(join(p.config.folder, candidateId, "worker.js"), "replayed", gate);
   const held = barrier();
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
@@ -2668,7 +2668,7 @@ it("records, logs, reports and retires a deck that crashed during a hand-over wh
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
   await writeCurrent(p.config.folder, candidateId);
   const pushed = await request(p.config.folder, candidateId);
-  // The candidate has mounted, so the accepted deck is detached and awaits
+  // The candidate has mounted, so the accepted deck is retired and awaits
   // restoration; it crashes only now, while it is no longer the active deck.
   await held.ready;
   await crashWhileBusy(p);
@@ -2704,7 +2704,7 @@ it("only logs a deck that crashed during a hand-over whose candidate is then acc
   const written = statusWrites(p.config.folder);
   await writeCurrent(p.config.folder, candidateId);
   const pushed = await request(p.config.folder, candidateId);
-  // The accepted deck crashes while detached, and the candidate then mounts.
+  // The accepted deck crashes while retired, and the candidate then mounts.
   await held.ready;
   await crashWhileBusy(p);
   await writeFile(gate, "release");
@@ -2774,7 +2774,7 @@ it("reports a candidate that crashes while its acceptance is still being answere
   await until(() => { expect(ended).toEqual(expect.arrayContaining([predecessor, candidate])); });
 }, 60_000);
 
-it("reports a restored deck's later crash and keeps it down until a push, after its replacement was refused (restored deck still treated as detached)", async () => {
+it("reports a restored deck's later crash and keeps it down until a push, after its replacement was refused (restored deck still treated as retired)", async () => {
   const p = await installed(crashableWorker);
   const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
   const candidateId = await candidateBuild(p, "CANDIDATE");

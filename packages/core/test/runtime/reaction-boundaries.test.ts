@@ -117,7 +117,7 @@ it("treats NaN as a new item on each tracked read, according to strict equality"
   expect(world.runs.map(({ request }) => request.payload)).toEqual(["NaN", "NaN"]);
 });
 
-it("detaches reactions and whenWorked follow-ons without aborting open work or its serial results", async () => {
+it("retires reactions while admitted work keeps its results and whenWorked follow-ons", async () => {
   const world = recordingWorld();
   const mode = state({ initial: 0, on: { next: (n: number) => n + 1 } });
   const logged: string[] = [];
@@ -126,25 +126,25 @@ it("detaches reactions and whenWorked follow-ons without aborting open work or i
     reactions: [reaction({ read: view => view.state(mode), enter: mark("reaction") })],
   }), { at: MONDAY, world: world.world, log: line => { logged.push(line); } });
   deck.perform(mark("asked").whenWorked(mark("follow-on")));
-  deck.detach();
+  deck.retire();
   expect(world.runs[0]?.request.context.signal.aborted).toBe(false);
   deck.perform(mode.next());
   expect(world.runs.map(({ request }) => request.payload)).toEqual(["asked"]);
   world.runs[0]?.work(mark("serial result")); await flush();
-  expect(world.runs.map(({ request }) => request.payload)).toEqual(["asked", "serial result"]);
-  expect(logged).toContain("the follow-on of mark: not performed because the deck detached");
+  expect(world.runs.map(({ request }) => request.payload)).toEqual(["asked", "serial result", "follow-on"]);
+  expect(logged).toEqual([]);
   deck.commit(); deck.perform(mode.next());
-  expect(world.runs).toHaveLength(2);
+  expect(world.runs).toHaveLength(3);
 });
 
-it("starts an already-admitted press after its kept data loads even when detached", async () => {
+it("starts an already-admitted press after its kept data loads even when retired", async () => {
   const loaded = Promise.withResolvers<unknown>();
   const source = defineKeptSource({ name: "waiting", shape: { n: "integer" }, initial: { n: 0 } });
   const { asked } = defineActions({ asked: action(() => undefined, { expect: () => source.patch(({ n }) => ({ n: n + 1 })) }) });
   const world = recordingWorld();
   const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { at: MONDAY, world: { ...world.world, load: () => loaded.promise } });
   deck.perform([asked(), asked()]);
-  deck.detach();
+  deck.retire();
   expect(world.runs).toEqual([]);
   loaded.resolve({ n: 0 }); await flush();
   expect(world.runs.map(({ request }) => request.action)).toEqual(["asked", "asked"]);

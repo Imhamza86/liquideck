@@ -17,7 +17,11 @@ declare const __LIQUIDECK_REQUIRE_READING_IDENTITY__: boolean;
  * @public
  */
 export interface ReactionSpec<Item extends string | number> {
-  /** The log name; defaults to the source file and line of the `reaction(...)` call. */
+  /**
+   * Identity used both in logs and to match a reaction through a push. Omission
+   * uses the file and line of `reaction(...)`: moving that call starts fresh.
+   * Reactions sharing a name cannot carry history and both start fresh.
+   */
   readonly name?: string;
   /**
    * The current item, tracked like a control's read. Only a change to
@@ -40,7 +44,7 @@ export interface ReactionSpec<Item extends string | number> {
   /**
    * What to perform on a different, defined item, after the effects of
    * whatever changed it. Receives the item and current view as a press does.
-   * Clock walks enter only at their endpoint. An uncommitted or detached
+   * Clock walks enter only at their endpoint. An uncommitted or retired
    * deck does not enter.
    *
    * A refused set performs nothing and logs `the reaction <name>: <why>`.
@@ -111,7 +115,7 @@ export function reactionDefinition(value: Reaction): Definition {
  * or kept source's first successful report is a starting point, not an
  * entry. A source that fails from the start and first answers mid-state
  * also gives a starting point, so nothing fires for it. A push can continue
- * matching reactions from the predecessor's detached readings instead;
+ * matching reactions from the predecessor's {@link ReactionHistory} instead;
  * {@link MountedDeck.commit} describes that hand-over. A feed starts
  * with empty data at its first connection attempt; later emitted events
  * can enter, including after an initial connection failure.
@@ -122,11 +126,10 @@ export function reactionDefinition(value: Reaction): Definition {
  * describes. Failed runs log `<action> failed: <why>`. See {@link ReactionSpec.read} for a throwing
  * read, and {@link ReactionSpec.enter} for effect admission.
  *
- * For continuity on a push, give reactions distinct, stable names and use
- * fixed captures in their reads. Captured values are treated as fixed at
- * declaration. A read that captures a mutable or reassigned binding, an
- * enclosing function's parameter or an unresolved import starts fresh. Later
- * edits to captured objects are not tracked. Source values must stay unchanged.
+ * Choose a distinct, stable name for continuity across pushes. Its item
+ * continues only while the read, its helpers and captured constants keep
+ * their meaning. Captured values are treated as fixed at declaration;
+ * leave source data unchanged. The push design describes unsupported captures.
  *
  * Must the work happen even if the deck was not running when the state
  * began? That requirement is due work. UI that follows
@@ -135,6 +138,7 @@ export function reactionDefinition(value: Reaction): Definition {
  * @example
  * ```tsx
  * export const meetingLights = reaction({
+ *   name: "meeting lights",
  *   read: (view) =>
  *     meetingNow(view.data(calendar).value, view.state(meeting), view.now).on
  *       ? "meeting"

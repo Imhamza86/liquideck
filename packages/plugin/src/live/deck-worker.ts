@@ -1,7 +1,7 @@
 /**
  * One build's entire runtime. Commitment starts the candidate's reactions;
- * detachment retires its predecessor's reactions and whenWorked follow-ons.
- * Already-requested runs and serial results retain their bounded opportunity
+ * retirement ends its predecessor's automatic reaction authority.
+ * Already-requested runs, their results and whenWorked follow-ons retain the opportunity
  * to settle before stop aborts unfinished work and termination reclaims it.
  * The deck's kept sources live in files under the home folder this worker's
  * environment names, keyed by the profile name the shell starts it with; the
@@ -71,9 +71,9 @@ port.on("message", (message: ToWorker) => {
   }
   else if (message.type === "commit") hosted?.commit(message.history);
   else if (message.type === "commitWithoutHistory") hosted?.commitWithoutHistory(message.cause);
-  else if (message.type === "detach") {
+  else if (message.type === "retire") {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its history." });
-    else send({ type: "detached", history: hosted.detach() });
+    else send({ type: "retired", history: hosted.retire() });
   }
   else if (message.type === "hold") kept?.hold();
   else if (message.type === "release") {

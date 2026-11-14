@@ -4,9 +4,10 @@
  * A deck changes the world only by performing an action's run, or by
  * keeping a kept source's data, and hears from it only by fetching a polled
  * source, holding a feed's connection, or reading what a kept source has
- * kept. Those are the whole of a {@link World}, so what a deck does to
- * reality is decided by the world it is mounted with, not by a mode the
- * runtime switches on:
+ * kept. A {@link World} also answers whether its storage owner still permits
+ * another failed load attempt, without doing I/O. These operations decide
+ * what the deck may do to reality; the runtime does not choose a live or
+ * recording mode:
  *
  * - {@link liveWorld} performs runs, fetches and connects for real, reading
  *   the secrets a group or source declares from a secret store, and keeps

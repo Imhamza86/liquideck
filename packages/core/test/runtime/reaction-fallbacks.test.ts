@@ -10,7 +10,7 @@ it.each(["changed", "renamed", "unfinished"] as const)("explains a %s predecesso
   const old = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: [] })] }), { at: MONDAY, world: recordingWorld().world });
   const logs: string[] = [];
   const candidate = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: kind === "renamed" ? "other" : "mode", read: kind === "changed" ? () => 1 : read, enter: [] })] }), { at: later(1_000), committed: false, world: { ...recordingWorld().world, fetch: () => Promise.resolve({ n: 0 }) }, log: line => { logs.push(line); } });
-  candidate.commit(old.detach()); await flush();
+  candidate.commit(old.retire()); await flush();
   const name = kind === "renamed" ? "other" : "mode";
   const reason = kind === "changed" ? "its reading changed" : kind === "renamed" ? "no matching predecessor reaction" : "no completed predecessor reading";
   expect(logs).toEqual([`the reaction ${name}: starting fresh on push: ${reason}`]);
@@ -24,7 +24,7 @@ it.each(["failed", "timeout"] as const)("takes a cold provenance root when prede
   mounted.commitWithoutHistory(unavailable); await flush();
   const reason = unavailable === "failed" ? "the predecessor failed" : "the predecessor did not reply within its grace";
   expect(logs).toEqual([`the reaction fallback: starting fresh on push: ${reason}`]);
-  expect(snapshotOf(mounted.detach()).kept[0]?.held?.revision).toBe(0);
+  expect(snapshotOf(mounted.retire()).kept[0]?.held?.revision).toBe(0);
   mounted.stop();
 });
 
@@ -46,7 +46,7 @@ it.each([
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "shape", read, enter: [] })] });
   const old = mountDeck(definition, { at: MONDAY, world: recordingWorld().world }); await flush(); old.perform(update()); await flush();
-  const snapshot = snapshotOf(old.detach());
+  const snapshot = snapshotOf(old.retire());
   // The older variant is comparator evidence, not a claim about reply-time file contents.
   const history = historyOf({ ...snapshot, kept: snapshot.kept.map(report => report.name !== other.name ? report : cause === "unknown" ? { ...report, saved: undefined } : cause === "older" && report.held !== undefined ? { ...report, held: { ...report.held, revision: 0 }, saved: { ...report.held, revision: 0 } } : report) });
   const logs: string[] = [];
@@ -73,7 +73,7 @@ it.each([
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "causes", read, enter: [] })] });
   const a = mountDeck(definition, { at: MONDAY, world: recordingWorld().world }); await flush(); a.perform(update()); await flush();
-  const snapshot = snapshotOf(a.detach());
+  const snapshot = snapshotOf(a.retire());
   const history = historyOf({ ...snapshot, kept: snapshot.kept.map(report => causeOf(report.name) === "unknown" ? { ...report, saved: undefined } : causeOf(report.name) === "older" && report.held !== undefined ? { ...report, held: { ...report.held, revision: 0 }, saved: { ...report.held, revision: 0 } } : report) });
   const logs: string[] = [];
   const b = mountDeck(definition, { at: later(2_000), committed: false, world: recordingWorld().world, log: line => { logs.push(line); } }); b.commit(history); await flush();

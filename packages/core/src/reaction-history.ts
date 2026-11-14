@@ -4,7 +4,7 @@
 declare const historyBrand: unique symbol;
 
 /**
- * Reaction history for a push, returned by {@link MountedDeck.detach}.
+ * Reaction history for a push, returned by {@link MountedDeck.retire}.
  * Forward it unchanged to {@link MountedDeck.commit}. Structured cloning
  * preserves it across workers. It is opaque and is not a persistence format
  * or author-maintained data.
@@ -17,9 +17,11 @@ export interface ReactionHistory {
 }
 
 /**
- * Why a host could not obtain detached predecessor history.
- * `failed` identifies a failed predecessor; `timeout` identifies an unanswered
- * detach request after its grace.
+ * Why expected history was unavailable. `failed` means the predecessor
+ * failed before answering {@link MountedDeck.retire}; `timeout` means the host
+ * ended its wait. The host owns that deadline and must end the predecessor's
+ * authority before committing another deck. Unknown JavaScript causes are
+ * logged and handled as `failed` by {@link MountedDeck.commitWithoutHistory}.
  *
  * @public
  */
@@ -43,7 +45,7 @@ export interface KeptRevision {
 }
 
 /**
- * Source persistence evidence at detachment, independently of an earlier
+ * Source persistence evidence at retirement, independently of an earlier
  * reaction reading. A fulfilled save names the revision actually serialized,
  * even if memory advanced while it was pending. Pending saves leave the final
  * file revision unproven. This report neither drains saves nor transfers files.
@@ -66,10 +68,10 @@ export interface KeptRevisionReport {
 }
 
 /**
- * A reaction's last eligible observation at detachment. Plain data lets a
+ * A reaction's last eligible observation at retirement. Plain data lets a
  * surface carry entry history between workers without sharing runtime objects.
  * Names and reading identities must both match; timestamps use the common
- * clock supplied through {@link MountOptions.readingTime}.
+ * clock supplied through {@link MountOptions.now}.
  *
  * @internal
  */
@@ -147,7 +149,7 @@ export function decodeHistory(history: unknown): ReactionSnapshot | undefined {
   } catch { return undefined; }
 }
 
-/** Internal tests inspect only tokens already produced by detachment. @internal */
+/** Internal tests inspect only tokens already produced by retirement. @internal */
 export function snapshotOf(history: ReactionHistory): ReactionSnapshot {
   const snapshot = decodeHistory(history);
   if (snapshot === undefined) throw new TypeError("Unrecognised reaction history.");

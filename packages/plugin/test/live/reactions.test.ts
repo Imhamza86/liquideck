@@ -5,6 +5,7 @@
  */
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { emulateStreamDeckApp, profileLayout } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 import { packDeck } from "../../src/pack/pack-deck.js";
@@ -51,6 +52,10 @@ async function until(assertion: () => void | Promise<void>): Promise<void> {
 
 /** Controlled world and worker barriers keep lifecycle tests independent of image timing. */
 interface SourceOptions {
+  /** Model a queued data callback ahead of retirement/stop in an unresponsive predecessor. */
+  readonly lifecycleAfterEntry?: string;
+  /** Deliver an independent feed transition after this file appears. */
+  readonly eventAfter?: string;
   /** Give both builds a page action at the same control. */
   readonly navigation?: boolean;
   /** Source fetches wait until this file exists. */
@@ -65,8 +70,10 @@ interface SourceOptions {
   readonly presses?: boolean;
   /** Requested executions queue behind this file, exposing their retirement grace. */
   readonly finishUntil?: string;
-  /** A faulty predecessor can detach but fail to send its barrier answer. */
-  readonly noDetachReply?: boolean;
+  /** A faulty predecessor can retire but fail to send its barrier answer. */
+  readonly noRetireReply?: boolean;
+  /** Save a withheld real history reply for late-delivery verification. */
+  readonly historyReplyTo?: string;
   /** Use the real source cadence while a controlled host clock drives poll wakeups. */
   readonly cadenceMs?: number;
   /** Change the helper behind an unchanged reaction read wrapper. */
@@ -83,10 +90,10 @@ interface SourceOptions {
   readonly kept?: boolean;
   /** A file-triggered process exit exercises a predecessor failure during preparation. */
   readonly crashWhen?: string;
-  /** Fail precisely while producing the detach reply. */
-  readonly crashDuringDetach?: boolean;
+  /** Fail precisely while producing the retire reply. */
+  readonly crashDuringRetire?: boolean;
   /** Hold a real reply while another push is requested. */
-  readonly detachUntil?: string;
+  readonly retireUntil?: string;
 }
 
 /** Each build records its identity; port receipts acknowledge commit and kept-data ownership separately. */
@@ -94,7 +101,14 @@ function source(label: string, input: string, output: string, options: SourceOpt
   const away = options.navigation === true || options.navigateAfterRun === true ? `, page("away", [at(0, 0, key({
     show: () => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label + " away")}] }),
   }))])` : "";
-  const dataDefinition = options.kept === true
+  const dataDefinition = options.eventAfter !== undefined
+    ? `defineFeed({ name: "mode", shape: { on: "boolean" }, keep: 1, connect: async ({emit}) => {
+      emit({on:false});
+      while (!existsSync(${JSON.stringify(options.eventAfter)})) await new Promise(resolve => setTimeout(resolve, 5));
+      emit({on:true});
+      await new Promise(() => {});
+    } })`
+    : options.kept === true
     ? 'defineKeptSource({ name: "mode", shape: { on: "boolean" }, initial: { on: true } })'
     : `defineSource({ name: "mode", shape: { on: "boolean" }, cadenceMs: ${String(options.cadenceMs ?? 20)}, fetch: async () => {
   while (${JSON.stringify(options.waitFor ?? "")} && !existsSync(${JSON.stringify(options.waitFor ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
@@ -108,8 +122,25 @@ function source(label: string, input: string, output: string, options: SourceOpt
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { parentPort } from "node:worker_threads";
-import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, defineKeptSource, key, page, reaction, showPage, state } from "@liquideck/core";
+import { getEventListeners } from "node:events";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, defineFeed, defineKeptSource, key, page, reaction, showPage, state } from "@liquideck/core";
 if (parentPort) {
+  if (${JSON.stringify(options.lifecycleAfterEntry ?? "")}) {
+    const handlers = getEventListeners(parentPort, "message");
+    for (const handler of handlers) { parentPort.removeListener("message", handler); }
+    parentPort.on("message", message => {
+      const deliver = () => { for (const handler of handlers) handler.call(parentPort, message); };
+      if (message?.type !== "retire" && message?.type !== "stop") { deliver(); return; }
+      console.info("LIFECYCLE-WAIT:" + message.type);
+      // This queued data callback resumes before the lifecycle message.
+      // Native termination can dispose the worker without releasing either.
+      void (async () => {
+        while (!existsSync(${JSON.stringify(options.lifecycleAfterEntry ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+        while (!(await readFile(${JSON.stringify(output)}, "utf8")).includes(${JSON.stringify(label)})) await new Promise(resolve => setTimeout(resolve, 5));
+        deliver();
+      })();
+    });
+  }
   parentPort.on("message", message => {
     if (message.type === "hold") console.info("HOLD:" + ${JSON.stringify(label)});
     if (message.type === "commit" || message.type === "commitWithoutHistory") console.info("COMMIT:" + ${JSON.stringify(label)});
@@ -117,17 +148,21 @@ if (parentPort) {
   });
   const post = parentPort.postMessage.bind(parentPort);
   parentPort.postMessage = message => {
+    if (message.type === "retired" && ${String(options.lifecycleAfterEntry !== undefined)}) console.info("HISTORY-SENT:" + ${JSON.stringify(label)});
     if (message.type === "stopped") console.info("STOP:" + ${JSON.stringify(label)});
-    if (message.type === "detached" && ${String(options.crashDuringDetach === true)}) process.exit(1);
-    if (message.type === "detached" && ${JSON.stringify(options.detachUntil ?? "")}) {
-      console.info("DETACH-WAIT:" + ${JSON.stringify(label)});
+    if (message.type === "retired" && ${String(options.crashDuringRetire === true)}) process.exit(1);
+    if (message.type === "retired" && ${JSON.stringify(options.retireUntil ?? "")}) {
+      console.info("RETIRE-WAIT:" + ${JSON.stringify(label)});
       void (async () => {
-        while (!existsSync(${JSON.stringify(options.detachUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+        while (!existsSync(${JSON.stringify(options.retireUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
         post(message);
       })();
       return;
     }
-    if (message.type === "detached" && ${String(options.noDetachReply === true)}) { console.info("DETACH-WAIT"); return; }
+    if (message.type === "retired" && ${String(options.noRetireReply === true)}) {
+      if (${JSON.stringify(options.historyReplyTo ?? "")}) void writeFile(${JSON.stringify(options.historyReplyTo ?? "")}, JSON.stringify(message.history));
+      console.info("RETIRE-WAIT"); return;
+    }
     if (message.type !== "released" || !${JSON.stringify(options.releaseUntil ?? "")}) return post(message);
     console.info("RELEASE-WAIT:" + ${JSON.stringify(label)});
     void (async () => {
@@ -155,7 +190,7 @@ const { light, asked, finished } = defineActions({
   finished: action(async id => { await appendFile(${JSON.stringify(output)}, "finished:" + ${JSON.stringify(label)} + ":" + id + "\\n"); }),
 });
 let nextId = 0;
-const on = view => ${options.clock === true ? "view.now.getTime() >= 0 && " : ""}${options.invertDerived === true ? "!" : ""}(view.state(manual) || view.data(data).value?.on || false);
+const on = view => ${options.clock === true ? "view.now.getTime() >= 0 && " : ""}${options.invertDerived === true ? "!" : ""}(view.state(manual) || ${options.eventAfter === undefined ? "view.data(data).value?.on" : "view.data(data).value?.at(-1)?.on"} || false);
 const mode = key({
   read: on,
   show: active => ({ type: "text", x: 72, y: 72, children: [${JSON.stringify(label)} + (active ? " on" : " off")] }),
@@ -299,7 +334,7 @@ it.each([["lost", false, false], ["twice", false, false], ["lost", true, false],
   } finally { current.barrier.hold = false; current.barrier.result.resolve(undefined); }
   expect((await pushed).code).toBe(0);
   await until(() => { expect(current.logs).toContain("[info] COMMIT:candidate"); });
-  // A frozen timestamp is not later than the detach snapshot. Drive the
+  // A frozen timestamp is not later than the retire snapshot. Drive the
   // first post-transfer beat before requiring the clock-derived entry.
   now += 125;
   current.app.tap({ row: 0, column: 0 });
@@ -502,11 +537,13 @@ it("logs and rejects navigation requested by serial results after their build re
   vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);
 
-it("starts each successor reaction fresh when its predecessor withholds the detach answer", async () => {
+it("starts each successor reaction fresh when its predecessor withholds the retire answer", async () => {
+  const sends = vi.spyOn(Worker.prototype, "postMessage");
   const p = await project();
+  const replyFile = join(p.root, "late-history.json");
   const finish = join(p.root, "finish-asked");
   let now = Date.UTC(2026, 10, 2, 10, 40);
-  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finish, noDetachReply: true, cadenceMs: 30_000 }));
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finish, noRetireReply: true, historyReplyTo: replyFile, cadenceMs: 30_000 }));
   const current = await start(p, true, () => now);
   current.app.tap({ row: 0, column: 0 });
   await until(() => { expect(current.logs).toContain("[info] QUEUED:0"); });
@@ -518,9 +555,17 @@ it("starts each successor reaction fresh when its predecessor withholds the deta
   holdGrace();
   current.barrier.hold = false; current.barrier.result.resolve(undefined);
   expect((await pushed).code).toBe(0);
-  await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT"); });
+  await until(() => { expect(current.logs).toContain("[info] RETIRE-WAIT"); });
   expect(current.logs).not.toContain("[info] COMMIT:candidate");
   expect(current.logs.filter(line => line.includes("starting fresh"))).toEqual([]);
+  const request = sends.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) =>
+    message !== null && typeof message === "object" && "type" in message && message.type === "retire");
+  const previous = sends.mock.contexts[request];
+  if (!(previous instanceof Worker)) throw new Error("Expected the predecessor retirement request.");
+  // Preserve the shell's receiver so the late queued reply can be delivered
+  // even after native termination has removed the worker's listeners.
+  const receivers = previous.listeners("message");
+  await until(async () => { expect(await readFile(replyFile, "utf8")).not.toBe(""); });
   now += 999;
   await vi.advanceTimersByTimeAsync(999);
   expect(current.logs).not.toContain("[info] COMMIT:candidate");
@@ -531,6 +576,10 @@ it("starts each successor reaction fresh when its predecessor withholds the deta
     expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toEqual(["[warn] the reaction mode: starting fresh on push: the predecessor did not reply within its grace"]);
   });
   expect((await readFile(p.output, "utf8")).split("\n")).not.toContain("candidate");
+  const history: unknown = JSON.parse(await readFile(replyFile, "utf8"));
+  for (const receive of receivers) { Reflect.apply(receive, previous, [{ type: "retired", history }]); }
+  expect(current.logs.filter(line => line === "[info] COMMIT:candidate")).toHaveLength(1);
+  expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toHaveLength(1);
   vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);
 
@@ -576,9 +625,9 @@ it("starts and replaces a polled reading without a push warning", async () => {
   expect(await readFile(p.output, "utf8")).toBe("");
 }, 60_000);
 
-it.each(["preparation", "detach"] as const)("logs a failed predecessor distinctly when it exits during %s", async when => {
+it.each(["preparation", "retire"] as const)("logs a failed predecessor distinctly when it exits during %s", async when => {
   const p = await project(); const crash = join(p.root, "crash-old");
-  await writeFile(p.deckModule, source("old", p.input, p.output, { crashWhen: crash, crashDuringDetach: when === "detach" }));
+  await writeFile(p.deckModule, source("old", p.input, p.output, { crashWhen: crash, crashDuringRetire: when === "retire" }));
   const current = await start(p);
   await writeFile(p.deckModule, source("candidate", p.input, p.output));
   current.barrier.hold = true;
@@ -591,7 +640,7 @@ it.each(["preparation", "detach"] as const)("logs a failed predecessor distinctl
   current.barrier.hold = false; current.barrier.result.resolve(undefined);
   expect((await pushed).code).toBe(0);
   await until(() => { expect(current.logs).toContain("[warn] the reaction mode: starting fresh on push: the predecessor failed"); });
-  expect(current.logs.some(line => line.includes("did not answer detachment within its grace"))).toBe(false);
+  expect(current.logs.some(line => line.includes("did not answer retirement within its grace"))).toBe(false);
   expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toEqual(["[warn] the reaction mode: starting fresh on push: the predecessor failed"]);
   expect(await readFile(p.output, "utf8")).toBe("");
   await writeFile(p.input, '{"on":false}'); await until(() => { expect(current.shows("candidate off")).toBe(true); });
@@ -600,10 +649,10 @@ it.each(["preparation", "detach"] as const)("logs a failed predecessor distinctl
 
 
 it("serializes two pushes behind the predecessor reply and carries the intermediate entry", async () => {
-  const p = await project(); const gate = join(p.root, "detach-ready");
+  const p = await project(); const gate = join(p.root, "retire-ready");
   let now = Date.UTC(2026, 10, 2, 10, 40);
   await writeFile(p.input, '{"on":false}');
-  await writeFile(p.deckModule, source("old", p.input, p.output, { cadenceMs: 30_000, detachUntil: gate }));
+  await writeFile(p.deckModule, source("old", p.input, p.output, { cadenceMs: 30_000, retireUntil: gate }));
   const current = await start(p, true, () => now, "old off");
   await writeFile(p.input, '{"on":true}'); now += 20_000;
   await writeFile(p.deckModule, source("middle", p.input, p.output, { cadenceMs: 30_000 }));
@@ -612,7 +661,7 @@ it("serializes two pushes behind the predecessor reply and carries the intermedi
   await until(() => { expect(current.barrier.entered).toBe(true); });
   const request = await readFile(join(current.folder, "request.json"), "utf8");
   holdGrace(); now += 2_000; current.barrier.hold = false; current.barrier.result.resolve(undefined);
-  await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT:old"); });
+  await until(() => { expect(current.logs).toContain("[info] RETIRE-WAIT:old"); });
   expect((await middle).code).toBe(0);
   await writeFile(p.deckModule, source("last", p.input, p.output, { cadenceMs: 30_000 }));
   const last = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
@@ -645,9 +694,9 @@ it("carries unwritten kept data from a cold shell into its first replacement", a
 }, 60_000);
 
 
-it("cancels a pending detach reply on shutdown without spending its grace", async () => {
-  const p = await project(); const gate = join(p.root, "late-detach");
-  await writeFile(p.deckModule, source("old", p.input, p.output, { detachUntil: gate }));
+it("cancels a pending retire reply on shutdown without spending its grace", async () => {
+  const p = await project(); const gate = join(p.root, "late-retire");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { retireUntil: gate }));
   const current = await start(p);
   await writeFile(p.deckModule, source("candidate", p.input, p.output));
   current.barrier.hold = true;
@@ -655,10 +704,41 @@ it("cancels a pending detach reply on shutdown without spending its grace", asyn
   await until(() => { expect(current.barrier.entered).toBe(true); });
   holdGrace(); current.barrier.hold = false; current.barrier.result.resolve(undefined);
   expect((await pushing).code).toBe(0);
-  await until(() => { expect(current.logs).toContain("[info] DETACH-WAIT:old"); });
+  await until(() => { expect(current.logs).toContain("[info] RETIRE-WAIT:old"); });
   let settled = false; const stopping = current.shell.stop().then(() => { settled = true; });
   try { await until(() => { expect(settled).toBe(true); }); }
   finally { await writeFile(gate, ""); await stopping; }
   expect(current.logs).not.toContain("[info] COMMIT:candidate");
+  vi.restoreAllMocks(); vi.useRealTimers();
+}, 60_000);
+
+it("ends predecessor authority before starting fresh after a retirement timeout", async () => {
+  const p = await project();
+  const resume = join(p.root, "resume-predecessor");
+  let now = Date.UTC(2026, 10, 2, 10, 40);
+  await writeFile(p.input, '{"on":false}');
+  await writeFile(p.deckModule, source("old", p.input, p.output, { eventAfter: resume, lifecycleAfterEntry: resume }));
+  const current = await start(p, true, () => now, "old off");
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { eventAfter: resume }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace();
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
+  await until(() => { expect(current.logs).toContain("[info] LIFECYCLE-WAIT:retire"); });
+  expect(current.logs).not.toContain("[info] HISTORY-SENT:old");
+  now += 1_000; await vi.advanceTimersByTimeAsync(1_000);
+  await until(() => { expect(current.logs).toContain("[info] COMMIT:candidate"); });
+  // The new build is committed before either connection gets the new state.
+  // Resuming the old callback must not let it enter after that boundary.
+  await writeFile(p.input, '{"on":true}'); await writeFile(resume, "");
+  now += 125;
+  await until(async () => { expect((await readFile(p.output, "utf8")).trim()).toBe("candidate"); });
+  await new Promise<void>(resolve => { nativeTimer(resolve, 50); });
+  expect((await readFile(p.output, "utf8")).trim()).toBe("candidate");
+  expect(current.logs.filter(line => line.includes("reaction mode: starting fresh"))).toEqual([
+    "[warn] the reaction mode: starting fresh on push: the predecessor did not reply within its grace",
+  ]);
   vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);

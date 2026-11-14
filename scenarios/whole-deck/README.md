@@ -426,3 +426,19 @@ includes reaction definitions and the deck's list, and predictions include
 entry order after an interaction. Its read-only permissions stay the same.
 These instruction changes apply to later runs; prior evidence, grades and
 all earlier instrument entries remain intact.
+
+### Instrument change: 2026-11-14 — reaction checks and continuity requirements
+
+The reaction instructions now map checks to test-deck calls and expected action
+or log records. A new start is used for fresh memory; it is not presented as a
+push check. Reads of local UI or the page have a concrete reset example and a
+hand-back rule for requirements that depend on keeping a dismissal through an
+edit. Names are described as identity for a push, and factory defaults refer to
+the reaction expression inside the factory.
+
+The designer uses the model's question about whether work is required even if
+the deck was down when the state began. This supersedes the shorter “while the
+deck is down” wording in the preceding entry: the question concerns an entry
+missed during time away, not executing code while the deck is absent. The
+reader's rule map includes when reactions enter. Earlier entries and evidence
+are preserved; this instruction change applies to later runs.

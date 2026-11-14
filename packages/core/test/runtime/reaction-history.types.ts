@@ -11,7 +11,7 @@ export function author(history: ReactionHistory): unknown {
   };
 }
 
-/** Only detachment produces a token; neither payloads nor failure causes construct one. */
+/** Only retirement produces a token; neither payloads nor failure causes construct one. */
 export function construction(history: ReactionHistory): unknown {
   // @ts-expect-error History cannot be constructed by an author or host.
   const forged: ReactionHistory = {};
@@ -25,6 +25,6 @@ export function commitment(deck: MountedDeck, history: ReactionHistory): void {
   deck.commit(history); deck.commitWithoutHistory("failed");
   // @ts-expect-error A supplied token cannot be silently discarded by a cause.
   deck.commit(history, "timeout");
-  // @ts-expect-error Detached history is not an unavailable cause.
+  // @ts-expect-error Retired history is not an unavailable cause.
   deck.commitWithoutHistory(history);
 }

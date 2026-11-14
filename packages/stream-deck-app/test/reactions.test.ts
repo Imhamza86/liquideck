@@ -10,7 +10,7 @@ vi.mock("@liquideck/core", async importOriginal => {
   const actual = await importOriginal<typeof import("@liquideck/core")>();
   return { ...actual, mountDeck: vi.fn((...args: Parameters<typeof actual.mountDeck>) => {
     const mounted = actual.mountDeck(...args);
-    vi.spyOn(mounted, "commitWithoutHistory"); vi.spyOn(mounted, "commit"); vi.spyOn(mounted, "detach");
+    vi.spyOn(mounted, "commitWithoutHistory"); vi.spyOn(mounted, "commit"); vi.spyOn(mounted, "retire");
     return mounted;
   }) };
 });
@@ -69,7 +69,7 @@ it("does not move the clock or perform work when an already-committed host is co
   } finally { hosted.stop(); }
 });
 
-it("detaches reactions and follow-ons while admitted run results and later input still work", async () => {
+it("retires reactions while admitted results and follow-ons and later input still work", async () => {
   const fired: string[] = [];
   const finish = Promise.withResolvers<Do>();
   const { mark, wait } = defineActions({
@@ -86,12 +86,12 @@ it("detaches reactions and follow-ons while admitted run results and later input
   const hosted = hostDeck(app, defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ show: () => null, tap: wait().whenWorked(mark("follow-on")) }))])], reactions: [reaction({ read: view => view.now.getTime(), enter: mark("reaction") })] }), { world: liveWorld(), log: line => { logs.push(line); }, now: time.now, setTimer: time.setTimer });
   try {
     tap();
-    hosted.detach();
+    hosted.retire();
     time.advance(1_000);
     finish.resolve(mark("result")); await setImmediate();
     tap(); await setImmediate();
-    expect(fired).toEqual(["result", "result"]);
-    expect(logs).toContain("the follow-on of wait: not performed because the deck detached");
+    expect(fired).toEqual(["result", "follow-on", "result", "follow-on"]);
+    expect(logs).toEqual([]);
   } finally { hosted.stop(); }
 });
 
@@ -106,9 +106,9 @@ it("returns the core's opaque history and forwards the identical token at commit
   const old = hostDeck(app, definition, options);
   value = 1; time.advance(125); await setImmediate();
   const before = vi.mocked(mountDeck).mock.results.at(-1);
-  const history = old.detach();
+  const history = old.retire();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy is inspected, never invoked without its receiver
-  expect(before?.type === "return" ? vi.mocked(before.value.detach).mock.results.at(-1)?.value : undefined).toBe(history);
+  expect(before?.type === "return" ? vi.mocked(before.value.retire).mock.results.at(-1)?.value : undefined).toBe(history);
   const candidate = hostDeck(app, definition, { ...options, committed: false });
   const after = vi.mocked(mountDeck).mock.results.at(-1);
   candidate.commit(history);
@@ -128,7 +128,7 @@ it.each(["failed","timeout"] as const)("forwards an unavailable %s history disti
   const hosted=hostDeck(app,defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"mirror",read:()=>1,enter:[]})]}),{world:liveWorld(),committed:false,log:line=>{logs.push(line);},now:time.now,setTimer:time.setTimer});
   const returned=vi.mocked(mountDeck).mock.results.at(-1);
   hosted.commitWithoutHistory(cause);
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- inspect arguments without invoking a detached method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- inspect arguments without invoking a retired method
   expect(returned?.type==="return"?vi.mocked(returned.value.commitWithoutHistory).mock.calls.at(-1):undefined).toEqual([cause]);
   expect(logs).toEqual([`the reaction mirror: starting fresh on push: ${cause==="failed"?"the predecessor failed":"the predecessor did not reply within its grace"}`]);
   hosted.stop();

@@ -516,7 +516,6 @@ export interface MountedDeck {
     readonly clock: Date;
     commit(history?: ReactionHistory): void;
     commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
-    detach(): ReactionHistory;
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
     dialTurn(number: DialNumber, ticks: number): void;
@@ -534,6 +533,7 @@ export interface MountedDeck {
     perform(effects: Effects): void;
     read<Data>(source: Source<Data>): Reading<Data>;
     replugged(): void;
+    retire(): ReactionHistory;
     stop(): void;
     readonly stripLayer: ShownControl;
     touch(slice: DialNumber): void;
@@ -545,7 +545,7 @@ export interface MountOptions {
     readonly changed?: () => void;
     readonly committed?: boolean;
     readonly log?: (line: string) => void;
-    readonly readingTime?: () => number;
+    readonly now?: () => number;
     readonly world: World;
 }
 

@@ -108,9 +108,11 @@ An unnamed reaction uses its file and line, so moving it can start fresh.
 A name preserves moves within a file. Moving captured helpers, constants or
 source definitions across files can start it fresh too.
 
-Use a different name for each listed reaction. Duplicate names cannot carry
-history through a push; both reactions start fresh. Multiple unnamed reactions
-made at one factory call site share a default name, so name those instances.
+Use a different name for each listed reaction: the name matches it to its
+previous item on a push, as well as labeling its log. Duplicate names make
+both reactions start fresh. Every unnamed instance made by one factory shares
+the location of the `reaction(...)` expression inside that factory, even when
+the factory is called from different lines.
 A read that captures a factory's parameter, a `let` or `var`, a reassigned
 binding or an import that cannot be resolved also starts fresh on every push.
 Use fixed declarations when continuity matters. Later property edits to a
@@ -133,9 +135,10 @@ event ID enters for each event, while a single mode name enters only when
 the mode comes on. Avoid `NaN`: it differs from itself and enters again
 on each tracked read.
 
-An off item is for an entry of its own, never for undoing the on entry.
-If the deck restarts after the mode ended, off is its starting point, so
-the undo would never happen. There is no separate leave callback.
+Returning a defined item such as `"off"` when a mode is off makes that
+state an entry too; `undefined` means no entry. Do not use the off entry to
+undo the on entry: after a restart with the mode off, it is only a starting
+point and performs no undo. There is no separate leave callback.
 
 Put the entry's work in one place. The mic press changes the mic; the
 reaction chimes. Repeating the chime in the press would chime twice.
@@ -143,9 +146,10 @@ reaction chimes. Repeating the chime in the press would chime twice.
 is derived in `read`, never latched by a reaction. Use a message only
 when remembering the entry is itself the requirement.
 
-Apply [the unplug test](#the-rule-what-must-be-undone-lives-in-the-world) before making a reaction act on UI
-state. If its world change would need undoing after an unplug, it belongs in
-data with an action, rather than an off-item reaction.
+Before an entry remembers a value with a message, apply
+[the unplug test](#the-rule-what-must-be-undone-lives-in-the-world) to that value.
+If losing it would leave an obligation in the world, keep it as data through
+an action instead of UI state.
 
 Reactions run in listing order after the effects of what changed the
 item. Each can enter only once in that change; another entry caused by
@@ -157,18 +161,33 @@ moves to the wall clock in one walk. Sleeping through a whole meeting
 never enters it; waking during it enters the state where the walk ends.
 In a test, `live.advance(ms)` is one walk with the same endpoint rule.
 
-Check these starting-point and no-repeat cases:
+For each reaction, write tests of its starting point and of what counts as
+another entry. Compare `live.fired` with the expected actions after each step;
+use `live.logged` for failures. Use these test-deck operations:
 
-- A start or reinstall learns its starting point without entering it.
-- A push can continue an unchanged, uniquely named reaction; a fresh start
-  is logged. Local UI or the page can restart, so a lost Done choice can enter again.
-- A polled or kept source's first successful report is a starting point.
-  If it fails from the start and first answers mid-state, nothing fires.
-- A feed starts with empty data at its first connection attempt; later
-  emitted events can enter, including after an initial connection failure.
-- Staying in the same item, redrawing or replugging does not enter it.
-- A state crossed in full by a clock walk does not enter.
-- A refused entry or failed run is logged and is not retried for that entry.
+- Start with the state already on, using `startDeck` and served data: no entry.
+  A second `startDeck` with that data models a restart's fresh memory.
+- Use `serve(source, data)` or `emit(feed, event)` to enter a different item,
+  then serve or emit the same item again: the actions appear only for the entry.
+  Use `fail(source, reason)` and a later `serve` to check a first success after
+  startup failures: that first successful value is still a starting point.
+- Call `replug()` while the item stays the same: no additional actions.
+- Use one `advance(ms)` to cross an entire short state, then another test that
+  ends the walk inside it: only the endpoint in the state enters.
+- Use `failRun(action, reason)` after an entry and trigger another unchanged
+  read: require the failure log and no retry of that entry.
+
+The test deck does not push or reinstall. Those lifecycle guarantees come from
+the framework: a reinstall starts fresh, and a push can continue an unchanged
+reaction with a unique stable name. Do not describe a new `startDeck` as a push
+check. A reaction that reads UI state with `view.state(...)`, or reads the page,
+can enter again after a push because those local values can start afresh even
+when its previous item carries on. For example, a local dismiss switch that
+made the old item absent is not restored in the new build. When the ask relies
+on that dismissal surviving an edit, record the limit in what the design cannot
+do and return the unmet requirement; do not promise continuity for that UI
+choice or silently put it in a source. Keep the state-based entry tests above
+so ordinary operation still has an executable check.
 
 Must the work happen even if the deck was down when the state began?
 Then a reaction cannot meet it. Record the requirement under what the

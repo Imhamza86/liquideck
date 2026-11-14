@@ -341,7 +341,7 @@ it("hands kept data over at a push: a write in the predecessor after commitment 
   // The successor loads only once it holds the kept data, which is after the
   // predecessor has let go of it.
   await shows(running.app, "pushed 100");
-  // The detached predecessor's run still settles during retirement.
+  // The retired predecessor's run still settles during retirement.
   // Its later kept write is refused because ownership has moved.
   await writeFile(p.release, "");
   await until(() => { expect(running.logs).toContain("[warn] count: could not be kept: another build of the deck holds its kept data now"); });
@@ -366,7 +366,7 @@ it("hands over a save under way at the push: the successor loads it once it is k
   await writeFile(p.deckModule, deckSource("pushed", p.release));
   expect((await push(p)).code).toBe(0);
   // The successor is accepted, and waits for the files while the
-  // predecessor's save is still under way. Its deck has detached, and the
+  // predecessor's save is still under way. Its deck has retired, and the
   // worker can finish a save already issued within its retirement grace.
   expect(image(running.app, 0)).toContain(">pushed loading<");
   await writeFile(saved, "");
@@ -412,12 +412,12 @@ it("leaves the files with the running build when a push is refused, and its writ
   expect(running.logs.filter((line) => line.includes("could not be kept"))).toEqual([]);
 }, 30_000);
 
-it("leaves the files with the running build when a push is refused after the running build was detached, and its writes still save", async () => {
+it("leaves the files with the running build when a push is refused after the running build was retired, and its writes still save", async () => {
   const p = await keptProject();
   const running = await install(p);
   running.app.tap({ row: 0, column: 0 });
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
-  // A build that mounts, so the shell detaches the running build and replays
+  // A build that mounts, so the shell retires the running build and replays
   // the new one, and then reports a failure in place of its replay. Only the
   // plugin's worker, whose home folder is the project's, does this.
   await writeFile(p.deckModule, `import { parentPort } from "node:worker_threads";

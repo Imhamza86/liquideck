@@ -73,8 +73,8 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 export interface HostedDeck {
     commit(history?: ReactionHistory): void;
     commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
-    detach(): ReactionHistory;
     readonly openRuns: number;
+    retire(): ReactionHistory;
     stop(): void;
 }
 

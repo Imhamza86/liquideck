@@ -342,7 +342,7 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
   };
 }
 
-it.each(["resolve", "reject"] as const)("lets a detached predecessor execution %s, keeps the successor usable, and disposes the real old worker", async outcome => {
+it.each(["resolve", "reject"] as const)("lets a retired predecessor execution %s, keeps the successor usable, and disposes the real old worker", async outcome => {
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
@@ -528,8 +528,8 @@ it("takes a fresh ordered report behind queued old input, rather than a cached o
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
   const query = queries(p.old)[0]?.value;
   if (!record(query) || !("id" in query)) throw new Error("Retirement must request a correlated run report.");
-  // The matching report follows both queued input and detach. Its count
-  // must include that execution; neither an old zero nor detachment can
+  // The matching report follows both queued input and retire. Its count
+  // must include that execution; neither an old zero nor retirement can
   // stand in for observing its actual outcome.
   await until(() => {
     expect(p.old.received).toContainEqual({ type: "openRuns", id: query.id, count: 1 });
