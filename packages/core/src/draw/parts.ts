@@ -437,7 +437,8 @@ export function Words(props: {
    * those characters are dropped at the edges. Other Unicode spaces stay
    * in the drawn text. {@link TreeProjection.texts} reports the collapsed
    * line with any whitespace left at its ends, such as a non-breaking
-   * space, trimmed. Left out or false, text wraps and is cut with `…`.
+   * space, trimmed. When it slides, {@link TreeProjection.moves} reports its
+   * period and 1500 ms dwell. Left out or false, text wraps and is cut with `…`.
    */
   readonly scroll?: boolean | undefined;
 }): Node {
@@ -539,7 +540,8 @@ export function Lines(props: {
    * are dropped at the edges. Other Unicode spaces stay in the drawn text.
    * {@link TreeProjection.texts} reports each collapsed line with any
    * whitespace left at its ends, such as a non-breaking space, trimmed.
-   * Left out or false, overlong lines are cut with `…`.
+   * {@link TreeProjection.moves} reports the period and dwell of the first
+   * sliding line only. Left out or false, overlong lines are cut with `…`.
    */
   readonly scroll?: boolean | undefined;
 }): Node {

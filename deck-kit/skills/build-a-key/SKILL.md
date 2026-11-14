@@ -451,16 +451,17 @@ export const test = base.extend<{ live: TestDeck }>({
     at, from 0 to 1, and `undefined` when it has none;
   - `moves`: how its first animation is timed, `undefined` when still.
 
-  For scrolling pictures, follow the
-  [scrolling-picture test guidance](../draw-a-key/SKILL.md#testing-a-scrolling-picture)
-  to check the live control's complete text and motion.
-
   Use `toEqual` when the design says every field, and `toMatchObject` with
   the fields it names. Never search a tree for a look: not
   `JSON.stringify(shows)`, and not `keySvg(shows)` searched for an
   attribute. A string search couples the test to how the picture is drawn,
   passes on a paint the picture no longer shows, and cannot say which part
   is dimmed.
+
+  For scrolling pictures, follow the
+  [scrolling-picture test guidance](../draw-a-key/SKILL.md#testing-a-scrolling-picture)
+  to check the complete text and that `moves` is present; the part computes
+  the period.
 
 - **Presses and data.** Press with `tap()`, `hold()`, `turn(ticks)`,
   `press()` and `touch()`. `live.serve(source, data)` sets what a polled

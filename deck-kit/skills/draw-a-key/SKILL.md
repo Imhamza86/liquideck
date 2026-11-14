@@ -45,8 +45,8 @@ deck style relies on:
   past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
 - `scroll` on `Words` or `Lines` keeps long text readable over time instead
-  of cutting it. The scroll size is the minimum font size allowed for width
-  (listed below); text that fits on one line at that size stays still.
+  of cutting it. Text shrinks to fit one line, no smaller than the width
+  floor listed below; text that fits at that floor stays still.
 - `Animate` and `Breathe`: motion (below).
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
@@ -108,14 +108,14 @@ It caps the size at 40 px for one line, or 30 for several, reduced further
 by the block's height. Width can shrink the text to 12 before it is cut;
 when many lines lower the height's cap below 12, that lower size is used.
 
-For a key, start with the title area the design allows:
+For a key, start with what the title must show:
 
-- Keep the normal still text block when several lines suit the design;
-  the fitting rules above apply.
-- Set `maxLines` when that block must be smaller and its visible prefix
-  is sufficient.
-- Set `scroll` when the title must occupy one line and every word must
-  become readable, even if another layout could fit it on several lines.
+- If every word must be readable and a still block could cut it, set
+  `scroll`. It always draws one line, even when several lines are allowed.
+- Otherwise keep the still block, or set `maxLines` when the design needs
+  fewer lines and a visible prefix is sufficient.
+- If the design requires both several lines and every word, resolve the
+  tradeoff with the user as in [before-any-code](../before-any-code/SKILL.md).
 
 The label beneath `Words` never scrolls and keeps its usual fitting.
 
@@ -123,7 +123,9 @@ For a slice, use ordinary `Lines` when its fitted or cut entries are
 sufficient. Choose `scroll` when a line needs to be read in full through
 motion instead of keeping only the visible prefix.
 
-For text drawn with positioned SVG, use `cutLine` as described below.
+For positioned SVG, use `cutLine` when a prefix suffices. If every word must
+be visible in that custom layout, use `Animate` with `dwell` to design the
+scroll; the built-in scrolling parts occupy the full image width.
 
 With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or

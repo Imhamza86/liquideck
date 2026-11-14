@@ -12,9 +12,10 @@
  *
  * Readings never decrease within a timer's lifetime. Their starting value
  * may be negative; consumers compare differences, not distance from zero.
- * A hand-driven implementation publishes a callback's due reading, or a
- * later reading, before invoking that callback. That implementation runs
- * each uncancelled request once, after its requested interval has passed.
+ * Every implementation delivers each uncancelled request exactly once. An
+ * implementation advanced by a test moves `elapsed` to the due reading or
+ * later before delivering the callback, never earlier. {@link nativeTimer}
+ * can deliver slightly early or late.
  *
  * @public
  */
@@ -26,7 +27,7 @@ export interface Timer {
   readonly elapsed: () => number;
   /**
    * Request one callback on this elapsed clock, unless it is cancelled.
-   * A hand-driven implementation cannot invoke it before its due reading
+   * An implementation advanced by a test cannot invoke it before its due reading
    * and must update `elapsed` before the callback observes time. Native
    * hosts can instead deliver slightly early or late callbacks.
    *

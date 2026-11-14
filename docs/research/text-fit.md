@@ -13,8 +13,7 @@ and scrolling. Sections 1–6 retain that research and its original starting
 point. They explain the width rule, the choice of parts, and marquee
 motion; references to the earlier implementation belong to that research
 unless dated otherwise. [Section 7](#7-proposed-public-api) retains the original API proposal,
-with the reviewed host contract added in §7.4. The old proposed spelling
-`fitLine` is implemented as `cutLine`.
+with the host timing contract in §7.4.
 
 The short answer:
 
@@ -33,7 +32,7 @@ The short answer:
 - **Fitting stays inside the parts, with no new prop and no new part.**
   `Words`, `Lines`, `Ring` and the labels already fit their text. They
   get the better rule underneath, all at once, and `maxLines` stays the
-  one knob. Text a deck draws itself gets one function, `fitLine`, which
+  one knob. Text a deck draws itself gets one function, `cutLine`, which
   cuts a line to a width with `…` by the same rule, so no deck invents a
   ratio again.
 - **The marquee is a prop of the two text parts: `scroll`.** It is the
@@ -54,7 +53,7 @@ The short answer:
 | Evidence | Location |
 | --- | --- |
 | The model, the clock and the frame budget | `BRIEF.md`, "The model" and "Facts from Phase 1"; `packages/core/src/clock.ts` (`BEAT_MS`, `FRAME_MS`); `packages/core/src/surface.ts` (`IMAGES_PER_SECOND`); `packages/core/src/runtime.ts:415-423` (`MOVING_PER_FRAME`), `:1755-1790` (`frame`) |
-| Fitting today | `packages/core/src/draw/fit.ts` (`GLYPH_WIDTH_RATIO`, `fitText`, `fitLine`, `lineSize`); `packages/core/src/draw/parts.ts:66` (`KEY_TEXT_WIDTH`), `:200-204` (labels), `:324-347` (`Words`, `maxLines`), `:366-388` (`Lines`) |
+| Fitting today | `packages/core/src/draw/fit.ts` (`fitText`, `cutLine`, `lineSize`); `packages/core/src/draw/parts.ts:66` (`KEY_TEXT_WIDTH`), `:200-204` (labels), `:324-347` (`Words`, `maxLines`), `:366-388` (`Lines`) |
 | Motion today | `packages/core/src/draw/tree.ts` (`AnimateNode`), `draw/motion.ts` (`progressAt`, `isMoving`), `draw/svg.ts` (`poseOf`, `FONT_FAMILY`), `draw/projection.ts` (`TreeMotion`) |
 | How SVG becomes a key image | The plugin sends `svgDataUrl` to the app (`packages/plugin/src/elgato.ts:194-213`), which rasterises it. The simulator draws it as a CSS background in the browser (`packages/simulator/src/deck-viewer.ts:334-339`). Neither measures text |
 | What deck-kit teaches about fitting | `deck-kit/skills/draw-a-key/SKILL.md:42-45` (`maxLines`), `:199-202` (characters per label and per line) |
@@ -230,15 +229,14 @@ Options weighed:
 **Text a deck draws itself** still needs the rule. 032's calendar blocks on
 the strip are drawn at their own times and widths (`src/keys/strip.tsx:56`).
 For that, core exports one pure function:
-`fitLine(text, { width, fontSize })` returns the line, or its prefix ending
-in `…`, cut by the rule. It already exists inside core with positional
-numbers (`fit.ts`, `fitLine(text, width, fontSize)`). The public form takes
+`cutLine(text, { width, fontSize })` returns the line, or its prefix ending
+in `…`, cut by the rule. It takes
 named sizes so a width and a font size cannot be swapped. The wrap and the
 shrink stay internal: a deck that wants them uses `Words`.
 
 What this does not cover: a title cut so that a mark after it survives,
 such as 032's `cut(title, 9) (stale)` (`src/keys/calendar.tsx:90`). With
-`fitLine`, a deck can cut the title to the width left after the mark, but
+`cutLine`, a deck can cut the title to the width left after the mark, but
 it would need the mark's width. That is
 [question 6](#8-open-questions).
 
@@ -366,7 +364,7 @@ budget is 540 images a second.
 
 ### 4.5 The runtime prerequisites and their current coverage
 
-The original research found two gaps. Both are addressed in the reviewed
+The original research found two gaps. Both are addressed in the current
 implementation; they are distinct from the host's capacity accounting in
 §7.4.
 
@@ -393,7 +391,7 @@ reading speed or rasterisation on the device.
 | `GLYPH` and `textWidth` (`scroll.tsx:11-15`) | Gone: the parts decide | None |
 | `Scrolling` on the Now playing key (`music.tsx:54-55`) | `<Words text={title} label={artist} scroll />` | The artist is cut, not scrolled |
 | `Scrolling` on the music dial (`music.tsx:101-102`) and the progress line | `<Lines lines={[title, artist, progress]} scroll />` | None; the three lines share one size, 23 px instead of 24, 18 and 20 |
-| `cut` on strip blocks (`strip.tsx:56`) | `fitLine(title, { width, fontSize: 16 })` | None |
+| `cut` on strip blocks (`strip.tsx:56`) | `cutLine(title, { width, fontSize: 16 })` | None |
 | `cut` before ` (stale)` (`calendar.tsx:90`) | A label of the title and the mark, cut as a whole | The mark can be cut off ([question 6](#8-open-questions)) |
 | `cut` on a label (`meeting.tsx:78`) | Nothing: `Words` already fits its label | None |
 | `wrap` on the Meeting key (`meeting.tsx:37`) | `maxLines={2}`, already on this base | None |
@@ -442,6 +440,8 @@ scrolling keys, each for 30 s.
 
 - Does the start rest show the first words still for 1.5 s, and does the
   end rest hold the end, not snap back (§4.5)?
+- On a digit-heavy scrolling line, is the last glyph inside the right margin
+  during the end rest? SF digits are wider than the measured rule.
 - Is 50 px/s at 20 px readable? Is the motion at 16 frames a second smooth
   enough, and at 8 on the beat with 34 moving?
 - From the image log: no images during rests, about 16 a second while
@@ -456,12 +456,8 @@ it.
 
 ## 7. Proposed public API
 
-**API status, 2026-11-14.** The part and motion signatures below have
-implementations in the reviewed PR. The original text-cutting proposal
-used `fitLine`; the existing exported name is `cutLine`. Section 7.4
-records the retained host timing contract and its rationale. This is
-implementation status, not a new API-review approval. The original
-proposal required one spelling and no compatibility alias for the ratio.
+**API status, 2026-11-14.** The part and motion signatures below are
+implemented. Section 7.4 records the host timing contract and its rationale.
 
 ### 7.1 `@liquideck/core`: the parts
 
@@ -509,14 +505,17 @@ with `…` or, where a part takes `scroll`, scrolled."
    * How long a periodic animation rests at each end, in milliseconds,
    * within its period: it holds its first end, moves to its second, holds
    * it, and moves back. It is not moving while it rests, so the control is
-   * not redrawn. Left out, 0. Ignored without `period`.
+   * not redrawn. Left out, zero, negative or non-finite values count as 0.
+   * Ignored without `period`. At half the period or more, each end is
+   * held for half the period and the motion jumps between them.
    */
   readonly dwell?: number | undefined;
 ```
 
 `Animate` takes it through its existing `Omit<AnimateNode, …>` props.
 `TreeMotion` gains `readonly dwell?: number`, reported as declared, like
-`period`.
+`period`. Clamping the dwell follows motion's existing normalization and
+keeps a valid periodic picture rather than rejecting it.
 
 ### 7.3 `@liquideck/core`: text a deck draws itself
 
@@ -529,7 +528,7 @@ with `…` or, where a part takes `scroll`, scrolled."
  * @example
  * ```tsx
  * <text x={left + 7} y={44} fontSize={16} fontWeight="bold" fill="#ffffff">
- *   {fitLine(title, { width: blockWidth - 14, fontSize: 16 })}
+ *   {cutLine(title, { width: blockWidth - 14, fontSize: 16 })}
  * </text>
  * ```
  *
@@ -541,7 +540,7 @@ with `…` or, where a part takes `scroll`, scrolled."
  *
  * @public
  */
-export function fitLine(text: string, box: { readonly width: number; readonly fontSize: number }): string;
+export function cutLine(text: string, box: { readonly width: number; readonly fontSize: number }): string;
 ```
 
 Internal: `GLYPH_WIDTH_RATIO` goes. A module of advance widths replaces it,
@@ -559,9 +558,7 @@ and `fitText`, `lineSize` and the cut measure by width, not by glyph count.
 - **Deck-kit:** `draw-a-key` teaches `scroll`, `cutLine`, and choices
   based on the title area a design permits. Its size guidance uses the
   glyph-width rule. A scrolling test reads complete text and declared
-  motion without reproducing the part's calculated period. The instrument
-  log records the teaching available to a later run; it does not revise
-  032 or 033's frozen readers or scores.
+  motion without reproducing the part's calculated period.
 
 #### Host capacity and deck time
 
@@ -574,7 +571,7 @@ wall `now` in `:208`. A backward correction created more apparent debt
 and delayed feedback even when the queue had drained. A forward correction
 removed capacity still owed.
 
-At the reviewed `ee6cb52`, `surface.ts:182,216,261` initialises, drains and
+At `ee6cb52`, `surface.ts:182,216,261` initialises, drains and
 charges that debt on `timer.elapsed`. The emulator also accounts for its
 FIFO on elapsed time. This preserves capacity through wall corrections.
 The implementation still gives deck moments to core from wall `now`
@@ -599,6 +596,7 @@ the host clock.
 | --- | --- |
 | Keep wall `now` and clamp its changes | Clamping a backward value holds time until the wall catches up. Capping a forward change cannot distinguish a real long pause from a correction. Either policy invents elapsed progress from an ambiguous signal |
 | Keep `SetTimer` and add an elapsed reader separately | This was already the base relay's shape (`d4fa280:packages/plugin/src/live/transmission.ts:69-79`). It can work, but a caller can replace scheduling and leave its clock running independently |
+| Put `now`, `elapsed` and `schedule` in one clock object | One dependency makes coordinated substitution easier and still permits a wall correction by changing only `now`. It would also couple the established deck-time input to host capacity and require callers that only customize `now` to supply the whole object; the selected pair keeps those responsibilities separate |
 | Read `performance.now` directly inside the host | Production gets monotonic capacity, but a hand-driven caller must patch a global clock in addition to supplying callbacks |
 | Pass one `Timer` with both operations | A caller supplies both required operations together and can pass the same implementation to host and emulator. Their agreement remains an explicit implementer contract, with tests of callback-time readings |
 
@@ -606,7 +604,11 @@ The selected object keeps control of time at the host boundary and makes
 manual scheduling and elapsed progress one dependency. It costs a
 compatibility break: the callable `SetTimer` and both `setTimer` options
 are replaced by `Timer` and `timer`. Grouping the operations does not by
-itself prove that a custom implementation obeys the clock contract.
+itself prove that a custom implementation obeys the clock contract. The
+separate `now` can drift from `timer` if a caller advances only one: deck
+phase and wake-up deadlines then diverge from callback delivery and capacity
+aging. This can delay or skip visible motion in a test; callers must advance
+both consistently except when deliberately modelling a wall correction.
 
 The public timing signatures are:
 
@@ -623,10 +625,10 @@ export declare const nativeTimer: Timer;
 alongside `readonly now?: () => number`. The default is the frozen
 `nativeTimer`, which uses `performance.now`, `setTimeout` and `clearTimeout`.
 The TSDoc in `packages/stream-deck-app/src/timer.ts` is the contract:
-readings never decrease during a lifetime, any origin is valid, and an
-ordinary hand-driven timer reaches at least the due reading before it
-runs an uncancelled callback once. Callers provide finite delays in the
-inclusive interval 0–2,147,483,647 ms. Other inputs are outside the portable
+readings never decrease during a lifetime, any origin is valid, and a
+timer delivers every uncancelled callback once; a timer advanced by a test
+reaches at least the due reading before delivery. Callers provide finite
+delays in the inclusive interval 0–2,147,483,647 ms. Other inputs are outside the portable
 contract; the native default forwards them to its host's timeout rules.
 Native callbacks can arrive early through truncation or late through
 host scheduling, so deadline-sensitive callers round up and recheck time.
@@ -641,12 +643,14 @@ same timer so that budget capacity and FIFO age cannot drift independently.
 
 #### Names at the host boundary
 
-`BRIEF.md`, “The model: data, UI state and the clock”, gives a deck one
-clock for its data-facing timers and animation phase. Its “Surfaces” and
-“Facts from Phase 1” sections place image-budget pacing in the scheduler.
-The SDK's elapsed time serves that operational pacing and the app's
-answers; it does not replace the clock a deck reads. The vocabulary has
-an overlap, recorded here rather than treated as a second domain clock.
+`BRIEF.md` says the deck has one clock from which every timer and animation
+derives, and that core owns a single scheduler holding the whole image
+budget. The deck clock still determines the pictures and their phase. The
+host elapsed clock is an additional operational time base outside the deck's
+data, UI state and clock: the surface accounts for capacity on it, and the
+plugin relay separately paces SDK calls. This implementation therefore
+extends the brief's timing model and distributes pacing beyond core; it does
+not establish that the brief already described that split.
 
 | Name | Relationship to the model and alternatives |
 | --- | --- |
@@ -666,10 +670,30 @@ calls separately.
 | --- | --- | --- |
 | Push a new worker | The installed relay keeps its clock and outstanding capacity. The new host starts with no local image debt at its own current reading. An issued predecessor image at `t=0` leaves the first new-generation replay image waiting through `t=1`; it reaches the SDK at `t=2`. Stale unsent generation output is discarded even while an earlier SDK promise is unresolved | `packages/plugin/test/live/transmission.test.ts`, “carries predecessor debt into a new generation's first replay image”; the existing activation test “paces actual SDK transmission across a held initial acknowledgement, buffered animation and later direct output without waiting for an idle producer” exercises the installed-shell path |
 | Plugin restart | A new relay and host initialise their deadlines at their current readings, with no predecessor software debt. A stopped relay discards unsent work. The fresh relay's first image is immediate once submitted, even on another origin; an already-issued SDK operation is not withdrawn | Transmission's “starts a fresh relay immediately on its new origin without reviving the closed relay's queued images” and the host origin rows; `kept-sources.test.ts`, “survives a plugin restart: the new process loads what was kept”, covers the process path |
-| Reinstall | The new installed shell has the same fresh-lifetime clock/capacity policy. It uses the newly installed profile rather than retaining old queued software output. An emulator created for that new app/profile starts a new FIFO | The same fresh-relay unit case; existing `shell.test.ts`, “the refused push's installable can start its intended build after a reinstall”, and `kept-sources.test.ts`, “survives a reinstall, even after dist/ is removed and packed again” |
+| Reinstall | The new installed shell has the same fresh-lifetime clock/capacity policy. It uses the newly installed profile rather than retaining old queued software output. An emulator created for that new app/profile starts a new FIFO | A newly constructed shell and app own fresh relay and FIFO instances; existing `shell.test.ts`, “the refused push's installable can start its intended build after a reinstall”, and `kept-sources.test.ts`, “survives a reinstall, even after dist/ is removed and packed again” |
 | Replug | The existing host, relay and clocks survive. The host repaints without forgetting debt; replug at `t=20` after 42 images leaves 42 commands through `t=77`, then 84 at `t=78`. The emulator FIFO survives too: a second 42-image burst after only 20 ms gives six violations, for images 79–84 | Surface's “waits for the original frame debt before repainting after a replug at 20 ms” and emulator's “retains FIFO debt through replug while images are queued” |
 | Replayed restart notifications on one emulator | `restartPlugin()` reports cached slots on the same app instance; it does not create a process, timer or FIFO. Its existing backlog therefore survives this helper operation | Emulator's “retains FIFO debt through restartPlugin while images are queued” |
 | Wall time changes in either direction | Elapsed image debt continues to drain normally, but core still samples wall-derived deck time as described above. The cases below pin both phase and command counts | Existing budget/feedback/FIFO wall-step rows and the new dwell/travel cases in `surface.test.ts` |
+
+A scrolling `Words` or `Lines` picture has no per-install start: its phase
+comes from deck-clock zero. If the same picture and wall time are restored,
+replug redraws on the surviving host; restart and reinstall create a host at
+the current wall time; push creates a new worker at that time. Thus each
+first repaint is evaluated at the then-current deck moment, subject to queue
+delay. A changed picture, wall correction, or different restored data can
+change the result. Replug retains capacity debt, push retains relay debt,
+and restart and reinstall start fresh software queues as above.
+
+The following lifecycle tests would establish the scrolling-specific outcome;
+they are not covered by the capacity and process tests cited above. For each,
+use a 2,000 ms period, 500 ms dwell and 0 to −100 px translation, with the
+same picture and clock. Trigger the event at 750 ms and during the end rest;
+check the first repaint against the uninterrupted phase at its actual draw
+time and check no further images during the remaining rest. Exercise replug
+on the existing host, restart with a new host and relay, push through the
+installed relay, and reinstall with a new shell and app/profile respectively.
+An event itself can require a repaint during a rest; the claim is no extra
+animation frames after that repaint until travel resumes.
 
 For the phase cases, a single animated key starts with 42 install images
 at `t=0`. Its period is 2,000 ms, each dwell is 500 ms, and translation is
@@ -691,15 +715,15 @@ accepted images on plugin exit. See question 9.
 
 ## 8. Open questions
 
-The implemented choices below retain their rationale for review. Device
-calibration and explicitly deferred capabilities remain open; an
-implemented choice is not a claim of device validation or API approval.
+Device calibration and explicitly deferred capabilities remain open; an
+implemented choice is not a claim of device validation.
 
 1. **The rule: Helvetica Bold's widths?** The alternative is the widest
    of several faces, which never overflows in any of them and wastes up
    to 15% on digits. *Recommendation:* Helvetica Bold's widths, and let
-   the device check decide the face. If the app draws another face, change
-   the table, not the margin.
+   the device check decide the face. At the end rest of a digit-heavy
+   scrolling line, does the last glyph fit inside the right margin? If the
+   app draws another face, change the table, not the margin.
 2. **Scrolling: a prop on `Words` and `Lines`, or a `Marquee` part?**
    The prop is implemented, for the reasons in §4.1. A positioned
    marquee for a deck's own faces waits until a deck needs one, and until
@@ -721,7 +745,7 @@ implemented choice is not a claim of device validation or API approval.
    appearance confusing.
 6. **Export the width itself (`textWidth`)?** It would let a deck cut a
    title and keep a mark after it (032's `(stale)`), or write its own
-   positioned marquee. *Recommendation:* no, not yet. `fitLine` covers
+   positioned marquee. *Recommendation:* no, not yet. `cutLine` covers
    the one cut 032 drew by hand. A mark that must survive a cut is a
    parking-lot item about labels, not about the rule.
 7. **The simulator could measure.** In the browser, the simulator can
@@ -757,5 +781,4 @@ implemented choice is not a claim of device validation or API approval.
   dwell and wake-ups have deterministic tests. The timing and size choices
   in §4 still need the device check; software command counts are not
   physical image latency or a reading-speed measurement.
-- No hardware, live app, real account or OmniFocus was touched, and no
-  evaluation or model call was made.
+- No hardware, live app, real account or OmniFocus was used for these measurements.
