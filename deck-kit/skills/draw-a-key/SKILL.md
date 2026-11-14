@@ -111,7 +111,8 @@ when many lines lower the height's cap below 12, that lower size is used.
 For a key, start with what the title must show:
 
 - If every word must be readable and a still block could cut it, set
-  `scroll`. It always draws one line, even when several lines are allowed.
+  `scroll`. It draws one line; remove `maxLines` or set it to 1. Combining
+  `scroll` with `maxLines` 2 or 3 throws a `RangeError`.
 - Otherwise keep the still block, or set `maxLines` when the design needs
   fewer lines and a visible prefix is sufficient.
 - If the design requires both several lines and every word, resolve the
@@ -123,19 +124,17 @@ For a slice, use ordinary `Lines` when its fitted or cut entries are
 sufficient. Choose `scroll` when a line needs to be read in full through
 motion instead of keeping only the visible prefix.
 
-For positioned SVG, use `cutLine` when a prefix suffices. If every word must
-be visible in that custom layout, use `Animate` with `dwell` to design the
-scroll; the built-in scrolling parts occupy the full image width.
+For positioned SVG, use `cutLine` when a prefix suffices and tell the user
+which text is cut. If every word must be readable, use a layout with `Words`
+or `Lines` and `scroll`; these parts occupy the full image width. If that
+layout does not fit the face, resolve the design with the user and report
+the framework limitation to the orchestrating agent.
 
 With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
 left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
 width, though the block's height can require a smaller size. Each line
 still too wide scrolls independently.
-
-With `scroll`, `"A\nB"` is drawn and projects as `"A B"`. Projection also
-trims whitespace left at either end, including non-breaking spaces that
-remain in the drawing.
 
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
 beat and a 1.5-second `dwell` at each end. A key sends no new images during
@@ -168,7 +167,10 @@ Compare the expected key picture by calling `Words`, and the expected
 slice picture by calling `Lines`. That equality alone cannot establish
 which text needs to scroll, since the expected picture uses the same part.
 Project the live control's `shows` to assert the complete text and that
-`moves` is present.
+`moves` is present. With `scroll`, `"A\nB"` is drawn and projects as
+`"A B"`; projection also trims whitespace at either end, including
+non-breaking spaces retained in the drawing. Use that joined, trimmed text
+in the expected `texts`.
 For `Words`, the label never scrolls, so `moves` proves that the title moves.
 For `Lines`, `texts` includes every line but `moves` describes only the first
 animation. A deck test therefore proves that something on the live slice

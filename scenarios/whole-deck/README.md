@@ -396,6 +396,10 @@ A key's title area determines the choice: the usual still block, a smaller
 `maxLines` block whose visible prefix is sufficient, or one scrolling line
 that eventually exposes every word. Slice guidance separately chooses
 between fitted/cut entries and full text made readable through motion.
+For positioned SVG, it teaches `cutLine` and disclosure of cuts when a
+prefix suffices; otherwise a full-width scrolling part can show every word.
+If that layout does not fit, the choice goes back to the user and the
+framework limitation is reported to the orchestrating agent.
 The scroll size is defined as a width-fitting font floor before use;
 width floors are 32, 20 and 14 px for the key sizes and 20 px for a slice,
 whose height can require a smaller shared size. A key label stays fitted

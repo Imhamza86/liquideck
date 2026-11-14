@@ -40,9 +40,12 @@ export interface Timer {
    * Cancellation affects only this callback while it is pending. Once it
    * fires or is cancelled, additional cancellation calls change nothing.
    *
-   * @param fire - The work requested for the callback.
+   * @param fire - Called once unless cancelled; a test-driven timer has advanced
+   * `elapsed` to at least the due reading first, while native delivery can
+   * be slightly early or late.
    * @param ms - The requested elapsed milliseconds within the range above.
-   * @returns This callback's cancellation function.
+   * @returns A function that cancels the pending callback; it has no effect
+   * after delivery or cancellation.
    */
   readonly schedule: (fire: () => void, ms: number) => () => void;
 }

@@ -596,7 +596,7 @@ the host clock.
 | --- | --- |
 | Keep wall `now` and clamp its changes | Clamping a backward value holds time until the wall catches up. Capping a forward change cannot distinguish a real long pause from a correction. Either policy invents elapsed progress from an ambiguous signal |
 | Keep `SetTimer` and add an elapsed reader separately | This was already the base relay's shape (`d4fa280:packages/plugin/src/live/transmission.ts:69-79`). It can work, but a caller can replace scheduling and leave its clock running independently |
-| Put `now`, `elapsed` and `schedule` in one clock object | One dependency makes coordinated substitution easier and still permits a wall correction by changing only `now`. It would also couple the established deck-time input to host capacity and require callers that only customize `now` to supply the whole object; the selected pair keeps those responsibilities separate |
+| Put `now`, `elapsed` and `schedule` in one clock object | One dependency makes coordinated substitution easier and still permits a wall correction by changing only `now`. It would also couple the established deck-time input to host capacity; the selected pair keeps those responsibilities separate |
 | Read `performance.now` directly inside the host | Production gets monotonic capacity, but a hand-driven caller must patch a global clock in addition to supplying callbacks |
 | Pass one `Timer` with both operations | A caller supplies both required operations together and can pass the same implementation to host and emulator. Their agreement remains an explicit implementer contract, with tests of callback-time readings |
 
