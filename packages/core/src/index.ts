@@ -47,6 +47,7 @@ export { defineFeed, defineKeptSource, defineSource, type ConnectContext, type F
 export type { FetchContext } from "./source-client.js";
 export { action, defineActions, type Action, type ActionGroupOptions, type ActionOptions, type ActionSpec, type Actions, type Run, type RunContext } from "./actions.js";
 export { openUrl } from "./open.js";
+export { reaction, type Reaction, type ReactionSpec } from "./reaction.js";
 export { state, type Handler, type Message, type Messages, type State, type StateSpec } from "./state.js";
 export {
   container,
@@ -71,3 +72,5 @@ export { HOLD_MS, IMAGES_PER_SECOND, controlId, describeDeck, type Control, type
 export { STREAM_DECK_PLUS_XL, deviceFacts, type DeviceFacts, type DeviceType } from "./device.js";
 export { MissingSecretError, type SecretStore } from "./secret-store.js";
 export * from "./draw/index.js";
+
+export { type ReactionHistory, type ReactionHistoryUnavailableCause } from "./reaction-history.js";

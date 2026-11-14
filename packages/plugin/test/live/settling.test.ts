@@ -118,8 +118,8 @@ async function pruningReceipt(name: string, p: Awaited<ReturnType<typeof install
 }
 
 /** Poll only for observable I/O completion, with a real upper bound independent of the fake grace clock. */
-async function until(assertion: () => void | Promise<void>): Promise<void> {
-  const deadline = nativeNow() + 2_000;
+async function until(assertion: () => void | Promise<void>, timeoutMs = 2_000): Promise<void> {
+  const deadline = nativeNow() + timeoutMs;
   for (;;) {
     try { await assertion(); return; }
     catch (error) {
@@ -173,7 +173,10 @@ async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string
   await writeFile(p.module, deckSource(label, kind));
   const pushing = pushCommand(p);
   cleanup.push(() => pushing);
-  await until(() => { expect(observations.workers.some(worker => produced(worker, `${label}0`))).toBe(true); });
+  // A fresh CLI push builds and analyzes the deck before this native worker
+  // can produce output. Its construction budget is separate from the frozen
+  // retirement clock and the default two-second outcome waits.
+  await until(() => { expect(observations.workers.some(worker => produced(worker, `${label}0`))).toBe(true); }, 15_000);
   await vi.advanceTimersByTimeAsync(5);
   const result = await pushing;
   expect(result.code).toBe(0);
@@ -186,13 +189,15 @@ async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string
 /** Pointer and request publication are independent of activation while a predecessor is settling. */
 async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previous: string): Promise<string> {
   let selected: string | undefined;
+  // Selection is published only after the new CLI build and read analysis;
+  // it is not an acknowledgement or execution-settlement deadline.
   await until(async () => {
     selected = await readCurrent(p.original.folder);
     expect(selected).not.toBe(previous);
     expect(selected).toBeDefined();
     const request = await readJson<{ readonly id: string }>(join(p.original.folder, "request.json"));
     expect(request?.id).toBe(selected);
-  });
+  }, 15_000);
   if (selected === undefined) throw new Error("A pending push must publish its selection.");
   return selected;
 }
@@ -337,12 +342,12 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
     },
     async select(id: string) {
       await writeCurrent(original.folder, id);
-      await until(async () => { const status = await readStatus(original.folder); expect(status?.id).toBe(id); expect(status?.state).toBe("running"); });
+      await until(async () => { const status = await readStatus(original.folder); expect(status?.id, JSON.stringify({ status, logs })).toBe(id); expect(status?.state).toBe("running"); });
     },
   };
 }
 
-it.each(["resolve", "reject"] as const)("lets a detached execution %s naturally, keeps the successor usable, and disposes the real old worker", async outcome => {
+it.each(["resolve", "reject"] as const)("lets a retired predecessor execution %s, keeps the successor usable, and disposes the real old worker", async outcome => {
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
@@ -363,6 +368,10 @@ it.each(["resolve", "reject"] as const)("lets a detached execution %s naturally,
   expect(p.old.worker.threadId).toBe(-1);
   expect(p.images.filter(image => text(image).includes("OLD"))).toHaveLength(2);
   expect(p.pages).toEqual([]);
+  expect(p.logs.some(line => line.includes("showDevicePage was not sent") && line.includes("retired"))).toBe(true);
+  const reply = p.old.sent.find(({ value }) => record(value) && value.type === "reply" && "id" in value && value.id === 987655)?.value;
+  expect(reply).toHaveProperty("error");
+  expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
   const later = await p.candidate("LATER");
   await p.select(later.id);
   expect(text(p.images.at(-1))).toContain("LATER0");
@@ -396,7 +405,9 @@ it.each(["serial", "gated", "exclusive"] as const)("waits for real %s executions
   expect(p.old.worker.threadId).toBe(-1);
   expect(lines(p.old)).toContain("DONE:0:resolve");
   expect(lines(p.old)).not.toContain("ABORT:1");
+  if (kind === "serial") expect(lines(p.old)).toContain("START:1");
   expect(text(p.images.at(-1))).toContain("NEW0");
+  expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
 });
 
 it.each(["responsive", "unresponsive"] as const)("keeps %s hung work until exactly the one-second grace bound, then owns stop and native termination", async response => {
@@ -445,7 +456,7 @@ it.each(["idle", "expected"] as const)("adds no grace delay for an %s predecesso
   vi.useRealTimers();
 });
 
-it("does not restart the grace when an execution starts its serial successor just before the deadline", async () => {
+it("does not restart the grace when an asked-for serial result starts near the retirement deadline", async () => {
   const p = await installed("serial");
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
@@ -462,8 +473,10 @@ it("does not restart the grace when an execution starts its serial successor jus
   await vi.advanceTimersByTimeAsync(1);
   await p.old.exit;
   expect(p.old.terminatedAt).toBe(at + 1_000);
+  expect(lines(p.old)).toContain("START:1");
   expect(lines(p.old)).toContain("ABORT:1");
   expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(p.logs).toContain("The replaced deck did not settle within its one-second grace; stopping it.");
   expect(p.old.worker.threadId).toBe(-1);
   vi.useRealTimers();
 });
@@ -518,7 +531,16 @@ it("takes a fresh ordered report behind queued old input, rather than a cached o
   expect(p.old.exited).toBe(false);
   Atomics.store(blocking, 0, 1); Atomics.notify(blocking, 0);
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
+  const query = queries(p.old)[0]?.value;
+  if (!record(query) || !("id" in query)) throw new Error("Retirement must request a correlated run report.");
+  // The matching report follows both queued input and retire. Its count
+  // must include that execution; neither an old zero nor retirement can
+  // stand in for observing its actual outcome.
+  await until(() => {
+    expect(p.old.received).toContainEqual({ type: "openRuns", id: query.id, count: 1 });
+  });
   expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(p.old.exited).toBe(false);
   p.old.worker.postMessage({ test: "finish", id: 0, outcome: "resolve" });
   await until(() => { expect(lines(p.old)).toContain("DONE:0:resolve"); });
   await vi.advanceTimersByTimeAsync(10);
@@ -553,14 +575,14 @@ it.each(["shutdown", "crash"] as const)("owns both workers when %s interrupts a 
 });
 
 it("refuses an incompatible fixed shell contract without retiring the old execution or changing its images", async () => {
-  expect(PROTOCOL).toBe(5);
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); });
   await until(() => { expect(text(p.images.at(-1))).toContain("OLD1"); });
   const images = [...p.images];
   const candidate = await p.candidate();
-  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: 3, profileKey: candidate.profileKey });
+  // The preceding contract must stay incompatible as the active protocol advances.
+  await writeJson(join(candidate.folder, candidate.id, "build.json"), { protocol: PROTOCOL - 1, profileKey: candidate.profileKey });
   await writeCurrent(candidate.folder, candidate.id);
   await until(async () => { const status = await readStatus(candidate.folder); expect(status?.id).toBe(candidate.id); expect(status?.state).toBe("refused"); });
   expect(await readCurrent(candidate.folder)).toBe(p.original.id);

@@ -234,6 +234,8 @@ export interface TestDeck {
    * through {@link @liquideck/core#exact}, an `after` given
    * `{ exact: true }`), and a fetch or a reconnection at its exact moment.
    *
+   * Reactions enter only at the end of this clock walk.
+   *
    * @param ms - How far to move the deck clock, in milliseconds; 0 or less
    * leaves it where it is.
    * @returns A promise that resolves once what fell due on the way has settled.
@@ -278,7 +280,7 @@ export interface TestDeck {
   /** The device was replugged: every control shows again, every polled source is fetched again and every feed connected again. Kept data is left as the deck holds it. */
   replug(): Promise<void>;
   /**
-   * Every action fired so far, in the order each started: by a press, by
+   * Every action fired so far, in the order each started: by a reaction, by a press, by
    * `perform`, or by a follow-on once the run it waited on worked, so a
    * follow-on's action comes after the action it followed. None of them ran.
    */
@@ -810,7 +812,8 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  *
  * @param deck - The deck, from `defineDeck`.
  * @param options - When it starts, what each polled source serves, and which secrets are missing.
- * @returns The running test deck, once what was served reached it.
+ * @returns The running test deck, once what was served reached it. Each
+ * reaction takes that initial data as its starting point, without entering.
  * Rejects with a `RangeError` when `at` is not a local ISO time without a
  * zone, with a `TypeError` when a feed is given data to serve, and with
  * the deck's refusals: overlaps, unknown pages, UI state made while

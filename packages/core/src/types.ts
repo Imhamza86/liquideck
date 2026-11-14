@@ -150,6 +150,10 @@ export interface ExpectedChange {
  * and a control reads it with `view.data(source)`. An action names the
  * change it expects to a source's data with `source.patch`.
  *
+ * Reported data is shared with reads and expected-change functions. Do not
+ * mutate it, including nested objects, lists and dates. Return new values for
+ * changes, and leave previously reported values unchanged.
+ *
  * @typeParam Data - The data the source delivers.
  *
  * @public
@@ -175,6 +179,9 @@ export interface Source<Data> {
    * runs and until the first report fetched after it finished, every view
    * reads the data with the change laid over it; if the action fails, the
    * change is dropped and the view reads what the world said.
+   *
+   * The input and its nested values must stay unchanged; return a new value
+   * instead of mutating the reported data.
    *
    * @param change - The data as it is in, the data expected out; pure.
    * @returns The expected change, for an action's `expect`; on its own it

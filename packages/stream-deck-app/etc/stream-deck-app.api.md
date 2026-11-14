@@ -9,6 +9,8 @@ import { Deck } from '@liquideck/core';
 import type { DeckDescription } from '@liquideck/core';
 import { DeviceFacts } from '@liquideck/core';
 import { DialNumber } from '@liquideck/core';
+import { ReactionHistory } from '@liquideck/core';
+import { ReactionHistoryUnavailableCause } from '@liquideck/core';
 import { World } from '@liquideck/core';
 
 // @public
@@ -69,12 +71,16 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
 
 // @public
 export interface HostedDeck {
+    commit(history?: ReactionHistory): void;
+    commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
     readonly openRuns: number;
+    retire(): ReactionHistory;
     stop(): void;
 }
 
 // @public
 export interface HostOptions {
+    readonly committed?: boolean;
     readonly log: (line: string, cause?: unknown) => void;
     readonly now?: () => number;
     readonly timer?: Timer;

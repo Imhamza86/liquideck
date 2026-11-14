@@ -92,13 +92,123 @@ export function ring(list: keyof typeof RINGS) {
 }
 ```
 
+## Reacting to an entry
+
+Use a reaction when entering a state should change the world, remember the
+entry, or show a page. Showing the Meeting page when a meeting starts is a
+proper use: a page change is an entry action, not a picture derived in
+`read`.
+
+Give each reaction its own file in `src/keys/`. Keep it in a key's file only
+when it needs a constant owned by that file, so the definition stays with its
+reason. List the reaction once in the deck's `reactions`; it runs on every page.
+
+Give each listed reaction a unique, explicit `name` and keep it stable across
+pushes. For continuity, have its read capture module-level `const` declarations
+rather than factory parameters or mutable bindings. Treat captured objects as
+fixed too: later property edits are not tracked.
+
+The name matches the previous item across a push and labels its log. When that
+match cannot be established, starting fresh takes the new build's current item
+as its starting point; an entry near the push can be missed or repeated, and the
+plugin logs `the reaction <name>: starting fresh on push: <why>`.
+A reassigned binding, an enclosing parameter or an unresolved import prevents
+matching. Moving captured definitions across files can also start fresh.
+
+From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
+
+```ts
+/** Chime once on entering live mic mode, whether a press or reported data enters it. */
+export const liveChime = reaction({
+  name: "live mic chime",
+  read: (view) => (view.data(mic).value?.live ? "live" : undefined),
+  enter: chime(),
+});
+```
+
+The item says what counts as one entry: a string or number, compared with
+`===`. A different defined item enters; `undefined` means none. An
+event ID enters for each event, while a single mode name enters only when
+the mode comes on. Avoid `NaN`: it differs from itself and enters again
+on each tracked read.
+
+Returning a defined item such as `"off"` when a mode is off makes that
+state an entry too; `undefined` means no entry. Do not use the off entry to
+undo the on entry: after a restart with the mode off, it is only a starting
+point and performs no undo. There is no separate leave callback.
+
+Put the entry's work in one place. The mic press changes the mic; the
+reaction chimes. Repeating the chime in the press would chime twice.
+`enter` accepts actions, messages and page changes. UI that follows data
+is derived in `read`, never latched by a reaction. Use a message only
+when remembering the entry is itself the requirement.
+
+Before an entry remembers a value with a message, apply
+[the unplug test](#the-rule-what-must-be-undone-lives-in-the-world) to that value.
+If losing it would leave an obligation in the world, keep it as data through
+an action instead of UI state.
+
+Reactions run in listing order after the effects of what changed the
+item. Each can enter only once in that change; another entry caused by
+their effects is logged and suppressed.
+
+A clock walk is one movement of the deck clock to a target time, even
+when expiries or other work happen along the way. A worker that resumes
+moves to the wall clock in one walk: a walk across a whole meeting never
+enters it, while a walk ending during it enters that state. Whether macOS
+sleep preserves the worker needs a device observation; if it restarts,
+startup rules apply instead.
+In a test, `live.advance(ms)` is one walk with the same endpoint rule.
+
+For each reaction, write tests of its starting point and of what counts as
+another entry. Compare `live.fired` with the expected actions after each step;
+use `live.logged` for failures. Use these test-deck operations:
+
+- For a polled or kept source, start with the state already on using `startDeck`
+  and served data: no entry. A second `startDeck` with that data checks a restart.
+- A feed starts from empty data at its first connection attempt. Its first event
+  can enter, even after the connection initially failed. Use `startDeck` without
+  served feed data, then `emit(feed, event)` with the state already on: expect
+  the entry's actions. Emit that same item again: expect no additional actions.
+- For a polled source, call `serve(source, data)` then
+  `advanceToNextFetch(source)` to enter a different item. Serve the same item
+  again and advance to the next fetch again: expect no additional actions.
+  See [when served data reaches the deck](../build-a-key/SKILL.md#6-tests-on-the-test-deck-both-roles-their-own-places).
+- Check startup failures with `fail(source, reason)` followed by
+  `advanceToNextFetch(source)`, then `serve(source, data)` followed by
+  `advanceToNextFetch(source)`: the first successful polled value is still a
+  starting point. Check a failed refresh after an entry with the same sequence:
+  unchanged recovered data does not enter again.
+- Call `replug()` while the item stays the same: no additional actions.
+- Use one `advance(ms)` to cross an entire short state, then another test that
+  ends the walk inside it: only the endpoint in the state enters.
+- Use `failRun(action, reason)` after an entry and trigger another unchanged
+  read: require the failure log and no retry of that entry.
+
+The test deck does not push or reinstall. Those lifecycle guarantees come from
+the framework: a reinstall starts fresh, and a push can continue an unchanged
+reaction with a unique stable name. Do not describe a new `startDeck` as a push
+check. A reaction that reads UI state with `view.state(...)`, or reads the page,
+can enter again after a push because those local values can start afresh even
+when its previous item carries on. For example, a local dismiss switch that
+made the old item absent is not restored in the new build. When the ask relies
+on that dismissal surviving an edit, record the limit in what the design cannot
+do and return the unmet requirement; do not promise continuity for that UI
+choice or silently put it in a source. Keep the state-based entry tests above
+so ordinary operation still has an executable check.
+
+Must the work happen even if the deck was down when the state began?
+Then a reaction cannot meet it. Record the requirement under what the
+design cannot do, explain that a restart cannot recover entries the deck
+did not observe, and do not build that behavior as a reaction.
+
 ## UI state, its owner and its lifetime
 
 `state({ initial, on, expires? })` makes a definition. Its value
 lives in the running deck, once per owner. Each handler in `on` is pure:
-the state and a message, `{ now, payload }`, in; the new state out. A handler
-cannot fire an action, so UI state can never owe the world anything.
-`night.toggle()` makes the message; a press returns it.
+the state and a message, `{ now, payload }`, in; the new state out.
+A handler cannot start an action: the UI value carries no obligation to the
+world. `night.toggle()` makes the message; a press returns it.
 
 From [`src/state/night.ts`](../../examples/src/state/night.ts):
 
@@ -581,24 +691,24 @@ the event a feed's `connect` emits.
 
 ## Where each thing lives in the project
 
-| Place                          | What                                                                        | Whose          |
-| ------------------------------ | --------------------------------------------------------------------------- | -------------- |
-| `src/sources/`                 | sources, feeds and the actions that change what they read                   | the curator's  |
-| `src/state/`                   | the deck's own UI state, read by more than one control                      | the designer's |
-| `src/keys/`                    | keys, dials, the strip layer, containers, and the components they draw with | the designer's |
-| `src/roles.ts`, `src/style.ts` | the roles and the deck's style                                              | the designer's |
-| `src/deck.ts`                  | pages, placements, dials, the strip and the deck                            | the designer's |
-| `test/`                        | each role's tests, for what it wrote                                        | both           |
+| Place                          | What                                                                                   | Whose          |
+| ------------------------------ | -------------------------------------------------------------------------------------- | -------------- |
+| `src/sources/`                 | sources, feeds and the actions that change what they read                              | the curator's  |
+| `src/state/`                   | the deck's own UI state, read by more than one control                                 | the designer's |
+| `src/keys/`                    | keys, dials, the strip layer, containers, reactions, and the components they draw with | the designer's |
+| `src/roles.ts`, `src/style.ts` | the roles and the deck's style                                                         | the designer's |
+| `src/deck.ts`                  | pages, placements, dials, the strip, reactions and the deck                            | the designer's |
+| `test/`                        | each role's tests, for what it wrote                                                   | both           |
 
 The layer rule:
 
 - A source imports nothing from a key, the deck's state, the style or the
   deck.
-- A key may import the source and action definitions it reads and fires.
+- Keys and reactions import the source and action definitions they read and perform.
 - UI state that only one control reads is made beside it in `src/keys/`
   (in its factory, its `content`, or at its file's module scope for a value
   the whole deck has once), not in `src/state/`. `state(...)` is allowed in
   both places, and the check does not count readers.
-- Only `src/deck.ts` places controls.
+- `src/deck.ts` alone places controls and lists deck-wide reactions.
 
 `pnpm run check` holds a project to these places (`build-a-key`, step 7).

@@ -4,9 +4,10 @@
  * A deck changes the world only by performing an action's run, or by
  * keeping a kept source's data, and hears from it only by fetching a polled
  * source, holding a feed's connection, or reading what a kept source has
- * kept. Those are the whole of a {@link World}, so what a deck does to
- * reality is decided by the world it is mounted with, not by a mode the
- * runtime switches on:
+ * kept. A {@link World} also answers whether its storage owner still permits
+ * another failed load attempt, without doing I/O. These operations decide
+ * what the deck may do to reality; the runtime does not choose a live or
+ * recording mode:
  *
  * - {@link liveWorld} performs runs, fetches and connects for real, reading
  *   the secrets a group or source declares from a secret store, and keeps
@@ -75,6 +76,17 @@ export interface Connection {
  */
 export interface World {
   /**
+   * Whether a failed kept-source load may be attempted again. The world's
+   * storage owner can refuse retries while another writer is active or after
+   * releasing its files. A false answer also releases waiting presses with the
+   * load failure instead of starting another attempt. Ordinary I/O failures
+   * remain retryable. {@link liveWorld} asks {@link KeptStore.canRetryRead}.
+   *
+   * @returns Permission to attempt a load, not a promise it will succeed.
+   * Omission permits retries. The query performs no I/O or ownership change.
+   */
+  canRetryLoad?(): boolean;
+  /**
    * Perform a run. The deck ignores the outcome of a run it has already
    * superseded or stopped.
    *
@@ -116,6 +128,11 @@ export interface World {
    * strings), or `undefined` when nothing has been kept. The deck reads its data from
    * it by the kept source's shape, when the kept source is first read and,
    * while it could not be read, before each write and at a replug.
+   * A still-read reaction may also retry after ordinary input or a successful
+   * report from another source it reads, subject to {@link World.canRetryLoad}.
+   * A clock beat or failed attempt does not itself request another load.
+   * The same permission query governs reloads at writes and replug. With
+   * permission withdrawn, waiting presses proceed to their read-failure refusal.
    *
    * @param source - The kept source.
    * @returns What is kept. Rejects when it cannot be read; the deck then
@@ -162,6 +179,18 @@ export interface World {
  * @public
  */
 export interface KeptStore {
+  /**
+   * Ask whether this store permits another attempt after a failed read.
+   * The store implementation answers for its current profile ownership:
+   * false represents released storage or an unconfirmed previous profile writer,
+   * never a transient I/O failure. {@link liveWorld} forwards this answer through
+   * {@link World.canRetryLoad}. The query starts no read, changes no ownership
+   * and supplies no revision evidence.
+   *
+   * @returns Whether another read attempt is permitted, without promising it will
+   * succeed. Omitting this method permits retries.
+   */
+  canRetryRead?(): boolean;
   /**
    * The text kept under a name.
    *
@@ -267,6 +296,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
   const unfit = new Map<string, string>();
 
   return {
+    canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action);
       const next = await request.run(request.payload, { ...request.context, secrets });

@@ -1,8 +1,8 @@
 /**
- * One build's entire runtime. A fresh scalar report lets the shell give detached
- * action executions a bounded opportunity to settle before stopping. Stopping
- * aborts runs and closes feeds; termination then reclaims even user timers and
- * sockets that ignored their abort signals.
+ * One build's entire runtime. Commitment starts the candidate's reactions;
+ * retirement ends its predecessor's automatic reaction authority.
+ * Already-requested runs, their results and whenWorked follow-ons retain the opportunity
+ * to settle before stop aborts unfinished work and termination reclaims it.
  * The deck's kept sources live in files under the home folder this worker's
  * environment names, keyed by the profile name the shell starts it with; the
  * shell's `hold` and `release` decide which build may use them. A missing,
@@ -70,8 +70,18 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
     else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
   }
+  else if (message.type === "commit") hosted?.commit(message.history);
+  else if (message.type === "commitWithoutHistory") hosted?.commitWithoutHistory(message.cause);
+  else if (message.type === "retire") {
+    if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its history." });
+    else send({ type: "retired", history: hosted.retire() });
+  }
   else if (message.type === "hold") kept?.hold();
-  else if (message.type === "release") void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
+  else if (message.type === "release") {
+    // Entry authority moves at commitment; kept-data ownership can follow
+    // later. Open runs and admitted presses still get their normal grace.
+    void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
+  }
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
     const beforeReplay = scheduleVersion;
@@ -98,8 +108,21 @@ try {
   // folder, under the home folder this worker's environment names. With no
   // absolute HOME there is no folder: the deck still mounts, and its kept
   // sources read as unavailable, logging why.
-  if (!isWorkerStart(workerData)) throw new Error("The deck worker was started without its profile name.");
+  if (!isWorkerStart(workerData)) throw new Error("The deck worker needs its profile name and host clock.");
   const { profileName } = workerData;
+  const clock = new BigInt64Array(workerData.clock);
+  /**
+   * Synchronous reads date async reports at observation, rather than at the
+   * last draw. Only the shell writes the timestamp; no worker wall clock is
+   * compared with another build's. The sequence prevents a lost wakeup when
+   * the shell answers before this worker begins waiting.
+   */
+  const now = (): number => {
+    const before = Atomics.load(clock, 0);
+    send({ type: "time" });
+    if (Atomics.wait(clock, 0, before, 10_000) === "timed-out") throw new Error("The host did not answer a clock reading.");
+    return Number(Atomics.load(clock, 1));
+  };
   let folder: string | Error;
   try { folder = keptFolder(userHome(process.env), profileName); }
   catch (error) { folder = error instanceof Error ? error : new Error(String(error)); }
@@ -107,6 +130,8 @@ try {
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {
+    committed: false,
+    now,
     timer: replayTimer(frameWaiters, () => { scheduleVersion += 1; }),
     world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   send({ type: "mounted" });

@@ -16,6 +16,7 @@
  * A handler is pure: the state and the message in, the new state out. It
  * has no way to change the world, so UI state never owes the world anything.
  */
+import { callerLocation } from "./caller-location.js";
 import { makeDo } from "./actions.js";
 import type { Do, StateRef } from "./types.js";
 
@@ -146,14 +147,6 @@ export function stateDefinition(ref: StateRef<unknown>): StateDefinition {
   return found;
 }
 
-/** Where a state with no name was made, from the stack: the first frame outside this module. */
-function callerLocation(): string {
-  const lines = (new Error().stack ?? "").split("\n").slice(1);
-  const outside = lines.find((line) => !line.includes("/state."));
-  const match = outside?.match(/\(?([^()\s]+:\d+):\d+\)?\s*$/);
-  return match?.[1]?.split("/").slice(-2).join("/") ?? "state";
-}
-
 /**
  * UI state: a value, its messages, and its lifetime.
  *
@@ -188,7 +181,7 @@ export function state<S, const Handlers extends Readonly<Record<string, Handler<
     );
   }
   const definition: StateDefinition = Object.freeze({
-    name: spec.name ?? callerLocation(),
+    name: spec.name ?? callerLocation(import.meta.url, "state"),
     initial: spec.initial,
     on: spec.on as unknown as StateDefinition["on"],
     expires: spec.expires === undefined ? undefined : (value: unknown) => spec.expires?.(value as S),

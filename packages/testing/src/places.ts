@@ -59,7 +59,7 @@ export const PLACES: readonly PlacePath[] = ["src/sources/", "src/state/", "src/
  *   only where their responsibility lives: `defineSource`, `defineFeed`,
  *   `defineKeptSource`, `defineActions`, `action` and `openUrl` in
  *   `src/sources/`; `key`, `dial`,
- *   `stripLayer` and `container` in `src/keys/`; `state` in `src/state/`
+ *   `stripLayer`, `container` and `reaction` in `src/keys/`; `state` in `src/state/`
  *   or `src/keys/`; `defineRoles` in `src/roles.ts`; `defineStyle` in
  *   `src/style.ts`; `defineDeck` and `page` in `src/deck.ts`. Every other
  *   export of the package may be taken anywhere. The check sees a function
@@ -138,10 +138,10 @@ export interface PlaceViolation {
 const HOLDS: Readonly<Record<PlacePath, string>> = {
   "src/sources/": "sources, feeds and the actions that change what they read",
   "src/state/": "the deck's own UI state, read by more than one control",
-  "src/keys/": "keys, dials, the strip layer, containers, and the components they draw with",
+  "src/keys/": "keys, dials, the strip layer, containers, reactions, and the components they draw with",
   "src/roles.ts": "the roles controls name",
   "src/style.ts": "the deck's style",
-  "src/deck.ts": "pages, placements, dials, the strip and the deck",
+  "src/deck.ts": "pages, placements, dials, the strip, reactions and the deck",
 };
 
 /** The file extensions of a module the check reads. A declaration file (`.d.ts`) holds no code and has no place. */
@@ -182,9 +182,9 @@ const PLACED_FUNCTIONS: readonly { readonly names: readonly string[]; readonly p
     remedy: "App URL actions are written beside the source for that app, in src/sources/; a key imports a named helper and returns its action from a press.",
   },
   {
-    names: ["key", "dial", "stripLayer", "container"],
+    names: ["key", "dial", "stripLayer", "container", "reaction"],
     places: ["src/keys/"],
-    remedy: "Keys, dials, the strip layer and containers are written in src/keys/, one design per file; src/deck.ts places them.",
+    remedy: "Keys, dials, the strip layer, containers and reactions are written in src/keys/, one design per file; src/deck.ts places them.",
   },
   {
     names: ["state"],

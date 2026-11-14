@@ -31,7 +31,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, dial, key, liveWorld, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 
@@ -314,6 +314,37 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
+  it("reacts on entry but takes the same active data as a starting point after reload", async () => {
+    const requests: string[] = [];
+    let on = false;
+    const source = defineSource({ name: "mode", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on }) });
+    const mode = state({ initial: false, on: { toggle: (value: boolean) => !value } });
+    const { light } = defineActions({ light: action(() => undefined) });
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("home", [at(0, 0, key({ show: () => null, tap: mode.toggle() }))])],
+      reactions: [reaction({ read: (view) => {
+        const data = view.data(source).value;
+        return view.state(mode) || data?.on ? "on" : undefined;
+      }, enter: light() })],
+    });
+    const world: World = {
+      ...nowhere,
+      fetch: () => Promise.resolve({ on }),
+      perform: (request) => { requests.push(request.action); on = true; return Promise.resolve(undefined); },
+    };
+    const first = installed(deck, undefined, world);
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    first.press(first.key(0, 0));
+    expect(requests).toEqual(["light"]);
+    first.viewer.stop();
+    const reload = installed(deck, undefined, world);
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    reload.time.flush();
+    expect(requests).toEqual(["light"]);
+    reload.viewer.stop();
+  });
+
   it("installs as the device does, with no wait: until the device is on the first page nothing is drawn or pressed, then every control is drawn", () => {
     const { time, key: keyAt, slice, devicePage, press } = shown(twoPages());
     expect(keyAt(0, 0).style["backgroundImage"]).toBeUndefined();

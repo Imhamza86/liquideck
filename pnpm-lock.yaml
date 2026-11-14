@@ -362,6 +362,9 @@ importers:
       fflate:
         specifier: 0.8.3
         version: 0.8.3
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   packages/secrets:
     dependencies:

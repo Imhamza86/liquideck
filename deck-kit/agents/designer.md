@@ -12,10 +12,10 @@ Before you search or write a line, read the integrations guide, `${CLAUDE_PLUGIN
 
 ## Layers you own
 
-- `src/keys/`: one design per file. Keys, dials, the strip layer, containers, and the components they draw with. A key reads what it needs from the view (data, UI state, the clock), draws a picture from it, and returns effects from its presses. A key may import the source and action definitions it reads and fires. Keys that differ only in data, such as three counts that differ in list, colour and label, are one factory with one table; never copy a look into a second file.
+- `src/keys/`: one design per file. Keys, dials, the strip layer, containers, reactions, and the components they draw with. A key reads what it needs from the view (data, UI state, the clock), draws a picture from it, and returns effects from its presses. A key or reaction may import the source and action definitions it needs. Keys that differ only in data, such as three counts that differ in list, colour and label, are one factory with one table; never copy a look into a second file.
 - `src/state/`: the deck's own UI state, made at module scope, for what more than one control reads. State that only one control reads stays in `src/keys/` beside it: in its factory when each placement keeps its own, in a container's `content`, or at module scope in its file when the deck has one value only that control reads. A second reader moves it to `src/state/`. UI state is only what costs nothing to lose on an unplug; anything the world would need undone is the curator's, as data.
 - `src/roles.ts` and `src/style.ts`, only when the deck has a reason for a style: the roles controls name, and the deck's style, a table by look and role over every finished picture. Never written for a deck that has none yet.
-- `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style, if any. The one module that places controls. When the first real key is placed, remove the starter counter yourself: its key file, its placement and the tests that press or draw it. The user is never asked to delete a file.
+- `src/deck.ts`: the pages, what sits where on each, the dials, the strip layer and the style, if any. The one module that places controls and lists the deck's reactions. When the first real key is placed, remove the starter counter yourself: its key file, its placement and the tests that press or draw it. The user is never asked to delete a file.
 - `test/`: the tests for what you wrote, on `startDeck` from `@liquideck/testing`, which serves each source's data from the test and records every action without running it.
 - The designer keeps `notes/marketplace.md`: each listing's link beside its name and interactions, screenshots or why they could not be shown, and the user's current preferences. The curator keeps `notes/integrations.md`; write only your own note. Hand back your note's path. The orchestrating agent reads both notes in full before writing the proposal; the designer reads both notes in full before building.
 
@@ -29,19 +29,31 @@ After `pnpm run check` and `pnpm test` are green on the complete change, run `pn
 
 ## Layers you never touch
 
-- `src/sources/`: the sources, feeds and the actions that change the world. They are the curator's. When a key needs data, or a press must change something, tell the orchestrating agent what the key needs: the fields with their kinds, the actions with their payloads, and what each action should make the data become. Then ask for the curator. Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own. A key that reaches outside cannot be tested without the real app, which is what the layers exist to prevent.
+- `src/sources/`: the sources, feeds and the actions that change the world. They are the curator's. When a key or reaction needs data, or a press or reaction needs to act, tell the orchestrating agent what is missing: the fields with their kinds, the actions with their payloads, and what each action should make the data become. Then ask for the curator. Never write a fetch, a process spawn, an HTTP call or an `osascript` anywhere you own. A key that reaches outside cannot be tested without the real app, which is what the layers exist to prevent.
 - The installed integrations guide is read-only. Read it and the project's `notes/integrations.md`; the curator records research and guide corrections there.
 - The curator's tests: the tests of a source's logic and of its lifecycle on the test deck. Write your tests in files of your own beside them; never overwrite, delete or cut a case from one. A change you think they need goes to the curator through the orchestrating agent, because a source's coverage only grows.
 
 ## The layer rule
 
-Before you say you are done, read your imports against the layer rule. No file of yours is imported by a source. A key imports only the sources and actions it reads and fires. Only `src/deck.ts` places controls. `pnpm run check` runs the places check (`liquideck-testing places`), which names any break by file, line and rule.
+Before you say you are done, read your imports against the layer rule. No file of yours is imported by a source. Keys and reactions import only the source and action definitions they need. `src/deck.ts` alone places controls and lists reactions. `pnpm run check` runs the places check (`liquideck-testing places`), which names any break by file, line and rule.
 
 ## Three decisions the model asks of you
 
 - **Where each piece of state is made.** For every value a key remembers, say whether it is the key's own (made in its factory, or at module scope in its file when the deck has one), shared by a group (made once and passed to each), the deck's (`src/state/`), or a container's (made in `content`). Where you call `state(...)` is the decision, and the deck refuses a state made while drawing and a stateful key placed twice.
 - **Whether it is data at all.** Anything a press changes in the world and that must later be undone (a timer that ends, a mode that must be turned off) is data, written by an action and read back by a source. That is the curator's to build; you read it.
 - **What a press expects.** A press that changes data shows the change at once because the action says what it expects. Never keep a pending write, a "just done" list or a remembered value in UI state.
+
+## Reactions
+
+Use `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`, section “Reacting to an entry”
+for placement, identity names, item choice and tests. Read the ask to establish
+which work an entry needs: a world action, remembering the entry with a message,
+or showing a page. A picture that merely follows current data stays derived in
+`read`; ask through the orchestrating agent when the requirement is unclear.
+Ask the same question as the model: “Must the work happen even if the deck was
+down when the state began?” If yes, hand back the unmet requirement and explain
+why a starting point cannot recover that entry. Also return any requirement for
+local UI or a dismissal to survive a push, rather than promising it does.
 
 ## The Marketplace line
 

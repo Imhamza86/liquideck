@@ -36,7 +36,7 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionHistory, type ReactionHistoryUnavailableCause, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { nativeTimer, type Timer } from "./timer.js";
@@ -50,6 +50,16 @@ export interface HostOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
   /**
+   * Whether to host committed, as
+   * {@link @liquideck/core#MountOptions.committed} describes; defaults true.
+   * With false it draws on the app's slots, follows page and input events
+   * and fetches data. Entries before {@link HostedDeck.commit} are discarded,
+   * not deferred; commitment starts fresh unless {@link HostedDeck.commit}
+   * receives the preceding host's {@link @liquideck/core#ReactionHistory}.
+   * Requested run results follow core's same documented policy.
+   */
+  readonly committed?: boolean;
+  /**
    * Where a refusal at a press, a failed run, or a failed image command or
    * page request is logged.
    *
@@ -58,7 +68,12 @@ export interface HostOptions {
    * is absent for the deck's own log lines.
    */
   readonly log: (line: string, cause?: unknown) => void;
-  /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
+  /**
+   * Shared host clock in milliseconds since the epoch, used for scheduling and
+   * hand-over observation times. Predecessor and successor must use the same
+   * provider; separate worker-local clocks cannot order their observations.
+   * Defaults to `Date.now`.
+   */
   readonly now?: () => number;
   /**
    * Elapsed time and frame wake-ups on one timer. Left out, {@link nativeTimer}.
@@ -73,11 +88,39 @@ export interface HostOptions {
 }
 
 /**
- * A deck hosted on a Stream Deck.
+ * The handle on a deck hosted on the app's slots: commit it if mounted
+ * uncommitted, then retire its reactions and observe its open runs before
+ * stopping it.
  *
  * @public
  */
 export interface HostedDeck {
+  /**
+   * Start the hosted deck's reactions, independently of which slots show.
+   * See {@link @liquideck/core#MountedDeck.commit} for history matching, starting
+   * points, storage ordering and repeated-call behavior. Pass both hosts the
+   * same {@link HostOptions.now} provider.
+   *
+   * @param history - An unchanged token from the preceding host, if available.
+   */
+  commit(history?: ReactionHistory): void;
+  /**
+   * Start reactions after the preceding host failed or did not answer retirement.
+   * Follow {@link @liquideck/core#MountedDeck.commitWithoutHistory}, including
+   * ending the old host's authority before continuing after a timeout.
+   *
+   * @param cause - Why the preceding host supplied no history.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
+  /**
+   * End this deck's automatic entries while its admitted work, including
+   * `whenWorked` follow-ons, continues until stop.
+   * Stop forwarding input to this host, then stop it at the end of its grace.
+   * {@link @liquideck/core#MountedDeck.retire} owns the history and save-ordering contract.
+   *
+   * @returns The token to forward to the next host's `commit`.
+   */
+  retire(): ReactionHistory;
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as
@@ -156,6 +199,9 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
+    commit: (history) => { hosted.commit(history); },
+    commitWithoutHistory: (cause) => { hosted.commitWithoutHistory(cause); },
+    retire: () => hosted.retire(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
   };
@@ -188,7 +234,9 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   const running = mountDeck(deck, {
     at: new Date(now()),
+    now,
     world: options.world,
+    ...(options.committed === undefined ? {} : { committed: options.committed }),
     log: (line) => { options.log(line); },
     changed: () => { schedule(0); },
   });
@@ -397,6 +445,9 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
+    commit: (history) => { running.commit(history); },
+    commitWithoutHistory: (cause) => { running.commitWithoutHistory(cause); },
+    retire: () => running.retire(),
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {

@@ -35,7 +35,7 @@ A deck is pages of keys, six dials and a touch strip. Each control reads three t
 * **UI state** is anything else the deck must remember: a mode, a choice, whether something is open. It belongs to an owner (the deck, a container or a key's factory) and lives as long as the owner is on the deck. Losing all of it on an unplug is acceptable. There is no global store.
 * **The clock** is the deck's one time. Every timer and animation derives from it, snapped to its beat, and tests move it.
 
-The rule between them: anything that changes the world and must later be undone lives in the world, as data. UI state never owes the world anything. A press returns things to do: actions, which change the world, and messages, which change UI state. An action declares what it expects the data to become, and the deck shows that until the world reports or the action fails, so a pending write is never UI state.
+The rule between them: anything that changes the world and must later be undone lives in the world, as data. UI state never owes the world anything. A press, or a reaction when what the deck reads enters a state, returns things to do: actions, which change the world, and messages, which change UI state. An action declares what it expects the data to become, and the deck shows that until the world reports or the action fails, so a pending write is never UI state.
 
 A control's picture is a pure function of what it read. Pictures are written in JSX, a curated subset of SVG with no state, hooks or React dependency, and motion is declared in the picture and timed by the clock. The picture is data, not pixels, so tests assert on what a key shows, never on screenshots. The deck's style restyles every finished picture by the key's role.
 
