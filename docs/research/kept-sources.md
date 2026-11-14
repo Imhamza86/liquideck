@@ -334,8 +334,10 @@ Splitting the source under the old rule avoids both the suppressed retry and
 the equal-value loss in the `ended`/`extra` example: it costs another
 `view.data` call and file. The field rule instead keeps independent facts
 in one source, but asks authors to manage same-field overlap. That cost is
-real for §8’s Do Not Disturb belief too: splitting `extra` cannot protect
-independent writers of `dndSet.on`. The choice favors modeling related data
+real for §8’s Do Not Disturb belief too. Under whole-source restoration,
+`dndSet` is already a separate source, so an independent `setDnd` success
+prevents a failed start from restoring it. The field rule can instead undo
+that equal success. The choice favors modeling related data
 together and restoring independent fields without requiring a source per
 field, while accepting the equal-value risk. Whole-source restoration plus
 splitting remains a plausible alternative when that risk outweighs the extra
@@ -372,8 +374,8 @@ fields flat. This is why §8's `endsAt` and `pausedLeftMs` need no nesting:
 `startFocus`, `pauseFocus` and `resetFocus` share that group. If actions
 outside the group must remain independent while setting parts of the
 fact, nest those values so restoration treats them as a unit. A change to
-any nested part then prevents taking back the whole nested value, which
-can leave the failed press's other parts in place. Nesting trades that
+any nested part then prevents taking back the whole nested value, so the
+failed press's change to it remains. Nesting trades that
 partial persistence for avoiding a mixture produced by separate restores.
 
 That grouping protects `focus`, but not `dndSet.on`: §8's `startFocus`
@@ -858,8 +860,10 @@ export interface KeptSource<Data> extends Source<Data> {
    * A later write of an equal value still allows restoration. The deck sees
    * values, not which fields a change intended to set: even an unrelated
    * patch can carry forward the same value. An earlier failed `end` can
-   * therefore restore `ended: false` after a second `end` worked. Kept data
-   * is never fetched again to correct this. Put actions writing the same
+   * therefore restore `ended: false` after a second `end` worked. If
+   * ungrouped runs set the same field to different values and fail in press
+   * order, a failed run’s value can remain. Kept data is never fetched again
+   * to correct this. Put actions writing the same
    * field in one exclusive group when a later press should replace the
    * earlier run, including repeated `end` or different actions such as `end`
    * and `finish`. The next group press aborts the earlier run and takes its
@@ -1092,7 +1096,9 @@ clarifications. The owed-work question remains a separate proposal.
 
 10. **Split independent fields instead?** Whole-source restoration with
     separate sources protects the successful equal end as well as a failed
-    end followed by an annotation, at the cost of extra reads and files.
+    end followed by an annotation. It also protects an independent Do Not
+    Disturb success because `dndSet` is already a separate source. Splitting
+    costs extra reads and files.
     *Recommendation:* retain field restoration for related data, with explicit
     grouping for replacement actions; reconsider splitting when its stronger
     protection is worth the storage boundary.
