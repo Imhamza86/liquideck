@@ -389,6 +389,14 @@ keys. These forms change no other admission or observation criteria.
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
 
+### Instrument change: 2026-11-13 — motion timing
+
+deck-kit's `the-model` now teaches that up to 33 moving controls draw at
+16 frames a second, while above that limit every moving picture moves on the
+beat. The subject's timing guidance now reflects the runtime. Grading, reader
+material, questions, denominators and historical results are unchanged; no run
+accompanies this change.
+
 ### Instrument change: 2026-11-12 — reactions on entering a state
 
 Deck-kit now teaches deck-wide reactions, with one path for entries from
