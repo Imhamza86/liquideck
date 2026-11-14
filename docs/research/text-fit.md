@@ -52,7 +52,7 @@ The short answer:
 
 | Evidence | Location |
 | --- | --- |
-| The model, the clock and the frame budget | `BRIEF.md`, "The model" and "Facts from Phase 1"; `packages/core/src/clock.ts` (`BEAT_MS`, `FRAME_MS`); `packages/core/src/surface.ts` (`IMAGES_PER_SECOND`); `packages/core/src/runtime.ts:415-423` (`MOVING_PER_FRAME`), `:1755-1790` (`frame`) |
+| The model, the clock and the frame budget | `BRIEF.md`, "The model" and "Facts from Phase 1"; `packages/core/src/clock.ts` (`BEAT_MS`, `FRAME_MS`); `packages/core/src/surface.ts` (`IMAGES_PER_SECOND`); `packages/core/src/runtime.ts:490-498` (`MOVING_PER_FRAME`), `:2474-2508` (`frame`) |
 | Fitting today | `packages/core/src/draw/fit.ts` (`fitText`, `cutLine`, `lineSize`); `packages/core/src/draw/parts.ts:66` (`KEY_TEXT_WIDTH`), `:200-204` (labels), `:324-347` (`Words`, `maxLines`), `:366-388` (`Lines`) |
 | Motion today | `packages/core/src/draw/tree.ts` (`AnimateNode`), `draw/motion.ts` (`progressAt`, `isMoving`), `draw/svg.ts` (`poseOf`, `FONT_FAMILY`), `draw/projection.ts` (`TreeMotion`) |
 | How SVG becomes a key image | The plugin sends `svgDataUrl` to the app (`packages/plugin/src/elgato.ts:194-213`), which rasterises it. The simulator draws it as a CSS background in the browser (`packages/simulator/src/deck-viewer.ts:334-339`). Neither measures text |
@@ -337,15 +337,16 @@ expect(projectTree(live.key(2, 7).shows)).toMatchObject({ texts: ["Pyramid Song 
 
 A moving control is drawn on the frame tick, 16 times a second, up to
 `MOVING_PER_FRAME` (33) controls; past that, every moving control is drawn
-on the beat, 8 times a second (`runtime.ts:415-423`, `clock.ts`). The
-budget is 540 images a second.
+on the beat, 8 times a second (`runtime.ts:490-498`, `clock.ts`). The
+budget is 540 images a second. The figures use the beat-rounded travel
+period, with periods shown to the nearest tenth of a second.
 
 | Case (Helvetica Bold widths) | Overflow | Period | Moving | Images a second, averaged |
 | --- | --- | --- | --- | --- |
-| 032's long title on a key, `Words` at 20 px | 456 px | 21.2 s | 86% | 13.7 |
-| The same title on a slice, `Lines` at 23 px | 487 px | 20.0 s | 85% | 13.6 |
-| A short overflow on a key ("Living Room HomePod Mini", 20 px) | 145 px | 8.8 s | 66% | 10.5 |
-| A title that fits ("Teardrop", 20 px) | none | still | 0% | 0 after the first image |
+| 032's long title on a key, `Words` at 20 px | 456 px | 21.3 s | 86% | 13.7 |
+| The same title on a slice, `Lines` at 20 px | 401 px | 19.3 s | 84% | 13.5 |
+| A short overflow on a key ("Living Room HomePod Mini", 20 px) | 145 px | 9.0 s | 67% | 10.7 |
+| A title that fits ("Teardrop", 27 px) | none | still | 0% | 0 after the first image |
 
 - **Per scrolling control:** at most 16 images a second, 3.0% of the
   budget, and nothing while it rests. 032's deck had two scrolling
@@ -390,7 +391,7 @@ reading speed or rasterisation on the device.
 | --- | --- | --- |
 | `GLYPH` and `textWidth` (`scroll.tsx:11-15`) | Gone: the parts decide | None |
 | `Scrolling` on the Now playing key (`music.tsx:54-55`) | `<Words text={title} label={artist} scroll />` | The artist is cut, not scrolled |
-| `Scrolling` on the music dial (`music.tsx:101-102`) and the progress line | `<Lines lines={[title, artist, progress]} scroll />` | None; the three lines share one size, 23 px instead of 24, 18 and 20 |
+| `Scrolling` on the music dial (`music.tsx:101-102`) and the progress line | `<Lines lines={[title, artist, progress]} scroll />` | The 24 px title loses size: the three lines share 20 px while any line scrolls, otherwise the largest size up to 23 px that every line fits, instead of 24, 18 and 20 |
 | `cut` on strip blocks (`strip.tsx:56`) | `cutLine(title, { width, fontSize: 16 })` | None |
 | `cut` before ` (stale)` (`calendar.tsx:90`) | A label of the title and the mark, cut as a whole | The mark can be cut off ([question 6](#8-open-questions)) |
 | `cut` on a label (`meeting.tsx:78`) | Nothing: `Words` already fits its label | None |
@@ -684,16 +685,16 @@ delay. A changed picture, wall correction, or different restored data can
 change the result. Replug retains capacity debt, push retains relay debt,
 and restart and reinstall start fresh software queues as above.
 
-The following lifecycle tests would establish the scrolling-specific outcome;
-they are not covered by the capacity and process tests cited above. For each,
-use a 2,000 ms period, 500 ms dwell and 0 to −100 px translation, with the
-same picture and clock. Trigger the event at 750 ms and during the end rest;
-check the first repaint against the uninterrupted phase at its actual draw
-time and check no further images during the remaining rest. Exercise replug
-on the existing host, restart with a new host and relay, push through the
-installed relay, and reinstall with a new shell and app/profile respectively.
-An event itself can require a repaint during a rest; the claim is no extra
-animation frames after that repaint until travel resumes.
+Surface's “replugs at … without resetting the scrolling phase” exercises
+replug on the existing host at 750 ms and during the end rest, using a
+2,000 ms period, 500 ms dwell and 0 to −100 px translation. It checks the
+repaint's deck-clock pose and the remaining rest. “Restarts at … at the
+current deck-clock phase” creates a new host and emulator at the same two
+moments and checks its first frame and remaining rest. Restart through a new
+relay, push through the installed relay, and reinstall with a new shell and
+app/profile still need scrolling-specific phase tests. An event itself
+can require a repaint during a rest; the claim is no extra animation frames
+after that repaint until travel resumes.
 
 For the phase cases, a single animated key starts with 42 install images
 at `t=0`. Its period is 2,000 ms, each dwell is 500 ms, and translation is
