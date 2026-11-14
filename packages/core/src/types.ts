@@ -276,8 +276,10 @@ export interface KeptSource<Data> extends Source<Data> {
    * A later write of an equal value still allows restoration. The deck sees
    * values, not which fields a change intended to set: even an unrelated
    * patch can carry forward the same value. An earlier failed `end` can
-   * therefore restore `ended: false` after a second `end` worked. Kept data
-   * is never fetched again to correct this. Put actions writing the same
+   * therefore restore `ended: false` after a second `end` worked. If
+   * ungrouped runs set the same field to different values and fail in press
+   * order, a failed run’s value can remain. Kept data is never fetched again
+   * to correct this. Put actions writing the same
    * field in one exclusive group when a later press should replace the
    * earlier run, including repeated `end` or different actions such as `end`
    * and `finish`. The next group press aborts the earlier run and takes its

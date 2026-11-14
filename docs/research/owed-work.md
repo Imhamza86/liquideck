@@ -157,7 +157,9 @@ also conservatively refuse while another expected change to `focus` is open;
 no action identity is exposed by that reading. No requested
 change is retained in data, UI state or the clock. The user presses again
 after the end succeeds. If that run fails, the deadline stays owed and the
-press remains refused until a successful retry. All paths must use this guard;
+press remains refused until a successful retry. A failed end is retried at
+the next start (question 7), so the timer stays refused until then unless the
+deck offers a press that performs the end. All paths must use this guard;
 checking only a key’s appearance is insufficient.
 
 ```text

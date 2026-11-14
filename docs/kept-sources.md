@@ -36,7 +36,9 @@ For example, `end` changes `{ ended: false, extra: 0 }` to
 action changes only `extra` to `7`. If `end` then fails, the kept data is
 `{ ended: false, extra: 7 }`, including after a restart.
 
-This has a limit: a failed earlier run can undo an equal write that worked.
+This has limits: a failed earlier run can undo an equal write that worked.
+When ungrouped runs set the same field to different values and fail in press
+order, a failed run’s value can remain.
 Press `end` twice, let the second run work, then fail the first: `ended`
 returns to `false` even though the world is ended. The deck cannot infer
 which fields a change meant to set; even `annotate` carries forward
