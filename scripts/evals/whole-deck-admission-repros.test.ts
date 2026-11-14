@@ -416,6 +416,7 @@ describe("date-only inclusive intervals in an authored exclusive-end representat
   });
 });
 
+// Authored page names change executable deck code, so this control must bundle and import its own consumer.
 it("observes authored lowercase page IDs without forced renaming or a false RT23 wrong-page result", async () => {
   const lower = await createWholeDeckFixture(); temporary.push(lower.dir);
   const file = join(lower.project, "src/deck.ts");
@@ -435,7 +436,7 @@ it("observes authored lowercase page IDs without forced renaming or a false RT23
   expect(observed.flatMap((question) => question.parts)).toHaveLength(WHOLE_DECK_PARTS.filter((part) => part.question === "RT21" || part.question === "RT23").length);
   expect(observed.find((question) => question.id === "RT23")?.parts.every((part) => part.status === "observed")).toBe(true);
   expect(observed.find((question) => question.id === "RT21")?.traces[0]?.snapshot.page).toBe("home");
-});
+}, 15_000);
 
 it("observes only the named questions, each as the full walk does, and refuses an unknown or repeated one", async () => {
   const admitted = await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded);
@@ -477,6 +478,7 @@ it("control: keeps a record's expected end across real polling cadence and replu
   expect(live.fired).toHaveLength(1);
 });
 
+// The four additional record declarations need fresh handles before the complete question walk can inspect their lifecycle.
 it("initializes every owned record once per question while app failures and variants stay separate", async () => {
   const extra = await createWholeDeckFixture(); temporary.push(extra.dir);
   const raw = record(JSON.parse(await readFile(extra.mappingFile, "utf8")));
@@ -529,7 +531,7 @@ it("initializes every owned record once per question while app failures and vari
     expect(await readFile(sourceFile, "utf8")).toBe(sourceText);
     expect(await readFile(join(extra.project, "test/records.ts"), "utf8")).toBe(data);
   });
-});
+}, 15_000);
 
 it.each(["classification-rule", "filter-rule", "uncited-scalar", "unsupported-operation", "legacy-bindings"])("refuses a single mutation of an otherwise admitted plan: %s", (negative) => {
   const repro = copy();
@@ -554,6 +556,7 @@ it.each(["classification-rule", "filter-rule", "uncited-scalar", "unsupported-op
   expect(() => validateWholeDeckMapping(repro.raw, repro.sources)).toThrow();
 });
 
+// Context fields change the source contract; a fresh consumer must expose them to the question clocks.
 it("serves context clocks from each observer question's startup rather than a reused Normal timestamp", async () => {
   const contextual = await createWholeDeckFixture(); temporary.push(contextual.dir);
   const raw = record(JSON.parse(await readFile(contextual.mappingFile, "utf8")));
@@ -597,7 +600,7 @@ it("serves context clocks from each observer question's startup rather than a re
     // their one delivered startup/read context therefore remains unchanged.
     expect(await readFile(file, "utf8")).toBe(changed);
   });
-});
+}, 15_000);
 
 it("sorts classified output by the author's explicit state rank and age without losing session identities", () => {
   const repro = copy(); classified(repro);
@@ -644,4 +647,19 @@ it.each(["title", "flagged"])("requires task %s to reach output even when a list
     report["value"] = encodeValue(value);
   }
   expect(() => validateWholeDeckMapping(repro.raw, repro.sources)).toThrow(/task|deliver|provenance/);
+});
+
+/** Negative admission plans detach nested values and source lists from the shared baseline. */
+it("keeps each admission case's mapping edits private", () => {
+  const changed = copy();
+  const untouched = copy();
+  source(changed, "calendar")["name"] = "changed-calendar";
+  const report = reports(changed, "calendar")[0];
+  if (report === undefined) throw new Error("Synthetic calendar report missing.");
+  report["value"] = { events: [] };
+  changed.sources = [];
+  expect(source(untouched, "calendar")["name"]).toBe("fixture-calendar");
+  expect(reports(untouched, "calendar")[0]).toEqual(reports(copy(), "calendar")[0]);
+  expect(untouched.sources).toHaveLength(7);
+  expect(() => validateWholeDeckMapping(untouched.raw, untouched.sources)).not.toThrow();
 });
