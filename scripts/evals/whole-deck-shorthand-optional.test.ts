@@ -19,40 +19,45 @@ import { decodeValue, encodeValue } from "./wire.ts";
 const CLOCK = { start: new Date(0), report: new Date(0) };
 afterEach(() => { vi.restoreAllMocks(); });
 
+/** Admission contracts have distinct source handles, including the sparse optional-field form. */
+type ConsumerForm = "default" | "kept" | "optional";
+
 /**
  * Admission-only cases share valid public handles for each source contract.
  * Each inspection mounts its own recording runtime; mutable source files and
  * mappings still belong to the individual case. Edited declarations that must
  * execute are loaded separately by the tests that assert their public behavior.
  */
-let consumers: Readonly<Record<"default" | "kept" | "optional", LoadedDeck>>;
+const consumers = new Map<ConsumerForm, LoadedDeck>();
 /** Baseline consumers stay on disk until their public module handles are no longer needed. */
 const consumerDirectories: string[] = [];
-beforeAll(async () => {
-  const defaults = await expressivenessFixture("default");
-  consumerDirectories.push(defaults.dir);
-  const kept = await expressivenessFixture("kept");
-  consumerDirectories.push(kept.dir);
-  const optional = await optionalFieldData();
-  consumerDirectories.push(optional.dir);
-  consumers = {
-    default: await loadDeck(defaults.project, join(defaults.dir, "baseline.mjs")),
-    kept: await loadDeck(kept.project, join(kept.dir, "baseline.mjs")),
-    optional: await loadDeck(optional.project, join(optional.dir, "optional.mjs")),
-  };
-});
+/** Each contract owns a fixture and native import budget, independent of the other contracts' cumulative cost. */
+for (const form of ["default", "kept", "optional"] as const) {
+  beforeAll(async () => {
+    const fixture = form === "optional" ? await optionalFieldData() : await expressivenessFixture(form);
+    consumerDirectories.push(fixture.dir);
+    consumers.set(form, await loadDeck(fixture.project, join(fixture.dir, form === "optional" ? "optional.mjs" : "baseline.mjs")));
+  }, 15_000);
+}
 afterAll(async () => { await Promise.all(consumerDirectories.map((dir) => rm(dir, { recursive: true, force: true }))); });
+
+/** Admission requires handles from the requested contract's completed setup. */
+function consumer(form: ConsumerForm): LoadedDeck {
+  const loaded = consumers.get(form);
+  if (loaded === undefined) throw new Error("Synthetic consumer contract missing.");
+  return loaded;
+}
 
 /** Declaration edits stay private to a case, with valid handles preceding deliberate invalid syntax. */
 async function shorthandFixture(form: "default" | "kept", binding?: string, tail = "", property = "shape,") {
   const fixture = await expressivenessFixture(form);
-  return { ...await shorthandDeclaration(fixture, form, binding, tail, property), loaded: consumers[form] };
+  return { ...await shorthandDeclaration(fixture, form, binding, tail, property), loaded: consumer(form) };
 }
 
 /** Optional mapping edits stay private; the unedited consumer has the same declared source contracts. */
 async function optionalFieldFixture() {
   const fixture = await optionalFieldData();
-  return { ...fixture, loaded: consumers.optional };
+  return { ...fixture, loaded: consumer("optional") };
 }
 
 describe("fixture isolation", () => {
@@ -74,13 +79,15 @@ describe("fixture isolation", () => {
 });
 
 describe("source declaration shorthand", () => {
+  // The shorthand declaration must execute in its own consumer before its default-cadence evidence is admitted.
   it("admits shorthand shape with the framework default cadence", async () => {
     const fixture = await shorthandFixture("default");
     const loaded = await loadDeck(fixture.project, join(fixture.dir, "shorthand.mjs"));
     const admitted = await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded);
     expect(admitted.mapping.sources.find((source) => source.name === "fixture-settings")?.cadenceMs).toBe(30_000);
     expect(validateWholeDeckMapping(fixture.raw, loaded.sources, admitted.inspections)).toEqual(admitted.mapping);
-  });
+  }, 15_000);
+  // Each const spelling must execute its edited declaration in a fresh consumer before retaining the source proof.
   it.each(["", " as const"])("admits shorthand kept shape from a literal const%s and retains its proof", async (assertion) => {
     const fixture = await shorthandFixture("kept", `const shape = { count: "integer", label: "string" }${assertion};`);
     const loaded = await loadDeck(fixture.project, join(fixture.dir, "shorthand.mjs"));
@@ -89,7 +96,7 @@ describe("source declaration shorthand", () => {
     expect(admitted.inspections.find((source) => source.name === "memory")?.keptShape).toEqual({ sourceText: fixture.text });
     await writeFile(join(fixture.project, "src/sources.ts"), "changed after admission");
     expect(validateWholeDeckMapping(fixture.raw, loaded.sources, admitted.inspections)).toEqual(admitted.mapping);
-  });
+  }, 15_000);
   it.each([
     { form: "default", property: "shape, cadenceMs,", binding: 'const shape = {}; const cadenceMs = 30_000;', message: "Framework default cadence cannot replace an explicit authored cadence." },
     { form: "default", property: "shape,", binding: undefined, name: true, message: "Default-cadence declaration does not name the loaded source." },
@@ -205,6 +212,7 @@ describe("optional field reads", () => {
     }
     expect(() => validateWholeDeckMapping(fixture.raw, sources)).toThrow("Complete task delivery provenance is required; predicates and other groups' exclusions cannot replace task payloads.");
   });
+  // The renamed sparse fields change the runtime source shape, so this case must bundle/import its own edited consumer.
   it("admits a sparse list with independently renamed optional fields and complete provenance", async () => {
     const declared = declaredData.wholeDeckDeclaredReports();
     const input = { lights: [{ id: "warm", warmth: 3100 }, { id: "colour", hue: 120 }] };
@@ -228,5 +236,5 @@ describe("optional field reads", () => {
     const translated = translateReport(source.plan, input, CLOCK);
     expect(translated.value).toStrictEqual(expected);
     expect(translated.delivered).toEqual(new Set(['["lights",0,"id"]', '["lights",0,"warmth"]', '["lights",1,"id"]', '["lights",1,"hue"]']));
-  });
+  }, 15_000);
 });

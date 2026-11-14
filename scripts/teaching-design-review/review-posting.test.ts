@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -92,6 +93,118 @@ function fenceState(text: string): {
 }
 
 describe("one specialist review post", () => {
+  it("lists every raw id once with severity, location and a bounded title, marking ids absent from the merge", () => {
+    const raw = [
+      finding(
+        "api-reviewer",
+        "First concern. Full explanation stays in the records.",
+      ),
+      verdict("api-reviewer", false),
+    ];
+    const prepared = preparePosting(
+      { "api-reviewer": log(raw) },
+      log([raw[1]]),
+      "head",
+      ["api-reviewer"],
+    );
+    const runs = prepared.log["runs"];
+    if (!Array.isArray(runs)) {
+      throw new Error("Missing runs");
+    }
+    const run: unknown = runs[0];
+    if (
+      typeof run !== "object" ||
+      run === null ||
+      !("results" in run) ||
+      !Array.isArray(run.results)
+    ) {
+      throw new Error("Missing results");
+    }
+    const coverage: unknown = run.results.at(-1);
+    if (
+      typeof coverage !== "object" ||
+      coverage === null ||
+      !("message" in coverage) ||
+      typeof coverage.message !== "object" ||
+      coverage.message === null ||
+      !("text" in coverage.message) ||
+      typeof coverage.message.text !== "string"
+    ) {
+      throw new Error("Missing coverage note");
+    }
+    const note = coverage.message.text;
+    const rows = note
+      .split("\n")
+      .filter((line) => line.startsWith("- api-reviewer-"));
+    expect(rows).toEqual([
+      "- api-reviewer-001 | warning | report.md:12 | First concern. | **missing from merge**",
+      "- api-reviewer-002 | warning | pull-request-wide | Verdict: changes requested",
+    ]);
+    expect(note).not.toContain("Full explanation");
+    expect(note).not.toContain("scratch/");
+    expect(note).toContain("api-reviewer: **changes requested**");
+  });
+
+  it("bounds a title without sentence punctuation and keeps embedded Markdown on one line", () => {
+    const raw = [
+      finding("api-reviewer", "x".repeat(300) + "\n```\nlong details"),
+      verdict("api-reviewer", false),
+    ];
+    const prepared = preparePosting(
+      { "api-reviewer": log(raw) },
+      log([]),
+      "head",
+      ["api-reviewer"],
+    );
+    expect(JSON.stringify(prepared.log)).not.toContain("x".repeat(121));
+    expect(JSON.stringify(prepared.log)).not.toContain("long details");
+  });
+
+  it("writes complete raw records beside the posting payload", () => {
+    inTemporaryProject((root, env) => {
+      const area = join(root, "work");
+      mkdirSync(join(area, "findings"), { recursive: true });
+      const raw = log([
+        finding("api-reviewer", "First concern. Detailed evidence."),
+        verdict("api-reviewer", false),
+      ]);
+      writeFileSync(
+        join(area, "findings/api-reviewer.sarif.json"),
+        JSON.stringify(raw),
+      );
+      writeFileSync(
+        join(area, "state.json"),
+        JSON.stringify({ headSha: "head" }),
+      );
+      writeFileSync(
+        join(root, "required.json"),
+        JSON.stringify({ headSha: "head", reviewers: ["api-reviewer"] }),
+      );
+      writeFileSync(join(root, "merged.json"), JSON.stringify(log([])));
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("./prepare-post.ts", import.meta.url)),
+          "--work-area",
+          area,
+          "--required",
+          join(root, "required.json"),
+          "--merged",
+          join(root, "merged.json"),
+          "--out",
+          join(root, "post.sarif.json"),
+        ],
+        { env, encoding: "utf8" },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const records = join(root, "raw-findings.json");
+      expect(existsSync(records)).toBe(true);
+      expect(JSON.parse(readFileSync(records, "utf8"))).toEqual({
+        "api-reviewer": raw,
+      });
+    });
+  });
+
   it("compares the sum of all raw findings with the merge before adding posting metadata", () => {
     const api = [
       finding("api-reviewer", "API meaning"),
@@ -313,7 +426,7 @@ describe("one specialist review post", () => {
   });
 
   it.skipIf(RENDERER === undefined)(
-    "closes the real renderer's appendix fences before its following section",
+    "keeps the compact index outside fences before the real renderer's following section",
     () => {
       if (RENDERER === undefined) {
         throw new Error(
@@ -363,7 +476,7 @@ describe("one specialist review post", () => {
         expect(next).toBeGreaterThan(-1);
         expect(fenceState(result.stdout.slice(0, next))).toEqual({
           open: false,
-          closed: 4,
+          closed: 0,
         });
         expect(fenceState(result.stdout).open).toBe(false);
       });
