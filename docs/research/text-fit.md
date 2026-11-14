@@ -338,14 +338,15 @@ expect(projectTree(live.key(2, 7).shows)).toMatchObject({ texts: ["Pyramid Song 
 A moving control is drawn on the frame tick, 16 times a second, up to
 `MOVING_PER_FRAME` (33) controls; past that, every moving control is drawn
 on the beat, 8 times a second (`runtime.ts:415-423`, `clock.ts`). The
-budget is 540 images a second.
+budget is 540 images a second. The figures use the beat-rounded travel
+period, with periods shown to the nearest tenth of a second.
 
 | Case (Helvetica Bold widths) | Overflow | Period | Moving | Images a second, averaged |
 | --- | --- | --- | --- | --- |
-| 032's long title on a key, `Words` at 20 px | 456 px | 21.2 s | 86% | 13.7 |
-| The same title on a slice, `Lines` at 23 px | 487 px | 20.0 s | 85% | 13.6 |
-| A short overflow on a key ("Living Room HomePod Mini", 20 px) | 145 px | 8.8 s | 66% | 10.5 |
-| A title that fits ("Teardrop", 20 px) | none | still | 0% | 0 after the first image |
+| 032's long title on a key, `Words` at 20 px | 456 px | 21.3 s | 86% | 13.7 |
+| The same title on a slice, `Lines` at 20 px | 401 px | 19.3 s | 84% | 13.5 |
+| A short overflow on a key ("Living Room HomePod Mini", 20 px) | 145 px | 9.0 s | 67% | 10.7 |
+| A title that fits ("Teardrop", 27 px) | none | still | 0% | 0 after the first image |
 
 - **Per scrolling control:** at most 16 images a second, 3.0% of the
   budget, and nothing while it rests. 032's deck had two scrolling
@@ -684,16 +685,16 @@ delay. A changed picture, wall correction, or different restored data can
 change the result. Replug retains capacity debt, push retains relay debt,
 and restart and reinstall start fresh software queues as above.
 
-The following lifecycle tests would establish the scrolling-specific outcome;
-they are not covered by the capacity and process tests cited above. For each,
-use a 2,000 ms period, 500 ms dwell and 0 to −100 px translation, with the
-same picture and clock. Trigger the event at 750 ms and during the end rest;
-check the first repaint against the uninterrupted phase at its actual draw
-time and check no further images during the remaining rest. Exercise replug
-on the existing host, restart with a new host and relay, push through the
-installed relay, and reinstall with a new shell and app/profile respectively.
-An event itself can require a repaint during a rest; the claim is no extra
-animation frames after that repaint until travel resumes.
+Surface's “replugs at … without resetting the scrolling phase” exercises
+replug on the existing host at 750 ms and during the end rest, using a
+2,000 ms period, 500 ms dwell and 0 to −100 px translation. It checks the
+repaint's deck-clock pose and the remaining rest. “Restarts at … at the
+current deck-clock phase” creates a new host and emulator at the same two
+moments and checks its first frame and remaining rest. Restart through a new
+relay, push through the installed relay, and reinstall with a new shell and
+app/profile still need scrolling-specific phase tests. An event itself
+can require a repaint during a rest; the claim is no extra animation frames
+after that repaint until travel resumes.
 
 For the phase cases, a single animated key starts with 42 install images
 at `t=0`. Its period is 2,000 ms, each dwell is 500 ms, and translation is

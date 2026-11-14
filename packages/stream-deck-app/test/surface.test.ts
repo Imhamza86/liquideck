@@ -773,6 +773,118 @@ describe("scrolling text at the surface", () => {
     },
   );
 
+  it("starts at rest, returns, and repeats a scrolling title on deck time", () => {
+    // Ten Ws at 20 px overflow the 120.96 px key width by 67.84 px.
+    // At 50 px/s, 1,356.8 ms travel rounds to eleven 125 ms beats.
+    // Two 1,375 ms travels and two 1,500 ms rests make a 5,750 ms period.
+    const time = fakeTime();
+    time.advance(Math.ceil(time.now() / 5750) * 5750 - time.now());
+    const { app, hosted } = immediateHost(oneKey(key({ show: () => Words({ text: "WWWWWWWWWW", scroll: true }) })), time);
+    const picture = () => Buffer.from((app.imageAt(app.slotAt(KEY_0_0)) ?? "").split(",")[1] ?? "", "base64").toString("utf8");
+    try {
+      expect(picture()).toContain("translate(0 0)");
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(1500);
+      expect(app.imageCommands).toHaveLength(42);
+      // Ten 62.5 ms frame ticks move 625/1,375 of the 67.84 px overflow.
+      time.advance(625);
+      expect(picture()).toContain("translate(-30.836 0)");
+      time.advance(750);
+      expect(picture()).toContain("translate(-67.84 0)");
+      const atEnd = app.imageCommands.length;
+      time.advance(1500);
+      expect(app.imageCommands).toHaveLength(atEnd);
+      time.advance(1375);
+      expect(picture()).toContain("translate(0 0)");
+      const atStart = app.imageCommands.length;
+      time.advance(1500 + 625);
+      expect(picture()).toContain("translate(-30.836 0)");
+      expect(app.imageCommands.length - atStart).toBe(10);
+    } finally { hosted.stop(); }
+  });
+
+  it.each(["fits", "page"] as const)("stops scrolling when the picture changes to %s", (change) => {
+    const title = state({ initial: true, on: { shorten: () => false } });
+    const time = fakeTime();
+    time.advance(Math.ceil(time.now() / 5750) * 5750 - time.now());
+    const deck = oneKey(key({ read: view => view.state(title), show: long => Words({ text: long ? "WWWWWWWWWW" : "Hi", scroll: true }), tap: title.shorten() }));
+    const { app, hosted } = immediateHost(deck, time);
+    try {
+      // The 1,500 ms start rest has ended at 1,750 ms. The 5,750 ms
+      // period fits within the 6,000 ms observation after the change.
+      time.advance(1750);
+      expect(app.imageCommands.length).toBeGreaterThan(42);
+      if (change === "fits") app.tap({ row: 0, column: 0 });
+      else app.swipe("next");
+      time.advance(1000);
+      const settled = app.imageCommands.length;
+      time.advance(6000);
+      expect(app.imageCommands).toHaveLength(settled);
+      const image = app.imageAt(app.slotAt(KEY_0_0)) ?? "";
+      const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
+      expect(svg).toContain(change === "fits" ? "Hi" : "away");
+    } finally { hosted.stop(); }
+  });
+
+  it("does not schedule images for text that fits from the start", () => {
+    const time = fakeTime();
+    const { app, hosted } = immediateHost(oneKey(key({ show: () => Words({ text: "Hi", scroll: true }) })), time);
+    try {
+      // The initial 42 images fill the installed page; a fitting title has no motion.
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(12000);
+      expect(app.imageCommands).toHaveLength(42);
+    } finally { hosted.stop(); }
+  });
+
+  it.each([750, 1250])("replugs at %i ms without resetting the scrolling phase", (eventAt) => {
+    // A 2,000 ms period has 500 ms rests and 500 ms travel each way.
+    // The 750 ms frame leaves one image of debt: 1,000/540 rounds up to
+    // 2 ms, so its repaint is at 752 ms, or -50.4 px. The end rest is -100 px.
+    const time = fakeTime();
+    const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("phase")] };
+    const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => tree })), time);
+    try {
+      time.advance(eventAt);
+      const beforeReplug = app.imageCommands.length;
+      app.replug();
+      time.advance(eventAt === 750 ? 2 : 0);
+      expect(app.imageCommands).toHaveLength(beforeReplug + 42);
+      const image = app.imageAt(app.slotAt(KEY_0_0)) ?? "";
+      const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
+      expect(svg).toContain(eventAt === 750 ? "translate(-50.4 0)" : "translate(-100 0)");
+      if (eventAt === 1250) {
+        const afterRepaint = app.imageCommands.length;
+        time.advance(249);
+        expect(app.imageCommands).toHaveLength(afterRepaint);
+      }
+      expect(violations).toEqual([]);
+    } finally { hosted.stop(); }
+  });
+
+  it.each([750, 1250])("restarts at %i ms at the current deck-clock phase", (eventAt) => {
+    // With 500 ms rests and 500 ms travel in a 2,000 ms period,
+    // 750 ms is halfway out (-50 px) and 1,250 ms is at the end (-100 px).
+    const time = fakeTime();
+    const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("phase")] };
+    const deck = oneKey(key({ show: () => tree }));
+    const first = immediateHost(deck, time);
+    time.advance(eventAt);
+    first.hosted.stop();
+    const restarted = immediateHost(deck, time);
+    try {
+      expect(restarted.app.imageCommands).toHaveLength(42);
+      const image = restarted.app.imageAt(restarted.app.slotAt(KEY_0_0)) ?? "";
+      const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
+      expect(svg).toContain(eventAt === 750 ? "translate(-50 0)" : "translate(-100 0)");
+      if (eventAt === 1250) {
+        time.advance(249);
+        expect(restarted.app.imageCommands).toHaveLength(42);
+      }
+      expect(restarted.violations).toEqual([]);
+    } finally { restarted.hosted.stop(); }
+  });
+
   it("wakes for each end change even when dwell fills both halves and there is no moving frame", () => {
     const tree: Node = {
       type: "animate",
