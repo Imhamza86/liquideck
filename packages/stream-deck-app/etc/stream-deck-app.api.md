@@ -164,7 +164,7 @@ export const SWITCH_DELAY_MS: {
 
 // @public
 export interface Timer {
-    readonly now: () => number;
+    readonly elapsed: () => number;
     readonly schedule: (fire: () => void, ms: number) => () => void;
 }
 

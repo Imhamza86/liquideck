@@ -69,7 +69,7 @@ export class Transmission {
   ) {
     this.app = app;
     this.timer = timer;
-    this.nextAt = timer.now();
+    this.nextAt = timer.elapsed();
   }
 
   /**
@@ -117,13 +117,13 @@ export class Transmission {
       }
       // Native timers truncate fractional delays. Rounding upward preserves
       // capacity even for a sustained stream of single-image updates.
-      const wait = Math.ceil(this.nextAt - this.timer.now());
+      const wait = Math.ceil(this.nextAt - this.timer.elapsed());
       if (wait > 0) {
         this.cancel = this.timer.schedule(() => { this.pump(); }, wait);
         return;
       }
       this.queued.delete(key);
-      this.nextAt = this.timer.now() + IMAGE_INTERVAL_MS;
+      this.nextAt = this.timer.elapsed() + IMAGE_INTERVAL_MS;
       try {
         void command(this.app, pending.output).then(
           () => { for (const waiter of pending.waiters) waiter.resolve(); },

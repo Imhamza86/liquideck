@@ -494,7 +494,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   let shown: number | undefined;
   let nextSlot = 0;
   /** Elapsed-clock deadline for the last queued image; wall corrections cannot drain or refill this queue. */
-  let fifoFreeAt = timer.now();
+  let fifoFreeAt = timer.elapsed();
 
   function requireListeners(): AppListeners {
     if (listeners === undefined) {
@@ -531,7 +531,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       violation(`${command} for ${slot} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`);
       return Promise.resolve();
     }
-    const current = timer.now();
+    const current = timer.elapsed();
     fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {

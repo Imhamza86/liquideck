@@ -179,7 +179,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   let cancel: (() => void) | undefined;
   let stopped = false;
   /** An elapsed-time deadline: a complete physical frame drains before another can start, regardless of wall-clock steps. */
-  let nextDrawAt = timer.now();
+  let nextDrawAt = timer.elapsed();
 
   const running = mountDeck(deck, {
     at: new Date(now()),
@@ -213,7 +213,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // successive small frames cannot transmit faster than the shared rate.
     // Retain the requested frame line independently of the wall clock a
     // timeout observes: native callbacks can arrive just before that line.
-    cancel = timer.schedule(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - timer.now())));
+    cancel = timer.schedule(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - timer.elapsed())));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -258,7 +258,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // transmission, including physical slots with no corresponding core frame.
     // Queue capacity drains in elapsed time, not deck time: a wall-clock
     // step must neither erase debt nor postpone feedback after it drains.
-    nextDrawAt = timer.now() + sentImages * 1_000 / IMAGES_PER_SECOND;
+    nextDrawAt = timer.elapsed() + sentImages * 1_000 / IMAGES_PER_SECOND;
     // Use the observed wall clock's frame grid after stalls and clock
     // steps. Counting a fresh interval would drift; keeping an obsolete
     // armed line after a backward step would postpone drawing again.

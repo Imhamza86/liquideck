@@ -1017,7 +1017,7 @@ describe("image budget across wall-clock steps", () => {
     let offset = 0;
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", []), page("b", [])] });
     const wallNow = () => elapsed.now() + offset;
-    const timer = { ...elapsed.timer, now: () => elapsed.now() - FAKE_TIME_START };
+    const timer = { ...elapsed.timer, elapsed: () => elapsed.now() - FAKE_TIME_START };
     const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: wallNow, timer, collapseInstallWait: true });
     const hosted = hostInspectableDeck(app, deck, {
       world: recording().world, log: () => undefined, now: wallNow, timer,
@@ -1047,7 +1047,7 @@ it.each([-5000, 0, 5000])("paces feedback after the first frame with elapsed ori
   const time = fakeTime();
   const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
   const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
-  const timer = { ...time.timer, now: () => origin + time.now() - FAKE_TIME_START };
+  const timer = { ...time.timer, elapsed: () => origin + time.now() - FAKE_TIME_START };
   const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer, collapseInstallWait: true });
   const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer });
   try {

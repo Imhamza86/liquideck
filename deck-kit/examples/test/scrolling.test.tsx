@@ -1,4 +1,4 @@
-/** Scrolling controls expose complete titles without advancing the deck clock. */
+/** Projections expose complete scrolling text immediately; advancing time preserves the key's declaration. */
 import {
   Lines,
   STREAM_DECK_PLUS_XL,
@@ -19,7 +19,7 @@ const TITLE = "Cedar Harbor Evening Broadcast from the Northern Headland and the
 /** The fitted key label and the slice's second line. */
 const ARTIST = "Seabird Quartet";
 
-it("shows complete text and declares motion on the key and slice without advancing time", async () => {
+it("projects complete key and slice text immediately and retains the declared key picture after time advances", async () => {
   const deck = defineDeck({
     device: STREAM_DECK_PLUS_XL,
     pages: [page("music", [at(0, 0, titleKey(TITLE, ARTIST)), at(0, 1, key({ show: () => <Words text={TITLE} label={ARTIST} /> }))])],

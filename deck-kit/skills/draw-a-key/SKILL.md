@@ -45,7 +45,8 @@ deck style relies on:
   past it. Never wrap the text by hand to get fewer lines.
 - `Lines`: a strip slice's lines of text, with an optional tint and bar.
 - `scroll` on `Words` or `Lines` keeps long text readable over time instead
-  of cutting it. The text stays still when it fits on one line at the scroll size.
+  of cutting it. The scroll size is the minimum font size allowed for width
+  (listed below); text that fits on one line at that size stays still.
 - `Animate` and `Breathe`: motion (below).
 
 Plan text in device pixels. The measure is Helvetica Bold's glyph advances:
@@ -113,8 +114,9 @@ cut when the design calls for fewer lines and the visible words are enough.
 Choose `scroll` when titles can be longer than the default wrap holds and
 the whole title must become readable while the control stays on screen:
 it uses one line. The label beneath `Words` never scrolls and keeps its
-usual fitting. For text drawn with positioned SVG, use `cutLine` as
-described below.
+usual fitting. On a slice, pick `scroll` when a line that would still be cut
+at 12 px needs to be read in full; keep the cut when its visible prefix is
+enough. For text drawn with positioned SVG, use `cutLine` as described below.
 
 With `scroll`, `Words` takes one line and shrinks no smaller than 32, 20 or
 14 px for `size="large"`, `"normal"` or `"small"`; `maxLines` must be 1 or
@@ -122,12 +124,9 @@ left out. `Lines` keeps one shared size, shrinking no smaller than 20 px for
 width, though the block's height can require a smaller size. Each line
 still too wide scrolls independently.
 
-With `scroll`, `"A\nB"` is drawn and projects as `"A B"`. Runs of space,
-tab, line feed (`\n`), vertical tab (`\v`), form feed (`\f`) and carriage
-return (`\r`) become single spaces, and those characters are dropped at
-the edges. Other Unicode spaces stay in the drawing but are trimmed at
-the ends by the projection. XML forbids vertical tabs and form feeds;
-motion is computed from the line drawn.
+With `scroll`, `"A\nB"` is drawn and projects as `"A B"`. Projection also
+trims whitespace left at either end, including non-breaking spaces that
+remain in the drawing.
 
 Both parts move at 2.5 font sizes a second, with travel rounded up to the
 beat and a 1.5-second `dwell` at each end. A key sends no new images during

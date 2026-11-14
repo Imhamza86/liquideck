@@ -395,22 +395,19 @@ export function Icon(props: {
  * <Words text="Weekly planning with the whole team" scroll />
  * ```
  *
- * @param props - The text, its colour, label, glow, size, line ceiling, and
- * `scroll`, which keeps the text on one line that slides instead of being
- * cut (see `scroll`). `size` caps the font at 56, 32 or 20 device pixels
+ * @param props - The text, colour, label, glow and size, with `maxLines`
+ * and optional `scroll` (see its member documentation). `size` caps the
+ * font at 56, 32 or 20 device pixels
  * for `"large"`, `"normal"` and `"small"`, and is `"normal"` when left out.
- * Without `scroll`, the smallest it shrinks to is 14, 12 or 10 respectively.
- * `glow` is 0 to 1, clamped, and 0 when left out. Without `scroll`,
- * `maxLines` is the most lines the text may take: 1, 2 or 3, and 3 when
- * left out. Without `scroll`, a `\n` starts a new line, which counts
- * toward `maxLines`; whitespace after the last word starts none, so
- * `"Foo\n"` takes one line.
- * Without `scroll`, wrapping splits each authored line into words at
- * whitespace, including non-breaking and ideographic spaces, and joins
- * adjacent words with one
- * ordinary space; without `scroll`, whitespace around the words is not
- * drawn. Without `scroll`, the text shrinks before it is cut: text needing more than `maxLines` even at the
- * smallest size is cut to that many lines, the last ending in `…`.
+ * `glow` is clamped to 0 through 1 and defaults to 0.
+ * When `scroll` is absent or false, the minimum sizes are 14, 12 and 10
+ * respectively, and `maxLines` limits the text to 1, 2 or 3 lines (default
+ * 3). A `\n` begins a line that counts toward this limit; whitespace after
+ * the final word adds none, so `"Foo\n"` occupies one line. Wrapping splits
+ * authored lines at whitespace, including non-breaking and ideographic
+ * spaces, and rejoins words with one ordinary space, dropping surrounding
+ * whitespace. Text that still needs more than `maxLines` at the minimum
+ * size is cut to that limit, with `…` ending the final line.
  * The label keeps its usual fitting in either mode.
  * @returns The words, for a key.
  * @throws RangeError when `maxLines` is not 1, 2 or 3, or when `scroll` is
@@ -430,8 +427,9 @@ export function Words(props: {
    * smaller than 32, 20 or 14 device pixels for `"large"`, `"normal"` or
    * `"small"`. If it still does not fit, it slides from its start to its end
    * and back at 2.5 font sizes a second, with travel rounded up to the beat
-   * and a 1.5-second dwell at each end. Text that fits stands still. Motion is phased from
-   * the deck clock's zero, not from when the text first appears, so new text
+   * and a 1.5-second dwell at each end. `docs/research/text-fit.md` §4.2
+   * explains these font floors and timing values. Text that fits stands
+   * still. Motion is phased from the deck clock's zero, not from when the text first appears, so new text
    * picks up its cycle where the clock is and may first show mid-travel.
    * The label is fitted as usual. `maxLines` must be 1 or left out; 2 or 3 throws a
    * `RangeError`. Runs of space, tab, line feed (`\n`), vertical tab (`\v`),
@@ -532,6 +530,7 @@ export function Lines(props: {
    * height can require a smaller size). Each line still too wide slides
    * from its start to its end and back at 2.5 font sizes a second, with
    * travel rounded up to the beat and a 1.5-second dwell at each end.
+   * `docs/research/text-fit.md` §4.2 explains this width floor and timing.
    * Fitting lines stand still. Motion is phased from the deck clock's zero,
    * not from when the line first appears, so a new line picks up its cycle
    * where the clock is and may first show mid-travel. Runs of space, tab,

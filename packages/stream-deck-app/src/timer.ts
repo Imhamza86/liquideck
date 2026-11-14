@@ -6,8 +6,8 @@
  */
 
 /**
- * A timer with the elapsed clock its delays use. The clock is monotonic;
- * its origin is arbitrary, including before zero. Image pacing measures
+ * Elapsed time and callbacks that pace a hosted deck's images. The clock
+ * is monotonic; its origin is arbitrary, including before zero. Image pacing measures
  * differences between readings, never their distance from zero. This is
  * elapsed time and scheduling, separate from the deck's wall clock.
  *
@@ -16,16 +16,26 @@
  * @public
  */
 export interface Timer {
-  /** Elapsed milliseconds on this timer's clock, independent of wall-clock corrections. */
-  readonly now: () => number;
+  /**
+   * Elapsed milliseconds from an arbitrary monotonic origin, unaffected
+   * by changes to wall time.
+   */
+  readonly elapsed: () => number;
   /**
    * Request a callback after a delay on this clock. Host timers may call
-   * slightly early or late; a consumer enforcing a deadline checks `now`
+   * slightly early or late; a consumer enforcing a deadline checks `elapsed`
    * again when it wakes.
    *
+   * Delays are finite, from 0 through 2,147,483,647 milliseconds inclusive.
+   * Native hosts can truncate fractions and impose a minimum wait. Round
+   * upward when an early callback would break a deadline.
+   *
+   * Cancellation affects only this callback while it is pending. Once it
+   * fires or is cancelled, additional cancellation calls change nothing.
+   *
    * @param fire - The work requested for the callback.
-   * @param ms - The delay in elapsed milliseconds.
-   * @returns How to cancel work that has not run yet.
+   * @param ms - The requested elapsed milliseconds within the range above.
+   * @returns This callback's cancellation function.
    */
   readonly schedule: (fire: () => void, ms: number) => () => void;
 }
@@ -43,7 +53,7 @@ export interface Timer {
  * @public
  */
 export const nativeTimer: Timer = Object.freeze<Timer>({
-  now: () => performance.now(),
+  elapsed: () => performance.now(),
   schedule(fire, ms) {
     const handle = setTimeout(fire, ms);
     return () => { clearTimeout(handle); };

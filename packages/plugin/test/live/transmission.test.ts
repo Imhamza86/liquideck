@@ -16,12 +16,12 @@ function barrier() {
 
 /** Every timer runs at its scheduled moment; no wall-clock load can change these transmission assertions. */
 function fixture(origin = 0) {
-  let now = origin;
+  let elapsed = origin;
   const timers = new Set<{ readonly at: number; readonly fire: () => void }>();
   const timer: Timer = {
-    now: () => now,
+    elapsed: () => elapsed,
     schedule(fire, ms) {
-      const waiting = { at: now + ms, fire }; timers.add(waiting);
+      const waiting = { at: elapsed + ms, fire }; timers.add(waiting);
       return () => { timers.delete(waiting); };
     },
   };
@@ -29,7 +29,7 @@ function fixture(origin = 0) {
   const navigation: number[] = [];
   let acknowledge: (image: string) => Promise<void> = () => Promise.resolve();
   const image = (method: string, slot: string, picture: string): Promise<void> => {
-    sent.push({ method, slot, image: picture, at: now }); return acknowledge(picture);
+    sent.push({ method, slot, image: picture, at: elapsed }); return acknowledge(picture);
   };
   const app: StreamDeckApp = {
     listen() { throw new Error("The transmitter never takes app listeners"); },
@@ -43,13 +43,13 @@ function fixture(origin = 0) {
     acknowledge(callback: (picture: string) => Promise<void>) { acknowledge = callback; },
     pending: () => timers.size,
     advance(ms: number) {
-      const target = now + ms;
+      const target = elapsed + ms;
       for (;;) {
         const next = [...timers].filter(timer => timer.at <= target).sort((a, b) => a.at - b.at)[0];
         if (next === undefined) break;
-        timers.delete(next); now = next.at; next.fire();
+        timers.delete(next); elapsed = next.at; next.fire();
       }
-      now = target;
+      elapsed = target;
     },
   };
 }

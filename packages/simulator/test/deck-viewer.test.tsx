@@ -202,7 +202,7 @@ function fakeTime() {
   return {
     now: () => now,
     timer: {
-      now: () => now,
+      elapsed: () => now,
       schedule(fire: () => void, ms: number): () => void {
         order += 1;
         const waiting = { at: now + ms, order, fire };

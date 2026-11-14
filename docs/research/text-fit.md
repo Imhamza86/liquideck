@@ -554,7 +554,17 @@ and `fitText`, `lineSize` and the cut measure by width, not by glyph count.
   an instrument change: the scenario's instrument log needs updating
   before the next baseline, and scores after it are not comparable with
   032.
-- **Simulator and plugin:** no change. They draw what core gives them.
+- **`@liquideck/stream-deck-app`:** the host pairs callback scheduling with
+  an elapsed clock in `Timer`, whose members are `elapsed` and `schedule`.
+  This replaces the callable `SetTimer` and the `setTimer` options with
+  `timer` on the host and emulated app; `nativeTimer` is their default.
+  Dwell wake-ups and the return to travelling frames need elapsed waits
+  and image capacity that survive wall-clock corrections. The wall `now`
+  still supplies deck moments and motion phase. Tests driving time give
+  the host and emulated app one timer and advance the wall clock with it.
+- **Simulator and plugin:** the viewer, relay and worker use this timer
+  contract for image pacing and scheduled work. Core still supplies the
+  pictures; the elapsed clock controls when the host can send them.
 
 ## 8. Open questions
 

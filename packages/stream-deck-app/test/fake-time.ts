@@ -59,7 +59,7 @@ export function fakeTime(): FakeTime {
   };
 
   const timer: Timer = {
-    now: () => now,
+    elapsed: () => now,
     schedule(fire, ms) {
       order += 1;
       const waiting = { at: now + ms, order, fire };
@@ -71,7 +71,7 @@ export function fakeTime(): FakeTime {
     },
   };
   return {
-    now: timer.now,
+    now: timer.elapsed,
     timer,
     pending: () => timers.length,
     advance,

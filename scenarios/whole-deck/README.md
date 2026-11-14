@@ -439,3 +439,13 @@ scrolling keys demonstrate the choice. The whitespace paragraph opens with `"A\n
 the drawing and projection, including explicit projection edge trimming.
 A slice sends no new images from scrolling only when all its independently
 phased lines dwell at once.
+
+### Instrument clarification: 2026-11-13 — scrolling choices and projection
+
+`draw-a-key` now defines the scroll size before its first use and gives a
+separate scroll-or-cut choice for slice lines. Its whitespace guidance
+keeps the drawing/projection example and edge trimming; character details
+and XML constraints remain in core's documentation. The scrolling test's
+name covers both its initial projection and the stable declared picture
+after advancing time. Existing excerpts and historical run results are
+unchanged; this clarification does not accompany a new study run.
