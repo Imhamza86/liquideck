@@ -1,13 +1,11 @@
 # Text that fits a key, and a marquee
 
 **Implementation status, 2026-11-14.** Width-based fitting and `cutLine`
-precede this PR. The reviewed tree, `ee6cb52` of PR 355, also contains
-`scroll`, periodic `dwell`, correct resting poses and animation wake-ups.
-Those features are implemented and covered by component tests; this note
-records no release, merge approval or device calibration. The owner keeps
-`Timer`, `nativeTimer` and the elapsed scheduling seam in #330. The API
-contracts and their lifecycle are described in §7.4; independent review
-still applies.
+came first. `scroll`, periodic `dwell`, correct resting poses and animation
+wake-ups are now implemented and covered by component tests, together with
+the host's `Timer`, `nativeTimer` and elapsed scheduling seam (#330). The
+API contracts and their lifecycle are described in §7.4. Reading speed and
+rest are not yet calibrated on a device.
 
 **Original research, 2026-11-12.** [The source-plumbing research](source-plumbing.md#proposed-new-public-api-and-concepts)
 (proposed concept 3) found that whole-deck run 032 wrote its own fitting
@@ -61,7 +59,7 @@ The short answer:
 | How SVG becomes a key image | The plugin sends `svgDataUrl` to the app (`packages/plugin/src/elgato.ts:194-213`), which rasterises it. The simulator draws it as a CSS background in the browser (`packages/simulator/src/deck-viewer.ts:334-339`). Neither measures text |
 | What deck-kit teaches about fitting | `deck-kit/skills/draw-a-key/SKILL.md:42-45` (`maxLines`), `:199-202` (characters per label and per line) |
 | Run 032's fitting and scrolling | The run's kept project, read-only: `src/keys/scroll.tsx`, `src/keys/text.ts`, and their uses below |
-| Host image-capacity debt before and after this PR | `d4fa280:packages/stream-deck-app/src/surface.ts:208,239` uses wall `now`; `ee6cb52` of the same file at `:182,216,261` uses `timer.elapsed`. The wake-up primitive was already native timeouts in `d4fa280:packages/stream-deck-app/src/timer.ts` |
+| Host image-capacity debt before and after the host timer | `d4fa280:packages/stream-deck-app/src/surface.ts:208,239` uses wall `now`; `ee6cb52` of the same file at `:182,216,261` uses `timer.elapsed`. The wake-up primitive was already native timeouts in `d4fa280:packages/stream-deck-app/src/timer.ts` |
 | Deck time through a wall correction | `ee6cb52:packages/core/src/runtime.ts:1207-1217` ignores backward clock targets; `ee6cb52:packages/stream-deck-app/src/surface.ts:265-268` still computes motion/dwell wake-ups from deck moments and wall `now` |
 | Local font measurements | CoreText on macOS 27.3, with Helvetica Bold, Arial Bold, the system face (SF) in bold, and regular Helvetica; a scratch script, not committed ([§2.2](#22-measured)) |
 
@@ -607,9 +605,8 @@ the host clock.
 The selected object keeps control of time at the host boundary and makes
 manual scheduling and elapsed progress one dependency. It costs a
 compatibility break: the callable `SetTimer` and both `setTimer` options
-are replaced by `Timer` and `timer`. The owner retains that scope and the
-names in #330. Grouping the operations does not by itself prove that a
-custom implementation obeys the clock contract.
+are replaced by `Timer` and `timer`. Grouping the operations does not by
+itself prove that a custom implementation obeys the clock contract.
 
 The public timing signatures are:
 
@@ -653,7 +650,7 @@ an overlap, recorded here rather than treated as a second domain clock.
 
 | Name | Relationship to the model and alternatives |
 | --- | --- |
-| `Timer` | A host clock/scheduler pair, not a focus or lights-off timer stored as world data. `HostTimer` or `Scheduler` would emphasise the boundary; the owner keeps `Timer`, accepting the overloaded noun within this package |
+| `Timer` | A host clock/scheduler pair, not a focus or lights-off timer stored as world data. `HostTimer` or `Scheduler` would emphasise the boundary; `Timer` is kept, accepting the overloaded noun within this package |
 | `elapsed` | A millisecond difference basis, not a moment. Keeping the name `now` would blur it with the wall-clock option and the deck's `View.now` |
 | `schedule` | Requests a relative host callback. This operation does not snap to the deck beat; callers choose frame lines or deck due moments before calculating the delay. `setTimeout` would suggest the native handle API instead of the cancellation function |
 | `nativeTimer` | Names the default native implementation of the pair, shared by browser and Node hosts. It is not a clock read from the physical device |
@@ -714,8 +711,7 @@ implemented choice is not a claim of device validation or API approval.
    marquee's speed is designing motion, which `Animate` is for.
 4. **`dwell` on `AnimateNode`, or keep motion as it is?** Without it, a
    marquee never rests and is drawn 16 times a second for as long as it
-   shows. `dwell` and the supporting behavior in §4.5 are implemented in
-   the reviewed tree.
+   shows. `dwell` and the supporting behavior in §4.5 are implemented.
 5. **A start for the scroll.** A new song's title appears wherever the
    clock's phase is, perhaps mid-scroll, and comes back to its start
    within one period (about 20 s for a long title). A `start` would let a
@@ -733,7 +729,7 @@ implemented choice is not a claim of device validation or API approval.
    said, as it reports going over the frame budget. *Recommendation:* a
    parking-lot item. It would catch a font the browser and the app
    disagree on, but only on the developer's machine.
-8. **The runtime prerequisites (§4.5), resolved in the reviewed tree.**
+8. **The runtime prerequisites (§4.5), now implemented.**
    Resting-pose and animation-boundary tests cover both original gaps.
    There is no further prerequisite choice to make before using `dwell`;
    the device questions about readability remain separate.
@@ -744,8 +740,8 @@ implemented choice is not a claim of device validation or API approval.
    evidence of which queued images the real app retains through a plugin
    restart or reinstall. *Recommendation:* make no physical-flush promise
    from these tests. Characterise that boundary only in an authorised
-   device check if a feature needs such a guarantee. This does not reopen
-   the owner-settled timer names or scope.
+   device check if a feature needs such a guarantee. The timer names and
+   scope are unaffected.
 
 ## Limits
 
