@@ -2,8 +2,9 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import type { LoadedDeck } from "../fixtures/deck.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
 import { createWholeDeckFixture } from "./whole-deck-fixture.ts";
 import { readWholeDeckMapping } from "./whole-deck-mapping.ts";
@@ -13,7 +14,46 @@ import { inScoringZone } from "./truth.ts";
 const temporary: string[] = [];
 afterEach(async () => { await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
 
+/** Changed-deck controls outside the baseline group always use the actual loader. */
+const loadFreshDeck = loadDeck;
+
 describe("a no-model whole-deck recording-world rehearsal", () => {
+  /** The unedited rehearsal cases share module handles, while every mount owns its state. */
+  let consumer: LoadedDeck;
+  /** A baseline package installation must outlive all uses of its native module handles. */
+  let consumerDirectory: string;
+  beforeAll(async () => {
+    const fixture = await createWholeDeckFixture();
+    consumerDirectory = fixture.dir;
+    consumer = await loadFreshDeck(fixture.project, join(fixture.dir, "baseline.mjs"));
+  });
+  afterAll(async () => { await rm(consumerDirectory, { recursive: true, force: true }); });
+  /** Only this group's unedited source contract can use the baseline; case files stay independent. */
+  const loadDeck: typeof loadFreshDeck = () => Promise.resolve(consumer);
+
+  /** Authored bytes and mounted local state stay independent even when handles can be shared. */
+  it("keeps rehearsal fixture edits and mounted state private", async () => {
+    const changed = await createWholeDeckFixture(); temporary.push(changed.dir);
+    const untouched = await createWholeDeckFixture(); temporary.push(untouched.dir);
+    const text = await readFile(join(untouched.project, "src/deck.ts"), "utf8");
+    await writeFile(join(changed.project, "src/deck.ts"), "changed deck");
+    await writeFile(changed.mappingFile, "changed mapping");
+    expect(await readFile(join(untouched.project, "src/deck.ts"), "utf8")).toBe(text);
+    const loaded = await loadDeck(untouched.project, join(untouched.dir, "isolation.mjs"));
+    const admitted = await readWholeDeckMapping(untouched.mappingFile, untouched.project, loaded);
+    const first = await loaded.startDeck(loaded.deck, { at: "2026-11-02T10:40" });
+    await first.key(0, 5).tap();
+    if (first.flipTo === undefined || first.advance === undefined) throw new Error("Synthetic navigation and clock missing.");
+    await first.flipTo("Home");
+    await first.advance(60_000);
+    const second = await loaded.startDeck(loaded.deck, { at: "2026-11-02T10:40" });
+    expect(admitted.mapping.sources).toHaveLength(7);
+    expect(second.page).toBe("Work");
+    expect(second.key(0, 5).texts).toEqual(["…", "past due waiting"]);
+    expect(second.key(3, 6).texts).toEqual(["10:40", "Mon 2 Nov"]);
+    expect(second.fired).toEqual([]);
+  });
+
   it("retains every supported part with actual lifecycle, signed dial, expected-patch, first-failure and full-picture evidence", async () => {
     const fixture = await createWholeDeckFixture(); temporary.push(fixture.dir);
     const result = await inScoringZone(async () => {
@@ -160,6 +200,7 @@ describe("a no-model whole-deck recording-world rehearsal", () => {
 });
 
 
+// Each authored defect changes executable deck code and needs a fresh consumer followed by the full question walk.
 it.each(["no-toggle-dispatch", "closed-toggle-run", "wrong-start-page"])("retains a gradable subject failure without repairing it: %s", async (failure) => {
   const fixture = await createWholeDeckFixture(); temporary.push(fixture.dir);
   const file = join(fixture.project, "src/deck.ts");
@@ -201,7 +242,7 @@ it.each(["no-toggle-dispatch", "closed-toggle-run", "wrong-start-page"])("retain
     expect(question.traces.some((entry) => entry.event.op === "flipTo")).toBe(false);
     expect(question.parts.filter((part) => part.kind === "shows").every((part) => part.status === "unobserved" && part.reason?.includes("Home"))).toBe(true);
   }
-});
+}, 15_000);
 
 it("observes the complete synthetic deck through the unchanged seal and refuses a planted write to the original frozen source", async () => {
   const { sealApplies, sealedWork } = await import("./seal.ts");

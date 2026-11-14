@@ -1,15 +1,16 @@
 /** Admission controls use synthetic source bytes; no fetch, run or study is executed. */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { LoadedDeck } from "../fixtures/deck.ts";
 import { parseSourceInspection } from "../fixtures/source-inspection.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
-import { composedId, entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
+import { composedId, entries, expressivenessFixture as createExpressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
 import { parseMappedSourceInspection, readWholeDeckMapping, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
 import { observeWholeDeckQuestions, WHOLE_DECK_PARTS } from "./whole-deck-observer.ts";
 import { parseTranslationPlan, translateReport } from "./whole-deck-translation.ts";
@@ -27,10 +28,36 @@ afterEach(() => { vi.mocked(readFileSync).mockReset(); });
 const CLOCK = { start: new Date(0), report: new Date(0) };
 const CITE = witness("src/compose.ts", 'const report = `${raw.id}@${start.toISOString()}`;');
 
+/** Each authored source contract needs its own inert public handles. */
+type ConsumerForm = Parameters<typeof createExpressivenessFixture>[0];
+/** Only module handles are shared; admission mounts a new recording runtime for each inspection. */
+const consumers = new Map<ConsumerForm, LoadedDeck>();
+/** Consumers and case-owned files remain available until all admissions finish. */
+const consumerDirectories: string[] = [];
+beforeAll(async () => {
+  for (const form of ["default", "composition", "kept", "combined"] as const) {
+    const fixture = await createExpressivenessFixture(form);
+    consumerDirectories.push(fixture.dir);
+    consumers.set(form, await loadDeck(fixture.project, join(fixture.dir, "baseline.mjs")));
+  }
+  // Four different source contracts require separate bundle/imports even when the full check contends for the loader.
+}, 15_000);
+afterAll(async () => { await Promise.all(consumerDirectories.map((dir) => rm(dir, { recursive: true, force: true }))); });
+
+/** Every case owns its mutable files and mapping; its unedited contract reuses only public handles. */
+async function expressivenessFixture(form: ConsumerForm) {
+  const fixture = await createExpressivenessFixture(form);
+  consumerDirectories.push(fixture.dir);
+  const loaded = consumers.get(form);
+  if (loaded === undefined) throw new Error("Synthetic consumer contract missing.");
+  return { ...fixture, loaded };
+}
+
 /** A single changed mapping is persisted outside the consumer for byte-level admission. */
-async function admit(fixture: Awaited<ReturnType<typeof expressivenessFixture>>, raw = fixture.raw) {
+async function admit(fixture: Awaited<ReturnType<typeof expressivenessFixture>> & { readonly text?: string }, raw = fixture.raw) {
   await writeFile(fixture.mappingFile, JSON.stringify(raw));
-  const loaded = await loadDeck(fixture.project, join(fixture.dir, "expressiveness.mjs"));
+  // Named-shape positive controls execute their edited declarations; admission-only negatives keep valid handles.
+  const loaded = fixture.text === undefined ? fixture.loaded : await loadDeck(fixture.project, join(fixture.dir, "expressiveness.mjs"));
   return { loaded, admitted: await readWholeDeckMapping(fixture.mappingFile, fixture.project, loaded) };
 }
 
@@ -44,7 +71,8 @@ async function settledKeptFixture(value: unknown) {
   // Wait for an actual native public read before returning, so the probe's
   // real show has already received the malformed data at its first snapshot.
   await writeFile(testingFile, `export * from "./native-testing.js";\nimport { startDeck as nativeStart } from "./native-testing.js";\nexport const settling = { source: undefined };\nexport async function startDeck(deck, options) { const live = await nativeStart(deck, options); if (settling.source !== undefined) await live.read(settling.source); return live; }\n`);
-  const { admitted } = await admit(fixture);
+  // The altered testing module belongs to this malformed runtime probe, so its initial admission must be fresh too.
+  const { admitted } = await admit({ ...fixture, loaded: await loadDeck(fixture.project, join(fixture.dir, "settling-admission.mjs")) });
   const memory = entries(fixture.raw).find((entry) => entry["name"] === "memory");
   if (memory === undefined) throw new Error("Synthetic kept declaration missing.");
   const old = String(object(memory["declaration"])["quote"]);
@@ -255,6 +283,7 @@ describe("public source inspection preserves existing evidence", () => {
       expect(await loaded.inspectSource?.(feed, 2, event)).toEqual({ ...common, kind: "feed", retained: 2, delivered: 3, before: [], after: [{ ...event, at: deckInstant(), seq: 2 }, { ...event, at: deckInstant(), seq: 3 }] });
     });
   });
+  // Each malformed getter has private read counters and a modified testing module; both its valid admission and malformed runtime must load fresh.
   it.each([{ value: [] }, { value: [1] }])("fails closed for a real settled kept array $value without claiming a source-kind signal", async ({ value }) => {
     await inScoringZone(async () => {
       const fixture = await settledKeptFixture(value);
@@ -270,7 +299,8 @@ describe("public source inspection preserves existing evidence", () => {
         expect(() => validateWholeDeckMapping(fixture.raw, loaded.sources, inspections)).toThrow(/Kept source kind\/initial data differs/);
       } else await expect(loaded.inspectSource(source, null, null)).rejects.toThrow("Unexpected initial public source Reading");
     });
-  });
+  }, 15_000);
+  // Each malformed getter has private read counters and a modified testing module; both its valid admission and malformed runtime must load fresh.
   it.each([{ value: 7, shape: "number" }, { value: "ready", shape: "string" }, { value: null, shape: "null" }])("names a settled kept source with unsupported $shape initial data", async ({ value, shape }) => {
     await inScoringZone(async () => {
       const { loaded } = await settledKeptFixture(value);
@@ -280,7 +310,7 @@ describe("public source inspection preserves existing evidence", () => {
       expect(live.key(0, 0).texts).toEqual([JSON.stringify(value)]);
       await expect(loaded.inspectSource(source, null, null)).rejects.toThrow(`Source "memory" has unsupported initial shape (${shape})`);
     });
-  });
+  }, 15_000);
   it.each([null, 1, 3])("rejects a feed mapped with wrong retention %s at the kind/retention check", async (keep) => {
     const fixture = await expressivenessFixture("combined");
     await admit(fixture);
@@ -487,4 +517,25 @@ it("pins the original 70, RT23 four and cross 27 partitions", () => {
   expect(WHOLE_DECK_PARTS.filter((part) => part.question !== "RT23")).toHaveLength(70);
   expect(WHOLE_DECK_PARTS.filter((part) => part.question === "RT23")).toHaveLength(4);
   expect(WHOLE_DECK_PARTS.filter((part) => part.cross)).toHaveLength(27);
+});
+
+/** File and mapping edits belong to a case; each mount owns its kept data. */
+it.each(["default", "composition", "kept", "combined"] as const)("keeps %s fixture edits and recording state private", async (form) => {
+  const changed = await expressivenessFixture(form);
+  const untouched = await expressivenessFixture(form);
+  const text = await readFile(join(untouched.project, "src/sources.ts"), "utf8");
+  object(entries(changed.raw)[0])["name"] = "changed-source";
+  await writeFile(join(changed.project, "src/sources.ts"), "changed declaration");
+  await writeFile(changed.mappingFile, "changed mapping");
+  expect(await readFile(join(untouched.project, "src/sources.ts"), "utf8")).toBe(text);
+  expect(entries(untouched.raw)[0]?.["name"]).toBe("fixture-omnifocus");
+  const { loaded } = await admit(untouched);
+  if (form === "kept" || form === "combined") {
+    const first = await loaded.startDeck(loaded.deck, { at: "2026-11-02T10:40" });
+    await first.key(0, 0).tap();
+    expect(first.key(0, 0).texts).toEqual(["1"]);
+    const second = await loaded.startDeck(loaded.deck, { at: "2026-11-02T10:40" });
+    expect(second.key(0, 0).texts).toEqual(["0"]);
+    expect(second.fired).toEqual([]);
+  }
 });
