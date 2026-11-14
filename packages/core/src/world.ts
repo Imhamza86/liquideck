@@ -80,7 +80,7 @@ export interface World {
    * storage owner can refuse retries while another writer is active or after
    * releasing its files. A false answer also releases waiting presses with the
    * load failure instead of starting another attempt. Ordinary I/O failures
-   * remain retryable. {@link liveWorld} asks {@link KeptStore.canRetryLoad}.
+   * remain retryable. {@link liveWorld} asks {@link KeptStore.canRetryRead}.
    *
    * @returns Permission to attempt a load, not a promise it will succeed.
    * Omission permits retries. The query performs no I/O or ownership change.
@@ -190,7 +190,7 @@ export interface KeptStore {
    * @returns Whether another read attempt is permitted, without promising it will
    * succeed. Omitting this method permits retries.
    */
-  canRetryLoad?(): boolean;
+  canRetryRead?(): boolean;
   /**
    * The text kept under a name.
    *
@@ -296,7 +296,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
   const unfit = new Map<string, string>();
 
   return {
-    canRetryLoad: () => keptStore.canRetryLoad?.() !== false,
+    canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action);
       const next = await request.run(request.payload, { ...request.context, secrets });

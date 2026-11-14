@@ -131,7 +131,7 @@ export function keptFiles(folder: string | Error): KeptFiles {
   const storage: KeptStore = {
     // Waiting loads already share the hand-over barrier. A released owner has
     // no authority to initiate additional attempts after a read has failed.
-    canRetryLoad: () => state !== "released",
+    canRetryRead: () => state !== "released",
     async read(name) {
       const file = fileOf(name);
       await ready;

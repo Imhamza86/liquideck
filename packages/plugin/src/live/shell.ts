@@ -475,15 +475,26 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
-  /** Acknowledgement owns input immediately, but delivery waits for the reaction hand-over. */
-  let committing: { readonly worker: DeckWorker; readonly inputs: AppEvent[] } | undefined;
+  /**
+   * Acknowledgement owns input immediately. Delivery waits for hand-over;
+   * failure empties the queue and refuses further input until replacement.
+   */
+  let committing: { readonly worker: DeckWorker; readonly inputs: AppEvent[]; refusal: string | undefined } | undefined;
+  /** An unanswered predecessor retains automatic authority until its native join is confirmed, even across another push. */
+  let unconfirmedTermination: DeckWorker | undefined;
+
+  /** A request belongs to the build that accepted it; refusal never replays it into a later build. */
+  const refuseInput = (event: AppEvent, reason: string): void => {
+    options.log(`The queued ${event.method} was not delivered because the reaction hand-over failed: ${reason}`);
+  };
 
   /** An SDK event belongs only to the attached surface; appearances also form the next build's replay. */
   const forward = (event: AppEvent): void => {
     if (stopped) return;
     const pendingCommit = committing;
-    if (pendingCommit !== undefined && pendingCommit.worker === active && event.method !== "slotAppeared" && event.method !== "slotDisappeared") {
-      pendingCommit.inputs.push(event);
+    if (pendingCommit !== undefined && (pendingCommit.worker === active || pendingCommit.worker === accepted) && event.method !== "slotAppeared" && event.method !== "slotDisappeared") {
+      if (pendingCommit.refusal === undefined) pendingCommit.inputs.push(event);
+      else refuseInput(event, pendingCommit.refusal);
       return;
     }
     const pending = preparing;
@@ -952,20 +963,30 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           const history = previous === undefined ? Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause | undefined>(undefined)
             : previous.healthy ? previous.retire(shutdown.signal) : Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause>("failed");
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
-          const pending = { worker: mounting, inputs: stage.inputs };
+          const pending: NonNullable<typeof committing> = { worker: mounting, inputs: stage.inputs, refusal: undefined };
           committing = pending;
           entryReady = history.then(async handover => {
-            if (handover === "timeout" && previous !== undefined) {
-              // An unanswered retirement gives no proof that automatic work
-              // ended. Join native termination before another build can react.
-              // A failed join leaves the candidate held and this worker owned
-              // for later cleanup; a late history message cannot release it.
-              retiring.add(previous);
-              await previous.stop();
-              retiring.delete(previous);
+            if (handover === "timeout" && previous !== undefined) unconfirmedTermination ??= previous;
+            try {
+              // A missing reply proves no end to automatic work. A later push
+              // must join the same native result too, rather than forgetting
+              // an older predecessor whose disposal is still unconfirmed.
+              const unconfirmed = unconfirmedTermination;
+              if (unconfirmed !== undefined) {
+                retiring.add(unconfirmed);
+                await unconfirmed.stop();
+                retiring.delete(unconfirmed);
+                unconfirmedTermination = undefined;
+              }
+            } catch (error) {
+              pending.refusal = error instanceof Error ? error.message : String(error);
+              for (const event of pending.inputs.splice(0)) refuseInput(event, pending.refusal);
+              options.log(`The deck's reactions remain held because predecessor termination could not be confirmed: ${pending.refusal}`);
+              return;
             }
             // Shutdown owns disposal, not a late transfer of entry or input authority.
             if (shutdown.signal.aborted) {
+              for (const event of pending.inputs.splice(0)) refuseInput(event, "the shell stopped");
               if (committing === pending) committing = undefined;
               return;
             }
@@ -1093,7 +1114,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       // A healthy worker's bounded retire reply is still authoritative even
       // after its runs settle. Disposal must not turn that reply into failure.
       await entryReady;
-      await retire(previous);
+      // A failed hand-over already spent this join's bound. Retain ownership
+      // for shutdown or a later push instead of starting another wait here.
+      if (previous !== unconfirmedTermination) await retire(previous);
     }
     await handOver;
     await entryReady;

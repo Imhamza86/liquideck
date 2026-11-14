@@ -87,9 +87,10 @@ import type { World } from "./world.js";
  */
 export interface MountOptions {
   /**
-   * The host wall clock, as epoch milliseconds, shared by mounts that exchange
-   * reaction history. It dates reports arriving between frames; it does not
-   * advance the deck clock or replace the time a view reads. Defaults to the
+   * The host's wall clock in milliseconds since the epoch, not the deck's moment.
+   * Shared by mounts that exchange reaction history. It dates reports arriving
+   * between frames without advancing the deck clock or replacing the time a
+   * view reads. Defaults to the
    * exact deck clock for a standalone mount. A host passes the same provider
    * to both builds.
    */
@@ -369,7 +370,8 @@ export interface MountedDeck {
    * returned effects and `whenWorked` follow-ons, and admitted presses keep
    * settling until stop. Explicit input is still accepted,
    * so the surface must stop routing input here and call {@link MountedDeck.stop}
-   * when its grace ends. The usual refusal and failure logs still apply.
+   * once `openRuns` is zero or the surface's deadline for those runs passes.
+   * The usual refusal and failure logs still apply.
    *
    * The returned token continues reaction history through {@link MountedDeck.commit};
    * it does not preserve UI state, persist anything or wait for saves. The host

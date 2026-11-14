@@ -129,11 +129,13 @@ export function reactionDefinition(value: Reaction): Definition {
  * Choose a distinct, stable name for continuity across pushes. Its item
  * continues only while the read, its helpers and captured constants keep
  * their meaning. Captured values are treated as fixed at declaration;
- * leave source data unchanged. The push design describes unsupported captures.
+ * leave source data unchanged. A captured mutable or reassigned binding,
+ * an enclosing function parameter or an unresolved import starts fresh on push.
  *
  * Must the work happen even if the deck was not running when the state
- * began? That requirement is due work. UI that follows
- * data is derived in a control's `read`, not copied into UI state here.
+ * began? A reaction cannot recover an entry missed while the deck was down.
+ * UI that follows data is derived in a control's `read`, not copied into UI
+ * state here.
  *
  * @example
  * ```tsx

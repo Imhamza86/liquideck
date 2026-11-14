@@ -45,7 +45,7 @@ Before you say you are done, read your imports against the layer rule. No file o
 
 ## Reactions
 
-Use [the-model's reaction guidance](../skills/the-model/SKILL.md#reacting-to-an-entry)
+Use `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md`, section “Reacting to an entry”
 for placement, identity names, item choice and tests. Read the ask to establish
 which work an entry needs: a world action, remembering the entry with a message,
 or showing a page. A picture that merely follows current data stays derived in

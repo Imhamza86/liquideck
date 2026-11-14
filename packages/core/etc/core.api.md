@@ -429,7 +429,7 @@ export interface KeptSourceSpec<Shape extends DataShape> {
 
 // @public
 export interface KeptStore {
-    canRetryLoad?(): boolean;
+    canRetryRead?(): boolean;
     read(name: string): Promise<string | undefined>;
     write(name: string, text: string): Promise<void>;
 }

@@ -1,10 +1,11 @@
 # Reacting to data: what a deck does when it enters a state
 
-**Design for #301, begun 2026-11-12; updated 2026-11-13.** The motivating
-case is the meeting lights in whole-deck run 032: a tap set them, but a
-calendar-driven entry did not
-([delivery misses, proposal 6](delivery-misses-032.md#6-react-to-data-and-the-clock),
-item G06-08). Reactions and continuity of their items through a push are the
+**Design for #301, begun 2026-11-12; updated 2026-11-14.** The meeting-light
+scenario below develops the use case described in
+[delivery misses, proposal 6](delivery-misses-032.md#6-react-to-data-and-the-clock).
+The underlying run 032 evidence is not published at this revision; this note
+states its example requirements directly rather than relying on that evidence.
+Reactions and continuity of their items through a push are the
 selected behavior for #301. This document explains that choice, its costs,
 the public contracts under review, and the limits that remain. [Section 6](#6-how-a-test-shows-it)
 defines the behavioral checks, and [Limits](#limits) describes the boundaries
@@ -21,9 +22,10 @@ The short answer:
 - **A reaction is a press the deck makes itself.** `reaction({ read, enter })`
   reads the view as a key does and returns an item, as a container's `shows`
   does. When the item changes to a new one, the deck performs `enter`, as it
-  performs a tap. The deck lists its reactions in `defineDeck`. It adds no
-  fourth part to the model: a reaction reads the same data, UI state and clock
-  a key reads, and returns the same effects a press returns.
+  performs a tap. The deck lists its reactions in `defineDeck`. It reads the
+  same data, UI state and clock a key reads, and returns the same effects a
+  press returns. Where its
+  comparison memory belongs in the model remains an open question for #369.
 - **Within a running deck, an item change enters once.** Staying in an item,
   redrawing, stale data and a replug do not enter again. A start or reinstall
   learns its starting points without entering them. A push continues matching
@@ -44,7 +46,7 @@ The short answer:
 | Evidence | Location |
 | --- | --- |
 | The model and its vocabulary | `BRIEF.md`, "The model"; `deck-kit/skills/the-model/SKILL.md`, “UI state, its owner and its lifetime” |
-| The miss and its proposal | `docs/research/delivery-misses-032.md`, G06-08 and proposal 6 |
+| Meeting scenario background | `docs/research/delivery-misses-032.md`, proposal 6; historical context, not validation of this design |
 | The designs this sits beside | `docs/research/kept-sources.md` (§3 push hand-over, §4 writes, §7 test deck) and `docs/research/owed-work.md` (§4, §6, §9 question 5). Kept sources are available; due work remains a separate design |
 | What can start an action today | `packages/core/src/runtime.ts`, `MountedDeck.perform` and `Running.performAfterRun`; `packages/core/src/world.ts` (the World port contract) |
 | The closest existing shape | `packages/core/src/controls.ts`, `ContainerSpec.shows`; `packages/core/src/runtime.ts`, `Running.nextDue`, `fireDue`, `advanceTo` and `resolveContainers` |
@@ -53,53 +55,30 @@ The short answer:
 | Push | `packages/plugin/src/live/shell.ts`, `DeckWorker.retire`, `settle` and `stop`; `packages/plugin/src/live/protocol.ts`, `ToWorker` and `FromWorker` |
 | What the test deck records | `packages/testing/src/index.ts`, `TestDeck.fired`, `startDeck` and its recording world's unanswered fetch for an unserved source |
 | Places | `packages/testing/src/places.ts` (`PLACES`, `made-in-its-place`) |
-| Run 032, read-only | the run 032 final archive, `whole-deck-032-final-archive-049/`: the kept project at `original-evidence-archive/project/` (`project/…` below), the checklist at `original-evidence-archive/instruments/grading/checklist.json`, and the grades at `hand-grading/final-raw-grades.json` and `hand-grading/delivery-audit-report.md` |
+| Run 032 evidence | Not published at this revision. The scenario and expected outcomes below are stated independently; this note supplies no claim of reproducing or regrading that run. |
 
-## 1. The problem, in run 032
+## 1. The meeting scenario
 
-Run 032's meeting mode comes on two ways: by a tap on the Meeting key, and by
-itself when an accepted Work meeting with a video link starts while the deck
-runs. Entering it either way was to bring both key lights to 70% at 5600 K
-(checklist G06-08, `checklist.json:1302-1312`). Leaving changes nothing back
-(G06-09, `:1315`).
+Consider a deck with these requirements:
 
-- **A tap sets the lights.** The Meeting key's `tap` returns
-  `meeting.start` and two `setLight`s (`project/src/keys/meeting.tsx:25-26`,
-  `:38-41`), and the test checks both actions in `fired`
-  (`project/test/meeting.test.tsx:34-42`).
-- **The calendar does not.** Meeting mode is derived, not stored: `meetingNow`
-  works out from the calendar, the clock and the deck's UI state whether the
-  mode is on (`project/src/state/meeting.ts:41-65`). When an event's start
-  passes, every key that reads it changes, and nothing is performed. The
-  deck's own test says so: at 11:30 the Meeting key shows the review, and
-  `fired` is empty, with a comment that the lights step needs a press
-  (`project/test/meeting.test.tsx:143-155`).
-- **The agent named the gap.** Its notes say that only a press can start an
-  action, and that closing this item needs an action started by the clock
-  (`project/notes/deviations.md:7-13`).
+- Meeting mode can begin through a press or when the calendar and clock show
+  an accepted Work meeting with a video link. A local choice can dismiss it.
+- On each entry, both key lights are set to 70% at 5600 K. Leaving the mode
+  changes nothing back.
+- The Meeting key and its row appear on Work; Home has neither. The entry
+  must set the lights even while Home is showing.
+- Starting the deck while the mode is already on must not set the lights
+  merely because that state was found at startup.
 
-The final grade is _changed_, charged to the agent, because the grading found
-no contract that makes the lights impossible: a source's `fetch` is arbitrary
-code (`hand-grading/final-raw-grades.json:865-885`;
-`hand-grading/delivery-audit-report.md:23`). That is true and is not an easy
-path. [Delivery misses](delivery-misses-032.md#g06-08-meeting-lights-do-not-come-on-by-themselves)
-gives the cause as the framework's; option B below says why the fetch path
-breaks the model.
+A control can derive the mode from calendar data, local UI state and the clock.
+That changes its picture as a meeting begins, but drawing performs no world
+change. A press can return the light actions; a calendar or clock transition
+needs a separate path to the same entry effects.
 
-Two facts about 032's deck shape the design:
-
-- **The Meeting key and its row are on the Work page only**
-  (`project/src/deck.ts:38-45`). The Home page has neither (`:47-52`), and on
-  Saturday and Sunday the deck starts on Home (`:57`). Anything that hangs
-  the lights on a control showing would miss a meeting that starts while Home
-  shows.
-- **A deck started mid-meeting leaves meeting mode off** (G06-05,
-  `checklist.json:1261`). 032 does that by a rule in `meetingNow`: a meeting
-  counts only if it started after the plugin loaded
-  (`project/src/state/meeting.ts:1-10`, `:56`), and the calendar source
-  reports that moment from the wall clock at module load
-  (`project/src/sources/calendar.ts:59-60`, `:168-176`). So whatever sets the
-  lights must not set them for a state the deck finds when it starts.
+The polling examples below assume a 60-second calendar cadence. These are
+requirements and inputs for the design example, not claims about unpublished
+run artifacts. The executable framework tests named in §6 establish the
+runtime contracts used to meet them.
 
 ## 2. What reacting is
 
@@ -126,13 +105,13 @@ it does is complete once performed, as a tap's actions are.
 
 | Option | What it costs | Verdict |
 | --- | --- | --- |
-| **A. Leave it.** Teach that a deck sets the lights on a tap only, as 032 did. | G06-08 stays _changed_. Every ask of the form "when X happens, do Y" stays out of reach, and the agent has to explain it in the closing message. | Rejected. |
-| **B. A fetch that acts.** The calendar's `fetch` sets the lights when it sees a meeting start, the grading's suggested route. | A fetch hears from the world and must not change it (the World port contract in `packages/core/src/world.ts`). The test deck answers fetches with served data and never runs them, so the lights would never appear in `fired` or be tested. A source may not import the deck's UI state (the places rule `sources-know-nothing-of-the-deck`), so the fetch cannot see a mode turned on by hand or dismissed with Done. It runs on the 60-second cadence (`project/src/sources/calendar.ts:36`), so the lights would lag the Meeting key by up to a minute. With no memory it acts on every poll; with memory in a module variable it is hidden state that a test cannot reach. | Rejected: it breaks the model. |
-| **C. Ask for a press.** 032's deck: the tap sets the lights; entering by itself does not. | Already the case. It does not do what was asked. | Rejected as the answer. |
-| **D. Due work.** A kept source holds "the lights were set for this meeting", and its `due` sets them at the meeting's start. | `due(data)` sees only the kept source's own data ([owed work §4](owed-work.md#4-the-design)). The meeting's start is in the fetched calendar and the mode depends on UI state, so `due` cannot know either. A source's fetch cannot write a kept source, and a UI handler cannot fire an action, so nothing can copy the start into kept data except a run, which needs a press. Widening `due` to read the view would perform the lights late after every restart mid-meeting, the opposite of G06-05. | Rejected: it cannot see the state. |
+| **A. Leave it.** Teach that a deck sets the lights on a tap only. | The calendar-driven entry requirement remains unmet; the designer must return that limitation. | Rejected. |
+| **B. A fetch that acts.** The calendar's `fetch` sets the lights when it sees a meeting start. | A fetch hears from the world and must not change it (the World port contract in `packages/core/src/world.ts`). The test deck answers fetches with served data and never runs them, so the lights would never appear in `fired` or be tested. A source may not import the deck's UI state (the places rule `sources-know-nothing-of-the-deck`), so the fetch cannot see a mode turned on by hand or dismissed with Done. With the example's 60-second cadence, so the lights would lag the Meeting key by up to a minute. With no memory it acts on every poll; with memory in a module variable it is hidden state that a test cannot reach. | Rejected: it breaks the model. |
+| **C. Ask for a press.** A tap sets the lights; entering by itself does not. | Already the case. It does not do what was asked. | Rejected as the answer. |
+| **D. Due work.** A kept source holds "the lights were set for this meeting", and its `due` sets them at the meeting's start. | `due(data)` sees only the kept source's own data ([owed work §4](owed-work.md#4-the-design)). The meeting's start is in the fetched calendar and the mode depends on UI state, so `due` cannot know either. A source's fetch cannot write a kept source, and a UI handler cannot fire an action, so nothing can copy the start into kept data except a run, which needs a press. Widening `due` to read the view would perform the lights late after every restart mid-meeting, contrary to the startup requirement in §1. | Rejected: it cannot see the state. |
 | **E. A watching run.** A long-running action watches the calendar in its run and sets the lights at each start. | A press must start it. A restart or a push ends it ([kept sources §3](kept-sources.md#3-where-it-lives)). A run cannot read UI state, so it cannot see a tap or a Done. | Rejected. |
 | **F. Handlers that act.** A UI state handler may return effects. | Breaks the rule that a handler is pure and UI state owes the world nothing (the “UI state, its owner and its lifetime” section of `deck-kit/skills/the-model/SKILL.md`). It also misses the case that matters: entering by itself is not a message at all, but the clock passing a meeting's start. | Rejected. |
-| **G. Effects on a container's showing.** A container gains a member performed when `shows` returns a new item. 032's meeting row already returns `"meeting"` exactly while the mode is on (`project/src/keys/meeting.tsx:56-58`). | Containers are resolved only for the page showing (`Running.resolveContainers` in `packages/core/src/runtime.ts`), and the meeting row is on Work only. A meeting that starts while Home shows, as on every weekend start, would not set the lights. It ties a change to the world to where a row of keys is drawn. | Rejected. |
+| **G. Effects on a container's showing.** A container gains a member performed when `shows` returns a new item. A meeting row could return `"meeting"` exactly while the mode is on. | Containers are resolved only for the page showing (`Running.resolveContainers` in `packages/core/src/runtime.ts`), and the meeting row is on Work only. A meeting that starts while Home shows,  would not set the lights. It ties a change to the world to where a row of keys is drawn. | Rejected. |
 | **H. A reaction.** The deck lists reactions. Each reads the view and returns an item; the deck performs its `enter` when the item changes to a new one. | The author adds one definer and one deck list. The runtime tracks another read after changes and uses the existing press path and `fired`. Continuity through a push also needs history transfer, a host clock and read analysis; their cost is weighed below. | **Recommended.** |
 
 H supplies the missing entry behavior. Its cross-push continuity has additional costs, described under [push history](#push-history-and-its-cost). It keeps the three
@@ -221,16 +200,20 @@ runs. It performs `enter` only for a change to a defined item. So:
   reading until the new report (`Running.replugged`). Only a report that
   really changes the item enters it.
 - **What the deck learns is not a change.** When the deck starts, its sources
-  have not answered. The first data each source reports after the deck starts
+  have not answered. The first data a polled or kept source reports after the deck starts
   is something the deck learns: every reaction that read that source takes
   what it now reads as its starting point, without entering it. A kept
   source's load counts as its first report. A press before the first report
-  still enters, since a press is a change.
+  still enters, since a press is a change. A feed instead starts with empty
+  data at its first connection attempt; its later events can enter, including
+  after an initial connection failure.
 - **A clock walk reacts to where it ends.** The deck reads its reactions once
   at the end of an `advanceTo` walk, with the clock at the target, not at the
-  steps on the way. A Mac that slept from 11:20 to 11:45 wakes in meeting
-  mode, and the lights come on at 11:45. A Mac that slept through the whole
-  meeting wakes with the mode off, and nothing happens. This is the rule
+  steps on the way. A surviving worker advanced from 11:20 to 11:45 enters
+  meeting mode at 11:45; a walk across the whole meeting ends off and does
+  nothing. Whether macOS sleep leaves that worker alive is unobserved: a
+  restarted worker instead learns a starting point. The device check in
+  Limits distinguishes those cases. This is the rule
   [owed work question 5](owed-work.md#9-open-questions) recommends for due
   work, so one rule covers both.
 - **A reaction listed twice is refused**: `mountDeck` throws, since it would
@@ -241,11 +224,11 @@ runs. It performs `enter` only for a change to a defined item. So:
 | Event | What the deck remembers | What is performed |
 | --- | --- | --- |
 | Replug | Everything: the worker and its memory stay | Nothing, unless a new report really changes an item |
-| Plugin restart (app quit, crash, login, reboot) | Nothing: the last items go, as UI state goes | Nothing for what the deck finds. Each first report is a starting point, so a restart mid-meeting does not set the lights, which is G06-05 for the lights |
-| Push | Retired reaction items and report evidence travel to the new build; UI state and the selected page do not | A matching name and read can continue after its source data catches up. Changed or unidentifiable reads start fresh with a reason. A failed predecessor starts fresh. An unanswered retirement waits for the old worker to stop before the new reactions start fresh; a late answer is ignored. The limits below apply |
+| Plugin restart (app quit, crash, login, reboot) | Nothing: the last items go, as UI state goes | Nothing for what the deck finds. Each first report is a starting point, so a restart mid-meeting does not set the lights, as required in §1 |
+| Push | Retired reaction items and report evidence travel to the new build; control UI state and the selected page do not | A matching name and read can continue after its source data catches up. Changed or unidentifiable reads start fresh with a reason. A failed predecessor starts fresh. An unanswered retirement waits for the old worker to stop before the new reactions start fresh; a late answer is ignored. The limits below apply |
 | Reinstall | As a restart | As a restart |
 | Simulator page reload | As a restart | As a restart |
-| Clock jump (the Mac slept) | Everything | An entry where the walk ends, once; none for a state entered and left during the jump |
+| Clock jump in a surviving worker | Everything | An entry where the walk ends, once; none for a state entered and left during the jump |
 
 ### Push history and its cost
 
@@ -264,8 +247,7 @@ without a retire reply or read identity. It also discards a genuine transition
 between the last old report and that first new report, including a meeting that
 begins just after the old build retires and is still on when the new report
 arrives. With successful polls on schedule that blind interval lasts up to a
-cadence; a failed source can take longer. The motivating calendar polls every
-60 seconds. This alternative loses that entry even when no other dependency
+cadence; a failed source can take longer. The example calendar polls every 60 seconds. This alternative loses that entry even when no other dependency
 is lagging. The chosen rule preserves it when the evidence can be compared,
 while accepting the narrower misses and repeats below. Neither rule guarantees
 an entry for every real-world transition.
@@ -277,9 +259,21 @@ and retires at :20; the new build commits at :21 and receives its first on
 report at :22. With the carried off point it performs one meeting entry;
 with a fresh starting point it performs none. No earlier build performed that
 entry. This is a controlled counterexample to the cheaper rule, not an estimate
-of how often a user pushes near an entry. The choice preserves this case
-because continuity through an ordinary edit is required here; no frequency or
-field-performance claim is implied.
+of how often a user pushes near an entry.
+
+The recommendation prefers preserving that observed transition while the
+user edits a running deck. It is a product trade, not a demonstrated frequency
+advantage: no measurement says how often that entry is recovered compared with
+the repeats caused by a local dismissal resetting. On the meeting deck, Done
+can make the old item absent; pushing during that meeting can then set both
+lights again. The cheaper rule would absorb that on value as its new starting
+point and avoid that repeat. History retains the transition at :22 above at
+the cost of that repeat, the compiler and host contracts below, protocol 10's
+shell reinstall and all six push limits. If avoiding repeated light changes
+after Done matters more than recovering entries within the calendar's
+60-second polling gap, the cheaper rule is the better choice for that need.
+The current choice accepts the former cost; it does not establish that history
+is necessary to satisfy the original already-on-at-push example.
 
 Continuity costs a cloneable token, a retire reply within the predecessor's
 one-second grace, the public host operations in §9, and dependency analysis of
@@ -306,7 +300,10 @@ start for an unchanged read. Either is a smaller implementation, with the
 stated continuity cost. No new key/version member is introduced.
 
 The package comparison measured the plugin and four framework packages
-without and with dependency-based read analysis:
+without and with dependency-based read analysis. The before artifacts came
+from `1e6386a`; the after artifacts were built from working sources based on
+`157733d`. These are the saved comparison snapshots, not measurements of
+`ffec185` or the changes described here:
 
 | Quantity | Before | With read analysis | Ratio |
 | --- | ---: | ---: | ---: |
@@ -377,9 +374,24 @@ The plugin waits up to one second for a retirement reply. If it receives no
 reply, it cannot assume the old runtime processed retirement. It stops and
 joins that worker's native termination before sending the new deck
 `commitWithoutHistory("timeout")`. The candidate keeps drawing while its
-reactions remain held. If termination cannot be joined, those reactions stay
-held; no unproven overlap is permitted. A late history reply is ignored and
-cannot change the chosen starting point or commit twice. The existing stop
+reactions remain held. After the running acknowledgement, control input waits
+for that same hand-over; appearances still reach the mounted surface. A
+successful hand-over sends the waiting input to the build that accepted it.
+The unanswered-reply path can hold presses for the one-second reply wait,
+the stop-message wait (up to 250 ms), and the native join (up to ten seconds).
+
+If that join fails, automatic entries remain held and every waiting input is
+refused with `The queued <method> was not delivered because the reaction
+hand-over failed: <why>`. Later input to that build receives the same refusal
+immediately; it is not added to a queue. A later termination receipt does not
+revive those requests or release that build's reactions. Another push may
+proceed after joining the retained native result, but receives none of the
+refused input. If that older termination is still unconfirmed, the replacement
+uses the same bounded wait and refusal rule. The shell retains the worker for
+cleanup throughout. This prevents both unbounded input retention and automatic
+work under unconfirmed ownership.
+
+A late history reply is ignored and cannot change the chosen starting point or commit twice. The existing stop
 and termination bounds also govern this wait. They do not extend the reply
 deadline or give the old build a renewed run grace. A healthy predecessor that
 answers retirement may still finish admitted work within its original grace.
@@ -413,10 +425,32 @@ permission through `canRetryLoad`; that is permission to load data, not a retry
 of an entry that failed. Explicit requested runs and already admitted presses
 continue under the same grace rules independently of automatic entries.
 
-Reaction item history is transient runtime memory carried through a push. It
-is not the UI state behind the item. A new mount initializes UI state and its page; a host can also supply page
-events, independently of the history token. If Done suppressed a meeting in the old build, resetting that
-suppression can make the new item `"meeting"` while the carried item is
+### Open model question for #369: proposed BRIEF addition
+
+Should reaction comparison memory be classified as UI state? The question is
+open for #369, because the answer depends on its choice of what survives a
+push. BRIEF does not yet assign this comparison memory the lifetime described
+here.
+
+One possible addition to BRIEF, for consideration after that choice, would be:
+
+> If comparison memory continues across a push, it could be UI state owned by
+> the running deck session. Replacement would carry the reaction's last item
+> and its source evidence, while restart or reinstall would end that session.
+> The memory would record what the session observed, without persisting an
+> obligation in the world. Its observation timestamps would remain host
+> metadata, rather than another authored clock.
+
+This is a candidate model description, not an accepted addition or a decision
+that comparison memory is UI state. #369 must settle the survival boundary
+before that wording can be adopted. The behavior documented in this note
+carries reaction items while controls' local values start again; that behavior
+alone does not decide their classification in the model.
+
+A new mount initializes the controls' local UI state and its page; a host
+can also supply page events, independently
+of the history token. If Done suppressed a meeting in the old build, resetting
+that suppression can make the new item `"meeting"` while the carried item is
 `undefined`. That difference currently enters. Preserving a dismissal would
 require a separate decision about UI lifetime or comparison inputs; it is the
 sixth limit here, rather than a promise of cross-push UI continuity.
@@ -499,7 +533,7 @@ answer different questions:
 | Performed | When the clock reaches the moment | When the item read changes to a new one |
 | Performed once because | Its effects change the kept data, so it is no longer due | The deck remembers the last item, in memory |
 | Found when the deck starts | Performed, late, and logged | A starting point, not performed |
-| Survives a restart | Yes: it is a function of kept data | No. Its transient item history may cross a push, separately from UI state |
+| Survives a restart | Yes: it is a function of kept data | No. Items may cross a push in the behavior described here; their classification is the [open model question for #369](#open-model-question-for-369-proposed-brief-addition) |
 | Made by | The curator, on a kept source in `src/sources/` | The designer, in `src/keys/`, listed on the deck |
 
 The row that decides it is the fourth. The focus timer's end must turn Do Not
@@ -538,96 +572,26 @@ assumptions against these contracts.
 
 ## 6. How a test shows it
 
-The test deck already records every action performed and starts with the data
-a test serves. A start is a start, so a test of a restart mid-state is an
-ordinary test. The following is an adaptation of 032's user project, whose
-helper modules are not fixtures in this checkout; it is not a runnable proof
-of the shell hand-over. `calendarDay`, `MONDAY`, `NORMAL` and `worldWith` are 032's own
-test helpers (`project/test/data.ts:143-145`, `project/test/world.ts`).
-`startDeck` takes local times, as 032's tests do.
+The test deck records actions in `fired`; tests serve data and move the clock.
+The meeting example in §4 has the following expected outcomes. They are
+specification cases, not results attributed to run 032:
 
-```tsx
-import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it } from "vitest";
-import deck from "../src/deck.js";
-import { calendar } from "../src/sources/calendar.js";
-import { calendarDay } from "./data.js";
-import { MONDAY, NORMAL, worldWith } from "./world.js";
+| Starting point and change | Expected actions |
+| --- | --- |
+| Start off at 11:27; a meeting begins at 11:30; advance to 11:29:59, then 11:30 | None before 11:30; one `setLight` for keyL, then one for keyR, both on at 70% and 5600 K |
+| Start off; a press turns meeting mode on | The same two light actions, once |
+| Stay in that meeting for another 30 minutes | No additional light actions |
+| Leave the mode, then enter it again | The two light actions for the second entry |
+| Start at 11:40 with meeting mode already on | No light action from the starting point |
+| Replug while the same meeting stays on | No additional light actions |
+| Move a surviving deck from before the meeting to after its end in one walk | No light action for the state crossed along the way |
 
-const LIGHTS_FOR_MEETING = [
-  { action: "setLight", payload: { light: "keyL", on: true, brightness: 70, kelvin: 5600 } },
-  { action: "setLight", payload: { light: "keyR", on: true, brightness: 70, kelvin: 5600 } },
-];
-
-/** The deck started at 11:27, three minutes before the design review. */
-const beforeReview = () => startDeck(deck, { at: "2026-11-02T11:27", data: worldWith(serving(calendar, calendarDay("2026-11-02T11:27"))) });
-
-describe("the key lights on entering meeting mode", () => {
-  it("come on when the mode comes on by itself at 11:30", async () => {
-    const live = await beforeReview();
-    await live.advance(2 * 60_000 + 59_000);
-    expect(live.fired).toEqual([]);
-    await live.advance(1_000);
-    expect(live.fired).toEqual(LIGHTS_FOR_MEETING);
-  });
-
-  it("come on when a tap turns the mode on", async () => {
-    const live = await startDeck(deck, { at: MONDAY, data: NORMAL });
-    await live.key(3, 4).tap();
-    expect(live.fired).toEqual(LIGHTS_FOR_MEETING);
-  });
-
-  it("come on once, however long the mode stays on", async () => {
-    const live = await beforeReview();
-    await live.advance(3 * 60_000);
-    await live.advance(30 * 60_000);
-    expect(live.fired).toEqual(LIGHTS_FOR_MEETING);
-  });
-
-  it("come on again when the mode is ended and turned on again", async () => {
-    const live = await startDeck(deck, { at: MONDAY, data: NORMAL });
-    await live.key(3, 4).tap();
-    await live.key(3, 4).tap();
-    await live.key(3, 4).tap();
-    expect(live.fired).toEqual([...LIGHTS_FOR_MEETING, ...LIGHTS_FOR_MEETING]);
-  });
-
-  it("are left alone when the deck starts with the mode already on, as after a restart or reinstall", async () => {
-    const live = await startDeck(deck, { at: "2026-11-02T11:40", data: worldWith(serving(calendar, calendarDay("2026-11-02T11:27"))) });
-    expect(live.key(3, 4).texts).toEqual(["Design review: dec…", "tap to end"]);
-    expect(live.fired).toEqual([]);
-  });
-
-  it("are left alone by a replug", async () => {
-    const live = await beforeReview();
-    await live.advance(3 * 60_000);
-    await live.replug();
-    await live.advance(60_000);
-    expect(live.fired).toEqual(LIGHTS_FOR_MEETING);
-  });
-
-  it("are left alone when the clock jumps over the whole meeting, as when the Mac slept", async () => {
-    const live = await beforeReview();
-    await live.advance(2 * 60 * 60_000);
-    expect(live.fired).toEqual([]);
-  });
-});
-```
-
-Every expected value comes from the design and 032's data, not from running
-anything. The review starts at 11:30 (032's own test,
-`project/test/meeting.test.tsx:143-153`). The lights are 70% at 5600 K, in
-the order the key lists them (`project/src/keys/meeting.tsx:26`, `:41`). At
-MONDAY, 10:40, the 1:1 is on but started before the deck, so a tap turns the
-mode on by hand, a second ends it and a third turns it on again
-(`project/src/state/meeting.ts:31-39`). The start at 11:40 serves a calendar
-that says the deck saw the review's start, so the mode is already on and the
-calendar's first report is a starting point. The review ends at 12:30 and the
-mode at 12:35, so an advance from 11:27 to 13:27 ends with the mode off.
-
-The tap test is 032's own expectation (`project/test/meeting.test.tsx:38-41`)
-and does not change. The 11:30 assertion that `fired` is empty, with its
-comment (`:154-155`), turns into the first test above.
+The executable teaching example is
+`deck-kit/examples/test/mic-chime.test.tsx`: it checks an entry from a press,
+an observed polling transition, unchanged and recovered reports, a first feed
+event, replug and a new start. The core tests listed below check clock-walk
+and hand-over boundaries independently of an authored meeting deck. Neither
+those tests nor this table claim to reproduce an unpublished run.
 
 The framework checks the runtime behavior at three layers:
 
@@ -663,6 +627,7 @@ for predecessor saves where used.
 | Reinstall | Held new build with on data commits without history | No action; on is a starting point |
 | Admitted follow-on during retirement | A press requests a run with `whenWorked`; retire while the run is open; let it succeed inside the grace | The serial result and follow-on both appear after the requested action; a later automatic entry does not |
 | Timeout with a queued old data callback | Hold the old retirement/stop handling beyond the reply deadline. Resume an on event only when the new build can react | Termination precedes the new reaction commitment; only `new:light`, never a new old-build automatic entry |
+| Unconfirmed termination and input | Withhold retirement, hold the native termination result beyond its ten-second bound, press during the wait, then press after failure. Confirm termination and push again | Each waiting press has a refusal log; later presses are refused immediately. No candidate reaction commits, and no refused input reaches either that candidate or the later build. New input after the later hand-over works normally |
 | Lost dismissal | Old enters meeting, then Done makes its item absent; new UI initializes undismissed, with the same on data and a later observation | One new `light` and the UI/page restart notice: a documented repeat |
 | Each source-boundary limit | Arrange repeated feed content, an older digest match, early third preparation, a multi-event backlog or a short branch during the hold | The repeated or missing entries and exact notice listed in the push-limit table |
 
@@ -700,7 +665,7 @@ in `DeckSpec.reactions`.**
 | `automation` | The word in Home Assistant and Shortcuts, but long, and the whole deck is automation. It suggests a separate rule engine. |
 | `rule` | The BRIEF's "the rule between them", and `PlaceRule` in testing. |
 | `hook` | React hooks, which the drawing has none of, and the plugin's own hook wording. |
-| `follow`, `follow-on` | A follow-on is what a run resolves to. "Follow the sun" is 032's key. |
+| `follow`, `follow-on` | A follow-on is what a run resolves to. Following a changing level does not identify the entry itself. |
 | `transition`, `edge` | State-machine words for the mechanism, not what a deck author means. |
 | `onEnter`, `entering` as the definer | Names the member, not the thing. `enter` stays as the member. |
 | `subscribe`, `listener` | Suggest a stream of events, which is a feed. |
@@ -725,9 +690,9 @@ The host names use the existing lifecycle vocabulary:
 | `retire()` | Permanently withdraws automatic-entry authority while admitted work settles; “detach” suggests a connection change that does not describe that lifetime |
 | `MountOptions.now` | Uses the existing `HostOptions.now` wall-clock name; “readingTime” collides with source `Reading` and obscures that this is a clock provider |
 | `commitWithoutHistory` | Names the exceptional absence of an expected token; the cause is required, unlike a first mount's ordinary `commit()` |
-| `ReactionHistory` | Names the transient previous-item evidence carried between builds, distinct from UI state and persisted data |
+| `ReactionHistory` | Names transient previous-item evidence. Whether its owner belongs within UI state remains the [open model question for #369](#open-model-question-for-369-proposed-brief-addition), rather than an adopted BRIEF rule |
 | `ReactionHistoryUnavailableCause` | Restricts why a host lacks that evidence, rather than naming a new runtime mode |
-| `canRetryLoad` | Asks permission for the existing world's load operation; it neither starts a load nor retries an entry |
+| `World.canRetryLoad` and `KeptStore.canRetryRead` | Each follows its owner's operation: a world loads source data, a store reads text. Both query permission without performing I/O or retrying entry effects |
 
 `commitAfterFailedHandOver` was also weighed for the exceptional path. A
 missing reply does not establish that a transfer completed and failed; it only
@@ -740,22 +705,26 @@ editing the source above a default name moves that identity, and duplicated
 names make both reactions start fresh. An explicit stable name avoids those
 accidental changes; it does not replace the read's meaning check.
 
-## 8. Power check against 032
+## 8. Checking the use cases
 
-| 032 item | Today | With reactions |
-| --- | --- | --- |
-| G06-08, the key lights on entering meeting mode | A tap sets them; entering by itself does not (`meeting.tsx:38-41`; `meeting.test.tsx:154-155`) | **Recovered.** One reaction; the tap changes the mode only. Both entries set the lights, once each |
-| G06-09, leaving changes nothing back | Nothing is done | Unchanged. The reaction's item for off is `undefined`, so leaving performs nothing |
-| G06-04 and G06-05, the mode by itself only for a start the deck saw | Derived in `meetingNow`, with `startedAt` from a wall-clock read at module load (`calendar.ts:59-60`) | Unchanged, and no longer needed for the lights: the starting point gives G06-05 by itself. A deck could go further, with a reaction on the event on now sending `meeting.auto(id)`, whose starting point is G06-05 itself. `startedAt` and the wall-clock read would then go. Not required |
-| G08-13 and G08-14, follow the sun every 10 minutes from 16:00 to 22:00 | A looping run (`project/src/sources/govee.ts:468`), lost at a restart | Possible either way. As a reaction, `read` returns the current ten-minute mark while `sun.on` and inside 16:00 to 22:00, and `enter` sets the temperatures. Turning it on enters at once. After a restart the next tick comes at the next mark, which costs at most ten minutes of a slow change, so nothing is owed. [Owed work §7](owed-work.md#7-power-check-against-032) offered due ticks, which catch up after a restart. A reaction is the plainer fit; it reads the kept `sun`, so it needs kept sources |
-| G07-22 and G17-08, the focus timer's end; G09-09, the lights-off timer | Waits inside a run, lost at a restart | Due work, not reactions: they must happen even if the deck was down at the end (§5) |
-| G05-10, keep awake for an hour | `caffeinate -t` | None: the world holds the end |
-| G03-19, G06-06, G11-06, G14-06, G16-05, UI that changes or closes by itself | Expiries and derivations | None. They change no world, so they stay UI state; teaching says a reaction is only for a change to the world |
+These examples distinguish entry work from work that must survive time away.
+They describe expected behavior, not recovered checklist items or observed
+results from run 032.
 
-These distinctions account for the original 032 behaviors: work without a
-press is an entry, due work, or something held by the world. Push continuity
-still has the limits in §4. Deck-kit teaches §5's question without offering
-a due-work API before it exists.
+| Requirement | Fit and consequence |
+| --- | --- |
+| Set the key lights on entering meeting mode | A reaction reads the mode; the press changes it without duplicating the entry effects |
+| Leave the lights unchanged when meeting mode ends | Return `undefined` for off; no leave effect is needed |
+| Leave the lights alone when starting mid-meeting | The first successful polled report establishes a starting point |
+| Adjust a sun mode every ten minutes from 16:00 to 22:00 | A reaction can return the current ten-minute mark while enabled. A restart learns the current mark and waits for the next; use this only if missing that interval is acceptable |
+| Turn Do Not Disturb off at a focus timer's end, even after a restart | Owed work, not a reaction: the obligation must remain in world data |
+| Keep the Mac awake for an hour with a process that owns its own expiry | The world holds that end; the deck need not remember an undo |
+| Close or redraw UI as data or time changes | Use derivations and expiries; drawing alone needs no world action |
+
+A requirement may combine these cases, but an entry that may be forgotten and
+an obligation that must survive a restart need different starting rules.
+Push continuity still has the limits in §4. Deck-kit teaches §5's question
+without offering a due-work API before it exists.
 
 ## 9. Proposed public API
 
@@ -778,7 +747,7 @@ or persisting them.
 | `ReactionHistory` | Opaque transient history for a push; received from retire, passed unchanged to commit, safe to structured-clone between workers |
 | `ReactionHistoryUnavailableCause` | `failed` or `timeout` for the host's unavailable-history report |
 | `World.canRetryLoad()` | Optional permission for another failed kept-source load; omission permits it. It performs no load and grants no storage revision evidence |
-| `KeptStore.canRetryLoad()` | The live world's storage-owner permission query, forwarded to the world's load boundary |
+| `KeptStore.canRetryRead()` | The live world's storage-owner permission query, forwarded to the world's load boundary |
 
 The lifecycle methods are public because custom surfaces also prepare and retire
 mounts. Core cannot assume that every host is the plugin shell. The clock is
@@ -845,8 +814,7 @@ picture, and the requirement that time away cannot satisfy. A reaction normally
 gets its own `src/keys/` file; it may stay in a key file to read a constant
 owned there. The designer imports source/action definitions and asks the
 curator for missing world operations. The reader follows listed reactions and
-their entry order as well as presses. Teaching changes are recorded in the
-whole-deck instrument log; they do not retroactively change earlier results.
+their entry order as well as presses.
 
 ## 10. Open questions
 
@@ -854,8 +822,9 @@ whole-deck instrument log; they do not retroactively change earlier results.
    cannot see the state, a watching run needs a press, handlers that act break
    UI state's rule, and a container's showing misses other pages.
    *Recommendation:* yes, as one definer and one `DeckSpec` member (option H).
-   It is not a fourth part: a reaction reads the model's three parts and
-   returns what a press returns.
+   A reaction reads the model's three parts and returns what a press returns.
+   Comparison-memory classification remains the open model question for #369;
+   this recommendation does not resolve it.
 2. **One concept with due work, or two?** *Recommendation:* two (§5). Their
    start rules are opposite, because one's memory is kept data and the other's
    is the deck's. Build the shared parts once: the press path, the walk rule,
@@ -866,21 +835,23 @@ whole-deck instrument log; they do not retroactively change earlier results.
    forever in a test that does not serve one of its sources, since the test
    deck never answers an unserved fetch (`startDeck`'s recording world in `packages/testing/src/index.ts`), and
    would swallow a tap made before the first report. *Recommendation:* a
-   source's first report is a starting point for the reactions that read it;
-   every other change can enter. The cost is in [Limits](#limits).
+   polled or kept source's first report is a starting point for the reactions
+   that read it. A feed begins empty and its first event can enter; every
+   other change can enter too. The cost is in [Limits](#limits).
 4. **A clock walk.** React at each step, as a container resolves today, or at
    the walk's end? *Recommendation:* at the end, as owed work recommends for
-   due work. A sleep through a whole meeting then does nothing, and a sleep
-   into one sets the lights on waking.
-5. **A `leave` member?** G06-09 asks for nothing on leaving, and no 032 item
-   reacts to leaving. *Recommendation:* no. A deck that needs it returns a
+   due work. In a surviving worker, crossing a whole meeting does nothing;
+   ending inside it enters. Sleep itself may restart the worker, which uses
+   startup rules instead; the device question remains open in Limits.
+5. **A `leave` member?** The meeting scenario leaves the lights unchanged on exit.
+   No separate leave requirement is specified here. *Recommendation:* no. A deck that needs it returns a
    defined item for the off state and enters that. A change on leaving that
    undoes the entry is owed, and a reaction is the wrong tool for it (§2).
 6. **Where a reaction is made.** In `src/keys/`, beside the control that shows
    the state, or in a place of its own, such as `src/reactions/`?
    *Recommendation:* `src/keys/`. A reaction is the designer's, it shares
    constants with the key that shows its state, and a new place adds a
-   `PlacePath` and another place for agents to learn for one 032 case.
+   `PlacePath` and another place for agents to learn for the meeting case.
    Revisit if decks grow many.
 7. **Should `fired` say what performed an action?** *Recommendation:* no. A
    test knows by the step it took: a tap, an `advance` or a serve. A reaction
@@ -888,10 +859,10 @@ whole-deck instrument log; they do not retroactively change earlier results.
    relies on.
 8. **What a reaction may perform.** Actions only, or anything a press may
    return? *Recommendation:* anything a press may: actions, messages and a
-   page. One `Effects` type is simpler than a narrower one, and 032's
-   `meeting.auto(id)` (§8) needs a message. Deck-kit teaches that UI which
+   page. One `Effects` type is simpler than a narrower one, and a reaction that remembers an
+   entry can need a message. Deck-kit teaches that UI which
    follows data is derived in `read`, not latched by a reaction, unless the
-   ask is about an entry, as G06-05 is.
+   ask is about an entry, as the meeting startup requirement is.
 9. **Retrying a failed reaction.** *Recommendation:* no. A reaction is done
    once its effects are performed, whatever their runs do, as a tap is. The
    failure is logged, and the deck shows the light's real data.
@@ -901,15 +872,20 @@ whole-deck instrument log; they do not retroactively change earlier results.
     first post-commit report is cheaper but loses transitions after the last
     old report even when no other dependency is behind. The cost is TypeScript
     read analysis, a protocol reply and host APIs, plus the six documented
-    limits. Revisit this tradeoff if those costs outweigh the recovered entries.
+    limits, including repeated lights after a local Done dismissal resets.
+    This is a preference for retaining observed transitions while editing, not
+    proof of a net improvement in use. The :00/:20/:21/:22 comparison in §4
+    names the entry it recovers; the dismissal case names a repeat it accepts.
+    Revisit if avoiding those repeats and the deployment cost matters more.
 
-11. **Should history restore a dismissed UI item?** *Recommendation:* keep UI
-    local and accept the documented repeat, with its notice. Copying the UI
-    value would change its ownership/lifetime; treating every UI-reading
-    reaction as new would also discard real data entries observed during an
-    edit. Authors must record this limitation when a local dismissal matters,
-    rather than promising that it survives a push. Revisit only with a separate
-    UI continuity contract, not by silently changing item comparison.
+11. **Should a dismissed UI item survive a push?** This remains open for #369.
+    The behavior documented here resets local UI and can repeat an entry when
+    its remembered item differs. Copying the dismissal would change the
+    lifetime of that UI value; discarding history for every UI-reading reaction
+    would also lose data entries observed during an edit. #369's choice of
+    what survives a push determines which lifetime explanation belongs in
+    BRIEF, including whether comparison memory should be called UI state.
+    This note records the current limit without choosing that future contract.
 
 ## Limits
 
@@ -929,17 +905,28 @@ whole-deck instrument log; they do not retroactively change earlier results.
   plugin must join termination before another build reacts. Tests must cover
   held-candidate silence, entries observed by either build, open-run follow-ons,
   late history, storage ordering and every stated push limit through workers.
-- **The reply deadline depends on responsiveness.** Measure retirement-request
-  to history-reply latency over a series of installed-plugin pushes with open
-  runs and polling sources, under ordinary and loaded machine conditions.
-  This observation gates retaining carried-history continuity and the one-second
-  reply bound. If healthy builds routinely time out, fresh starts erase its
-  benefit and that choice must be reconsidered. An emulated app can prove
-  ordering and failure behavior, not real-app latency.
-- **The original example has narrow evidence.** Run 032 supplies the meeting
-  use case; the §6 user-project code remains an adaptation of that archived
-  project. Current executable framework tests establish only their asserted
-  boundaries, not the behavior of every authored deck or every real event.
+- **The hand-over deadlines depend on responsiveness.** The maintainer running
+  installed-plugin verification records retirement-request to history-reply,
+  stop-request to confirmed native termination, and acknowledgement to delivery
+  or refusal for a press during hand-over. Record the revision, samples and
+  ordinary/loaded conditions in the published verification results, linked
+  from this note, before retaining the one-second reply and ten-second join
+  bounds. Include repeated pushes with open runs and polling sources. This
+  gates the carried-history choice as well as its bounds: routine fresh starts
+  erase the benefit, and routine long press waits undermine interaction.
+  Emulated-app tests establish ordering and failure behavior, not that latency.
+- **Sleep may end the session.** Device sleep/wake has not been observed. The
+  maintainer must install a meeting deck, sleep across its meeting start and
+  wake while it is still on, then record worker lifetime/restart logs and the
+  number and timing of light actions. A surviving worker with one endpoint
+  entry supports the clock-jump case; a restart log supports startup behavior
+  instead. Record the app version, revision and result with that device receipt.
+  Until then the endpoint rule is conditional on a surviving worker.
+- **Historical evidence is unavailable here.** Run 032 evidence is not published
+  at this revision. The meeting requirements and expected outcomes are stated
+  in this note, with executable repository examples and runtime tests named in
+  §6. Those tests establish only their asserted boundaries; they do not verify
+  that historical run or every authored deck and real event.
 - **Due work remains separate.** Reactions use available kept-source behavior
   but do not supply due-work APIs or assume they have landed. Future reuse of
   commitment and walk rules needs its own validation.

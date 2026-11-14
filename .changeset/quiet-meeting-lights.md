@@ -130,7 +130,7 @@ This line identifies a possible cause; it does not establish that a reset was
 the only change. Later ordinary entries after the comparison do not log it.
 
 Hosts query retry permission through `World.canRetryLoad` and
-`KeptStore.canRetryLoad`. The query grants another data-load attempt, never a
+`KeptStore.canRetryRead`. The query grants another data-load attempt, never a
 retry of failed reaction effects. History and entry behavior are otherwise
 unchanged.
 

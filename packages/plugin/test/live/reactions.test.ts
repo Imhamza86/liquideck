@@ -742,3 +742,81 @@ it("ends predecessor authority before starting fresh after a retirement timeout"
   ]);
   vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);
+
+
+it("refuses waiting and later presses when predecessor termination cannot be confirmed, without replaying them on the next push", async () => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { noRetireReply: true, presses: true }));
+  const current = await start(p);
+  // Terminate the real thread, but withhold its completion receipt. The shell
+  // must decide from the join result, not from an assumed thread exit.
+  const ended = Promise.withResolvers<number>();
+  const called = Promise.withResolvers<undefined>();
+  // Assertion failures still own any producer that is publishing a replacement.
+  let lastPush: ReturnType<typeof pushDeck> | undefined;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Preserve the native worker receiver while controlling only its result.
+  const terminate = Worker.prototype.terminate;
+  try {
+    await writeFile(p.deckModule, source("candidate", p.input, p.output, { presses: true }));
+    current.barrier.hold = true;
+    const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+    await until(() => { expect(current.barrier.entered).toBe(true); });
+    vi.spyOn(Worker.prototype, "terminate").mockImplementationOnce(function(this: Worker) {
+      const nativeResult = terminate.call(this);
+      called.resolve(undefined);
+      return Promise.all([nativeResult, ended.promise]).then(([code]) => code);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const deadline = setTimeout;
+    const cancel = clearTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) =>
+      args[1] === 1_000 || args[1] === 10_000 ? deadline(...args) : nativeTimer(...args));
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => { cancel(timer); nativeClear(timer); });
+    current.barrier.hold = false; current.barrier.result.resolve(undefined);
+    expect((await pushed).code).toBe(0);
+    await until(() => { expect(current.logs).toContain("[info] RETIRE-WAIT"); });
+    current.app.tap({ row: 0, column: 0 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await called.promise;
+    // Input received during the join is held with the earlier press.
+    current.app.tap({ row: 0, column: 0 });
+    expect(current.logs).not.toContain("[info] INPUT:candidate");
+    await vi.advanceTimersByTimeAsync(10_000);
+    const refused = () => current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"));
+    expect(refused()).toHaveLength(2);
+    current.app.tap({ row: 0, column: 0 });
+    expect(refused()).toHaveLength(3);
+    expect(current.logs).not.toContain("[info] COMMIT:candidate");
+    expect(current.logs).not.toContain("[info] INPUT:candidate");
+    expect(await readFile(p.output, "utf8")).toBe("");
+    // Later confirmation permits cleanup and a subsequent build; it cannot
+    // revive the failed input or give those requests to a different control.
+    vi.restoreAllMocks(); vi.useRealTimers();
+    await writeFile(p.deckModule, source("last", p.input, p.output, { presses: true }));
+    current.barrier.entered = false;
+    current.barrier.result = Promise.withResolvers<undefined>();
+    current.barrier.hold = true;
+    const last = lastPush = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+    await until(() => { expect(current.barrier.entered).toBe(true); });
+    // Before the next acknowledgement, input still belongs to the refused
+    // accepted build, even though another worker is staging its pictures.
+    current.app.tap({ row: 0, column: 0 });
+    expect(refused()).toHaveLength(4);
+    current.barrier.hold = false; current.barrier.result.resolve(undefined);
+    expect((await last).code).toBe(0);
+    await until(() => { expect(current.logs).toContain("[info] HOLD:last"); });
+    expect(current.logs).not.toContain("[info] COMMIT:last");
+    ended.resolve(0);
+    await until(() => { expect(current.logs).toContain("[info] COMMIT:last"); });
+    expect(current.logs).not.toContain("[info] INPUT:last");
+    expect(refused()).toHaveLength(4);
+    current.app.tap({ row: 0, column: 0 });
+    await until(async () => { expect(await readFile(p.output, "utf8")).toContain("asked:last:0\n"); });
+    expect(current.logs.filter(line => line === "[info] INPUT:last")).toHaveLength(1);
+  } finally {
+    current.barrier.hold = false; current.barrier.result.resolve(undefined);
+    ended.resolve(0);
+    await lastPush;
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 60_000);

@@ -91,7 +91,7 @@ export interface HostOptions {
 export interface HostedDeck {
   /**
    * Start the hosted deck's reactions, independently of which slots show.
-   * {@link @liquideck/core#MountedDeck.commit} for history matching, starting
+   * See {@link @liquideck/core#MountedDeck.commit} for history matching, starting
    * points, storage ordering and repeated-call behavior. Pass both hosts the
    * same {@link HostOptions.now} provider.
    *

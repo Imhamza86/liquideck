@@ -442,3 +442,23 @@ deck is down” wording in the preceding entry: the question concerns an entry
 missed during time away, not executing code while the deck is absent. The
 reader's rule map includes when reactions enter. Earlier entries and evidence
 are preserved; this instruction change applies to later runs.
+
+
+### Instrument change: 2026-11-14 — feed starts and observed polling checks
+
+The preceding checklist rewrite omitted the feed starting-point rule and the
+fresh-start log line; its description did not record those removals. The
+2026-11-12 entry's feed distinction therefore did not describe that interim
+teaching. Both are restored: a feed begins empty at connection and its first
+event can enter, including after an initial connection failure; a fresh start
+uses the current item as a starting point and logs its reason, with a risk of
+a missed or repeated entry near a push.
+
+Polling checks now advance to the next fetch after each served answer or
+failure. The executable mic-chime checks exercise an unchanged second report,
+recovery, startup failure and a first feed event. The no-repeat check rejects
+a reaction whose live item differs on every report. The naming advice leads
+with a unique stable name and fixed module declarations, and the designer
+locates the model skill through the plugin root. Wake behavior is conditional
+on a surviving worker; device sleep remains an observation to make. Earlier
+instrument entries and study evidence retain their original bytes.

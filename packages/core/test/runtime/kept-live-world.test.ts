@@ -14,7 +14,7 @@ it("passes the store's current retry authority through without reading data", ()
   let allowed = true;
   let reads = 0;
   const world = liveWorld({ kept: {
-    canRetryLoad: () => allowed,
+    canRetryRead: () => allowed,
     read: () => { reads += 1; return Promise.resolve(undefined); },
     write: () => Promise.resolve(),
   } });

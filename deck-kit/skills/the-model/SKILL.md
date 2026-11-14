@@ -103,20 +103,17 @@ Give each reaction its own file in `src/keys/`. Keep it in a key's file only
 when it needs a constant owned by that file, so the definition stays with its
 reason. List the reaction once in the deck's `reactions`; it runs on every page.
 
-Name each reaction explicitly and keep that `name` stable across pushes.
-An unnamed reaction uses its file and line, so moving it can start fresh.
-A name preserves moves within a file. Moving captured helpers, constants or
-source definitions across files can start it fresh too.
+Give each listed reaction a unique, explicit `name` and keep it stable across
+pushes. For continuity, have its read capture module-level `const` declarations
+rather than factory parameters or mutable bindings. Treat captured objects as
+fixed too: later property edits are not tracked.
 
-Use a different name for each listed reaction: the name matches it to its
-previous item on a push, as well as labeling its log. Duplicate names make
-both reactions start fresh. Every unnamed instance made by one factory shares
-the location of the `reaction(...)` expression inside that factory, even when
-the factory is called from different lines.
-A read that captures a factory's parameter, a `let` or `var`, a reassigned
-binding or an import that cannot be resolved also starts fresh on every push.
-Use fixed declarations when continuity matters. Later property edits to a
-captured object are not tracked, so treat captured values as fixed.
+The name matches the previous item across a push and labels its log. When that
+match cannot be established, starting fresh takes the new build's current item
+as its starting point; an entry near the push can be missed or repeated, and the
+plugin logs `the reaction <name>: starting fresh on push: <why>`.
+A reassigned binding, an enclosing parameter or an unresolved import prevents
+matching. Moving captured definitions across files can also start fresh.
 
 From [`src/keys/mic-chime.ts`](../../examples/src/keys/mic-chime.ts):
 
@@ -156,21 +153,32 @@ item. Each can enter only once in that change; another entry caused by
 their effects is logged and suppressed.
 
 A clock walk is one movement of the deck clock to a target time, even
-when expiries or other work happen along the way. On waking, a real deck
-moves to the wall clock in one walk. Sleeping through a whole meeting
-never enters it; waking during it enters the state where the walk ends.
+when expiries or other work happen along the way. A worker that resumes
+moves to the wall clock in one walk: a walk across a whole meeting never
+enters it, while a walk ending during it enters that state. Whether macOS
+sleep preserves the worker needs a device observation; if it restarts,
+startup rules apply instead.
 In a test, `live.advance(ms)` is one walk with the same endpoint rule.
 
 For each reaction, write tests of its starting point and of what counts as
 another entry. Compare `live.fired` with the expected actions after each step;
 use `live.logged` for failures. Use these test-deck operations:
 
-- Start with the state already on, using `startDeck` and served data: no entry.
-  A second `startDeck` with that data models a restart's fresh memory.
-- Use `serve(source, data)` or `emit(feed, event)` to enter a different item,
-  then serve or emit the same item again: the actions appear only for the entry.
-  Use `fail(source, reason)` and a later `serve` to check a first success after
-  startup failures: that first successful value is still a starting point.
+- For a polled or kept source, start with the state already on using `startDeck`
+  and served data: no entry. A second `startDeck` with that data checks a restart.
+- A feed starts from empty data at its first connection attempt. Its first event
+  can enter, even after the connection initially failed. Use `startDeck` without
+  served feed data, then `emit(feed, event)` with the state already on: expect
+  the entry's actions. Emit that same item again: expect no additional actions.
+- For a polled source, call `serve(source, data)` then
+  `advanceToNextFetch(source)` to enter a different item. Serve the same item
+  again and advance to the next fetch again: expect no additional actions.
+  See [when served data reaches the deck](../build-a-key/SKILL.md#6-tests-on-the-test-deck-both-roles-their-own-places).
+- Check startup failures with `fail(source, reason)` followed by
+  `advanceToNextFetch(source)`, then `serve(source, data)` followed by
+  `advanceToNextFetch(source)`: the first successful polled value is still a
+  starting point. Check a failed refresh after an entry with the same sequence:
+  unchanged recovered data does not enter again.
 - Call `replug()` while the item stays the same: no additional actions.
 - Use one `advance(ms)` to cross an entire short state, then another test that
   ends the walk inside it: only the endpoint in the state enters.
@@ -191,9 +199,8 @@ so ordinary operation still has an executable check.
 
 Must the work happen even if the deck was down when the state began?
 Then a reaction cannot meet it. Record the requirement under what the
-design cannot do, explain that startup is a starting point and cannot
-recover the missed entry, and do not build that behavior as a reaction.
-The same limit rules out an off-item undo.
+design cannot do, explain that a restart cannot recover entries the deck
+did not observe, and do not build that behavior as a reaction.
 
 ## UI state, its owner and its lifetime
 
