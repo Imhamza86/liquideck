@@ -10,6 +10,17 @@ import { describe, expect, it } from "vitest";
 /** Read prose with wrapped lines joined, so reflow does not change its contract. */
 const prose = async (path: string): Promise<string> => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
 
+describe("motion timing", () => {
+  it("teaches the moving-control limit and beat fallback", async () => {
+    const text = await prose("deck-kit/skills/the-model/SKILL.md");
+    expect(text).toMatch(/125 ms/);
+    expect(text).toMatch(/(at most|up to) 33 moving (controls|keys and slices).{0,120}16 frames a second/i);
+    expect(text).toMatch(/(more than 33|with more),? every moving picture moves on the beat/i);
+    expect(text).toMatch(/strip layer counts as six/i);
+    expect(text).not.toMatch(/15 frames a second/i);
+  });
+});
+
 describe("finishing a change on an installed deck", () => {
   it("keeps delivery in the existing three-part user handoff", async () => {
     const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");

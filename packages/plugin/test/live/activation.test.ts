@@ -190,7 +190,7 @@ it.each(["mounted", "replayed"] as const)("refuses an invalid appearance receive
   await alerted.ready;
   // The refusal must not be hidden behind an earlier fresh success record.
   expect((await readStatus(p.config.folder))?.id).not.toBe(candidateId);
-  // A never-detached predecessor leaves pictures alone. After detachment,
+  // A never-retired predecessor leaves pictures alone. After retirement,
   // restoration redraws its current picture even without candidate exposure.
   expect(p.images).toEqual(phase === "mounted" ? before : [...before, ...before.slice(-1)]);
   releaseAlerts.release();
@@ -454,13 +454,11 @@ it.each(["current", "status"] as const)("navigation survives a press during %s p
   await observeCommands(await preparedWorker(p));
   const preparing = barrier();
   const releaseMetadata = barrier();
-  const stagedNavigation = barrier();
   const releasePage = barrier();
   cleanup.push(() => { releaseMetadata.release(); releasePage.release(); return Promise.resolve(); });
   let candidateDrew = false;
   let armed = true;
   p.onImage(image => { if (svg(image).includes(">C0<")) candidateDrew = true; return Promise.resolve(); });
-  p.onLog(line => { if (line.includes("NAVIGATION_STAGED")) stagedNavigation.release(); });
   p.onPage(() => releasePage.ready);
   if (gap === "current") {
     fileGate.beforeRead = path => {
@@ -483,13 +481,14 @@ it.each(["current", "status"] as const)("navigation survives a press during %s p
   await preparing.ready;
   p.events.keyDown(navigation.slot);
   p.events.keyUp(navigation.slot);
-  await stagedNavigation.ready;
-  expect(p.pageRequests).toEqual([]);
-  // Force a real cache-version retry as well as the metadata gap. The worker
-  // already remembers its asked-for page and cannot reconstruct this request.
+  // The accepted deck owns this press until acknowledgement. Its page
+  // request is live work, even though candidate pictures are being prepared.
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
+  // Force a real cache-version retry as well as the metadata gap. The
+  // accepted surface already remembers its asked-for page; repainting it
+  // cannot reconstruct this request.
   p.events.slotAppeared({ ...p.slot, slot: "late-home-key", coordinates: { row: 0, column: 2 } });
   releaseMetadata.release();
-  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
   p.events.slotDisappeared(p.slot.slot);
   p.events.slotDisappeared(navigation.slot);
   p.events.slotDisappeared("late-home-key");
@@ -531,17 +530,20 @@ it.each([
   const original = await readFile(counter, "utf8");
   await writeFile(counter, original.replace("String(taps)", '"FAILED-CANDIDATE"'));
   const worker = await preparedWorker(p);
-  // A delivered input explicitly fails the candidate after the real image
-  // reaches the app seam. No sleep guesses whether replay is in progress.
+  // Fault injection is independent of input ownership: before commitment,
+  // SDK input belongs to the accepted predecessor. The file is released only
+  // once the candidate's real SDK image acknowledgement is held.
+  const failCandidate = join(p.root, "fail-candidate");
   await writeFile(worker, `
     import { parentPort as failedPort } from 'node:worker_threads';
-    failedPort.on('message', async message => {
-      if (message.type === 'event' && message.method === 'keyDown') {
-        failedPort.postMessage({type:'failed',reason:'SENTINEL_CANDIDATE_FAILURE'});
-        if (${JSON.stringify(continuation)} === 'blocked') await new Promise(() => undefined);
-        failedPort.postMessage({type:'log',level:'info',line:'FAILURE_DELIVERED'});
-      }
-    });
+    import { access as failAccess } from 'node:fs/promises';
+    import { setTimeout as failWait } from 'node:timers/promises';
+    void (async () => {
+      while (!(await failAccess(${JSON.stringify(failCandidate)}).then(() => true, () => false))) await failWait(1);
+      failedPort.postMessage({type:'failed',reason:'SENTINEL_CANDIDATE_FAILURE'});
+      if (${JSON.stringify(continuation)} === 'blocked') await new Promise(() => undefined);
+      failedPort.postMessage({type:'log',level:'info',line:'FAILURE_DELIVERED'});
+    })();
     ${await readFile(worker, "utf8")}`);
   const entered = barrier();
   const held = barrier();
@@ -561,6 +563,7 @@ it.each([
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await entered.ready;
   p.events.keyDown(p.slot.slot);
+  await writeFile(failCandidate, "fail");
   // Refusal and rollback must complete before this SDK promise settles.
   const result = await pushed;
   const request = JSON.parse(await readFile(join(p.config.folder, "request.json"), "utf8")) as { id: string; at: string };
@@ -692,12 +695,13 @@ it("paces actual SDK transmission across a held initial acknowledgement, buffere
 }, 30_000);
 
 
-it("keeps queued transmission scoped to the visible page and current generation while preserving staged navigation and final pictures", async () => {
+it("keeps queued transmission scoped to the visible page and current generation while preserving requested navigation and final pictures", async () => {
   const p = await installed(undefined, root => writeFile(join(root, "src/deck.ts"), `
-    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page } from '@liquideck/core';
+    import { STREAM_DECK_PLUS_XL, at, defineDeck, key, page, showPage } from '@liquideck/core';
     import { counter } from './keys/counter.js';
     export default defineDeck({device:STREAM_DECK_PLUS_XL,pages:[
-      page('Home',[at(0,0,counter())]),page('Away',[at(0,0,key({show:()=>null}))])
+      page('Home',[at(0,0,counter()),at(0,1,key({show:()=>null,tap:showPage('Away')}))]),
+      page('Away',[at(0,0,key({show:()=>null}))])
     ]});
   `));
   const visible = new Set([p.slot.slot]);
@@ -719,7 +723,6 @@ it("keeps queued transmission scoped to the visible page and current generation 
   await observeCommands(await preparedWorker(p));
   const statusPrepared = barrier();
   const releaseStatus = barrier();
-  const navigationStaged = barrier();
   cleanup.push(() => { releaseStatus.release(); return Promise.resolve(); });
   fileGate.beforeWrite = (path, data) => {
     if (!String(path).includes("status.json.") || typeof data !== "string") return Promise.resolve();
@@ -730,7 +733,6 @@ it("keeps queued transmission scoped to the visible page and current generation 
   let produced = 0;
   p.onLog(line => {
     if (line.includes("FRAME_PRODUCED")) produced += 1;
-    if (line.includes("NAVIGATION_STAGED")) navigationStaged.release();
   });
   const hiddenSends: string[] = [];
   const obsoleteSends: string[] = [];
@@ -757,8 +759,12 @@ it("keeps queued transmission scoped to the visible page and current generation 
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await statusPrepared.ready;
   await until(() => { expect(produced).toBeGreaterThanOrEqual(108); });
-  p.events.keyDown(p.slot.slot); p.events.keyUp(p.slot.slot);
-  await navigationStaged.ready;
+  // The pre-acknowledgement press is interpreted by the accepted deck,
+  // so exercise a navigation control already present in that deck.
+  const navigation = home.find(slot => slot.coordinates?.row === 0 && slot.coordinates.column === 1);
+  if (navigation === undefined) throw new Error("The accepted navigation control must have a slot.");
+  p.events.keyDown(navigation.slot); p.events.keyUp(navigation.slot);
+  await until(() => { expect(p.pageRequests.map(request => request.pageIndex)).toEqual([1]); });
   fileGate.beforeWrite = () => Promise.resolve();
   releaseStatus.release();
   expect((await pushed).code).toBe(0);
@@ -777,8 +783,8 @@ it("keeps queued transmission scoped to the visible page and current generation 
   `);
   const nextPush = command(p.root, ["push", p.module, "--out", p.out]);
   await finalEntered.ready;
-  const detachedProduced = produced;
-  await until(() => { expect(produced).toBeGreaterThanOrEqual(detachedProduced + 36); });
+  const retiredProduced = produced;
+  await until(() => { expect(produced).toBeGreaterThanOrEqual(retiredProduced + 36); });
   finalHeld.release();
   expect((await nextPush).code).toBe(0);
   for (const slot of away) expect(svg(p.images.findLast(image => image.slot === slot.slot)?.image)).toContain("FINAL");
@@ -937,13 +943,13 @@ async function observePolling(worker: string, label: string): Promise<void> {
       pollPost(message);
       if(message.type==='command' && message.method==='setKeyImage') {
         const picture=Buffer.from(message.args[1].split(',')[1]??'','base64').toString('utf8');
-        if(picture.includes('>7<')) pollPost({type:'log',level:'info',line:'DETACHED_SEVEN_PRODUCED'});
+        if(picture.includes('>7<')) pollPost({type:'log',level:'info',line:'RETIRED_SEVEN_PRODUCED'});
       }
     };
     ${await readFile(worker, "utf8")}`);
 }
 
-it("redraws current predecessor state after detached source completion even when the candidate exposed no SDK picture", async () => {
+it("redraws current predecessor state after retired source completion even when the candidate exposed no SDK picture", async () => {
   const p = await installed(worker => observePolling(worker, "OLD"), root => pollingCounter(root, true));
   const before = [...p.images];
   const counter = join(p.root, "src/keys/counter.tsx");
@@ -955,13 +961,13 @@ it("redraws current predecessor state after detached source completion even when
   const progressed = barrier();
   p.onLog(line => {
     if (line.includes("LIFECYCLE_HELD")) held.release();
-    if (line.includes("DETACHED_SEVEN_PRODUCED")) progressed.release();
+    if (line.includes("RETIRED_SEVEN_PRODUCED")) progressed.release();
   });
   const previousStatus = await readStatus(p.config.folder);
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   await held.ready;
   // The predecessor's real fetch completes and its surface caches the new
-  // picture while detached. The shell must discard that obsolete output.
+  // picture while retired. The shell must discard that obsolete output.
   await writeFile(join(p.root, "source-ready"), "ready");
   await progressed.ready;
   expect(p.images).toEqual(before);
@@ -998,7 +1004,8 @@ it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay afte
   const p = await installed(undefined, root => pollingCounter(root));
   const workerPath = await preparedWorker(p);
   await observePolling(workerPath, "RAW");
-  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") }, workerData: { profileName: p.config.profileKey.name } });
+  const clock = new BigInt64Array(new SharedArrayBuffer(16));
+  const worker = new Worker(workerPath, { env: { HOME: join(p.root, "home") }, workerData: { profileName: p.config.profileKey.name, clock: clock.buffer } });
   cleanup.push(() => worker.terminate());
   const mounted = barrier();
   const checkpoint = barrier();
@@ -1008,6 +1015,7 @@ it.each(["empty", "unpositioned"] as const)("acknowledges %s no-draw replay afte
   let stopped = false;
   const commands: { readonly id: number; readonly method: string }[] = [];
   worker.on("message", (message: import("../../src/live/protocol.js").FromWorker) => {
+    if (message.type === "time") { Atomics.store(clock, 1, BigInt(Date.now())); Atomics.add(clock, 0, 1n); Atomics.notify(clock, 0); }
     if (message.type === "mounted") mounted.release();
     if (message.type === "replayed") replayed = true;
     if (message.type === "stopped") stopped = true;
@@ -1266,6 +1274,10 @@ it.each(["commit", "reject", "shutdown"] as const)("admits all 42 finite replay 
   p.onSliceImage(slot => hold(slot, "slice"));
   const pushed = command(p.root, ["push", p.module, "--out", p.out]);
   cleanup.push(async () => { collecting = false; for (const entry of held) entry.gate.release(); await pushed; });
+  // The native CLI builds, analyzes and describes a fresh candidate before
+  // producing its first frame. Construction has its own budget; the two-second
+  // admission bound below still detects a stalled queue once output exists.
+  await expect.poll(() => produced, { timeout: 15_000 }).toBeGreaterThan(0);
   // No SDK acknowledgement has been released. Queue admission must not be
   // serialized behind those results, nor may pacing be bypassed to finish.
   await expect.poll(() => held.length, { timeout: 2_000 }).toBe(42);
@@ -1403,7 +1415,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
     await p.shell.stop();
     terminationSpy.mockRestore();
   });
-  const moved = join(p.root, "detached-live");
+  const moved = join(p.root, "retired-live");
   if (path === "failure") p.events.deviceConnected();
   else await rename(p.config.folder, moved);
   await disposed.ready;
@@ -1426,7 +1438,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
     // CLI request; folder recovery must not be mistaken for join ownership.
     advance(5_000);
   }
-  // A successor can progress while the detached predecessor's native result
+  // A successor can progress while the retired predecessor's native result
   // is still outstanding. Its I/O must not erase that cleanup obligation.
   const counter = join(p.root, "src/keys/counter.tsx");
   await writeFile(counter, (await readFile(counter, "utf8")).replace("String(taps)", '"SUCCESSOR"+String(taps)'));
@@ -1460,7 +1472,7 @@ it.each(["failure", "missing"] as const)("retains native termination ownership a
   expect(outcome).toBe("rejected");
   expect(shutdownError).toBeInstanceOf(AggregateError);
   if (!(shutdownError instanceof AggregateError)) throw new Error("Unsettled cleanup must be reported as incomplete shutdown.");
-  expect(shutdownError.errors.map(String)).toEqual(["Error: The detached deck worker did not terminate within 10 seconds."]);
+  expect(shutdownError.errors.map(String)).toEqual(["Error: The retired deck worker did not terminate within 10 seconds."]);
   expect(invocations.filter(worker => worker === invocations[0])).toHaveLength(1);
   const beforeRelease = [...p.images];
   const logsBeforeRelease = [...p.logs];
@@ -2127,7 +2139,7 @@ it("keeps a deck whose redraw failed after a refused push down when installed sl
   const waits = ownDeadlines(10_000, cleanup);
   const gate = join(p.root, "release-mounted");
   cleanup.push(() => writeFile(gate, "release"));
-  // Holding the candidate's replay means the predecessor is already detached.
+  // Holding the candidate's replay means the predecessor is already retired.
   await holdWorker(join(p.config.folder, candidateId, "worker.js"), "replayed", gate);
   const held = barrier();
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
@@ -2660,7 +2672,7 @@ it("records, logs, reports and retires a deck that crashed during a hand-over wh
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
   await writeCurrent(p.config.folder, candidateId);
   const pushed = await request(p.config.folder, candidateId);
-  // The candidate has mounted, so the accepted deck is detached and awaits
+  // The candidate has mounted, so the accepted deck is retired and awaits
   // restoration; it crashes only now, while it is no longer the active deck.
   await held.ready;
   await crashWhileBusy(p);
@@ -2696,7 +2708,7 @@ it("only logs a deck that crashed during a hand-over whose candidate is then acc
   const written = statusWrites(p.config.folder);
   await writeCurrent(p.config.folder, candidateId);
   const pushed = await request(p.config.folder, candidateId);
-  // The accepted deck crashes while detached, and the candidate then mounts.
+  // The accepted deck crashes while retired, and the candidate then mounts.
   await held.ready;
   await crashWhileBusy(p);
   await writeFile(gate, "release");
@@ -2766,7 +2778,7 @@ it("reports a candidate that crashes while its acceptance is still being answere
   await until(() => { expect(ended).toEqual(expect.arrayContaining([predecessor, candidate])); });
 }, 60_000);
 
-it("reports a restored deck's later crash and keeps it down until a push, after its replacement was refused (restored deck still treated as detached)", async () => {
+it("reports a restored deck's later crash and keeps it down until a push, after its replacement was refused (restored deck still treated as retired)", async () => {
   const p = await installed(crashableWorker);
   const started = (): number => p.logs.filter(line => line.includes("WORKER_STARTED")).length;
   const candidateId = await candidateBuild(p, "CANDIDATE");

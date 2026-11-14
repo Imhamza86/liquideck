@@ -13,7 +13,7 @@
  * This is internal test infrastructure for `@liquideck/stream-deck-app`.
  */
 
-import { SWITCH_DELAY_MS, type PageRequest, type SetTimer } from "../src/index.js";
+import { SWITCH_DELAY_MS, type PageRequest, type Timer } from "../src/index.js";
 
 /**
  * A wall clock and its timers, moved only by the test.
@@ -21,11 +21,11 @@ import { SWITCH_DELAY_MS, type PageRequest, type SetTimer } from "../src/index.j
 export interface FakeTime {
   /** The wall clock, in milliseconds since the epoch. */
   readonly now: () => number;
-  /** Set a timer on this clock. */
-  readonly setTimer: SetTimer;
+  /** Elapsed time and scheduled callbacks, advanced together by this fixture. */
+  readonly timer: Timer;
   /** How many timers are set and not yet fired or cancelled. */
   readonly pending: () => number;
-  /** Move the clock by `ms`, firing each timer at its moment, oldest moment first. */
+  /** Advance by a finite, nonnegative `ms`, firing due timers in order without undoing a nested advance. */
   advance(ms: number): void;
   /** Fire whatever is due now. */
   flush(): void;
@@ -47,6 +47,7 @@ export function fakeTime(): FakeTime {
   const timers: { at: number; order: number; fire: () => void }[] = [];
 
   const advance = (ms: number): void => {
+    if (!Number.isFinite(ms) || ms < 0) throw new RangeError("Clock advances must be finite and nonnegative.");
     const target = now + ms;
     for (;;) {
       const next = timers.filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at || a.order - b.order)[0];
@@ -55,26 +56,63 @@ export function fakeTime(): FakeTime {
       timers.splice(timers.indexOf(next), 1);
       next.fire();
     }
-    now = target;
+    // A callback may have driven farther than this caller originally asked.
+    now = Math.max(now, target);
   };
 
-  return {
-    now: () => now,
-    setTimer(fire, ms) {
+  const timer: Timer = {
+    elapsed: () => now,
+    schedule(fire, ms) {
       order += 1;
-      const timer = { at: now + ms, order, fire };
-      timers.push(timer);
+      const waiting = { at: now + ms, order, fire };
+      timers.push(waiting);
       return () => {
-        const index = timers.indexOf(timer);
+        const index = timers.indexOf(waiting);
         if (index !== -1) timers.splice(index, 1);
       };
     },
+  };
+  return {
+    now: timer.elapsed,
+    timer,
     pending: () => timers.length,
     advance,
     flush() {
       advance(0);
     },
   };
+}
+
+/**
+ * A native-host test double with whole-millisecond time and Node's timeout rounding: fractional
+ * delays truncate and delays below one millisecond wait one millisecond.
+ * This deliberately permits the native host's early arrivals rather than
+ * the precise due-time guarantee of the ordinary hand-driven fixture.
+ *
+ * @returns A hand-driven clock whose elapsed time and timers use whole milliseconds.
+ * @internal
+ */
+export function nodeTime(): FakeTime {
+  const time = fakeTime();
+  return {
+    ...time,
+    timer: { ...time.timer, schedule: (fire, ms) => time.timer.schedule(fire, Math.max(1, Math.trunc(ms))) },
+    advance: (ms) => { time.advance(Math.trunc(ms)); },
+  };
+}
+
+/**
+ * An adversarial native-host test double whose callbacks observe a wall clock before the
+ * requested target when the minimum delay permits it. Frame
+ * scheduling must retain its armed grid line across that early callback.
+ *
+ * @param earlyBy - Milliseconds by which callbacks precede their requested target.
+ * @returns A whole-millisecond clock with early timeout observations.
+ * @internal
+ */
+export function earlyNodeTime(earlyBy: number): FakeTime {
+  const time = nodeTime();
+  return { ...time, timer: { ...time.timer, schedule: (fire, ms) => time.timer.schedule(fire, Math.max(1, Math.trunc(ms) - earlyBy)) } };
 }
 
 /**

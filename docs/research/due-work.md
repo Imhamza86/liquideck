@@ -619,8 +619,8 @@ load retains that revision; mounting/loading must not manufacture a newer
 successor revision. A shape-invalid file set aside in favour of initial is
 different: initial has a new successor revision and the shape-reset reason, `its
 kept data was reset for a changed shape`. Do not attach the discarded saved
-revision to initial. Combining that fresh baseline with other recovery causes is
-an [open question](#open-questions). This is transient hand-over metadata, not a
+revision to initial. #301 orders unknown provenance before shape reset, omission and older revision;
+C1 must prove that ordering with due-check holds. This is transient hand-over metadata, not a
 durable action journal, field ownership rule or change to the JSON data-only
 format.
 
@@ -631,7 +631,7 @@ evaluation waiting on a loading kept source or an unanswered poll is incomplete.
 Carried sources it has not reached remain pending until that evaluation can
 finish; there is an actual read in flight, not a wait on metadata alone.
 
-Read retries follow the single reaction retry rule (#301). Its report-trigger scope is one of the
+Read retries follow the implemented reaction retry rule (#301). Its due-work integration is one of the
 [open hand-over questions](#open-questions).
 
 A complete observation that omits a carried source resolves it as unread; a
@@ -654,23 +654,22 @@ erase an older source's still-required first check.
 For an observation with usable read values, finish recovery after every required
 boundary passes and the current evaluation is complete. Do not substitute an
 older observation while a newer one waits on a read. Reassess the final branch:
-a source read again with matching provenance clears its unread cause. Whether an
-observation containing a failed read can finish recovery remains an [open
-question](#open-questions). “Completed or failed” decides omission only; it does
-not settle baseline eligibility for that failed-read case.
+a source read again with matching provenance clears its unread cause. A required unreadable source keeps the carried point pending under #301.
+“Completed or failed” decides omission; C1 must prove the composed due boundary.
 
-The three existing fresh-start reasons, in precedence order, are:
+The existing fresh-start reasons, in precedence order, are:
 
 ```text
 the reaction <name>: starting fresh on push: its kept revision could not be established
+the reaction <name>: starting fresh on push: its kept data was reset for a changed shape
 the reaction <name>: starting fresh on push: a carried kept source is no longer read
 the reaction <name>: starting fresh on push: its kept data went back to an older saved revision
 ```
 
 Use unknown only for unestablished provenance, unread for an omitted source, and
 rollback when neither of those causes remains. Emit one line, not a provisional
-omission during the hold. Shape reset's place among these causes and its
-interaction with holds are [open](#open-questions). Matched readings with no
+omission during the hold. #301 places shape reset after unknown provenance and before unread and rollback;
+its interaction with due-check holds needs C1 integration evidence. Matched readings with no
 recovery compare normally; time alone never qualifies kept data.
 
 A source still read after failure remains pending while retrying is possible. A
@@ -1035,12 +1034,12 @@ covers matched or unknown binding before B.
 | Recovery order                                                                               | Expected outcome                                                                                                                                                                                  |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Disk full: dnd/r2 loads first; carried dnd/r3 and focus E/r1; focus provenance still pending | Keep carried idle, no fresh baseline/log yet. Load focus U/r0, process synchronous E replay while dnd is behind, then rebase once to idle. A idle once, B zero; one rollback line.                |
-| Dnd or focus read fails before later success                                                 | #301 failed-read completion question remains open. Proposed outcome: retain the carried point through failure and successful load/check, without an extra idle entry; prove it in implementation. |
+| Dnd or focus read fails before later success                                                 | #301 retains a required unreadable source pending; prove its composition with the due check without an extra idle entry. |
 | Post-success replay remains asynchronous                                                     | Once all carried dependencies resolve and the first check starts an open end, rebase to focusing with no entry and one rollback line. Later successful E write enters idle: A once, B once.       |
 | Failed carried dnd is dropped by the current branch; no rollback occurred                    | A quiet point used dnd/r3. Failed read is dropped by complete off. After holds, baseline off without its entry, with one unread-source line. Later meeting entry works.                           |
 | Candidate never reads a carried source                                                       | Do not load it for recovery. Only a complete observation may classify it unread; after any older holds, take the fresh baseline and unread-source log.                                            |
 | Ordinary start-focus press arrives while recovering                                          | Apply queued F at load before the first check. Press runs and saves; its end stays future. Rebase to focusing with no entry and the rollback line: a lost reaction entry.                         |
-| After slice B: forwarding before load or after failure                                       | Untouched pairs/receipts forward unchanged. The outstanding-load case holds; the failed-read recovery outcome awaits #301 failed-read completion decision. Proposed A idle once, B/C zero.        |
+| After slice B: forwarding before load or after failure                                       | Untouched pairs/receipts forward unchanged. The outstanding-load case holds; required unreadable sources remain pending under #301; prove the composed outcome A idle once, B/C zero.        |
 
 | Branch and hold case                                       | Required observation and result                                                                                                                                                                                                                                            |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1276,7 +1275,7 @@ commit. Block before processed detach and let T's wake run first: old due may
 start while the candidate remains uncommitted. Use B's post-retirement read and
 #301's fallback without reimplementing their shell work. Drain deferred ordinary
 results before due admission. Attribute due take-back diagnostics to B's covering
-save outcome. Notify the reaction hand-over implementation (#301) when the loaded record's first due check settles,
+save outcome. Notify the reaction hand-over when the loaded record's first due check settles,
 including no work, replay, failure/refusal and the non-admission outcomes stated
 in §5. C1's tests prove that integration, not another reaction comparator. Its
 intermediate body-write refusal remains explicit; C2 adds that capability.
@@ -1305,34 +1304,20 @@ or predecessor due disablement until an integration-only slice.
 Resolve these with the owning implementation and its code review; the proposed
 directions below are not additional settled recovery rules.
 
-1. **Finishing recovery after a failed read — owner: the reaction push hand-over (#301).** The proposed
-   gate requires no pending carried source that the current branch still
-   reads, and rejects a baseline that reached a failed read or a poll without
-   a value. “Completed or failed” continues to decide omission only.
-   Call a still-read, retryable failure pending; unavailable would mean the
-   resolved state where retrying is impossible. The cost is retaining the
-   carried point without entries until a required read succeeds.
+1. **Failed-read recovery and retries — owner: C1 integration.** #301 keeps a
+   required unreadable source pending. Inputs and successful reports from another
+   source the reaction read can request a retry; clock beats, redraws, failure
+   delivery and unrelated reports cannot. Prove that this rule composes with
+   the loaded record's first due check, including transient kept-read and poll
+   failures, without an extra entry.
 
-Two cases motivate this question. On a routine push, a transient focus read
-failure can select idle instead of the carried deep item, then enter deep again
-when focus succeeds. A failed first calendar poll can similarly select off, then
-repeat the carried quiet entry on reconnection. The proposed gate would preserve
-the point in both cases; implementation must prove that outcome before it is
-accepted.
+2. **Retry permission — owner: C1 integration.** #301's `canRetryLoad` query
+   permits or refuses another load without establishing revision evidence. Due
+   work must use that existing boundary rather than introducing a retry timer.
 
-2. **Reports that qualify for retry — owner: the reaction push hand-over (#301).** The proposed scope is
-   successful reports from sources the reaction itself reads, plus ordinary
-   inputs. Retry rate would follow those sources' report cadence, including
-   a faster source's higher cadence, with diagnostics once per reason rather
-   than once per attempt. Settle that scope with the retry implementation.
-
-3. **Shape-reset ordering — owner: the kept-source shape-reset slice.** The
-   [shape-reset code](kept-sources.md#6-shape-changes-between-deck-versions)
-   must settle its recovery ordering. The proposed direction resolves the
-   source but waits for every proven-older boundary, then selects one reason
-   in this order: unknown, shape reset, unread, rollback. This ordering is a
-   direction for that slice's code review, not a settled extension of the
-   three-cause rule above.
+3. **Shape-reset ordering — owner: C1 integration.** #301 selects unknown,
+   shape reset, unread, then older revision. Prove this ordering composes with
+   the proposed due-check holds; it does not require a new recovery cause.
 
 4. **Advancing through distinct elapsed obligations — owner: C3, with C1's
    attempt model and E's teaching.** Rule 8 cannot distinguish another item in

@@ -54,6 +54,7 @@ export function Animate(props: Omit<AnimateNode, "type" | "children"> & {
 export interface AnimateNode {
     readonly children?: readonly Child[];
     readonly duration?: number | undefined;
+    readonly dwell?: number | undefined;
     readonly easing?: Easing | undefined;
     readonly opacity?: readonly [number, number] | undefined;
     readonly period?: number | undefined;
@@ -174,6 +175,7 @@ export interface DeckSpec {
     readonly device: typeof STREAM_DECK_PLUS_XL;
     readonly dials?: Partial<Record<DialNumber, Dial>>;
     readonly pages: readonly Page[];
+    readonly reactions?: readonly Reaction[];
     start?(now: Date): string;
     readonly strip?: StripLayer;
     readonly style?: Style;
@@ -428,6 +430,7 @@ export interface KeptSourceSpec<Shape extends DataShape> {
 
 // @public
 export interface KeptStore {
+    canRetryRead?(): boolean;
     read(name: string): Promise<string | undefined>;
     write(name: string, text: string): Promise<void>;
 }
@@ -467,6 +470,7 @@ export function Lines(props: {
     readonly color?: Color | undefined;
     readonly tint?: Color | undefined;
     readonly bar?: number | undefined;
+    readonly scroll?: boolean | undefined;
 }): Node;
 
 // @public
@@ -512,6 +516,8 @@ export interface MountedDeck {
     advanceTo(moment: Date): void;
     appeared(control: Control): void;
     readonly clock: Date;
+    commit(history?: ReactionHistory): void;
+    commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
     dial(number: DialNumber): ShownControl;
     dialDown(number: DialNumber): void;
     dialTurn(number: DialNumber, ticks: number): void;
@@ -529,6 +535,7 @@ export interface MountedDeck {
     perform(effects: Effects): void;
     read<Data>(source: Source<Data>): Reading<Data>;
     replugged(): void;
+    retire(): ReactionHistory;
     stop(): void;
     readonly stripLayer: ShownControl;
     touch(slice: DialNumber): void;
@@ -538,7 +545,9 @@ export interface MountedDeck {
 export interface MountOptions {
     readonly at: Date;
     readonly changed?: () => void;
+    readonly committed?: boolean;
     readonly log?: (line: string) => void;
+    readonly now?: () => number;
     readonly world: World;
 }
 
@@ -592,6 +601,29 @@ export type Press<It> = Effects | ((it: It, view: View) => Effects);
 
 // @public
 export function projectTree(tree: Node | null): TreeProjection;
+
+// @public
+export interface Reaction {
+    readonly kind: "reaction";
+}
+
+// @public
+export function reaction<Item extends string | number>(spec: ReactionSpec<Item>): Reaction;
+
+// @public
+export interface ReactionHistory {
+    readonly [historyBrand]: never;
+}
+
+// @public
+export type ReactionHistoryUnavailableCause = "failed" | "timeout";
+
+// @public
+export interface ReactionSpec<Item extends string | number> {
+    readonly enter: Press<Item>;
+    readonly name?: string;
+    read(view: View): Item | undefined;
+}
 
 // @public
 export interface Reading<Data> {
@@ -776,6 +808,7 @@ export function svgDataUrl(svg: string): string;
 // @public
 export interface TreeMotion {
     readonly duration?: number;
+    readonly dwell?: number;
     readonly period?: number;
     readonly start?: Date;
 }
@@ -808,10 +841,12 @@ export function Words(props: {
     readonly glow?: number | undefined;
     readonly size?: "large" | "normal" | "small" | undefined;
     readonly maxLines?: 1 | 2 | 3 | undefined;
+    readonly scroll?: boolean | undefined;
 }): Node;
 
 // @public
 export interface World {
+    canRetryLoad?(): boolean;
     connect(source: Feed<unknown>, connection: Connection): Promise<void>;
     fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
     keep(source: KeptSource<unknown>, data: unknown): Promise<void>;

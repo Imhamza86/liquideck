@@ -18,7 +18,8 @@
  * A default taken from the stack, as `state` takes one, would label the
  * same source differently in a test and on the device.
  */
-import { schemaFor, schemaViolations, type ObjectSchema } from "./schema.js";
+import { keptViolations, normalizeKept } from "./kept-data.js";
+import { schemaFor, type ObjectSchema } from "./schema.js";
 import { SECRET_NAME, checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { ExpectedChange, Feed, KeptSource, Source, Stamped } from "./types.js";
@@ -200,7 +201,9 @@ export interface FeedSpec<Shape extends DataShape, Secret extends string = never
  * Define a polled source: data the deck fetches on a cadence. A source is a
  * definition and holds no data; each running deck keeps what it last
  * fetched. Data outside the shape is a failed fetch, including a value
- * outside a `oneOf`.
+ * outside a `oneOf`. Once reported, values must remain unchanged: reads and
+ * expected changes share them. Return new objects for later data instead of
+ * editing earlier reports, including their nested dates and lists.
  *
  * @example
  * ```ts
@@ -310,8 +313,17 @@ export interface KeptSourceSpec<Shape extends DataShape> {
   /**
    * The data before anything has been kept, and what the deck starts from
    * when what was kept no longer fits `shape`: a stopped timer, no level
-   * saved. It must fit `shape`, whole numbers in `integer` fields
-   * included; `defineKeptSource` throws a RangeError otherwise.
+   * saved. Kept data is plain data matching `shape`: plain objects with
+   * enumerable string data fields, dense ordinary lists of plain objects,
+   * strings, finite numbers, booleans and valid ordinary Dates without
+   * attached fields; optional fields may be absent or undefined. Numeric
+   * zero is held as positive zero, as JSON writes it. Integer fields must
+   * hold whole numbers. Plain objects may be ordinary or have a null prototype.
+   * Class instances, Array and Date subclasses, accessors and symbol keys
+   * are refused before any conversion, including nested records and list items.
+   * Proxy wrappers are unsupported: their traps run during checking and
+   * storage, so the checked values cannot be guaranteed.
+   * `defineKeptSource` throws a RangeError otherwise.
    */
   readonly initial: DataOf<Shape>;
 }
@@ -349,11 +361,11 @@ export function defineKeptSource<const Shape extends DataShape>(spec: KeptSource
     throw new RangeError(`A kept source is named ${JSON.stringify(spec.name)}; its name is 1 to 64 letters and digits, starting with a letter, such as "focus", because it also names the file the data is kept in.`);
   }
   const schema = schemaFor(spec.shape);
-  const violations = schemaViolations(schema, spec.initial);
+  const violations = keptViolations(schema, spec.initial);
   if (violations.length > 0) {
     throw new RangeError(`Kept source ${JSON.stringify(spec.name)} has an initial value outside its shape: ${violations.join("; ")}`);
   }
   const source = sourceFace<DataOf<Shape>>(spec.name, spec.shape, []) as KeptSource<DataOf<Shape>>;
-  sources.set(source, { kind: "kept", source, schema, initial: spec.initial });
+  sources.set(source, { kind: "kept", source, schema, initial: normalizeKept(spec.initial) });
   return source;
 }

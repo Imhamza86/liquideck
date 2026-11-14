@@ -26,7 +26,8 @@
  * falls due. Each frame holds only the controls whose image changed, and
  * each is sent once, so a still deck sends nothing and the app's image
  * queue never backs up. Keys and physical slice clears share that budget:
- * another frame waits for the previous frame's capacity to drain, coalescing
+ * another frame waits for the previous frame's capacity to drain in elapsed
+ * time, independently of wall-clock corrections, coalescing
  * changes against the current bindings before drawing. What the deck refuses
  * at a press is logged and the plugin goes on; a surface on the device has no
  * author to throw to.
@@ -35,10 +36,10 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type ReactionHistory, type ReactionHistoryUnavailableCause, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
-import { hostTimer, type SetTimer } from "./timer.js";
+import { nativeTimer, type Timer } from "./timer.js";
 
 /**
  * How a deck is hosted.
@@ -49,6 +50,16 @@ export interface HostOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
   /**
+   * Whether to host committed, as
+   * {@link @liquideck/core#MountOptions.committed} describes; defaults true.
+   * With false it draws on the app's slots, follows page and input events
+   * and fetches data. Entries before {@link HostedDeck.commit} are discarded,
+   * not deferred; commitment starts fresh unless {@link HostedDeck.commit}
+   * receives the preceding host's {@link @liquideck/core#ReactionHistory}.
+   * Requested run results follow core's same documented policy.
+   */
+  readonly committed?: boolean;
+  /**
    * Where a refusal at a press, a failed run, or a failed image command or
    * page request is logged.
    *
@@ -57,21 +68,59 @@ export interface HostOptions {
    * is absent for the deck's own log lines.
    */
   readonly log: (line: string, cause?: unknown) => void;
-  /** The wall clock, in milliseconds since the epoch. Defaults to `Date.now`. */
+  /**
+   * Shared host clock in milliseconds since the epoch, used for scheduling and
+   * hand-over observation times. Predecessor and successor must use the same
+   * provider; separate worker-local clocks cannot order their observations.
+   * Defaults to `Date.now`.
+   */
   readonly now?: () => number;
   /**
-   * How a frame is scheduled: call `fire` after `ms`, and return how to
-   * cancel. Defaults to `setTimeout`. A test hands in its own to drive time.
+   * Elapsed time and frame wake-ups on one timer. Left out, {@link nativeTimer}.
+   * When driving time, share this timer with
+   * {@link @liquideck/stream-deck-app#EmulatedAppOptions.timer}. Advance
+   * wall `now` and `elapsed` by equal intervals during ordinary progress;
+   * change only `now` when deliberately modelling a wall-clock correction.
+   * Otherwise frames and their image capacity advance independently, so
+   * frame placement can be early or late relative to the budget.
    */
-  readonly setTimer?: SetTimer;
+  readonly timer?: Timer;
 }
 
 /**
- * A deck hosted on a Stream Deck.
+ * The handle on a deck hosted on the app's slots: commit it if mounted
+ * uncommitted, then retire its reactions and observe its open runs before
+ * stopping it.
  *
  * @public
  */
 export interface HostedDeck {
+  /**
+   * Start the hosted deck's reactions, independently of which slots show.
+   * See {@link @liquideck/core#MountedDeck.commit} for history matching, starting
+   * points, storage ordering and repeated-call behavior. Pass both hosts the
+   * same {@link HostOptions.now} provider.
+   *
+   * @param history - An unchanged token from the preceding host, if available.
+   */
+  commit(history?: ReactionHistory): void;
+  /**
+   * Start reactions after the preceding host failed or did not answer retirement.
+   * Follow {@link @liquideck/core#MountedDeck.commitWithoutHistory}, including
+   * ending the old host's authority before continuing after a timeout.
+   *
+   * @param cause - Why the preceding host supplied no history.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
+  /**
+   * End this deck's automatic entries while its admitted work, including
+   * `whenWorked` follow-ons, continues until stop.
+   * Stop forwarding input to this host, then stop it at the end of its grace.
+   * {@link @liquideck/core#MountedDeck.retire} owns the history and save-ordering contract.
+   *
+   * @returns The token to forward to the next host's `commit`.
+   */
+  retire(): ReactionHistory;
   /**
    * Number of action executions whose world outcomes the deck has not yet
    * observed. This read-only snapshot has the same meaning as
@@ -139,7 +188,8 @@ function controlOf(slot: SlotAppearance): Control | undefined {
  *
  * @param app - The Stream Deck app, real or emulated.
  * @param deck - The user project's deck.
- * @param options - The world, the log, and the clock and timer when not the real ones.
+ * @param options - The world, the log, and the wall clock and timer when
+ * not the real ones.
  * @returns The running deck, and how to stop it.
  * @throws Error with the deck's refusals, as {@link @liquideck/core#mountDeck}
  * lists them, before the app is listened to or anything is drawn.
@@ -149,6 +199,9 @@ function controlOf(slot: SlotAppearance): Control | undefined {
 export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): HostedDeck {
   const hosted = hostInspectableDeck(app, deck, options);
   return {
+    commit: (history) => { hosted.commit(history); },
+    commitWithoutHistory: (cause) => { hosted.commitWithoutHistory(cause); },
+    retire: () => hosted.retire(),
     get openRuns() { return hosted.openRuns; },
     stop: () => { hosted.stop(); },
   };
@@ -160,13 +213,14 @@ export function hostDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): 
  *
  * @param app - The Stream Deck app, real or emulated.
  * @param deck - The user project's deck.
- * @param options - The world, the log, and the clock and timer when not the real ones.
+ * @param options - The world, the log, and the wall clock and timer when
+ * not the real ones.
  * @returns The running deck, how to stop it, and the mounted deck.
  * @throws Error with the deck's refusals, as `mountDeck` lists them.
  */
 export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: HostOptions): InspectableHostedDeck {
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? hostTimer;
+  const timer = options.timer ?? nativeTimer;
   /** The control each visible slot stands for, by slot id. */
   const controls = new Map<string, Control>();
   /** The visible slot showing each control, by control id. */
@@ -175,12 +229,14 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const devices = new Map<string, DevicePage>();
   let cancel: (() => void) | undefined;
   let stopped = false;
-  /** A complete physical frame consumes the shared image budget before another frame can start. */
-  let nextDrawAt = 0;
+  /** An elapsed-time deadline: a complete physical frame drains before another can start, regardless of wall-clock steps. */
+  let nextDrawAt = timer.elapsed();
 
   const running = mountDeck(deck, {
     at: new Date(now()),
+    now,
     world: options.world,
+    ...(options.committed === undefined ? {} : { committed: options.committed }),
     log: (line) => { options.log(line); },
     changed: () => { schedule(0); },
   });
@@ -199,13 +255,18 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
    * Coalesce changes until the next frame fits the shared image budget. Drawing
    * is deferred as a whole, so a page or slot invalidated during that wait can
    * never leak an obsolete picture from a separate per-image queue.
+   *
+   * @param ms - The requested delay before applying the image budget.
+   * @param armedLine - The frame grid line that moving animations requested, when any.
    */
-  function schedule(ms: number): void {
+  function schedule(ms: number, armedLine?: number): void {
     if (stopped) return;
     cancel?.();
     // Native timers truncate fractional delays; round budget debt upward so
     // successive small frames cannot transmit faster than the shared rate.
-    cancel = setTimer(draw, Math.max(ms, Math.ceil(nextDrawAt - now())));
+    // Retain the requested frame line independently of the wall clock a
+    // timeout observes: native callbacks can arrive just before that line.
+    cancel = timer.schedule(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - timer.elapsed())));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -213,10 +274,22 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     running.advanceTo(new Date(now()));
   }
 
-  /** Send the deck's frame to the device, and decide when to draw next. */
-  function draw(): void {
+  /**
+   * Send the deck's frame to the device, and decide when to draw next.
+   *
+   * @param armedLine - The timer's requested frame line, even if the observed wall clock is still before it.
+   */
+  function draw(armedLine?: number): void {
     cancel = undefined;
     if (stopped) return;
+    // A small early arrival still owes its armed line, so beat-snapped
+    // changes must wait for it. A line more than a frame ahead means the
+    // wall clock stepped backward: draw now and choose a new grid line.
+    const untilLine = armedLine === undefined ? 0 : armedLine - now();
+    if (untilLine > 0 && untilLine <= FRAME_MS) {
+      schedule(Math.ceil(untilLine), armedLine);
+      return;
+    }
     sync();
     showOnDevices();
     const frame = running.frame();
@@ -236,9 +309,16 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // Blank physical slices cost the same queue capacity as the key pictures.
     // Core still decides which pictures change; the surface paces their actual
     // transmission, including physical slots with no corresponding core frame.
-    nextDrawAt = now() + sentImages * 1_000 / IMAGES_PER_SECOND;
-    const next = frame.moving ? now() + FRAME_MS : running.nextDue()?.getTime();
-    if (next !== undefined) schedule(Math.max(0, next - now()));
+    // Queue capacity drains in elapsed time, not deck time: a wall-clock
+    // step must neither erase debt nor postpone feedback after it drains.
+    nextDrawAt = timer.elapsed() + sentImages * 1_000 / IMAGES_PER_SECOND;
+    // Use the observed wall clock's frame grid after stalls and clock
+    // steps. Counting a fresh interval would drift; keeping an obsolete
+    // armed line after a backward step would postpone drawing again.
+    const next = frame.moving ? (Math.floor(now() / FRAME_MS) + 1) * FRAME_MS : running.nextDue()?.getTime();
+    // Node truncates fractional delays; round upward so a grid line is
+    // reached once instead of drawing immediately before and after it.
+    if (next !== undefined) schedule(Math.max(0, Math.ceil(next - now())), frame.moving ? next : undefined);
   }
 
   /**
@@ -365,6 +445,9 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   schedule(0);
 
   return {
+    commit: (history) => { running.commit(history); },
+    commitWithoutHistory: (cause) => { running.commitWithoutHistory(cause); },
+    retire: () => running.retire(),
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {

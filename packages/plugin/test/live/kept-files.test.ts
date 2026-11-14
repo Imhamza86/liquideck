@@ -84,6 +84,15 @@ describe("keptFiles with no folder", () => {
   });
 });
 
+it("permits read retries while waiting or holding and withdraws them after release", async () => {
+  const files = keptFiles(await folder());
+  expect(files.storage.canRetryRead?.()).toBe(true);
+  files.hold();
+  expect(files.storage.canRetryRead?.()).toBe(true);
+  await files.release();
+  expect(files.storage.canRetryRead?.()).toBe(false);
+});
+
 /** Read a file name back into the kept-data name, by the rule the guide states: `__` is `_`, and `_` before a letter is that letter as a capital. */
 function nameOf(stem: string): string {
   return stem.replace(/_(_|[a-z])/g, (_match, next: string) => (next === "_" ? "_" : next.toUpperCase()));

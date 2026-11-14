@@ -38,6 +38,7 @@
     "@liquideck/secrets": "workspace:^",
     "@liquideck/stream-deck-app": "workspace:^",
     "esbuild": "0.28.2",
-    "fflate": "0.8.3"
+    "fflate": "0.8.3",
+    "typescript": "6.0.3"
   }
 }

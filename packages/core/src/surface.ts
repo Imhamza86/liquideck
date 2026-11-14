@@ -108,7 +108,12 @@ export interface Frame {
   readonly page: string;
   /** Every control whose image is not the one the surface last drew, with its image now. */
   readonly changed: readonly ControlImage[];
-  /** Whether some control's tree is moving, so the surface should draw again on the frame tick. */
+  /**
+   * Whether some control's tree is moving, so the surface should draw again
+   * on the frame tick. `false` while every animation holds an end: before
+   * its start, during a dwell or after a one-shot. `MountedDeck.nextDue`
+   * says when one next needs drawing.
+   */
   readonly moving: boolean;
 }
 

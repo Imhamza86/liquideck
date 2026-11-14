@@ -39,7 +39,10 @@
  *   it is first read and saved back one save at a time. A press's expected
  *   change to a kept source is written at the press rather than laid over
  *   the data, and taken back if its run fails or is superseded before
- *   writing the kept source itself, unless something else wrote it since.
+ *   writing the kept source itself. Changed top-level fields still equal
+ *   to what the press wrote are restored, with nested values compared
+ *   whole; other fields remain. Kept records, including nested records,
+ *   must be plain: a class initial value, patch or write is refused.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
  * - **UI state.** One value per state definition (each definition belongs
@@ -59,6 +62,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
+import { historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
 import { doFollowOn, doPayload, doTarget, isNothing, type ActionTarget, type DoTarget, type GroupInternals, type Nothing, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
@@ -68,7 +72,10 @@ import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
-import { keptJson, readKept } from "./kept-data.js";
+import { reactionDefinition, type ReactionSpec } from "./reaction.js";
+import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
+import { isPlainRecord } from "./plain-record.js";
+import { reportDigest } from "./report-digest.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
@@ -84,6 +91,15 @@ import type { World } from "./world.js";
  */
 export interface MountOptions {
   /**
+   * The host's wall clock in milliseconds since the epoch, not the deck's moment.
+   * Shared by mounts that exchange reaction history. It dates reports arriving
+   * between frames without advancing the deck clock or replacing the time a
+   * view reads. Defaults to the
+   * exact deck clock for a standalone mount. A host passes the same provider
+   * to both builds.
+   */
+  readonly now?: () => number;
+  /**
    * The deck clock when the deck mounts. The clock is set to it exactly; a
    * view reads the beat it is in. An expiry or an `after` snaps to the
    * beat unless its moment was made exact (an expiry through
@@ -93,6 +109,22 @@ export interface MountOptions {
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
+  /**
+   * Whether reactions may enter from mount. Defaults to true. Set false
+   * while preparing a replacement, then call {@link MountedDeck.commit}.
+   *
+   * An uncommitted deck fetches sources, connects feeds, moves its clock
+   * and draws. Input and `perform` are admitted normally. Results and
+   * `whenWorked` follow-ons of those requested runs are performed as they
+   * settle, including before commitment. Each nonempty admitted result logs
+   * `the run of <action>: performing requested effects while the deck is uncommitted`;
+   * a `whenWorked` set logs the same message under
+   * `the follow-on of <action>`. Neither is replayed at commitment.
+   * Entries observed before commitment are discarded, not deferred. A plain
+   * `commit()` takes fresh starting points. During replacement, pass the
+   * predecessor's {@link ReactionHistory} to {@link MountedDeck.commit} for continuity.
+   */
+  readonly committed?: boolean;
   /**
    * Where the deck logs, one whole line each, in one of these forms:
    *
@@ -113,6 +145,8 @@ export interface MountOptions {
    *   the shape:
    *   `<action> was not performed: <kept source> could not be read: <why>`,
    *   or `<action> was not performed: <kept source>: <why>`;
+   *   this also covers actions requested by reactions; the remaining effects
+   *   still run, and the line identifies the action and source;
    * - a run's write to a kept source that was dropped or failed (see
    *   {@link RunContext.write}), once per write:
    *   `<kept source>: a write from the run of <action> was dropped: <why>`
@@ -123,6 +157,40 @@ export interface MountOptions {
    *   the write rejects with;
    * - an event outside a feed's shape, dropped:
    *   `<feed>: an event outside its shape was dropped: <violations>`;
+   * - a reaction's refused effects, throwing read or throwing effect:
+   *   `the reaction <name>: <why>`; a throwing read after mount logs once
+   *   per consecutive reason and leaves its item unchanged;
+   * - a reaction entering again in the same event:
+   *   `the reaction <name>: entered again within one event; not performed`;
+   * - a withheld replacement reading, once per reaction and source on a push:
+   *   `the reaction <name>: waiting on push: <source> has not caught up`;
+   * - a source floor satisfied by earlier matching data, once per reaction/source:
+   *   `the reaction <name>: on push: <source> used an earlier matching report`;
+   * - a feed satisfying the time floor with a different latest event:
+   *   `the reaction <name>: on push: <source> met the report time but may still lag in events`;
+   * - an inherited item changing while the read uses local UI or the page:
+   *   `the reaction <name>: on push: UI state or page may have restarted`;
+   * - an unknown unavailable-history cause:
+   *   `Unavailable reaction history cause was not recognised; treating it as failed.`;
+   * - an unrecognised history token:
+   *   `Reaction history was not recognised; successor reactions are starting fresh.`;
+   * - a reaction taking a fresh baseline during replacement:
+   *   `the reaction <name>: starting fresh on push: <why>`, where `<why>` is one of:
+   *   `its reading changed`,
+   *   `no matching predecessor reaction`,
+   *   `the predecessor failed`,
+   *   `the predecessor did not reply within its grace`,
+   *   `its reading could not be established`,
+   *   `no completed predecessor reading`,
+   *   `its kept revision could not be established`,
+   *   `a carried kept source is no longer read`,
+   *   `its kept data went back to an older saved revision`, or
+   *   `its kept data was reset for a changed shape`;
+   *   an omitted dependency uses the no-longer-read reason only after the
+   *   evaluation's reads have supplied data or failed. An outstanding read can
+   *   still lead to that dependency. Failed reads can establish omission but
+   *   cannot supply a baseline. A baseline enters nothing and waits for
+   *   usable data and any unfinished recovery of proven older data;
    * - a failed run: `<action> failed: <why>`, where `<why>` is what the run's
    *   rejection said;
    * - what a run resolves to, refused or failing: `the run of <action>: <why>`,
@@ -148,6 +216,10 @@ export interface MountOptions {
    *   refusal of one never drops the other. An action in the follow-on whose
    *   change to kept data cannot be made is logged in the kept-data form
    *   above, naming that action, not as the follow-on of the run.
+   *
+   * - requested effects admitted before commitment:
+   *   `the run of <action>: performing requested effects while the deck is uncommitted`,
+   *   or the same message under `the follow-on of <action>`.
    *
    * Left out, the console's error stream.
    */
@@ -184,7 +256,8 @@ export interface ShownControl {
 /**
  * A running deck: what a surface drives through control inputs and draws
  * frames from, and what it may ask of the deck without a control (a
- * source's reading, effects to perform).
+ * source's reading, effects to perform). Reactions use the same effect
+ * admission as a press, logging refusals instead of throwing to a caller.
  *
  * What a press, `perform`, what a run resolves to, or the follow-on a
  * run's `Do` was given with `whenWorked` can refuse or throw: all four go
@@ -260,6 +333,59 @@ export interface MountedDeck {
    * deck, with its own bounded deadline for executions that never settle.
    */
   readonly openRuns: number;
+  /**
+   * Start reactions on a deck mounted with {@link MountOptions.committed | committed: false}.
+   * Without history, current data establishes starting points and enters nothing.
+   * With retired history, reactions with matching names and reads continue from
+   * their previous items. Comparison waits for newer observations and source data
+   * that catches up; incompatible or unavailable history starts fresh and logs why.
+   * Required kept data that cannot be loaded continues to withhold entries.
+   *
+   * Both mounts must share {@link MountOptions.now}. The host must delay
+   * this deck's kept-data reads until the predecessor's saves finish; retiring
+   * the predecessor does not wait for those saves. Requested work follows
+   * {@link MountOptions.committed} independently of reaction commitment.
+   *
+   * History does not restore UI state or the page. A push can still miss or
+   * repeat entries; the comparisons, diagnostics and limits are described in
+   * {@link https://github.com/mike-north/liquideck/blob/main/docs/research/reacting-to-data.md#push-history-and-its-cost | the push design}.
+   * Already committed, retired or stopped decks ignore this call.
+   *
+   * @param history - The predecessor's unchanged retired token. Omit at a first
+   * mount or reinstall; use {@link MountedDeck.commitWithoutHistory} for a missing reply.
+   */
+  commit(history?: ReactionHistory): void;
+  /**
+   * Begin reacting when the predecessor could not supply history. Each reaction
+   * establishes a fresh baseline under the named cause, once its reads succeed.
+   * Uses the storage precondition of {@link MountedDeck.commit}. Already
+   * committed, retired or stopped mounts ignore this call.
+   * An unknown cause is logged and treated as `failed`.
+   *
+   * A timeout does not end the old deck's authority. The host must retire or
+   * stop that deck before making this call, and ignore any later history reply.
+   * First mounts and reinstalls use {@link MountedDeck.commit} without history.
+   *
+   * @param cause - Failed predecessor or unanswered retirement request.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
+  /**
+   * End automatic reaction entries permanently. Already requested runs, their
+   * returned effects and `whenWorked` follow-ons, and admitted presses keep
+   * settling until stop. Explicit input is still accepted,
+   * so the surface must stop routing input here and call {@link MountedDeck.stop}
+   * once `openRuns` is zero or the surface's deadline for those runs passes.
+   * The usual refusal and failure logs still apply.
+   *
+   * The returned token continues reaction history through {@link MountedDeck.commit};
+   * it does not preserve UI state, persist anything or wait for saves. The host
+   * must finish those saves before allowing the next deck to read kept data.
+   * Retirement is permanent. Repeated calls, including after stop, return the
+   * same token, and commitment cannot resume this deck.
+   *
+   * @returns Opaque history to forward unchanged to the next deck's `commit`.
+   */
+  retire(): ReactionHistory;
 
   /**
    * What a key of the page showing shows now.
@@ -420,7 +546,8 @@ export interface MountedDeck {
    * an expiry or an `after` on the beat, unless its moment was made exact
    * (an expiry through {@link exact}, an `after` given `{ exact: true }`),
    * and a fetch or a reconnection at its exact moment. A moment not after
-   * the clock leaves it where it is.
+   * the clock leaves it where it is. Reactions read at the walk's endpoint,
+   * after all of its steps, so a state crossed in full is never entered.
    *
    * @param moment - Where the clock moves to.
    * @throws RangeError for an invalid `Date`.
@@ -429,8 +556,17 @@ export interface MountedDeck {
   /**
    * When something next falls due: an expiry, an `after`, the next beat
    * while a container on the page showing reads the clock in its `shows`,
-   * a polled source's next fetch (see `nextFetch`) or a reconnection. After
-   * `stop` no source's fetch or reconnection is due, as `nextFetch` says.
+   * the next beat for a reaction that read the clock, a polled source's
+   * next fetch (see `nextFetch`), a reconnection, or when an animation
+   * holding an end next travels or changes ends. Reaction beats wake a
+   * surface without becoming steps of a clock walk. Every due moment stays
+   * strictly after the clock. A periodic animation's remaining wait first
+   * rounds up to a positive whole millisecond before it is added to the
+   * clock. When it has a dwell, that wake-up then rounds up to the frame
+   * grid. Finally, every due moment, including fractional `after` timers
+   * and poll cadences, rounds up to a whole millisecond a `Date` can
+   * represent. An exact one-shot start keeps its declared millisecond.
+   * After `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
    * @returns The next such moment after the clock, or `undefined` when nothing is due.
    */
@@ -503,10 +639,78 @@ interface Tracked {
   readonly page: string;
 }
 
+/** A reaction's entry history and tracked reading, private to one mount. */
+interface ReactionEntry {
+  readonly name: string;
+  /** Stable within a build's read dependency closure; local functions retain object identity. */
+  readonly reading: string;
+  /** Missing compiler evidence forces a diagnostic baseline on a push. */
+  readonly readingFailure: string | undefined;
+  readonly spec: ReactionSpec<string | number>;
+  /** The last successfully read item, even when its entry was refused. */
+  item: string | number | undefined;
+  /** What its last read depended on, including a read that threw. */
+  tracked: Tracked | undefined;
+  /** A throwing read logs once for each consecutive reason and keeps the last item. */
+  failure: string | undefined;
+  /** Latest observation; intermediate preparation entries are never replayed. */
+  observed: CandidateReading | undefined;
+  /** Last successful point survives a later branch that is still learning data. */
+  completed: CandidateReading | undefined;
+  /** A whole-reaction fallback waits for required data to complete. */
+  freshReason: string | undefined;
+  /** Last successful observation; a throwing read must not replace it. */
+  last: ReactionReading | undefined;
+  /** Ignore stale candidate observations until this inherited reading time is passed. */
+  inherited: ReactionReading | undefined;
+  /** Outstanding source floors survive independently of inherited reading-time ordering. */
+  frontier: Map<string, SourceReport> | undefined;
+  /** One wait diagnostic per source and reaction for this push. */
+  waiting: Set<string>;
+}
+
+/** Successful report contents remain available to every observation that read them. */
+interface ReportValue {
+  /** Validated source data before expected overlays. */
+  readonly value: unknown;
+  /** Feed stamps describe local delivery and are excluded from cross-connection identity. */
+  readonly feed: boolean;
+  /** Latest-event or polled-value digest, filled only at a replacement seam. */
+  digest: string | undefined;
+  /** Retained event digests are needed only when a feed must satisfy a floor. */
+  events: readonly string[] | undefined;
+}
+
+/** Candidate-only provenance; a clock tick must not make cached source data newer. */
+interface CandidateReading extends ReactionReading {
+  /** Lazy fingerprints belong to this observation's captured reports. */
+  readonly sources: readonly (ReactionReading["sources"][number] & { readonly events: readonly string[] | undefined })[];
+  /** Local UI and page values can restart even when the carried item survives. */
+  readonly local: boolean;
+  /** Every consulted read supplied usable data; failures cannot provide a comparison point. */
+  readonly complete: boolean;
+  /** Reads have supplied data or failed, enough to identify dependencies omitted by this branch. */
+  readonly settled: boolean;
+}
+
+/** Retry authority belongs to input and successful reports, never clock synchronization. */
+interface ReactionRetry {
+  /** A public ordinary input, excluding clock synchronization and lifecycle commitment. */
+  readonly input: boolean;
+  /** Reports consulted by this reaction may recover its other reads, never their own failed attempt. */
+  readonly reports: ReadonlySet<Source<unknown>>;
+}
+
 /** What the deck last heard from one source. */
 interface SourceState {
   readonly source: Source<unknown>;
   value: unknown;
+  /** A successful first report establishes starting points, unlike an expected change. */
+  reported: boolean;
+  /** Host-clock time of the latest successful report, independent of drawing or stale flags. */
+  reportedAt: number | undefined;
+  /** Immutable report evidence retained by observations; fingerprints are computed only at a push seam. */
+  report: ReportValue | undefined;
   stale: boolean;
   /**
    * The reason the source's last failure was logged, while it is failing;
@@ -545,14 +749,26 @@ interface SourceState {
 /** What the deck holds of a kept source, beside its value in the source's state. */
 interface KeptHold {
   readonly internals: KeptInternals;
+  /** Applied revision, confirmed file revision, and the initial load token. */
+  current: KeptRevision | undefined;
+  saved: KeptRevision | undefined;
+  loadedRevision: KeptRevision | undefined;
+  /** New writes use this build's branch of the transferred lineage. */
+  lineage: readonly string[];
+  /** Applied kept-value writes order this lineage, independently of status changes or permission to take fields back. */
+  writes: number;
+  /** Pre-commit write tokens are rebound once predecessor evidence arrives. */
+  readonly applied: KeptRevision[];
+  /** A shape reset is successor data, never the predecessor's saved revision. */
+  reset: boolean;
+  /** The successful load's synchronous delivery and accepted replay have not finished yet. */
+  recovering: boolean;
   /** Whether its data is loaded, is being read from the world, or could not be read. */
   status: "loading" | "loaded" | "unreadable";
   /** Why the last read failed; `undefined` once a read worked. A kept source is stale while this is set. */
   readFailure: string | undefined;
   /** Why the last save failed; `undefined` once a save worked. A kept source is stale while this is set. */
   saveFailure: string | undefined;
-  /** How many writes have been applied, so a take-back can tell whether anything wrote since its press. */
-  writes: number;
   /** What waits for the read in progress to settle, in the order it began waiting. */
   readonly waiting: (() => void)[];
   /** The take-backs still possible, one per open press that changed it; the reading is expected while any is. */
@@ -570,8 +786,8 @@ interface TakeBack {
   readonly state: SourceState;
   /** The value from just before the press. */
   readonly before: unknown;
-  /** The count of writes just after the press, so a later write by anything else is seen. */
-  readonly writesAt: number;
+  /** The press's result, so each changed field can be compared against what is held now. */
+  readonly written: unknown;
 }
 
 /**
@@ -829,7 +1045,8 @@ const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
  * dates by their time, arrays element by element, plain objects key by key,
  * and anything else (a function, a class instance) by identity. What `read`
  * returns is compared this way, so a key whose read came to the same thing
- * is not shown again.
+ * is not shown again. Kept-field take-back uses the same comparison to
+ * distinguish the press's value from a later different value.
  */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -839,14 +1056,41 @@ export function sameValue(a: unknown, b: unknown): boolean {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((each, index) => sameValue(each, b[index]));
   }
-  const protoA: unknown = Object.getPrototypeOf(a);
-  const protoB: unknown = Object.getPrototypeOf(b);
-  if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) return false;
+  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
-  const recordB = b as Record<string, unknown>;
-  return keysA.every((key) => Object.hasOwn(recordB, key) && sameValue((a as Record<string, unknown>)[key], recordB[key]));
+  return keysA.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
+}
+
+/** An absent optional field has no value; an inherited property is never kept data. */
+function ownField(record: Readonly<Record<string, unknown>>, field: string): unknown {
+  return Object.hasOwn(record, field) ? record[field] : undefined;
+}
+
+/**
+ * Restore a press's still-matching changed fields without touching other
+ * current fields. Nested values are indivisible. Undefined means no field
+ * can be taken back, so the caller need not make another kept write.
+ */
+function restoreFields(before: Readonly<Record<string, unknown>>, written: Readonly<Record<string, unknown>>, current: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
+  const restored = { ...current };
+  // Null-prototype records must not acquire inherited fields during a
+  // take-back. The spread supplies fresh, writable own data properties.
+  const prototype: unknown = Object.getPrototypeOf(current);
+  if (prototype === null) Object.setPrototypeOf(restored, null);
+  let changed = false;
+  for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
+    const oldValue = ownField(before, field);
+    const writtenValue = ownField(written, field);
+    if (sameValue(oldValue, writtenValue) || !sameValue(ownField(current, field), writtenValue)) continue;
+    // Preserve optional-field absence and make every name an own data
+    // property, including __proto__, rather than invoking a prototype setter.
+    if (Object.hasOwn(before, field)) Object.defineProperty(restored, field, { value: oldValue, enumerable: true, configurable: true, writable: true });
+    else Reflect.deleteProperty(restored, field);
+    changed = true;
+  }
+  return changed ? restored : undefined;
 }
 
 const runnings = new WeakMap<MountedDeck, Running>();
@@ -882,7 +1126,8 @@ export function heldRuns(deck: MountedDeck): number {
  * one name (refused at mount among the value presses of placed keys, dials
  * and the strip layer and their follow-ons; a press that is a function, or
  * a value in a container's content, is checked when it is pressed, as
- * {@link MountedDeck} lists), and UI state made while the first frame draws.
+ * {@link MountedDeck} lists), a reaction listed twice, a reaction whose
+ * initial read throws, and UI state made while the first frame draws.
  *
  * @public
  */
@@ -937,7 +1182,7 @@ class Running {
   /**
    * Counts up whenever something a view could read changed (a source, a
    * state, the page, the beat), so work done once per state of the deck
-   * (resolving containers) can tell it has been done.
+   * (resolving containers and settling reactions) can tell it has been done.
    */
   private revision = 0;
   private resolvedAt = -1;
@@ -948,9 +1193,38 @@ class Running {
    */
   private order = 0;
   private stopped = false;
+  /** An uncommitted candidate observes data without entering reactions. */
+  private committed: boolean;
+  /** One surface clock dates observations, even when a world reports between deck ticks. */
+  private readonly hostNow: () => number;
+  /** A retiring deck keeps requested work alive but never starts a new reaction. */
+  private retired = false;
+  /** A mount is one owning build, in both browser and worker runtimes. */
+  private readonly owner = globalThis.crypto.randomUUID();
+  /** Explicit work may settle later, but the retire reply retains its frontier. */
+  private retiredHistory: ReactionHistory | undefined;
+  /** Loads may finish before or after predecessor evidence arrives at commit. */
+  private predecessorKept: ReadonlyMap<string, KeptRevisionReport> | undefined;
+  /** Rebind local tokens without retimestamping completed observations. */
+  private readonly revisionBindings = new Map<KeptRevision, KeptRevision | undefined>();
+  /** Reaction memory belongs to the whole deck, independent of visible pages. */
+  private readonly reactions: ReactionEntry[];
+  /** Sources first learned during the current event, for its baseline rule. */
+  private readonly firstReports = new Set<Source<unknown>>();
+  /** Successful source events grant shared retries until the current reaction event settles. */
+  private readonly retryReports = new Set<Source<unknown>>();
+  /** Nested work belongs to the outer input; a key's tap and up are one event. */
+  private eventDepth = 0;
+  /** Effects may change another reaction, so settling is iterative, never recursive. */
+  private reacting = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
+    this.hostNow = options.now ?? (() => this.clock);
     this.spec = spec;
+    this.committed = options.committed !== false;
+    const listed = spec.reactions ?? [];
+    if (new Set(listed).size !== listed.length) throw new Error("A reaction is listed twice. List each reaction once.");
+    this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, observed: undefined, completed: undefined, freshReason: undefined, last: undefined, inherited: undefined, frontier: undefined, waiting: new Set() }));
     this.clock = options.at.getTime();
     this.world = options.world;
     this.log = options.log ?? ((line) => { console.error(line); });
@@ -962,8 +1236,18 @@ class Running {
     this.page = startPage;
     this.checkPresses();
     this.mounted = this.face();
-    this.drawEverything();
-    this.fireDue();
+    try {
+      this.drawEverything();
+      this.readReactions(true, true);
+      this.fireDue();
+      // A feed can report empty data synchronously as it connects. Finish
+      // that starting point before a later input can enter a state.
+      this.readReactions(false, true);
+    } catch (error) {
+      // A refused mount has no returned handle to dispose its connections.
+      this.stop();
+      throw error;
+    }
   }
 
   heldCount(): number {
@@ -1138,11 +1422,13 @@ class Running {
    * makes the next beat due: it closes, or opens, on the beat its answer
    * changes, whether or not anything is drawn then.
    */
-  private nextDue(): number | undefined {
+  private nextDue(reactionWake = true): number | undefined {
     let next: number | undefined;
     const consider = (at: number | undefined) => {
       if (at !== undefined && at > this.clock && (next === undefined || at < next)) next = at;
     };
+    // A reaction's beat wakes the surface, but is never a step of a clock walk.
+    if (reactionWake && !this.stopped && !this.retired && this.reactions.some((entry) => entry.tracked?.deps.now === true)) consider(this.beat() + BEAT_MS);
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
@@ -1158,7 +1444,7 @@ class Running {
 
   /**
    * The earliest moment after the exact clock at which an animation in the
-   * trees last drawn starts. It reads those trees and runs no deck code, so
+   * trees last drawn starts, leaves a rest or jumps between held ends. It reads those trees and runs no deck code, so
    * asking when the surface should next draw never runs a `show` or a style.
    */
   private nextAnimationStart(): number | undefined {
@@ -1202,7 +1488,7 @@ class Running {
     if (Number.isNaN(target)) throw new RangeError("advanceTo takes a moment; got an invalid Date.");
     if (target <= this.clock) return;
     for (;;) {
-      const next = this.nextDue();
+      const next = this.nextDue(false);
       if (next === undefined || next > target) break;
       this.setClock(next);
       this.fireDue();
@@ -1216,13 +1502,508 @@ class Running {
     this.revision += 1;
   }
 
+  // ------------------------------------------------------------ reactions
+
+  /** Finish one input atomically; commitment carries its already-performed entries into settling. */
+  private event(work: () => void, entered?: ReadonlySet<ReactionEntry>, input = true): void {
+    this.eventDepth += 1;
+    try { work(); }
+    finally {
+      this.eventDepth -= 1;
+      if (this.eventDepth === 0) this.readReactions(false, false, entered, input);
+    }
+  }
+
+  /** Async settlement carries retry authority only when a successful report was received. */
+  private notify(): void {
+    if (this.stopped) return;
+    if (this.eventDepth === 0) this.readReactions();
+    this.changed();
+  }
+
+  /** Remember learning separately from changes, including recovery after initial failure. */
+  private reported(source: SourceState): void {
+    this.retryReports.add(source.source);
+    source.reportedAt = this.hostNow();
+    if (sourceInternals(source.source).kind !== "kept") {
+      source.report = { value: source.value, feed: sourceInternals(source.source).kind === "feed", digest: undefined, events: undefined };
+    }
+    if (source.reported) return;
+    source.reported = true;
+    this.firstReports.add(source.source);
+  }
+
+  /** Strip the runtime's receipt metadata while retaining authored event fields. */
+  private eventValue(event: unknown): unknown {
+    return event !== null && typeof event === "object"
+      ? Object.fromEntries(Object.entries(event).filter(([key]) => key !== "at" && key !== "seq")) : event;
+  }
+
+  /** Memoise a report's identity only when retirement or a floor needs it. */
+  private fingerprint(report: ReportValue): string {
+    if (report.digest === undefined) {
+      const value = report.feed && Array.isArray(report.value) ? this.eventValue(report.value.at(-1)) : report.value;
+      report.digest = reportDigest(value);
+    }
+    return report.digest;
+  }
+
+  /** Any retained occurrence of the predecessor's latest event proves feed catch-up. */
+  private eventFingerprints(report: ReportValue): readonly string[] {
+    if (report.events === undefined) {
+      const events: readonly unknown[] = Array.isArray(report.value) ? report.value : [];
+      report.events = events.map((event, index) =>
+        index === events.length - 1 ? this.fingerprint(report) : reportDigest(this.eventValue(event)));
+    }
+    return report.events;
+  }
+
+  /** Bind a loaded value only to settled saved evidence from the same source. */
+  private bindKept(state: SourceState): void {
+    const hold = state.kept;
+    if (hold?.loadedRevision === undefined || this.predecessorKept === undefined || hold.reset) return;
+    const report = this.predecessorKept.get(state.source.name);
+    // A reply describes memory, not the file ultimately handed over. Without
+    // a storage receipt, only a fully saved held value can identify this load.
+    const saved = report?.saving === false && report.held !== undefined && report.saved !== undefined
+      && this.revisionOrder(report.saved, report.held) === 0 ? report.saved : undefined;
+    this.revisionBindings.set(hold.loadedRevision, saved);
+    hold.lineage = [...(report?.held?.lineage ?? saved?.lineage ?? []), this.owner];
+    for (const token of hold.applied) this.revisionBindings.set(token, { lineage: hold.lineage, revision: token.revision });
+    // Explicit work is admitted during preparation. A save it already
+    // confirmed remains that operation, rather than reverting to the load.
+    hold.applied.length = 0;
+  }
+
+  /** Resolve a local token after evidence has been associated with its load. */
+  private keptRevision(token: KeptRevision | undefined): KeptRevision | undefined {
+    if (token === undefined) return undefined;
+    return this.revisionBindings.has(token) ? this.revisionBindings.get(token) : token;
+  }
+
+  /** A point carries its reading revisions, never newer retire-time values. */
+  private point(point: ReactionReading): ReactionReading {
+    return { name: point.name, reading: point.reading, item: point.item, at: point.at, sources: point.sources,
+      kept: point.kept.map(value => ({ name: value.name, revision: this.keptRevision(value.revision) })) };
+  }
+
+  /** Branch dependencies can change without changing the authored derivation. */
+  private matchingReading(entry: ReactionEntry, prior: ReactionReading): boolean {
+    return entry.reading === prior.reading;
+  }
+
+  /** Continue only matching history after the predecessor's observation frontier.
+   * @param history - Unchanged retired token, omitted for a first mount.
+   * @returns Nothing.
+   */
+  private commit(history?: ReactionHistory): void {
+    this.commitHistory(history);
+  }
+
+  /** A host reports a missing predecessor separately from a retired token.
+   * @param cause - Failed predecessor or unanswered retire request.
+   * @returns Nothing.
+   */
+  private commitWithoutHistory(cause: unknown): void {
+    if (this.stopped || this.retired || this.committed) return;
+    if (cause !== "failed" && cause !== "timeout") {
+      this.log("Unavailable reaction history cause was not recognised; treating it as failed.");
+      this.commitHistory(undefined, "failed");
+      return;
+    }
+    this.commitHistory(undefined, cause);
+  }
+
+  /** Validate and install one history boundary before enabling reaction entries.
+   * @param history - Unchanged retired token, if available.
+   * @param unavailable - Host-reported absence, validated by the boundary method.
+   * @returns Nothing.
+   */
+  private commitHistory(history?: ReactionHistory, unavailable?: ReactionHistoryUnavailableCause): void {
+    if (this.stopped || this.retired || this.committed) return;
+    const snapshot = history === undefined ? undefined : decodeHistory(history);
+    if (history !== undefined && snapshot === undefined) {
+      this.log("Reaction history was not recognised; successor reactions are starting fresh.");
+      unavailable = "failed";
+    }
+    this.committed = true;
+    if (history === undefined && unavailable === undefined) {
+      this.readReactions(true);
+      return;
+    }
+    if (unavailable !== undefined) {
+      const why = unavailable === "failed" ? "the predecessor failed" : "the predecessor did not reply within its grace";
+      for (const entry of this.reactions) this.freshReaction(entry, why);
+      this.readReactions(true);
+      return;
+    }
+    if (snapshot === undefined) return;
+    const inherited = new Map(snapshot.kept.map(report => [report.name, report]));
+    // A carried dependency's missing receipt is an explicit lack of evidence,
+    // so further pushes cannot lose its name and invent a fresh provenance root.
+    for (const point of snapshot.readings) {
+      for (const dependency of point.kept) {
+        if (!inherited.has(dependency.name)) {
+          inherited.set(dependency.name, { name: dependency.name, held: undefined, saved: undefined, saving: false });
+        }
+      }
+    }
+    this.predecessorKept = inherited;
+    for (const state of this.sourceStates.values()) this.bindKept(state);
+    const entered = new Set<ReactionEntry>();
+    this.event(() => {
+      for (const entry of this.reactions) {
+        const observed = entry.completed ?? entry.observed;
+        const matches = snapshot.readings.filter(prior => prior.name === entry.name && observed !== undefined && this.matchingReading(entry, prior));
+        const prior = matches.length === 1 && this.reactions.filter(other => other.name === entry.name).length === 1 ? matches[0] : undefined;
+        if (entry.readingFailure !== undefined) {
+          this.freshReaction(entry, entry.readingFailure);
+        } else if (prior === undefined || prior.sources.some(source => source.at === undefined)) {
+          const definitions = snapshot.reactions.filter(value => value.name === entry.name);
+          const why = definitions.length === 0 ? "no matching predecessor reaction"
+            : definitions.some(value => value.reading === entry.reading) ? "no completed predecessor reading" : "its reading changed";
+          this.freshReaction(entry, why);
+        } else {
+          entry.item = prior.item;
+          entry.last = prior;
+          entry.inherited = prior;
+          entry.frontier = new Map(snapshot.reports.map(report => [report.name, report]));
+          if (observed !== undefined && this.acceptObservation(entry, observed)) {
+            if (observed.item !== undefined && observed.item !== entry.item) entered.add(entry);
+            this.enterReaction(entry, observed.item);
+          }
+        }
+      }
+    }, entered, false);
+  }
+
+  /** Freeze both eligible points and the independent held/saved source report. */
+  private retire(): ReactionHistory {
+    if (this.retiredHistory !== undefined) return this.retiredHistory;
+    this.retired = true;
+    this.retiredHistory = historyOf({
+      reactions: this.reactions.map(({ name, reading }) => ({ name, reading })),
+      readings: this.reactions.flatMap(({ last }) => last === undefined ? [] : [{ ...this.point(last),
+        sources: last.sources.map(source => ({ name: source.name, at: source.at, digest: source.digest })) }]),
+      reports: this.sourceReports(),
+      kept: this.keptReports(),
+    });
+    return this.retiredHistory;
+  }
+
+  /** Forward unresolved source floors even after the inherited reading has been compared. */
+  private sourceReports(): readonly SourceReport[] {
+    const reports = new Map<string, SourceReport>();
+    for (const entry of this.reactions) {
+      for (const report of entry.frontier?.values() ?? []) {
+        const previous = reports.get(report.name);
+        if (previous === undefined || report.at >= previous.at) reports.set(report.name, report);
+      }
+    }
+    for (const state of this.sourceStates.values()) {
+      if (state.reportedAt === undefined || state.report === undefined) continue;
+      const previous = reports.get(state.source.name);
+      if (previous === undefined || state.reportedAt >= previous.at) {
+        reports.set(state.source.name, { name: state.source.name, at: state.reportedAt, digest: this.fingerprint(state.report) });
+      }
+    }
+    return [...reports.values()];
+  }
+
+  /**
+   * Preserve received provenance until this build has its own loaded value.
+   * Inherited sources need no local object or I/O to remain in the reply.
+   */
+  private keptReports(): readonly KeptRevisionReport[] {
+    const reports = new Map(this.predecessorKept);
+    for (const state of this.sourceStates.values()) {
+      const hold = state.kept;
+      if (hold === undefined || (hold.loadedRevision === undefined && reports.has(state.source.name))) {
+        continue;
+      }
+      // A successful own load is evidence even when it could not be bound to
+      // the predecessor. It reports a real local root for the next hand-over.
+      reports.set(state.source.name, { name: state.source.name, held: this.keptRevision(hold.current) ?? hold.current,
+        saved: this.keptRevision(hold.saved) ?? hold.saved, saving: hold.saving });
+    }
+    return [...reports.values()];
+  }
+
+  /** Counters order one branch; actual successor writes order descendants. */
+  private revisionOrder(current: KeptRevision, prior: KeptRevision): number | undefined {
+    const prefix = (a: readonly string[], b: readonly string[]) => a.length <= b.length && a.every((owner, i) => owner === b[i]);
+    if (current.lineage.length === prior.lineage.length && prefix(current.lineage, prior.lineage)) return current.revision - prior.revision;
+    if (prefix(prior.lineage, current.lineage)) return 1;
+    if (prefix(current.lineage, prior.lineage)) return -1;
+    return undefined;
+  }
+
+  /** Baselines never enter and wait for a completed observation when data is pending. */
+  private freshReaction(entry: ReactionEntry, why: string): void {
+    entry.freshReason = why;
+    const observed = entry.observed;
+    if (observed === undefined || !this.complete(observed)) return;
+    entry.inherited = undefined;
+    entry.frontier = undefined;
+    // Unknown inherited binding must not erase the successful load that now
+    // establishes this build's own baseline and provenance root.
+    for (const dependency of observed.kept) {
+      if (dependency.revision !== undefined && this.revisionBindings.has(dependency.revision)
+        && this.revisionBindings.get(dependency.revision) === undefined) this.revisionBindings.delete(dependency.revision);
+    }
+    entry.item = observed.item;
+    entry.last = this.point(observed);
+    entry.freshReason = undefined;
+    this.log(`the reaction ${entry.name}: starting fresh on push: ${why}`);
+  }
+
+  /** A comparison or baseline requires data from every read in this observation. */
+  private complete(observed: CandidateReading): boolean {
+    return observed.complete;
+  }
+
+  /** Source failures settle an observation, but an outstanding first read does not. */
+  private readSettled(source: Source<unknown>): boolean {
+    const state = this.sourceStates.get(source);
+    if (state === undefined) return false;
+    if (state.kept !== undefined) return state.kept.status !== "loading";
+    return state.reported || (state.failure !== undefined && state.openFetch === undefined);
+  }
+
+  /** Cached data remains readable during a refresh, but a failed read cannot end recovery. */
+  private readSucceeded(source: Source<unknown>): boolean {
+    const state = this.sourceStates.get(source);
+    if (state?.value === undefined) return false;
+    if (state.kept !== undefined) return state.kept.status === "loaded" && state.kept.readFailure === undefined;
+    return state.failure === undefined;
+  }
+
+  /** One input or a consulted source's successful report may recover another failed read. */
+  private mayRetry(source: Source<unknown>, retry: ReactionRetry): boolean {
+    return this.world.canRetryLoad?.() !== false && (retry.input || [...retry.reports].some(reported => reported !== source));
+  }
+
+  /**
+   * Kept provenance gates the whole comparison before clock/UI time shortcuts.
+   * Non-due rollback boundaries end after the successful load's synchronous delivery.
+   * Only actively read dependencies can keep an unfinished/failed load pending.
+   * Omitted dependencies and missing revision evidence require a diagnostic baseline.
+   * A still-required unreadable dependency retains history, regardless of retry permission.
+   * Only usable data after all recovery boundaries can establish that baseline.
+   */
+  private acceptObservation(entry: ReactionEntry, observed: CandidateReading): boolean {
+    const prior = entry.inherited;
+    if (entry.freshReason !== undefined) {
+      this.freshReaction(entry, entry.freshReason);
+      return false;
+    }
+    if (!this.sourcesCaughtUp(entry, observed)) return false;
+    if (prior === undefined) return true;
+    let reason: string | undefined;
+    let pending = false;
+    const unknownRevision = "its kept revision could not be established";
+    // A known reset explains a data change more precisely than branch omission.
+    const shapeReset = "its kept data was reset for a changed shape";
+    const droppedRead = "a carried kept source is no longer read";
+    const branch = entry.observed ?? observed;
+    for (const previous of prior.kept) {
+      const source = this.sourceNames.get(previous.name);
+      const state = source === undefined ? undefined : this.sourceStates.get(source);
+      const loaded = this.keptRevision(state?.kept?.loadedRevision);
+      const loadedOrder = loaded === undefined || previous.revision === undefined ? undefined : this.revisionOrder(loaded, previous.revision);
+      // A load with unknown or older provenance includes its synchronous
+      // delivery. Replay can restore the branch before that turn finishes.
+      if ((loadedOrder === undefined || loadedOrder < 0) && state?.kept?.recovering === true) pending = true;
+      const dependency = branch.kept.find(value => value.name === previous.name);
+      if (dependency === undefined) {
+        if (!branch.settled) pending = true;
+        else if (reason !== unknownRevision && reason !== shapeReset) reason = droppedRead;
+        continue;
+      }
+      if (state?.kept === undefined) { reason = unknownRevision; continue; }
+      // A source still used by the read can recover through its ordinary load
+      // lifecycle. Its removal from the branch instead resolves it above.
+      if (state.kept.status !== "loaded") {
+        pending = true;
+        continue;
+      }
+      if (state.kept.reset) {
+        if (reason !== unknownRevision) {
+          reason = shapeReset;
+        }
+        continue;
+      }
+      const revision = this.keptRevision(dependency.revision);
+      const order = revision === undefined || previous.revision === undefined ? undefined : this.revisionOrder(revision, previous.revision);
+      // Immediate queued replay may restore the item, but cannot erase proof
+      // that its loaded starting value crossed a rollback boundary.
+      if (order === undefined || loadedOrder === undefined) reason = unknownRevision;
+      else if ((order < 0 || loadedOrder < 0) && reason === undefined) reason = "its kept data went back to an older saved revision";
+    }
+    // Settled failures may identify omissions, but cannot retire the carried
+    // point. Even withdrawn retry authority supplies no usable baseline data.
+    if (pending) return false;
+    if (reason !== undefined) {
+      if (!this.complete(branch)) return false;
+      this.freshReaction(entry, reason);
+      return false;
+    }
+    // A failed refresh still leaves cached world data usable for ordinary
+    // comparison; it cannot establish a fresh baseline above.
+    if (observed.sources.some(source => {
+      const definition = this.sourceNames.get(source.name);
+      return definition === undefined || this.sourceStates.get(definition)?.value === undefined;
+    }) || !this.afterPredecessor(observed, prior)) return false;
+    // History carries the item, not local UI or page values. This notice
+    // identifies a possible reset, without claiming which input changed it.
+    if (observed.local && observed.item !== undefined && observed.item !== prior.item) {
+      this.log(`the reaction ${entry.name}: on push: UI state or page may have restarted`);
+    }
+    entry.last = this.point(observed);
+    entry.inherited = undefined;
+    return true;
+  }
+
+  /** Clear each met floor; independent report times or equal data both prove catch-up. */
+  private sourcesCaughtUp(entry: ReactionEntry, observed: CandidateReading): boolean {
+    let ready = true;
+    for (const source of observed.sources) {
+      if (observed.kept.some(kept => kept.name === source.name)) continue;
+      const previous = entry.frontier?.get(source.name);
+      if (previous === undefined) continue;
+      const events = source.events;
+      // A connection with no events can match another empty report, but it
+      // cannot establish receipt time for an event it has never received.
+      const reportHasData = events === undefined || events.length > 0 || source.digest === previous.digest;
+      const byTime = reportHasData && source.at !== undefined && source.at >= previous.at;
+      const byData = !byTime && (source.digest === previous.digest || events?.includes(previous.digest) === true);
+      if (byTime || byData) {
+        // Clearing this source's floor bounds its diagnostic to once per push.
+        if (byData) this.log(`the reaction ${entry.name}: on push: ${source.name} used an earlier matching report`);
+        else if (events !== undefined && source.digest !== previous.digest) {
+          this.log(`the reaction ${entry.name}: on push: ${source.name} met the report time but may still lag in events`);
+        }
+        entry.frontier?.delete(source.name);
+      } else {
+        ready = false;
+        if (!entry.waiting.has(source.name)) {
+          entry.waiting.add(source.name);
+          this.log(`the reaction ${entry.name}: waiting on push: ${source.name} has not caught up`);
+        }
+      }
+    }
+    return ready;
+  }
+
+  /** Reading time orders observations only while the inherited comparison remains pending. */
+  private afterPredecessor(observed: CandidateReading, prior: ReactionReading): boolean {
+    return observed.at > prior.at;
+  }
+
+  /** Record an item before performing it, so refusals cannot create retries. */
+  private enterReaction(entry: ReactionEntry, item: string | number | undefined): void {
+    const previous = entry.item;
+    entry.item = item;
+    if (item === undefined || item === previous) return;
+    const who = `the reaction ${entry.name}`;
+    try { this.pressOn(item, entry.spec.enter, who); }
+    catch (error) { this.log(`${who}: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+
+  /**
+   * Settle deck-wide entries in listing order after an event. Effects may
+   * invalidate earlier reads, so another pass observes them. Each reaction
+   * may enter only once within the event, even if its own effects re-key it.
+   * First reports reset only the reactions that read that particular source.
+   */
+  private readReactions(baseline = false, mounting = false, alreadyEntered?: ReadonlySet<ReactionEntry>, input = false): void {
+    if (this.stopped || this.retired || this.reacting) return;
+    this.reacting = true;
+    const entered = new Set(alreadyEntered);
+    const repeated = new Set<ReactionEntry>();
+    try {
+      let before: number;
+      do {
+        before = this.revision;
+        if (this.reactions.length > 0) this.resolveContainers();
+        for (const entry of this.reactions) {
+          // Reports elsewhere on the deck do not authorize work for this reaction.
+          // Its latest dependency set defines which reports can recover another read.
+          const retry: ReactionRetry = { input, reports: new Set([...this.retryReports].filter(source => entry.tracked?.deps.sources.has(source) === true)) };
+          // Repainting the same tracked inputs is not a new read event. This
+          // also prevents a load failure's redraw from becoming a retry loop.
+          const failedRead = [...(entry.tracked?.deps.sources.keys() ?? [])].some(source => this.sourceStates.get(source)?.kept?.status === "unreadable" && this.mayRetry(source, retry));
+          if (!baseline && !failedRead && entry.tracked !== undefined && this.fresh(entry.tracked)) continue;
+          const prior = entry.tracked;
+          const deps = newDeps();
+          let item: string | number | undefined;
+          const who = `the reaction ${entry.name}`;
+          try {
+            item = inPhase({ kind: "drawing", what: who }, () => entry.spec.read(this.view(deps, retry)));
+            entry.failure = undefined;
+          } catch (error) {
+            if (mounting) throw error;
+            const why = error instanceof Error ? error.message : String(error);
+            if (entry.failure !== why) this.log(`${who}: ${why}`);
+            entry.failure = why;
+            continue;
+          } finally {
+            entry.tracked = { deps, beat: this.beat(), page: this.page };
+          }
+          const learning = [...this.firstReports].some((source) => prior?.deps.sources.has(source) === true || deps.sources.has(source));
+          // Identity describes the authored derivation. The consulted branch
+          // is observation evidence and may differ between matching builds.
+          const reading = entry.reading;
+          const sources = [...deps.sources.keys()].map(source => {
+            const state = this.sourceStates.get(source);
+            const at = state?.reportedAt ?? -Infinity;
+            const report = state?.report;
+            // Capturing the report object keeps an older observation independent
+            // of later source deliveries, without hashing during ordinary reads.
+            const digest = () => report === undefined ? undefined : this.fingerprint(report);
+            const events = () => report?.feed === true ? this.eventFingerprints(report) : undefined;
+            return { name: source.name, at: at === -Infinity ? undefined : at, get digest() { return digest(); }, get events() { return events(); } };
+          });
+          const kept = [...deps.sources.keys()].flatMap(source => {
+            const hold = this.sourceStates.get(source)?.kept;
+            return hold === undefined ? [] : [{ name: source.name, revision: hold.current }];
+          });
+          const observed: CandidateReading = { name: entry.name, reading, item, at: this.hostNow(), sources, kept, local: deps.page || deps.states.size > 0, complete: [...deps.sources.keys()].every(source => this.readSucceeded(source)), settled: [...deps.sources.keys()].every(source => this.readSettled(source)) };
+          entry.observed = observed;
+          if (this.complete(observed)) entry.completed = observed;
+          const inherited = entry.inherited !== undefined;
+          if (!this.acceptObservation(entry, observed)) continue;
+          if (this.complete(observed)) entry.last = this.point(observed);
+          const previous = entry.item;
+          entry.item = item;
+          if (baseline || !this.committed || (learning && !inherited) || item === undefined || item === previous) continue;
+          if (entered.has(entry)) {
+            if (!repeated.has(entry)) this.log(`${who}: entered again within one event; not performed`);
+            repeated.add(entry);
+            continue;
+          }
+          entered.add(entry);
+          // An admitted entry is history even when a failed auxiliary refresh
+          // left cached data readable. A successor must never repeat that entry.
+          entry.last = this.point(observed);
+          try { this.pressOn(item, entry.spec.enter, who); }
+          catch (error) { this.log(`${who}: ${error instanceof Error ? error.message : String(error)}`); }
+        }
+      } while (!baseline && this.revision !== before);
+    } finally {
+      this.firstReports.clear();
+      this.retryReports.clear();
+      this.reacting = false;
+    }
+  }
+
   // ------------------------------------------------------------ the view
 
   /**
    * A view of the deck now. Given `deps`, it records what it touched: the
    * clock and the page through their getters, so only a read marks them.
    */
-  private view(deps: Deps | undefined): View {
+  private view(deps: Deps | undefined, retry?: ReactionRetry): View {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the view's getters read the running deck
     const self = this;
     return {
@@ -1236,6 +2017,9 @@ class Running {
       },
       data<Data>(source: Source<Data>): Reading<Data> {
         const state = self.sourceState(source);
+        // Actual reaction reads may recover failed loads. `load` marks the
+        // source loading before calling the world, so readers share one attempt.
+        if (retry !== undefined && state.kept?.status === "unreadable" && self.mayRetry(source, retry)) self.load(state);
         deps?.sources.set(source, state.version);
         return self.reading(state) as Reading<Data>;
       },
@@ -1293,6 +2077,9 @@ class Running {
       const created: SourceState = {
         source,
         value: undefined,
+        reported: false,
+        reportedAt: undefined,
+        report: undefined,
         stale: false,
         failure: undefined,
         missingSecret: undefined,
@@ -1306,7 +2093,7 @@ class Running {
         backoffMs: 1_000,
         kept:
           internals.kind === "kept"
-            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
+            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
             : undefined,
       };
       state = created;
@@ -1321,7 +2108,7 @@ class Running {
         if (!due(created.nextPollAt) && !due(created.nextConnectAt)) return;
         if (due(created.nextPollAt)) this.poll(created);
         if (due(created.nextConnectAt)) this.connect(created);
-        this.changed();
+        this.notify();
       });
     }
     return state;
@@ -1332,9 +2119,15 @@ class Running {
     return this.order;
   }
 
+  /** Invalidate tracked reads for data or status changes without advancing a kept-value revision or recording a world report. */
   private bumpSource(state: SourceState): void {
     state.version += 1;
     this.touched();
+  }
+
+  /** Explicit data effects invalidate reads without claiming a new world report. */
+  private sourceInput(state: SourceState): void {
+    this.bumpSource(state);
   }
 
   // ------------------------------------------------------------ UI state
@@ -1380,6 +2173,7 @@ class Running {
       if (run.finishedAt !== undefined && run.finishedAt <= fetchedFrom) this.dropOverlays(run, state.source);
     }
     state.value = value;
+    this.reported(state);
     state.stale = false;
     state.missingSecret = undefined;
     this.bumpSource(state);
@@ -1395,7 +2189,7 @@ class Running {
           laid.splice(laid.indexOf(overlay), 1);
           if (laid.length === 0) this.overlays.delete(overlay.source);
         }
-        this.bumpSource(this.sourceState(overlay.source));
+        this.sourceInput(this.sourceState(overlay.source));
       }
     }
     this.release(run);
@@ -1423,6 +2217,7 @@ class Running {
     if (!state.everConnected) {
       state.everConnected = true;
       state.value = [];
+      this.reported(state);
     }
     state.stale = false;
     this.bumpSource(state);
@@ -1464,14 +2259,14 @@ class Running {
           this.logRecovery(state);
           this.takeReport(state, data, startedAt);
         }
-        this.changed();
+        this.notify();
       },
       (error: unknown) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
-        this.changed();
+        this.notify();
       },
     );
   }
@@ -1513,7 +2308,7 @@ class Running {
       if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
-      this.changed();
+      this.notify();
     };
     this.world
       .connect(state.source as Feed<unknown>, {
@@ -1522,7 +2317,7 @@ class Running {
             state.backoffMs = 1_000;
             this.logRecovery(state);
             this.receive(state, event);
-            this.changed();
+            this.notify();
           }
         },
         signal: controller.signal,
@@ -1709,7 +2504,7 @@ class Running {
       if (hold === undefined) continue;
       const before = state.value;
       void this.keepValue(state, next);
-      const takeBack: TakeBack = { state, before, writesAt: hold.writes };
+      const takeBack: TakeBack = { state, before, written: next };
       run.takeBacks.push(takeBack);
       hold.takeBacks.add(takeBack);
     }
@@ -1720,7 +2515,7 @@ class Running {
       const laid = this.overlays.get(source) ?? [];
       laid.push(overlay);
       this.overlays.set(source, laid);
-      this.bumpSource(this.sourceState(source));
+      this.sourceInput(this.sourceState(source));
     }
     this.held.add(run);
     this.perform(run, payload, hasPayload);
@@ -1757,18 +2552,30 @@ class Running {
   private load(state: SourceState): void {
     const hold = state.kept;
     if (hold === undefined) return;
+    // Retry authority applies equally to reaction reads, replug and explicit
+    // kept-data operations. A closed store cannot be bypassed by another path.
+    if (hold.status === "unreadable" && this.world.canRetryLoad?.() === false) return;
     hold.status = "loading";
     const loaded = (json: unknown) => {
+      this.reported(state);
       hold.status = "loaded";
+      hold.recovering = true;
+      const revision: KeptRevision = { lineage: hold.lineage, revision: 0 };
+      hold.current = revision;
+      hold.loadedRevision = revision;
+      hold.saved = revision;
       if (json === undefined) state.value = hold.internals.initial;
       else {
         const read = readKept(hold.internals.schema, json);
         if ("data" in read) state.value = read.data;
         else {
           state.value = hold.internals.initial;
+          hold.reset = true;
+          hold.saved = undefined;
           this.log(`${state.source.name}: what was kept does not fit its shape (${read.violations.join("; ")}); starting from its initial value`);
         }
       }
+      this.bindKept(state);
       if (hold.readFailure !== undefined) {
         hold.readFailure = undefined;
         if (hold.saveFailure === undefined) this.logRecovery(state);
@@ -1780,12 +2587,23 @@ class Running {
       hold.readFailure = error instanceof Error ? error.message : String(error);
       this.logFailure(state, `could not be read: ${hold.readFailure}`);
     };
-    const settled = () => {
+    const settled = (succeeded: boolean) => {
       this.bumpSource(state);
       for (const waiting of hold.waiting.splice(0)) waiting();
       if (this.stopped) return;
       this.startWaitingPresses();
-      this.changed();
+      try { this.notify(); }
+      finally {
+        if (succeeded) {
+          hold.recovering = false;
+          // A carried comparison still depends on this boundary even when its
+          // latest branch no longer reads the source. Invalidate it once.
+          for (const entry of this.reactions) {
+            if (entry.inherited?.kept.some(dependency => dependency.name === state.source.name) === true) entry.tracked = undefined;
+          }
+        }
+      }
+      if (succeeded) this.notify();
     };
     let asked: Promise<unknown>;
     try {
@@ -1794,8 +2612,8 @@ class Running {
       asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
     asked.then(
-      (json) => { loaded(json); settled(); },
-      (error: unknown) => { failed(error); settled(); },
+      (json) => { loaded(json); settled(true); },
+      (error: unknown) => { failed(error); settled(false); },
     );
   }
 
@@ -1806,7 +2624,7 @@ class Running {
    */
   private whenLoaded(state: SourceState, then: () => void): void {
     const hold = state.kept;
-    if (hold === undefined || hold.status === "loaded") {
+    if (hold === undefined || hold.status === "loaded" || (hold.status === "unreadable" && this.world.canRetryLoad?.() === false)) {
       then();
       return;
     }
@@ -1828,8 +2646,8 @@ class Running {
     } catch (error) {
       return { refused: error instanceof Error ? error.message : String(error) };
     }
-    const violations = state.kept === undefined ? [] : schemaViolations(state.kept.internals.schema, next);
-    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: next };
+    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next);
+    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: normalizeKept(next) };
   }
 
   /** What a kept source holds, once loaded: a run's and a fetch's `read`. */
@@ -1906,7 +2724,7 @@ class Running {
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(resolve);
-      if (!this.stopped) this.changed();
+      if (!this.stopped) this.notify();
     };
     const early = ended(false);
     if (early !== undefined) {
@@ -1924,8 +2742,15 @@ class Running {
   /** Hold a kept source's new value and save it; a write. Resolves once the save that covers it has settled. */
   private keepValue(state: SourceState, value: unknown): Promise<void> {
     state.value = value;
-    if (state.kept !== undefined) state.kept.writes += 1;
-    this.bumpSource(state);
+    if (state.kept !== undefined) {
+      const hold = state.kept;
+      // Bind the accepted value to its revision before invalidating reads or
+      // beginning its save. Field restoration uses values, never this counter.
+      hold.writes += 1;
+      hold.current = { lineage: hold.lineage, revision: hold.writes };
+      if (!this.committed) hold.applied.push(hold.current);
+    }
+    this.sourceInput(state);
     return this.save(state);
   }
 
@@ -1954,6 +2779,8 @@ class Running {
     if (hold === undefined || round === undefined) return;
     hold.queued = undefined;
     hold.saving = true;
+    // Capture the operation with its serialized value, before any later write.
+    const revision = hold.current;
     let saving: Promise<void>;
     try {
       saving = this.world.keep(hold.internals.source, keptJson(state.value));
@@ -1963,6 +2790,7 @@ class Running {
     saving
       .then(
         () => {
+          hold.saved = this.keptRevision(revision);
           if (hold.saveFailure === undefined) return;
           hold.saveFailure = undefined;
           if (hold.readFailure === undefined) this.logRecovery(state);
@@ -1977,11 +2805,11 @@ class Running {
         this.bumpSource(state);
         round.settle();
         if (hold.queued !== undefined) this.saveNext(state);
-        if (!this.stopped) this.changed();
+        if (!this.stopped) this.notify();
       }, () => undefined);
   }
 
-  /** A run failed or was superseded: take back each change its press wrote, unless something else wrote that kept source since. */
+  /** A run failed or was superseded: restore only its changed fields that still equal what it wrote. */
   private takeBack(run: Run): void {
     const writes = this.takeBackWrites([run]);
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
@@ -1990,19 +2818,29 @@ class Running {
 
   /**
    * The writes that taking back these runs, in turn, would make, without
-   * making them: each run's change to a kept source goes back to the value
-   * from before its press when nothing else has written that kept source
-   * since. Each write it plans counts as one, as `keepValue` counts it.
+   * making them. A plain record's changed top-level fields return to their
+   * values before the press only while they still deeply equal what it
+   * wrote. Nested values are indivisible. Other fields retain their current
+   * values. Admitted kept values are plain records with independent
+   * top-level fields.
+   *
+   * Every planned write supplies the value for the next
+   * run, matching successive `takeBack` calls during exclusive supersession.
+   * Preflight must see the same data that actual supersession will keep.
    */
   private takeBackWrites(runs: readonly Run[]): readonly { readonly state: SourceState; readonly value: unknown }[] {
-    const writes = new Map<SourceState, number>();
+    const after = new Map<SourceState, Readonly<Record<string, unknown>>>();
     const planned: { readonly state: SourceState; readonly value: unknown }[] = [];
     for (const run of runs) {
-      for (const { state, before, writesAt } of run.takeBacks) {
-        const count = writes.get(state) ?? state.kept?.writes;
-        if (count !== writesAt) continue;
-        planned.push({ state, value: before });
-        writes.set(state, count + 1);
+      for (const { state, before, written } of run.takeBacks) {
+        const current = after.get(state) ?? state.value;
+        // SourceState also serves fetched data. Kept initialization, load
+        // and write admission guarantee these generic values are records.
+        if (!isPlainRecord(before) || !isPlainRecord(written) || !isPlainRecord(current)) throw new TypeError("Kept-source data must be a plain object.");
+        const value = restoreFields(before, written, current);
+        if (value === undefined) continue;
+        planned.push({ state, value });
+        after.set(state, value);
       }
     }
     return planned;
@@ -2058,19 +2896,21 @@ class Running {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.changed(); return; }
+          if (run.status !== "open") { this.notify(); return; }
           this.finishRun(run);
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
+          // Follow-ons belong to the work already admitted, just like its
+          // returned effects. Retirement gates new automatic entries only.
           this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
-          this.changed();
+          this.notify();
         },
         (error: unknown) => {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.changed(); return; }
+          if (run.status !== "open") { this.notify(); return; }
           this.failRunWith(run, error instanceof Error ? error.message : String(error));
-          this.changed();
+          this.notify();
         },
       );
   }
@@ -2091,6 +2931,7 @@ class Running {
       this.log(`${claimedAs}: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
+    if (!this.committed && effects.length > 0) this.log(`${claimedAs}: performing requested effects while the deck is uncommitted`);
     try {
       this.performAdmitted(admitted);
     } catch (error) {
@@ -2575,6 +3416,9 @@ class Running {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the face's getters read the running deck
     const self = this;
     return {
+      commit: (history) => { self.commit(history); },
+      commitWithoutHistory: (cause) => { self.commitWithoutHistory(cause); },
+      retire: () => self.retire(),
       get clock() {
         return new Date(self.clock);
       },
@@ -2591,18 +3435,18 @@ class Running {
       get stripLayer() {
         return self.shown(self.layerTree());
       },
-      keyDown: (row, column) => { self.keyDown(row, column); },
-      keyUp: (row, column) => { self.keyUp(row, column); },
-      dialDown: (number) => { self.dialDown(number); },
-      dialUp: (number) => { self.dialUp(number); },
-      dialTurn: (number, ticks) => { self.dialTurn(number, ticks); },
-      touch: (slice) => { self.touch(slice); },
-      pageShown: (name) => { self.pageShown(name); },
+      keyDown: (row, column) => { self.event(() => { self.keyDown(row, column); }); },
+      keyUp: (row, column) => { self.event(() => { self.keyUp(row, column); }); },
+      dialDown: (number) => { self.event(() => { self.dialDown(number); }); },
+      dialUp: (number) => { self.event(() => { self.dialUp(number); }); },
+      dialTurn: (number, ticks) => { self.event(() => { self.dialTurn(number, ticks); }); },
+      touch: (slice) => { self.event(() => { self.touch(slice); }); },
+      pageShown: (name) => { self.event(() => { self.pageShown(name); }); },
       read: (source) => {
         if (self.stopped) throw new Error("The deck has stopped, so it reads nothing.");
         return self.view(undefined).data(source);
       },
-      perform: (effects) => { self.performEffects(effectsOf(effects), "the mount's perform"); },
+      perform: (effects) => { self.event(() => { self.performEffects(effectsOf(effects), "the mount's perform"); }); },
       appeared: (control) => {
         const id = controlId(control);
         self.hidden.delete(id);
@@ -2611,11 +3455,14 @@ class Running {
       disappeared: (control) => {
         self.hidden.add(controlId(control));
       },
-      replugged: () => { self.replugged(); },
-      advanceTo: (moment) => { self.advanceTo(moment); },
+      replugged: () => { self.event(() => { self.replugged(); }); },
+      advanceTo: (moment) => { self.event(() => { self.advanceTo(moment); }, undefined, false); },
       nextDue: () => {
         const next = earliest(self.nextDue(), self.nextAnimationStart());
-        return next === undefined ? undefined : new Date(next);
+        // Dates store whole milliseconds. Round fractional wake-ups upward
+        // and keep the result strictly after the clock even when epoch-scale
+        // floating-point precision has erased a positive remainder.
+        return next === undefined ? undefined : new Date(Math.max(self.clock + 1, Math.ceil(next)));
       },
       nextFetch: (source) => {
         const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;

@@ -388,3 +388,142 @@ keys. These forms change no other admission or observation criteria.
 
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
+
+### Instrument change: 2026-11-13 — motion timing
+
+deck-kit's `the-model` now teaches that up to 33 moving controls draw at
+16 frames a second, while above that limit every moving picture moves on the
+beat. The subject's timing guidance now reflects the runtime. Grading, reader
+material, questions, denominators and historical results are unchanged; no run
+accompanies this change.
+
+### Instrument change: 2026-11-14 — kept sources and field restoration
+
+Deck-kit explains why kept values must survive a JSON save and read, using
+plain objects, record lists, scalars and Dates of the source's shape. It
+names class instances, getters and missing list items as refusals, and
+points to the installed declarations for the complete data rules. Unfit
+starting data supplied with `serving` uses `initial` and logs why.
+
+The end/annotation example explains restoration of changed top-level
+fields, whole nested values and the equal-value limit. Actions that can
+set the same field share an exclusive group when a later press replaces
+the earlier run; annotation stays outside. That decision comes before
+choosing flat fields or a nested value. The focus example's group protects
+its flat fields; nesting keeps a fact together when other actions remain
+independent, at the cost of leaving it unchanged by a take-back if any
+part was changed later. The action context includes kept-source `read`
+and `write`. Entries already on main and prior results are unchanged.
+
+### Instrument change: 2026-11-14 — text choices and scrolling pictures
+
+`draw-a-key` teaches `scroll` on `Words` for a key and `Lines` for a slice.
+A key's title area determines the choice: the usual still block, a smaller
+`maxLines` block whose visible prefix is sufficient, or one scrolling line
+that eventually exposes every word. Slice guidance separately chooses
+between fitted/cut entries and full text made readable through motion.
+For positioned SVG, it teaches `cutLine` and disclosure of cuts when a
+prefix suffices; otherwise a full-width scrolling part can show every word.
+If that layout does not fit, the choice goes back to the user and the
+framework limitation is reported to the orchestrating agent.
+The scroll size is defined as a width-fitting font floor before use;
+width floors are 32, 20 and 14 px for the key sizes and 20 px for a slice,
+whose height can require a smaller shared size. A key label stays fitted
+and never scrolls. Fitting text stays still.
+
+The parts move at 2.5 font sizes a second, round travel to the beat, and
+hold each end for a 1.5-second `dwell`. Lines on a slice move and rest
+independently. A slice sends no new scrolling images only while all its
+moving lines are at rest, unless another change needs a picture. Motion
+uses the deck clock's zero, so changed text can begin partway through its
+cycle. The animation guidance explains `dwell` within the period and the
+end changes when no travel remains.
+
+Whitespace guidance uses `"A\nB"` becoming `"A B"` in the drawing and
+projection, and explains projection trimming at the edges. Tests compare
+whole `Words`/`Lines` pictures and project complete text plus declared
+motion; they need not repeat the part's calculated period. The fitted key
+label makes a key's motion claim specific to its title. A slice projection
+exposes its first animation, so its test proves some line moves without
+identifying every moving line. The example also checks the key's stable
+declaration after time advances. `build-a-key` links to this guidance.
+The three excerpts remain compiled and verbatim-checked.
+
+This entry describes the teaching available after run 033. No study or
+new score accompanies it; earlier entries, frozen inputs and results stay
+unchanged. Font appearance, reading speed and rests still need the separate
+device check.
+
+### Instrument change: 2026-11-12 — reactions on entering a state
+
+Deck-kit now teaches deck-wide reactions, with one path for entries from
+presses, data and the clock. The compiled mic example and its tests show one
+chime on entry, no chime for a state found at startup, and no repeat on
+replug. Teaching distinguishes an entry from derived UI, explains source
+starting points and failures, and asks whether the work must happen while
+the deck is down. Reactions live beside controls and are listed on the deck.
+
+This changes the authoring instruction set for later runs. Later results
+are not directly comparable with earlier baselines. Existing entries,
+historical evidence and grading denominators remain intact; no study is
+run or rescored here.
+
+The reaction guidance also distinguishes an off entry from an undo, defines
+clock movement on waking and in tests, and states the next step for work
+that must happen while the deck is down: record the unmet requirement and
+do not build it as a reaction. Placement, page changes and the unplug test
+have one explanation in the model guidance. Feed events are distinguished
+from polled and kept sources' first successful reports.
+
+### Instrument change: 2026-11-13 — reaction continuity and reader coverage
+
+The reaction instructions now explain stable distinct names, changes to a read
+or its captured definitions, and captures that require a fresh start on every
+push. Factory parameters and duplicate default names have explicit rules. UI
+state and page choices can restart even when an item carries on, including a
+Done dismissal. The placement default is one reaction file; a key-owned
+constant is the reason to keep it with that key instead.
+
+The designer's hand-back includes requirements that a reaction cannot meet
+while the deck is down. Missing reaction data or actions go to the curator
+through the existing handoff, as they do for a press. The reader's map now
+includes reaction definitions and the deck's list, and predictions include
+entry order after an interaction. Its read-only permissions stay the same.
+These instruction changes apply to later runs; prior evidence, grades and
+all earlier instrument entries remain intact.
+
+### Instrument change: 2026-11-14 — reaction checks and continuity requirements
+
+The reaction instructions now map checks to test-deck calls and expected action
+or log records. A new start is used for fresh memory; it is not presented as a
+push check. Reads of local UI or the page have a concrete reset example and a
+hand-back rule for requirements that depend on keeping a dismissal through an
+edit. Names are described as identity for a push, and factory defaults refer to
+the reaction expression inside the factory.
+
+The designer uses the model's question about whether work is required even if
+the deck was down when the state began. This supersedes the shorter “while the
+deck is down” wording in the preceding entry: the question concerns an entry
+missed during time away, not executing code while the deck is absent. The
+reader's rule map includes when reactions enter. Earlier entries and evidence
+are preserved; this instruction change applies to later runs.
+
+
+### Instrument change: 2026-11-14 — feed starts and observed polling checks
+
+The preceding checklist rewrite omitted the feed starting-point rule and the
+fresh-start log line; its description did not record those removals. The
+2026-11-12 entry's feed distinction therefore did not describe that interim
+teaching. Both are restored: a feed begins empty at connection and its first
+event can enter, including after an initial connection failure; a fresh start
+uses the current item as a starting point and logs its reason, with a risk of
+a missed or repeated entry near a push.
+
+Polling checks now advance to the next fetch after each served answer or
+failure. The executable mic-chime checks exercise an unchanged second report,
+recovery, startup failure and a first feed event. The no-repeat check rejects
+a reaction whose live item differs on every report. The naming advice leads
+with a unique stable name and fixed module declarations, and the designer
+locates the model skill through the plugin root. Wake behavior is conditional
+on a surviving worker; device sleep remains an observation to make. Earlier
+instrument entries and study evidence retain their original bytes.

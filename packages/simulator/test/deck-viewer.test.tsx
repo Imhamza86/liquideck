@@ -29,9 +29,9 @@
  * @see https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events — the pointer events the viewer listens for
  * @see https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key — the key names it reads
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, dial, key, liveWorld, page, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
 
@@ -201,14 +201,17 @@ function fakeTime() {
   };
   return {
     now: () => now,
-    setTimer: (fire: () => void, ms: number): (() => void) => {
-      order += 1;
-      const timer = { at: now + ms, order, fire };
-      timers.push(timer);
-      return () => {
-        const index = timers.indexOf(timer);
-        if (index !== -1) timers.splice(index, 1);
-      };
+    timer: {
+      elapsed: () => now,
+      schedule(fire: () => void, ms: number): () => void {
+        order += 1;
+        const waiting = { at: now + ms, order, fire };
+        timers.push(waiting);
+        return () => {
+          const index = timers.indexOf(waiting);
+          if (index !== -1) timers.splice(index, 1);
+        };
+      },
     },
     /** How far off each pending timer is, in ms. */
     delays: () => timers.map((timer) => timer.at - now),
@@ -264,7 +267,7 @@ function shown(deck: Deck, width = 1600, world: World = nowhere) {
   const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
     world,
     now: time.now,
-    setTimer: time.setTimer,
+    timer: time.timer,
     log: (line) => { logged.push(line); },
   });
   const elements = root.all();
@@ -311,6 +314,37 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
+  it("reacts on entry but takes the same active data as a starting point after reload", async () => {
+    const requests: string[] = [];
+    let on = false;
+    const source = defineSource({ name: "mode", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on }) });
+    const mode = state({ initial: false, on: { toggle: (value: boolean) => !value } });
+    const { light } = defineActions({ light: action(() => undefined) });
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("home", [at(0, 0, key({ show: () => null, tap: mode.toggle() }))])],
+      reactions: [reaction({ read: (view) => {
+        const data = view.data(source).value;
+        return view.state(mode) || data?.on ? "on" : undefined;
+      }, enter: light() })],
+    });
+    const world: World = {
+      ...nowhere,
+      fetch: () => Promise.resolve({ on }),
+      perform: (request) => { requests.push(request.action); on = true; return Promise.resolve(undefined); },
+    };
+    const first = installed(deck, undefined, world);
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    first.press(first.key(0, 0));
+    expect(requests).toEqual(["light"]);
+    first.viewer.stop();
+    const reload = installed(deck, undefined, world);
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    reload.time.flush();
+    expect(requests).toEqual(["light"]);
+    reload.viewer.stop();
+  });
+
   it("installs as the device does, with no wait: until the device is on the first page nothing is drawn or pressed, then every control is drawn", () => {
     const { time, key: keyAt, slice, devicePage, press } = shown(twoPages());
     expect(keyAt(0, 0).style["backgroundImage"]).toBeUndefined();
@@ -476,12 +510,14 @@ describe("the deck viewer", () => {
     const moving = installed(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(1, 1, spinning)])] }));
     const first = moving.time.delays()[0];
     if (first === undefined) throw new Error("Animation must schedule a draw");
-    // A complete physical frame may delay the first animation tick, but it
-    // must fit within the same beat that bounds every full device frame.
-    expect(first).toBeGreaterThanOrEqual(FRAME_MS);
+    // The physical install frame has 36 keys and six slices: its 42 images
+    // consume ceil(42 / 540 * 1000) = 78 ms. Motion then returns to the
+    // clock's next frame at 125 ms, rather than adding 62.5 ms of drift.
+    const physicalFrameMs = Math.ceil(42 * 1000 / IMAGES_PER_SECOND);
+    expect(first).toBe(physicalFrameMs);
     expect(first).toBeLessThanOrEqual(BEAT_MS);
     moving.time.advance(first);
-    expect(moving.time.delays()).toEqual([FRAME_MS]);
+    expect(moving.time.delays()).toEqual([2 * FRAME_MS - physicalFrameMs]);
     const still = installed(twoPages());
     expect(still.time.delays()).toEqual([]);
   });
@@ -615,4 +651,38 @@ describe("the deck viewer in a window narrower than the device", () => {
     viewer.stop();
     expect(doc.resizeListeners()).toBe(0);
   });
+});
+
+/** The viewer's native timer uses the same elapsed clock for scheduling and budget debt. */
+it("paces the viewer's production default in monotonic milliseconds through a wall-clock step", () => {
+  let viewer: ReturnType<typeof mountDeckViewer> | undefined;
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    vi.setSystemTime(1800000000000);
+    const doc = new FakeDocument();
+    doc.documentElement.clientWidth = 1600;
+    const root = doc.createElement("main");
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, counterKey())])] });
+    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { world: nowhere });
+    const control = root.all().find(e => e.dataset["row"] === "0" && e.dataset["column"] === "0");
+    if (control === undefined) throw new Error("The counter key must exist before installation");
+    let firstFrameAt: number | undefined;
+    let picture: string | undefined;
+    // Observe the first picture's time so nested native timeout rounding
+    // does not become a guessed install timestamp in the budget assertion.
+    Object.defineProperty(control.style, "backgroundImage", {
+      get: () => picture,
+      set(value: string) { picture = value; firstFrameAt ??= performance.now(); },
+    });
+    vi.advanceTimersByTime(10);
+    if (firstFrameAt === undefined) throw new Error("The install must draw the counter");
+    expect(textOn(control)).toBe("0");
+    vi.advanceTimersByTime(firstFrameAt + 20 - performance.now());
+    vi.setSystemTime(Date.now() + 5000);
+    control.fire("pointerdown", { pointerId: 7 }); control.fire("pointerup", { pointerId: 7 });
+    vi.advanceTimersByTime(57);
+    expect(textOn(control)).toBe("0");
+    vi.advanceTimersByTime(1);
+    expect(textOn(control)).toBe("1");
+  } finally { viewer?.stop(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });

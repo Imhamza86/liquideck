@@ -10,13 +10,14 @@
  *   snap it already; snapping again changes nothing).
  * - **Periodic** (`period`): it runs from its first end to its second and
  *   back once a period, counted from `start`, or from the clock's zero when
- *   there is none. Before `start` it holds its first end.
+ *   there is none. Before `start` it holds its first end. `dwell` holds each
+ *   end within the period; only the remaining travel is eased and moving.
  * - **One-shot** (`duration`): it holds its first end until `start`, moves
  *   over `duration`, then holds its second end. With no `start` it never
  *   starts.
  * - With neither, it holds its first end.
  */
-import { snapToBeat } from "../clock.js";
+import { FRAME_MS, snapToBeat } from "../clock.js";
 import type { AnimateNode, Easing, Node } from "./tree.js";
 
 /**
@@ -39,6 +40,22 @@ const EASINGS: Readonly<Record<Easing, (t: number) => number>> = {
 };
 
 /**
+ * The hold within each half of a positive period. Invalid holds count as
+ * zero; a hold consuming the half leaves a jump between the two ends.
+ * This rule is shared by posing and waking so a sleeping surface cannot
+ * miss either resumed travel or a jump with no travel.
+ *
+ * @param node - The periodic animation.
+ * @returns Its finite, non-negative hold, at most half its period.
+ */
+function dwellOf(node: AnimateNode): number {
+  const dwell = node.dwell ?? 0;
+  return Number.isFinite(dwell) && dwell > 0
+    ? Math.min(dwell, (node.period ?? 0) / 2)
+    : 0;
+}
+
+/**
  * Where an animation is at a moment.
  *
  * @param node - The `animate` node.
@@ -52,8 +69,24 @@ export function progressAt(node: AnimateNode, now: Date): Progress {
   if (node.period !== undefined && node.period > 0) {
     const origin = start ?? 0;
     if (time < origin) return { at: 0, moving: false };
-    const phase = ((time - origin) % node.period) / node.period;
-    return { at: ease(phase < 0.5 ? phase * 2 : 2 - phase * 2), moving: true };
+    const phase = (time - origin) % node.period;
+    const half = node.period / 2;
+    const dwell = dwellOf(node);
+    if (phase < dwell) {
+      return { at: 0, moving: false };
+    }
+    if (phase >= half && phase < half + dwell) {
+      return { at: 1, moving: false };
+    }
+    const travel = half - dwell;
+    return {
+      at: ease(
+        phase < half
+          ? (phase - dwell) / travel
+          : (node.period - phase) / travel,
+      ),
+      moving: true,
+    };
   }
   if (node.duration !== undefined && start !== undefined) {
     if (time < start) return { at: 0, moving: false };
@@ -78,22 +111,56 @@ export function isMoving(tree: Node | null, now: Date): boolean {
 }
 
 /**
- * The earliest moment after `now` at which an animation in a tree that is
- * holding an end starts: a one-shot at its `start` (a zero-length one jumps
- * to its second end there, so it starts too), a periodic one with a `start`
- * still ahead at that `start`. An animation already under way, or one that
- * never starts, has no such moment.
+ * The earliest moment after `now` when an animation holding an end needs
+ * drawing: a one-shot's start (including a zero-length jump), a periodic
+ * animation's first travel, or the end of either dwell. A dwell filling
+ * each half still wakes for its jumps, though it never moves. An
+ * animation already moving, or one that never starts, has no such moment.
+ * Periodic dwell wake-ups round up to the frame grid, so even sub-frame
+ * dwell periods cannot exceed the animation rate. Starts without a dwell
+ * retain their snapped or exact moment, including one-shot starts.
  *
  * @param tree - A finished tree, or `null`.
  * @param now - The deck clock.
- * @returns The moment, in milliseconds since the epoch, or `undefined` when no animation in the tree starts moving later.
+ * @returns The moment in milliseconds since the epoch, or `undefined` when no held animation needs drawing later.
  */
-export function nextMotionStart(tree: Node | null, now: Date): number | undefined {
+export function nextMotionStart(
+  tree: Node | null,
+  now: Date,
+): number | undefined {
   if (tree === null) return undefined;
   let next: number | undefined;
-  if (tree.type === "animate" && tree.start !== undefined && (tree.period !== undefined && tree.period > 0 ? true : tree.duration !== undefined)) {
-    const start = snapToBeat(tree.start).getTime();
-    if (start > now.getTime()) next = start;
+  if (tree.type === "animate") {
+    const time = now.getTime();
+    const start =
+      tree.start === undefined ? undefined : snapToBeat(tree.start).getTime();
+    if (tree.period !== undefined && tree.period > 0) {
+      const origin = start ?? 0;
+      const dwell = dwellOf(tree);
+      // Round the remaining wait before adding the epoch. A tiny positive
+      // remainder can otherwise disappear at epoch-scale precision and
+      // re-arm the surface at the same clock moment forever.
+      if (time < origin) {
+        next = time + Math.max(1, Math.ceil((origin - time) + dwell));
+      } else if (dwell > 0) {
+        const phase = (time - origin) % tree.period;
+        const half = tree.period / 2;
+        if (phase < dwell) {
+          next = time + Math.max(1, Math.ceil(dwell - phase));
+        } else if (phase >= half && phase < half + dwell) {
+          next = time + Math.max(1, Math.ceil((half - phase) + dwell));
+        }
+      }
+      // Cap only this node's periodic dwell wake-up. A child's exact
+      // start must keep its own moment when the tree chooses the earliest.
+      if (next !== undefined && dwell > 0) next = Math.ceil(next / FRAME_MS) * FRAME_MS;
+    } else if (
+      tree.duration !== undefined &&
+      start !== undefined &&
+      start > time
+    ) {
+      next = start;
+    }
   }
   for (const child of tree.children ?? []) {
     if (typeof child === "string") continue;

@@ -1,15 +1,22 @@
 # Kept sources: world data the deck keeps itself
 
-**Proposal, 2026-11-10; design only.** [The source-plumbing research](source-plumbing.md#r-deck-owned-records-44-source-lines-80-with-what-they-bring)
-found one gap that belongs to the framework: storage for the part of the world
-only the deck knows about. Its recommendation was a framework-kept "record",
-declared with a name, a shape and a starting value; read through `view.data`
-like a source; changed by an action whose expected change and write are one
-statement; kept across a replug and a plugin restart; held in memory by the
-test deck. This document designs that concept so an implementation ticket can
-follow without more product questions. Nothing here is accepted. The proposed
-API is collected in [its own section](#9-proposed-public-api) and goes to the
-product lead, then API review, before any ticket.
+**Design rationale and implementation notes, begun 2026-11-10.**
+[The source-plumbing research](source-plumbing.md#r-deck-owned-records-44-source-lines-80-with-what-they-bring)
+identified world data that only the deck can keep. A kept source gives that
+data a name, a shape and an initial value, reads it through `view.data`,
+and saves action changes across a restart.
+
+Sections 1–2 explain the implemented concept and its naming rationale.
+Sections 3–7 cover storage, writes, failure, shape checks and the test deck;
+they retain original sketches where paragraphs marked **As built** explain
+the implementation's different behaviour. The field take-back in §4 is
+built; the alternative change record weighed there is not. Section 8 is a
+proposed rewrite of the example deck's records, not a delivered deck.
+Section 9 retains the original API sketch, with the current `patch` comment
+identified separately; installed declarations describe the current API.
+Section 10 retains product choices and the separate owed-work proposal.
+Implemented behaviour is evidence for review, not approval of every design
+alternative or remaining proposal in this document.
 
 The short answer:
 
@@ -30,7 +37,7 @@ The short answer:
   back if the run fails or is superseded before writing the kept source
   itself. A run writes mid-run, with values only it knows, through its
   context's `write`, and reads through `read`.
-- **All six of 032's records fit** with no loss of power. What stays in deck
+- **All six of 032's records fit**, with an equal-write limitation for Do Not Disturb (§8). What stays in deck
   code is checking the world: is the `caffeinate` pid alive, has the sun loop
   ticked lately, did Do Not Disturb really turn on.
 
@@ -43,7 +50,7 @@ The short answer:
 | The current surface | `packages/core/etc/core.api.md` (`Source`, `Feed`, `Reading`, `ActionOptions.expect`, `RunContext`, `FetchContext`, `World`), `packages/testing/etc/testing.api.md` (`TestDeck`, `serving`) |
 | How expected changes behave today | `packages/core/src/runtime.ts` (module comment; `supersede`, `failRunWith`, `dropOverlays`) |
 | Where the plugin keeps things today | `packages/plugin/src/live/live-folder.ts`, `build-deck.ts`, `shell.ts`, `pack/pack-deck.ts`; `packages/secrets/src/user-secrets.ts` |
-| The 032 deck's records, read-only | the operator's `scratch/reports/whole-deck-032-evidence/project/src/sources/{system,focus,govee,mac,audio}.ts` and `test/{world,focus.test,govee.test,audio.test}.tsx` |
+| The example deck's six records | Run 032 source and test archive is not published in this revision; the §8 sketches and runtime tests can be inspected here |
 
 ## 1. The name
 
@@ -53,14 +60,14 @@ fetching it. The BRIEF already draws that line in the opposite direction: data
 "comes back after a replug, fetched again rather than held". So the name should
 say *source* (what a key reads) and *kept* (how it differs).
 
-**Proposed: kept source.** `defineKeptSource({ name, shape, initial })` makes
+**Public name: kept source.** `defineKeptSource({ name, shape, initial })` makes
 a `KeptSource<Data>`, which is a `Source<Data>`. In prose: "the focus timer is
 a kept source", "what is kept for `focus`".
 
 | Name weighed | Why it lost |
 | --- | --- |
 | record (`defineRecord`, `Record<Data>`) | It shadows TypeScript's global `Record`, which every deck uses (`Readonly<Record<Secret, string>>` is in core's own surface), so `import { Record }` would break code. It also collides with the test deck's *recording* world and the prose "records each run". |
-| store | The model says "there is no global store", and "store" was kept out of the model because it suggests one place for all business data. Here each concern gets its own shape. It also collides with `SecretStore` and with the verb on keys ("store goveeApiKey"). An agent who knows Redux would put UI state in it. |
+| store | The model says "there is no global store", and "store" was kept out of the model because it suggests one place for all business data. Here each concern gets its own shape. It also collides with `SecretStore` and with the verb on keys ("store goveeApiKey"). Its Redux meaning also invites putting UI state in it. |
 | state, persistent state | It is data, not UI state. Calling it state blurs the line the model is built on: UI state never owes the world anything, and this data is exactly what the deck owes the world. |
 | memory, remembered | The BRIEF uses "remember" for UI state ("anything else the deck must remember"). "In memory" is how the test deck holds it, which is the opposite of durable. |
 | note | Apple Notes (032 has a `newNote` action), deck projects' `notes/` folder, and "note that" in prose. |
@@ -154,8 +161,7 @@ reader never sees a partial file.
 the plugin's README name the path and format, so a shell prompt can show the
 focus timer with
 `jq -r .endsAt ~/.local/state/liquideck/my-deck/focus.json`. Other tools only
-read it. The deck reads at initial mount, or after retirement-time file hand-over on a
-push, and never watches the file, so an
+read it. The deck reads the file when it mounts and never watches it, so an
 outside write is ignored until the next restart, and the deck's next save
 overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
 
@@ -173,109 +179,39 @@ overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
 | Simulator page | Run by the page | In memory for the page's life ([question 3](#10-open-questions-for-the-product-lead)) |
 | Test deck | Recorded, never run | In memory for the test |
 
-**Push hand-over.** The candidate mounts with no file access; kept reads wait,
-so replayed controls that use kept data show loading. Processed predecessor
-detach freezes reaction history and stops new reactions, due admissions and
-continuations. A reply transfers comparison points before candidate commitment.
-Commitment remains the running acknowledgement: input/output moves to the
-successor, while the predecessor keeps the files until retirement.
+**Push hand-over.** The shell mounts the new build while the old one is still
+attached, and commits only on the new build's "running" acknowledgement.
+Before that the new worker receives no input, so it never writes. The old
+worker may still write until it is detached. So kept data has one holder at a
+time, the attached generation:
 
-1. Fence further predecessor input at commitment. Accepted ordinary work,
-   including serial queues, can settle in the remaining grace. An already-
-   dispatched due body may write without waiting before
-   release. Parked due writes stay cancelled; no new continuation or due piece
-   starts. Failure take-backs retain the ordinary fields contract.
-2. Before release, drain saves covering those accepted changes, including
-   core-queued/coalesced saves and storage operations already issued. An empty
-   open-run count alone is insufficient. The drain and work settlement share
-   one absolute **one-second deadline from the host's first detach request**,
-   as fixed in the [hand-over dependencies](due-work.md#hand-over-dependencies).
-   This is not a commitment timer.
-   Reply, commitment, new saves or later pushes do not reset it. When queues,
-   runs and covering saves settle early, retirement can finish early. A failed
-   save is reported as failure, not automatically retried or treated as kept.
-3. At the deadline, abort open work and accept no more body writes. If any core
-   or issued storage save remains unresolved, the host logs once for that
-   predecessor:
+1. The candidate reads what is kept when it mounts, so its replay draws real
+   data.
+2. At commitment, the shell detaches the predecessor, and from then on the
+   predecessor's writes are dropped and logged.
+3. The new holder reads the files again. Any value that changed since step 1
+   redraws its controls.
 
-   ```text
-   kept data: save drain reached the retirement deadline; some accepted changes may not have been saved
-   ```
+**As built, the candidate waits instead of reading twice.** A build's kept
+data starts unheld, and its reads wait until the shell hands it the files at
+commitment, after the predecessor has finished the saves it had under way.
+So only one build ever reads or writes the files, and no second read is
+needed, but a push shows loading briefly: keys that read a kept source replay
+with no value, and a press that changes one waits, `expected`, until the data
+has loaded. The predecessor's one-second grace also waits for it to let go,
+so a save it had under way finishes before it is stopped. The grace stays the
+bound: a predecessor that cannot answer, or whose save outlasts the grace, is
+stopped when it ends, which cuts that save short and can leave its temporary
+file. One blocked in a synchronous call, which stopping cannot cut short, is
+handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
+temporary file before it reads, and loads the value kept before the save.
 
-   Finish the existing bounded release/stop/termination cleanup, then hand the
-   files to the successor. The 250 ms stop acknowledgement wait, two-second
-   unresponsive-release bound and ten-second native-termination join remain
-   cleanup bounds, not extra write/drain grace. A join timeout is reported and
-   stays owned. Two seconds after an unconfirmed release request, hand over
-   under the existing release bound; the failed-worker path likewise hands over
-   after its native-termination join has waited ten seconds. Keep the join owned
-   without waiting indefinitely. If the old store's revocation cannot be
-   confirmed, the host logs:
+A refused candidate never held anything, so the running deck's kept data is
+untouched. This is the one part of the design that needs a shell change. It is
+also the one that goes wrong silently if skipped: a predecessor's last sun tick
+would be lost or overwritten.
 
-   ```text
-   kept data: previous worker did not confirm release; handing over with unconfirmed saves
-   ```
-
-   Stop routing work there and request native termination. An unreachable
-   worker may still issue or finish a save; it can overwrite a successor file.
-   Keep the whole profile's kept provenance unknown until release/termination
-   is confirmed, across subsequent pushes too, and use reaction fresh fallback.
-   The outstanding join remains owned. Confirmed release and settled saves can retain
-   provenance even if a separate native join is unconfirmed. These bounds
-   preserve availability, not proof that every old writer ceased.
-
-4. The successor holds, removes stray temporary files and loads the kept data.
-   Those reads now imply predecessor retirement; due work needs no separate
-   settlement latch or permit. Kept-dependent presses remain expected until
-   loading completes, while non-kept work and successor input/output can proceed
-   from commitment. A refused candidate never acquires the files.
-
-This preserves an accepted snooze, a failure's eligible take-back, a permitted
-completion acknowledgement and a queued save when their covering saves finish
-in time. Failure, the deadline or abrupt termination can still leave an older
-record. A successful push acknowledges replacement, not durable completion of
-every predecessor effect. Kept sources still load once rather than reading both
-before and after commitment. Serialized activations finish this hand-over before
-the next candidate can activate.
-
-**Saved revision provenance.** The [hand-over dependency
-contract](due-work.md#hand-over-dependencies) defines the counter, report, loaded-value
-binding and delivery ownership. A source this build neither successfully loaded nor wrote
-retains its inherited held/saved report unchanged, even if its read failed or remains open.
-Untouched files likewise keep their earlier storage receipt; ownership transfer alone is not
-a new revision. No inherited evidence means an explicit unknown entry, never an absent one.
-The data-only JSON file contains no reaction history or execution journal.
-
-[Reaction recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points)
-loads only through actual reads. Decide that a carried source is no longer read
-only on a complete observation: every read has completed or failed. If a kept
-load or unanswered poll blocks the evaluation, unreached carried sources remain
-pending, without an eager recovery load.
-
-Use the single reaction retry rule (#301). Its report
-scope remains an [open hand-over question](due-work.md#open-questions).
-
-A complete observation resolves an omitted source as unread, or an unavailable
-source as unknown, but neither bypasses a proven-older source's outstanding
-load/first-check boundary. For current observations with usable values, those
-holds precede the fresh baseline with no entry. Completion after a still-read
-failed source is an [open question](due-work.md#open-questions), not settled by
-the omission rule. An unread source uses its own reason; unknown provenance uses
-`its kept revision could not be established`. Reevaluate the final branch: if a
-dropped source is read again and matches, the rollback rebase can apply instead.
-The shared log forms and precedence are in the linked reaction contract.
-
-Asynchronous writes after rebasing may repeat an entry. A press's change can
-also be absorbed by the recovery baseline. The unread path can absorb the
-transition that drops a failed read, a Done press's included, even though the
-press body and save continue normally.
-
-**Historical implementation.** At `d4fa280`,
-`packages/plugin/src/live/shell.ts:845-851` starts release at commitment and
-`:955-970` hands over after issued saves while retirement proceeds alongside.
-`packages/core/src/runtime.ts:1951` can still queue a later save. The contract
-above replaces that release timing and drain coverage; it is not a claim that
-that frozen implementation already provides them.
+**Proposed retirement hand-over.** The [due-work design](due-work.md#hand-over-dependencies) proposes retaining predecessor file access through accepted work and a bounded covering-save drain before release. This is owed work; the built hand-over above does not provide that drain.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
@@ -298,20 +234,20 @@ For a kept source the deck does more than lay the change over the data:
 
 1. **At the press**, when the deck performs the action, it applies `change` to
    what is kept, holds the result and saves it, before handing the run to the
-   world. Every reader sees it at once; durability follows a successful save.
+   world. Every reader sees it at once, and it is durable from that moment.
 2. **If the run works**, nothing more happens. The change is already kept.
-3. **If the run fails or is superseded before its own write ends take-back**,
-   restore only changed top-level fields whose current values deeply equal
-   that run's expected values. Nested values restore whole. Equal later writes
-   can still be taken back; an exclusive group orders supersession before a
-   later press's write. There is no whole-value fallback. This is #347's
-   [field contract](due-work.md#field-take-back-is-retained).
-4. **Push detach is not final stop.** Failure during the remaining grace can
-   take back eligible fields and drain that save before release. The retirement
-   deadline's abort and an explicit final stop do not restore expectations just
-   to arrange retry. Late stopped-run outcomes only clean up. App quit promises
-   no callback, grace or completed restoration. What survives is what reached
-   storage, not a memory-only take-back.
+3. **If the run fails, or is superseded in an exclusive group, before it has
+   written this kept source itself**, the deck takes back each changed
+   top-level field whose current value still deeply equals what the press
+   wrote. Each is restored to its value before the press; other fields stay
+   as they are. Nested objects are compared and restored whole, and another
+   write of an equal value still allows restoration. All admitted kept
+   records follow this field rule. The
+   [kept-source contract](../kept-sources.md#when-an-action-fails) specifies
+   these comparisons for every take-back described below.
+4. **If the deck stops** (a push, a quit), nothing is taken back. The runtime
+   already ignores the outcome of runs once it has stopped
+   (`if (this.stopped) return` in `runtime.ts`). The press's change stays kept.
 
 From a key's point of view this matches the overlay rule for fetched sources:
 shown from the press, gone if the action fails. The difference is that the
@@ -326,8 +262,185 @@ flight could predate the write. A kept source has no such report in flight.
 
 This is how 032's double statements become one. `pauseFocus` and
 `cancelLightsTimer` wrote in their runs and stated the same value again in
-`expect` (`src/sources/focus.ts:98-99`, `src/sources/govee.ts:637`). Now the
+`expect` (the run 032 archive is unpublished in this revision). The in-repo
+§8 sketch shows the proposed replacement. Now the
 `expect` is the write, and the run does nothing else.
+
+### Why fields are independent, and where that stops
+
+Four rules offer different protection when another action overlaps a
+failed press:
+
+- **Compare top-level values (implemented and retained here).** Restore a
+  field the press changed while its current value still equals what the
+  press set. An independent annotation neither prevents restoring `ended`
+  nor gets erased by that restoration.
+- **Record each field's value changes.** Give a field a new runtime marker
+  only when a write changes its value. Restore it only while the marker
+  still belongs to the failed press. An annotation that leaves `ended`
+  unchanged would not advance that field's marker, so this also preserves
+  independent fields. It additionally protects a later end that followed
+  a reopen, as the trace below shows.
+- **Protect a later press by action identity.** A second `end` could block
+  the first one's take-back. Two different actions that set the same value
+  would still need a rule, and restoration would depend on action names
+  as well as the source's data.
+- **Keep whole-source restoration and split independent facts.** Giving
+  `ended` and `extra` separate kept sources lets a failed end restore
+  `ended: false` without erasing a later annotation. It also preserves a
+  later successful end. A combined key then needs two `view.data` calls,
+  and the plugin keeps two files.
+
+The difference between values and a change record is visible when `ended`
+leaves a value and later returns to it: the A-B-A case. Start at `false`,
+press `end` once and leave that run open, then let `reopen` and a second
+`end` both work. Marker numbers below label writes that actually changed
+`ended`; unchanged fields do not get a new marker.
+
+| Step | Value comparison: `ended` | Change record: `ended`, latest marker |
+| --- | --- | --- |
+| Initial | `false` | `false`, 0 |
+| First `end` sets it | `true` | `true`, 1 |
+| `reopen` sets it and works | `false` | `false`, 2 |
+| Second `end` sets it and works | `true` | `true`, 3 |
+| First `end` fails | Restored to `false`: current `true` equals its written value | Stays `true`: marker 3 differs from the first end's marker 1 |
+
+The value result is pinned by the case with an intervening reopen in
+[`take-back-fields.test.ts`](../../packages/core/test/runtime/take-back-fields.test.ts).
+It loses the later successful end even though two real changes intervened.
+A change record prevents that loss. Neither rule distinguishes two
+successive `end` presses with no reopen: the second leaves `ended: true`
+unchanged, so the first failure can still restore `false`. Both the A-B-A
+loss and this repeated-press loss matter because kept data has no fetch
+that will reconcile it with the world.
+
+A change record must also handle undoing overlapping failures. Starting
+at count 0, A sets 1 and B sets 2. If B fails first, restoring 1 must expose
+A's earlier marker again, so A can then restore 0. Counting B's take-back
+as a new change instead would leave 1 behind. This needs each pending
+field restoration to retain the prior marker as well as the prior value,
+and needs planned and actual take-backs to restore the same markers. It
+is feasible; a monotonically increasing count alone is insufficient.
+
+This design keeps value comparison. It describes restoration entirely in
+terms of the values a source holds, and reverse-order failures need no
+additional per-field history. The change record's A-B-A protection is a
+real advantage, but does not remove the need to group replacement actions:
+the repeated-end case still requires cancellation. For the timer examples,
+those actions already form one exclusive group, which prevents both cases.
+That makes the extra markers and their restoration rules unnecessary for
+these uses. Revisit the change record if a deck needs successful A-B-A
+changes preserved while the corresponding runs remain independent.
+
+Splitting the source under the old rule avoids both the suppressed retry and
+the equal-value loss in the `ended`/`extra` example: it costs another
+`view.data` call and file. The field rule instead keeps independent facts
+in one source, but asks authors to manage same-field overlap. That cost is
+real for §8’s Do Not Disturb belief too. Under whole-source restoration,
+`dndSet` is already a separate source, so an independent `setDnd` success
+prevents a failed start from restoring it. The field rule can instead undo
+that equal success. The choice favors modeling related data
+together and restoring independent fields without requiring a source per
+field, while accepting the equal-value risk. Whole-source restoration plus
+splitting remains a plausible alternative when that risk outweighs the extra
+storage and reads. It does not remove the author's need to anticipate overlap.
+Splitting requires choosing independent storage concerns; value comparison
+requires identifying actions that can set the same field and should
+replace each other's runs. Put those actions, including repeated `end` or
+`end` and `finish`, in one exclusive group. Leave `annotate`, which only
+sets `extra` and carries `ended` forward, outside it. Otherwise an annotation
+would abort `end` and take its expected change back. Field independence
+applies between runs outside a shared cancellation group.
+
+Under the [owed-work proposal](owed-work.md#failures), restoring
+`ended: false` makes the end due again. The runtime would not repeat that
+same due moment during the current run of the deck, but would try it at
+the next start. The equal-value losses can therefore repeat an end that
+already happened. The whole-source rule has the opposite failure: an
+annotation can leave a failed end marked `ended: true`, so it is not owed
+and would not be retried. The old rule also protected a successful second
+ungrouped `end`: even its equal-value write blocked the earlier take-back.
+That deck now can restore `ended: false`. This is a behaviour change for
+ungrouped actions that set the same field, not just a gain for independent
+fields. An exclusive group avoids that loss by superseding the earlier run.
+The field rule accepts the risk of repeating
+completed work rather than suppressing a failed end's retry. This is a
+consequence for proposed owed work; current kept sources do not schedule
+that retry themselves.
+
+A field restore can combine values that no single press produced. For
+independent facts that is useful. For one fact whose parts must stay
+together, there are two choices. If all actions that can set those parts
+are replacements for one another, use one exclusive group and keep the
+fields flat. This is why §8's `endsAt` and `pausedLeftMs` need no nesting:
+`startFocus`, `pauseFocus` and `resetFocus` share that group. If actions
+outside the group must remain independent while setting parts of the
+fact, nest those values so restoration treats them as a unit. A change to
+any nested part then prevents taking back the whole nested value, so the
+failed press's change to it remains. Nesting trades that
+partial persistence for avoiding a mixture produced by separate restores.
+
+That grouping protects `focus`, but not `dndSet.on`: §8's `startFocus`
+and independent `setDnd` both write it. If it starts false, start writes
+true, a separate `setDnd(true)` succeeds, and start then fails, the equal
+value is restored to false even though Do Not Disturb is on. The `mac`
+fallback can therefore report the wrong belief. Grouping the actions would
+also cancel the focus run, and nesting this single field changes nothing.
+One alternative is for both actions to write `dndSet` after their Shortcut
+succeeds, leaving `mac` optimistic at the press. A run’s own write ends its
+take-back, so a failed start cannot erase the independent success. But a
+stop after the Shortcut succeeds and before its write loses that belief.
+The sketch retains the press-time kept expectation and accepts the equal-value
+loss; the alternative deserves a decision for a deck that prefers the
+post-success gap.
+
+A list is also one top-level value. If one `logCoffee` press appends A and
+another appends B successfully, `rows` now holds both entries. It differs
+from the list the first press set, so failing that press leaves A as well
+as B. There is no per-entry restoration. Whole-source take-back had the
+same limitation. Grouping would instead cancel the earlier press, and
+splitting other fixed fields does not make entries of one growing list
+independent.
+
+### Plain kept records
+
+Every record position in kept data must be an ordinary or null-prototype
+object with enumerable string data fields, including nested records and
+list items. Lists have no missing indices, use the built-in Array prototype
+and carry no attached fields. Dates use the built-in Date prototype with
+no attached fields. `initial`, expected patches, a run's `write` and raw
+test-deck starting data are checked before any storage conversion.
+A key can observe a class through `instanceof` or a method, so silently
+flattening an instance would change the data it reads. Files load as plain
+records; preserving a class only until the next restart would also make
+take-back depend on when the deck last loaded.
+
+Accessors are refused because serialization would call them and freeze
+their result. Symbol keys, non-enumerable fields and fields attached to
+lists or Dates are refused because storage would omit them. Numeric zeros
+are normalized to positive zero when admitted: `JSON.stringify` writes
+either sign as `0`, so keys and take-back compare the value that survives
+a restart. Cycles cannot be encoded. Frozen data fields
+remain valid: their values are still ordinary data, and readonly ownership
+does not depend on storing property flags. Proxy wrappers are unsupported:
+reflection invokes their traps, and a check cannot guarantee what a later
+read will return.
+
+The test deck passes starting values to the core decoder before conversion.
+It uses the same plain-data check as writes, then revives Dates and uses
+the storage form for admitted values. A class in `serving`, or `serve`
+before the first read, therefore starts the source at `initial` and logs
+the violation; no class identity is silently discarded to make it fit.
+
+Field-level restoration is the only take-back rule. The runtime regression
+tries to seed an `Entry` class with `{ ended: true, extra: 5 }`, checks that
+the refusal is logged and nothing is saved, then performs `end` and `annotate(7)` and
+fails `end`. With or without a restart after the refused seed, the data is
+`{ ended: false, extra: 7 }` and no seed run was started. This also checks
+that a plain later annotation cannot make a class press result admissible.
+Date fields remain Dates and lists retain their elements. A take-back
+preserves the current record's null prototype, so it does not introduce
+inherited fields while restoring its own data.
 
 ### Writing mid-run
 
@@ -377,12 +490,51 @@ await write(sun, () => ({ on: true, tickedAt: at }));
   write.
 - A take-back is a write: it is ordered and saved like any other.
 
-The known edge is two non-exclusive runs that change one kept source and then
-fail in reverse order. The first failure takes back its change. The second
-then finds that something wrote since, so it leaves its own change in place,
-even though its run failed. Exclusive groups, which every 032 timer already
-uses, cannot hit this. A deck that changes one kept source from several
-non-exclusive actions can.
+The ordering edge concerns non-exclusive runs that change the same field.
+Starting at count 0, A writes 1 and B writes 2. If B fails first, it restores
+1, then A's failure restores 0: reverse-order failure takes both back. In
+forward order A finds 2 rather than the 1 it wrote and leaves it. B then
+restores 1, so a failed action's value remains. Runs changing different
+top-level fields do not interfere this way: both failures restore their
+own fields in either order. Exclusive groups, which every 032 timer already
+uses, take the earlier run back before the next press writes and avoid
+this ordering edge.
+
+### Take-back across lifetimes
+
+Each check starts at `{ ended: false, extra: 0 }`, presses `end` to set
+`ended: true`, then successfully annotates `extra: 7` while `end` stays open.
+
+| Event | Expected reading and evidence |
+| --- | --- |
+| Replug before failure | The run stays open and kept data is not reloaded. Failing `end` afterwards leaves `{ ended: false, extra: 7 }`. The core runtime test checks the reading and the unchanged load count. |
+| Push with `end` open | Stopping the predecessor takes nothing back. The successor reads `{ ended: true, extra: 7 }` from the plugin's file. The plugin test pushes a newly labelled build through the shell and waits for that build's picture and the saved file. |
+| Restart with `end` open | Stop after the annotation is saved, then mount over the same stored data. It reads `{ ended: true, extra: 7 }` with `expected: false`; stopping writes no take-back, and a late failure of the former run logs nothing. The core test checks the new load, saves and log. |
+| Restart after failure | After `end` fails, stop and mount a fresh deck over the saved data. It reads `{ ended: false, extra: 7 }`, with no expected change. The core runtime test checks a new load as well as what was kept. |
+| Reinstall after failure | Fail `end`, wait for the real plugin file to contain `{ ended: false, extra: 7 }`, stop the shell, remove its packed output and pack again under the same profile and temporary home. The fresh installation reads and shows those restored fields. |
+
+[Core runtime tests](../../packages/core/test/runtime/take-back-fields.test.ts)
+cover replug and restart, and
+[plugin lifecycle tests](../../packages/plugin/test/live/take-back-lifecycle.test.ts)
+cover push and reinstall through an emulated app and the real kept-file
+store. These checks exercise plugin storage and worker lifetimes; they do
+not establish physical replug or Stream Deck app installation behaviour.
+The push check does not establish that the predecessor's open run was
+aborted. A separate check presses `end` again in its exclusive group while
+the worker stays alive, waits for a notice from the aborted run’s abort
+branch on the next turn, and checks that `ended` stays true with no failure
+log. It establishes that the branch ran and the replacement stayed kept;
+it does not identify the rejection reason.
+
+**Device observations still owed.** A physical replug with `end` still
+open and `extra: 7` saved should leave the kept-file load count unchanged.
+Use an instrumented device test deck that logs `work loaded` on each kept-file
+load and whose controlled `end` run waits until a separate test key makes it
+fail. Compare the log count before and after replug, then press that key;
+the display should show `false 7`. This checks the replug row in
+§3. An installation through the Stream Deck app should load the restored
+`work.json` and draw the same data, checking the reinstall row. These are open lifecycle facts, separate from the software
+checks and from choosing the field restoration rule.
 
 ## 5. Staleness and failure
 
@@ -392,23 +544,13 @@ be what is kept.
 
 | Situation | `value` | `stale` | What else happens |
 | --- | --- | --- | --- |
-| Loading at mount or through push retirement and cleanup | `undefined` | `false` | A `read` waits; a press's change applies once loaded |
+| Loading, the first milliseconds after mount | `undefined` | `false` | A `read` waits; a press's change applies once loaded |
 | Never kept (no file) | `initial` | `false` | No file is written until the first write |
 | Loaded | what is kept | `false` | |
 | The file is not JSON, or its data is outside the shape | `initial` | `false` | Set aside and logged once (§6) |
 | The file cannot be read (permissions, I/O) | `undefined` | `true` | Logged once per reason; read again at each replug and before each write |
 | The last save failed (disk full, permissions) | what the deck holds | `true` | Logged once per reason; saved again at the next write and at each replug |
 | A press's change awaiting its run | the change applied | as above | `expected: true` |
-
-During carried-reaction recovery the following retry rule supplements normal
-kept-source retries:
-
-Use the single reaction retry rule (#301). Its report
-scope remains an [open hand-over question](due-work.md#open-questions).
-
-The complete-observation and hold ordering are defined in [reaction
-recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points). An
-inherited dependency never starts a load on its own.
 
 `missingSecret` is always `undefined`, since a kept source declares no
 secrets.
@@ -437,22 +579,13 @@ from the old version fits the new shape only when the change was adding an
 optional field. Removing a field, adding a required one or narrowing a
 `oneOf` all make the old data unfit.
 
-**Proposed rule (hard pivot): kept data outside the current shape is set
-aside, and the kept source starts at `initial`.** The deck logs it once
+**As built, kept data outside the current shape is set aside, and the
+kept source starts at `initial`.** The deck logs it once
 (`focus: what was kept does not fit its shape; starting from its initial
 value`). It renames the file to `<name>.set-aside.json`, replacing an earlier
 one, so a hand edit or the last value is not lost silently. The renaming
 happens at the first write, not at load, so a refused push changes nothing on
 disk.
-
-For live replacement, initial after a shape reset has a new successor revision,
-not the discarded file's saved revision. Reactions reading that reset start
-fresh with `its kept data was reset for a changed shape` in the reaction
-fresh-start form, with no baseline entry when shape reset is the only recovery
-cause. Later valid writes enter normally; the ordinary shape warning remains. A
-reset is never passed off as an inherited saved value. Its ordering with other
-recovery causes is an [open question](due-work.md#open-questions) for the
-shape-reset implementation slice.
 
 There are no migrations, no version field and no `migrate` hook. A changed
 shape means a changed meaning, and the pre-1.0 rule is to replace rather than
@@ -527,13 +660,11 @@ const write = (_: unknown, change: (data: typeof kept) => typeof kept) => { kept
 A testing-library helper for this would go against
 [the decision to leave the seam](source-plumbing.md#s-and-t1-test-seams-and-client-stand-ins-37-source-257-test).
 
-**How it fits concept 2.** Concept 2 is a reading member and a way to deliver
-effects without a key. With it, a curator tests a kept source as a source:
-deliver `pauseFocus(42_000)`, then check that `live.reading(focus).value` is
-`{ endsAt: undefined, pausedLeftMs: 42_000 }`. No probe deck and no invented
-key text are needed. Kept sources add no member to concept 2. They are one
-more reason to settle its member's name for every source, not only polled
-ones.
+**Direct reads and effects, as built.** The reading-member sketch in the
+table is implemented as `await live.read(focus)`. A test can deliver
+`await live.perform(pauseFocus(42_000))` without a key, then check the
+returned reading. These are the same `read` and `perform` members used
+for other sources; kept sources need no separate testing member.
 
 ## 8. Power check against 032
 
@@ -546,7 +677,7 @@ and what stays deck code.
 | Follow-the-sun (`sun.json`) | `sun` `{ on: "boolean", "tickedAt?": "date" }`, off | `setFollowSun` by `expect`; each tick by `write` | Whether the loop is alive: `on && (expected \|\| ticked within 15 min)`, pure on the reading and `view.now` | None |
 | Lights-off timer (`lights-timer.json`) | `lightsTimer` `{ "offAt?": "date" }`, `undefined` | `setLightsTimer` and `cancelLightsTimer` by `expect` | Whether it is still set: `offAt > now`, pure | None |
 | Which `caffeinate` is the deck's (`awake.json`) | `awakeProcess` `{ "pid?": "integer", "endsAt?": "date" }`, both `undefined` | `keepAwake` and `stopAwake` by `write`, since the pid exists only after the spawn | The `awake` polled source: its fetch reads `awakeProcess` and asks `ps` whether the pid is a live `caffeinate` | None |
-| Believed Do Not Disturb (`dnd.json`) | `dndSet` `{ "on?": "boolean" }`, `undefined` | `setDnd` by `expect`, taken back if the Shortcut fails | `mac`'s fetch: the Assertions file first, then `read(dndSet)` | None |
+| Believed Do Not Disturb (`dnd.json`) | `dndSet` `{ "on?": "boolean" }`, `undefined` | `setDnd` and `startFocus` by `expect` | `mac`'s fetch: the Assertions file first, then `read(dndSet)` | A failed start can undo a successful equal independent `setDnd` write; the fallback can be wrong (§4) |
 | Mic level to restore (`mic.json`) | `micLevel` `{ "level?": "integer" }`, `undefined` | Mute, by `write` of the level the run just read from the system | Mute reads the system level; unmute reads `read(micLevel)` with the 75 default; `micTurn` keeps runs in order | None |
 
 What each needs, in turn:
@@ -653,7 +784,7 @@ async function setMicMuted(muted: boolean, { read, write }: Pick<RunContext<neve
 }
 ```
 
-**Summary.** All six fit without loss. The estimate in the source-plumbing
+**Summary.** All six fit, subject to the Do Not Disturb equal-write loss described above. The estimate in the source-plumbing
 research (about 80 lines: 44 R source lines, four cadences, about four seam
 fields, `expectRecord` and about 26 test stand-in lines) holds, less about
 three lines for the empty runs. The design also removes three wall-clock reads
@@ -662,8 +793,12 @@ against the model's one-clock rule.
 
 ## 9. Proposed public API
 
-**Proposed, not accepted.** These are signatures and doc wording for API
-review. No aliases, no second spelling, no mode beside these.
+This section preserves the original API proposal and integration notes.
+Kept sources are now implemented, but these sketches are not an exact copy
+of the current surface. The exception is the `KeptSource.patch` TSDoc below:
+it is **as built** and matches its declaration exactly. Installed package
+declarations give the current API; suggested changes to other consumers
+below retain proposal status.
 
 ### `@liquideck/core`
 
@@ -717,11 +852,51 @@ export interface KeptSource<Data> extends Source<Data> {
   /**
    * What an action changes this kept source to. The deck writes the change
    * when it performs the action, at the press, before the run starts. It
-   * takes the change back, writing the value from before the press, if the
-   * run fails or is superseded in an exclusive group before the run has
-   * written this kept source itself, unless something else wrote it in
-   * the meantime. Until then, readings are `expected`. Nothing is taken
-   * back when the deck stops.
+   * takes the change back if the run fails or is superseded in an exclusive
+   * group before the run has written this kept source itself. Each
+   * top-level field whose value changed at the press is
+   * restored to its value before the press only if its current value deeply
+   * equals what the press wrote. Unchanged fields and fields now holding
+   * another value stay as they are. Nested objects are compared and restored
+   * whole, without merging; dates compare by time and arrays by elements.
+   * A later write of an equal value still allows restoration. The deck sees
+   * values, not which fields a change intended to set: even an unrelated
+   * patch can carry forward the same value. An earlier failed `end` can
+   * therefore restore `ended: false` after a second `end` worked. If
+   * ungrouped runs set the same field to different values and fail in press
+   * order, a failed run’s value can remain. Kept data is never fetched again
+   * to correct this. Put actions writing the same
+   * field in one exclusive group when a later press should replace the
+   * earlier run, including repeated `end` or different actions such as `end`
+   * and `finish`. The next group press aborts the earlier run and takes its
+   * press back before writing its own change. Keep unrelated actions, such
+   * as `annotate` changing `extra`, outside that group.
+   *
+   * Kept records, including nested records and list items, must be ordinary
+   * or null-prototype objects with enumerable string data fields. Lists
+   * are dense and use the built-in Array prototype; Dates use the built-in
+   * Date prototype without attached fields. Class instances, accessors,
+   * symbol keys and list holes are refused before conversion.
+   * Frozen data fields are allowed. Date fields remain Dates. Numeric zero
+   * is held as positive zero, as JSON writes it. Proxy wrappers are
+   * unsupported: their traps run during checking and storage, so the
+   * checked values cannot be guaranteed.
+   * Until the run works, fails, is superseded or writes this source,
+   * readings are `expected`. Nothing is taken back when the deck stops.
+   *
+   * @example
+   * ```ts
+   * export const { pauseFocus } = defineActions({
+   *   pauseFocus: action((_left: number) => undefined, {
+   *     expect: (left) => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: left })),
+   *   }),
+   * });
+   * ```
+   *
+   * If `change` throws or returns data outside the shape or plain-data
+   * rule, the press is not
+   * performed: nothing is kept, no run starts, and the deck logs
+   * `<action> was not performed: <kept source>: <why>`.
    *
    * @param change - The kept data in, the kept data out; pure.
    * @returns The expected change, for an action's `expect`.
@@ -850,12 +1025,13 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
-No authored API for hand-over. Delivery responsibilities, protocol prerequisites and
-saved-revision binding are defined in [hand-over
-dependencies](due-work.md#hand-over-dependencies). Untouched report entries and storage
-receipts pass through intermediate builds without rewriting their provenance. An
-incompatible installed shell needs reinstall. JSON remains data only, without reaction or
-execution history.
+No public API. The worker passes `kept: keptFiles(profileName)`, an internal
+`KeptStore` over the folder above, to `liveWorld`. The shell carries the
+holder hand-over (§3) through the worker protocol, which is internal.
+`PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
+installed shell must be reinstalled.
+
+The [due-work hand-over proposal](due-work.md#hand-over-dependencies) describes further retirement and saved-revision responsibilities.
 
 ### Elsewhere, when it lands
 
@@ -869,11 +1045,13 @@ execution history.
   `src/sources/`.
 - **Deck-kit**: `the-model` and the curator role teach kept sources, the
   expected change being the write, the path for other tools, and that a pid or
-  liveness check stays in a fetch. This changes the instrument: it needs the
-  scenario's instrument log updated before the next baseline, and scores after
-  it are not comparable with 032.
+  liveness check stays in a fetch.
 
 ## 10. Open questions for the product lead
+
+These questions retain the original alternatives and recommendations.
+Sections 1–7 describe the implemented choices, including their **As built**
+clarifications. The owed-work question remains a separate proposal.
 
 1. **The name.** Is it *kept source* (`defineKeptSource`)? *Recommendation:*
    yes, for the reasons in §1. API review will judge it either way.
@@ -912,21 +1090,40 @@ execution history.
    mid-timer. That was already true in 032. Resuming owed work is a separate
    concept, perhaps a kept source that names the action due at a time.
    *Recommendation:* a parking-lot issue, not part of this ticket.
+9. **When to keep the Do Not Disturb belief.** Should the §8 actions write
+   `dndSet` after their Shortcuts succeed instead of expecting it at the
+   press? That avoids an earlier failure undoing an equal independent
+   success, but a stop between the Shortcut and the write loses the belief.
+   *Recommendation:* evaluate the post-success write for a deck where
+   independent changes are common; retain the sketch until that tradeoff
+   is decided.
+
+10. **Split independent fields instead?** Whole-source restoration with
+    separate sources protects the successful equal end as well as a failed
+    end followed by an annotation. It also protects an independent Do Not
+    Disturb success because `dndSet` is already a separate source. Splitting
+    costs extra reads and files.
+    *Recommendation:* retain field restoration for related data, with explicit
+    grouping for replacement actions; reconsider splitting when its stronger
+    protection is worth the storage boundary.
 
 ## Limits
 
-- **One deck's evidence.** The six records are from whole-deck run 032,
-  written by one agent from one ask. A deck with a kept list that grows, such
-  as a log of coffees, would test the whole-file save and has no size limit
+- **Coverage of the examples.** Section 8 maps the six record uses in the
+  example deck's sources. A growing kept list, such as a log of coffees,
+  would exercise whole-file saves differently; no size bound is established
   here.
-- **Not built, not measured.** Nothing in this document was implemented or
-  run. The line estimates are the source-plumbing research's, adjusted by
-  reading. They are not a forecast of any score.
-- **The push hand-over is designed from the shell's code**
-  (`packages/plugin/src/live/shell.ts`), not tried. A ticket must prove it
-  with the emulated app, which can push and restart: permitted accepted writes
-  and queued saves finish before retirement-time release, subject to the fixed
-  drain deadline and its diagnostic. The successor loads the saved revision;
-  unknown provenance uses the named reaction fallback, not a guessed transition.
-- No hardware, live app, real account or OmniFocus was touched, and no
-  evaluation or model call was made.
+- **Built behaviour and proposals.** The implemented kept-source behaviour
+  is described in §§1–7, with differences from original sketches marked
+  **As built**. The source and test citations in §4 establish software
+  behaviour, not acceptance of the alternatives weighed there. Section 8's
+  deck rewrite, the remaining API/integration sketches in §9 and the
+  separate owed-work design remain proposals. The `patch` comment in §9
+  alone is an exact current declaration excerpt.
+- **Lifecycle evidence.** The core and plugin tests cited in §4 cover
+  runtime replug, restart and emulated push/reinstallation over temporary
+  kept files. They do not establish the physical device and app observations
+  still owed there. Those observations concern §3's lifecycle claims; the
+  field comparison itself is runtime logic.
+
+- **Proposed retirement drain.** The [due-work hand-over design](due-work.md#hand-over-dependencies) still needs implementation and emulated proof of covering-save drain and retirement-time file release.

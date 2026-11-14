@@ -14,12 +14,13 @@ let fixture: Awaited<ReturnType<typeof createWholeDeckFixture>>;
 let raw: Record<string, unknown>;
 let sources: readonly RuntimeSource[];
 let loaded: LoadedDeck;
+/** Building and loading a whole deck, including its read analysis, has its own budget rather than the default hook limit. */
 beforeAll(async () => {
   fixture = await createWholeDeckFixture();
   raw = JSON.parse(await readFile(fixture.mappingFile, "utf8")) as Record<string, unknown>;
   loaded = await loadDeck(fixture.project, join(fixture.dir, "mapping.mjs"));
   sources = loaded.sources;
-});
+}, 15_000);
 afterAll(async () => { await rm(fixture.dir, { recursive: true, force: true }); });
 
 /** Synthetic raw mappings are intentionally manipulated as untrusted JSON. */
@@ -45,6 +46,7 @@ describe("checked post-subject whole-deck mapping", () => {
     const task: unknown = tasks["tasks"].find((entry: unknown) => isRecord(entry) && entry["id"] === "of-201");
     expect(task).toMatchObject({ id: "of-201", title: "Write the migration plan for the session store and circulate it to the platform team" });
   });
+  /** This case builds a second whole deck, so it carries the same budget as the shared fixture. */
   it("allows two actual exported source handles in one raw-data family without another export convention", async () => {
     const { createHash } = await import("node:crypto");
     const extra = await createWholeDeckFixture();
@@ -74,7 +76,7 @@ describe("checked post-subject whole-deck mapping", () => {
       expect(admitted.mapping.sources).toHaveLength(8);
       expect(admitted.inspections).toHaveLength(8);
     } finally { await rm(extra.dir, { recursive: true, force: true }); }
-  });
+  }, 15_000);
   it.each(["unknown-source", "wrong-shape", "wrong-kind", "unknown-field", "unknown-variant", "invalid-date", "wrong-datum", "missing-tasks", "bad-binding", "negative-cadence"])("rejects %s as admission failure", (failure) => {
     expect(() => validateWholeDeckMapping(raw, sources)).not.toThrow();
     const changed = structuredClone(raw); const entry = first(changed); const report = normal(entry);

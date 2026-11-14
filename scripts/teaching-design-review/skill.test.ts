@@ -99,6 +99,21 @@ function pendingFixture(body: string | null = specialistBody): string {
 }
 
 describe("teaching/design review instructions", () => {
+  it("requires a payload length check after the dry run and before the live poster", async () => {
+    const text = await readFile(
+      new URL("../../docs/review-posting.md", import.meta.url),
+      "utf8",
+    );
+    const dry = text.indexOf("DRY_RUN_EXIT=0");
+    const check = text.indexOf(
+      "node scripts/teaching-design-review/check-post-length.ts --plan",
+      dry,
+    );
+    const live = text.indexOf("> scratch/pr-review/pr-<n>/posted.json", dry);
+    expect(check).toBeGreaterThan(dry);
+    expect(check).toBeLessThan(live);
+    expect(text).not.toContain("if the host refuses its size");
+  });
   it("joins the PR-wide area without clearing or posting another reviewer's findings", async () => {
     const text = await readFile(SKILL, "utf8");
     expect(text).toContain("scratch/pr-review/pr-<n>/work");

@@ -56,7 +56,12 @@ export interface RunContext<Secret extends string> {
    * Change a kept source from inside the run: `change` is applied to what
    * is kept at that moment, and the result is held and saved. Resolves
    * once the save has settled; a failed save leaves the value held and
-   * the kept source stale, and does not reject. Writing the kept source
+   * the kept source stale, and does not reject. Every record in kept data,
+   * including nested records and list items, must be ordinary or have a
+   * null prototype with enumerable string data fields. Lists are dense,
+   * Dates use the built-in prototype without attached fields, and numeric
+   * zero is held as positive zero. Class instances, accessors and symbol
+   * keys are outside the plain-data rule (see `KeptSource.patch`). Writing the kept source
    * ends the take-back of this run's own expected change to it. A
    * property, like `after`.
    *
@@ -151,9 +156,12 @@ export interface ActionOptions<Payload> {
    * `Source.patch`. It is laid over the data from the press until the first
    * report fetched after the run finished, and dropped at once if the run
    * fails or is superseded in an exclusive group. For a kept source it is
-   * written at the press instead, and taken back if the run fails or is
-   * superseded (see `KeptSource.patch`). Left out, the deck shows the
-   * world's data unchanged while the run is open.
+   * written at the press instead. If the run fails or is superseded before
+   * writing that source itself, changed top-level fields still equal to
+   * what the press wrote are restored (see `KeptSource.patch`). Kept data
+   * follows the plain-data rule; an invalid value refuses the press before
+   * its run starts. Left out, the deck
+   * shows the world's data unchanged while the run is open.
    *
    * @param payload - What the action was called with.
    * @returns One expected change, or several for several sources.

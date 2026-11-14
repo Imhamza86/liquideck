@@ -13,12 +13,12 @@ You are the reader for a LiquiDeck deck written on `@liquideck/core`: the subjec
 Read the project:
 - `src/sources/`: what each source's data looks like, what each action does, and what it expects the data to become;
 - `src/state/`: the deck's UI state and its messages;
-- `src/keys/`: what each control reads, draws, and returns from its presses, and any state its factory or container makes;
+- `src/keys/`: what each control reads, draws, and returns from its presses, any state its factory or container makes, and the items and entry effects of its reactions;
 - `src/style.ts` and `src/roles.ts`, when the deck has them: how the deck's style restyles each role;
-- `src/deck.ts`: what sits where;
+- `src/deck.ts`: what sits where and which reactions the deck lists;
 - `test/`: what the authors expected.
 
-Read the declaration files under `node_modules/@liquideck/` when a framework symbol's meaning is not clear from its name. `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` gives the model's rules: who owns each piece of state, how long it lasts, how an expected change shows and drops, and the beat.
+Read the declaration files under `node_modules/@liquideck/` when a framework symbol's meaning is not clear from its name. `${CLAUDE_PLUGIN_ROOT}/skills/the-model/SKILL.md` gives the model's rules: who owns each piece of state, how long it lasts, how an expected change shows and drops, the beat, and the entry and ordering rules for reactions.
 
 ## What you may not do
 
@@ -32,7 +32,7 @@ You have only the three read tools, on purpose, and the rules below hold even if
 
 For each interaction, in this order:
 
-1. **What happens.** Which press runs (a hold does the key's `tap` when it has no `hold`), which messages change which UI state and to what, which actions fire with which payloads (an action declared `"none"` carries nothing: write it as `{ "action": "<name>" }` with no `payload` field), and whether an action's expected change is laid over the data (the reading's `expected` is true) or dropped.
+1. **What happens.** Which press runs (a hold does the key's `tap` when it has no `hold`), which messages change which UI state and to what, which listed reactions enter after the change and in which order, which actions fire with which payloads (an action declared `"none"` carries nothing: write it as `{ "action": "<name>" }` with no `payload` field), and whether an action's expected change is laid over the data (the reading's `expected` is true) or dropped.
 2. **What it draws.** The frame on the key, slice or strip, after the style:
    - its texts, in order;
    - its main colour (the first paint that is not black);

@@ -3,21 +3,23 @@
  * profile, while each build owns its core and surface inside a fresh worker.
  * Only the attached worker receives inputs; a prospective worker's replay
  * output is buffered until its actual slot cache has been validated. Running
- * acknowledgement is the commit point. Detached predecessors remain recoverable
- * before it. Afterward their already-open action executions have a fixed bounded
- * opportunity to settle before stop and termination, with every cleanup wait
+ * acknowledgement commits the visible generation. Predecessors remain
+ * recoverable before it. Automatic entries begin after the predecessor
+ * retires or its termination is joined, independently of kept-data ownership. The predecessor's requested executions retain
+ * a bounded opportunity to settle before stop and termination, with every cleanup wait
  * owned by the serialized lifecycle and shutdown. Actual SDK image transmission shares
  * one budget across staged and direct output, independently of worker frames.
  * Pictures retain their receipt-time appearance through staging and queueing;
  * finite replay admission follows that budget independently of SDK settlement.
- * Old commands are acknowledged and dropped, including commands queued before
- * a graceful stop.
+ * Obsolete pictures complete without transmission; withheld navigation and
+ * alerts receive a logged failure, including requests from settling old runs.
  */
 import { randomUUID } from "node:crypto";
 import { renameSync, watch } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import type { ReactionHistoryUnavailableCause, ReactionHistory } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
@@ -30,6 +32,8 @@ import { Transmission } from "./transmission.js";
  * @internal
  */
 export interface ShellOptions extends ShellConfig {
+  /** One reading clock for every build; tests replace it with controlled epoch milliseconds. */
+  readonly now?: () => number;
   /** Where deck logs and refusals go. */
   readonly log: (line: string) => void;
   /** Worker environment; absent on hardware so the app's environment is inherited. A deck's `PATH` is replaced either way. */
@@ -52,8 +56,8 @@ interface Preparation {
   worker: DeckWorker | undefined;
   /** Coalesced output per target. Replay replaces pictures, but an unsent navigation intent must survive retries. */
   readonly commands: Map<string, StampedCommand>;
-  /** Slot changes withheld from the old surface can be delivered if the candidate is refused. */
-  readonly rollback: AppEvent[];
+  /** On first mount, input waits for commitment because there is no predecessor to handle it. */
+  readonly inputs: AppEvent[];
   /** Any invalid arrival before commitment requires refusal, even if that slot later disappears. */
   invalid: boolean;
 }
@@ -62,7 +66,7 @@ interface Preparation {
 const WATCH_RETRY_MS = 5_000;
 
 /**
- * Milliseconds a committed replacement permits its detached predecessor's
+ * Milliseconds a committed replacement permits its retired predecessor's
  * existing action executions to settle naturally. This one-second grace never
  * restarts for later reports or serial continuations; unresponsive user code
  * must not keep replacement or shutdown waiting indefinitely.
@@ -73,10 +77,10 @@ const RUN_SETTLE_MS = 1_000;
 const RUN_REPORT_MS = 10;
 
 /**
- * Milliseconds a committed replacement waits for its detached predecessor to
+ * Milliseconds a committed replacement waits for its retired predecessor to
  * let go of the kept-data files, finishing the saves it already started. An
  * unresponsive predecessor must not keep its successor's kept sources from
- * loading. A detached predecessor is stopped at its one-second run grace,
+ * loading. A retired predecessor is stopped at its one-second run grace,
  * and its exit usually ends this wait sooner. The bound is reached when its
  * thread has not exited by then, as while it is blocked in a synchronous
  * call that stopping cannot cut short: the files are then handed over before
@@ -101,7 +105,7 @@ const NO_APPEARANCES = `No installed slots have appeared; the installed profile 
 class ProfileEvidenceError extends Error {}
 
 
-/** A worker with bounded lifecycle barriers; all exits reject outstanding barriers. */
+/** A worker with bounded lifecycle barriers; all exits release outstanding waiters. */
 class DeckWorker {
   readonly worker: Worker;
   readonly mounted: Promise<void>;
@@ -120,15 +124,24 @@ class DeckWorker {
   private runReport: { readonly id: number; readonly take: (count: number) => void } | undefined;
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
+  /** A retire reply owns its deadline independently of kept-file release. */
+  private retired: { readonly take: (history: ReactionHistory) => void; readonly fail: () => void } | undefined;
 
   constructor(path: string, options: ShellOptions, workerEnvironment: () => NodeJS.ProcessEnv, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
     this.log = options.log;
-    const start: WorkerStart = { profileName: options.profileKey.name };
+    const start: WorkerStart = { profileName: options.profileKey.name, clock: new SharedArrayBuffer(16) };
+    const clock = new BigInt64Array(start.clock);
     this.worker = new Worker(path, { env: workerEnvironment(), workerData: start });
     this.mounted = this.wait("mounted", 10_000);
     this.worker.on("message", (message: FromWorker) => {
-      if (message.type === "failed") this.fail(new Error(message.reason));
+      if (message.type === "time") {
+        Atomics.store(clock, 1, BigInt(Math.trunc(options.now?.() ?? Date.now())));
+        Atomics.add(clock, 0, 1n);
+        Atomics.notify(clock, 0);
+      }
+      else if (message.type === "retired") this.retired?.take(message.history);
+      else if (message.type === "failed") this.fail(new Error(message.reason));
       else if (isWorkerAnswer(message.type)) this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
         const report = this.runReport;
@@ -157,6 +170,7 @@ class DeckWorker {
   private fail(error: Error): void {
     if (this.failure !== undefined) return;
     this.failure = error;
+    this.retired?.fail();
     this.lifecycle.abort(error);
     for (const barrier of this.barriers.values()) barrier.reject(error);
     if (!this.stopping) this.failed(error, this);
@@ -168,7 +182,56 @@ class DeckWorker {
   /** Send only seam data, never an SDK object or a core marker. */
   send(message: ToWorker): void { this.worker.postMessage(message); }
 
-  /** Hand this committed generation the deck's kept-data files: its kept sources load from them now. */
+  /** Enable entries after the predecessor's frontier arrives, independently of kept-file ownership.
+   * @param history - Retired predecessor token, omitted on a first mount.
+   * @returns Nothing.
+   */
+  commit(history?: ReactionHistory): void {
+    if (!this.healthy) return;
+    try { this.send({ type: "commit", history }); }
+    catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /** Start fresh after an unavailable predecessor.
+   * @param cause - Failed predecessor or unanswered retire request.
+   * @returns Nothing.
+   */
+  commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void {
+    if (!this.healthy) return;
+    try { this.send({ type: "commitWithoutHistory", cause }); }
+    catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /**
+   * Obtain the predecessor frontier within its existing grace. Shutdown cancels
+   * this wait so retirement never depends on a reply from a worker being disposed.
+   * @param shutdown - Cancels history transfer during shell shutdown.
+   * @returns Retired history or the cause of its absence.
+   */
+  async retire(shutdown: AbortSignal): Promise<ReactionHistory | ReactionHistoryUnavailableCause> {
+    if (!this.healthy) return "failed";
+    return new Promise(resolve => {
+      const end = (handover: ReactionHistory | ReactionHistoryUnavailableCause): void => {
+        if (this.retired === undefined) return;
+        clearTimeout(deadline);
+        shutdown.removeEventListener("abort", cancelled);
+        this.retired = undefined;
+        resolve(handover);
+      };
+      const deadline = setTimeout(() => {
+        this.log("The replaced deck did not answer retirement within its grace; successor reactions are starting fresh.");
+        end("timeout");
+      }, RUN_SETTLE_MS);
+      const cancelled = (): void => { end("failed"); };
+      this.retired = { take: history => { end(history); }, fail: cancelled };
+      shutdown.addEventListener("abort", cancelled, { once: true });
+      if (shutdown.aborted) { cancelled(); return; }
+      try { this.send({ type: "retire" }); }
+      catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+    });
+  }
+
+  /** Hand this already-committed generation the deck's kept-data files: its kept sources load now. */
   hold(): void {
     if (!this.healthy) return;
     try { this.send({ type: "hold" }); }
@@ -176,8 +239,8 @@ class DeckWorker {
   }
 
   /**
-   * Take the kept-data files from this detached generation: its later writes
-   * are refused, and this resolves once its saves already under way have
+   * Take this deck's kept-data files after retirement without aborting requested
+   * work. This resolves once saves already under way have
    * finished, or after a bounded wait. It never rejects; a predecessor that
    * cannot answer is logged, and its successor holds the files regardless.
    */
@@ -197,15 +260,16 @@ class DeckWorker {
   }
 
   /**
-   * Give detached executions a fixed grace before stop. Every sample crosses
+   * Give retired executions a fixed grace before stop and worker disposal.
+   * Every sample crosses
    * the same ordered port as old input, so queued presses and serial actions
    * cannot hide behind a cached zero. Missing or invalid reports consume the
    * remaining grace; failure and shutdown end the opportunity immediately.
    * The same grace covers letting go of the kept-data files: with `letGo`,
    * the generation is settled only once it has no open runs and `letGo` has
-   * settled, so a save it had under way finishes before its stop. The grace
+   * settled, so a save it had under way can finish before worker disposal. The grace
    * stays the bound: a generation whose loop is blocked, or whose save takes
-   * longer than the grace, is still stopped when it ends, which cuts that
+   * longer than the grace, is still terminated when it ends, which cuts that
    * save short and can leave its temporary file for the next holder to
    * remove.
    *
@@ -230,7 +294,10 @@ class DeckWorker {
         shutdown.removeEventListener("abort", end);
         resolve();
       };
-      const deadline = setTimeout(end, RUN_SETTLE_MS);
+      const deadline = setTimeout(() => {
+        this.log("The replaced deck did not settle within its one-second grace; stopping it.");
+        end();
+      }, RUN_SETTLE_MS);
       const sample = (): void => {
         const id = ++this.nextRunReport;
         this.runReport = { id, take: count => {
@@ -289,7 +356,7 @@ class DeckWorker {
       }).then(
         () => { end(); },
         (error: unknown) => {
-          if (finished) this.log(`A detached replay output failed: ${String(error)}`);
+          if (finished) this.log(`A retired replay output failed: ${String(error)}`);
           else end(error instanceof Error ? error : new Error(String(error)));
         },
       );
@@ -312,7 +379,7 @@ class DeckWorker {
     this.termination ??= this.worker.terminate();
     const termination = this.termination;
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new Error("The detached deck worker did not terminate within 10 seconds.")); }, 10_000);
+      const timer = setTimeout(() => { reject(new Error("The retired deck worker did not terminate within 10 seconds.")); }, 10_000);
       void termination.then(
         () => { clearTimeout(timer); resolve(); },
         (error: unknown) => { clearTimeout(timer); reject(error instanceof Error ? error : new Error(String(error))); },
@@ -365,14 +432,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let refusedProfile: DeckWorker | undefined;
   let active: DeckWorker | undefined;
   /**
-   * The accepted deck and build a hand-over in progress has detached, until
+   * The accepted deck and build a hand-over in progress has retired, until
    * the hand-over commits or rolls back. Its failure is neither the active
    * deck's nor a later request's: it is still reported and retired, whether
    * the candidate then replaces it or is refused. Commitment ends it before
    * the push is answered, so a failure of the predecessor while that answer
    * is written can never replace the failure of the deck that succeeded it.
    */
-  let detached: { readonly worker: DeckWorker; readonly id: string } | undefined;
+  let retired: { readonly worker: DeckWorker; readonly id: string } | undefined;
   /** The generation whose running acknowledgement committed; it can never roll back to a predecessor. */
   let accepted: DeckWorker | undefined;
   /** Failure reporting shares the scan queue, so it cannot overwrite a newer push's acknowledgement. */
@@ -408,12 +475,40 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let work = Promise.resolve();
   let watcher: ReturnType<typeof watch> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Acknowledgement owns input immediately. Delivery waits for hand-over;
+   * failure empties the queue and refuses further input until replacement.
+   */
+  let committing: { readonly worker: DeckWorker; readonly inputs: AppEvent[]; refusal: string | undefined } | undefined;
+  /** An unanswered predecessor retains automatic authority until its native join is confirmed, even across another push. */
+  let unconfirmedTermination: DeckWorker | undefined;
+
+  /** A request belongs to the build that accepted it; refusal never replays it into a later build. */
+  const refuseInput = (event: AppEvent, reason: string): void => {
+    options.log(`The queued ${event.method} was not delivered because the reaction hand-over failed: ${reason}`);
+  };
 
   /** An SDK event belongs only to the attached surface; appearances also form the next build's replay. */
   const forward = (event: AppEvent): void => {
     if (stopped) return;
+    const pendingCommit = committing;
+    if (pendingCommit !== undefined && (pendingCommit.worker === active || pendingCommit.worker === accepted) && event.method !== "slotAppeared" && event.method !== "slotDisappeared") {
+      if (pendingCommit.refusal === undefined) pendingCommit.inputs.push(event);
+      else refuseInput(event, pendingCommit.refusal);
+      return;
+    }
     const pending = preparing;
-    if (pending?.worker !== undefined && pending.worker === active && (event.method === "slotAppeared" || event.method === "slotDisappeared")) pending.rollback.push(event);
+    if (pending?.worker !== undefined && pending.worker === active && active !== accepted) {
+      const appearance = event.method === "slotAppeared" || event.method === "slotDisappeared";
+      if (appearance) {
+        // Both surfaces need the current slot cache. Only the candidate's
+        // images are staged, while the predecessor still handles real input.
+        active.send(event);
+        accepted?.send(event);
+      } else if (accepted?.healthy === true) accepted.send(event);
+      else pending.inputs.push(event);
+      return;
+    }
     active?.send(event);
   };
   const listeners: AppListeners = {
@@ -499,8 +594,21 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   function transmit(staged: StampedCommand, worker: DeckWorker): Promise<void> {
     const { command: output, appearance } = staged;
     const image = output.method === "setKeyImage" || output.method === "setSliceImage";
-    return transmission.send(output, () => worker === active && worker.healthy && (!stopped || worker === restoring)
-      && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance))));
+    return Promise.resolve().then(() => transmission.send(output, () => {
+      const stage = preparing;
+      // Replay transfers picture authority, not ownership of the user's
+      // presses. Until acknowledgement the accepted deck can still navigate
+      // or alert; those requests must not be discarded with its old pictures.
+      const acceptedInput = !image && worker === accepted && stage?.worker !== undefined && stage.worker === active;
+      const allowed = (worker === active || acceptedInput) && worker.healthy && (!stopped || worker === restoring)
+        && (!image || (appearance !== undefined && appearances.get(output.args[0]) === appearance && validIndex(appearance)));
+      if (!allowed && !image) {
+        const why = `${output.method} was not sent because its deck retired or stopped.`;
+        options.log(why);
+        throw new Error(why);
+      }
+      return allowed;
+    }));
   }
 
   /** Missing-project pictures share image capacity without borrowing authority from an absent worker. */
@@ -605,7 +713,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   async function retire(worker: DeckWorker): Promise<void> {
     retiring.add(worker);
     try { await worker.stop(); retiring.delete(worker); }
-    catch (error) { options.log(`Failed to retire a detached deck worker: ${String(error)}`); }
+    catch (error) { options.log(`Failed to retire a retired deck worker: ${String(error)}`); }
   }
 
   /**
@@ -631,7 +739,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     }
   }
 
-  /** Reports refusal through the SDK, log and status even if failed restoration has detached the predecessor worker. */
+  /** Reports refusal through the SDK, log and status even if failed restoration has retired the predecessor worker. */
   async function announceRefusal(id: string, reason: string): Promise<LiveStatus> {
     options.log(reason);
     for (const appearance of appearances.values()) if (appearance.kind === "key") await app.alertSlot(appearance.slot);
@@ -649,9 +757,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * Take ownership of a failed worker and report its failure on the scan
    * queue. Only two workers' failures are outcomes:
    *
-   * - The accepted deck's failure detaches its surface and leaves the
+   * - The accepted deck's failure retires its surface and leaves the
    *   selection down until the next push.
-   * - The failure of a predecessor detached by a hand-over in progress leaves
+   * - The failure of a predecessor retired by a hand-over in progress leaves
    *   the hand-over to decide: if the candidate is refused, rollback finds the
    *   predecessor unhealthy and the failure is reported as its status; if the
    *   candidate is accepted, the failure is only logged.
@@ -662,9 +770,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    */
   function workerFailed(error: Error, source: DeckWorker): void {
     if (stopped) return;
-    if (source === detached?.worker) {
+    if (source === retired?.worker) {
       retiring.add(source);
-      failedGeneration = { source, id: detached.id, reason: error.message };
+      failedGeneration = { source, id: retired.id, reason: error.message };
       enqueue();
       return;
     }
@@ -747,7 +855,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
 
   /**
    * Until acknowledgement commits, the previous worker remains recoverable with
-   * its own state. After commit, only a predecessor detached by this activation
+   * its own state. After commit, only a predecessor retired by this activation
    * is retired; re-acknowledging the active worker never stops it.
    *
    * Handling a selection or request `answersRequest`: its refusal or running
@@ -762,9 +870,9 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     let candidate: DeckWorker | undefined;
     const previous = active;
     const previousId = activeId;
-    const stage: Preparation = { worker: undefined, commands: new Map(), rollback: [], invalid: false };
-    /** A detached predecessor may cache progress whose dropped output must be reconstructed on restoration. */
-    let predecessorDetached = false;
+    const stage: Preparation = { worker: undefined, commands: new Map(), inputs: [], invalid: false };
+    /** The predecessor keeps progressing while output is staged; refusal must reconstruct its latest picture. */
+    let predecessorRetired = false;
     /** Slot events during the attempt clear this; a deck left waiting for a push must not be reselected by them. */
     const observedBefore = observedCurrent;
     preparing = stage;
@@ -772,8 +880,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const isCommitted = (): boolean => committed;
     /** This attempt replays the accepted worker in place rather than staging a candidate. */
     let reacknowledging = false;
-    /** The detached predecessor letting go of the kept-data files, from commitment on. */
+    /** The retired predecessor letting go of the kept-data files, from commitment on. */
     let released: Promise<void> | undefined;
+    /** Entry authority is joined with retirement and kept-file ownership before lifecycle work ends. */
+    let entryReady: Promise<void> | undefined;
     try {
       await validateBuild(id);
       validateAppearances();
@@ -799,11 +909,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         return;
       }
       validateAppearances();
-      // The old surface stops receiving inputs and outputs at replay, but its
-      // worker is kept alive until commitment so refusal can restore its state.
+      // Replay stages candidate output. Until acknowledgement the accepted
+      // predecessor still owns inputs and reactions, with a current slot cache.
       active = candidate;
-      predecessorDetached = true;
-      if (previous !== undefined && previousId !== undefined) detached = { worker: previous, id: previousId };
+      predecessorRetired = true;
+      if (previous !== undefined && previousId !== undefined) retired = { worker: previous, id: previousId };
       while (!isCommitted()) {
         validateAppearances();
         const version = appearanceVersion;
@@ -841,24 +951,61 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           missingImage = undefined;
           preparing = undefined;
           committed = true;
-          detached = undefined;
+          retired = undefined;
           // From commitment, the predecessor's kept-data writes are refused.
           // A predecessor that already failed cannot answer; its files are
           // handed over once its retirement has joined its thread, so a
           // save it had issued cannot land after the successor's first read;
           // a join that gives up, after about ten seconds, hands them over
           // regardless.
+          // Absence is a cold start. A failed generation is a push without
+          // trusted history and must not poison a new load's provenance.
+          const history = previous === undefined ? Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause | undefined>(undefined)
+            : previous.healthy ? previous.retire(shutdown.signal) : Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause>("failed");
           if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
+          const pending: NonNullable<typeof committing> = { worker: mounting, inputs: stage.inputs, refusal: undefined };
+          committing = pending;
+          entryReady = history.then(async handover => {
+            if (handover === "timeout" && previous !== undefined) unconfirmedTermination ??= previous;
+            try {
+              // A missing reply proves no end to automatic work. A later push
+              // must join the same native result too, rather than forgetting
+              // an older predecessor whose disposal is still unconfirmed.
+              const unconfirmed = unconfirmedTermination;
+              if (unconfirmed !== undefined) {
+                retiring.add(unconfirmed);
+                await unconfirmed.stop();
+                retiring.delete(unconfirmed);
+                unconfirmedTermination = undefined;
+              }
+            } catch (error) {
+              pending.refusal = error instanceof Error ? error.message : String(error);
+              for (const event of pending.inputs.splice(0)) refuseInput(event, pending.refusal);
+              options.log(`The deck's reactions remain held because predecessor termination could not be confirmed: ${pending.refusal}`);
+              return;
+            }
+            // Shutdown owns disposal, not a late transfer of entry or input authority.
+            if (shutdown.signal.aborted) {
+              for (const event of pending.inputs.splice(0)) refuseInput(event, "the shell stopped");
+              if (committing === pending) committing = undefined;
+              return;
+            }
+            if (typeof handover === "string") mounting.commitWithoutHistory(handover);
+            else mounting.commit(handover);
+            for (const event of pending.inputs) mounting.send(event);
+            if (committing === pending) committing = undefined;
+          });
           releasePreparedOutput(stage, mounting);
         });
       }
     } catch (error) {
-      detached = undefined;
+      retired = undefined;
       // Publication is the irreversible boundary. Cleanup or later faults
       // must never restore a predecessor after that generation was accepted.
       if (isCommitted()) { options.log(`Accepted deck cleanup failed: ${String(error)}`); }
       else {
         let reason = error instanceof Error ? error.message : String(error);
+        for (const event of stage.inputs) options.log(`The queued ${event.method} was not delivered because the prepared deck was refused: ${reason}`);
         preparing = undefined;
         active = previous?.healthy === true ? previous : undefined;
         accepted = active;
@@ -876,8 +1023,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         if (active !== undefined) {
           const predecessor = active;
           try {
-            for (const event of stage.rollback) predecessor.send(event);
-            if (predecessorDetached) {
+            if (predecessorRetired) {
               restoring = predecessor;
               try { await predecessor.replay([...appearances.values()]); }
               finally { restoring = undefined; }
@@ -946,7 +1092,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // generation. New input/output already belongs to its successor. Ownership
     // starts before the grace wait so shutdown can cancel it and join cleanup.
     // Post-commit cleanup never retires the active worker: only a predecessor
-    // this activation detached is retired, never one re-acknowledged in place.
+    // this activation retired is retired, never one re-acknowledged in place.
     // Kept data has one holder, the committed generation. It is handed over
     // only once the predecessor's saves under way have finished, so the
     // successor loads the predecessor's last kept value. The predecessor's
@@ -956,18 +1102,24 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       await released;
       if (active === committedCandidate) committedCandidate.hold();
     })();
-    if (isCommitted() && predecessorDetached && previous !== undefined) {
+    if (isCommitted() && predecessorRetired && previous !== undefined) {
       retiring.add(previous);
       // The predecessor's grace also waits for it to let go of the files, so
-      // a save it had under way finishes before it is stopped. The grace
-      // stays the bound: a predecessor that is blocked, or whose save outlasts
-      // the grace, is stopped at it, which can cut that save short and leave
+      // a save it had under way finishes before worker disposal. The deck
+      // has retired while its requested work continues. A predecessor that
+      // is blocked, or whose save outlasts the grace, is stopped and terminated, leaving
       // its temporary file; the successor removes that file when it is handed
       // the folder, and loads the value kept before the save.
       await previous.settle(shutdown.signal, released);
-      await retire(previous);
+      // A healthy worker's bounded retire reply is still authoritative even
+      // after its runs settle. Disposal must not turn that reply into failure.
+      await entryReady;
+      // A failed hand-over already spent this join's bound. Retain ownership
+      // for shutdown or a later push instead of starting another wait here.
+      if (previous !== unconfirmedTermination) await retire(previous);
     }
     await handOver;
+    await entryReady;
     if (isCommitted() && active === candidate) {
       const obsolete = [...acceptedBuilds].filter(known => known !== latestAcceptedBuild && known !== previousAcceptedBuild);
       for (const removed of await pruner.prune(obsolete)) acceptedBuilds.delete(removed);
@@ -1083,7 +1235,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       watcher?.close();
       await work;
       const old = active;
-      // Transfer the last surface owner before detachment; only a successful
+      // Transfer the last surface owner before retirement; only a successful
       // native join may remove a worker from this shutdown-owned set.
       if (old !== undefined) retiring.add(old);
       active = undefined;

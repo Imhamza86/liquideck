@@ -21,8 +21,8 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
-import { describe, expect, it } from "vitest";
+import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   INSTALLED_MS,
@@ -36,7 +36,7 @@ import {
 } from "../src/index.js";
 import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
-import { FAKE_TIME_START, between, fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
+import { FAKE_TIME_START, between, earlyNodeTime, fakeTime, nodeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
@@ -63,6 +63,10 @@ const { fire } = defineActions({ fire: action<string>(() => undefined) });
 
 /** How {@link host} sets up the app and the surface, past the deck. */
 interface HostSetup {
+  /** The shared clock, defaulting to fractional timers unless the test supplies Node's timer rules. */
+  readonly time?: FakeTime;
+  /** The surface wall clock, when it can step independently of elapsed timers and device queue time. */
+  readonly wallNow?: () => number;
   /** The deck the installed profile was packed from, when not the hosted deck: a profile left from an older pack. */
   readonly profileDeck?: Deck;
   /** The world, when not one that records runs and answers nothing. */
@@ -81,11 +85,11 @@ interface HostSetup {
  * frame has gone out.
  */
 function host(deck: Deck, setup: HostSetup = {}) {
-  const time: FakeTime = fakeTime();
+  const time: FakeTime = setup.time ?? fakeTime();
   const app = emulateWithInternals({
     profile: profileLayout(describeDeck(setup.profileDeck ?? deck)),
-    now: time.now,
-    setTimer: time.setTimer,
+    now: setup.wallNow ?? time.now,
+    timer: time.timer,
     maxBacklogMs: setup.maxBacklogMs ?? 1_000,
     ...(setup.switchDelayMs === undefined ? {} : { switchDelayMs: setup.switchDelayMs }),
   });
@@ -94,14 +98,26 @@ function host(deck: Deck, setup: HostSetup = {}) {
   const hosted: InspectableHostedDeck = hostInspectableDeck(setup.app?.(app) ?? app, deck, {
     world: setup.world ?? world,
     log: (line, cause) => { logged.push(cause === undefined ? line : `${line}: ${cause instanceof Error ? cause.message : JSON.stringify(cause)}`); },
-    now: time.now,
-    setTimer: time.setTimer,
+    now: setup.wallNow ?? time.now,
+    timer: time.timer,
   });
   app.install();
   // Start ordinary behavior checks after the initial physical frame has had
   // one budget beat to drain. Burst behavior has its own default-FIFO test.
   time.advance(INSTALLED_MS + BEAT_MS);
   return { time, app, hosted, logged, fired };
+}
+
+/** An immediate install exposes the first frame's full debt on one shared timer without advancing that clock. */
+function immediateHost(deck: Deck, time: FakeTime, wallNow: () => number = time.now) {
+  const violations: string[] = [];
+  const app = emulateWithInternals({
+    profile: profileLayout(describeDeck(deck)), now: wallNow, timer: time.timer, collapseInstallWait: true,
+    violation: message => { violations.push(message); },
+  });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: wallNow, timer: time.timer });
+  app.install(); time.flush();
+  return { app, hosted, violations };
 }
 
 /** A deck of two pages with the given key at 0,0 on `home`, and a page `away` after it. */
@@ -638,8 +654,8 @@ it("shares the default whole-deck image budget with unused slices across a quick
   // Use the ordinary app seam's default throwing FIFO limit, never a relaxed
   // threshold. Both clocks share the same fixed moment and timed swipe.
   const time = fakeTime();
-  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, setTimer: time.setTimer, collapseInstallWait: true });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, setTimer: time.setTimer });
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, collapseInstallWait: true });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer: time.timer });
   try {
     app.install();
     time.flush();
@@ -678,7 +694,7 @@ it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued bl
     showDevicePage() { throw new Error("No navigation expected"); },
     alertSlot() { return Promise.resolve(); },
   };
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, setTimer: time.setTimer });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, timer: time.timer });
   if (events === undefined) throw new Error("Surface must listen");
   const valid: SlotAppearance = { slot: "key", kind: "key", deviceId: "device", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
   events.slotAppeared(valid);
@@ -701,4 +717,619 @@ it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued bl
   events.keyDown("key"); events.keyUp("key"); time.advance(BEAT_MS);
   expect(hosted.deck.key(0, 0).texts).toEqual(["1"]);
   hosted.stop();
+});
+
+/** End rests must quiet the physical output queue while still scheduling the next travel. */
+describe("scrolling text at the surface", () => {
+  it.each([
+    ["key", 5750, 2875, "-67.84"],
+    ["slice", 3750, 1875, "-12.8"],
+  ] as const)(
+    "sends no %s images during either 1.5-second rest and wakes without another event",
+    (kind, period, endAt, overflow) => {
+      // W advances 944/1000 em. At size 20, ten Ws are 188.8 px wide:
+      // key overflow is 188.8 − 120.96 = 67.84; slice overflow is 188.8 − 176 = 12.8.
+      // At 50 px/s, travel rounds up to 1,375 ms and 375 ms respectively.
+      const title = "WWWWWWWWWW";
+      const deck =
+        kind === "key"
+          ? oneKey(key({ show: () => Words({ text: title, scroll: true }) }))
+          : defineDeck({
+              device: STREAM_DECK_PLUS_XL,
+              pages: [page("p", [])],
+              dials: {
+                1: dial({
+                  show: () => Lines({ lines: [title], scroll: true }),
+                }),
+              },
+            });
+      const { time, app, hosted } = host(deck);
+      const cycle = Math.ceil(time.now() / period) * period;
+      time.advance(cycle - time.now());
+      const first = app.imageCommands.length;
+      time.advance(1499);
+      expect(app.imageCommands).toHaveLength(first);
+      time.advance(1 + 4 * FRAME_MS);
+      expect(app.imageCommands.slice(first)).toHaveLength(4);
+      expect(
+        app.imageCommands
+          .slice(first)
+          .every((command) => command.kind === kind),
+      ).toBe(true);
+      time.advance(cycle + endAt - time.now());
+      const second = app.imageCommands.length;
+      const image = app.imageCommands.at(-1)?.image ?? "";
+      const svg = Buffer.from(
+        image.slice(image.indexOf(",") + 1),
+        "base64",
+      ).toString("utf8");
+      expect(svg).toContain(`translate(${overflow} 0)`);
+      time.advance(1499);
+      expect(app.imageCommands).toHaveLength(second);
+      time.advance(1 + 4 * FRAME_MS);
+      expect(app.imageCommands.slice(second)).toHaveLength(4);
+      hosted.stop();
+      expect(time.pending()).toBe(0);
+    },
+  );
+
+  it("starts at rest, returns, and repeats a scrolling title on deck time", () => {
+    // Ten Ws at 20 px overflow the 120.96 px key width by 67.84 px.
+    // At 50 px/s, 1,356.8 ms travel rounds to eleven 125 ms beats.
+    // Two 1,375 ms travels and two 1,500 ms rests make a 5,750 ms period.
+    const time = fakeTime();
+    time.advance(Math.ceil(time.now() / 5750) * 5750 - time.now());
+    const { app, hosted } = immediateHost(oneKey(key({ show: () => Words({ text: "WWWWWWWWWW", scroll: true }) })), time);
+    const picture = () => Buffer.from((app.imageAt(app.slotAt(KEY_0_0)) ?? "").split(",")[1] ?? "", "base64").toString("utf8");
+    try {
+      expect(picture()).toContain("translate(0 0)");
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(1500);
+      expect(app.imageCommands).toHaveLength(42);
+      // Ten 62.5 ms frame ticks move 625/1,375 of the 67.84 px overflow.
+      time.advance(625);
+      expect(picture()).toContain("translate(-30.836 0)");
+      time.advance(750);
+      expect(picture()).toContain("translate(-67.84 0)");
+      const atEnd = app.imageCommands.length;
+      time.advance(1500);
+      expect(app.imageCommands).toHaveLength(atEnd);
+      time.advance(1375);
+      expect(picture()).toContain("translate(0 0)");
+      const atStart = app.imageCommands.length;
+      time.advance(1500 + 625);
+      expect(picture()).toContain("translate(-30.836 0)");
+      expect(app.imageCommands.length - atStart).toBe(10);
+    } finally { hosted.stop(); }
+  });
+
+  it.each(["fits", "page"] as const)("stops scrolling when the picture changes to %s", (change) => {
+    const title = state({ initial: true, on: { shorten: () => false } });
+    const time = fakeTime();
+    time.advance(Math.ceil(time.now() / 5750) * 5750 - time.now());
+    const deck = oneKey(key({ read: view => view.state(title), show: long => Words({ text: long ? "WWWWWWWWWW" : "Hi", scroll: true }), tap: title.shorten() }));
+    const { app, hosted } = immediateHost(deck, time);
+    try {
+      // The 1,500 ms start rest has ended at 1,750 ms. The 5,750 ms
+      // period fits within the 6,000 ms observation after the change.
+      time.advance(1750);
+      expect(app.imageCommands.length).toBeGreaterThan(42);
+      const before = app.imageCommands.length;
+      if (change === "fits") app.tap({ row: 0, column: 0 });
+      else app.swipe("next");
+      // At most one image of debt remains: ceil(1,000 / 540) = 2 ms.
+      time.advance(2);
+      expect(app.imageCommands.slice(before)).toHaveLength(change === "fits" ? 1 : 42);
+      const image = app.imageAt(app.slotAt(KEY_0_0)) ?? "";
+      const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
+      expect(svg).toContain(change === "fits" ? "Hi" : "away");
+      const settled = app.imageCommands.length;
+      time.advance(6000);
+      expect(app.imageCommands).toHaveLength(settled);
+    } finally { hosted.stop(); }
+  });
+
+  it("does not schedule images for text that fits from the start", () => {
+    const time = fakeTime();
+    const { app, hosted } = immediateHost(oneKey(key({ show: () => Words({ text: "Hi", scroll: true }) })), time);
+    try {
+      // The initial 42 images fill the installed page; a fitting title has no motion.
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(12000);
+      expect(app.imageCommands).toHaveLength(42);
+    } finally { hosted.stop(); }
+  });
+
+  it.each([750, 1250])("replugs at %i ms without resetting the scrolling phase", (eventAt) => {
+    // A 2,000 ms period has 500 ms rests and 500 ms travel each way.
+    // The 750 ms frame leaves one image of debt: 1,000/540 rounds up to
+    // 2 ms, so its repaint is at 752 ms, or -50.4 px. The end rest is -100 px.
+    const time = fakeTime();
+    const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("phase")] };
+    const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => tree })), time);
+    try {
+      time.advance(eventAt);
+      const beforeReplug = app.imageCommands.length;
+      app.replug();
+      time.advance(eventAt === 750 ? 2 : 0);
+      expect(app.imageCommands).toHaveLength(beforeReplug + 42);
+      const image = app.imageAt(app.slotAt(KEY_0_0)) ?? "";
+      const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
+      expect(svg).toContain(eventAt === 750 ? "translate(-50.4 0)" : "translate(-100 0)");
+      if (eventAt === 1250) {
+        const afterRepaint = app.imageCommands.length;
+        time.advance(249);
+        expect(app.imageCommands).toHaveLength(afterRepaint);
+      }
+      expect(violations).toEqual([]);
+    } finally { hosted.stop(); }
+  });
+
+  it.each([750, 1250])("restarts at %i ms at the current deck-clock phase", (eventAt) => {
+    // With 500 ms rests and 500 ms travel in a 2,000 ms period,
+    // 750 ms is halfway out (-50 px) and 1,250 ms is at the end (-100 px).
+    const time = fakeTime();
+    const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("phase")] };
+    const deck = oneKey(key({ show: () => tree }));
+    const first = immediateHost(deck, time);
+    time.advance(eventAt);
+    first.hosted.stop();
+    const restarted = immediateHost(deck, time);
+    try {
+      expect(restarted.app.imageCommands).toHaveLength(42);
+      const image = restarted.app.imageAt(restarted.app.slotAt(KEY_0_0)) ?? "";
+      const svg = Buffer.from(image.split(",")[1] ?? "", "base64").toString("utf8");
+      expect(svg).toContain(eventAt === 750 ? "translate(-50 0)" : "translate(-100 0)");
+      if (eventAt === 1250) {
+        time.advance(249);
+        expect(restarted.app.imageCommands).toHaveLength(42);
+      }
+      expect(restarted.violations).toEqual([]);
+    } finally { restarted.hosted.stop(); }
+  });
+
+  it("wakes for each end change even when dwell fills both halves and there is no moving frame", () => {
+    const tree: Node = {
+      type: "animate",
+      period: 8000,
+      dwell: 5000,
+      translate: [
+        [0, 0],
+        [-100, 0],
+      ],
+      children: [label("ends")],
+    };
+    const { time, app, hosted } = host(oneKey(key({ show: () => tree })));
+    const cycle = Math.ceil(time.now() / 8000) * 8000;
+    time.advance(cycle - time.now());
+    const before = app.imageCommands.length;
+    time.advance(3999);
+    expect(app.imageCommands).toHaveLength(before);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(before + 1);
+    time.advance(3999);
+    expect(app.imageCommands).toHaveLength(before + 1);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(before + 2);
+    hosted.stop();
+  });
+
+  it.each([27, 36])(
+    "keeps %i scrolling keys and six scrolling slices inside the shared frame budget",
+    (count) => {
+      // Thirty Ws make both parts travel longer than the one-second active window.
+      // 33 moving controls use 16 fps: 528 images/s. All 42 use 8 fps: 336 images/s.
+      const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+      const placements = Array.from({ length: count }, (_, index) =>
+        at(
+          Math.floor(index / 9),
+          index % 9,
+          key({ show: () => Words({ text: title, scroll: true }) }),
+        ),
+      );
+      const scrollingDial = () =>
+        dial({ show: () => Lines({ lines: [`${title}WWW`], scroll: true }) });
+      const deck = defineDeck({
+        device: STREAM_DECK_PLUS_XL,
+        pages: [page("p", placements)],
+        dials: {
+          1: scrollingDial(),
+          2: scrollingDial(),
+          3: scrollingDial(),
+          4: scrollingDial(),
+          5: scrollingDial(),
+          6: scrollingDial(),
+        },
+      });
+      const { time, app, hosted } = host(deck, { maxBacklogMs: BEAT_MS });
+      // Thirty Ws on a key: overflow 445.44 at 50 px/s → 9000 ms travel.
+      // Thirty-three Ws on a slice: overflow 447.04 → the same 9000 ms travel.
+      // Both periods are 21000 ms, so all controls leave the rest together.
+      const cycle = Math.ceil(time.now() / 21000) * 21000;
+      time.advance(cycle + 1500 - time.now());
+      const before = app.imageCommands.length;
+      time.advance(1000);
+      const frames = count + 6 <= 33 ? 16 : 8;
+      const observed = app.imageCommands.slice(before);
+      expect(observed.filter((command) => command.kind === "key")).toHaveLength(count * frames);
+      expect(observed.filter((command) => command.kind === "slice")).toHaveLength(6 * frames);
+      expect(observed.length).toBeLessThanOrEqual(IMAGES_PER_SECOND);
+      hosted.stop();
+    },
+  );
+});
+
+
+/** Native timeout rounding must not turn a half-millisecond frame line into two draws. */
+describe("scrolling cadence with Node timers", () => {
+  it.each([
+    [1, 0, 16, 0],
+    [20, 6, 320, 96],
+    [27, 6, 432, 96],
+    [36, 6, 288, 48],
+  ] as const)("draws %i keys and %i slices at the declared cadence", (keys, slices, keyImages, sliceImages) => {
+    // Thirty Ws on a key and thirty-three on a slice each travel for
+    // 9,000 ms after beat rounding, so their common period is 21,000 ms.
+    const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    const placements = Array.from({ length: keys }, (_, index) => at(Math.floor(index / 9), index % 9, key({ show: () => Words({ text: title, scroll: true }) })));
+    const scrollingDial = () => dial({ show: () => Lines({ lines: [`${title}WWW`], scroll: true }) });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", placements)], ...(slices === 0 ? {} : { dials: { 1: scrollingDial(), 2: scrollingDial(), 3: scrollingDial(), 4: scrollingDial(), 5: scrollingDial(), 6: scrollingDial() } }) });
+    const { time, app, hosted } = host(deck, { time: nodeTime(), maxBacklogMs: BEAT_MS });
+    const cycle = Math.ceil(time.now() / 21000) * 21000;
+    time.advance(cycle + 1500 - time.now());
+    const before = app.imageCommands.length;
+    time.advance(1000);
+    const observed = app.imageCommands.slice(before);
+    // At most 33 controls move at 16 fps; beyond that they move at 8 fps.
+    expect(observed.filter((command) => command.kind === "key")).toHaveLength(keyImages);
+    expect(observed.filter((command) => command.kind === "slice")).toHaveLength(sliceImages);
+    expect(observed).toHaveLength(keyImages + sliceImages);
+    expect(observed.length).toBeLessThanOrEqual(IMAGES_PER_SECOND);
+    hosted.stop();
+  });
+});
+
+
+/** A timeout's observed wall time may precede its armed frame line. */
+describe("early animation timers", () => {
+  it.each([1, 2])("draws one scrolling key sixteen times per active second when timeouts fire %i ms early", (earlyBy) => {
+    // Thirty Ws at size 20 travel 9,000 ms and have a 21,000 ms period.
+    const title = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    const { time, app, hosted } = host(oneKey(key({ show: () => Words({ text: title, scroll: true }) })), { time: earlyNodeTime(earlyBy) });
+    const cycle = Math.ceil(time.now() / 21000) * 21000;
+    time.advance(cycle + 1500 - time.now());
+    const before = app.imageCommands.length;
+    time.advance(1000);
+    const observed = app.imageCommands.slice(before);
+    expect(observed.filter((command) => command.kind === "key")).toHaveLength(16);
+    expect(observed.filter((command) => command.kind === "slice")).toHaveLength(0);
+    hosted.stop();
+  });
+
+  it("draws a beat-snapped change on its line while another key moves", () => {
+    const changesAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + 1000) / BEAT_MS) * BEAT_MS;
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [
+        at(0, 0, key({ show: () => ({ type: "animate", start: new Date(changesAt - 1), duration: 0, translate: [[0, 0], [0, 50]], children: [label("on the beat")] }) })),
+        at(0, 1, key({ show: () => ({ type: "animate", period: 1000, rotate: [0, 360], children: [label("moving")] }) })),
+      ])],
+    });
+    const { time, app, hosted } = host(deck, { time: earlyNodeTime(2) });
+    const slot = app.slotAt(KEY_0_0);
+    time.advance(changesAt - time.now() - 1);
+    const before = app.imageCommands.filter((command) => command.slot === slot).length;
+    const image = app.imageAt(slot);
+    time.advance(1);
+    expect(app.imageCommands.filter((command) => command.slot === slot)).toHaveLength(before + 1);
+    expect(app.imageAt(slot)).not.toBe(image);
+    hosted.stop();
+  });
+});
+
+/** Short periods with no travel still share the frame-rate ceiling. */
+describe("held-end wake-up cadence", () => {
+  it.each([[1, 0.5, 0], [50, 25, 8]] as const)("caps held-end wake-ups for period %s and dwell %s at the frame rate", (period, dwell, imagesPerSecond) => {
+    const clock = fakeTime();
+    let fired = 0;
+    const time: FakeTime = { ...clock, timer: { ...clock.timer, schedule: (fire, ms) => clock.timer.schedule(() => { fired += 1; fire(); }, ms) } };
+    const tree: Node = { type: "animate", period, dwell, translate: [[0, 0], [-100, 0]], children: [label("fast ends")] };
+    const { app, hosted } = host(oneKey(key({ show: () => tree })), { time });
+    const start = (Math.floor(time.now() / FRAME_MS) + 1) * FRAME_MS;
+    time.advance(start - time.now());
+    const images = app.imageCommands.length;
+    const callbacks = fired;
+    time.advance(1000);
+    // Both timer work and changed images obey the 16-per-second frame cap.
+    expect(fired - callbacks).toBe(16);
+    expect(app.imageCommands.length - images).toBe(imagesPerSecond);
+    hosted.stop();
+  });
+});
+
+/** A stalled callback skips missed frame lines rather than replaying them. */
+describe("late animation timers", () => {
+  it("re-grids from the observed clock after a stall longer than a frame", () => {
+    const clock = fakeTime();
+    // Stall one already-armed callback; later timeouts use punctual time.
+    let stallNext = false;
+    // The most recently requested timeout, before the deliberate stall.
+    let dueAt = 0;
+    let fired = 0;
+    const stallBy = 2 * FRAME_MS + 10;
+    const time: FakeTime = {
+      ...clock,
+      timer: {
+        ...clock.timer,
+        schedule(fire, ms) {
+          dueAt = clock.now() + ms;
+          let cancel = clock.timer.schedule(() => {
+            if (stallNext) {
+              stallNext = false;
+              cancel = clock.timer.schedule(() => { fired += 1; fire(); }, stallBy);
+            } else {
+              fired += 1;
+              fire();
+            }
+          }, ms);
+          return () => { cancel(); };
+        },
+      },
+    };
+    const tree: Node = { type: "animate", period: 1000, rotate: [0, 360], children: [label("moving")] };
+    const { app, hosted } = host(oneKey(key({ show: () => tree })), { time });
+    time.advance(1000);
+    const delayed = dueAt + stallBy;
+    stallNext = true;
+    const callbacks = fired;
+    const images = app.imageCommands.length;
+    time.advance(delayed - time.now());
+    expect(fired - callbacks).toBe(1);
+    expect(app.imageCommands.length - images).toBe(1);
+    // The next callback belongs to the next future line, with no catch-up work.
+    const next = (Math.floor(delayed / FRAME_MS) + 1) * FRAME_MS;
+    time.advance(next - time.now() - 1);
+    expect(fired - callbacks).toBe(1);
+    time.advance(1);
+    expect(fired - callbacks).toBe(2);
+    expect(app.imageCommands.length - images).toBe(2);
+    hosted.stop();
+  });
+});
+
+/** Wall-clock corrections must not postpone feedback until the former time returns. */
+describe("wall-clock step feedback", () => {
+  it.each([
+    [-5000, true, 200, 3], [-5000, false, 200, 0], [-70, true, 200, 4],
+    [-62, true, 200, 3], [-64, true, 200, 4], [-137, true, 200, 4], [70, true, 200, 3], [-70, true, 1, 0],
+  ] as const)("draws feedback within one frame after a %i ms step, with motion %s and a tap after %i ms", (step, moving, tapAfter, expectedCallbacks) => {
+    const elapsed = fakeTime();
+    let offset = 0;
+    let callbacks = 0;
+    const timers: FakeTime = { ...elapsed, timer: { ...elapsed.timer, schedule: (fire, ms) => elapsed.timer.schedule(() => { callbacks += 1; fire(); }, ms) } };
+    const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+    const deck = defineDeck({
+      device: STREAM_DECK_PLUS_XL,
+      pages: [page("p", [
+        at(0, 0, key({ show: () => moving ? { type: "animate", period: 1000, rotate: [0, 360], children: [label("turning")] } : label("still") })),
+        at(0, 1, key({ read: (view) => view.state(count), show: (n) => label(String(n)), tap: count.up() })),
+      ])],
+    });
+    const { app, hosted, time } = host(deck, { time: timers, wallNow: () => elapsed.now() + offset });
+    // A whole beat is also a frame line; host installation phase cannot affect this window.
+    time.advance(Math.ceil(time.now() / BEAT_MS) * BEAT_MS - time.now());
+    const slot = app.slotAt({ kind: "key", row: 0, column: 1 });
+    const image = app.imageAt(slot);
+    const before = app.imageCommands.filter((command) => command.slot === slot).length;
+    // The wall clock changes, while elapsed timers and the device queue keep running.
+    const priorCallbacks = callbacks;
+    offset = step;
+    time.advance(tapAfter);
+    // Counts follow a grid-aligned start and the re-gridded lines for each
+    // offset. They do not distinguish a small early draw from a re-arm.
+    expect(callbacks - priorCallbacks).toBe(expectedCallbacks);
+    app.tap({ row: 0, column: 1 });
+    expect(hosted.deck.key(0, 1).texts).toEqual(["1"]);
+    time.advance(FRAME_MS);
+    expect(app.imageCommands.filter((command) => command.slot === slot)).toHaveLength(before + 1);
+    expect(app.imageAt(slot)).not.toBe(image);
+    hosted.stop();
+  });
+});
+
+/** Image queue debt follows elapsed time even when the wall clock jumps. */
+describe("image budget across wall-clock steps", () => {
+  it.each([[-1, 0], [1, 0], [-5000, 20], [5000, 20]] as const)("keeps the full 42-image drain wait after a %i ms wall-clock step at %i ms elapsed", (step, beforeStep) => {
+    const elapsed = fakeTime();
+    let offset = 0;
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", []), page("b", [])] });
+    const wallNow = () => elapsed.now() + offset;
+    const timer = { ...elapsed.timer, elapsed: () => elapsed.now() - FAKE_TIME_START };
+    const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: wallNow, timer, collapseInstallWait: true });
+    const hosted = hostInspectableDeck(app, deck, {
+      world: recording().world, log: () => undefined, now: wallNow, timer,
+    });
+    try {
+      app.install();
+      elapsed.flush();
+      expect(app.imageCommands).toHaveLength(42);
+      elapsed.advance(beforeStep);
+      offset = step;
+      app.swipe("next");
+      // Forty-two commands at 540/s consume 77.778 ms: the next native
+      // timeout may send the replacement frame at 78 ms, never before it.
+      elapsed.advance(77 - beforeStep);
+      expect(app.imageCommands).toHaveLength(42);
+      elapsed.advance(1);
+      expect(app.imageCommands).toHaveLength(84);
+      expect(hosted.deck.page).toBe("b");
+    } finally {
+      hosted.stop();
+    }
+  });
+});
+
+/** A timer's elapsed origin cannot create debt before any image has been sent. */
+it.each([-5000, 0, 5000])("paces feedback after the first frame with elapsed origin %i", (origin) => {
+  const time = fakeTime();
+  const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+  const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
+  const timer = { ...time.timer, elapsed: () => origin + time.now() - FAKE_TIME_START };
+  const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer, collapseInstallWait: true });
+  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer });
+  try {
+    app.install(); time.flush();
+    expect(app.imageCommands).toHaveLength(42);
+    app.tap({ row: 0, column: 0 });
+    time.advance(77);
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(43);
+    expect(hosted.deck.key(0, 0).texts).toEqual(["1"]);
+  } finally { hosted.stop(); }
+});
+
+/** Default host timers must pace output on performance time, not the wall clock. */
+it("uses the production timer's monotonic milliseconds for its default budget", () => {
+  let hosted: InspectableHostedDeck | undefined;
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    vi.setSystemTime(FAKE_TIME_START);
+    let events: AppListeners | undefined;
+    const images: string[] = [];
+    const app: StreamDeckApp = {
+      listen(next) { events = next; },
+      setKeyImage(_slot, image) { images.push(image); return Promise.resolve(); },
+      setSliceImage(_slot, image) { images.push(image); return Promise.resolve(); },
+      showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
+    };
+    const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
+    const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
+    hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined });
+    if (events === undefined) throw new Error("The host must listen before slots appear");
+    for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
+      events.slotAppeared({ slot: `key-${String(row)}-${String(column)}`, kind: "key", deviceId: "device", pageIndex: 0, coordinates: { row, column } });
+    }
+    for (let column = 0; column < 6; column += 1) {
+      events.slotAppeared({ slot: `slice-${String(column)}`, kind: "dial", deviceId: "device", pageIndex: 0, coordinates: { row: 0, column } });
+    }
+    vi.advanceTimersByTime(0);
+    expect(images).toHaveLength(42);
+    vi.advanceTimersByTime(20);
+    vi.setSystemTime(Date.now() + 5000);
+    events.keyDown("key-0-0"); events.keyUp("key-0-0");
+    // 42 / 540 s rounds to 78 ms, including the 20 ms already elapsed.
+    vi.advanceTimersByTime(57);
+    expect(images).toHaveLength(42);
+    vi.advanceTimersByTime(1);
+    expect(images).toHaveLength(43);
+  } finally { hosted?.stop(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+/** Pins core sampling work at the owed line; device images alone cannot distinguish an early empty sample. */
+it("does not sample a frame while its armed line is exactly one frame ahead", () => {
+  const elapsed = fakeTime();
+  let offset = 0;
+  const tree: Node = { type: "animate", period: 1000, rotate: [0, 360], children: [label("boundary")] };
+  const { hosted, time } = host(oneKey(key({ show: () => tree })), { time: elapsed, wallNow: () => elapsed.now() + offset });
+  time.advance(Math.ceil(time.now() / BEAT_MS) * BEAT_MS - time.now());
+  const frames = vi.spyOn(hosted.deck, "frame");
+  try {
+    // The next 62.5 ms target fires at +63 ms. Moving wall time back 63
+    // leaves exactly 62.5 ms until that target, not 62 or 63.
+    offset = -63;
+    time.advance(63);
+    expect(frames).not.toHaveBeenCalled();
+    time.advance(63);
+    expect(frames).toHaveBeenCalledTimes(1);
+  } finally { frames.mockRestore(); hosted.stop(); }
+});
+
+/** A replug invalidates cached pictures without resetting the host's outstanding image capacity. */
+it("waits for the original frame debt before repainting after a replug at 20 ms", () => {
+  const time = fakeTime();
+  const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => label("home") })), time);
+  try {
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(20);
+    app.replug();
+    time.advance(57);
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(84);
+    expect(violations).toEqual([]);
+  } finally { hosted.stop(); }
+});
+
+/** Capacity uses elapsed time, while a rest and its visible pose still follow forward-only deck time. */
+it.each([-5000, 5000])("keeps deck-clock dwell semantics after a %i ms wall correction at 100 ms", (step) => {
+  const time = fakeTime();
+  let offset = 0;
+  const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("rest")] };
+  const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => tree })), time, () => time.now() + offset);
+  const picture = (): string => {
+    const image = app.imageCommands.at(-1)?.image ?? "";
+    return Buffer.from(image.slice(image.indexOf(",") + 1), "base64").toString("utf8");
+  };
+  try {
+    expect(app.imageCommands).toHaveLength(42);
+    time.advance(100);
+    offset = step;
+    if (step < 0) {
+      // The 500 ms deck-time rest ends at elapsed 5,500; its next whole-ms frame is 5,563.
+      time.advance(5462);
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(43);
+      expect(picture()).toContain("translate(-12.6 0)");
+    } else {
+      // The original wake-up at elapsed 500 now observes deck phase 1,500: the far end.
+      time.advance(399);
+      expect(app.imageCommands).toHaveLength(42);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(43);
+      expect(picture()).toContain("translate(-100 0)");
+      time.advance(62);
+      expect(app.imageCommands).toHaveLength(43);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(44);
+      expect(picture()).toContain("translate(-87.4 0)");
+    }
+    expect(violations).toEqual([]);
+  } finally { hosted.stop(); }
+});
+
+/** Wall corrections change motion phase, independently of the queue's elapsed-time capacity accounting. */
+it.each([-5000, 5000])("keeps deck-clock travel semantics after a %i ms wall correction at 750 ms", (step) => {
+  const time = fakeTime();
+  let offset = 0;
+  const tree: Node = { type: "animate", period: 2000, dwell: 500, translate: [[0, 0], [-100, 0]], children: [label("travel")] };
+  const { app, hosted, violations } = immediateHost(oneKey(key({ show: () => tree })), time, () => time.now() + offset);
+  const picture = (): string => {
+    const image = app.imageCommands.at(-1)?.image ?? "";
+    return Buffer.from(image.slice(image.indexOf(",") + 1), "base64").toString("utf8");
+  };
+  try {
+    // Four travelling frames follow the 500 ms rest: 563, 625, 688 and 750.
+    time.advance(750);
+    expect(app.imageCommands).toHaveLength(46);
+    expect(picture()).toContain("translate(-50 0)");
+    offset = step;
+    if (step < 0) {
+      // Core holds its reached clock until wall time catches up; the next new pose is at 5,813.
+      time.advance(5062);
+      expect(app.imageCommands).toHaveLength(46);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(47);
+      expect(picture()).toContain("translate(-62.6 0)");
+    } else {
+      time.advance(62);
+      expect(app.imageCommands).toHaveLength(46);
+      time.advance(1);
+      expect(app.imageCommands).toHaveLength(47);
+      // The return leg has 187 of its 500 ms left, leaving 37.4 px of translation.
+      expect(picture()).toContain("translate(-37.4 0)");
+    }
+    expect(violations).toEqual([]);
+  } finally { hosted.stop(); }
 });

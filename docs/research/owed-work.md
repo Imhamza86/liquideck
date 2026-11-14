@@ -16,8 +16,9 @@ resuming owed work is a framework concept at all, how a deck says what is owed
 and when, what happens to work that fell due while the plugin was down, and how
 a test shows it. Nothing here is accepted. The proposed API is collected in
 [its own section](#8-proposed-public-api) and goes to API review before
-anything is built. It builds on kept sources as designed; that
-design is not yet implemented.
+anything is built. Kept-source storage and field take-back are already
+implemented; the scheduling and restart behaviour proposed here build on
+that contract.
 
 The short answer:
 
@@ -57,53 +58,24 @@ The short answer:
 | UI state's own moment, the closest existing shape           | `packages/core/src/state.ts`, `StateSpec.expires`                                                                                                                                                                        |
 | What a push does to running work                            | `packages/plugin/src/live/shell.ts:65-71` (`RUN_SETTLE_MS`, a one-second grace, then the predecessor's runs are aborted)                                                                                                 |
 | What the test deck records                                  | `packages/testing/src/index.ts` (`TestDeck.fired`, `TestDeck.logged`, `StartDeckOptions.data`)                                                                                                                           |
-| Run 032's focus timer, read-only                            | the run 032 evidence archive, `project/src/sources/focus.ts`, `project/test/focus.test.tsx`, `project/src/sources/mac.ts`; paths below are relative to that archive                                                      |
-| Run 032's other waits, read-only                            | the same archive, `project/src/sources/govee.ts` (the lights-off timer and the follow-the-sun loop)                                                                                                                      |
+| Example timer and its limits | `docs/research/kept-sources.md` §8 gives an inspectable timer sketch; its run 032 archive is unpublished in this revision |
 
-## 1. The problem, in run 032
+## 1. The problem
 
-Run 032's focus timer keeps its end time in a file the deck owns, and its
-start action waits for that end inside its own run:
+The timer sketch in kept-sources §8 keeps an end time and waits for it in
+`startFocus` before returning the actions that turn Do Not Disturb off,
+flash the light and play a sound. Pause and reset replace the start in its
+exclusive group. The sketch illustrates the gap: if the worker stops while
+that wait is open, the kept deadline survives but the run does not. The
+current runtime has no mechanism to start a replacement run from that
+saved deadline alone. The push grace and restart boundaries are documented
+in the evidence above.
 
-- The source's module comment says the wait is the start action's own
-  `after`, so the timer ends only while the plugin runs, while the record
-  keeps the end time either way (`project/src/sources/focus.ts:8-13`).
-- `startFocusWith` turns Do Not Disturb on, writes the end time, then waits
-  until it with `after` (`project/src/sources/focus.ts:78-82`).
-- When that wait resolves, the run returns three more actions: Do Not
-  Disturb off, the desk light's flash and the `Glass` sound
-  (`project/src/sources/focus.ts:88-92`).
-- Pausing and resetting are in the same exclusive group, so they abort the
-  wait, and none of the three happens (`project/src/sources/focus.ts:84-86`,
-  `97-102`).
-
-So the only thing that will ever turn Do Not Disturb off is an open run's
-`await`. A plugin restart (the app quits, a crash, a login, a reboot) ends
-every run. The record survives, so after the restart the key counts down and
-shows `done`, but Do Not Disturb stays on until the user turns it off by hand.
-
-Run 032's own tests show the restarted state and cannot show the missing
-work. The `done` tests start the deck with an end time already passed
-(`project/test/focus.test.tsx:56-62`, `105-110`), which is exactly what a
-deck finds after a restart past the end. They check the key's picture. No
-action fires, and nothing in the test could say that one should have.
-
-The same gap reaches further than a restart:
-
-- **A push.** The shell gives a replaced build's runs one second to settle,
-  then aborts them (`packages/plugin/src/live/shell.ts:65-71`). Pushing a deck
-  change mid-timer loses the end too. During development, pushes are much
-  more frequent than restarts.
-- **The lights-off timer.** `lightsTimerWith` writes `offAt` and then waits
-  in its run (`project/src/sources/govee.ts:492-494`). After a restart the
-  lights stay on. Paradigm-simplification §5 called that "the honest state",
-  at a time when nothing better was designed.
-- **The follow-the-sun loop** waits between ticks inside a run
-  (`project/src/sources/govee.ts:468`) and stops at a restart. Kept sources
-  already make the key show it off once the last tick is 15 minutes old.
-
-Kept sources make all three honest about their data. None of them does the
-work that was owed.
+The unpublished run 032 archive cannot establish its original timer, tests,
+or other waits at this revision. The lights-off and follow-the-sun examples
+in §7 are design exercises based on the §8 sketches, not verified claims
+about that archive. They illustrate the same limitation of a wait held in a
+run.
 
 ## 2. What is owed
 
@@ -122,8 +94,9 @@ Three properties follow, and the design keeps all three:
 - **What is owed depends only on what is kept and on the clock.** The focus
   timer owes the end if it has an end time, is not paused and has not ended.
   A deck that knows the kept data and the time knows what it owes.
-- **It is owed once.** Doing it changes the kept data, so it is no longer
-  owed.
+- **Completion removes the work owed.** Its expected change marks it done
+  in kept data. That lasts while the completion value stays kept; a
+  take-back can make it owed again.
 
 The best owed work is none: when the world can hold the end itself, the deck
 should let it. `caffeinate -t` ends a timed keep-awake with no help from the
@@ -178,17 +151,40 @@ export const focus = defineKeptSource({
   change is written at the press (kept-sources §4), so the deck can check this
   at once.
 
-One kept source has at most one piece of work due at a time. Each of 032's
-cases has one moment per kept source, and a deck with two independent moments
+One kept source has at most one piece of work due at a time. Each sketched
+case has one moment per kept source, and a deck with two independent moments
 has two concerns, which belong in two kept sources.
 
-The deck code for the focus timer becomes:
+Every input path for start, pause or reset must route through the same guard
+before returning an action. The guard reads `focus` and the deck clock: if
+`endFocus` is open, or the saved deadline is due and not ended, it refuses
+the press and logs `focus: finish the owed end before changing the timer`.
+Use `Reading.expected` with `ended: true` as the open-end signal. It can
+also conservatively refuse while another expected change to `focus` is open;
+no action identity is exposed by that reading. No requested
+change is retained in data, UI state or the clock. The user presses again
+after the end succeeds. If that run fails, the deadline stays owed and the
+press remains refused until a successful retry. A failed end is retried at
+the next start (question 7), so the timer stays refused until then unless the
+deck offers a press that performs the end. All paths must use this guard;
+checking only a key’s appearance is insufficient.
+
+```text
+on deadline-changing press(action, focus reading, now):
+  if (reading.expected and reading.value.ended is true)
+     or (deadline is due and not ended):
+    log "focus: finish the owed end before changing the timer"
+    return no action
+  return action
+```
+
+The action definitions behind that input guard are:
 
 ```ts
 /** More than this after the end, the deck still turns Do Not Disturb off, but plays nothing. */
 export const LATE_MS = 60_000;
 
-export const { startFocus, pauseFocus, resetFocus, endFocus } = defineActions(
+export const { startFocus, pauseFocus, resetFocus } = defineActions(
   { exclusive: true },
   {
     startFocus: action(async (_: { readonly endsAt: Date }) => { await turnDndOn(exec); }, {
@@ -204,32 +200,38 @@ export const { startFocus, pauseFocus, resetFocus, endFocus } = defineActions(
     resetFocus: action(() => undefined, {
       expect: () => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: undefined, ended: undefined })),
     }),
-    /** The timer's end, which the deck performs because `focus` has it due. */
-    endFocus: action(
-      async ({ late }: { readonly late: boolean }) => {
-        await turnDndOff(exec);
-        return late ? [] : [flashDesk(), playSound("Glass")];
-      },
-      {
-        expect: () => [
-          focus.patch((timer) => ({ ...timer, ended: true })),
-          dndSet.patch(() => ({ on: false })),
-          mac.patch((data) => ({ ...data, dnd: false })),
-        ],
-      },
-    ),
   },
 );
+
+/** The timer's end, which the deck performs because `focus` has it due. */
+export const { endFocus } = defineActions({
+  endFocus: action(
+    async ({ late }: { readonly late: boolean }) => {
+      await turnDndOff(exec);
+      return late ? [] : [flashDesk(), playSound("Glass")];
+    },
+    {
+      expect: () => [
+        focus.patch((timer) => ({ ...timer, ended: true })),
+        dndSet.patch(() => ({ on: false })),
+        mac.patch((data) => ({ ...data, dnd: false })),
+      ],
+    },
+  ),
+});
 ```
 
 Compared with kept-sources §8:
 
 - `startFocus` no longer waits. Its run turns Do Not Disturb on and ends.
 - Pausing and resetting change the kept data, so nothing is due. They no
-  longer cancel by aborting a wait. They stay in the exclusive group so that
-  presses still apply in order.
+  longer cancel by aborting a wait. They share an exclusive group separate
+  from `endFocus`. The input guard refuses reset, pause and a new start
+  while the end is open or remains owed after failure. It logs the refusal
+  and keeps no pending press.
 - `endFocus` turns Do Not Disturb off in its own run. If that fails, the
-  run fails and `ended` is taken back, so the end is still owed (see
+  run fails and `ended` is taken back, so the end is still owed if its
+  deadline remains (see
   [failures](#failures)). The flash and the chime are follow-ons: if one of
   them fails, the end still counts as done.
 - `focusStatus` and `leftMs` do not change. `done` still lasts 30 seconds
@@ -274,7 +276,8 @@ recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points).
 
 Work is late when the deck performs it on a later beat than its own. That
 happens after a restart, a push or a reinstall that spanned the moment, and
-when the deck's clock jumps, as it does when the Mac wakes from sleep.
+when the deck's clock jumps. Whether a sleeping Mac produces such a jump
+in the same worker is not yet observed.
 
 **Recommended rule: late work is performed, once, and logged.** The log line
 is
@@ -297,13 +300,13 @@ it returns nothing from `perform` and still changes the kept data, which
 `perform` can do by returning an action with only an expected change.
 
 **A jump of the clock.** `advanceTo` walks the clock through each moment that
-falls due on the way, so an `after` that should have resolved during a sleep
-resolves with the clock at its own moment. In 032 the chime then plays at
-wake-up, however long the Mac slept, and nothing in the deck can tell. For due
+falls due on the way, so an `after` crossed by a clock jump resolves with
+the clock at its own moment. Whether sleep produces that path on a device is
+unverified. For due
 work the recommendation differs: work that falls due during a walk is
 performed at the end of the walk, with `now` at the walk's target, so it is
-late by the length of the jump. A sleep then looks to the deck like a
-restart, and one rule covers both. Tests see the same: `advance` past an end
+late by the length of the jump. If sleep resumes the same worker with such
+a jump, it would look to the deck like a restart. Tests see the same: `advance` past an end
 performs it late, and `advance` exactly to it performs it on time.
 
 ### Failures
@@ -313,24 +316,138 @@ remembers, in memory, the moment it last performed for each kept source. If
 the work is still due at that same moment afterwards, the deck does not
 perform it again until it next starts. That covers two cases:
 
-- **The run failed.** `endFocus` could not turn Do Not Disturb off, so its
-  expected change was taken back, and the end is due again at the same moment.
-  The run's failure is already logged (`endFocus failed: …`). Performing again
-  at once would repeat a failing Shortcut in a loop. The work stays owed,
-  and the deck tries it again when it next starts.
+- **The run failed.** `endFocus` could not turn Do Not Disturb off. The
+  [kept-source take-back rule](kept-sources.md#the-expected-change-is-the-write)
+  restores each top-level field that its press changed only while the field
+  still equals what that press set; nested values are restored whole.
+  A later annotation of another field does not block restoring `ended`.
+  With `ended` restored to absent, the end is due again at the same moment,
+  provided the deadline has not been cleared or replaced.
+  An equal later end can also be taken back, so this can leave completed
+  work owed again; it favours another attempt over leaving a failed end
+  marked complete. The run's failure is already logged (`endFocus failed: …`).
+  Performing again at once would repeat a failing Shortcut in a loop. The
+  work stays owed, and the deck tries it again when it next starts.
 - **The effects did not change the data.** A `perform` whose effects leave
   the kept source still due is a mistake in the deck. The deck logs it once:
   `focus: what was due at 2026-11-02T11:05:00.000Z is still due after it was performed; it is performed again when the deck next starts`.
   This is the line a test sees.
 
-Owed work is never performed twice for one moment. Work whose effects change
-the kept data in their expected change is never performed again after a
-restart, because the expected change was written at the press. The one case
-where the work is lost is when an expected change is written, the run has not
-yet done the work, and the plugin stops. Kept-sources §4 already accepts that
-case: nothing is taken back when the deck stops. For the focus timer, the
-crash would have to fall in the moment between the end and the Shortcut's
-answer.
+The once-per-moment bound applies to one lifetime of a running deck. A
+replug keeps the worker and its remembered moment, so it does not retry a
+failed end. A push hands the saved value to a new worker; a plugin restart
+or reinstall also starts a new worker. Each recomputes what is owed from
+the saved value and can retry it. If `ended: true`
+remains kept, that end does not run again. An earlier failed run can,
+however, take back an equal later completion, even one that worked. That
+leaves the end owed and a new deck performs it again. This exception also
+covers a field that changed away and back to the earlier end's value.
+A group is appropriate only if a later press may cancel the end. With
+`resetFocus` in the end's group, a reset while `endFocus` is open aborts it,
+takes back `ended` and `dndSet.on`, then clears `endsAt`. Nothing remains
+due and Do Not Disturb has not been confirmed off. Accept that arrangement
+only if cancelling the end and leaving Do Not Disturb on is acceptable.
+
+Without the guard, keeping `endFocus` independent means a reset delivered while it is open
+clears `endsAt` without aborting the end. If the end succeeds, Do Not Disturb
+is off, `ended` and `endsAt` are absent and nothing is due. If it fails, take-back
+removes `ended` and restores `dndSet.on`; the cleared deadline still leaves
+nothing due. To keep the obligation, the recommended guard refuses reset until the end
+succeeds, including across a failed attempt and retry. A fresh press can then
+clear the deadline after Do Not Disturb turns off. The same policy must cover pause and a
+new start, which also replace the deadline. Merely separating the groups is
+not enough to preserve an obligation after failure.
+
+A different loss remains when the plugin stops after the expected change
+is saved but before the run does its work. Stopping takes nothing back,
+so the next deck sees the saved completion without the old run. For the
+focus timer, that is the interval between the expected end and the
+Shortcut's answer. This is not a guarantee of exactly-once world effects.
+
+#### Take-back checks
+
+These scheduling checks belong to the due-work slice. Use a fixture that
+adds `extra: "integer"` to the focus shape, an independent `annotate(7)`
+action, and an independent `reviseEnd(false)` action for the same-field
+case. These test actions are outside `endFocus`'s group, so they do not abort
+it before its failure. The starting value has `endsAt` at
+`2026-11-02T18:05:00.000Z`, no paused or ended value, and `extra: 0`.
+Start at `2026-11-02T18:30:00.000Z`; the proposed scheduler performs
+`endFocus({ late: true })`, which sets `ended: true` and stays open.
+
+Below, `L(T)` names the exact notice
+`focus: what was due at 2026-11-02T18:05:00.000Z was performed late, at T`;
+`F` is `endFocus failed: the Shortcut failed`. These are log expectations,
+not proposed API members.
+
+1. **A later unrelated field.** Perform `annotate(7)` and let it work, then
+   fail `endFocus` with `the Shortcut failed`. The saved value retains
+   `endsAt` and `extra: 7`, with `ended` absent again. After advancing one
+   minute, `fired` still contains only
+   `{ action: "endFocus", payload: { late: true } }` and
+   `{ action: "annotate", payload: 7 }`, in that order; `logged` is
+   `[L(2026-11-02T18:30:00.000Z), F]`. The failed end stays owed without
+   another attempt or an additional diagnostic in that deck lifetime.
+2. **A later value in the same field.** Instead perform
+   `reviseEnd(false)` and let it work before failing the earlier end.
+   `ended: false` remains present, `extra` stays 0, and the failure adds no
+   take-back write over that revision. After one minute, `fired` contains
+   only `{ action: "endFocus", payload: { late: true } }` and
+   `{ action: "reviseEnd", payload: false }`; `logged` has the same two
+   notices as in case 1. Also cover an independent later
+   completion setting `ended: true`: that equal value permits the earlier
+   failure to remove `ended`, even if the completion worked. It remains
+   owed until the next start; the current lifetime still makes no second
+   scheduled attempt. This is the equal-value exception above.
+3. **A new deck after the failure.** Start a fresh test deck at
+   `2026-11-02T18:31:00.000Z`, using `serving` with the value read after
+   case 1, rather than `initial`. Its `fired` is exactly
+   `[{ action: "endFocus", payload: { late: true } }]` and its `logged` is
+   `[L(2026-11-02T18:31:00.000Z)]`. The new expected change sets `ended: true`
+   while retaining `extra: 7`. Repeat from case 2's saved `ended: false`
+   value: the end is also owed and is scheduled once in the new lifetime.
+   The prior deck's failure notice is not a new failure in either deck.
+
+4. **Reset during the end.** Use the same due fixture with `dndSet.on` true
+   and an open `endFocus` whose Shortcut has not answered. With the input guard, request reset, verify the refusal log, fail the end,
+   and verify reset has not fired:
+   `ended` is absent, `endsAt` remains 18:05, `dndSet.on` is true and the
+   end remains owed. Start a new worker, let its late end succeed, then deliver
+   reset as a new request. The actions fired are the end in each lifetime
+   followed by reset;
+   the saved deadline is absent, `dndSet.on` is false and nothing is due.
+   The new worker logs the late notice. Also request start and pause while
+   the end is open and while it is owed after failure; each is refused and
+   logged without changing the saved timer.
+5. **Worker events after failure.** From case 1's saved value and logged
+   failure, exercise each event independently at 18:31. On replug, the same
+   worker retains its remembered moment: no new `endFocus` fires, no new late
+   notice appears, and `{ endsAt: 18:05, extra: 7 }` remains saved and due.
+   On push, the new holder fires one late `endFocus` and logs
+   `L(2026-11-02T18:31:00.000Z)`;
+   its expected change saves `ended: true` with the same deadline and extra,
+   so nothing is due. Reinstall likewise starts a new worker, fires one late
+   end, logs `L(2026-11-02T18:31:00.000Z)`, and saves that same completion.
+   In both new workers let the Shortcut succeed; neither inherits a new copy of the old failure.
+
+6. **Worker events while the end is open.** Independently start at 18:30
+   with the Shortcut unanswered and `{ endsAt: 18:05, ended: true, extra: 0 }`
+   saved. At the test-deck layer, replug: the same run remains open, no new
+   end or late notice appears, and the value stays saved. At the emulated-app
+   layer, push: after the predecessor is aborted, the successor fires no end,
+   logs no late notice, retains that value and has nothing due. At the same
+   layer, restart and reinstall independently: each new worker has those same
+   no-fire, no-notice, saved-value and nothing-due outcomes. These checks
+   describe the open-run loss, not a guarantee that the Shortcut ran.
+
+The built data restoration and saved-value parts are covered in
+[`take-back-fields.test.ts`](../../packages/core/test/runtime/take-back-fields.test.ts)
+by the kept end-marker cases, including new mounts after each later-write
+case. They deliver `endFocus` explicitly and do not establish scheduling,
+late notices or the `fired` expectations above. Those assertions remain
+owed by the due-work slice. The file also covers repeated equal ends and
+a restart while an end is still open: the saved completion survives with
+no take-back write or inherited failure log.
 
 ### Where else it runs
 
@@ -429,8 +546,8 @@ layers:
 
 - **Core, unit.** Due work is scheduled from loaded data and from every
   write and take-back. It is performed on time, late at mount, and late at
-  the end of a clock walk. It is performed at most once per moment, and a
-  `perform` that leaves the work due is logged once. `nextDue` includes it.
+  the end of a clock walk. It is performed at most once per moment in one
+  deck lifetime. A `perform` that leaves the work due is logged once. `nextDue` includes it.
 - **Plugin, integration through the emulated app**, which can restart and
   push. Restart the plugin with file-backed kept data whose end has passed,
   and check that the recording world sees `endFocus` performed once, then not
@@ -472,13 +589,16 @@ timer has its end due at 11:05".
 for that member, `then`, is ruled out: an object with a `then` method is a
 promise to JavaScript, and `await`ing the spec would call it.
 
-## 7. Power check against 032
+## 7. Power check against the example sketches
 
-| 032 wait                                        | Due work                                                                                                                                                              | What changes                                                                                                                                                                                                                           |
+These proposed cases are based on the sketches in kept-sources §8; the
+original run 032 archive is unavailable in this revision.
+
+| Example wait                                        | Due work                                                                                                                                                              | What changes                                                                                                                                                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Focus timer's end (`focus.ts:78-82`)            | `focus` has `endFocus({ late })` due at `endsAt`, unless paused or ended                                                                                              | `startFocus` stops waiting. The shape gains `ended`. The end now survives a restart, a push and a reinstall, and a late end plays nothing.                                                                                            |
-| Lights-off timer (`govee.ts:492-494`)           | `lightsTimer` has `lightsOff({ late })` due at `offAt`. Its expected change clears `offAt`                                                                              | `setLightsTimer` stops waiting and only keeps `offAt`. Whether lights go off hours late is the deck's call in `perform`. Paradigm-simplification §5's honest state is no longer needed.                                               |
-| Follow-the-sun ticks (`govee.ts:468`)           | Possible: `sun` has `tickSun()` due at the next mark after `tickedAt` while `on` (032's `nextMark`). Each tick's expected change sets `tickedAt` to its moment                                                    | The loop's run becomes a chain of due ticks that survives a restart. Kept-sources §8's liveness check (`expected` or ticked within 15 minutes) still works. Not required: a deck may keep the looping run and accept the restart. |
+| Focus timer end (kept-sources §8 sketch)            | `focus` has `endFocus({ late })` due at `endsAt`, unless paused or ended                                                                                              | `startFocus` stops waiting. The shape gains `ended`. A still-owed end is recovered after a restart, push or reinstall, and a late end plays nothing; stopping an open end has the loss described in §4.                                                                                            |
+| Lights-off timer (kept-sources §8 sketch)           | `lightsTimer` has `lightsOff({ late })` due at `offAt`. Its expected change clears `offAt`                                                                              | `setLightsTimer` stops waiting and only keeps `offAt`. Whether lights go off hours late is the deck's call in `perform`. Paradigm-simplification §5's honest state is no longer needed.                                               |
+| Follow-the-sun ticks (kept-sources §8 sketch)           | Possible: `sun` has `tickSun()` due at the next mark after `tickedAt` while `on` (the next mark in the sketch). Each tick's expected change sets `tickedAt` to its moment                                                    | The loop's run becomes a chain of due ticks recovered after a restart, subject to the open-run loss in §4. Kept-sources §8's liveness check (`expected` or ticked within 15 minutes) still works. Not required: a deck may keep the looping run and accept the restart. |
 | Keep-awake (`caffeinate -t`)                    | None                                                                                                                                                                  | The world holds the end.                                                                                                                                                                                                             |
 | Believed Do Not Disturb, mic level              | None                                                                                                                                                                  | Nothing is owed at a moment. They are restored by a press.                                                                                                                                                                           |
 
@@ -491,8 +611,8 @@ line when this lands.
 ## 8. Proposed public API
 
 **Proposed, not accepted.** These are signatures and doc wording for API
-review, against the kept-sources API as designed (`kept-sources.md` §9). No
-aliases, no second spelling, no mode beside these.
+review, against the built kept-source contract and installed
+`@liquideck/core` declarations. No aliases, no second spelling, no mode beside these.
 
 ### `@liquideck/core`
 
@@ -587,9 +707,7 @@ disabled.
 
 - **Deck-kit**: `the-model` and the curator role teach `due`, the line
   between due work and an `after` (§7), that the work's effects must change
-  the kept data, and that `perform` decides what lateness means. This changes
-  the instrument: the scenario's instrument log needs updating before the next
-  baseline, and later scores are not comparable with those before it.
+  the kept data, and that `perform` decides what lateness means.
 - **Paradigm-simplification §5's** "honest state" for the lights-off timer
   is superseded, and the lights timer moves to due work.
 
@@ -621,11 +739,12 @@ disabled.
    on the way, as an `after` resolves today, or at the walk's end, so that it
    counts as late? *Recommendation:* at the walk's end. A Mac that slept
    through the end then behaves as a restart did, and a late chime is skipped
-   in both cases.
+   in both cases, if sleep resumes the same worker with a clock jump. This
+   recommendation depends on the device observation in Limits.
 6. **A kept source that no control reads.** The deck knows sources by
    reading them when it mounts, so due work on a kept source that nothing
    reads would not be found after a restart. A deck spec listing its kept
-   sources would fix that, but adds registration for a case 032 never has.
+   sources would fix that, but adds registration that the example sketches do not need.
    *Recommendation:* no registration. The restart test (§5) fails for such a
    kept source, and the curator teaching says a kept source with due work is
    read by the control that shows it.
@@ -635,23 +754,29 @@ disabled.
    *Recommendation:* at the next start only, as §4 describes. Revisit when a
    deck needs it. A deck can still show the work as owed, since the kept data
    says so, and offer a press that performs it.
-8. **When to build it.** The design depends on kept sources being in place.
-   *Recommendation:* build it after kept sources land, with
-   the focus timer as its proving case.
+8. **When to build due scheduling.** Kept sources and field take-back are
+   built; scheduling is not. *Recommendation:* take the proposed API to
+   review and use the focus timer as its proving case.
+9. **Refuse or defer deadline-changing presses?** Deferral would require a
+   durable home for a pending world change and a policy across restart; UI
+   state cannot hold a pending write. *Recommendation:* refuse and log while
+   the end is open or owed, then ask for a fresh press after success. Revisit
+   deferral if the extra press proves too costly.
 
 ## Limits
 
-- **One deck's evidence.** The waits are from whole-deck run 032, written by
-  one agent from one ask. A deck with many timers that come and go, such as a
+- **Scope of examples.** The sketches illustrate the reported run 032 waits;
+  the archive is unpublished here. A deck
+  with many timers that come and go, such as a
   reminder per meeting, would test the one-moment-per-kept-source rule. Here
   that deck would need a kept source per concern, or one whose `due` returns
-  the earliest of a list. Nothing in 032 needs that.
-- **Not built, not measured.** Nothing in this document was implemented or
-  run. The tests in §5 are written against the proposed API and do not
-  compile today. They are not a forecast of any score.
-- **Builds on an unbuilt design.** Kept sources are designed and accepted but
-  not yet on `main`. If their implementation changes the take-back, the
-  hand-over or the test deck's serving of kept data, this design must be
-  checked against it again.
-- No hardware, live app, real account or OmniFocus was touched, and no
-  evaluation or model call was made.
+  the earliest of a list. The example sketches do not need that.
+- **Sleep and wake remain unobserved.** Start a focus timer ending during
+  sleep, put the Mac to sleep, then wake it. Log whether the same worker
+  continues and the deck-clock time at which `endFocus` is performed. This
+  settles whether the proposed clock-walk rule applies to sleep; question 5
+  depends on the result.
+- **Due scheduling is not built.** The §5 scheduling tests use the proposed
+  API and do not compile today.
+- **Built dependency.** Kept sources and field take-back are implemented;
+  due scheduling and its checks remain proposed.
