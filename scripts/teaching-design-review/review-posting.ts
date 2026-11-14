@@ -1,7 +1,7 @@
 /**
  * Prepare one specialist review for the existing poster. The plugin's merge can
  * combine different concerns on one line; raw logs remain the authoritative
- * verdicts and supply a complete body appendix whenever counts or finding ids differ.
+ * verdicts and supply a compact index whenever counts or finding ids differ.
  */
 
 /** JSON objects stay unknown at the boundary so malformed receipts cannot imply a clean review. */
@@ -65,6 +65,53 @@ function findingId(result: JsonObject): string {
   return properties["findingId"];
 }
 
+/** Keep index fields on one Markdown line, including messages containing code or markup. */
+function indexText(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\`*_[\]|]/g, "\\$&");
+}
+
+/** A short label identifies the concern; its complete explanation belongs in the raw records. */
+function findingTitle(result: JsonObject): string {
+  const message = result["message"];
+  const text =
+    isObject(message) && typeof message["text"] === "string"
+      ? message["text"].replace(/\s+/g, " ").trim()
+      : "";
+  const sentence = /^.*?[.!?](?:\s|$)/.exec(text)?.[0]?.trim() ?? text;
+  return indexText(
+    sentence.length > 120 ? sentence.slice(0, 119) + "…" : sentence,
+  );
+}
+
+/** Prefer a recorded source line, retaining file scope when the recorder supplies no line. */
+function findingLocation(result: JsonObject): string {
+  const properties = result["properties"];
+  const locations = result["locations"];
+  const first: unknown = Array.isArray(locations) ? locations[0] : undefined;
+  const physical = isObject(first) ? first["physicalLocation"] : undefined;
+  const artifact = isObject(physical)
+    ? physical["artifactLocation"]
+    : undefined;
+  const region = isObject(physical) ? physical["region"] : undefined;
+  if (
+    (isObject(properties) && properties["scope"] === "pr") ||
+    !isObject(artifact) ||
+    typeof artifact["uri"] !== "string"
+  ) {
+    return "pull-request-wide";
+  }
+  const line = isObject(region) ? region["startLine"] : undefined;
+  return indexText(
+    artifact["uri"] + (typeof line === "number" ? `:${String(line)}` : ""),
+  );
+}
+
 /** Raw verdicts and pre-appendix counts accompany the SARIF sent to the poster. @internal */
 export interface PreparedPosting {
   /** SARIF with all original merge data and a PR-scoped provenance/coverage note. */
@@ -74,7 +121,7 @@ export interface PreparedPosting {
   readonly mergedCount: number;
   /** Raw finding ids absent from the merge, independent of its result count. */
   readonly missingFindingIds: readonly string[];
-  /** Whether the body contains every raw result rather than just the merged list. */
+  /** Whether the body indexes every raw result rather than just the merged list. */
   readonly includesRawList: boolean;
   /** A missing or contradictory verdict is an error, never a clean entry. */
   readonly verdicts: Readonly<Record<string, "clean" | "changes requested">>;
@@ -179,20 +226,18 @@ export function preparePosting(
   if (includesRawList) {
     note.push(
       "### Complete findings before merge",
-      "Counts or finding ids differ. Every original result follows, including concerns combined on the same line.",
+      "Counts or finding ids differ. Every original id follows; full text is kept with the review's records.",
     );
     for (const entry of raw) {
-      // JSON fences retain every field, including location and severity, without guessing a narrower schema.
-      const json = JSON.stringify(entry.finding, null, 2);
-      const width = Math.max(
-        3,
-        ...[...json.matchAll(/`+/g)].map((match) => match[0].length + 1),
+      const id = findingId(entry.finding);
+      const level = entry.finding["level"];
+      const severity = typeof level === "string" ? level : "warning";
+      note.push(
+        `- ${indexText(id)} | ${indexText(severity)} | ${findingLocation(entry.finding)} | ${findingTitle(entry.finding)}${missingFindingIds.includes(id) ? " | **missing from merge**" : ""}`,
       );
-      const fence = "`".repeat(width);
-      note.push(`#### ${entry.reviewer}\n\n${fence}json\n${json}\n${fence}`);
     }
   }
-  // The renderer appends attribution to the message's last line. A plain final paragraph keeps it off a closing code fence.
+  // The renderer appends attribution to the final paragraph; keep it separate from the index.
   note.push(
     "The recorded verdicts above remain the merge gate, independently of the poster's computed headline.",
   );

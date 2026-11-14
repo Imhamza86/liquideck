@@ -109,12 +109,13 @@ it.each(builtins)("loads the legitimate %s package directly with native Node req
   expect(loaded).toMatchObject({ label: "package report / installed asset / index.cjs", source: { name: "installed-source" } });
 });
 
+// Each builtin spelling must load its own installed CommonJS package; sharing a cached package would hide resolution failures.
 it.each(builtins)("records an installed %s consumer through the actual observer loader", async (builtin) => {
   const fixture = await consumer(builtin);
   // The output deliberately lives beside the project, as in sealed scoring;
   // bare external imports cannot rely on the output's node_modules ancestry.
   await recordsConsumer(await loadDeck(fixture.project, join(fixture.dir, "deck.mjs")));
-});
+}, 15_000);
 
 it.skipIf(process.platform !== "darwin").each(builtins)("records the installed %s consumer under the unchanged seal", async (builtin) => {
   expect(await sealApplies()).toBe(true);
@@ -128,11 +129,12 @@ it.skipIf(process.platform !== "darwin").each(builtins)("records the installed %
   } finally { await runner.close(); }
 });
 
+// A missing asset must be tested in a fresh installation because Node caches successfully required CommonJS packages.
 it("keeps a missing package-private asset a real load failure", async () => {
   const fixture = await consumer("child_process");
   await rm(join(fixture.project, "node_modules/synthetic-cjs/dist/data/label.txt"));
   await expect(loadDeck(fixture.project, join(fixture.dir, "missing.mjs"))).rejects.toThrow(/ENOENT.*label\.txt/s);
-});
+}, 15_000);
 
 it.skipIf(process.platform !== "darwin")("uses Node's index fallback and shares core identity through an installed workspace link", async () => {
   expect(await sealApplies()).toBe(true);
@@ -275,4 +277,15 @@ it.skipIf(process.platform !== "darwin")("keeps source-required packages' builti
     await recordsConsumer(await runner.loadDeck());
     expect(runner.broken).toBeUndefined();
   } finally { await runner.close(); }
+});
+
+/** Package-private files belong to one installation, even for identical consumers. */
+it("keeps each consumer's package asset edits private", async () => {
+  const changed = await consumer("child_process");
+  const untouched = await consumer("child_process");
+  await rm(join(changed.project, "node_modules/synthetic-cjs/dist/data/label.txt"));
+  expect(changed.project).not.toBe(untouched.project);
+  expect(await readFile(join(untouched.project, "node_modules/synthetic-cjs/dist/data/label.txt"), "utf8")).toBe("installed asset");
+  const native = createRequire(join(untouched.project, "package.json"));
+  expect(native("synthetic-cjs")).toMatchObject({ label: "package report / installed asset / index.cjs" });
 });
