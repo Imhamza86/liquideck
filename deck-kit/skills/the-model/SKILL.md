@@ -290,7 +290,8 @@ they change, with `defineActions`, which names each by its key.
 `action(run, options)` makes one:
 
 - `run(payload, context)` changes the world. Its context has the group's
-  `secrets`, the clock's `now`, an abort `signal`, and `after(ms)`.
+  `secrets`, the clock's `now`, an abort `signal`, `after(ms)`, and
+  `read(kept)` and `write(kept, change)` for a kept source.
 - It rejects when it fails, and catches nothing to hide a failure.
 - What it writes to the console goes to the deck's log, with the deck's
   own failures: the plugin's log on the device, the browser's console in
@@ -501,8 +502,9 @@ data only the deck knows. It is never fetched, so it has no cadence and no
 secrets. The deck saves its data as JSON and reads it back, rebuilding
 Dates. Use plain object literals, lists of records, scalar values and Dates
 that match the shape; class instances, getters and missing list items are
-refused because that save and read cannot preserve them. This also applies
-to the data supplied by `serving(source, data)`. The `KeptSourceSpec.initial`
+refused because that save and read cannot preserve them. If
+`serving(source, data)` supplies unfit kept data, the first read uses
+`initial` and logs why. The `KeptSourceSpec.initial`
 and `KeptSource.patch` doc comments in the installed `@liquideck/core`
 declarations give the complete data rules.
 
@@ -514,16 +516,6 @@ fields it changed that still hold the values it set. Outside a shared
 exclusive group, actions that set different fields cannot undo each
 other's changes. A run can also `write` a kept source from its context;
 that ends its own take-back of the source.
-
-For take-back, fields can stay flat when all actions that can set them
-belong to one exclusive group: the next press aborts the earlier run and
-takes its change back before applying the replacement. That protects the flat
-`endsAt` and `pausedLeftMs` in the focus example above: `startFocus`,
-`pauseFocus` and `resetFocus` share a group. When actions outside that group
-can set parts of a fact that must be restored together, put those values
-in one nested object. A nested object is compared and restored whole. The
-cost is that a later change to any part prevents restoring the whole
-object, so other parts of the failed change can remain.
 
 A later equal value can still be undone: if a second `end` works and the
 first then fails, `ended` returns to `false` although the world is ended.
@@ -537,6 +529,17 @@ different actions such as `end` and `finish`. This cancels the earlier run:
 every later group press aborts it and takes its change back before applying
 the replacement. Leave `annotate` outside that group; grouping it would
 make an annotation abort `end` and take back the change to `ended` too.
+
+Restoring flat fields separately can combine values no press produced.
+That is useful for independent facts. For one fact whose parts must stay
+together, fields can stay flat if all the actions that set them share a
+group. The focus example above uses that protection: `startFocus`,
+`pauseFocus` and `resetFocus` share one exclusive group, so `endsAt` and
+`pausedLeftMs` need no nesting. When actions outside the group must stay
+independent while setting parts of that fact, use a nested object.
+Restoration treats it as one value: a later change to any part prevents
+taking back the whole object, leaving other parts of a failed change in
+place.
 
 A key reads a kept source with `view.data` like any source, and sees `value`, `stale` and `expected`.
 Its `value` is `undefined` for a moment as the deck starts, while what is

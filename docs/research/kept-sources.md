@@ -50,7 +50,7 @@ The short answer:
 | The current surface | `packages/core/etc/core.api.md` (`Source`, `Feed`, `Reading`, `ActionOptions.expect`, `RunContext`, `FetchContext`, `World`), `packages/testing/etc/testing.api.md` (`TestDeck`, `serving`) |
 | How expected changes behave today | `packages/core/src/runtime.ts` (module comment; `supersede`, `failRunWith`, `dropOverlays`) |
 | Where the plugin keeps things today | `packages/plugin/src/live/live-folder.ts`, `build-deck.ts`, `shell.ts`, `pack/pack-deck.ts`; `packages/secrets/src/user-secrets.ts` |
-| The example deck's six records | `src/sources/{system,focus,govee,mac,audio}.ts` and `test/{world,focus.test,govee.test,audio.test}.tsx` in that deck |
+| The example deck's six records | Run 032 evidence archive: `project/src/sources/{system,focus,govee,mac,audio}.ts` and `project/test/{world,focus.test,govee.test,audio.test}.tsx` |
 
 ## 1. The name
 
@@ -345,7 +345,12 @@ same due moment during the current run of the deck, but would try it at
 the next start. The equal-value losses can therefore repeat an end that
 already happened. The whole-source rule has the opposite failure: an
 annotation can leave a failed end marked `ended: true`, so it is not owed
-and would not be retried. The field rule accepts the risk of repeating
+and would not be retried. The old rule also protected a successful second
+ungrouped `end`: even its equal-value write blocked the earlier take-back.
+That deck now can restore `ended: false`. This is a behaviour change for
+ungrouped actions that set the same field, not just a gain for independent
+fields. An exclusive group avoids that loss by superseding the earlier run.
+The field rule accepts the risk of repeating
 completed work rather than suppressing a failed end's retry. This is a
 consequence for proposed owed work; current kept sources do not schedule
 that retry themselves.
@@ -361,6 +366,14 @@ fact, nest those values so restoration treats them as a unit. A change to
 any nested part then prevents taking back the whole nested value, which
 can leave the failed press's other parts in place. Nesting trades that
 partial persistence for avoiding a mixture produced by separate restores.
+
+A list is also one top-level value. If one `logCoffee` press appends A and
+another appends B successfully, `rows` now holds both entries. It differs
+from the list the first press set, so failing that press leaves A as well
+as B. There is no per-entry restoration. Whole-source take-back had the
+same limitation. Grouping would instead cancel the earlier press, and
+splitting other fixed fields does not make entries of one growing list
+independent.
 
 ### Plain kept records
 
@@ -469,6 +482,7 @@ Each check starts at `{ ended: false, extra: 0 }`, presses `end` to set
 | --- | --- |
 | Replug before failure | The run stays open and kept data is not reloaded. Failing `end` afterwards leaves `{ ended: false, extra: 7 }`. The core runtime test checks the reading and the unchanged load count. |
 | Push with `end` open | Stopping the predecessor takes nothing back. The successor reads `{ ended: true, extra: 7 }` from the plugin's file. The plugin test pushes a newly labelled build through the shell and waits for that build's picture and the saved file. |
+| Restart with `end` open | Stop after the annotation is saved, then mount over the same stored data. It reads `{ ended: true, extra: 7 }` with `expected: false`; stopping writes no take-back, and a late failure of the former run logs nothing. The core test checks the new load, saves and log. |
 | Restart after failure | After `end` fails, stop and mount a fresh deck over the saved data. It reads `{ ended: false, extra: 7 }`, with no expected change. The core runtime test checks a new load as well as what was kept. |
 | Reinstall after failure | Fail `end`, wait for the real plugin file to contain `{ ended: false, extra: 7 }`, stop the shell, remove its packed output and pack again under the same profile and temporary home. The fresh installation reads and shows those restored fields. |
 

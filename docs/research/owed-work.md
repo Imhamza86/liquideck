@@ -9,8 +9,9 @@ resuming owed work is a framework concept at all, how a deck says what is owed
 and when, what happens to work that fell due while the plugin was down, and how
 a test shows it. Nothing here is accepted. The proposed API is collected in
 [its own section](#8-proposed-public-api) and goes to API review before
-anything is built. It builds on kept sources as designed; that
-design is not yet implemented.
+anything is built. Kept-source storage and field take-back are already
+implemented; the scheduling and restart behaviour proposed here build on
+that contract.
 
 The short answer:
 
@@ -115,8 +116,9 @@ Three properties follow, and the design keeps all three:
 - **What is owed depends only on what is kept and on the clock.** The focus
   timer owes the end if it has an end time, is not paused and has not ended.
   A deck that knows the kept data and the time knows what it owes.
-- **It is owed once.** Doing it changes the kept data, so it is no longer
-  owed.
+- **Completion removes the work owed.** Its expected change marks it done
+  in kept data. That lasts while the completion value stays kept; a
+  take-back can make it owed again.
 
 The best owed work is none: when the world can hold the end itself, the deck
 should let it. `caffeinate -t` ends a timed keep-awake with no help from the
@@ -313,14 +315,75 @@ perform it again until it next starts. That covers two cases:
   `focus: what was due at 2026-11-02T11:05:00.000Z is still due after it was performed; it is performed again when the deck next starts`.
   This is the line a test sees.
 
-Owed work is never performed twice for one moment. Work whose effects change
-the kept data in their expected change is never performed again after a
-restart, because the expected change was written at the press. The one case
-where the work is lost is when an expected change is written, the run has not
-yet done the work, and the plugin stops. Kept-sources §4 already accepts that
-case: nothing is taken back when the deck stops. For the focus timer, the
-crash would have to fall in the moment between the end and the Shortcut's
-answer.
+The once-per-moment bound applies to one lifetime of a running deck. A
+restart recomputes what is owed from the saved value. If `ended: true`
+remains kept, that end does not run again. An earlier failed run can,
+however, take back an equal later completion, even one that worked. That
+leaves the end owed and a new deck performs it again. This exception also
+covers a field that changed away and back to the earlier end's value.
+Put all actions that can complete or reopen that same end in one
+exclusive group when they replace one another; the later press supersedes
+the earlier run, preventing its failure from undoing the completion.
+
+A different loss remains when the plugin stops after the expected change
+is saved but before the run does its work. Stopping takes nothing back,
+so the next deck sees the saved completion without the old run. For the
+focus timer, that is the interval between the expected end and the
+Shortcut's answer. This is not a guarantee of exactly-once world effects.
+
+#### Take-back checks
+
+These scheduling checks belong to the due-work slice. Use a fixture that
+adds `extra: "integer"` to the focus shape, an independent `annotate(7)`
+action, and an independent `reviseEnd(false)` action for the same-field
+case. Unlike the focus example's replacement actions, these test actions
+are outside `endFocus`'s exclusive group, so they do not abort it before
+its failure. The starting value has `endsAt` at
+`2026-11-02T18:05:00.000Z`, no paused or ended value, and `extra: 0`.
+Start at `2026-11-02T18:30:00.000Z`; the proposed scheduler performs
+`endFocus({ late: true })`, which sets `ended: true` and stays open.
+
+Below, `L(T)` names the exact notice
+`focus: what was due at 2026-11-02T18:05:00.000Z was performed late, at T`;
+`F` is `endFocus failed: the Shortcut failed`. These are log expectations,
+not proposed API members.
+
+1. **A later unrelated field.** Perform `annotate(7)` and let it work, then
+   fail `endFocus` with `the Shortcut failed`. The saved value retains
+   `endsAt` and `extra: 7`, with `ended` absent again. After advancing one
+   minute, `fired` still contains only
+   `{ action: "endFocus", payload: { late: true } }` and
+   `{ action: "annotate", payload: 7 }`, in that order; `logged` is
+   `[L(2026-11-02T18:30:00.000Z), F]`. The failed end stays owed without
+   another attempt or an additional diagnostic in that deck lifetime.
+2. **A later value in the same field.** Instead perform
+   `reviseEnd(false)` and let it work before failing the earlier end.
+   `ended: false` remains present, `extra` stays 0, and the failure adds no
+   take-back write over that revision. After one minute, `fired` contains
+   only `{ action: "endFocus", payload: { late: true } }` and
+   `{ action: "reviseEnd", payload: false }`; `logged` has the same two
+   notices as in case 1. Also cover an independent later
+   completion setting `ended: true`: that equal value permits the earlier
+   failure to remove `ended`, even if the completion worked. It remains
+   owed until the next start; the current lifetime still makes no second
+   scheduled attempt. This is the equal-value exception above.
+3. **A new deck after the failure.** Start a fresh test deck at
+   `2026-11-02T18:31:00.000Z`, using `serving` with the value read after
+   case 1, rather than `initial`. Its `fired` is exactly
+   `[{ action: "endFocus", payload: { late: true } }]` and its `logged` is
+   `[L(2026-11-02T18:31:00.000Z)]`. The new expected change sets `ended: true`
+   while retaining `extra: 7`. Repeat from case 2's saved `ended: false`
+   value: the end is also owed and is scheduled once in the new lifetime.
+   The prior deck's failure notice is not a new failure in either deck.
+
+The built data restoration and saved-value parts are covered in
+[`take-back-fields.test.ts`](../../packages/core/test/runtime/take-back-fields.test.ts)
+by the kept end-marker cases, including new mounts after each later-write
+case. They deliver `endFocus` explicitly and do not establish scheduling,
+late notices or the `fired` expectations above. Those assertions remain
+owed by the due-work slice. The file also covers repeated equal ends and
+a restart while an end is still open: the saved completion survives with
+no take-back write or inherited failure log.
 
 ### Where else it runs
 
@@ -419,8 +482,8 @@ layers:
 
 - **Core, unit.** Due work is scheduled from loaded data and from every
   write and take-back. It is performed on time, late at mount, and late at
-  the end of a clock walk. It is performed at most once per moment, and a
-  `perform` that leaves the work due is logged once. `nextDue` includes it.
+  the end of a clock walk. It is performed at most once per moment in one
+  deck lifetime. A `perform` that leaves the work due is logged once. `nextDue` includes it.
 - **Plugin, integration through the emulated app**, which can restart and
   push. Restart the plugin with file-backed kept data whose end has passed,
   and check that the recording world sees `endFocus` performed once, then not

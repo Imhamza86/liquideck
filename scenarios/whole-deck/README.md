@@ -55,43 +55,6 @@ under [`grading/history/`](grading/history/) for historical validation only.
 Do not relabel, rerun or regrade historical results. Old X tags do not
 establish a current framework limitation.
 
-### Instrument change: 2026-11-13 — kept numeric zero
-
-Deck-kit admits arithmetic zero and explains that the held value uses the
-positive zero written to storage. It also states the data boundary for
-Proxy wrappers: their traps can run during checking and storage, so they
-are unsupported. Earlier instruments and results remain historical.
-
-### Instrument change: 2026-11-13 — kept data before storage conversion
-
-Deck-kit describes the kept-data boundary before storage conversion:
-records have enumerable string data fields, lists are dense and use the
-built-in prototype, and Dates are ordinary valid Dates without attached
-fields. Class instances, holes, accessors and symbol keys
-are refused. Frozen data fields and null-prototype records remain valid.
-Starting data follows the same rule, so a test cannot silently flatten a
-class to make it fit. Existing instruments and prior results are unchanged.
-
-### Instrument change: 2026-11-12 — kept-source take-back
-
-The subject's deck-kit describes take-back by changed top-level fields
-that still hold what the press wrote. It introduces one end/annotation
-example, explains that independence holds outside a shared exclusive
-group, and treats a nested object as one field. A run's own write ends
-its take-back; the installed declarations give the comparison details.
-Kept records refuse class instances in initial data, patches and writes,
-including nested records and list items, while Date fields remain Dates.
-The opening defines plain kept data, including the allowed lists, scalar
-values and Dates, before explaining the class refusal.
-
-The teaching explains that an earlier failure can undo an equal later
-successful write: an annotation patch carries the same ended value as a
-second end. Actions replacing the same field, including different actions,
-belong together in an exclusive group when replacement should abort the
-earlier run. An unrelated annotation stays outside it. The skill uses its
-existing abort wording and separates reading and lifetime from take-back.
-Existing instruments and prior results are unchanged.
-
 ### Instrument change: 2026-11-08
 
 Adds the approved prospective protocol, exact research-note paths, RT23,
@@ -426,12 +389,20 @@ keys. These forms change no other admission or observation criteria.
 The subject's instructions, the reader's input, role and argv, the questions,
 and the original 70, RT23 four and cross 27 denominators are unchanged.
 
-### Instrument change: 2026-11-13 — explaining kept-source choices
+### Instrument change: 2026-11-14 — kept sources and field restoration
 
-Deck-kit now introduces kept values through their JSON save and read, and
-leaves the full data contract in the installed declarations. Its grouping
-test is whether actions can set the same field; an annotation carries the
-other values forward. The focus example explains how its exclusive group
-protects flat fields, and when an independently running action instead
-calls for a nested value and whole-value restoration. Earlier entries and
-results are preserved.
+Deck-kit explains why kept values must survive a JSON save and read, using
+plain objects, record lists, scalars and Dates of the source's shape. It
+names class instances, getters and missing list items as refusals, and
+points to the installed declarations for the complete data rules. Unfit
+starting data supplied with `serving` uses `initial` and logs why.
+
+The end/annotation example explains restoration of changed top-level
+fields, whole nested values and the equal-value limit. Actions that can
+set the same field share an exclusive group when a later press replaces
+the earlier run; annotation stays outside. That decision comes before
+choosing flat fields or a nested value. The focus example's group protects
+its flat fields; nesting keeps a fact together when other actions remain
+independent, at the cost of leaving it unchanged by a take-back if any
+part was changed later. The action context includes kept-source `read`
+and `write`. Entries already on main and prior results are unchanged.

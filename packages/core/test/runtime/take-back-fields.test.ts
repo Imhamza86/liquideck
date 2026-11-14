@@ -697,3 +697,89 @@ describe("a failed press's top-level take-back", () => {
     expect(recording.runs[0]?.request.context.signal.aborted).toBe(true);
   });
 });
+
+/**
+ * Owed work can inspect the saved end marker after a failure or restart.
+ * These checks deliver the end action explicitly: scheduling it from a
+ * due moment belongs to the separate due-work contract, not this fixture.
+ */
+describe("kept end markers across later writes and restart", () => {
+  /** A past end lets the proposed due predicate decide from the resulting data alone. */
+  const END = new Date("2026-11-02T18:05:00.000Z");
+  const AT = new Date("2026-11-02T18:30:00.000Z");
+
+  it.each([
+    ["annotation", false], ["annotation", true],
+    ["same field", false], ["same field", true],
+  ] as const)("keeps the right end marker after a later %s, with restart %s", async (later, restart) => {
+    const focus = defineKeptSource({ name: "focus", shape: { endsAt: "date", "ended?": "boolean", extra: "integer" }, initial: { endsAt: END, ended: undefined, extra: 0 } });
+    // The later action is independent, so its success must not cancel the
+    // pending end before the failure comparison can inspect the two writes.
+    const { endFocus, annotate, reviseEnd } = defineActions({
+      endFocus: action<{ readonly late: boolean }>(() => undefined, { expect: () => focus.patch((data) => ({ ...data, ended: true })) }),
+      annotate: action<number>(() => undefined, { expect: (extra) => focus.patch((data) => ({ ...data, extra })) }),
+      reviseEnd: action<boolean>(() => undefined, { expect: (ended) => focus.patch((data) => ({ ...data, ended })) }),
+    });
+    const recording = recordingWorld();
+    recording.stored.set("focus", { endsAt: END.toISOString(), extra: 0 });
+    const logs: string[] = [];
+    const first = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+    first.read(focus);
+    await flush();
+    first.perform(endFocus({ late: true }));
+    await flush();
+    first.perform(later === "annotation" ? annotate(7) : reviseEnd(false));
+    recording.runs[1]?.work();
+    await flush();
+    expect(recording.runs.map(({ request }) => request.action)).toEqual(["endFocus", later === "annotation" ? "annotate" : "reviseEnd"]);
+    expect(first.read(focus).value).toStrictEqual(later === "annotation" ? { endsAt: END, ended: true, extra: 7 } : { endsAt: END, ended: false, extra: 0 });
+    const savesBeforeFailure = recording.saves.length;
+    recording.runs[0]?.fail("the Shortcut failed");
+    await flush();
+    const beforeRestart = first.read(focus).value;
+    const expected = later === "annotation" ? { endsAt: END, extra: 7 } : { endsAt: END, ended: false, extra: 0 };
+    if (restart) {
+      first.stop();
+      const second = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+      second.read(focus);
+      await flush();
+      expect(second.read(focus)).toMatchObject({ value: expected, expected: false, stale: false });
+      expect(second.read(focus).value).toStrictEqual(expected);
+      second.stop();
+    } else first.stop();
+    expect(beforeRestart).toStrictEqual(expected);
+    expect(recording.stored.get("focus")).toStrictEqual({ ...expected, endsAt: END.toISOString() });
+    expect(recording.keptReads.get("focus")).toBe(restart ? 2 : 1);
+    if (later === "same field") expect(recording.saves).toHaveLength(savesBeforeFailure);
+    expect(logs).toEqual(["endFocus failed: the Shortcut failed"]);
+  });
+
+  it("restarts with an open end still kept and ignores its later failure", async () => {
+    const recording = recordingWorld();
+    const logs: string[] = [];
+    const first = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+    first.read(work);
+    await flush();
+    first.perform(end());
+    await flush();
+    first.perform(annotate(7));
+    recording.runs[1]?.work();
+    await flush();
+    expect(first.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: true });
+    const savesBeforeStop = [...recording.saves];
+    first.stop();
+    const second = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+    second.read(work);
+    await flush();
+    expect(second.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: false, stale: false });
+    expect(recording.keptReads.get("work")).toBe(2);
+    expect(recording.saves).toEqual(savesBeforeStop);
+    expect(logs).toEqual([]);
+    recording.runs[0]?.fail("ending failed after stop");
+    await flush();
+    expect(second.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: false });
+    expect(recording.saves).toEqual(savesBeforeStop);
+    expect(logs).toEqual([]);
+    second.stop();
+  });
+});
