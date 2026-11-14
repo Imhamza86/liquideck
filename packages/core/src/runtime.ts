@@ -39,7 +39,10 @@
  *   it is first read and saved back one save at a time. A press's expected
  *   change to a kept source is written at the press rather than laid over
  *   the data, and taken back if its run fails or is superseded before
- *   writing the kept source itself, unless something else wrote it since.
+ *   writing the kept source itself. Changed top-level fields still equal
+ *   to what the press wrote are restored, with nested values compared
+ *   whole; other fields remain. Kept records, including nested records,
+ *   must be plain: a class initial value, patch or write is refused.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
  * - **UI state.** One value per state definition (each definition belongs
@@ -68,7 +71,8 @@ import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
-import { keptJson, readKept } from "./kept-data.js";
+import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
+import { isPlainRecord } from "./plain-record.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
@@ -558,8 +562,6 @@ interface KeptHold {
   readFailure: string | undefined;
   /** Why the last save failed; `undefined` once a save worked. A kept source is stale while this is set. */
   saveFailure: string | undefined;
-  /** How many writes have been applied, so a take-back can tell whether anything wrote since its press. */
-  writes: number;
   /** What waits for the read in progress to settle, in the order it began waiting. */
   readonly waiting: (() => void)[];
   /** The take-backs still possible, one per open press that changed it; the reading is expected while any is. */
@@ -577,8 +579,8 @@ interface TakeBack {
   readonly state: SourceState;
   /** The value from just before the press. */
   readonly before: unknown;
-  /** The count of writes just after the press, so a later write by anything else is seen. */
-  readonly writesAt: number;
+  /** The press's result, so each changed field can be compared against what is held now. */
+  readonly written: unknown;
 }
 
 /**
@@ -836,7 +838,8 @@ const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
  * dates by their time, arrays element by element, plain objects key by key,
  * and anything else (a function, a class instance) by identity. What `read`
  * returns is compared this way, so a key whose read came to the same thing
- * is not shown again.
+ * is not shown again. Kept-field take-back uses the same comparison to
+ * distinguish the press's value from a later different value.
  */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -846,14 +849,41 @@ export function sameValue(a: unknown, b: unknown): boolean {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((each, index) => sameValue(each, b[index]));
   }
-  const protoA: unknown = Object.getPrototypeOf(a);
-  const protoB: unknown = Object.getPrototypeOf(b);
-  if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) return false;
+  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
-  const recordB = b as Record<string, unknown>;
-  return keysA.every((key) => Object.hasOwn(recordB, key) && sameValue((a as Record<string, unknown>)[key], recordB[key]));
+  return keysA.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
+}
+
+/** An absent optional field has no value; an inherited property is never kept data. */
+function ownField(record: Readonly<Record<string, unknown>>, field: string): unknown {
+  return Object.hasOwn(record, field) ? record[field] : undefined;
+}
+
+/**
+ * Restore a press's still-matching changed fields without touching other
+ * current fields. Nested values are indivisible. Undefined means no field
+ * can be taken back, so the caller need not make another kept write.
+ */
+function restoreFields(before: Readonly<Record<string, unknown>>, written: Readonly<Record<string, unknown>>, current: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
+  const restored = { ...current };
+  // Null-prototype records must not acquire inherited fields during a
+  // take-back. The spread supplies fresh, writable own data properties.
+  const prototype: unknown = Object.getPrototypeOf(current);
+  if (prototype === null) Object.setPrototypeOf(restored, null);
+  let changed = false;
+  for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
+    const oldValue = ownField(before, field);
+    const writtenValue = ownField(written, field);
+    if (sameValue(oldValue, writtenValue) || !sameValue(ownField(current, field), writtenValue)) continue;
+    // Preserve optional-field absence and make every name an own data
+    // property, including __proto__, rather than invoking a prototype setter.
+    if (Object.hasOwn(before, field)) Object.defineProperty(restored, field, { value: oldValue, enumerable: true, configurable: true, writable: true });
+    else Reflect.deleteProperty(restored, field);
+    changed = true;
+  }
+  return changed ? restored : undefined;
 }
 
 const runnings = new WeakMap<MountedDeck, Running>();
@@ -1313,7 +1343,7 @@ class Running {
         backoffMs: 1_000,
         kept:
           internals.kind === "kept"
-            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
+            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
             : undefined,
       };
       state = created;
@@ -1716,7 +1746,7 @@ class Running {
       if (hold === undefined) continue;
       const before = state.value;
       void this.keepValue(state, next);
-      const takeBack: TakeBack = { state, before, writesAt: hold.writes };
+      const takeBack: TakeBack = { state, before, written: next };
       run.takeBacks.push(takeBack);
       hold.takeBacks.add(takeBack);
     }
@@ -1835,8 +1865,8 @@ class Running {
     } catch (error) {
       return { refused: error instanceof Error ? error.message : String(error) };
     }
-    const violations = state.kept === undefined ? [] : schemaViolations(state.kept.internals.schema, next);
-    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: next };
+    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next);
+    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: normalizeKept(next) };
   }
 
   /** What a kept source holds, once loaded: a run's and a fetch's `read`. */
@@ -1931,7 +1961,6 @@ class Running {
   /** Hold a kept source's new value and save it; a write. Resolves once the save that covers it has settled. */
   private keepValue(state: SourceState, value: unknown): Promise<void> {
     state.value = value;
-    if (state.kept !== undefined) state.kept.writes += 1;
     this.bumpSource(state);
     return this.save(state);
   }
@@ -1988,7 +2017,7 @@ class Running {
       }, () => undefined);
   }
 
-  /** A run failed or was superseded: take back each change its press wrote, unless something else wrote that kept source since. */
+  /** A run failed or was superseded: restore only its changed fields that still equal what it wrote. */
   private takeBack(run: Run): void {
     const writes = this.takeBackWrites([run]);
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
@@ -1997,19 +2026,29 @@ class Running {
 
   /**
    * The writes that taking back these runs, in turn, would make, without
-   * making them: each run's change to a kept source goes back to the value
-   * from before its press when nothing else has written that kept source
-   * since. Each write it plans counts as one, as `keepValue` counts it.
+   * making them. A plain record's changed top-level fields return to their
+   * values before the press only while they still deeply equal what it
+   * wrote. Nested values are indivisible. Other fields retain their current
+   * values. Admitted kept values are plain records with independent
+   * top-level fields.
+   *
+   * Every planned write supplies the value for the next
+   * run, matching successive `takeBack` calls during exclusive supersession.
+   * Preflight must see the same data that actual supersession will keep.
    */
   private takeBackWrites(runs: readonly Run[]): readonly { readonly state: SourceState; readonly value: unknown }[] {
-    const writes = new Map<SourceState, number>();
+    const after = new Map<SourceState, Readonly<Record<string, unknown>>>();
     const planned: { readonly state: SourceState; readonly value: unknown }[] = [];
     for (const run of runs) {
-      for (const { state, before, writesAt } of run.takeBacks) {
-        const count = writes.get(state) ?? state.kept?.writes;
-        if (count !== writesAt) continue;
-        planned.push({ state, value: before });
-        writes.set(state, count + 1);
+      for (const { state, before, written } of run.takeBacks) {
+        const current = after.get(state) ?? state.value;
+        // SourceState also serves fetched data. Kept initialization, load
+        // and write admission guarantee these generic values are records.
+        if (!isPlainRecord(before) || !isPlainRecord(written) || !isPlainRecord(current)) throw new TypeError("Kept-source data must be a plain object.");
+        const value = restoreFields(before, written, current);
+        if (value === undefined) continue;
+        planned.push({ state, value });
+        after.set(state, value);
       }
     }
     return planned;

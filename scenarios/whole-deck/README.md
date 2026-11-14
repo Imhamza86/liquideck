@@ -397,6 +397,24 @@ beat. The subject's timing guidance now reflects the runtime. Grading, reader
 material, questions, denominators and historical results are unchanged; no run
 accompanies this change.
 
+### Instrument change: 2026-11-14 — kept sources and field restoration
+
+Deck-kit explains why kept values must survive a JSON save and read, using
+plain objects, record lists, scalars and Dates of the source's shape. It
+names class instances, getters and missing list items as refusals, and
+points to the installed declarations for the complete data rules. Unfit
+starting data supplied with `serving` uses `initial` and logs why.
+
+The end/annotation example explains restoration of changed top-level
+fields, whole nested values and the equal-value limit. Actions that can
+set the same field share an exclusive group when a later press replaces
+the earlier run; annotation stays outside. That decision comes before
+choosing flat fields or a nested value. The focus example's group protects
+its flat fields; nesting keeps a fact together when other actions remain
+independent, at the cost of leaving it unchanged by a take-back if any
+part was changed later. The action context includes kept-source `read`
+and `write`. Entries already on main and prior results are unchanged.
+
 ### Instrument change: 2026-11-14 — text choices and scrolling pictures
 
 `draw-a-key` teaches `scroll` on `Words` for a key and `Lines` for a slice.

@@ -48,6 +48,103 @@ const timer = key({
 const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, timer)])] });
 
 describe("a kept source on the test deck (§7)", () => {
+  it.each(["serving", "unread serve"] as const)("checks %s data before a class can be flattened", async (how) => {
+    class Entry {
+      readonly ended = true;
+      readonly extra = 3;
+    }
+    const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
+    const running = await startDeck(deck, { at: AT, ...(how === "serving" ? { data: [serving(work, new Entry())] } : {}) });
+    if (how === "unread serve") await running.serve(work, new Entry());
+    expect((await running.read(work)).value).toEqual({ ended: false, extra: 0 });
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("work: what was kept does not fit its shape ($: kept data must be plain data");
+    expect(running.logged[0]).toContain("starting from its initial value");
+  });
+
+  it("checks an accessor in starting data without reading it", async () => {
+    let reads = 0;
+    const data = { endsAt: undefined, get pausedLeftMs() { reads += 1; return 42; } };
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, data)] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect(reads).toBe(0);
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("$.pausedLeftMs: kept data must be plain data");
+    expect(running.logged[0]).toContain("an accessor field was given");
+  });
+
+  it("refuses symbol metadata in starting data instead of discarding it", async () => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: undefined, pausedLeftMs: 42, [Symbol("metadata")]: true })] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("a symbol-keyed field was given");
+  });
+
+  it("omits an undefined optional field from starting data as storage does", async () => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: ENDS, pausedLeftMs: undefined })] });
+    const data = (await running.read(focus)).value;
+    expect(data).toStrictEqual({ endsAt: ENDS });
+    expect(Object.hasOwn(data ?? {}, "pausedLeftMs")).toBe(false);
+  });
+
+  it("reads a served negative zero as the zero storage keeps", async () => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: undefined, pausedLeftMs: -0 })] });
+    expect((await running.read(focus)).value?.pausedLeftMs).toBe(0);
+    expect(running.logged).toEqual([]);
+  });
+
+  it.each([
+    ["forged", () => Object.create(Date.prototype) as Date],
+    ["proxied", () => new Proxy(new Date(ENDS), {})],
+  ] as const)("settles a %s Date in starting data by using initial and logging a refusal", async (_kind, makeDate) => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: makeDate(), pausedLeftMs: undefined })] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect((await running.read(focus)).value).toStrictEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("$.endsAt: kept data must be plain data");
+    expect(running.logged[0]).toContain("starting from its initial value");
+  });
+
+  it.each(["revoked", "throwing prototype"] as const)("settles %s starting data and permits the next press", async (kind) => {
+    const date = Proxy.revocable(new Date(ENDS), {});
+    date.revoke();
+    const endsAt = kind === "revoked" ? date.proxy : new Proxy(new Date(ENDS), { getPrototypeOf: () => { throw new Error("PRIVATE_TRAP_DETAIL"); } });
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect((await running.read(focus)).value).toStrictEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect(running.logged).toHaveLength(1);
+    expect(running.logged[0]).toContain("$.endsAt: kept data must be plain data");
+    expect(running.logged[0]).toContain("starting from its initial value");
+    expect(running.logged[0]).not.toContain("PRIVATE_TRAP_DETAIL");
+    await running.key(0, 0).tap();
+    expect((await running.read(focus)).value?.endsAt).toEqual(ENDS);
+    expect(running.fired).toEqual([{ action: "startFocus", payload: { endsAt: ENDS } }]);
+  });
+
+  it("starts from initial and diagnoses an invalid Date in starting data", async () => {
+    const running = await startDeck(deck, { at: AT, data: [serving(focus, { endsAt: new Date("nope"), pausedLeftMs: undefined })] });
+    expect(running.key(0, 0).texts).toEqual(["stopped"]);
+    expect(running.logged).toEqual(["focus: what was kept does not fit its shape ($.endsAt: expected a date, got Date(invalid)); starting from its initial value"]);
+  });
+
+  it("takes back a failed end while keeping a later annotation", async () => {
+    const work = defineKeptSource({ name: "work", shape: { ended: "boolean", extra: "integer" }, initial: { ended: false, extra: 0 } });
+    const { end, annotate } = defineActions({
+      end: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
+      annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
+    });
+    const status = key({ read: (view) => view.data(work), show: ({ value }) => label(`${String(value?.ended)} ${String(value?.extra)}`), tap: end(), hold: annotate() });
+    const project = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, status)])] });
+    const running = await startDeck(project, { at: AT });
+    await running.key(0, 0).tap();
+    await running.key(0, 0).hold();
+    await running.workRun(annotate);
+    await running.failRun(end, "ending failed");
+    expect((await running.read(work)).value).toEqual({ ended: false, extra: 7 });
+    expect(running.key(0, 0).texts).toEqual(["false 7"]);
+    expect(running.logged).toEqual(["end failed: ending failed"]);
+  });
+
   it("starts at initial, with nothing served", async () => {
     const running = await startDeck(deck, { at: AT });
     expect(running.key(0, 0).texts).toEqual(["stopped"]);
