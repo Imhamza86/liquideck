@@ -41,10 +41,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { packFramework, pnpm, prepareRun, toolEnv } from "../evals/run-dir.ts";
+import { packFramework, pnpm, prepareRun, runPaths, toolEnv } from "../evals/run-dir.ts";
 import { readAgentScenario } from "../evals/scenario.ts";
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+import { cleanupScratch } from "./cleanup.ts";
 import {
   STARTER_DIR,
   projectDifferences,
@@ -58,10 +60,23 @@ import {
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 
+/** Scratch roots created by the current unit test, owned by that test. */
+const scratchDirs: string[] = [];
 /** A temporary directory outside the repository. */
-function scratch(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "liquideck-starter-"));
+async function scratch(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "liquideck-starter-"));
+  scratchDirs.push(dir);
+  return dir;
 }
+
+/** Report retained directories so a failure can be investigated. */
+const reportScratch = (message: string): void => { console.error(message); };
+/** A value of 1 opts into retaining only failed tests' directories. */
+const keepScratch = process.env["LIQUIDECK_KEEP_FAILED_TEST_DIR"] === "1";
+
+afterEach(async ({ task }) => {
+  await Promise.all(scratchDirs.splice(0).map((dir) => cleanupScratch(dir, task.result?.state === "fail", keepScratch, reportScratch)));
+});
 
 /**
  * Run pnpm in the project, its output without terminal escape codes. CI
@@ -347,36 +362,59 @@ describe("a project started from the starter, outside this repository", () => {
   let evalProject: string;
   let realHome: string | undefined;
   let realCorepackPrompt: string | undefined;
+  let dir: string | undefined;
+  let failed = false;
+  const sessionTemp = new TemporaryDirectories();
+  let sessionTempPath: string | undefined;
+
+  afterEach(({ task }) => { failed ||= task.result?.state === "fail"; });
 
   beforeAll(async () => {
-    const dir = await scratch();
-    // The commands below, and the simulator's worker that `pnpm run dev` starts, inherit the test process's environment through `toolEnv()`. An absolute temporary HOME keeps any change to the code under test from reading or writing the real home's kept data and secrets.
     realHome = process.env["HOME"];
-    const home = join(dir, "home");
-    await mkdir(home);
-    process.env["HOME"] = home;
-    // pnpm here is a corepack shim, which keeps its downloads under HOME: in an empty home it would stop to ask before fetching pnpm.
     realCorepackPrompt = process.env["COREPACK_ENABLE_DOWNLOAD_PROMPT"];
-    process.env["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0";
-    const framework = await packFramework(ROOT, join(dir, "framework"));
-    // What the skill says: copy the starter in, as it is, then install.
-    project = join(dir, "project");
-    await cp(join(ROOT, STARTER_DIR), project, { recursive: true });
-    const overrides = [...framework.values()].map((pkg) => `  '${pkg.name}': file:../framework/${pkg.tarball}`).join("\n");
-    const own = await readFile(join(project, "pnpm-workspace.yaml"), "utf8");
-    await writeFile(join(project, "pnpm-workspace.yaml"), `overrides:\n${overrides}\n${own}`);
-    installed = await pnpmPlain(project, ["install"]);
-    checked = await pnpmPlain(project, ["run", "check"]);
-    tested = await pnpmPlain(project, ["test"]);
-    packed = await pnpmPlain(project, ["run", "build:deck"]);
+    try {
+      dir = await mkdtemp(join(tmpdir(), "liquideck-starter-"));
+      // The commands below, and the simulator's worker that `pnpm run dev` starts, inherit the test process's environment through `toolEnv()`. An absolute temporary HOME keeps any change to the code under test from reading or writing the real home's kept data and secrets.
+      const home = join(dir, "home");
+      await mkdir(home);
+      process.env["HOME"] = home;
+      // pnpm here is a corepack shim, which keeps its downloads under HOME: in an empty home it would stop to ask before fetching pnpm.
+      process.env["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0";
+      const framework = await packFramework(ROOT, join(dir, "framework"));
+      // What the skill says: copy the starter in, as it is, then install.
+      project = join(dir, "project");
+      await cp(join(ROOT, STARTER_DIR), project, { recursive: true });
+      const overrides = [...framework.values()].map((pkg) => `  '${pkg.name}': file:../framework/${pkg.tarball}`).join("\n");
+      const own = await readFile(join(project, "pnpm-workspace.yaml"), "utf8");
+      await writeFile(join(project, "pnpm-workspace.yaml"), `overrides:\n${overrides}\n${own}`);
+      installed = await pnpmPlain(project, ["install"]);
+      checked = await pnpmPlain(project, ["run", "check"]);
+      tested = await pnpmPlain(project, ["test"]);
+      packed = await pnpmPlain(project, ["run", "build:deck"]);
 
-    const scenario = await readAgentScenario(join(ROOT, "scenarios", "omnifocus-counts"));
-    evalProject = (await prepareRun(ROOT, scenario, join(dir, "run"))).project;
+      const scenario = await readAgentScenario(join(ROOT, "scenarios", "omnifocus-counts"));
+      const run = join(dir, "run");
+      const sessionRoot = runPaths(run).agentTmp;
+      await sessionTemp.reserve(sessionRoot);
+      sessionTempPath = sessionRoot;
+      evalProject = (await prepareRun(ROOT, scenario, run)).project;
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
   }, 300_000);
 
-  afterAll(() => {
+  afterAll(async () => {
     restoreEnv("HOME", realHome);
     restoreEnv("COREPACK_ENABLE_DOWNLOAD_PROMPT", realCorepackPrompt);
+    if (dir !== undefined) {
+      await cleanupScratch(dir, failed, keepScratch, reportScratch);
+    }
+    if (failed && keepScratch && sessionTempPath !== undefined) {
+      reportScratch(`Kept failed test directory: ${sessionTempPath}`);
+    } else {
+      await sessionTemp.removeAll();
+    }
   });
 
   it("runs its commands under a temporary HOME, never the real one (issue 324)", () => {

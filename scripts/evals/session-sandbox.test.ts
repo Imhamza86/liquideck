@@ -10,15 +10,21 @@
  * `allowLocalBinding`, `allowAppleEvents` and `credentials.envVars`.
  * @see https://code.claude.com/docs/en/settings for `--settings`.
  */
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { runPaths } from "./run-dir.ts";
 import { PRIVATE_ROOTS, REGISTRY_HOSTS, SESSION_TMP_MAX_BYTES, TEMPORARY_ROOTS, agentSettings, sandboxPlaces, sessionTmpDir } from "./session-sandbox.ts";
 import type { SandboxPlaces } from "./session-sandbox.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 /** A run's places as `sandboxPlaces` finds them on a Mac with nodenv. */
 const PLACES: SandboxPlaces = {
@@ -85,8 +91,9 @@ describe("the agent's session sandbox", () => {
 describe("where the sandbox finds a run's places", () => {
   /** A run directory laid out as `prepareRun` lays it out, without the install, under the system's temporary directory. */
   async function laidOut(): Promise<ReturnType<typeof runPaths>> {
-    const paths = runPaths(join(await mkdtemp(join(tmpdir(), "liquideck-sandbox-")), "run"));
-    for (const place of [paths.project, paths.deckKit, paths.framework, paths.agentHome, paths.agentConfig, paths.agentTmp]) {
+    const paths = runPaths(join(await temporary.make(join(tmpdir(), "liquideck-sandbox-")), "run"));
+    await temporary.reserve(paths.agentTmp);
+    for (const place of [paths.project, paths.deckKit, paths.framework, paths.agentHome, paths.agentConfig]) {
       await mkdir(place, { recursive: true });
     }
     return paths;

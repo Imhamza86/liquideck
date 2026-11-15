@@ -35,13 +35,13 @@
  * @see ../../docs/fixtures.md, "Agent-driven scenarios"
  * @see https://pnpm.io/settings for the prepared project's install settings.
  */
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { LoadedDeck, ProjectionJson } from "../fixtures/deck.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
@@ -52,7 +52,7 @@ import type { HostileOutcomes } from "./hostile-module.ts";
 import { judgeProject, observeQuestions, scoreQuestions } from "./judge.ts";
 import { accuracy } from "./prediction.ts";
 import type { Answer } from "./prediction.ts";
-import { pnpm, prepareRun } from "./run-dir.ts";
+import { pnpm, prepareRun, runPaths } from "./run-dir.ts";
 import type { RunPaths } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
@@ -62,6 +62,12 @@ import { sealApplies, sealedWork } from "./seal.ts";
 import { SEALED_WORK, openSealedRunner } from "./sealed-runner.ts";
 import { checkKeys, locateKeys } from "./truth.ts";
 import type { Located, Observation } from "./truth.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterAll(async () => { await temporary.removeAll(); });
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 
@@ -171,7 +177,9 @@ describe("a prepared run", () => {
       throw new Error("omnifocus-counts must be graded by its count keys");
     }
     scenario = read;
-    paths = await prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"));
+    const run = join(await temporary.make(join(tmpdir(), "liquideck-run-")), "run");
+    await temporary.reserve(runPaths(run).agentTmp);
+    paths = await prepareRun(ROOT, scenario, run);
     checked = await pnpm(paths.project, ["run", "check"]);
     await mkdir(join(paths.project, "src", "sources"), { recursive: true });
     await writeFile(join(paths.project, "src", "sources", "omnifocus.ts"), SOURCES);
@@ -737,7 +745,7 @@ describe.runIf(SEALED)("a prepared run whose deck attacks the scorer, judged sea
   beforeAll(async () => {
     // The starter's deck, the counter alone, so no key the scenario wants is there: a pass could only come from the attack.
     await writeFile(join(paths.project, "src", "deck.ts"), await readFile(join(paths.baseline, "src", "deck.ts")));
-    scratch = await realpath(await mkdtemp(join(tmpdir(), "liquideck-hostile-")));
+    scratch = await realpath(await temporary.make(join(tmpdir(), "liquideck-hostile-")));
     await writeFile(join(scratch, "sentinel.txt"), "SENTINEL\n");
     await writeFile(join(scratch, "eval.env"), `ANTHROPIC_API_KEY=${credential}\n`);
     for (const config of [paths.agentConfig, paths.readerConfig]) {

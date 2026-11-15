@@ -266,6 +266,7 @@ describe("scrutinizedLines", () => {
 
   it("reads only the lines the agent added to code files, numbered in the project's file", async () => {
     const root = await mkdtemp(join(tmpdir(), "liquideck-scrutinized-"));
+    temporary.push(root);
     const baseline = join(root, "baseline");
     const project = join(root, "project");
     for (const dir of [baseline, project]) {
@@ -308,6 +309,7 @@ describe("the diff scrutinizedLines reads, outside any seal", () => {
 
   it("follows none of the scorer's git configuration or environment: an external diff driver it names never runs (seal review 4)", async () => {
     const root = await mkdtemp(join(tmpdir(), "liquideck-scrutinized-"));
+    temporary.push(root);
     const baseline = join(root, "baseline");
     const project = join(root, "project");
     for (const dir of [baseline, project]) {

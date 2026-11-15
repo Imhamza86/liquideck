@@ -12,7 +12,7 @@
  * @see https://www.json.org/ for what JSON writes and what it cannot.
  * @see https://reverse.put.as/wp-content/uploads/2011/09/Apple-Sandbox-Guide-v1.0.pdf for Seatbelt's profile language.
  */
-import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, realpath, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
@@ -26,6 +26,12 @@ import { runPaths } from "./run-dir.ts";
 import { CHILD_MODULES, SYSTEM_READS, prepareSealedWork, sealProfile, sealedCommand, sealedEnv, sealedPlaces, sealedWork } from "./seal.ts";
 import { REPLY_TIMEOUT_MS, WireClient, sealedDeck } from "./sealed-runner.ts";
 import { MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, decodeValue, encodeValue, parseReply, parseSnapshot } from "./wire.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 /** A round trip through the wire's form, as JSON. */
 function across(value: unknown): unknown {
@@ -265,7 +271,7 @@ describe("the seal's profile and environment", () => {
   });
 
   it("reads of the run only the process's work directory, and under the supervisor's home only Node's binary, the child's modules and the bundler's packages (seal review 3)", async () => {
-    const run = runPaths(join(await realpath(await mkdtemp(join(tmpdir(), "liquideck-seal-"))), "run"));
+    const run = runPaths(join(await realpath(await temporary.make(join(tmpdir(), "liquideck-seal-"))), "run"));
     await mkdir(run.project, { recursive: true });
     const work = await prepareSealedWork(run, "deck");
     const places = await sealedPlaces(work);
@@ -290,7 +296,7 @@ describe("the seal's profile and environment", () => {
   });
 
   it("passes the profile on the command line, never as a file a sealed process could write (seal review 1)", async () => {
-    const run = runPaths(join(await realpath(await mkdtemp(join(tmpdir(), "liquideck-seal-"))), "run"));
+    const run = runPaths(join(await realpath(await temporary.make(join(tmpdir(), "liquideck-seal-"))), "run"));
     await mkdir(run.project, { recursive: true });
     const work = await prepareSealedWork(run, "deck");
     const { command, prefix } = await sealedCommand(work);
@@ -302,7 +308,7 @@ describe("the seal's profile and environment", () => {
   });
 
   it("copies the project into a fresh work directory, keeping a link as a link and leaving out what an earlier scoring left", async () => {
-    const run = runPaths(join(await realpath(await mkdtemp(join(tmpdir(), "liquideck-seal-"))), "run"));
+    const run = runPaths(join(await realpath(await temporary.make(join(tmpdir(), "liquideck-seal-"))), "run"));
     await mkdir(join(run.project, "src"), { recursive: true });
     await writeFile(join(run.project, "src", "deck.ts"), "export {};\n");
     await symlink("/stand-in/outside", join(run.project, "src", "out.ts"));
