@@ -857,7 +857,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    * Until acknowledgement commits, the previous worker remains recoverable with
    * its own state. After commit, only a predecessor retired by this activation
    * is retired; re-acknowledging the active worker never stops it.
-   * Re-acknowledging a held build retries its pending hand-over.
+   * Re-acknowledging a held build for a request retries its pending hand-over.
    *
    * Handling a selection or request `answersRequest`: its refusal or running
    * acknowledgement becomes `answer` and answers the published request. A
