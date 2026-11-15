@@ -31,9 +31,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && api-extractor run && api-extractor run -c api-extractor.jsx-runtime.json && api-extractor run -c api-extractor.jsx-dev-runtime.json",
-    "check": "concurrently --success all --names types,api-report --prefix \"[{name}]\" \"pnpm run check:types\" \"pnpm run check:api-report\"",
+    "check": "concurrently --success all --names lint,types,api-report --prefix \"[{name}]\" \"pnpm run check:lint\" \"pnpm run check:types\" \"pnpm run check:api-report\"",
+    "check:lint": "eslint .",
     "check:types": "tsc -p tsconfig.json",
     "check:api-report": "api-extractor run && api-extractor run -c api-extractor.jsx-runtime.json && api-extractor run -c api-extractor.jsx-dev-runtime.json",
+    "fix:lint": "eslint . --fix",
     "fix:api-report": "api-extractor run --local && api-extractor run --local -c api-extractor.jsx-runtime.json && api-extractor run --local -c api-extractor.jsx-dev-runtime.json",
     "test": "vitest run --root ../.. --project @liquideck/core"
   },

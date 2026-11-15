@@ -47,7 +47,7 @@ The short answer:
 | --- | --- |
 | The model and its vocabulary | `BRIEF.md`, "The model"; `deck-kit/skills/the-model/SKILL.md`, “UI state, its owner and its lifetime” |
 | Meeting scenario background | `docs/research/delivery-misses-032.md`, proposal 6; historical context, not validation of this design |
-| The designs this sits beside | `docs/research/kept-sources.md` (§3 push hand-over, §4 writes, §7 test deck) and `docs/research/owed-work.md` (§4, §6, §9 question 5). Kept sources are available; due work remains a separate design |
+| The designs this sits beside | `docs/research/kept-sources.md` (§3 push hand-over, §4 writes, §7 test deck) and `docs/research/due-work.md` (§5 and its hand-over dependencies), the design for kept obligations at a moment. Due work has not landed |
 | What can start an action today | `packages/core/src/runtime.ts`, `MountedDeck.perform` and `Running.performAfterRun`; `packages/core/src/world.ts` (the World port contract) |
 | The closest existing shape | `packages/core/src/controls.ts`, `ContainerSpec.shows`; `packages/core/src/runtime.ts`, `Running.nextDue`, `fireDue`, `advanceTo` and `resolveContainers` |
 | Replug | `packages/core/src/runtime.ts`, `Running.replugged` (refetch while retaining data) |
@@ -95,7 +95,7 @@ entered a state. Three properties follow, and the design keeps all three:
 - **Nothing is owed afterwards.** The lights stay as set, and leaving does
   not put them back. If a deck needed the change undone later, that would be
   owed work, which the BRIEF's rule puts in the world as data: a kept source,
-  with [due work](owed-work.md) where the undoing falls at a moment.
+  with [due work](due-work.md) where the undoing falls at a moment.
 
 That last property is what keeps the BRIEF's rule intact. UI state still owes
 the world nothing. A reaction may read UI state and change the world, but what
@@ -207,6 +207,7 @@ runs. It performs `enter` only for a change to a defined item. So:
   still enters, since a press is a change. A feed instead starts with empty
   data at its first connection attempt; its later events can enter, including
   after an initial connection failure.
+  A matching push instead compares later observations with the transferred point.
 - **A clock walk reacts to where it ends.** The deck reads its reactions once
   at the end of an `advanceTo` walk, with the clock at the target, not at the
   steps on the way. A surviving worker advanced from 11:20 to 11:45 enters
@@ -469,8 +470,9 @@ completed comparison does not emit it. It cannot establish whether the reset,
 new data or an explicit preparation input caused the difference.
 
 The commitment and retire messages serve reactions here. Due work has not
-landed and has no caller on this path. It remains a separate design; shared
-press, scheduling and clock-walk behavior can be reused when that work is built.
+landed and has no caller on this path. Its
+[design](due-work.md#reactions-remain-ordinary-presses) reuses the reactions'
+event boundaries and ordinary press path.
 
 The cost of not surviving a restart is that an entry the deck did not see is
 lost. A meeting that starts while the plugin is down does not set the lights
@@ -553,6 +555,15 @@ The two designs can reuse the same mechanisms when due work is built:
   performs them;
 - both log a refusal in the same form as a run's follow-on effects.
 
+The [due-work proposal](due-work.md) waits outside input order before entering
+an externally busy group and waits for kept reads after the proposed retirement
+drain. Within an admitted set it retains ordinary exclusive-group supersession.
+A reaction caused by a due change is still an ordinary press: it may supersede
+another press in its exclusive group. A late restart end is a change after the
+load baseline, so an unconditional reaction to that end can play late feedback.
+Keep optional end feedback in `perform(now)` or give the reaction its own clock
+guard. Due work's direct no-supersession rule does not change either behaviour.
+
 The question a curator or a designer asks to choose is: **must it happen even
 if the deck was not running when the state began?** If yes, it is owed: keep
 the state in a kept source and give it `due`. If no, it is a reaction.
@@ -560,8 +571,12 @@ the state in a kept source and give it `due`. If no, it is a reaction.
 **Dependencies.** Reactions use the existing source/load and press paths.
 A kept load is a first report; kept storage authority also constrains push
 history. Reactions do not wait for due work, and expose none of its proposed
-members. A later due-work design must check any shared scheduling or commitment
-assumptions against these contracts.
+members. The due-work design states how due work and reactions share an event
+([reactions remain ordinary presses](due-work.md#reactions-remain-ordinary-presses))
+and how [kept revisions qualify transferred reaction points](due-work.md#kept-revisions-qualify-transferred-reaction-points).
+
+The [due-work proposal](due-work.md#hand-over-dependencies) specifies
+retirement-time file release and a covering-save drain for that composition.
 
 ## 6. How a test shows it
 
@@ -589,8 +604,9 @@ those tests nor this table claim to reproduce an unpublished run.
 The framework checks the runtime behavior at three layers:
 
 - **Core, unit.** A reaction enters on a change to a defined item and not on
-  the same item. A first report is a starting point; a press before it still
-  enters. A walk reacts at its end only. A reaction entering again within one
+  the same item. A fresh mount's first report is a starting point; a matching
+  push instead compares against the transferred point. A press before the
+  first report still enters. A walk reacts at its end only. A reaction entering again within one
   event is logged once and not performed. Refusals and a throwing `read` are
   logged in their forms. A reaction listed twice and one whose `read` throws
   at mount refuse the deck. A reaction that read the clock makes the next beat
@@ -878,6 +894,11 @@ their entry order as well as presses.
     General UI transfer belongs to [deferred B](push-hand-over.md#3-concrete-option-b-candidate-deferred),
     and any BRIEF sentence about comparison memory requires explicit approval
     if those contracts are pursued.
+
+The push contract uses item/time plus kept revisions, with the bounded recovery
+and named fresh fallbacks described in §4. The proposed retirement/save-drain
+timing and writes from already-dispatched bodies would compose with that
+comparison; they are not additional open questions about the reaction API.
 
 ## Limits
 
