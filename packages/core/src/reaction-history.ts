@@ -20,12 +20,24 @@ export interface ReactionHistory {
 declare const keptReceiptBrand: unique symbol;
 
 /**
- * Storage evidence scoped to one profile, with no kept values. A host may rely
- * on this token only when sampled after the predecessor stopped and its issued
- * storage operations settled under confirmed release. A sample taken while work
- * can still write is not a release receipt. Unconfirmed ownership requires the
- * explicit `"unknown"` delivery instead. Matching the loaded JSON remains
- * necessary even for a confirmed receipt; it never certifies external work.
+ * Storage evidence scoped to one profile, with no kept values. The host obtains
+ * it from the predecessor's {@link RetirementReport.receipt} and forwards it
+ * unchanged to the successor's {@link MountedDeck.receiveKeptReceipt} in the
+ * same profile. Structured cloning preserves the token across workers; it is
+ * not author-maintained data or a persistence format.
+ *
+ * A host may rely on it only when sampled after the predecessor stopped and its
+ * issued storage operations settled under confirmed release. A sample taken
+ * while work can still write is not a release receipt. Unconfirmed ownership
+ * requires explicit `"unknown"` delivery instead.
+ *
+ * To bind a loaded value to the receipt's saved revision, the successor must
+ * successfully validate the kept load, match the source's storage name and
+ * match the digest of its JSON storage form to the receipt's digest (or match
+ * the absent-file identity). The source's receipt must name a saved revision,
+ * remain valid and have no save pending. Refused or reset loads cannot bind.
+ * This establishes which kept revision was loaded, not whether an action's
+ * work in the world succeeded.
  *
  * @public
  */
@@ -42,9 +54,21 @@ export interface KeptReceipt {
  * @public
  */
 export interface RetirementReport {
-  /** Accepted work or a covering save still needs to settle. */
+  /**
+   * Whether an admitted press, held write, unsettled action execution or covering
+   * save remains. Includes {@link RetirementReport.saving}: a pending save always
+   * makes this true. After retirement and once the host stops forwarding input,
+   * false means accepted work and saves have settled, so the host may stop the
+   * deck and release its files. Settlement includes failure; it does not promise
+   * that every held value was saved.
+   */
   readonly pending: boolean;
-  /** An issued or core-queued save may still replace a file. */
+  /**
+   * Whether an issued or core-queued save may still replace a file. True implies
+   * {@link RetirementReport.pending}; false alone does not mean accepted work has
+   * settled, since a pending press or action may still produce a save. Both false
+   * means the retirement drain is settled under `pending`'s input boundary.
+   */
   readonly saving: boolean;
   /**
    * Sampled storage evidence. Take a fresh sample after stop and confirmed store

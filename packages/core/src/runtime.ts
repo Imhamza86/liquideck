@@ -395,11 +395,17 @@ export interface MountedDeck {
    */
   retire(): ReactionHistory;
   /**
-   * Fresh settlement sample, ordered after the host's last forwarded input.
-   * Pending includes accepted queues, unsettled executions and covering saves,
-   * including saves still coalesced in core. Save failure settles the drain
-   * without promising persistence or retrying. The host shares one bounded
-   * deadline with retirement and stops this deck before releasing its files.
+   * Each read takes a fresh settlement sample, ordered after the host's last
+   * forwarded input. Pending includes accepted queues, unsettled executions and
+   * covering saves, including saves still coalesced in core. Save failure settles
+   * the drain without promising persistence or retrying.
+   *
+   * The host allows one second (1000 ms) from its first call to
+   * {@link MountedDeck.retire}, including history waiting and the save drain.
+   * It stops forwarding input, then stops this deck when the drain settles or
+   * that deadline passes, before releasing its files. Core does not enforce
+   * this deadline. Reading before `retire()` samples current work and saves;
+   * it does not retire the deck, freeze history or start a deadline.
    */
   readonly retirement: RetirementReport;
   /**
@@ -410,17 +416,25 @@ export interface MountedDeck {
    * Untouched sources forward inherited evidence even when unread or unreadable.
    * An earlier {@link MountedDeck.invalidateKeptReceipt} also invalidates any
    * subsequently delivered predecessor evidence, while retaining its source names.
-   * Deliver it before the first kept read; how a later delivery affects
-   * readings already taken is not part of this contract.
+   * A receipt that cannot be decoded is treated as `"unknown"`. Calls after
+   * {@link MountedDeck.stop} are ignored. Deliver it before the first kept read;
+   * how a later delivery affects readings already taken is not part of this
+   * contract, so the host cannot rely on it to correct those readings.
    *
    * @param receipt - The predecessor's release receipt, or explicit unknown provenance.
    */
   receiveKeptReceipt(receipt: KeptReceipt | "unknown"): void;
   /**
-   * Discard saved evidence after an uncertain old writer confirms release.
-   * This includes any predecessor receipt delivered later. Held values stay
-   * unchanged and no repair save is dispatched. A successful own save after
-   * this boundary can establish new evidence.
+   * The host calls this once a predecessor whose file ownership was unconfirmed
+   * is confirmed released or terminated. That predecessor may have overwritten
+   * this deck's saves before confirmation. Sources without a successful save by
+   * this deck after this call report no saved revision in
+   * {@link RetirementReport.receipt}.
+   *
+   * The host may call this before any predecessor receipt arrives; saved evidence
+   * in later deliveries is invalidated too. Held values stay unchanged and no
+   * repair save is dispatched. A successful own save after this boundary can
+   * establish new evidence. Calls after {@link MountedDeck.stop} are ignored.
    */
   invalidateKeptReceipt(): void;
 

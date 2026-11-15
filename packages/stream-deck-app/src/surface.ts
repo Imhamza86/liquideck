@@ -121,14 +121,40 @@ export interface HostedDeck {
    * @returns The token to forward to the next host's `commit`.
    */
   retire(): ReactionHistory;
-  /** Fresh accepted-work and covering-save sample; see {@link @liquideck/core#MountedDeck.retirement}. */
+  /**
+   * Each read takes a fresh sample of accepted work and covering saves.
+   * The host allows one second (1000 ms) from its first call to
+   * {@link HostedDeck.retire}, including history waiting and the save drain.
+   * It stops forwarding input, then stops this deck when the drain settles or
+   * that deadline passes, before releasing its files. This property does not
+   * enforce the deadline. Before `retire()`, it samples current work and saves
+   * without retiring the deck, freezing history or starting a deadline.
+   * See {@link @liquideck/core#MountedDeck.retirement} for settlement ordering.
+   */
   readonly retirement: RetirementReport;
   /**
-   * Supply predecessor file evidence, or explicit unknown, before permitting kept reads.
+   * The host supplies predecessor file evidence, or explicit `"unknown"`, before
+   * permitting the first kept read. A receipt that cannot be decoded is treated
+   * as `"unknown"`; calls after {@link HostedDeck.stop} are ignored. How a later
+   * delivery affects readings already taken is not part of this contract, so
+   * the host cannot rely on it to correct those readings.
+   * See {@link @liquideck/core#MountedDeck.receiveKeptReceipt} for replacement
+   * and invalidation of predecessor evidence.
+   *
    * @param receipt - The predecessor's release receipt, or explicit unknown evidence.
    */
   receiveKeptReceipt(receipt: KeptReceipt | "unknown"): void;
-  /** Invalidate saved evidence, including a later predecessor receipt, without changing or resaving held data. */
+  /**
+   * The host calls this once a predecessor whose file ownership was unconfirmed
+   * is confirmed released or terminated. Sources without a successful save by
+   * this deck after this call report no saved revision in
+   * {@link @liquideck/core#RetirementReport.receipt}.
+   *
+   * May be called before any predecessor receipt arrives; saved evidence in later
+   * deliveries is invalidated too. Held data is neither changed nor resaved.
+   * A successful own save after this boundary can establish new evidence.
+   * Calls after {@link HostedDeck.stop} are ignored.
+   */
   invalidateKeptReceipt(): void;
   /**
    * Number of action executions whose world outcomes the deck has not yet

@@ -1152,6 +1152,11 @@ clarifications. The owed-work question remains a separate proposal.
   kept files. They do not establish the physical device and app observations
   still owed there. Those observations concern §3's lifecycle claims; the
   field comparison itself is runtime logic.
-- **Proposed retirement drain.** The [due-work hand-over
-  design](due-work.md#hand-over-dependencies) still needs implementation and
-  emulated proof of covering-save drain and retirement-time file release.
+- **Retirement drain.** The [due-work hand-over
+  design](due-work.md#hand-over-dependencies) is built: the predecessor retains
+  file access until accepted work and covering saves settle or one second passes
+  from the first retire request, then stops before releasing the files. Core's
+  `kept-retirement.test.ts` and the plugin's `kept-sources.test.ts`,
+  `kept-provenance.test.ts` and `retirement.test.ts` prove queued and coalesced
+  saves, source-bound receipts and bounded release under emulation. They do not
+  establish physical app or operating-system release and overwrite timing.
