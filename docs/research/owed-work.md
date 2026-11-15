@@ -3,9 +3,9 @@
 **Later proposal, 2026-11-12:** [Due work](due-work.md) replaces this note's
 per-write reckoning and no-registration recommendation, and specifies
 non-reserving waits, pure `perform(now)` admission planning, field take-back and
-explicit restart/interruption boundaries. Its §5 push boundary replaces the
-push and past-at-load wording in §4 and the plugin/protocol claim in §8 below.
-Both remain proposals; the other original rationale below is retained.
+explicit restart/interruption boundaries. Sections 4 and 8 below point to its
+§5 push boundary and hand-over responsibilities. Both remain proposals; the
+other original rationale below is retained.
 
 **Proposal, 2026-11-11; design only.** [Kept sources](kept-sources.md) keep
 the deck's own world data across a plugin restart, but not the runs that act
@@ -697,11 +697,12 @@ No new member. The changed meanings:
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
 No authored deck member for ownership. The later [hand-over
-dependencies](due-work.md#hand-over-dependencies) define delivery and protocol ownership. C1
-reuses those boundaries and disables due at processed detach. Successor kept reads imply the
-retirement boundary, so no due-only settlement receipt exists. Writes in grace belong to
-active dispatched bodies; new due admissions, parked writes and continuations remain
-disabled.
+dependencies](due-work.md#hand-over-dependencies) define delivery and protocol
+ownership. The due-work discovery slice ([§9](due-work.md#9-implementation-slices))
+reuses those boundaries and disables due at processed detach. Successor kept
+reads imply the retirement boundary, so no due-only settlement receipt exists.
+Writes in grace belong to active dispatched bodies; new due admissions, parked
+writes and continuations remain disabled.
 
 ### Elsewhere, when it lands
 

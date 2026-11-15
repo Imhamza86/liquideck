@@ -46,7 +46,7 @@ revision.
 | Base `packages/testing/src/index.ts:16`, `:127`, `:428`, `:453`                                                   | The test deck runs no body. `workRun` resolves a recorded body to nothing and performs its declared follow-on. Its recording world is not a deck-author API.                                                                                                                                                                      |
 | #301 reaction hand-over contract                                                                                  | Consult [hand-over dependencies](#hand-over-dependencies) for the report and comparison contract. A transferred point and a loaded disk value require distinct revision evidence. An unloaded intermediate forwards inherited evidence; before-drain uncertainty is reported rather than resolved by time or by the memory value. |
 | Slice B kept-data hand-over                                                                                       | See [hand-over dependencies](#hand-over-dependencies) for retirement/drain and storage-receipt delivery. The operational boundary is file access after retirement, with explicit uncertainty at cleanup bounds. Untouched data retains its inherited storage evidence.                                                            |
-| Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | Historical base: release at commitment refuses later writes and waits only for issued saves. The retirement-time contract below replaces that timing and includes core-queued covering saves.                                                                                                                                     |
+| Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | At the frozen base and on main, release at commitment refuses later writes and waits only for issued saves. Slice B would replace that timing with retirement-time release and include core-queued covering saves.                                                                                                               |
 | Base `packages/core/src/runtime.ts:1938`, `:1951`; `packages/plugin/src/live/kept-files.ts:140`                   | A save queued in core behind another save can first reach storage after commitment and be refused. This differs from an already-issued file save completing or being cut short.                                                                                                                                                   |
 | `findings/02-slot-and-device-discovery.md:36`; [kept sources](kept-sources.md), §3                                | App quit produced key disappearances followed by process termination; no graceful stop was established. App quit is a plugin restart event like a crash.                                                                                                                                                                          |
 | Attempt `packages/core/src/runtime.ts:1652`, `:1716`, `:1901`, `:2187`, `:2193`, `:2367`                          | Obsolete data-ready starts, blocked-source propagation, interrupted settlement and false partial-work claims explain the required counterexamples.                                                                                                                                                                                |
@@ -125,9 +125,10 @@ can still change or cancel the obligation.
 Commitment acknowledges the replacement and moves input/output authority. The
 predecessor keeps file access through retirement and a bounded drain of saves
 covering its accepted changes. Only then does the successor acquire the files
-and complete its kept loads. At base, release began at commitment instead
-(`packages/plugin/src/live/shell.ts:845-851`, `:955-970`); that timing is replaced
-by the [kept-sources hand-over](kept-sources.md#3-where-it-lives) specified here.
+and complete its kept loads. At the frozen base and on main, release begins at
+commitment instead (`packages/plugin/src/live/shell.ts:845-851`, `:955-970`);
+the [kept-sources hand-over](kept-sources.md#3-where-it-lives) describes that
+built timing. Slice B would replace it.
 
 | File access policy                                        | Persistence and readiness                                                                                                                                                                                                                                                                                    | Author and user experience                                                                                                                                                                |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -619,10 +620,10 @@ load retains that revision; mounting/loading must not manufacture a newer
 successor revision. A shape-invalid file set aside in favour of initial is
 different: initial has a new successor revision and the shape-reset reason, `its
 kept data was reset for a changed shape`. Do not attach the discarded saved
-revision to initial. #301 orders unknown provenance before shape reset, omission and older revision;
-C1 must prove that ordering with due-check holds. This is transient hand-over metadata, not a
-durable action journal, field ownership rule or change to the JSON data-only
-format.
+revision to initial. #301 orders unknown provenance before shape reset, omission
+and older revision; C1 must prove that ordering with due-check holds. This is
+transient hand-over metadata, not a durable action journal, field ownership
+rule or change to the JSON data-only format.
 
 Retain the carried dependency set, without loading a source merely because it
 was carried. Decide that the current branch omits a source only from a complete
@@ -634,13 +635,12 @@ finish; there is an actual read in flight, not a wait on metadata alone.
 Read retries follow the implemented reaction retry rule (#301). Its due-work integration is one of the
 [open hand-over questions](#open-questions).
 
-A complete observation that omits a carried source resolves it as unread; a
-source unable to retry resolves as unavailable. Neither starts a fresh baseline
-past an existing rollback hold. Keep the held point while any carried source has
-been proven older and has not passed its load or first-check boundary.
-Unread/unavailable sources count as resolved for this gate, but cannot cancel
-another source's required boundary. Record observations, including ordinary
-press changes, without entering or advancing the held point.
+A complete observation that omits a carried source resolves it as unread. It
+does not start a fresh baseline past an existing rollback hold. Keep the held
+point while any carried source has been proven older and has not passed its
+load or first-check boundary. An unread source counts as resolved for this gate,
+but cannot cancel another source's required boundary. Record observations,
+including ordinary press changes, without entering or advancing the held point.
 
 An older non-due source passes its boundary on its first successful load. An
 older due source passes it after the first check of that loaded record,
@@ -654,10 +654,11 @@ erase an older source's still-required first check.
 For an observation with usable read values, finish recovery after every required
 boundary passes and the current evaluation is complete. Do not substitute an
 older observation while a newer one waits on a read. Reassess the final branch:
-a source read again with matching provenance clears its unread cause. A required unreadable source keeps the carried point pending under #301.
-“Completed or failed” decides omission; C1 must prove the composed due boundary.
+a source read again with matching provenance clears its unread cause. A required
+unreadable source keeps the carried point pending under #301. “Completed or
+failed” decides omission; C1 must prove the composed due boundary.
 
-The existing fresh-start reasons, in precedence order, are:
+The kept-data fresh-start reasons, in precedence order, are:
 
 ```text
 the reaction <name>: starting fresh on push: its kept revision could not be established
@@ -668,12 +669,13 @@ the reaction <name>: starting fresh on push: its kept data went back to an older
 
 Use unknown only for unestablished provenance, unread for an omitted source, and
 rollback when neither of those causes remains. Emit one line, not a provisional
-omission during the hold. #301 places shape reset after unknown provenance and before unread and rollback;
-its interaction with due-check holds needs C1 integration evidence. Matched readings with no
-recovery compare normally; time alone never qualifies kept data.
+omission during the hold. #301 places shape reset after unknown provenance and
+before unread and rollback; its interaction with due-check holds needs C1
+integration evidence. Matched readings with no recovery compare normally; time
+alone never qualifies kept data.
 
-A source still read after failure remains pending while retrying is possible. A
-complete branch that no longer reads it resolves that state; it does not need a
+A source still read after failure remains pending regardless of retry permission.
+A complete branch that no longer reads it resolves that state; it does not need a
 replug or a write. If other proven-older boundaries remain, its resolved unread
 state waits for those boundaries, rather than retaining a failed-read
 dependency. This adds no eager load or retry timer.
@@ -1024,8 +1026,7 @@ An asynchronous post-success E write after the one rebase can enter idle again:
 A idle once, B idle once. The rollback reason alone does not explain that repeat.
 Planning failure, empty/no owed work, refusal, waiting group and an open body
 complete a due check but never waive another still-read carried dependency's
-pending state. Omitted sources use the unread reason; resolved sources that
-cannot retry use the unknown-provenance reason.
+pending state. Omitted sources use the unread reason.
 
 File-backed proven-older rows require slice B's post-drain receipts. #301's
 older-revision comparator tests use constructed provenance; its own report
@@ -1034,12 +1035,12 @@ covers matched or unknown binding before B.
 | Recovery order                                                                               | Expected outcome                                                                                                                                                                                  |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Disk full: dnd/r2 loads first; carried dnd/r3 and focus E/r1; focus provenance still pending | Keep carried idle, no fresh baseline/log yet. Load focus U/r0, process synchronous E replay while dnd is behind, then rebase once to idle. A idle once, B zero; one rollback line.                |
-| Dnd or focus read fails before later success                                                 | #301 retains a required unreadable source pending; prove its composition with the due check without an extra idle entry. |
+| Dnd or focus read fails before later success                                                 | #301 retains a required unreadable source pending; prove its composition with the due check without an extra idle entry.                                                                          |
 | Post-success replay remains asynchronous                                                     | Once all carried dependencies resolve and the first check starts an open end, rebase to focusing with no entry and one rollback line. Later successful E write enters idle: A once, B once.       |
 | Failed carried dnd is dropped by the current branch; no rollback occurred                    | A quiet point used dnd/r3. Failed read is dropped by complete off. After holds, baseline off without its entry, with one unread-source line. Later meeting entry works.                           |
 | Candidate never reads a carried source                                                       | Do not load it for recovery. Only a complete observation may classify it unread; after any older holds, take the fresh baseline and unread-source log.                                            |
 | Ordinary start-focus press arrives while recovering                                          | Apply queued F at load before the first check. Press runs and saves; its end stays future. Rebase to focusing with no entry and the rollback line: a lost reaction entry.                         |
-| After slice B: forwarding before load or after failure                                       | Untouched pairs/receipts forward unchanged. The outstanding-load case holds; required unreadable sources remain pending under #301; prove the composed outcome A idle once, B/C zero.        |
+| After slice B: forwarding before load or after failure                                       | Untouched pairs/receipts forward unchanged. The outstanding-load case holds; required unreadable sources remain pending under #301; prove the composed outcome A idle once, B/C zero.             |
 
 | Branch and hold case                                       | Required observation and result                                                                                                                                                                                                                                            |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

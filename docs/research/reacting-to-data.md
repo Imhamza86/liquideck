@@ -580,7 +580,8 @@ history. Reactions do not wait for due work, and expose none of its proposed
 members. A later due-work design must check any shared scheduling or commitment
 assumptions against these contracts.
 
-The [due-work proposal](due-work.md#hand-over-dependencies) specifies retirement-time file release and a covering-save drain for that composition.
+The [due-work proposal](due-work.md#hand-over-dependencies) specifies
+retirement-time file release and a covering-save drain for that composition.
 
 ## 6. How a test shows it
 
@@ -879,10 +880,6 @@ their entry order as well as presses.
 9. **Retrying a failed reaction.** *Recommendation:* no. A reaction is done
    once its effects are performed, whatever their runs do, as a tap is. The
    failure is logged, and the deck shows the light's real data.
-The push contract uses item/time plus kept revisions, with the bounded recovery
-and named fresh fallbacks described in §4. The proposed retirement/save-drain timing and
-writes from already-dispatched bodies would compose with that comparison; they are
-not additional open questions about the reaction API.
 
 10. **How should a push obtain its starting point?** *Recommendation:* carry
     matching reaction items and wait for comparable reports. Starting from the
@@ -903,6 +900,11 @@ not additional open questions about the reaction API.
     what survives a push determines which lifetime explanation belongs in
     BRIEF, including whether comparison memory should be called UI state.
     This note records the current limit without choosing that future contract.
+
+The push contract uses item/time plus kept revisions, with the bounded recovery
+and named fresh fallbacks described in §4. The proposed retirement/save-drain
+timing and writes from already-dispatched bodies would compose with that
+comparison; they are not additional open questions about the reaction API.
 
 ## Limits
 
