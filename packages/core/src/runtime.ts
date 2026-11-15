@@ -2275,14 +2275,14 @@ class Running {
           this.logRecovery(state);
           this.takeReport(state, data, startedAt);
         }
-        this.notify();
+        this.settleStep(() => { this.notify(); });
       },
       (error: unknown) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
-        this.notify();
+        this.settleStep(() => { this.notify(); });
       },
     );
   }
@@ -2324,7 +2324,7 @@ class Running {
       if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
-      this.notify();
+      this.settleStep(() => { this.notify(); });
     };
     this.world
       .connect(state.source as Feed<unknown>, {
@@ -2333,7 +2333,7 @@ class Running {
             state.backoffMs = 1_000;
             this.logRecovery(state);
             this.receive(state, event);
-            this.notify();
+            this.settleStep(() => { this.notify(); });
           }
         },
         signal: controller.signal,
@@ -2919,21 +2919,21 @@ class Running {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.notify(); return; }
+          if (run.status !== "open") { this.settleStep(() => { this.notify(); }); return; }
           this.finishRun(run);
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
           // Follow-ons belong to the work already admitted, just like its
           // returned effects. Retirement gates new automatic entries only.
           this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
-          this.notify();
+          this.settleStep(() => { this.notify(); });
         },
         (error: unknown) => {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.notify(); return; }
+          if (run.status !== "open") { this.settleStep(() => { this.notify(); }); return; }
           this.failRunWith(run, error instanceof Error ? error.message : String(error));
-          this.notify();
+          this.settleStep(() => { this.notify(); });
         },
       );
   }

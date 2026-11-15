@@ -1342,7 +1342,6 @@ describe("KeptSource is a brand (§9)", () => {
   });
 });
 
-
 describe("kept settlement when reporting throws", () => {
   it.each(["logger", "fallback"])("finishes a load and queued press with a throwing %s", async (reporter) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => { if (reporter === "fallback") throw new Error("report failed"); });
@@ -1397,5 +1396,102 @@ describe("kept settlement when reporting throws", () => {
       // Failure and recovery each make one reporting attempt.
       expect(consoleError).toHaveBeenCalledTimes(reporter === "logger" ? 2 : 4);
     } finally { consoleError.mockRestore(); }
+  });
+});
+
+describe("settlement when the host callback throws", () => {
+  it("continues load waiters and a queued press after a write notifies the host", async () => {
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const recording = recordingWorld();
+      let release = (): void => undefined;
+      const world: World = { ...recording.world, load: (source) => source.name === "taps" ? new Promise((resolve) => { release = () => { resolve({ count: 0 }); }; }) : recording.world.load(source) };
+      const { work, bump } = defineActions({ work: action(() => undefined), bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
+      let throws = false;
+      const running = mountDeck(onePage(), { at: MONDAY, world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
+      running.perform(work());
+      const context = recording.runs[0]?.request.context;
+      if (context === undefined) throw new Error("run did not start");
+      let readDone = false;
+      void context.write(taps, () => ({ count: 2 }));
+      void context.read(taps).then(() => { readDone = true; });
+      running.perform(bump());
+      throws = true;
+      release();
+      await flush();
+      expect(readDone).toBe(true);
+      expect(recording.runs.map((run) => run.request.action)).toEqual(["work", "bump"]);
+      expect(running.read(taps).value).toEqual({ count: 3 });
+      expect(diagnostic).toHaveBeenCalledTimes(1);
+      running.read(focus);
+      await flush();
+      expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    } finally { diagnostic.mockRestore(); }
+  });
+
+  it("settles saves and an independent source after the host throws", async () => {
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const recording = recordingWorld();
+      let release = (): void => undefined;
+      const saves: unknown[] = [];
+      const world: World = { ...recording.world, keep: (_source, data) => { saves.push(data); return saves.length === 1 ? new Promise((resolve) => { release = resolve; }) : Promise.resolve(); } };
+      const { work } = defineActions({ work: action(() => undefined) });
+      let throws = false;
+      const running = mountDeck(onePage(), { at: MONDAY, world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
+      running.read(taps);
+      await flush();
+      running.perform(work());
+      const context = recording.runs[0]?.request.context;
+      if (context === undefined) throw new Error("run did not start");
+      const done = { first: false, second: false };
+      void context.write(taps, () => ({ count: 1 })).then(() => { done.first = true; });
+      void context.write(taps, () => ({ count: 2 })).then(() => { done.second = true; });
+      throws = true;
+      release();
+      await flush();
+      expect(done).toEqual({ first: true, second: true });
+      expect(saves).toEqual([{ count: 1 }, { count: 2 }]);
+      expect(diagnostic).toHaveBeenCalledTimes(1);
+      running.read(focus);
+      await flush();
+      expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    } finally { diagnostic.mockRestore(); }
+  });
+
+  it("takes back a failed run and permits the next press when the logger throws", async () => {
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const recording = recordingWorld();
+      const { bump } = defineActions({ exclusive: true }, { bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
+      const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => { throw new Error("logger failed"); } });
+      running.read(taps);
+      await flush();
+      running.perform(bump());
+      recording.runs[0]?.fail("failed");
+      await flush();
+      expect(running.read(taps)).toMatchObject({ value: { count: 0 }, expected: false });
+      running.perform(bump());
+      expect(recording.runs).toHaveLength(2);
+      expect(running.read(taps).value).toEqual({ count: 1 });
+      expect(diagnostic).toHaveBeenCalledTimes(1);
+    } finally { diagnostic.mockRestore(); }
+  });
+
+  it("contains a host failure when a run settles", async () => {
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const recording = recordingWorld();
+      const { work } = defineActions({ work: action(() => undefined) });
+      let throws = false;
+      const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
+      running.perform(work());
+      throws = true;
+      recording.runs[0]?.work();
+      await flush();
+      expect(diagnostic).toHaveBeenCalledTimes(1);
+      running.perform(work());
+      expect(recording.runs).toHaveLength(2);
+    } finally { diagnostic.mockRestore(); }
   });
 });
