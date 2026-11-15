@@ -439,8 +439,8 @@ rule holds as written, and A makes no BRIEF change.
 
 [Option B remains deferred](push-hand-over.md#3-concrete-option-b-candidate-deferred).
 Any future BRIEF sentence about comparison memory belongs to those contracts
-and requires explicit approval if B is pursued. This decision does not make
-the floor-retention correction implemented behavior at this revision.
+and requires explicit approval if B is pursued. The runtime implements A: an
+inherited floor stays live until a report at least as recent arrives.
 
 A new mount initializes the controls' local UI state and its page; a host
 can also supply page events, independently
@@ -454,14 +454,15 @@ and 5 and the page case remain open under the selected correction.
 ### Known limits at a push
 
 A notice identifies a comparison that can expose a limit; it does not prove
-that an entry was actually repeated or missed. The first five limits retain
-the source-boundary rules. The sixth concerns a different lifetime.
+that an entry was actually repeated or missed. Limits 2 and 3 are fixed by
+retaining the floor; limits 1, 4 and 5 remain under the source-boundary rules.
+The sixth concerns a different lifetime.
 
 | Possible result | Condition | Notice |
 | --- | --- | --- |
 | An entry repeats before and after a delayed event | Repeated feed content matches an older retained occurrence, and another read happens before the newest occurrence arrives | `the reaction <name>: on push: <source> used an earlier matching report` |
-| Previously handled states enter again | Equal data in an older completed observation clears a boundary; a later read then uses a differing cached report still older than the old build's latest report | The earlier-matching-report notice |
-| A custom host repeats entries across two pushes | It prepares a third build before the middle build commits; matching old data in the middle build forwards an earlier report time. The plugin serializes activation and avoids this preparation order | The earlier-matching-report notice in the middle build |
+| Fixed: previously handled states entered again | An older matching observation no longer clears the boundary, so older differing cached data remains held until a recent report arrives | The earlier-matching-report and waiting notices |
+| Fixed: a custom host repeated entries across two pushes | An early prepared third build now inherits the outstanding boundary from the middle build. The plugin serializes activation and avoids this preparation order | The earlier-matching-report notice in the middle build |
 | Intermediate and final feed states enter again | A connection several events behind supplies an intermediate event whose receipt time reaches the inherited time, while its latest content still differs | `the reaction <name>: on push: <source> met the report time but may still lag in events` |
 | Short branch visits are missed | A branch enters and leaves while a lagging polled dependency awaits its next report. With successful on-schedule polling, the wait fits within one cadence | `the reaction <name>: waiting on push: <source> has not caught up` |
 | An item dismissed with Done, or left on another page, can enter again | History continues an old item while local UI state or the page restarts. The first accepted comparison has a different defined item and reads local UI or page state | `the reaction <name>: on push: UI state or page may have restarted` |
