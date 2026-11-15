@@ -1,5 +1,12 @@
 # Owed work: what a deck must still do after a restart
 
+**Later proposal, 2026-11-12:** [Due work](due-work.md) replaces this note's
+per-write reckoning and no-registration recommendation, and specifies
+non-reserving waits, pure `perform(now)` admission planning, field take-back and
+explicit restart/interruption boundaries. Sections 4 and 8 below point to its
+§5 push boundary and hand-over responsibilities. Both remain proposals; the
+other original rationale below is retained.
+
 **Proposal, 2026-11-11; design only.** [Kept sources](kept-sources.md) keep
 the deck's own world data across a plugin restart, but not the runs that act
 on it. Its open question 8 named the gap: a focus timer's end time comes back
@@ -241,20 +248,29 @@ reconnections, so `nextDue` includes it and a surface wakes for it.
   and performs what it returns, with the same checks and in the same order
   as a press (`MountedDeck.perform`).
 - **Already past.** If `at` is not after the clock when the deck works it
-  out (the deck has just started and loaded what was kept, or a push handed
-  over), the deck performs it at once. That is late work; see below.
+  out, it becomes eligible for late work. The later due-work proposal requires
+  commitment and ready kept reads after predecessor retirement/save drain,
+  plus its non-reserving admission checks. Loading alone does
+  not perform it. See the push boundary below.
 - **Moved or gone.** If the data changes before `at` (a pause, a reset, a
   new start), the deck works it out again. The old moment is forgotten, and
   nothing is aborted, because nothing was waiting.
 
-Only the holder of the kept data performs due work. That is the rule the push
-hand-over already sets for writes (kept-sources §3): a candidate build mounts
-and reads what is kept, but performs nothing until it is committed. The
-predecessor stops performing due work when it is detached. If a moment falls
-due during the hand-over, the predecessor still holds the data and performs
-it. Its expected change is written at once, so when the successor reads the
-files again, the work is no longer due. A refused candidate never performed
-anything.
+[Due work's push boundary](due-work.md#commitment-detach-and-file-ownership)
+separates processed detach and acknowledgement commitment from later kept-file
+access. Predecessor accepted work keeps its remaining grace; covering saves,
+including queued/coalesced core saves, drain within the same one-second
+deadline. An active already-dispatched due body may write without waiting before
+release. Parked writes, new due admissions and continuations stay refused. Only
+after retirement/drain does the successor load kept data and consider due
+admission; no separate settlement permit exists. Permitted writes from active
+dispatched bodies and ordinary failure take-backs survive hand-over when saved,
+including an accepted snooze. Save failure, a drain deadline, dropped required
+continuations and abrupt termination retain the limits in that proposal.
+Reaction history uses item/time and kept revision provenance, not due attempts.
+Decide branch omission only from a complete observation, and defer its fresh
+baseline until proven-older holds finish; see [reaction
+recovery](due-work.md#kept-revisions-qualify-transferred-reaction-points).
 
 ### Late work
 
@@ -680,9 +696,13 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin`, `@liquideck/simulator` and `@liquideck/stream-deck-app`
 
-No public API. The plugin performs due work only while a build holds the
-kept data, which the kept-sources hand-over already defines, so the plugin's
-internal protocol needs nothing beyond what kept sources add.
+No authored deck member for ownership. The later [hand-over
+dependencies](due-work.md#hand-over-dependencies) define delivery and protocol
+ownership. The due-work discovery slice ([§9](due-work.md#9-implementation-slices))
+reuses those boundaries and disables due at processed detach. Successor kept
+reads imply the retirement boundary, so no due-only settlement receipt exists.
+Writes in grace belong to active dispatched bodies; new due admissions, parked
+writes and continuations remain disabled.
 
 ### Elsewhere, when it lands
 

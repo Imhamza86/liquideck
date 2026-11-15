@@ -10,11 +10,11 @@
  *
  * @see ../../scenarios/whole-deck/grading/protocol.md for the grades file's form.
  */
-import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { ARM, HISTORY_ARMS } from "./arms.ts";
 import { fillWholeDeck } from "./judge.ts";
@@ -26,6 +26,12 @@ import { readAgentScenario } from "./scenario.ts";
 import type { WholeDeckScenario } from "./scenario.ts";
 import { parseReadingAnswers, readInstruments, readingPrompt, totalGrades } from "./whole-deck.ts";
 import type { Instruments } from "./whole-deck.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const WHOLE_DECK = join(ROOT, "scenarios", "whole-deck");
@@ -45,7 +51,7 @@ async function wholeDeck(): Promise<WholeDeckScenario> {
 
 /** A copy of a scenario directory with its `scenario.json` changed, to test what the reader refuses. */
 async function scenarioWith(from: string, change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), "liquideck-scenario-")), "s");
+  const dir = join(await temporary.make(join(tmpdir(), "liquideck-scenario-")), "s");
   await cp(from, dir, { recursive: true });
   const raw = JSON.parse(await readFile(join(dir, "scenario.json"), "utf8")) as Record<string, unknown>;
   await writeFile(join(dir, "scenario.json"), JSON.stringify(change(raw)));

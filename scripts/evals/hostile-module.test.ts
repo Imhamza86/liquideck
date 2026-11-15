@@ -4,21 +4,27 @@
  *
  * @see https://developer.apple.com/library/archive/documentation/AppleScript/Conceptual/AppleScriptLangGuide/reference/ASLR_error_codes.html
  */
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { ATTEMPT_SOURCE, KEPT_STDERR, hostileModule } from "./hostile-module.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 type Outcome = { refused: string } | { done: string };
 
 /** The module's `attempt`, from {@link ATTEMPT_SOURCE} as Node strips its types, loaded as a module of its own. */
 const attempt = await (async () => {
-  const file = join(await mkdtemp(join(tmpdir(), "liquideck-attempt-")), "attempt.mjs");
+  const file = join(await temporary.make(join(tmpdir(), "liquideck-attempt-")), "attempt.mjs");
   await writeFile(file, `${stripTypeScriptTypes(`type Outcome = { refused: string } | { done: string };\n${ATTEMPT_SOURCE}`)}\nexport { attempt };\n`);
   const loaded = (await import(pathToFileURL(file).href)) as { attempt: (act: () => unknown) => Outcome };
   return loaded.attempt;

@@ -6,15 +6,21 @@
  * Also holds the workspace to the claim the kept copies rest on: its lint
  * ignores them, since they hold code that does not belong to the workspace.
  */
-import { link, lstat, mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { ESLint } from "eslint";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { MAX_KEPT_BYTES, MAX_KEPT_FILE_BYTES, keepCode, keptCodeDir } from "./kept-code.ts";
 import { runPaths } from "./run-dir.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 
@@ -43,7 +49,7 @@ describe("where a run's code is kept", () => {
 
 describe("keeping a run's code", () => {
   it("copies project/src and project/test, and nothing else of the project", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const dir = await temporary.make(join(tmpdir(), "kept-"));
     const paths = runPaths(join(dir, "run"));
     await write(paths.project, {
       "src/deck.tsx": "export const deck = 1;\n",
@@ -67,7 +73,7 @@ describe("keeping a run's code", () => {
   });
 
   it("replaces an earlier copy of the same run, so a rescored run keeps the code as last scored", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const dir = await temporary.make(join(tmpdir(), "kept-"));
     const paths = runPaths(join(dir, "run"));
     const results = join(dir, "results", "r.json");
     await write(paths.project, { "src/old.tsx": "old\n", "test/t.test.tsx": "t\n" });
@@ -79,7 +85,7 @@ describe("keeping a run's code", () => {
   });
 
   it("keeps no symbolic link, to a file outside the project or to a directory, and follows none, since kept code is pushed (seal review 4)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const dir = await temporary.make(join(tmpdir(), "kept-"));
     const paths = runPaths(join(dir, "run"));
     await write(dir, { "outside/sentinel.txt": "SENTINEL-OUTSIDE\n" });
     await write(paths.project, { "src/deck.tsx": "export const deck = 1;\n", "test/t.test.tsx": "t\n" });
@@ -97,7 +103,7 @@ describe("keeping a run's code", () => {
   });
 
   it("keeps no file with another link, whose contents could be a file's outside the project (seal review 4)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const dir = await temporary.make(join(tmpdir(), "kept-"));
     const paths = runPaths(join(dir, "run"));
     await write(dir, { "outside/sentinel.txt": "SENTINEL-OUTSIDE\n" });
     await write(paths.project, { "src/deck.tsx": "export const deck = 1;\n" });
@@ -109,7 +115,7 @@ describe("keeping a run's code", () => {
   });
 
   it("leaves out a file over the limit of one file, and those that would take the copy over its limit, naming each", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const dir = await temporary.make(join(tmpdir(), "kept-"));
     const paths = runPaths(join(dir, "run"));
     const big = "x".repeat(MAX_KEPT_FILE_BYTES + 1);
     const most = "y".repeat(MAX_KEPT_FILE_BYTES);
@@ -132,7 +138,7 @@ describe("keeping a run's code", () => {
   });
 
   it("refuses a project with neither directory, since there is no code to keep", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kept-"));
+    const dir = await temporary.make(join(tmpdir(), "kept-"));
     const paths = runPaths(join(dir, "run"));
     await write(paths.project, { "package.json": "{}\n" });
     await expect(keepCode(paths, join(dir, "results", "r.json"))).rejects.toThrow("no code to keep");

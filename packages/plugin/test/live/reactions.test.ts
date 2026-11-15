@@ -876,3 +876,92 @@ it("refuses waiting and later presses when predecessor termination cannot be con
     vi.restoreAllMocks(); vi.useRealTimers();
   }
 }, 60_000);
+
+it.each(["confirmed", "unconfirmed"] as const)("retries an unconfirmed predecessor when the accepted build is pushed again and termination stays %s", async outcome => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { noRetireReply: true, presses: true }));
+  const current = await start(p);
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const ended = Promise.withResolvers<number>();
+  const called = Promise.withResolvers<undefined>();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep the native receiver while withholding the join receipt.
+  const terminate = Worker.prototype.terminate;
+  try {
+    await writeFile(p.deckModule, source("candidate", p.input, p.output, { presses: true }));
+    current.barrier.hold = true;
+    const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+    await until(() => { expect(current.barrier.entered).toBe(true); });
+    vi.spyOn(Worker.prototype, "terminate").mockImplementationOnce(function(this: Worker) {
+      const nativeResult = terminate.call(this);
+      called.resolve(undefined);
+      return Promise.all([nativeResult, ended.promise]).then(([code]) => code);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const deadline = setTimeout;
+    const cancel = clearTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) =>
+      args[1] === 1_000 || args[1] === 10_000 ? deadline(...args) : nativeTimer(...args));
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => { cancel(timer); nativeClear(timer); });
+    current.barrier.hold = false; current.barrier.result.resolve(undefined);
+    expect((await pushed).code).toBe(0);
+    await until(() => { expect(current.logs).toContain("[info] RETIRE-WAIT"); });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await called.promise;
+    await vi.advanceTimersByTimeAsync(10_000);
+    current.app.tap({ row: 0, column: 0 });
+    expect(current.logs.some(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toBe(true);
+    expect(current.logs).not.toContain("[info] COMMIT:candidate");
+    const stopPosts = () => messages.mock.calls.flatMap(([message], index) =>
+      (message as { type?: string }).type === "stop" ? [messages.mock.contexts[index]] : []);
+    const predecessor = stopPosts()[0];
+    expect(predecessor).toBeDefined();
+    const previousStops = stopPosts().filter(worker => worker === predecessor).length;
+    if (outcome === "confirmed") ended.resolve(0);
+    const failures = () => current.logs.filter(line => line.includes("predecessor termination could not be confirmed"));
+    expect(failures()).toHaveLength(1);
+    expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+    if (outcome === "confirmed") {
+      vi.restoreAllMocks(); vi.useRealTimers();
+      current.app.tap({ row: 0, column: 0 });
+      await until(async () => { expect(await readFile(p.output, "utf8")).toContain("asked:candidate:0\n"); });
+      expect(current.logs).toContain("[info] COMMIT:candidate");
+      expect(current.logs).toContain("[warn] the reaction mode: starting fresh on push: the predecessor did not reply within its grace");
+    } else {
+      await until(() => { expect(stopPosts().filter(worker => worker === predecessor)).toHaveLength(previousStops + 1); });
+      current.app.tap({ row: 0, column: 0 });
+      expect(current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toHaveLength(1);
+      // Count join deadlines after this stop, even if the push answer arrived late.
+      const retryStopIndex = messages.mock.contexts.findLastIndex((worker, index) =>
+        worker === predecessor && (messages.mock.calls[index]?.[0] as { type?: string }).type === "stop");
+      const retryStopOrder = messages.mock.invocationCallOrder[retryStopIndex] ?? 0;
+      const timerCalls = vi.mocked(setTimeout).mock;
+      await until(() => {
+        expect(timerCalls.calls.filter(([, delay], index) =>
+          delay === 10_000 && (timerCalls.invocationCallOrder[index] ?? 0) > retryStopOrder)).toHaveLength(1);
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await until(() => { expect(failures()).toHaveLength(2); });
+      expect(current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toHaveLength(2);
+      current.app.tap({ row: 0, column: 0 });
+      expect(current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toHaveLength(3);
+      expect(current.logs).not.toContain("[info] COMMIT:candidate");
+      expect(current.logs).not.toContain("[info] INPUT:candidate");
+    }
+  } finally {
+    current.barrier.hold = false; current.barrier.result.resolve(undefined);
+    ended.resolve(0);
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 60_000);
+
+
+it("reacknowledges an unchanged build without stopping a worker when no hand-over is pending", async () => {
+  const p = await project();
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true }));
+  const current = await start(p);
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
+  expect(messages.mock.calls.filter(([message]) => (message as { type?: string }).type === "stop")).toHaveLength(0);
+  current.app.tap({ row: 0, column: 0 });
+  await until(async () => { expect(await readFile(p.output, "utf8")).toContain("asked:old:0\n"); });
+}, 60_000);

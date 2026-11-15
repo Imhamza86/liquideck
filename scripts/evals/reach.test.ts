@@ -12,15 +12,21 @@
  * @see https://code.claude.com/docs/en/cli-reference for the stream-json
  * output the transcript holds.
  */
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { checkReach, reachOf, reachVerdict } from "./reach.ts";
 import type { RunBounds } from "./reach.ts";
 import { runPaths } from "./run-dir.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 /** A run at `/runs/r1`, whose agent works in its `project/`, for a user at `/home/u`. */
 const BOUNDS: RunBounds = { dirs: ["/runs/r1"], cwd: "/runs/r1/project", home: "/runs/r1/home" };
@@ -251,7 +257,7 @@ describe("the results entry", () => {
 describe("checking a run directory", () => {
   it("reads the run's transcript, and takes the run directory's real path as inside too", async () => {
     // A temporary directory on macOS is reached by a symbolic link, and a session reports the real path.
-    const dir = await mkdtemp(join(tmpdir(), "reach-"));
+    const dir = await temporary.make(join(tmpdir(), "reach-"));
     const paths = runPaths(dir);
     await mkdir(paths.project, { recursive: true });
     const real = await realpath(dir);
@@ -263,7 +269,7 @@ describe("checking a run directory", () => {
   });
 
   it("says it did not check when the run has no transcript, rather than that nothing left", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "reach-"));
+    const dir = await temporary.make(join(tmpdir(), "reach-"));
     const verdict = await checkReach(runPaths(dir));
     expect(verdict.ok).toBe(true);
     expect(verdict.message).toContain("not checked");

@@ -26,12 +26,12 @@
  * `verifyDepsBeforeRun`, which the prepared project depends on.
  */
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { listScenarioDirs, readScenario } from "../fixtures/scenario.ts";
 import { ARM } from "./arms.ts";
@@ -45,6 +45,12 @@ import type { RunRecord, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import type { CountKeysScenario } from "./scenario.ts";
 import { agentSettings } from "./session-sandbox.ts";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 const execFileAsync = promisify(execFile);
 
@@ -85,7 +91,7 @@ describe("the omnifocus-counts scenario", () => {
   });
 
   it("refuses a scenario that does not name its model", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "liquideck-scenario-"));
+    const dir = await temporary.make(join(tmpdir(), "liquideck-scenario-"));
     const raw = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "scenario.json"), "utf8")) as Record<string, unknown>;
     await writeFile(join(dir, "scenario.json"), JSON.stringify({ ...raw, model: undefined }));
     await expect(readAgentScenario(dir)).rejects.toThrow(/"model" must name the model/);
@@ -97,7 +103,7 @@ describe("the omnifocus-counts scenario", () => {
   });
 
   it("refuses a question about a key the scenario does not ask for", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "liquideck-scenario-"));
+    const dir = await temporary.make(join(tmpdir(), "liquideck-scenario-"));
     const raw = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "scenario.json"), "utf8")) as { questions: { key: string }[] };
     const [first] = raw.questions;
     if (first !== undefined) {
@@ -118,7 +124,7 @@ describe("the omnifocus-counts scenario", () => {
   it("refuses a key whose due is no span the runner knows, and reads one left out as no span of time", async () => {
     const raw = JSON.parse(await readFile(join(OMNIFOCUS_COUNTS, "scenario.json"), "utf8")) as { keys: Record<string, unknown>[] };
     const write = async (due: unknown): Promise<string> => {
-      const dir = await mkdtemp(join(tmpdir(), "liquideck-scenario-"));
+      const dir = await temporary.make(join(tmpdir(), "liquideck-scenario-"));
       await writeFile(join(dir, "scenario.json"), JSON.stringify({ ...raw, keys: raw.keys.map((key, index) => (index === 0 ? { ...key, due } : key)) }));
       return dir;
     };
@@ -411,7 +417,9 @@ describe("prepareRun", () => {
     "prepares a standalone project that installs a package and passes check with no install warning",
     async () => {
       const scenario = await readAgentScenario(OMNIFOCUS_COUNTS);
-      const paths = await prepareRun(ROOT, scenario, join(await mkdtemp(join(tmpdir(), "liquideck-run-")), "run"));
+      const run = join(await temporary.make(join(tmpdir(), "liquideck-run-")), "run");
+      await temporary.reserve(runPaths(run).agentTmp);
+      const paths = await prepareRun(ROOT, scenario, run);
 
       // Under the session's own environment, as the agent's shell commands run: its home, not the supervisor's.
       const env = sessionEnv(paths.agentConfig, paths.agentHome, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: "sentinel-not-a-token" });

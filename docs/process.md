@@ -72,6 +72,15 @@ imports the packages through `dist/`, so run it after `pnpm test` or
 command. Type checks (`pnpm -r check:types`) likewise read the
 packages' rolled-up declarations from `dist/` and need `pnpm run build`.
 
+### Temporary directories
+
+Tests remove the temporary directories they create, whether they pass or fail.
+To keep a failed starter integration project for diagnosis, set
+`LIQUIDECK_KEEP_FAILED_TEST_DIR=1` when running
+`pnpm exec vitest run --project workspace scripts/starter/starter.test.ts`. The
+failed test prints the path it kept. A passing test removes its directories
+even when the variable is set.
+
 ## Running a deck
 
 After `pnpm run build` (or a `pnpm test`), run the sample deck's tests,
