@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { LoadedDeck } from "../fixtures/deck.ts";
 import { loadDeck } from "../fixtures/load-deck.ts";
 import * as declaredData from "./whole-deck-data.ts";
-import { entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
+import { entries, expressivenessFixture as createExpressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
 import { mappedWholeDeckReport, readWholeDeckMapping, validateWholeDeckMapping } from "./whole-deck-mapping.ts";
 import { observeWholeDeckQuestions } from "./whole-deck-observer.ts";
 import { optionalFieldFixture as optionalFieldData, rewriteDeclaration, shorthandFixture as shorthandDeclaration } from "./whole-deck-shorthand-optional-fixture.ts";
@@ -17,7 +17,12 @@ import { decodeValue, encodeValue } from "./wire.ts";
 
 /** Unit translations share an inert clock; their expected fields come from the specified raw inputs. */
 const CLOCK = { start: new Date(0), report: new Date(0) };
-afterEach(() => { vi.restoreAllMocks(); });
+/** Case fixtures are disposable as soon as each admission finishes. */
+const caseDirectories: string[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(caseDirectories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 /** Admission contracts have distinct source handles, including the sparse optional-field form. */
 type ConsumerForm = "default" | "kept" | "optional";
@@ -34,7 +39,7 @@ const consumerDirectories: string[] = [];
 /** Each contract owns a fixture and native import budget, independent of the other contracts' cumulative cost. */
 for (const form of ["default", "kept", "optional"] as const) {
   beforeAll(async () => {
-    const fixture = form === "optional" ? await optionalFieldData() : await expressivenessFixture(form);
+    const fixture = form === "optional" ? await optionalFieldData() : await createExpressivenessFixture(form);
     consumerDirectories.push(fixture.dir);
     consumers.set(form, await loadDeck(fixture.project, join(fixture.dir, form === "optional" ? "optional.mjs" : "baseline.mjs")));
   }, 15_000);
@@ -48,6 +53,13 @@ function consumer(form: ConsumerForm): LoadedDeck {
   return loaded;
 }
 
+/** Keep case-specific source and mapping files until the test has finished. */
+async function expressivenessFixture(form: Parameters<typeof createExpressivenessFixture>[0]) {
+  const fixture = await createExpressivenessFixture(form);
+  caseDirectories.push(fixture.dir);
+  return fixture;
+}
+
 /** Declaration edits stay private to a case, with valid handles preceding deliberate invalid syntax. */
 async function shorthandFixture(form: "default" | "kept", binding?: string, tail = "", property = "shape,") {
   const fixture = await expressivenessFixture(form);
@@ -57,6 +69,7 @@ async function shorthandFixture(form: "default" | "kept", binding?: string, tail
 /** Optional mapping edits stay private; the unedited consumer has the same declared source contracts. */
 async function optionalFieldFixture() {
   const fixture = await optionalFieldData();
+  caseDirectories.push(fixture.dir);
   return { ...fixture, loaded: consumer("optional") };
 }
 

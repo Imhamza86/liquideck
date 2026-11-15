@@ -614,8 +614,9 @@ function sentinelDeck(absolute: string): string {
 
 async function sentinelProject() {
   const tools = await mkdtemp(join(tmpdir(), "deck-tools-"));
+  cleanup.push(() => rm(tools, { recursive: true, force: true }));
   const elsewhere = await mkdtemp(join(tmpdir(), "deck-elsewhere-"));
-  cleanup.push(() => rm(tools, { recursive: true, force: true }), () => rm(elsewhere, { recursive: true, force: true }));
+  cleanup.push(() => rm(elsewhere, { recursive: true, force: true }));
   await writeFile(join(tools, "liquideck-sentinel"), "#!/bin/sh\necho from-tool-directory\n", { mode: 0o755 });
   const absolute = join(elsewhere, "liquideck-sentinel");
   await writeFile(absolute, "#!/bin/sh\necho from-absolute-path\n", { mode: 0o755 });
