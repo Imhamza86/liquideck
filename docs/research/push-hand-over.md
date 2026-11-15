@@ -109,7 +109,7 @@ behavioral assertions still required:
   Auxiliary recovery then exposes cached X from :35; it matches neither time
   nor V, so `sourcesCaughtUp` returns false (`:1888`, `:1895`) before entry
   comparison (`:1800`). A later V report meets the time boundary but equals
-  the carried item, so it enters nothing (`:1904`). A subsequent Y enters once.
+  the carried item, so it enters nothing (`:1907`). A subsequent Y enters once.
 - **Row 3:** the same retained :60 floor remains in B after older V matches.
   `sourceReports` first forwards unresolved floors (`packages/core/src/runtime.ts:1697`), then replaces one
   with a local report only when the local report is at least as recent
@@ -157,7 +157,7 @@ in `reacting-to-data.md:302` measure a different change.
 
 Small A uses the existing version-1 token and shell messages; it does not
 require reinstalling the shell. B needs a new token version
-(`packages/core/src/reaction-history.ts:117`, `:130`). The opaque token can
+(`packages/core/src/reaction-history.ts:118`, `:148`). The opaque token can
 already travel in the retire/commit messages
 (`packages/plugin/src/live/protocol.ts:35`, `:92`), but owner/cursor negotiation
 and install acknowledgement are extra protocol work. Budget for a shell
@@ -181,7 +181,7 @@ actions. Use in-memory load/save and action ports for this proving case.
 The unchanged absent item follows the existing kept-source lifetime
 (`packages/core/src/source.ts:331`), revision checks
 (`packages/core/src/runtime.ts:1809`) and unchanged-item entry rule
-(`packages/core/src/runtime.ts:1904`). It assumes the dismissal was actually
+(`packages/core/src/runtime.ts:1907`). It assumes the dismissal was actually
 saved and the later load succeeded; an unsaved/rolled-back value has separate
 fallbacks (`packages/core/test/runtime/reaction-revisions.test.ts:26`).
 
@@ -427,7 +427,7 @@ Assertions concern intended entries and pictures, not captured log output.
 Logs support diagnostics. Keep each regression test's failing result from
 before the change. Use the emulated app, controlled source ports/clock, two
 built workers and structured-cloned retire/commit tokens; run no real action
-or connection and use an absolute temporary HOME. The existing worker harness
+or connection, and never read the real home directory. The existing worker harness
 is `packages/plugin/test/live/reactions.test.ts:99`. A custom-host test is also
 needed for limit 3 because the plugin forbids its preparation schedule.
 
@@ -559,7 +559,7 @@ not silently widen the selected small A. Before choosing B, establish:
    app version, revision and page/profile commands with the observed page.
    This observation is still owed and gates a future page-continuity change
    for limit 6; it does not gate small A. Emulation alone cannot establish it.
-   No hardware was used for this note. Retain the existing
+   Retain the existing
    installed latency and sleep/wake questions in `reacting-to-data.md`'s Limits.
 
 Absent evidence that the remaining waits or repeats justify a broader change,
