@@ -16,6 +16,44 @@ export interface ReactionHistory {
   readonly [historyBrand]: never;
 }
 
+/** The private key separates storage receipts from reaction comparison history. */
+declare const keptReceiptBrand: unique symbol;
+
+/**
+ * Storage evidence scoped to one profile, with no kept values. A host may rely
+ * on this token only when sampled after the predecessor stopped and its issued
+ * storage operations settled under confirmed release. A sample taken while work
+ * can still write is not a release receipt. Unconfirmed ownership requires the
+ * explicit `"unknown"` delivery instead. Matching the loaded JSON remains
+ * necessary even for a confirmed receipt; it never certifies external work.
+ *
+ * @public
+ */
+export interface KeptReceipt {
+  /** Runtime-owned evidence, never authored or persisted in the data file. */
+  readonly [keptReceiptBrand]: never;
+}
+
+/**
+ * One ordered sample of accepted work and its covering saves. Hosts share a
+ * bounded deadline with retirement; zero open runs alone does not mean settled:
+ * queued presses, held writes and saves count too. A settled failure is no promise of durability.
+ *
+ * @public
+ */
+export interface RetirementReport {
+  /** Accepted work or a covering save still needs to settle. */
+  readonly pending: boolean;
+  /** An issued or core-queued save may still replace a file. */
+  readonly saving: boolean;
+  /**
+   * Sampled storage evidence. Take a fresh sample after stop and confirmed store
+   * release, with issued operations settled, before forwarding it to a successor.
+   * Earlier samples cannot be promoted into receipts merely by waiting.
+   */
+  readonly receipt: KeptReceipt;
+}
+
 /**
  * Why expected history was unavailable. `failed` means the predecessor
  * failed before answering {@link MountedDeck.retire}; `timeout` means the host
@@ -48,7 +86,8 @@ export interface KeptRevision {
  * Source persistence evidence at retirement, independently of an earlier
  * reaction reading. A fulfilled save names the revision actually serialized,
  * even if memory advanced while it was pending. Pending saves leave the final
- * file revision unproven. This report neither drains saves nor transfers files.
+ * file revision unproven. Retirement samples this report immediately; the host
+ * drains accepted work and obtains a separate storage receipt at release.
  * Source names are scoped by the host's profile/storage namespace.
  * A build that has not successfully loaded or written a source forwards its
  * inherited report intact, including sources it never read. Without inherited
@@ -65,6 +104,8 @@ export interface KeptRevisionReport {
   readonly saved: KeptRevision | undefined;
   /** An outstanding save can still replace the confirmed saved revision; inherited with the rest of an untouched report. */
   readonly saving: boolean;
+  /** Identity of the serialized saved data, present only in a storage receipt. */
+  readonly digest?: string | undefined;
 }
 
 /**
@@ -154,4 +195,21 @@ export function snapshotOf(history: ReactionHistory): ReactionSnapshot {
   const snapshot = decodeHistory(history);
   if (snapshot === undefined) throw new TypeError("Unrecognised reaction history.");
   return snapshot;
+}
+
+
+/** Put source-bound storage evidence in its own cloneable envelope. @internal */
+export function keptReceiptOf(reports: readonly KeptRevisionReport[]): KeptReceipt {
+  return { version: 1, kept: reports } as unknown as KeptReceipt;
+}
+
+/** Recognize a storage receipt without accepting reaction history as file evidence. @internal */
+export function decodeKeptReceipt(receipt: unknown): readonly KeptRevisionReport[] | undefined {
+  try {
+    if (!record(receipt) || receipt["version"] !== 1 || !Array.isArray(receipt["kept"])) return undefined;
+    const reports: unknown[] = receipt["kept"];
+    if (!reports.every(part => record(part) && typeof part["name"] === "string" && revision(part["held"]) && revision(part["saved"])
+      && typeof part["saving"] === "boolean" && (part["digest"] === undefined || (typeof part["digest"] === "string" && /^[a-f0-9]{64}$/u.test(part["digest"]))))) return undefined;
+    return reports as readonly KeptRevisionReport[];
+  } catch { return undefined; }
 }

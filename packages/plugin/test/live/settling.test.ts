@@ -537,7 +537,7 @@ it("takes a fresh ordered report behind queued old input, rather than a cached o
   // must include that execution; neither an old zero nor retirement can
   // stand in for observing its actual outcome.
   await until(() => {
-    expect(p.old.received).toContainEqual({ type: "openRuns", id: query.id, count: 1 });
+    expect(p.old.received).toContainEqual({ type: "openRuns", id: query.id, count: 1, pending: true, saving: false });
   });
   expect(lines(p.old)).not.toContain("ABORT:0");
   expect(p.old.exited).toBe(false);

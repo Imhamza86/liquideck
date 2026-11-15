@@ -1,6 +1,6 @@
 /** Plain-data messages across the worker boundary. No deck marker or SDK object crosses it. */
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
-import type { ReactionHistory, ReactionHistoryUnavailableCause } from "@liquideck/core";
+import type { KeptReceipt, ReactionHistory, ReactionHistoryUnavailableCause } from "@liquideck/core";
 import type { ConsoleLevel } from "../deck-console.js";
 
 /** Event delivery preserves the seam's method-specific arguments.
@@ -21,7 +21,13 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * port; its id identifies that fresh sample rather than a cached idle report.
  * `hold` hands the committed build the deck's kept-data files, and `release`
  * takes them from its retired predecessor, which answers `released` once its
- * saves under way have finished. `commit` starts the candidate's reactions
+ * issued saves have settled. Before release, fresh `openRuns` replies include
+ * accepted queues and pending covering saves. The host bounds them by the
+ * first `retire` request, then release stops core before revoking file access.
+ * `released` carries source-bound saved revisions independently of the frozen
+ * reaction frontier; `hold` forwards them before kept reads. `invalidateKeptReceipt`
+ * discards earlier file evidence after an uncertain old writer finally stops.
+ * It changes no held data and dispatches no repair save. `commit` starts the candidate's reactions
  * after the predecessor answers `retire`, independently of that later
  * kept-data hand-over. Retirement retires reactions without aborting explicit
  * work and returns their observations plus the per-source held/saved revision
@@ -32,7 +38,7 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  *
  * @internal
  */
-export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory | undefined } | { readonly type: "commitWithoutHistory"; readonly cause: ReactionHistoryUnavailableCause } | { readonly type: "retire" | "hold" | "release" | "stop" };
+export type ToWorker = AppEvent | { readonly type: "reply"; readonly id: number; readonly error?: string } | { readonly type: "replay"; readonly appearances: readonly SlotAppearance[] } | { readonly type: "openRuns"; readonly id: number } | { readonly type: "commit"; readonly history: ReactionHistory | undefined } | { readonly type: "commitWithoutHistory"; readonly cause: ReactionHistoryUnavailableCause } | { readonly type: "hold"; readonly receipt: KeptReceipt | "unknown"; readonly inherited: boolean; readonly confirmed: boolean } | { readonly type: "retire" | "release" | "stop" | "invalidateKeptReceipt" };
 /** What the shell starts a deck worker with, as its `workerData`: the profile
  * name the shell checked against the build, which keys the folder the deck's
  * kept data lives in.
@@ -57,13 +63,12 @@ export function isWorkerStart(value: unknown): value is WorkerStart {
 }
 
 /**
- * Lifecycle answers with no payload: mounted, a replay drawn, the kept-data
- * files let go, and stopped. The shell's void barriers share this list;
- * retired readings have their own payload-bearing reply.
+ * Lifecycle answers with no payload: mounted, a replay drawn, and stopped. The shell's void barriers share this list;
+ * retired readings and released storage receipts have payload-bearing replies.
  *
  * @internal
  */
-export const WORKER_ANSWERS = ["mounted", "replayed", "released", "stopped"] as const;
+export const WORKER_ANSWERS = ["mounted", "replayed", "stopped"] as const;
 
 /**
  * One of the worker's lifecycle answers.
@@ -85,11 +90,13 @@ export function isWorkerAnswer(type: string): type is WorkerAnswer {
 
 /** Worker-to-shell lifecycle and log messages accompany the command/reply seam.
  * An open-run reply contains only the correlation id and the current scalar
- * count of unsettled action executions, never action or runtime objects.
+ * count of unsettled action executions plus accepted-work and save-pending
+ * flags, never action or runtime objects. A released receipt identifies the
+ * saved JSON by digest and revision; it transfers no kept value.
  *
  * @internal
  */
-export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "time" } | { readonly type: "retired"; readonly history: ReactionHistory } | { readonly type: "openRuns"; readonly id: number; readonly count: number } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
+export type FromWorker = AppCommand | { readonly type: WorkerAnswer } | { readonly type: "time" } | { readonly type: "retired"; readonly history: ReactionHistory } | { readonly type: "released"; readonly receipt: KeptReceipt | "unknown" } | { readonly type: "openRuns"; readonly id: number; readonly count: number; readonly pending: boolean; readonly saving: boolean } | { readonly type: "failed"; readonly reason: string } | { readonly type: "log"; readonly level: ConsoleLevel; readonly line: string };
 
 /** Deliver by discriminant, preserving type-safe tuples without reflective invocation.
  *

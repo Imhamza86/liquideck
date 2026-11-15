@@ -17,16 +17,18 @@
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { emulateStreamDeckApp, profileLayout, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { packDeck } from "../../src/pack/pack-deck.js";
 import type { ProfileKey } from "../../src/live/live-folder.js";
 import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { useTemporaryHome } from "../temporary-home.js";
+import { freezeRetirement } from "./retirement-clock.js";
 
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
@@ -34,7 +36,7 @@ useTemporaryHome();
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
 const ts = String.raw;
 
@@ -328,25 +330,23 @@ it("drops and logs a write a run left behind after it worked, and the deck keeps
   expect(running.logs.filter((line) => line.includes("exited") || line.includes("Unhandled") || line.includes("failed"))).toEqual([]);
 }, 30_000);
 
-it("hands kept data over at a push: a write in the predecessor after commitment is dropped and logged, and the successor shows the predecessor's last kept value", async () => {
+it("keeps an ordinary snooze written by an accepted run during retirement before the successor loads", async () => {
   const p = await keptProject();
   const running = await install(p);
   await shows(running.app, "count 0");
-  // The predecessor's run writes 100 and stays open, waiting to write 200.
+  // The two numbers model the prior and snoozed moment without a due source.
+  // The accepted run writes 100 and stays open, waiting to write 200.
   running.app.tap({ row: 0, column: 1 });
   await shows(running.app, "count 100");
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":100}'); });
+  freezeRetirement();
   await writeFile(p.deckModule, deckSource("pushed", p.release));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "kept-deck", timeoutMs: 10_000 })).code).toBe(0);
-  // The successor loads only once it holds the kept data, which is after the
-  // predecessor has let go of it.
-  await shows(running.app, "pushed 100");
-  // The retired predecessor's run still settles during retirement.
-  // Its later kept write is refused because ownership has moved.
+  await shows(running.app, "pushed loading");
   await writeFile(p.release, "");
-  await until(() => { expect(running.logs).toContain("[warn] count: could not be kept: another build of the deck holds its kept data now"); });
-  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":100}');
-  expect(image(running.app, 0)).toContain(">pushed 100<");
+  await shows(running.app, "pushed 200");
+  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":200}');
+  expect(running.logs.filter(line => line.includes("could not be kept"))).toEqual([]);
 }, 30_000);
 
 it("hands over a save under way at the push: the successor loads it once it is kept, and no temporary file is left", async () => {
@@ -631,3 +631,96 @@ it.each<[string, HomeFor, string]>([
   expect(await readdir(target)).toEqual([]);
   expect(existsSync(join(p.state, "kept-deck"))).toBe(false);
 }, 30_000);
+
+
+it("keeps core-coalesced saves behind a zero-run push while independent successor input proceeds", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("count", p.release, { holdSavesUntil: saved }));
+  const running = await install(p);
+  await shows(running.app, "count 0");
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 3");
+  freezeRetirement();
+  const successor = deckSource("pushed", p.release)
+    .replace('leaveBehind: action((_: undefined, { write }) => {', 'leaveBehind: action((_: undefined, { write }) => { console.info("ORDINARY_INPUT");');
+  await writeFile(p.deckModule, successor);
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed loading");
+  running.app.tap({ row: 0, column: 4 });
+  await until(() => { expect(running.logs).toContain("[info] ORDINARY_INPUT"); });
+  expect(image(running.app, 0)).toContain(">pushed loading<");
+  await writeFile(saved, "");
+  await shows(running.app, "pushed 3");
+  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}');
+  expect(running.logs.filter(line => line.includes("could not be kept"))).toEqual([]);
+}, 30_000);
+
+
+it("forwards unknown profile evidence across pushes until a late old save finally releases", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("old", p.release, { holdSavesUntil: saved }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await shows(running.app, "old 0");
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "old 1");
+  await until(async () => { expect((await readdir(join(p.state, "kept-deck"))).some(name => name.endsWith(".tmp"))).toBe(true); });
+  // Preserve a genuinely live old writer, including its issued rename. The
+  // native result remains owned even after the host's bounded join expires.
+  const nativeJoin = Promise.withResolvers<number>();
+  const terminating = Promise.withResolvers<undefined>();
+  const holdIndex = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => typeof message === "object" && message !== null && "type" in message && message.type === "hold");
+  const oldWorker = messages.mock.contexts[holdIndex];
+  expect(oldWorker).toBeDefined();
+  messages.mockClear();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Invoke the saved native method with its actual worker receiver during cleanup.
+  const terminate = Worker.prototype.terminate;
+  vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    if (this !== oldWorker) return terminate.call(this);
+    terminating.resolve(undefined); return nativeJoin.promise;
+  });
+  try {
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release));
+    expect((await push(p)).code).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await terminating.promise;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await shows(running.app, "pushed 0");
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 1");
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 2");
+    await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+    // The second push follows the failed bounded native join, while the
+    // original result and live writer are still owned by the shell.
+    await vi.advanceTimersByTimeAsync(10_000);
+    await writeFile(p.deckModule, deckSource("again", p.release));
+    expect((await push(p)).code).toBe(0);
+    await shows(running.app, "again 2");
+    const holds = messages.mock.calls.map(([message]: readonly [unknown, ...unknown[]]) => message)
+      .filter((message): message is { readonly type: string; readonly confirmed: boolean; readonly receipt: unknown } => typeof message === "object" && message !== null && "type" in message && message.type === "hold" && "confirmed" in message && "receipt" in message);
+    expect(holds).toHaveLength(2);
+    expect(holds.every(message => !message.confirmed && message.receipt === "unknown")).toBe(true);
+    expect(running.logs).toContain("kept data: previous worker did not confirm release; handing over with unconfirmed saves");
+    // A late rename can still replace newer data. Confirmation does not resave
+    // held memory or issue a false receipt for the overwritten successor save.
+    await writeFile(saved, "");
+    await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+    await until(() => { expect(messages.mock.calls.some(([message]: readonly [unknown, ...unknown[]]) => typeof message === "object" && message !== null && "type" in message && message.type === "invalidateKeptReceipt")).toBe(true); });
+    expect(image(running.app, 0)).toContain(">again 2<");
+    if (oldWorker !== undefined) nativeJoin.resolve(await terminate.call(oldWorker));
+    vi.restoreAllMocks(); vi.useRealTimers();
+    await running.shell.stop();
+    const restarted = await start(p, running.stageDir, running.deck);
+    await shows(restarted.app, "again 1");
+  } finally {
+    await writeFile(saved, "");
+    if (oldWorker !== undefined) nativeJoin.resolve(await terminate.call(oldWorker));
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 45_000);

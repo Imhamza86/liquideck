@@ -179,42 +179,57 @@ overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
 | Simulator page | Run by the page | In memory for the page's life ([question 3](#10-open-questions-for-the-product-lead)) |
 | Test deck | Recorded, never run | In memory for the test |
 
-**Push hand-over.** The shell mounts the new build while the old one is still
-attached, and commits only on the new build's "running" acknowledgement.
-Before that the new worker receives no input, so it never writes. The old
-worker may still write until it is detached. So kept data has one holder at a
-time, the attached generation:
+**Push hand-over.** The candidate mounts and replays without file access.
+Kept-dependent controls show loading; presses that change kept data wait,
+`expected`, until it loads. The shell commits the candidate's visible surface
+on its running acknowledgement and stops forwarding input to its predecessor.
+The predecessor's retirement reply freezes reaction history immediately;
+commitment, available reactions and ordinary successor input do not wait for
+kept files.
 
-1. The candidate reads what is kept when it mounts, so its replay draws real
-   data.
-2. At commitment, the shell detaches the predecessor, and from then on the
-   predecessor's writes are dropped and logged.
-3. The new holder reads the files again. Any value that changed since step 1
-   redraws its controls.
+The predecessor retains file access while its accepted presses, runs and
+covering saves settle. One second from the shell's first retire request covers
+history waiting, accepted queues, issued saves and saves still queued or
+coalesced in core. A zero open-run count alone cannot finish this drain. It
+finishes early when all accepted work and saves settle, including failures;
+a failed save is reported normally and is not automatically retried.
 
-**As built, the candidate waits instead of reading twice.** A build's kept
-data starts unheld, and its reads wait until the shell hands it the files at
-commitment, after the predecessor has finished the saves it had under way.
-So only one build ever reads or writes the files, and no second read is
-needed, but a push shows loading briefly: keys that read a kept source replay
-with no value, and a press that changes one waits, `expected`, until the data
-has loaded. The predecessor's one-second grace also waits for it to let go,
-so a save it had under way finishes before it is stopped. The grace stays the
-bound: a predecessor that cannot answer, or whose save outlasts the grace, is
-stopped when it ends, which cuts that save short and can leave its temporary
-file. One blocked in a synchronous call, which stopping cannot cut short, is
-handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
-temporary file before it reads, and loads the value kept before the save.
+The deadline diagnostic also covers unsettled accepted work and unanswered
+ordered reports, even when the last report had no save pending. An accepted run
+or queued press can still create its covering save before stop; an earlier
+save-free sample cannot certify quiescence.
 
-A refused candidate never held anything, so the running deck's kept data is
-untouched. This is the one part of the design that needs a shell change. It is
-also the one that goes wrong silently if skipped: a predecessor's last sun tick
-would be lost or overwritten.
+After draining, or at that same deadline, release stops core before refusing
+new storage writes and waiting for issued operations. No new queued save or
+body write starts during cleanup. A confirmed release supplies a separate
+source-bound receipt naming the revision and digest actually saved; it can
+identify an older file after a failed save. Reaction history is not that
+receipt. The successor receives the receipt before its first kept read. An
+untouched source forwards inherited evidence unchanged, even through an
+unread or failed-read intermediate build. File ownership alone supplies no
+revision evidence. The data files still contain only authored JSON.
 
-**Proposed retirement hand-over.** The [due-work
-design](due-work.md#hand-over-dependencies) proposes retaining predecessor file
-access through accepted work and a bounded covering-save drain before release.
-This is not built; the built hand-over above does not provide that drain.
+The existing cleanup bounds remain separate: 250 ms for stop, two seconds from
+an unanswered release request, and ten seconds for a native termination join.
+A failed predecessor uses the native join bound before hand-over. A timed-out
+join stays owned for later cleanup; it does not certify revocation or a saved
+revision. An unconfirmed release can let an old save overwrite successor data,
+so the shell logs that exposure and keeps the whole profile's provenance
+unknown across later pushes until release or termination is confirmed. Only
+confirmed revocation permits sweeping a cut-short save's temporary file; an
+unconfirmed writer's temporary files remain available to it.
+
+Late confirmation does not rewrite successor memory to disk. It invalidates
+save evidence that an old writer could have overwritten; a successful save
+after confirmation can establish trustworthy source evidence again. There is
+no automatic repair: an overwritten newer value stays lost on restart unless
+ordinary work saves it again. This choice avoids silently overwriting another
+accepted value with held memory. If confirmation never arrives, later pushes
+and restarts retain the physical overwrite exposure.
+
+A refused candidate never held the files, so it leaves the running deck's
+kept data alone. The holder and receipt agreement requires protocol 11 and a
+shell reinstall; changing the deck build cannot update an installed shell.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
@@ -1028,14 +1043,22 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
-No public API. The worker passes `kept: keptFiles(profileName)`, an internal
-`KeptStore` over the folder above, to `liveWorld`. The shell carries the
-holder hand-over (§3) through the worker protocol, which is internal.
-`PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
-installed shell must be reinstalled.
+The plugin adds no public API. `HostedDeck` in stream-deck-app relays core's
+named `RetirementReport`, with its sampled `KeptReceipt`, and the
+`receiveKeptReceipt` and `invalidateKeptReceipt` operations for hosts. The worker
+passes `kept: keptFiles(profileName)`, an internal `KeptStore` over the folder
+above, to `liveWorld`. The shell carries the holder hand-over (§3) through the
+worker protocol, which is internal.
+Protocol 11 requires reinstalling the shell: an older shell cannot wait for
+core-queued covering saves or forward the saved-revision receipts.
 
-The [due-work hand-over proposal](due-work.md#hand-over-dependencies) describes
-further retirement and saved-revision responsibilities.
+Protocol 11 adds ordered accepted-work/save-pending reports to `openRuns`,
+the required `receipt` field on `released`, and required `receipt`, `inherited`
+and `confirmed` fields on `hold` before reads proceed. Late writer confirmation invalidates earlier file evidence through
+`invalidateKeptReceipt`. Receipt delivery uses explicit `"unknown"` for
+unconfirmed provenance. Invalidation also covers a receipt delivered later,
+without changing held data or dispatching a repair save. The [hand-over contract](due-work.md#hand-over-dependencies)
+separates these storage receipts from retirement's reaction frontier.
 
 ### Elsewhere, when it lands
 

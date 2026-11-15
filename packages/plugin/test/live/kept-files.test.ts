@@ -77,7 +77,7 @@ describe("keptFiles with no folder", () => {
   it("refuses every read and write with the reason, and keeps nothing", async () => {
     const why = new Error("The user's home folder cannot be found: HOME is empty.");
     const files = keptFiles(why);
-    files.hold();
+    files.hold(true);
     await expect(files.storage.read("count")).rejects.toThrow(why.message);
     await expect(files.storage.write("count", '{"n":1}')).rejects.toThrow(why.message);
     await files.release();
@@ -87,7 +87,7 @@ describe("keptFiles with no folder", () => {
 it("permits read retries while waiting or holding and withdraws them after release", async () => {
   const files = keptFiles(await folder());
   expect(files.storage.canRetryRead?.()).toBe(true);
-  files.hold();
+  files.hold(true);
   expect(files.storage.canRetryRead?.()).toBe(true);
   await files.release();
   expect(files.storage.canRetryRead?.()).toBe(false);
@@ -135,14 +135,14 @@ describe("keptFileStem", () => {
 describe("keptFiles", () => {
   it("reads nothing for a name never kept", async () => {
     const files = keptFiles(await folder());
-    files.hold();
+    files.hold(true);
     expect(await files.storage.read("count")).toBeUndefined();
   });
 
   it("keeps each name in <name>.json, making the folder at the first save and leaving no temporary file", async () => {
     const path = await folder();
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await files.storage.write("count", '{"n":1}');
     await files.storage.write("count", '{"n":2}');
     expect(await readFile(join(path, "count.json"), "utf8")).toBe('{"n":2}');
@@ -153,7 +153,7 @@ describe("keptFiles", () => {
   it("keeps two names that differ only by case in two files that differ in more than case, each with its own data", async () => {
     const path = await folder();
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await files.storage.write("focus", '{"n":1}');
     await files.storage.write("Focus", '{"label":"hello"}');
     await files.storage.write("Focus.set-aside", '{"old":true}');
@@ -168,7 +168,7 @@ describe("keptFiles", () => {
   it("keeps a name with capitals in the file the guide names for it", async () => {
     const path = await folder();
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await files.storage.write("lightsTimer", '{"on":true}');
     expect(await readFile(join(path, "lights_timer.json"), "utf8")).toBe('{"on":true}');
   });
@@ -176,7 +176,7 @@ describe("keptFiles", () => {
   it("keeps a set-aside name beside it as <name>.set-aside.json", async () => {
     const path = await folder();
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await files.storage.write("count.set-aside", '{"n":"three"}');
     expect(await readFile(join(path, "count.set-aside.json"), "utf8")).toBe('{"n":"three"}');
   });
@@ -190,14 +190,14 @@ describe("keptFiles", () => {
     expect(await settled(read)).toBe(false);
     // The predecessor keeps a later value before the hand-over.
     await writeFile(join(path, "count.json"), '{"n":2}');
-    files.hold();
+    files.hold(true);
     expect(await read).toBe('{"n":2}');
   });
 
   it("refuses writes once released, and leaves the file as last kept", async () => {
     const path = await folder();
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await files.storage.write("count", '{"n":100}');
     await files.release();
     await expect(files.storage.write("count", '{"n":200}')).rejects.toThrow(RELEASED);
@@ -208,7 +208,7 @@ describe("keptFiles", () => {
   it("resolves release only once the saves already under way have finished", async () => {
     const path = await folder();
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     const order: string[] = [];
     // A save does file system work, which finishes on a later turn than any
     // promise that does none; a release that did not wait would come first.
@@ -229,7 +229,7 @@ describe("keptFiles", () => {
     const files = keptFiles(path);
     const reading = files.storage.read("count");
     const writing = files.storage.write("count", '{"n":3}');
-    files.hold();
+    files.hold(true);
     expect(await reading).toBe('{"n":1}');
     await writing;
     expect((await readdir(path)).sort()).toEqual(["count.json", "notes.txt"]);
@@ -254,7 +254,7 @@ describe("keptFiles", () => {
     await writeFile(join(path, "count.json"), '{"n":1}');
     await chmod(join(path, "count.json"), 0o000);
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await expect(files.storage.read("count")).rejects.toThrow(/EACCES/);
   });
 
@@ -263,7 +263,7 @@ describe("keptFiles", () => {
     await mkdir(path);
     await chmod(path, 0o500);
     const files = keptFiles(path);
-    files.hold();
+    files.hold(true);
     await expect(files.storage.write("count", '{"n":1}')).rejects.toThrow(/EACCES/);
     await chmod(path, 0o700);
   });

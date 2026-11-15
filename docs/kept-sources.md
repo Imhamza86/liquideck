@@ -239,3 +239,11 @@ and logs why, rather than being flattened to fit. `serve` stands in for a write 
 the deck's own `write`. `fail` makes saving fail from then on, seen at the
 next save, until the next `serve`; before the deck first reads the kept
 source, it makes it unreadable. `read` sees what is kept.
+
+A push keeps the predecessor's file access through accepted work and its bounded
+covering-save drain. The successor's kept controls load after release, while
+ordinary input continues. A save failure or deadline can leave older data on
+disk, with a diagnostic. If old-worker release is unconfirmed, a late old save
+can still overwrite successor data; later confirmation does not automatically
+resave held memory. A subsequent successful ordinary save is needed to keep
+that value again.

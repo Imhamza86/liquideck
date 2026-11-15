@@ -28,6 +28,8 @@ const send = (message: FromWorker): void => { port.postMessage(message); };
 let kept: KeptFiles | undefined;
 let listeners: AppListeners | undefined;
 let hosted: HostedDeck | undefined;
+/** Late writer confirmation may precede module loading; retain its evidence boundary through mount. */
+const receiptEvidence = { invalidated: false };
 let nextId = 0;
 /** Replays that schedule drawing wait for the actual draw, even when its image budget defers that frame. */
 const frameWaiters = new Set<() => void>();
@@ -68,7 +70,10 @@ port.on("message", (message: ToWorker) => {
     // this generation. Each action continuation starts its serial successor
     // before another message can observe the count.
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its open runs." });
-    else send({ type: "openRuns", id: message.id, count: hosted.openRuns });
+    else {
+      const report = hosted.retirement;
+      send({ type: "openRuns", id: message.id, count: hosted.openRuns, pending: report.pending, saving: report.saving });
+    }
   }
   else if (message.type === "commit") hosted?.commit(message.history);
   else if (message.type === "commitWithoutHistory") hosted?.commitWithoutHistory(message.cause);
@@ -76,11 +81,19 @@ port.on("message", (message: ToWorker) => {
     if (hosted === undefined) send({ type: "failed", reason: "The deck has not mounted to report its history." });
     else send({ type: "retired", history: hosted.retire() });
   }
-  else if (message.type === "hold") kept?.hold();
+  else if (message.type === "hold") {
+    if (message.inherited) hosted?.receiveKeptReceipt(message.receipt);
+    kept?.hold(message.confirmed);
+  }
+  else if (message.type === "invalidateKeptReceipt") {
+    receiptEvidence.invalidated = true;
+    hosted?.invalidateKeptReceipt();
+  }
   else if (message.type === "release") {
-    // Entry authority moves at commitment; kept-data ownership can follow
-    // later. Open runs and admitted presses still get their normal grace.
-    void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released" }); });
+    // The ordered host drain has ended. Stop fences further body writes and
+    // core-queued saves before the store waits for issued operations to settle.
+    hosted?.stop();
+    void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released", receipt: hosted?.retirement.receipt ?? "unknown" }); });
   }
   else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
   else if (message.type === "replay" && listeners !== undefined) {
@@ -134,5 +147,6 @@ try {
     now,
     timer: replayTimer(frameWaiters, () => { scheduleVersion += 1; }),
     world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
+  if (receiptEvidence.invalidated) hosted.invalidateKeptReceipt();
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }

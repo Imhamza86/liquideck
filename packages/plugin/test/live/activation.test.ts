@@ -144,7 +144,7 @@ function svg(image: string | undefined): string {
 }
 
 /** Hold one worker lifecycle notification while the real worker runs its ordinary code. */
-async function holdWorker(path: string, phase: "mounted" | "replayed" | "stopped", gate: string): Promise<void> {
+async function holdWorker(path: string, phase: "mounted" | "replayed" | "released" | "stopped", gate: string): Promise<void> {
   const code = await readFile(path, "utf8");
   await writeFile(path, `
     import { parentPort as gatePort } from 'node:worker_threads';
@@ -2737,7 +2737,7 @@ it("only logs a deck that crashed during a hand-over whose candidate is then acc
 
 it("reports a candidate that crashes while its acceptance is still being answered, even if the deck it replaced crashes too (accepted deck's crash overwritten by its predecessor's)", async () => {
   const ended = terminations();
-  const p = await installed(async (worker, root) => { await crashableWorker(worker, root); await identified(worker, "PREDECESSOR"); });
+  const p = await installed(async (worker, root) => { await crashableWorker(worker, root); await identified(worker, "PREDECESSOR"); await holdWorker(worker, "released", join(root, "release-predecessor")); });
   const predecessor = threadOf(p, "PREDECESSOR");
   const candidateId = await candidateBuild(p, "CANDIDATE");
   const candidateWorker = join(p.config.folder, candidateId, "worker.js");
@@ -2746,8 +2746,9 @@ it("reports a candidate that crashes while its acceptance is still being answere
   await mkdir(candidateRoot);
   await crashableWorker(candidateWorker, candidateRoot);
   await identified(candidateWorker, "CANDIDATE");
-  // Hold the push's running response, which is written after the candidate
-  // was accepted and before the replaced deck is retired.
+  // Hold the running response after acceptance. Retirement begins at
+  // commitment, so keep the predecessor's release answer pending as well;
+  // both workers must still exist when their independent crash triggers fire.
   let armed = true;
   const answering = barrier();
   const release = barrier();

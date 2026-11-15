@@ -28,7 +28,12 @@ for (let candidate = 2; rounds.length < 64; candidate += 1) {
 /** Rotation is unsigned even though JavaScript's bitwise intermediates are signed. */
 const rotate = (value: number, bits: number): number => (value >>> bits) | (value << (32 - bits));
 
-/** Hash validated source data without retaining or exporting the serialized value. @internal */
+/**
+ * Hash validated data without retaining or exporting its serialized value.
+ * Callers must validate before traversing an external graph. Kept receipts use
+ * validated storage JSON; undefined identifies absence, never a refused value.
+ * @internal
+ */
 export function reportDigest(value: unknown): string {
   const bytes = new TextEncoder().encode(JSON.stringify(canonical(value)));
   // SHA-256 pads to whole blocks with a marker bit and the 64-bit bit length.

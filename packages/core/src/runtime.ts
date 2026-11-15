@@ -62,7 +62,7 @@
  * those changed, and then only if what `read` returned differs by value
  * from what it returned before.
  */
-import { historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
+import { keptReceiptOf, decodeKeptReceipt, type KeptReceipt, type RetirementReport, historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
 import { doFollowOn, doPayload, doTarget, isNothing, type ActionTarget, type DoTarget, type GroupInternals, type Nothing, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
@@ -344,8 +344,10 @@ export interface MountedDeck {
    * Required kept data that cannot be loaded continues to withhold entries.
    *
    * Both mounts must share {@link MountOptions.now}. The host must delay
-   * this deck's kept-data reads until the predecessor's saves finish; retiring
-   * the predecessor does not wait for those saves. Requested work follows
+   * this deck's kept-data reads until the predecessor's accepted work and
+   * covering saves settle, bounded by the host's retirement deadline. The
+   * host supplies {@link MountedDeck.receiveKeptReceipt} before those reads.
+   * Requested work follows
    * {@link MountOptions.committed} independently of reaction commitment.
    *
    * History does not restore UI state or the page. A push can still miss or
@@ -376,18 +378,51 @@ export interface MountedDeck {
    * returned effects and `whenWorked` follow-ons, and admitted presses keep
    * settling until stop. Explicit input is still accepted,
    * so the surface must stop routing input here and call {@link MountedDeck.stop}
-   * once `openRuns` is zero or the surface's deadline for those runs passes.
+   * once {@link MountedDeck.retirement} reports no pending work or the host's
+   * shared retirement/drain deadline passes. Zero `openRuns` alone excludes
+   * queued saves and is insufficient for file hand-over.
    * The usual refusal and failure logs still apply.
    *
    * The returned token continues reaction history through {@link MountedDeck.commit};
-   * it does not preserve UI state, persist anything or wait for saves. The host
-   * must finish those saves before allowing the next deck to read kept data.
+   * it freezes comparison history immediately. The host then drains accepted
+   * work and covering saves through {@link MountedDeck.retirement} within one
+   * deadline measured from this request. Stop fences new writes before storage
+   * release supplies a separate receipt for the next deck's kept reads.
    * Retirement is permanent. Repeated calls, including after stop, return the
    * same token, and commitment cannot resume this deck.
    *
    * @returns Opaque history to forward unchanged to the next deck's `commit`.
    */
   retire(): ReactionHistory;
+  /**
+   * Fresh settlement sample, ordered after the host's last forwarded input.
+   * Pending includes accepted queues, unsettled executions and covering saves,
+   * including saves still coalesced in core. Save failure settles the drain
+   * without promising persistence or retrying. The host shares one bounded
+   * deadline with retirement and stops this deck before releasing its files.
+   */
+  readonly retirement: RetirementReport;
+  /**
+   * Deliver predecessor storage evidence before permitting kept reads,
+   * independently of reaction commitment. `"unknown"` explicitly supplies no
+   * saved evidence. Delivery replaces the predecessor receipt; it never
+   * invalidates a successful own save or silently discards a later receipt.
+   * Untouched sources forward inherited evidence even when unread or unreadable.
+   * An earlier {@link MountedDeck.invalidateKeptReceipt} also invalidates any
+   * subsequently delivered predecessor evidence, while retaining its source names.
+   * Deliver it before the first kept read; how a later delivery affects
+   * readings already taken is not part of this contract.
+   *
+   * @param receipt - The predecessor's release receipt, or explicit unknown provenance.
+   */
+  receiveKeptReceipt(receipt: KeptReceipt | "unknown"): void;
+  /**
+   * Discard saved evidence after an uncertain old writer confirms release.
+   * This includes any predecessor receipt delivered later. Held values stay
+   * unchanged and no repair save is dispatched. A successful own save after
+   * this boundary can establish new evidence.
+   */
+  invalidateKeptReceipt(): void;
 
   /**
    * What a key of the page showing shows now.
@@ -607,6 +642,10 @@ export interface MountedDeck {
    * too) and every input that reaches a press, even one that gives
    * no effects: each throws. `pageShown`, `advanceTo` and `frame` go on
    * working.
+   *
+   * Issued saves may finish after stop. Queued saves are refused and logged as
+   * `<source>: could not be kept: the deck stopped before its queued save`;
+   * an older issued save cannot report recovery for that refusal.
    */
   stop(): void;
 }
@@ -754,6 +793,9 @@ interface KeptHold {
   /** Applied revision, confirmed file revision, and the initial load token. */
   current: KeptRevision | undefined;
   saved: KeptRevision | undefined;
+  /** Saved and loaded JSON identities bind receipts to the actual file, not memory or time. */
+  savedDigest: string | undefined;
+  loadedDigest: string | undefined;
   loadedRevision: KeptRevision | undefined;
   /** New writes use this build's branch of the transferred lineage. */
   lineage: readonly string[];
@@ -1207,6 +1249,10 @@ class Running {
   private retiredHistory: ReactionHistory | undefined;
   /** Loads may finish before or after predecessor evidence arrives at commit. */
   private predecessorKept: ReadonlyMap<string, KeptRevisionReport> | undefined;
+  /** File hand-over evidence arrives independently of the frozen reaction frontier. */
+  private predecessorStorage: ReadonlyMap<string, KeptRevisionReport> | undefined;
+  /** Late writer confirmation invalidates predecessor evidence even if its receipt arrives afterwards. */
+  private storageInvalidated = false;
   /** Rebind local tokens without retimestamping completed observations. */
   private readonly revisionBindings = new Map<KeptRevision, KeptRevision | undefined>();
   /** Reaction memory belongs to the whole deck, independent of visible pages. */
@@ -1555,7 +1601,7 @@ class Running {
       ? Object.fromEntries(Object.entries(event).filter(([key]) => key !== "at" && key !== "seq")) : event;
   }
 
-  /** Memoise a report's identity only when retirement or a floor needs it. */
+  /** Memoise an admitted source report's identity after poll/receive schema validation. */
   private fingerprint(report: ReportValue): string {
     if (report.digest === undefined) {
       const value = report.feed && Array.isArray(report.value) ? this.eventValue(report.value.at(-1)) : report.value;
@@ -1564,7 +1610,7 @@ class Running {
     return report.digest;
   }
 
-  /** Any retained occurrence of the predecessor's latest event proves feed catch-up. */
+  /** Schema-checked retained events can prove catch-up without transferring their values. */
   private eventFingerprints(report: ReportValue): readonly string[] {
     if (report.events === undefined) {
       const events: readonly unknown[] = Array.isArray(report.value) ? report.value : [];
@@ -1577,12 +1623,15 @@ class Running {
   /** Bind a loaded value only to settled saved evidence from the same source. */
   private bindKept(state: SourceState): void {
     const hold = state.kept;
-    if (hold?.loadedRevision === undefined || this.predecessorKept === undefined || hold.reset) return;
-    const report = this.predecessorKept.get(state.source.name);
-    // A reply describes memory, not the file ultimately handed over. Without
-    // a storage receipt, only a fully saved held value can identify this load.
-    const saved = report?.saving === false && report.held !== undefined && report.saved !== undefined
-      && this.revisionOrder(report.saved, report.held) === 0 ? report.saved : undefined;
+    if (hold?.loadedRevision === undefined || (this.predecessorStorage === undefined && this.predecessorKept === undefined) || hold.reset) return;
+    const report = (this.predecessorStorage ?? this.predecessorKept)?.get(state.source.name);
+    // A release receipt identifies the actual saved JSON, including an older
+    // revision after failure. Hosts without receipts retain the conservative
+    // retire-time binding, which cannot prove that an older file was loaded.
+    const saved = this.storageInvalidated ? undefined : this.predecessorStorage !== undefined
+      ? hold.loadedDigest !== undefined && report?.saving === false && report.digest === hold.loadedDigest ? report.saved : undefined
+      : report?.saving === false && report.held !== undefined && report.saved !== undefined
+        && this.revisionOrder(report.saved, report.held) === 0 ? report.saved : undefined;
     this.revisionBindings.set(hold.loadedRevision, saved);
     hold.lineage = [...(report?.held?.lineage ?? saved?.lineage ?? []), this.owner];
     for (const token of hold.applied) this.revisionBindings.set(token, { lineage: hold.lineage, revision: token.revision });
@@ -1743,6 +1792,55 @@ class Running {
         saved: this.keptRevision(hold.saved) ?? hold.saved, saving: hold.saving });
     }
     return [...reports.values()];
+  }
+
+  /** Preserve untouched receipts; only a confirmed own save replaces inherited file evidence. */
+  private storageReports(): readonly KeptRevisionReport[] {
+    const reports = new Map(this.predecessorStorage);
+    for (const inherited of this.predecessorKept?.values() ?? []) {
+      if (!reports.has(inherited.name)) {
+        reports.set(inherited.name, { name: inherited.name, held: undefined, saved: undefined, saving: false });
+      }
+    }
+    for (const state of this.sourceStates.values()) {
+      const hold = state.kept;
+      if (hold === undefined) continue;
+      if (hold.writes === 0 && reports.has(state.source.name)) continue;
+      const unknown = (this.predecessorStorage !== undefined || this.storageInvalidated) && hold.writes === 0;
+      reports.set(state.source.name, { name: state.source.name,
+        held: this.keptRevision(hold.current),
+        saved: unknown ? undefined : this.keptRevision(hold.saved),
+        saving: hold.saving || hold.queued !== undefined,
+        digest: unknown ? undefined : hold.savedDigest });
+    }
+    return [...reports.values()];
+  }
+
+  /** Delivery replaces predecessor evidence without revoking any successful own save. */
+  private receiveKeptReceipt(receipt: KeptReceipt | "unknown"): void {
+    if (this.stopped) return;
+    const reports = receipt === "unknown" ? [] : decodeKeptReceipt(receipt) ?? [];
+    this.predecessorStorage = new Map(reports.map(report => [report.name, this.storageInvalidated
+      ? { name: report.name, held: report.held, saved: undefined, saving: false }
+      : report]));
+    for (const state of this.sourceStates.values()) this.bindKept(state);
+  }
+
+  /** Confirmation changes evidence, never held data; future receipt delivery cannot undo it. */
+  private invalidateKeptReceipt(): void {
+    if (this.stopped) return;
+    this.storageInvalidated = true;
+    if (this.predecessorStorage !== undefined) {
+      this.predecessorStorage = new Map([...this.predecessorStorage].map(([name, report]) => [name,
+        { name, held: report.held, saved: undefined, saving: false }]));
+    }
+    for (const state of this.sourceStates.values()) {
+      const hold = state.kept;
+      if (hold === undefined) continue;
+      hold.saved = undefined;
+      hold.savedDigest = undefined;
+      this.bindKept(state);
+    }
   }
 
   /** Counters order one branch; actual successor writes order descendants. */
@@ -2109,7 +2207,7 @@ class Running {
         backoffMs: 1_000,
         kept:
           internals.kind === "kept"
-            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
+            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, savedDigest: undefined, loadedDigest: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
             : undefined,
       };
       state = created;
@@ -2580,17 +2678,26 @@ class Running {
       hold.current = revision;
       hold.loadedRevision = revision;
       hold.saved = revision;
-      if (json === undefined) state.value = hold.internals.initial;
-      else {
+      // A refused value has no identity. Absence is a distinct storage state,
+      // while present data is fingerprinted only after validation and conversion
+      // to the same JSON form the save path records.
+      hold.loadedDigest = undefined;
+      if (json === undefined) {
+        state.value = hold.internals.initial;
+        hold.loadedDigest = reportDigest(undefined);
+      } else {
         const read = readKept(hold.internals.schema, json);
-        if ("data" in read) state.value = read.data;
-        else {
+        if ("data" in read) {
+          state.value = read.data;
+          hold.loadedDigest = reportDigest(keptJson(read.data));
+        } else {
           state.value = hold.internals.initial;
           hold.reset = true;
           hold.saved = undefined;
           this.log(`${state.source.name}: what was kept does not fit its shape (${read.violations.join("; ")}); starting from its initial value`);
         }
       }
+      hold.savedDigest = hold.loadedDigest;
       this.bindKept(state);
       if (hold.readFailure !== undefined) {
         hold.readFailure = undefined;
@@ -2797,9 +2904,13 @@ class Running {
     hold.saving = true;
     // Capture the operation with its serialized value, before any later write.
     const revision = hold.current;
+    // Admission validated this value; serialization gives the digest its own
+    // JSON graph, shared with the load path's validated storage identity.
+    const data = keptJson(state.value);
+    const digest = reportDigest(data);
     let saving: Promise<void>;
     try {
-      saving = this.world.keep(hold.internals.source, keptJson(state.value));
+      saving = this.world.keep(hold.internals.source, data);
     } catch (error) {
       saving = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
@@ -2807,7 +2918,7 @@ class Running {
       hold.saving = false;
       this.bumpSource(state);
       round.settle();
-      if (hold.queued !== undefined) this.settleStep(() => { this.saveNext(state); });
+      if (!this.stopped && hold.queued !== undefined) this.settleStep(() => { this.saveNext(state); });
       if (!this.stopped) this.settleStep(() => { this.notify(); });
     };
     saving.then(
@@ -2815,7 +2926,10 @@ class Running {
         try {
           this.settleStep(() => {
             hold.saved = this.keptRevision(revision);
-            if (hold.saveFailure === undefined) return;
+            hold.savedDigest = digest;
+            // An older issued save cannot recover a newer queued save that
+            // stop refused. Its own successful revision is still recorded.
+            if (hold.saveFailure === undefined || this.stopped) return;
             hold.saveFailure = undefined;
             if (hold.readFailure === undefined) this.logRecovery(state);
           });
@@ -3432,6 +3546,17 @@ class Running {
       held.drop(signal.aborted ? abortError(signal) : new Error("The deck stopped."));
     }
     for (const state of this.sourceStates.values()) state.connection?.abort(new Error("The deck stopped."));
+    for (const state of this.sourceStates.values()) {
+      const hold = state.kept;
+      // Cleanup may finish an issued write, but cannot dispatch a queued save.
+      if (hold?.queued !== undefined) {
+        const failure = "the deck stopped before its queued save";
+        hold.saveFailure = failure;
+        hold.queued.settle();
+        hold.queued = undefined;
+        this.settleStep(() => { this.logFailure(state, `could not be kept: ${failure}`); });
+      }
+    }
     this.timers.clear();
   }
 
@@ -3442,6 +3567,13 @@ class Running {
       commit: (history) => { self.commit(history); },
       commitWithoutHistory: (cause) => { self.commitWithoutHistory(cause); },
       retire: () => self.retire(),
+      receiveKeptReceipt: receipt => { self.receiveKeptReceipt(receipt); },
+      invalidateKeptReceipt: () => { self.invalidateKeptReceipt(); },
+      get retirement() {
+        const saving = [...self.sourceStates.values()].some(state => state.kept?.saving === true || state.kept?.queued !== undefined);
+        return { pending: saving || self.waitingPresses.length > 0 || self.heldWrites.length > 0 || [...self.held].some(run => !run.settled),
+          saving, receipt: keptReceiptOf(self.storageReports()) };
+      },
       get clock() {
         return new Date(self.clock);
       },

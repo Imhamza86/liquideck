@@ -269,7 +269,7 @@ the repeats caused by a local dismissal resetting. On the meeting deck, Done
 can make the old item absent; pushing during that meeting can then set both
 lights again. The cheaper rule would absorb that on value as its new starting
 point and avoid that repeat. History retains the transition at :22 above at
-the cost of that repeat, the compiler and host contracts below, protocol 10's
+the cost of that repeat, the compiler and host contracts below, protocol 11's
 shell reinstall and all six push limits. If avoiding repeated light changes
 after Done matters more than recovering entries within the calendar's
 60-second polling gap, the cheaper rule is the better choice for that need.
@@ -409,9 +409,18 @@ push. A waiting reaction logs once per source. Equal cached data stays usable
 after a failed refresh; differing cached data waits for another report. These
 rules reduce staggered-poll errors, subject to the limits below.
 
-Kept data adds a storage-order requirement. The host must wait for the old
-writer's saves to finish before allowing the new build to load files. Retire
-returns history but does not drain saves. A carried read compares only after
+Kept data adds a storage-order requirement. The predecessor retains file access
+through retirement and the covering-save drain, including accepted queues and
+saves coalesced in core. The host shares one second from its first retire
+request across history waiting, work and saves; zero open runs cannot bypass
+a queued save. It then stops new writes and releases the files before allowing
+the successor to read. Retirement freezes reaction history immediately;
+release supplies separate saved-revision receipts bound to the loaded JSON.
+Failed saves settle without retrying. A deadline or unconfirmed release is
+logged, and an unconfirmed old writer makes the profile's provenance unknown
+across later pushes. Late confirmation invalidates possibly overwritten save
+evidence without automatically rewriting held values; only a later successful
+save establishes new evidence. A carried read compares only after
 its required kept loads succeed and have comparable applied revisions. Older
 saved data, an unprovable revision, a changed shape or an omitted kept dependency
 can instead establish a fresh starting point, logged by cause. These starting

@@ -402,8 +402,10 @@ ticket 1, because the command has to exist first.
 After a successful acknowledgement commits the mounted and replayed successor,
 only that successor receives input or sends output to the device. The predecessor
 gets a fixed one-second opportunity for its already-open action executions to
-settle. Zero ends that opportunity immediately; a new report or serial successor
-does not restart the deadline. Refusal before commitment restores the previous
+settle. That same second starts with the first retire request and includes
+history waiting and the core's covering-save drain. Zero open executions is
+insufficient while an accepted press, held write or queued/coalesced save
+remains. A new report, commit or serial successor never restarts the deadline. Refusal before commitment restores the previous
 deck's state and images without treating it as retired.
 
 `MountedDeck.openRuns` reports unsettled action executions, as the world reports
@@ -421,14 +423,44 @@ the predecessor's settlement callback returns, so another message cannot observe
 a false idle interval. The shell never substitutes zero for an absent, malformed
 or stale report: the fixed grace still bounds an unresponsive worker.
 
-At zero or the grace deadline the shell stops the old deck and terminates its
-worker. Failure or shutdown cancels the grace immediately. The existing 250 ms
+When accepted work and covering saves settle, or at the retirement deadline,
+the shell releases the files and stops the old deck. Release stops core before
+waiting for issued storage operations; stop refuses further core-queued saves.
+The worker reports the final saved revisions and their JSON digests separately
+from the frozen reaction frontier. The successor receives that receipt before
+its kept reads proceed. Save failure settles the drain without a retry. At
+the deadline, unsettled accepted work, a pending save or an unanswered ordered
+report emits:
+
+```text
+kept data: save drain reached the retirement deadline; some accepted changes may not have been saved
+```
+
+An unanswered release is bounded at two seconds from that request; an already
+failed predecessor instead uses its native-join bound. Neither wait adds save
+admission time. Hand-over without confirmed release or termination emits:
+
+```text
+kept data: previous worker did not confirm release; handing over with unconfirmed saves
+```
+
+The outstanding native result remains owned across later pushes, and the
+profile's provenance stays unknown while that old writer may still replace a
+file. The successor does not sweep its temporary saves. Late confirmation
+invalidates possibly overwritten successor save evidence without resaving held
+values. Only a successful later save restores source evidence; overwritten
+newer values are not automatically repaired. Failure or shutdown cancels the grace immediately. The existing 250 ms
 stop-acknowledgement bound and ten-second native-termination join remain bounded
 and owned, including failed joins retained for shutdown. A leaked timer cannot
 extend the grace and is reclaimed by native worker termination. The replacement
-stays usable during this wait, and a later push crosses the serialized cleanup
-barrier.
+stays usable during this wait, and later pushes retain ownership of any unconfirmed native join.
 
+Protocol 11 adds `pending` and `saving` flags to correlated `openRuns` replies,
+a `receipt` to `released`, and required `receipt`, `inherited` and `confirmed`
+metadata to `hold`.
+`invalidateKeptReceipt` discards pre-confirmation file evidence, including
+predecessor receipts delivered later, without changing held data. `"unknown"`
+explicitly represents unconfirmed provenance. Untouched source receipts forward through unread or failed-read builds.
 The open-run wire and lifecycle agreement began with protocol 3. Protocol 4
 also requires the generated profile key returned in installed action settings.
 Earlier index-based shells

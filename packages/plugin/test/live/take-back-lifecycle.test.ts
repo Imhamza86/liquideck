@@ -9,13 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { emulateStreamDeckApp, profileLayout, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import type { ProfileKey } from "../../src/live/live-folder.js";
 import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { useTemporaryHome } from "../temporary-home.js";
+import { freezeRetirement } from "./retirement-clock.js";
 
 useTemporaryHome();
 
@@ -27,7 +28,7 @@ const PROFILE = "take-back";
 const PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 /** Shells stop before their project and home folders are removed. */
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
 /** Poll for an observable worker result without assuming its startup speed. */
 async function until(assertion: () => void | Promise<void>): Promise<void> {
@@ -160,4 +161,23 @@ it("runs the superseded end’s abort branch without undoing the replacement or 
   await shows(running.app, "live true 7");
   await saved(p.dataFile, { ended: true, extra: 7 });
   expect(running.logs.filter((line) => line.includes("end failed"))).toEqual([]);
+}, 30_000);
+
+
+it("drains a failed accepted press's field take-back during push before the successor reads", async () => {
+  const p = await project();
+  const running = await install(p, "first");
+  await shows(running.app, "first false 0");
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 1 });
+  await saved(p.dataFile, { ended: true, extra: 7 });
+  await writeFile(p.deckModule, deckSource("pushed", p.failure));
+  freezeRetirement();
+  expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: PROFILE, timeoutMs: 10_000 })).code).toBe(0);
+  // A successful status commits the successor while the predecessor still owns the files.
+  await writeFile(p.failure, "");
+  await shows(running.app, "pushed false 7");
+  await saved(p.dataFile, { ended: false, extra: 7 });
+  expect(running.logs).toContain("[warn] end failed: ending failed");
+  expect(running.logs.filter(line => line.includes("could not be kept"))).toEqual([]);
 }, 30_000);

@@ -416,6 +416,11 @@ export interface Intrinsics {
 }
 
 // @public
+export interface KeptReceipt {
+    readonly [keptReceiptBrand]: never;
+}
+
+// @public
 export interface KeptSource<Data> extends Source<Data> {
     readonly [keptBrand]: Data;
     patch(change: (data: Data) => Data): ExpectedChange;
@@ -524,6 +529,7 @@ export interface MountedDeck {
     dialUp(number: DialNumber): void;
     disappeared(control: Control): void;
     frame(): Frame;
+    invalidateKeptReceipt(): void;
     key(row: number, column: number): ShownControl;
     keyDown(row: number, column: number): void;
     keyUp(row: number, column: number): void;
@@ -534,8 +540,10 @@ export interface MountedDeck {
     pageShown(name: string): void;
     perform(effects: Effects): void;
     read<Data>(source: Source<Data>): Reading<Data>;
+    receiveKeptReceipt(receipt: KeptReceipt | "unknown"): void;
     replugged(): void;
     retire(): ReactionHistory;
+    readonly retirement: RetirementReport;
     stop(): void;
     readonly stripLayer: ShownControl;
     touch(slice: DialNumber): void;
@@ -641,6 +649,13 @@ export function recolorWhite(tree: Node, color: Color): Node;
 
 // @public
 export function recolorWhiteText(tree: Node, color: Color): Node;
+
+// @public
+export interface RetirementReport {
+    readonly pending: boolean;
+    readonly receipt: KeptReceipt;
+    readonly saving: boolean;
+}
 
 // @public
 export function Ring(props: {

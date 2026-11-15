@@ -31,7 +31,12 @@ clock round trip remains outside scope. BRIEF is unchanged.
 ## 1. What the current hand-over knows
 
 At retirement the runtime freezes reaction definitions, last eligible items,
-source report digests and kept revision evidence. Source values, control UI
+source report digests and kept revision evidence. Storage release separately
+supplies post-drain receipts under protocol 11, after accepted queues and
+covering saves settle within that same retirement deadline. The receipt binds
+the loaded JSON to its saved revision; an unconfirmed old writer instead leaves
+profile provenance unknown. This storage ordering does not change small A's
+comparison floors or transfer values. Source values, control UI
 values and the page are absent from that token
 (`packages/core/src/runtime.ts:1681`,
 `packages/core/src/reaction-history.ts:95`). Commit matches name and reading
@@ -354,9 +359,13 @@ Already admitted executions, results and follow-ons retain their existing grace
 and stop behavior (`packages/core/test/runtime/reaction-boundaries.test.ts:120`);
 none is replayed by the successor. UI state must not hold an obligation to
 undo an action. Kept data retains its own load/save/take-back rules and
-`KeptRevision` checks: retirement evidence is not a file drain
-(`packages/core/src/reaction-history.ts:47`,
-`packages/core/src/runtime.ts:1809`). This choice adds no deadline, new retry
+`KeptRevision` checks. Retirement freezes observations immediately; the host
+then drains accepted work and covering saves before releasing file access.
+`MountedDeck.retirement` reports those queues separately from reaction history,
+and `receiveKeptReceipt` supplies release-time storage evidence. An unconfirmed writer
+can still replace a successor file, so its provenance remains unknown until
+confirmation; late confirmation invalidates earlier save evidence without
+resaving held data. See [kept-file hand-over](kept-sources.md#3-where-it-lives). This choice adds no deadline, new retry
 or guarantee that a pending action's result will have reached the world.
 
 The need for this fallback is concrete: views apply run-owned expected changes

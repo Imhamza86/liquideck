@@ -46,7 +46,7 @@ revision.
 | Base `packages/testing/src/index.ts:16`, `:127`, `:428`, `:453`                                                   | The test deck runs no body. `workRun` resolves a recorded body to nothing and performs its declared follow-on. Its recording world is not a deck-author API.                                                                                                                                                                      |
 | #301 reaction hand-over contract                                                                                  | Consult [hand-over dependencies](#hand-over-dependencies) for the report and comparison contract. A transferred point and a loaded disk value require distinct revision evidence. An unloaded intermediate forwards inherited evidence; before-drain uncertainty is reported rather than resolved by time or by the memory value. |
 | Slice B kept-data hand-over                                                                                       | See [hand-over dependencies](#hand-over-dependencies) for retirement/drain and storage-receipt delivery. The operational boundary is file access after retirement, with explicit uncertainty at cleanup bounds. Untouched data retains its inherited storage evidence.                                                            |
-| Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | At the frozen base and on main, release at commitment refuses later writes and waits only for issued saves. Slice B would replace that timing with retirement-time release and include core-queued covering saves.                                                                                                               |
+| Base `packages/plugin/src/live/shell.ts:70`, `:845`, `:950`; `packages/plugin/src/live/kept-files.ts:137`, `:159` | At the frozen base and on main, release at commitment refuses later writes and waits only for issued saves. Slice B now retains file access through retirement and includes core-queued covering saves before release.                                                                                                            |
 | Base `packages/core/src/runtime.ts:1938`, `:1951`; `packages/plugin/src/live/kept-files.ts:140`                   | A save queued in core behind another save can first reach storage after commitment and be refused. This differs from an already-issued file save completing or being cut short.                                                                                                                                                   |
 | `findings/02-slot-and-device-discovery.md:36`; [kept sources](kept-sources.md), §3                                | App quit produced key disappearances followed by process termination; no graceful stop was established. App quit is a plugin restart event like a crash.                                                                                                                                                                          |
 | Attempt `packages/core/src/runtime.ts:1652`, `:1716`, `:1901`, `:2187`, `:2193`, `:2367`                          | Obsolete data-ready starts, blocked-source propagation, interrupted settlement and false partial-work claims explain the required counterexamples.                                                                                                                                                                                |
@@ -125,21 +125,21 @@ can still change or cancel the obligation.
 Commitment acknowledges the replacement and moves input/output authority. The
 predecessor keeps file access through retirement and a bounded drain of saves
 covering its accepted changes. Only then does the successor acquire the files
-and complete its kept loads. At the frozen base and on main, release begins at
-commitment instead (`packages/plugin/src/live/shell.ts:845-851`, `:955-970`);
-the [kept-sources hand-over](kept-sources.md#3-where-it-lives) describes that
-built timing. Slice B would replace it.
+and complete its kept loads. Slice B supplies this built ordering, including
+core-queued saves; the [kept-sources hand-over](kept-sources.md#3-where-it-lives)
+describes the holder and release-receipt contract.
 
 | File access policy                                        | Persistence and readiness                                                                                                                                                                                                                                                                                    | Author and user experience                                                                                                                                                                |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Release at commitment; finish only issued saves           | Rejected. Can refuse an accepted snooze, a failure take-back, a completion acknowledgement and a core-queued save. Loading can finish before old work settles, requiring another due readiness gate.                                                                                                         | Shorter kept-data loading, but avoidable lost intent and replay.                                                                                                                          |
 | Release at retirement after a bounded covering-save drain | Required. Accepted ordinary work and already-dispatched due bodies can finish their permitted writes before release. Include queued/coalesced core saves and issued storage operations. A successor kept read therefore also follows predecessor retirement; no due-only settlement latch or receipt exists. | Kept-dependent controls stay loading and presses stay expected through retirement/drain. Commitment, available non-kept reactions and ordinary successor input do not wait for the files. |
 
-A separate choice is whether retirement transfers data as well as file access.
-The alternative under decision in **#369** sends the predecessor's last held
-kept values with their applied revisions. The successor validates them against
-its source shapes, adopts them and saves them; files supply a fallback when no
-usable report arrives. That fallback still needs explicit unknown provenance.
+#369 chose small A with files-only kept loading: storage remains the value
+boundary, and the worker protocol carries revision evidence and receipts.
+The alternative considered there would transfer the predecessor's last held
+kept values with their applied revisions. The successor would validate them
+against its shapes, adopt them and save them, with files as a fallback when no
+usable report arrived. That fallback would still need explicit unknown provenance.
 
 Compared with files-only loading, adopting that final memory value would avoid
 loading an older, still-owed value when the predecessor already holds its
@@ -151,10 +151,8 @@ infallible. Costs include sending plain kept values through the worker protocol,
 checking a new build's shapes, and defining adoption/save failures. Files-only
 loading keeps storage as the value-transfer boundary and avoids that protocol
 payload, at the cost of the revision comparison and recovery machinery in §5.
-It remains this note's working assumption until #369 decides, not a rejection of the
-value-transfer alternative. Slice B (#367) and the files-only recovery work wait
-for that decision. #369 must reconcile the affected recovery passages
-if that alternative is selected.
+The selected files-only boundary is implemented by slice B's retirement/drain
+and storage receipts; the recovery rules in §5 use that same boundary.
 
 The drain shares the **one-second retirement deadline**, measured from the host's first
 detach request for that predecessor, supplied by the reaction push hand-over (#301). History waiting, accepted-work
@@ -171,8 +169,11 @@ is insufficient: core can still have a save queued behind one in flight (base
 `packages/core/src/runtime.ts:1951`). Quiescence includes those queues and their
 outcomes, with an ordered report after the last predecessor input. Save failure
 is reported normally; it is a settled failure, not proof of durable data and not
-an automatic retry. At the deadline, any outstanding core or storage save emits
-one host-owned line for that predecessor:
+an automatic retry. At the deadline, any unsettled accepted work, outstanding
+core or storage save, or unanswered ordered report emits one host-owned line
+for that predecessor. This is conservative: accepted work can queue a save after
+the last save-free report and before stop, so that report cannot prove
+quiescence. The line is:
 
 ```text
 kept data: save drain reached the retirement deadline; some accepted changes may not have been saved
@@ -608,7 +609,7 @@ that intent unkept, with its storage/drain warning and possible later end.
 ### Kept revisions qualify transferred reaction points
 
 The reaction push hand-over (#301) owns the starting-point rule. The
-files-only recovery described below remains conditional on #369's decision.
+files-only recovery described below is the boundary #369 selected.
 An older disk load requires the recovery boundaries below.
 
 Revision identifiers, save labels and reports follow the [hand-over
@@ -1240,7 +1241,7 @@ loaded revision. The reaction push hand-over (#301) tests the older-revision com
 provenance and tests the unknown path with its own report. A file-backed
 proven-older hold becomes reachable with B's post-drain receipts.
 
-**Slice B (#367) waits for #369 and precedes C1.** It uses that counter, report and detach
+**Slice B (#367) builds on #369 and precedes C1.** It uses that counter, report and detach
 request, whose first occurrence starts B's one-second retirement/drain deadline.
 B owns retirement-time file access, accepted-queue and covering-save reports,
 ordinary save attribution and known/unknown storage receipts. It adds the
@@ -1249,6 +1250,15 @@ counter's label says which data was serialized; B's attribution says whether the
 covering save succeeded, failed, was refused or remained unconfirmed at the
 deadline. B introduces no second counter and has no due API gate. #347 supplies
 its ordinary field semantics; A supplies reporting containment.
+
+**As built in B:** the host observes `MountedDeck.retirement`, a named
+`RetirementReport` including accepted queues and core-coalesced saves, before
+release. `HostedDeck` relays that report and `receiveKeptReceipt`; delivery
+associates a released `KeptReceipt`, or explicit `"unknown"`, with reads
+independently of reaction commitment. `invalidateKeptReceipt` separately clears
+saved evidence, including a receipt delivered afterwards. Protocol 11 carries pending/save flags,
+release receipts and unknown provenance. The host owns the single deadline;
+core owns operation revisions and suppresses queued-save dispatch after stop.
 
 B's post-drain receipt, bound to the source and loaded data, supersedes the
 reply-time saved figure. A source whose file an intermediate build never wrote
@@ -1356,22 +1366,23 @@ directions below are not additional settled recovery rules.
    logs and save boundary instead of inferring a drain from its name. The
    table gives conditional assertions, not a selected event classification.
 
-6. **Repair after uncertain writer release — owner: B (#367).** A successor
-   may save a new focus F with a future end while the old worker's release is
-   unconfirmed. An old save can then replace F with E. Restarting from E before
-   F's end forgets the new obligation; a provenance warning alone cannot bring
-   it back. Add a file-backed lifecycle walk in that order, asserting the final
-   record, the relaunch call and the uncertainty diagnostic.
+6. **Repair after uncertain writer release — B (#367) decision.** There is
+   no automatic resave of successor memory. Release is confirmed only after
+   the store's issued operations settle; successful native termination also
+   fences that worker. A timeout proves neither. Until confirmation, the whole
+   profile's provenance stays unknown across later pushes, and old saves can
+   overwrite a successor's new value. Temporary files owned by that writer
+   are not swept.
 
-   B must also settle what confirmation of release or termination changes:
-   whether the successor saves its current held values again, what confirms
-   that all old issued writes are finished, and when trustworthy receipts can
-   resume. Confirmation that forbids new saves is not by itself evidence that
-   an already-issued save has finished. Test the repair choice and its failed
-   save control. If confirmation never arrives, describe the continuing
-   overwrite exposure across later pushes and restart; no promise to retain F
-   follows from the present timeout. This is B's release-repair question, not
-   a new due gate or an already chosen resave policy.
+   On late confirmation, invalidate the successor's potentially overwritten
+   saved evidence without changing held values or dispatching a repair write.
+   A successful save after that boundary restores evidence for its source;
+   a failed save cannot. This deliberately makes no promise to recover a newer
+   F overwritten by old E: restarting before another ordinary save loads E.
+   Rewriting held memory automatically would choose a winner without accepted
+   ordering evidence. The ordinary file-backed lifecycle tests cover old E
+   replacing successor F, forwarding uncertainty, late confirmation, restart,
+   and later successful/failed saves. No due call or repair gate is added.
 
 7. **Observing lifecycle events on a device — owner: D's lifecycle evidence.**
    Extend the optional app-quit observation to a plugin restart and a bundle
