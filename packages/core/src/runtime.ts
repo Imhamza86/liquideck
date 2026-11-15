@@ -221,7 +221,9 @@ export interface MountOptions {
    *   `the run of <action>: performing requested effects while the deck is uncommitted`,
    *   or the same message under `the follow-on of <action>`.
    *
-   * Left out, the console's error stream.
+   * If the logger throws, the deck makes one best-effort report to the
+   * console's error stream and continues. A failure of that stream is also
+   * contained. Left out, the console's error stream receives log lines.
    */
   readonly log?: (line: string) => void;
   /**
@@ -1227,7 +1229,11 @@ class Running {
     this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, observed: undefined, completed: undefined, freshReason: undefined, last: undefined, inherited: undefined, frontier: undefined, waiting: new Set() }));
     this.clock = options.at.getTime();
     this.world = options.world;
-    this.log = options.log ?? ((line) => { console.error(line); });
+    const logger = options.log ?? ((line: string) => { console.error(line); });
+    this.log = (line) => {
+      try { logger(line); }
+      catch (error) { this.reportSettlementError(error); }
+    };
     this.changed = options.changed ?? (() => undefined);
     this.pageNames = this.checkPages();
     const startPage = spec.start === undefined ? spec.pages[0]?.name : spec.start(new Date(this.beat()));
@@ -1512,6 +1518,16 @@ class Running {
       this.eventDepth -= 1;
       if (this.eventDepth === 0) this.readReactions(false, false, entered, input);
     }
+  }
+
+  /** Report a failed callback without allowing the error sink to interrupt progress. */
+  private reportSettlementError(error: unknown): void {
+    try { console.error("Deck callback failed:", error); } catch { /* The error sink is best effort. */ }
+  }
+
+  /** Run independent settlement work even when a callback fails. */
+  private settleStep(work: () => void): void {
+    try { work(); } catch (error) { this.reportSettlementError(error); }
   }
 
   /** Async settlement carries retry authority only when a successful report was received. */
@@ -2259,14 +2275,14 @@ class Running {
           this.logRecovery(state);
           this.takeReport(state, data, startedAt);
         }
-        this.notify();
+        this.settleStep(() => { this.notify(); });
       },
       (error: unknown) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
-        this.notify();
+        this.settleStep(() => { this.notify(); });
       },
     );
   }
@@ -2308,7 +2324,7 @@ class Running {
       if (why !== undefined) this.logFailure(state, why);
       state.nextConnectAt = this.clock + state.backoffMs;
       state.backoffMs = failed ? Math.min(60_000, state.backoffMs * 2) : 1_000;
-      this.notify();
+      this.settleStep(() => { this.notify(); });
     };
     this.world
       .connect(state.source as Feed<unknown>, {
@@ -2317,7 +2333,7 @@ class Running {
             state.backoffMs = 1_000;
             this.logRecovery(state);
             this.receive(state, event);
-            this.notify();
+            this.settleStep(() => { this.notify(); });
           }
         },
         signal: controller.signal,
@@ -2589,10 +2605,10 @@ class Running {
     };
     const settled = (succeeded: boolean) => {
       this.bumpSource(state);
-      for (const waiting of hold.waiting.splice(0)) waiting();
+      for (const waiting of hold.waiting.splice(0)) this.settleStep(waiting);
       if (this.stopped) return;
-      this.startWaitingPresses();
-      try { this.notify(); }
+      this.settleStep(() => { this.startWaitingPresses(); });
+      try { this.settleStep(() => { this.notify(); }); }
       finally {
         if (succeeded) {
           hold.recovering = false;
@@ -2603,7 +2619,7 @@ class Running {
           }
         }
       }
-      if (succeeded) this.notify();
+      if (succeeded) this.settleStep(() => { this.notify(); });
     };
     let asked: Promise<unknown>;
     try {
@@ -2612,8 +2628,8 @@ class Running {
       asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
     asked.then(
-      (json) => { loaded(json); settled(true); },
-      (error: unknown) => { failed(error); settled(false); },
+      (json) => { try { this.settleStep(() => { loaded(json); }); } finally { settled(true); } },
+      (error: unknown) => { try { this.settleStep(() => { failed(error); }); } finally { settled(false); } },
     );
   }
 
@@ -2787,26 +2803,33 @@ class Running {
     } catch (error) {
       saving = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    saving
-      .then(
-        () => {
-          hold.saved = this.keptRevision(revision);
-          if (hold.saveFailure === undefined) return;
-          hold.saveFailure = undefined;
-          if (hold.readFailure === undefined) this.logRecovery(state);
-        },
-        (error: unknown) => {
-          hold.saveFailure = error instanceof Error ? error.message : String(error);
-          this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
-        },
-      )
-      .then(() => {
-        hold.saving = false;
-        this.bumpSource(state);
-        round.settle();
-        if (hold.queued !== undefined) this.saveNext(state);
-        if (!this.stopped) this.notify();
-      }, () => undefined);
+    const finish = () => {
+      hold.saving = false;
+      this.bumpSource(state);
+      round.settle();
+      if (hold.queued !== undefined) this.settleStep(() => { this.saveNext(state); });
+      if (!this.stopped) this.settleStep(() => { this.notify(); });
+    };
+    saving.then(
+      () => {
+        try {
+          this.settleStep(() => {
+            hold.saved = this.keptRevision(revision);
+            if (hold.saveFailure === undefined) return;
+            hold.saveFailure = undefined;
+            if (hold.readFailure === undefined) this.logRecovery(state);
+          });
+        } finally { finish(); }
+      },
+      (error: unknown) => {
+        try {
+          this.settleStep(() => {
+            hold.saveFailure = error instanceof Error ? error.message : String(error);
+            this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
+          });
+        } finally { finish(); }
+      },
+    );
   }
 
   /** A run failed or was superseded: restore only its changed fields that still equal what it wrote. */
@@ -2896,21 +2919,21 @@ class Running {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.notify(); return; }
+          if (run.status !== "open") { this.settleStep(() => { this.notify(); }); return; }
           this.finishRun(run);
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
           // Follow-ons belong to the work already admitted, just like its
           // returned effects. Retirement gates new automatic entries only.
           this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
-          this.notify();
+          this.settleStep(() => { this.notify(); });
         },
         (error: unknown) => {
           run.settled = true;
           this.release(run);
           if (this.stopped) return;
-          if (run.status !== "open") { this.notify(); return; }
+          if (run.status !== "open") { this.settleStep(() => { this.notify(); }); return; }
           this.failRunWith(run, error instanceof Error ? error.message : String(error));
-          this.notify();
+          this.settleStep(() => { this.notify(); });
         },
       );
   }

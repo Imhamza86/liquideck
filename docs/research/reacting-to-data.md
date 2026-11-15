@@ -24,8 +24,8 @@ The short answer:
   does. When the item changes to a new one, the deck performs `enter`, as it
   performs a tap. The deck lists its reactions in `defineDeck`. It reads the
   same data, UI state and clock a key reads, and returns the same effects a
-  press returns. Where its
-  comparison memory belongs in the model remains an open question for #369.
+  press returns. Its comparison records are [transient hand-over evidence under
+  #369's chosen design](push-hand-over.md#4-comparison-memory-lifecycle-and-the-clock).
 - **Within a running deck, an item change enters once.** Staying in an item,
   redrawing, stale data and a replug do not enter again. A start or reinstall
   learns its starting points without entering them. A push continues matching
@@ -384,13 +384,15 @@ the stop-message wait (up to 250 ms), and the native join (up to ten seconds).
 If that join fails, automatic entries remain held and every waiting input is
 refused with `The queued <method> was not delivered because the reaction
 hand-over failed: <why>`. Later input to that build receives the same refusal
-immediately; it is not added to a queue. A later termination receipt does not
-revive those requests or release that build's reactions. Another push may
-proceed after joining the retained native result, but receives none of the
-refused input. If that older termination is still unconfirmed, the replacement
-uses the same bounded wait and refusal rule. The shell retains the worker for
-cleanup throughout. This prevents both unbounded input retention and automatic
-work under unconfirmed ownership.
+immediately until a push retries the hand-over. A later termination receipt does
+not revive those requests or release that build's reactions. A push of the same
+build rejoins that native result; once joined, the build starts with the hand-over
+chosen at its acknowledgement, and input received during that join waits under
+the same bound. A push of another build rejoins it before its own hand-over.
+Neither receives the refused input. If termination remains unconfirmed, the
+same refusal rule applies. The shell retains the worker for cleanup throughout.
+This prevents both unbounded input retention and automatic work under unconfirmed
+ownership.
 
 A late history reply is ignored and cannot change the chosen starting point or commit twice. The existing stop
 and termination bounds also govern this wait. They do not extend the reply
@@ -426,35 +428,28 @@ permission through `canRetryLoad`; that is permission to load data, not a retry
 of an entry that failed. Explicit requested runs and already admitted presses
 continue under the same grace rules independently of automatic entries.
 
-### Open model question for #369: proposed BRIEF addition
+### Hand-over decision for #369
 
-Should reaction comparison memory be classified as UI state? The question is
-open for #369, because the answer depends on its choice of what survives a
-push. BRIEF does not yet assign this comparison memory the lifetime described
-here.
+[Small Option A is chosen](push-hand-over.md#4-comparison-memory-lifecycle-and-the-clock):
+only a sufficiently recent report consumes a source floor. Older matching
+content can permit a comparison and entry, but leaves the floor live. The
+floor and carried comparison records are transient hand-over evidence, not
+owned UI state; they introduce no owner or extended UI lifetime. BRIEF's owner
+rule holds as written, and A makes no BRIEF change.
 
-One possible addition to BRIEF, for consideration after that choice, would be:
-
-> If comparison memory continues across a push, it could be UI state owned by
-> the running deck session. Replacement would carry the reaction's last item
-> and its source evidence, while restart or reinstall would end that session.
-> The memory would record what the session observed, without persisting an
-> obligation in the world. Its observation timestamps would remain host
-> metadata, rather than another authored clock.
-
-This is a candidate model description, not an accepted addition or a decision
-that comparison memory is UI state. #369 must settle the survival boundary
-before that wording can be adopted. The behavior documented in this note
-carries reaction items while controls' local values start again; that behavior
-alone does not decide their classification in the model.
+[Option B remains deferred](push-hand-over.md#3-concrete-option-b-candidate-deferred).
+Any future BRIEF sentence about comparison memory belongs to those contracts
+and requires explicit approval if B is pursued. This decision does not make
+the floor-retention correction implemented behavior at this revision.
 
 A new mount initializes the controls' local UI state and its page; a host
 can also supply page events, independently
 of the history token. If Done suppressed a meeting in the old build, resetting
 that suppression can make the new item `"meeting"` while the carried item is
-`undefined`. That difference currently enters. Preserving a dismissal would
-require a separate decision about UI lifetime or comparison inputs; it is the
-sixth limit here, rather than a promise of cross-push UI continuity.
+`undefined`. That difference currently enters. A [kept dismissal](push-hand-over.md#does-a-kept-dismissal-already-solve-done)
+already covers Done when the preference should persist through restart and
+reinstall; it does not provide the same lifetime as transient UI. Limits 1, 4
+and 5 and the page case remain open under the selected correction.
 
 ### Known limits at a push
 
@@ -535,7 +530,7 @@ answer different questions:
 | Performed | When the clock reaches the moment | When the item read changes to a new one |
 | Performed once because | Its effects change the kept data, so it is no longer due | The deck remembers the last item, in memory |
 | Found when the deck starts | Performed, late, and logged | A starting point, not performed |
-| Survives a restart | Yes: it is a function of kept data | No. Items may cross a push in the behavior described here; their classification is the [open model question for #369](#open-model-question-for-369-proposed-brief-addition) |
+| Survives a restart | Yes: it is a function of kept data | No. Items may cross a push as [transient hand-over evidence under chosen small A](push-hand-over.md#4-comparison-memory-lifecycle-and-the-clock), without changing UI ownership or BRIEF |
 | Made by | The curator, on a kept source in `src/sources/` | The designer, in `src/keys/`, listed on the deck |
 
 The row that decides it is the fourth. The focus timer's end must turn Do Not
@@ -706,7 +701,7 @@ The host names use the existing lifecycle vocabulary:
 | `retire()` | Permanently withdraws automatic-entry authority while admitted work settles; “detach” suggests a connection change that does not describe that lifetime |
 | `MountOptions.now` | Uses the existing `HostOptions.now` wall-clock name; “readingTime” collides with source `Reading` and obscures that this is a clock provider |
 | `commitWithoutHistory` | Names the exceptional absence of an expected token; the cause is required, unlike a first mount's ordinary `commit()` |
-| `ReactionHistory` | Names transient previous-item evidence. Whether its owner belongs within UI state remains the [open model question for #369](#open-model-question-for-369-proposed-brief-addition), rather than an adopted BRIEF rule |
+| `ReactionHistory` | Names transient previous-item evidence. [Chosen small A](push-hand-over.md#4-comparison-memory-lifecycle-and-the-clock) retains source floors as hand-over evidence, not owned UI state, and makes no BRIEF change |
 | `ReactionHistoryUnavailableCause` | Restricts why a host lacks that evidence, rather than naming a new runtime mode |
 | `World.canRetryLoad` and `KeptStore.canRetryRead` | Each follows its owner's operation: a world loads source data, a store reads text. Both query permission without performing I/O or retrying entry effects |
 
@@ -839,8 +834,8 @@ their entry order as well as presses.
    UI state's rule, and a container's showing misses other pages.
    *Recommendation:* yes, as one definer and one `DeckSpec` member (option H).
    A reaction reads the model's three parts and returns what a press returns.
-   Comparison-memory classification remains the open model question for #369;
-   this recommendation does not resolve it.
+   [The #369 decision](push-hand-over.md#4-comparison-memory-lifecycle-and-the-clock)
+   keeps small A's floor as transient hand-over evidence and leaves BRIEF unchanged.
 2. **One concept with due work, or two?** *Recommendation:* two (§5). Their
    start rules are opposite, because one's memory is kept data and the other's
    is the deck's. Build the shared parts once: the press path, the walk rule,
@@ -894,14 +889,13 @@ their entry order as well as presses.
     names the entry it recovers; the dismissal case names a repeat it accepts.
     Revisit if avoiding those repeats and the deployment cost matters more.
 
-11. **Should a dismissed UI item survive a push?** This remains open for #369.
-    The behavior documented here resets local UI and can repeat an entry when
-    its remembered item differs. Copying the dismissal would change the
-    lifetime of that UI value; discarding history for every UI-reading reaction
-    would also lose data entries observed during an edit. #369's choice of
-    what survives a push determines which lifetime explanation belongs in
-    BRIEF, including whether comparison memory should be called UI state.
-    This note records the current limit without choosing that future contract.
+11. **Should a dismissed UI item survive a push?** [Chosen small A](push-hand-over.md#4-comparison-memory-lifecycle-and-the-clock)
+    changes no UI lifetime or BRIEF rule. A [kept dismissal](push-hand-over.md#does-a-kept-dismissal-already-solve-done)
+    covers Done when persistence through restart/reinstall is intended; a local
+    transient dismissal has a different lifetime. The page case remains open.
+    General UI transfer belongs to [deferred B](push-hand-over.md#3-concrete-option-b-candidate-deferred),
+    and any BRIEF sentence about comparison memory requires explicit approval
+    if those contracts are pursued.
 
 The push contract uses item/time plus kept revisions, with the bounded recovery
 and named fresh fallbacks described in §4. The proposed retirement/save-drain
