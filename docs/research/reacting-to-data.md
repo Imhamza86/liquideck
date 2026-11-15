@@ -29,7 +29,7 @@ The short answer:
 - **Within a running deck, an item change enters once.** Staying in an item,
   redrawing, stale data and a replug do not enter again. A start or reinstall
   learns its starting points without entering them. A push continues matching
-  items instead; it can still repeat or miss entries under the six conditions
+  items instead; it can still repeat or miss entries under the seven conditions
   in [the push limits](#known-limits-at-a-push).
 - **Two concepts, not one.** Due work is owed: its moment is kept data, it
   survives a restart, and work found past due is performed late. A reaction
@@ -270,7 +270,7 @@ can make the old item absent; pushing during that meeting can then set both
 lights again. The cheaper rule would absorb that on value as its new starting
 point and avoid that repeat. History retains the transition at :22 above at
 the cost of that repeat, the compiler and host contracts below, protocol 10's
-shell reinstall and all six push limits. If avoiding repeated light changes
+shell reinstall and all seven push limits. If avoiding repeated light changes
 after Done matters more than recovering entries within the calendar's
 60-second polling gap, the cheaper rule is the better choice for that need.
 The current choice accepts the former cost; it does not establish that history
@@ -448,13 +448,13 @@ of the history token. If Done suppressed a meeting in the old build, resetting
 that suppression can make the new item `"meeting"` while the carried item is
 `undefined`. That difference currently enters. A [kept dismissal](push-hand-over.md#does-a-kept-dismissal-already-solve-done)
 already covers Done when the preference should persist through restart and
-reinstall; it does not provide the same lifetime as transient UI. Limits 1, 4
-and 5 and the page case remain open under the selected correction.
+reinstall; it does not provide the same lifetime as transient UI. Limits 1, 4, 5
+and 7 and the page case remain open under the selected correction.
 
 ### Known limits at a push
 
 A notice identifies a comparison that can expose a limit; it does not prove
-that an entry was actually repeated or missed. The first five limits retain
+that an entry was actually repeated or missed. Limits 1–5 and 7 retain
 the source-boundary rules. The sixth concerns a different lifetime.
 
 | Possible result | Condition | Notice |
@@ -465,6 +465,7 @@ the source-boundary rules. The sixth concerns a different lifetime.
 | Intermediate and final feed states enter again | A connection several events behind supplies an intermediate event whose receipt time reaches the inherited time, while its latest content still differs | `the reaction <name>: on push: <source> met the report time but may still lag in events` |
 | Short branch visits are missed | A branch enters and leaves while a lagging polled dependency awaits its next report. With successful on-schedule polling, the wait fits within one cadence | `the reaction <name>: waiting on push: <source> has not caught up` |
 | An item dismissed with Done, or left on another page, can enter again | History continues an old item while local UI state or the page restarts. The first accepted comparison has a different defined item and reads local UI or page state | `the reaction <name>: on push: UI state or page may have restarted` |
+| A polled state enters again | A candidate fetch samples before the predecessor enters but is received afterward, clearing the boundary by receipt time before a later poll returns the entered state | The waiting-on-push notice while pending; no receipt-time warning for the polled report |
 
 The UI/page notice is emitted once for that initial differing comparison,
 including when it waits for data. A later ordinary local change after a
@@ -640,11 +641,11 @@ for predecessor saves where used.
 | Timeout with a queued old data callback | Hold the old retirement/stop handling beyond the reply deadline. Resume an on event only when the new build can react | Termination precedes the new reaction commitment; only `new:light`, never a new old-build automatic entry |
 | Unconfirmed termination and input | Withhold retirement, hold the native termination result beyond its ten-second bound, press during the wait, then press after failure. Confirm termination and push again | Each waiting press has a refusal log; later presses are refused immediately. No candidate reaction commits, and no refused input reaches either that candidate or the later build. New input after the later hand-over works normally |
 | Lost dismissal | Old enters meeting, then Done makes its item absent; new UI initializes undismissed, with the same on data and a later observation | One new `light` and the UI/page restart notice: a documented repeat |
-| Each source-boundary limit | Arrange repeated feed content, an older digest match, early third preparation, a multi-event backlog or a short branch during the hold | The repeated or missing entries and exact notice listed in the push-limit table |
+| Each source-boundary limit | Arrange repeated feed content, an older digest match, early third preparation, a multi-event backlog, a short branch during the hold or a poll straddling the old entry | The repeated or missing entries and exact notice listed in the push-limit table |
 
 `packages/core/test/runtime/reactions.test.ts`, `reaction-catch-up.test.ts`,
 `reaction-empty-feed.test.ts`, `reaction-floor-boundaries.test.ts`,
-`reaction-push-limits.test.ts`, `reaction-ui-reset-limit.test.ts` and
+`reaction-push-limits.test.ts`, `reaction-poll-receipt-limit.test.ts`, `reaction-ui-reset-limit.test.ts` and
 `reaction-handover-contract.test.ts` cover these
 boundaries directly. `packages/plugin/test/live/reactions.test.ts` and
 `shell.test.ts` cover shell forwarding, push and commitment. The shell must also prove retirement/timeout ordering, including late history,
@@ -784,7 +785,7 @@ Commit ignores calls on committed, retired or stopped decks. Retire returns
 the same token on repeated calls, including after stop, and cannot be undone by
 commit. An unknown unavailable-history cause is logged and treated as failure;
 a malformed history token is treated as unavailable. See §4 for source and
-storage ordering and the six push limits.
+storage ordering and the seven push limits.
 
 `MountOptions.log` describes refusals, fresh starts, wait conditions and the
 notices in §4. `nextDue` includes the next beat when a reaction reads time, and
@@ -882,7 +883,7 @@ their entry order as well as presses.
     matching reaction items and wait for comparable reports. Starting from the
     first post-commit report is cheaper but loses transitions after the last
     old report even when no other dependency is behind. The cost is TypeScript
-    read analysis, a protocol reply and host APIs, plus the six documented
+    read analysis, a protocol reply and host APIs, plus the seven documented
     limits, including repeated lights after a local Done dismissal resets.
     This is a preference for retaining observed transitions while editing, not
     proof of a net improvement in use. The :00/:20/:21/:22 comparison in §4
@@ -910,7 +911,7 @@ comparison; they are not additional open questions about the reaction API.
   point and performs no light action. A feed reconnect can also re-deliver
   content; authors should identify an event by its domain ID rather than its
   local receipt timestamp.
-- **A push is bounded continuity.** The six cases in
+- **A push is bounded continuity.** The seven cases in
   [Known limits at a push](#known-limits-at-a-push) can repeat or miss entries.
   In particular, Done and page choices are local UI; item history does not
   restore them. Equal-time observations also enter nothing until a later
