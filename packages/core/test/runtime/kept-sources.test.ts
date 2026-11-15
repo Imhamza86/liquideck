@@ -4,7 +4,7 @@
  * section: §2 what it is, §4 writes, §5 staleness and failure, §6 shape
  * changes, §9 the public API.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { action, defineActions, defineFeed, defineKeptSource, defineSource, key, mountDeck, liveWorld, type KeptSource, type Reading, type RunContext, type View, type World } from "../../src/index.js";
 import { MONDAY, flush, label, oneKey, onePage, outcomes, recordingWorld, tap, watching } from "./helpers.js";
@@ -1339,5 +1339,63 @@ describe("KeptSource is a brand (§9)", () => {
       void context.write(taps, ({ count }) => ({ count: count + 1 }));
     };
     expect(check).toBeTypeOf("function");
+  });
+});
+
+
+describe("kept settlement when reporting throws", () => {
+  it.each(["logger", "fallback"])("finishes a load and queued press with a throwing %s", async (reporter) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => { if (reporter === "fallback") throw new Error("report failed"); });
+    try {
+      const other = defineKeptSource({ name: "other", shape: { count: "integer" }, initial: { count: 0 } });
+      const recording = recordingWorld();
+      let finishOther: (value: unknown) => void = () => undefined;
+      const world: World = { ...recording.world, load: (source) => source.name === "taps"
+        ? Promise.resolve({ count: "wrong" })
+        : new Promise((resolve) => { finishOther = resolve; }) };
+      const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
+      const running = mountDeck(onePage(), { at: MONDAY, world, ...(reporter === "logger" ? { log: () => { throw new Error("report failed"); } } : {}) });
+      running.read(taps);
+      running.read(other);
+      running.perform(bump());
+      await flush();
+      expect(running.read(taps).value).toEqual({ count: 1 });
+      expect(recording.runs).toHaveLength(1);
+      expect(consoleError).toHaveBeenCalledTimes(reporter === "logger" ? 1 : 2);
+      finishOther({ count: 7 });
+      await flush();
+      expect(running.read(other).value).toEqual({ count: 7 });
+    } finally { consoleError.mockRestore(); }
+  });
+
+  it.each(["logger", "fallback"])("settles a failed save and starts the next save with a throwing %s", async (reporter) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => { if (reporter === "fallback") throw new Error("report failed"); });
+    try {
+      const recording = recordingWorld();
+      const saved: unknown[] = [];
+      let rejectFirst: (error: Error) => void = () => undefined;
+      const world: World = { ...recording.world, keep: (_source, data) => {
+        saved.push(data);
+        return saved.length === 1 ? new Promise((_resolve, reject) => { rejectFirst = reject; }) : Promise.resolve();
+      } };
+      const { work } = defineActions({ work: action(() => undefined) });
+      const running = mountDeck(onePage(), { at: MONDAY, world, ...(reporter === "logger" ? { log: () => { throw new Error("report failed"); } } : {}) });
+      running.read(taps);
+      await flush();
+      running.perform(work());
+      const context = recording.runs[0]?.request.context;
+      if (context === undefined) throw new Error("run did not start");
+      let firstDone = false;
+      let secondDone = false;
+      void context.write(taps, () => ({ count: 1 })).then(() => { firstDone = true; });
+      void context.write(taps, () => ({ count: 2 })).then(() => { secondDone = true; });
+      rejectFirst(new Error("storage failed"));
+      await flush();
+      expect(firstDone).toBe(true);
+      expect(secondDone).toBe(true);
+      expect(saved).toEqual([{ count: 1 }, { count: 2 }]);
+      // Failure and recovery each make one reporting attempt.
+      expect(consoleError).toHaveBeenCalledTimes(reporter === "logger" ? 2 : 4);
+    } finally { consoleError.mockRestore(); }
   });
 });
