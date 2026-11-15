@@ -80,6 +80,8 @@ interface SourceOptions {
   readonly invertDerived?: boolean;
   /** Explicitly requested run results may navigate only while their build still owns input. */
   readonly navigateAfterRun?: boolean;
+  /** Hold a refused command reply until stop reaches the worker. */
+  readonly replyAfterStop?: boolean;
   /** Clock-derived state must not turn a stale cached report into a new observation. */
   readonly clock?: boolean;
   /** Default names must refer to the authored call site, not a build's chunk path. */
@@ -125,6 +127,30 @@ import { parentPort } from "node:worker_threads";
 import { getEventListeners } from "node:events";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineSource, defineFeed, defineKeptSource, key, page, reaction, showPage, state } from "@liquideck/core";
 if (parentPort) {
+  if (${String(options.replyAfterStop === true)}) {
+    const handlers = getEventListeners(parentPort, "message");
+    for (const handler of handlers) parentPort.removeListener("message", handler);
+    const replies = [];
+    const postBeforeStop = parentPort.postMessage.bind(parentPort);
+    let idleReport;
+    let refusalReceived = false;
+    let stopping = false;
+    parentPort.postMessage = message => {
+      if (message.type === "openRuns" && message.count === 0 && !refusalReceived) { idleReport = message; return; }
+      postBeforeStop(message);
+    };
+    parentPort.on("message", message => {
+      const deliver = value => { for (const handler of handlers) handler.call(parentPort, value); };
+      if (message?.type === "reply" && message.error && !stopping) {
+        replies.push(message); refusalReceived = true;
+        if (idleReport) postBeforeStop(idleReport);
+        return;
+      }
+      if (message?.type === "stop") stopping = true;
+      deliver(message);
+      if (message?.type === "stop") for (const reply of replies) deliver(reply);
+    });
+  }
   if (${JSON.stringify(options.lifecycleAfterEntry ?? "")}) {
     const handlers = getEventListeners(parentPort, "message");
     for (const handler of handlers) { parentPort.removeListener("message", handler); }
@@ -534,6 +560,36 @@ it("logs and rejects navigation requested by serial results after their build re
   // A rejected command is observable through the hosted surface's normal
   // failure path, rather than a successful reply for a request never sent.
   expect(current.logs.some(line => line.includes("Failed to ask the device") && line.includes("showDevicePage was not sent"))).toBe(true);
+  vi.restoreAllMocks(); vi.useRealTimers();
+}, 60_000);
+
+it("reports a refused navigation before acknowledging worker stop", async () => {
+  const p = await project();
+  const finish = join(p.root, "finish-navigation");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finish, navigateAfterRun: true, replyAfterStop: true }));
+  const current = await start(p);
+  for (let id = 0; id < 2; id += 1) {
+    current.app.tap({ row: 0, column: 0 });
+    await until(() => { expect(current.logs).toContain(`[info] QUEUED:${String(id)}`); });
+  }
+  const pages: number[] = [];
+  current.onPage((_device, index) => { pages.push(index); return Promise.resolve(); });
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { navigation: true }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace();
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
+  await writeFile(finish, "");
+  await until(() => { expect(current.logs).toContain("[info] STOP:old"); });
+  expect(pages).toEqual([]);
+  expect(current.logs).toContain("showDevicePage was not sent because its deck retired or stopped.");
+  // A rejected command is observable through the hosted surface's normal
+  // failure path, rather than a successful reply for a request never sent.
+  const failure = current.logs.findIndex(line => line.includes("Failed to ask the device") && line.includes("showDevicePage was not sent"));
+  expect(failure).toBeGreaterThanOrEqual(0);
+  expect(failure).toBeLessThan(current.logs.indexOf("[info] STOP:old"));
   vi.restoreAllMocks(); vi.useRealTimers();
 }, 60_000);
 
