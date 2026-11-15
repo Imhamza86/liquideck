@@ -207,6 +207,7 @@ runs. It performs `enter` only for a change to a defined item. So:
   still enters, since a press is a change. A feed instead starts with empty
   data at its first connection attempt; its later events can enter, including
   after an initial connection failure.
+  A matching push instead compares later observations with the transferred point.
 - **A clock walk reacts to where it ends.** The deck reads its reactions once
   at the end of an `advanceTo` walk, with the clock at the target, not at the
   steps on the way. A surviving worker advanced from 11:20 to 11:45 enters
@@ -560,6 +561,15 @@ The two designs can reuse the same mechanisms when due work is built:
   performs them;
 - both log a refusal in the same form as a run's follow-on effects.
 
+The [due-work proposal](due-work.md) waits outside input order before entering
+an externally busy group and waits for kept reads after the proposed retirement
+drain. Within an admitted set it retains ordinary exclusive-group supersession.
+A reaction caused by a due change is still an ordinary press: it may supersede
+another press in its exclusive group. A late restart end is a change after the
+load baseline, so an unconditional reaction to that end can play late feedback.
+Keep optional end feedback in `perform(now)` or give the reaction its own clock
+guard. Due work's direct no-supersession rule does not change either behaviour.
+
 The question a curator or a designer asks to choose is: **must it happen even
 if the deck was not running when the state began?** If yes, it is owed: keep
 the state in a kept source and give it `due`. If no, it is a reaction.
@@ -569,6 +579,9 @@ A kept load is a first report; kept storage authority also constrains push
 history. Reactions do not wait for due work, and expose none of its proposed
 members. A later due-work design must check any shared scheduling or commitment
 assumptions against these contracts.
+
+The [due-work proposal](due-work.md#hand-over-dependencies) specifies
+retirement-time file release and a covering-save drain for that composition.
 
 ## 6. How a test shows it
 
@@ -596,8 +609,9 @@ those tests nor this table claim to reproduce an unpublished run.
 The framework checks the runtime behavior at three layers:
 
 - **Core, unit.** A reaction enters on a change to a defined item and not on
-  the same item. A first report is a starting point; a press before it still
-  enters. A walk reacts at its end only. A reaction entering again within one
+  the same item. A fresh mount's first report is a starting point; a matching
+  push instead compares against the transferred point. A press before the
+  first report still enters. A walk reacts at its end only. A reaction entering again within one
   event is logged once and not performed. Refusals and a throwing `read` are
   logged in their forms. A reaction listed twice and one whose `read` throws
   at mount refuse the deck. A reaction that read the clock makes the next beat
@@ -886,6 +900,11 @@ their entry order as well as presses.
     what survives a push determines which lifetime explanation belongs in
     BRIEF, including whether comparison memory should be called UI state.
     This note records the current limit without choosing that future contract.
+
+The push contract uses item/time plus kept revisions, with the bounded recovery
+and named fresh fallbacks described in §4. The proposed retirement/save-drain
+timing and writes from already-dispatched bodies would compose with that
+comparison; they are not additional open questions about the reaction API.
 
 ## Limits
 

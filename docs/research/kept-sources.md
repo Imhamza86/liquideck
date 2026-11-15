@@ -211,6 +211,11 @@ untouched. This is the one part of the design that needs a shell change. It is
 also the one that goes wrong silently if skipped: a predecessor's last sun tick
 would be lost or overwritten.
 
+**Proposed retirement hand-over.** The [due-work
+design](due-work.md#hand-over-dependencies) proposes retaining predecessor file
+access through accepted work and a bounded covering-save drain before release.
+This is not built; the built hand-over above does not provide that drain.
+
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
 stopped. But the start's run is gone, so Do Not Disturb is not turned off and
@@ -1029,6 +1034,9 @@ holder hand-over (§3) through the worker protocol, which is internal.
 `PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
 installed shell must be reinstalled.
 
+The [due-work hand-over proposal](due-work.md#hand-over-dependencies) describes
+further retirement and saved-revision responsibilities.
+
 ### Elsewhere, when it lands
 
 - **BRIEF.md, "Data"**: "It comes from a source, which fetches it on a
@@ -1121,3 +1129,6 @@ clarifications. The owed-work question remains a separate proposal.
   kept files. They do not establish the physical device and app observations
   still owed there. Those observations concern §3's lifecycle claims; the
   field comparison itself is runtime logic.
+- **Proposed retirement drain.** The [due-work hand-over
+  design](due-work.md#hand-over-dependencies) still needs implementation and
+  emulated proof of covering-save drain and retirement-time file release.
