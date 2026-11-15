@@ -1,23 +1,22 @@
 # Push hand-over: continuing what the deck observed
 
-**Design proposal for #369, 2026-11-14.** Checked against
+**Design decision for #369, 2026-11-14.** Checked against
 `2ea31493d1761c86bc17de2cd7aa44c5a0eb00d6`, where #301 is merged.
-This note recommends a direction; it changes no runtime contract. [Reacting to data](reacting-to-data.md#known-limits-at-a-push)
+Small A is selected for implementation; this note changes no runtime code. [Reacting to data](reacting-to-data.md#known-limits-at-a-push)
 explains the shipped behavior. [Issue #369](https://github.com/mike-north/liquideck/issues/369)
 names limits 1–5; its [sixth-limit comment](https://github.com/mike-north/liquideck/issues/369#issuecomment-6871355603)
 adds the reset of UI state and page. Its
 [model question](https://github.com/mike-north/liquideck/issues/369#issuecomment-6881065170)
 asks what comparison memory belongs to.
 
-**Recommend Option A, limited to retaining a floor after older content matches.**
-A prototype of the proposed floor-deletion condition against core runtime at
-this revision eliminated duplicates in the
-[§5 proving cases, rows 2 and 3](#every-limit-including-the-costs-left-in-place),
-without transferring source or control values. Retain the other documented
-limits. This is a narrower
-recommendation than the original Option B proposal, not a claim that the small
-change closes #369 or addresses most real-world harm. No frequency evidence
-establishes which limit users encounter most.
+**Chosen design: small Option A.** Consume a source floor only when a report
+at least as recent as its inherited boundary arrives; older matching content
+does not consume it. The code trace in §2 explains the intended outcomes of
+[§5's proving cases, rows 2 and 3](#every-limit-including-the-costs-left-in-place)
+without transferring source or control values. A kept dismissal covers Done
+when that preference should persist. Limits 1, 4 and 5 and the page case remain
+open; the correction does not close #369. No frequency evidence establishes
+which limit users encounter most.
 
 B's extra plugin-visible benefit over that correction is avoiding the polled
 branch wait in limit 5, plus UI/page continuity only with additional contracts.
@@ -87,41 +86,61 @@ trade already stated in `docs/research/reacting-to-data.md:264`–`:276`.
 This costs no new protocol, migration or behavioral change, but keeps every
 counterexample in §1.
 
-**Small A correction:** older equal data may support a provisional comparison,
-but only a report at least as recent as the inherited report may delete its
-floor. Later cached observations must still satisfy that retained boundary.
+**Small A correction:** older equal data may allow a comparison to proceed
+and perform an entry. That permission does not consume the floor: only a
+report at least as recent as the inherited report may delete it. Later cached
+observations must still satisfy that retained boundary.
 The candidate change is the deletion condition in
 `packages/core/src/runtime.ts:1886`, not a new freshness rule for external data.
 Keep notices bounded once per reaction/source even when a floor remains;
 otherwise the current deletion-based diagnostic bound would be lost.
 
-Prototype result against core runtime at this revision: applying the proposed
-floor-deletion condition, deleting only when `byTime` is true, changed the
-**no successor X/V actions** assertions in
-[§5's proving table, rows 2 and 3](#every-limit-including-the-costs-left-in-place)
-from failing to passing. Those rows specify the source deliveries and expected
-actions. The prototype also ran 12 controls, including the remaining-limit
-cases in that table and the
-[kept-dismissal proving case](#does-a-kept-dismissal-already-solve-done).
-In limit 3, B forwards A's :60 report boundary instead of B's :01 report, so
-C's :40 cached X cannot compare. This is a prototype result for those specified
-cases, not the issue's separate patch, full regression coverage or a shipped
-fix. The underlying runtime schedules are in
+### Trace of the floor-retention rule
+
+At the checked runtime revision, restricting floor deletion to `byTime` leads
+through the following code paths. The
+[§5 proving rows](#every-limit-including-the-costs-left-in-place) state the
+behavioral assertions still required:
+
+- **Row 2:** `commitHistory` installs the inherited report map and tries the
+  completed candidate reading (`packages/core/src/runtime.ts:1667`). An older
+  equal primary V passes `byData` (`packages/core/src/runtime.ts:1879`). With
+  deletion at `:1886` restricted to `byTime`, that source's :60 floor remains.
+  Auxiliary recovery then exposes cached X from :35; it matches neither time
+  nor V, so `sourcesCaughtUp` returns false (`:1888`, `:1895`) before entry
+  comparison (`:1800`). A later V report meets the time boundary but equals
+  the carried item, so it enters nothing (`:1904`). A subsequent Y enters once.
+- **Row 3:** the same retained :60 floor remains in B after older V matches.
+  `sourceReports` first forwards unresolved floors (`packages/core/src/runtime.ts:1697`), then replaces one
+  with a local report only when the local report is at least as recent
+  (`:1705`). B's :01 report therefore cannot lower :60. C's :40 cached X fails
+  that boundary, and its later V matches the inherited item without entry.
+  This derives the no-repeat assertions from existing forwarding, not a new
+  snapshot-transfer contract.
+- **Other rows:** `byData` still permits entries from retained feed content,
+  `byTime` still admits later receipts, and a failed catch-up still withholds
+  comparison (`:1878`–`:1895`). Therefore limits 1, 4 and 5 remain. The
+  [kept-dismissal case](#does-a-kept-dismissal-already-solve-done) below derives
+  Done's persistent-data behavior independently of floor deletion.
+
+The source schedules are
 `packages/core/test/runtime/reaction-push-limits.test.ts:83` and `:116`.
+They currently assert the limits, not the selected correction; implementing A
+requires the no-repeat and later-Y assertions in §5.
 
 | Limit                             | Leave the documented floors                                                                                                                                            | Ship only the small A correction                                                                                                                            | B's additional benefit and cost over small A                                                                                                                                                                                                                                                                                                 |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1. Repeated feed value**        | Earlier matching occurrence can expose cached car before delayed home.                                                                                                 | Remains: retained content can still satisfy a provisional comparison. The isolated control still repeats dim-car then dim-home.                             | Cursor-backed feeds can discard the old occurrences. Cursorless feeds retain this limit under the fallback below. Requires producer evidence, cursor validation and a candidate-event journal; copying payloads alone adds no guarantee.                                                                                                     |
+| **1. Repeated feed value**        | Earlier matching occurrence can expose cached car before delayed home.                                                                                                 | Remains: retained content can permit a comparison and entry while its floor stays live. The row-1 trace still permits dim-car then dim-home.                | Cursor-backed feeds can discard the old occurrences. Cursorless feeds retain this limit under the fallback below. Requires producer evidence, cursor validation and a candidate-event journal; copying payloads alone adds no guarantee.                                                                                                     |
 | **2. Older equal data**           | Auxiliary recovery exposes old cached X and repeats X/V.                                                                                                               | Eliminates the demonstrated duplicate by retaining the primary boundary. No source values, token version, public API or shell change is needed.             | No additional gain for this schedule; snapshot copying and validation would replace a problem already solved more cheaply.                                                                                                                                                                                                                   |
 | **3. Early third build**          | Custom hosts can weaken the forwarded boundary. The plugin serializes preparations and does not use this schedule (`packages/plugin/test/live/reactions.test.ts:651`). | Also eliminates this demonstrated duplicate: the unconsumed strongest floor is forwarded by existing `sourceReports` (`packages/core/src/runtime.ts:1695`). | No demonstrated incremental plugin gain. Carrying whole snapshots through multiple hosts is larger than retaining the existing boundary.                                                                                                                                                                                                     |
 | **4. Receipt-time feed catch-up** | A delayed intermediate car event can meet the time boundary and enter again.                                                                                           | Remains: this correction does not change receipt-time admission.                                                                                            | Solved only for feeds with ordered occurrence evidence. Existing cursorless feeds still use floors and retain the limit. Making cursors mandatory would instead require changing every existing feed connection contract.                                                                                                                    |
-| **5. Short branch visit**         | Focus on/off is missed while DND is behind; successful on-schedule polling bounds the wait by a cadence, not arbitrary failures.                                       | Remains; a stricter retained boundary may lengthen a particular wait. The control still records no quiet/idle visit.                                        | Genuine incremental gain: carry DND=true so the visit reads quiet immediately. Costs copies of all available polled dependencies, not just the current branch, shape/provenance validation and ordered observations; open expectations add the fallback in §3. There is no measured incidence or transfer budget.                            |
+| **5. Short branch visit**         | Focus on/off is missed while DND is behind; successful on-schedule polling bounds the wait by a cadence, not arbitrary failures.                                       | Remains; a stricter retained boundary may lengthen a particular wait. The row-5 schedule still loses the quiet/idle visit.                                  | Genuine incremental gain: carry DND=true so the visit reads quiet immediately. Costs copies of all available polled dependencies, not just the current branch, shape/provenance validation and ordered observations; open expectations add the fallback in §3. There is no measured incidence or transfer budget.                            |
 | **6. Done/page reset**            | Local dismissal and page restart can repeat meeting. A saved dismissal can already avoid the Done repeat.                                                              | Same lifetime; no new owner matching or value serializer.                                                                                                   | A page-only transfer is much smaller than arbitrary UI transfer, but does not preserve a transient local dismissal. Preserving that dismissal requires compatible owner identity and restricted transferable values. The gain is unproved on installed page following; kept dismissal needs neither new contract when persistence is wanted. |
 
-### Why change the recommendation
+### Why choose small A
 
-Choose small A over leaving everything unchanged because it removes two
-reproduced duplicate schedules at the existing boundary. Do not count those
+Small A addresses the two duplicate schedules traced above at the existing
+boundary. Do not count those
 as two common user harms: one requires a custom host, and neither has published
 incidence data. The repository provides controlled failures, not installed-use
 measurements justifying B's migration cost. A's acceptance is the narrow
@@ -147,9 +166,8 @@ supports them (`packages/plugin/src/live/live-folder.ts:14`–`:22`).
 
 ### Does a kept dismissal already solve Done?
 
-**Yes, for a dismissal whose lifetime is kept data.** Prototype result against
-core runtime at this revision for the kept-dismissal proving case specified
-in this paragraph: the deck used
+**Yes, for a dismissal whose lifetime is kept data.** Trace the following
+proving case through the runtime at the checked revision. Define
 `defineKeptSource({ name: "dismissal", shape: { dismissed: "boolean" },
 initial: { dismissed: false } })`, a Done action that writes true through
 `patch`, and a reaction reading calendar.on && !dismissed. Starting with
@@ -158,10 +176,9 @@ saved successfully, the key shows **Meeting dismissed**. A held successor loads
 that same true value and commits the old history: it still shows **Meeting
 dismissed**, with zero successor light actions. A fresh mount with the same
 saved data after stop also shows **Meeting dismissed**, with zero light
-actions. The load/save and action ports were entirely in memory.
+actions. Use in-memory load/save and action ports for this proving case.
 
-This accepts the counterexample instead of charging every deck for a new UI
-lifetime. The result follows the existing kept-source lifetime
+The unchanged absent item follows the existing kept-source lifetime
 (`packages/core/src/source.ts:331`), revision checks
 (`packages/core/src/runtime.ts:1809`) and unchanged-item entry rule
 (`packages/core/src/runtime.ts:1904`). It assumes the dismissal was actually
@@ -172,7 +189,7 @@ It is not an equivalent expression of a **transient** Done: a dismissal held
 as local UI should reset at restart, whereas this one persists through restart
 and reinstall. Nor does a kept boolean preserve the app's selected page.
 Use kept data when that persistent preference is intended; do not call it a
-complete solution for every instance of limit 6. For the recommended small A,
+complete solution for every instance of limit 6. Under chosen small A,
 local UI and page reset remain documented costs. Broad UI transfer is deferred;
 a page-only change can be considered independently if that is the remaining
 user requirement and the installed observation in §7 supports it.
@@ -241,7 +258,7 @@ sort available events and skip missing ones.
 **Without a valid producer cursor, keep that feed's existing independent
 candidate connection/window and the small-A content/receipt-time floor.** Do
 not concatenate its old and candidate windows or claim which events are
-candidate-only. Equal retained content permits provisional comparison;
+candidate-only. Equal retained content permits comparison and entry;
 only a sufficiently recent report consumes the inherited floor. Empty data
 cannot prove receipt of an old event. This one fallback still governs cached
 feed data at commit and subsequent observations; it forwards unresolved floors
@@ -350,34 +367,35 @@ lost continuity in its cost, rather than claim raw data alone closes every case.
 
 ## 4. Comparison memory, lifecycle and the clock
 
-For **recommended small A**, the deck's reaction item survives a matching push;
-its usable comparison context is rebuilt from independently caught-up reports.
-It does not carry the whole prior reading's values or local UI. This distinction
-resolves the model question without pretending A never transferred an item.
-The remembered item is UI state owned by the **deck**, recording an observation
-without owing a later world change. The reports remain **data**; their times,
-digests and kept revisions are evidence, not UI values.
+Under **chosen small A**, the carried item, observation records and source
+floor are transient hand-over evidence for comparing readings. They are not
+author-owned UI state, do not introduce an owner, and do not extend any UI
+owner's lifetime. A matching push carries the previous item and report
+boundary while the new build reconstructs comparable readings from its own
+reports (`packages/core/src/runtime.ts:1667`). Source values remain data;
+timestamps, digests and kept revisions provide comparison evidence.
 
-Proposed BRIEF sentence:
+A retained floor may outlive the first accepted comparison in that running
+build, including a replug; it ends when a sufficiently recent report consumes
+it. A new worker started without history learns starting points instead
+(`packages/core/src/runtime.ts:1630`). None of this changes the deck,
+container or key-factory ownership rule in `BRIEF.md:35`. **Small A proposes
+no BRIEF sentence or change.** The
+[reaction design's hand-over decision](reacting-to-data.md#hand-over-decision-for-369)
+records the same boundary.
 
-> A reaction's last item is UI state owned by the deck; a push of the same read
-> carries that item while rebuilding its comparison from source data, and
-> restart or reinstall learns fresh starting points without owing work.
+B's owner-continuity contracts remain deferred. Any future BRIEF sentence
+classifying comparison memory or extending compatible owners across a push
+belongs to those B contracts and requires explicit approval if B is pursued.
+There is no approved sentence for B here; transferred source observations
+would still remain data rather than UI state.
 
-This uses the existing owner and model vocabulary and makes no broader UI
-lifetime promise. It replaces the conditional wording suggested
-in [reacting-to-data](reacting-to-data.md#open-model-question-for-369-proposed-brief-addition)
-if this narrower choice is accepted. No BRIEF edit is made here. If B is later
-chosen, the deck and compatible container/factory owners would instead continue
-their UI values through a compatible push; transferred source observations
-would still be data whose in-memory lifetime spans that push, not UI state.
-
-| Event                                            | Recommended small A                                                                                                                | Deferred B candidate                                                                                                                                                    |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Matching push                                    | Carry reaction items and retained floors, reconstruct comparable readings; local UI/page and feed windows still restart.           | Copy polled observations, cursor-backed windows and compatible UI/page. Cursorless feeds retain independent windows/floors; affected pending expectations learn afresh. |
-| Replug                                           | Keep the worker, current item and UI; refetch/reconnect while retaining data. No new deduplication guarantee for cursorless feeds. | Also retain the transferred cursor boundary across reconnect, so old occurrences cannot roll back the copied window.                                                    |
-| Plugin restart, crash, app quit, login or reboot | No predecessor: fresh UI and learned starting points; kept data has its own durable lifetime.                                      | Same. No transient transfer, cursor or UI snapshot is persisted or reloaded.                                                                                            |
-| Reinstall, including a protocol upgrade          | Fresh UI/history and source learning; kept data still follows its separate contract.                                               | Same. A shell migration does not reload a prior transfer token.                                                                                                         |
+| Event                                            | Chosen small A                                                                                                                                                   | Deferred B candidate                                                                                                                                                    |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Matching push                                    | Carry reaction items and retained floors, reconstruct comparable readings; local UI/page and feed windows still restart.                                         | Copy polled observations, cursor-backed windows and compatible UI/page. Cursorless feeds retain independent windows/floors; affected pending expectations learn afresh. |
+| Replug                                           | Keep the worker, current item, UI and unconsumed floors; refetch/reconnect without redating cached reports. No new deduplication guarantee for cursorless feeds. | Also retain the transferred cursor boundary across reconnect, so old occurrences cannot roll back the copied window.                                                    |
+| Plugin restart, crash, app quit, login or reboot | No predecessor: fresh UI and learned starting points; kept data has its own durable lifetime.                                                                    | Same. No transient transfer, cursor or UI snapshot is persisted or reloaded.                                                                                            |
+| Reinstall, including a protocol upgrade          | Fresh UI/history and source learning; kept data still follows its separate contract.                                                                             | Same. A shell migration does not reload a prior transfer token.                                                                                                         |
 
 These current distinctions are in `docs/research/reacting-to-data.md:222`,
 `:354` and `packages/core/src/source.ts:173`; replug reconnects in
@@ -415,22 +433,37 @@ needed for limit 3 because the plugin forbids its preparation schedule.
 
 ### Every limit, including the costs left in place
 
-| Limit | Current reproduction and assertion for small A                                                                                                                                                                                                                                                                                                                                                                                         | Additional assertion needed for B                                                                                                                                                                                                                                            |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1** | Home → car → home on old, candidate home → car; pulse a tracked dim input before delayed home (`packages/core/test/runtime/reaction-push-limits.test.ts:12`). Small A still permits dim-car then dim-home; retain this negative example, not a false fixed claim.                                                                                                                                                                      | With cursor evidence, the pulse sees transferred home: only dim-home enters, never dim-car. Delayed old home adds none; new office enters once. Check `keep` 1, 2 and 3; cursorless control retains its documented limit.                                                    |
-| **2** | Old V → X → V; candidate older V then cached X while auxiliary fails; recover after commit (`reaction-push-limits.test.ts:116`). Require zero successor X/V actions. Prototype result for this row's no-repeat assertion against core runtime at this revision: fails unchanged, passes when floor deletion requires `byTime`. Add a later Y report and require one Y, to show the retained boundary does not suppress normal entries. | Same outcome, no incremental gain; copied V must precede auxiliary recovery.                                                                                                                                                                                                 |
-| **3** | Prepare C with X before B takes A's final V, then clone B's history into C (`reaction-push-limits.test.ts:83`). Require zero B/C X/V repeats and preservation of A's :60 boundary, not B's :01 report. Prototype result against core runtime at this revision: requiring `byTime` for floor deletion passes this row's no-repeat and retained-boundary assertions. Add Y and require one C:Y; retain the plugin serialized-push test.  | Same outcome through inherited source data/provenance, not an incremental plugin feature.                                                                                                                                                                                    |
-| **4** | Old home → car → office; new feed delivers car and office late (`packages/core/test/runtime/reaction-floor-boundaries.test.ts:70`). Small A still repeats both: a known-limit control.                                                                                                                                                                                                                                                 | Cursor-backed feed rejects both old occurrences, preserving office; new home enters once. Repeat with equal host timestamps. Cursorless fallback keeps the control's repeat.                                                                                                 |
-| **5** | Old DND=true and focus=false; candidate DND=false; after C focus on/off occurs before DND catches up (`reaction-push-limits.test.ts:33`). Small A still misses the visit; keep that counterexample explicit.                                                                                                                                                                                                                           | Copied DND makes quiet enter once on focus-on and idle once on focus-off; later equal DND adds none. Two new-only cursor-backed feed events during R–C must each enter even with `keep: 1`.                                                                                  |
-| **6** | Done suppresses an active meeting, or Work → Home leaves its item (`packages/core/test/runtime/reaction-ui-reset-limit.test.ts:9`, `:43`). Small A still repeats for local UI/page. Separately keep the saved-dismissal push/restart assertions in §2; they already prevent the persistent Done repeat.                                                                                                                                | Compatible local dismissal/page restores the picture with no repeated lights; clearing dismissal or explicitly returning to Work gives one new entry. Test distinct factory instances, closed container and unchanged expiry. A page-only variant proves only the page case. |
+The replug, restart and reinstall rows use the row-2 schedule: the inherited primary
+floor is at :60, a completed candidate V report at :05 has matched by content,
+the live cache holds X reported at :35, auxiliary recovery is still pending,
+and the carried reaction item is V. The key displays the current primary
+value, independently of whether automatic entry comparison is allowed.
 
-The proposed floor-deletion condition has passing in-memory prototype results
-against core runtime at this revision for the no-repeat assertions in rows 2
-and 3 of the proving table above; the
-[kept-dismissal case](#does-a-kept-dismissal-already-solve-done) states its own
-picture and action assertions. Four documented limits remain. These prototype
-results are not a full-six fix; worker emulation, bounded logging and the
-later-Y assertions above remain requirements of a product implementation.
+| Limit         | Current reproduction and assertion for small A                                                                                                                                                                                                                                                                                                                                                             | Additional assertion needed for B                                                                                                                                                                                                                                            |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1**         | Home → car → home on old, candidate home → car; pulse a tracked dim input before delayed home (`packages/core/test/runtime/reaction-push-limits.test.ts:12`). Small A still permits dim-car then dim-home; retain this negative example, not a false fixed claim.                                                                                                                                          | With cursor evidence, the pulse sees transferred home: only dim-home enters, never dim-car. Delayed old home adds none; new office enters once. Check `keep` 1, 2 and 3; cursorless control retains its documented limit.                                                    |
+| **2**         | Old V → X → V; candidate older V then cached X while auxiliary fails; recover after commit (`reaction-push-limits.test.ts:116`). Require zero successor X/V actions. The §2 code trace requires this no-repeat assertion when deletion is restricted to `byTime`; it is not a claimed test result. Add a later Y report and require one Y, to show the retained boundary does not suppress normal entries. | Same outcome, no incremental gain; copied V must precede auxiliary recovery.                                                                                                                                                                                                 |
+| **3**         | Prepare C with X before B takes A's final V, then clone B's history into C (`reaction-push-limits.test.ts:83`). Require zero B/C X/V repeats and preservation of A's :60 boundary, not B's :01 report. The §2 forwarding trace requires these no-repeat and retained-boundary assertions under the chosen deletion condition. Add Y and require one C:Y; retain the plugin serialized-push test.           | Same outcome through inherited source data/provenance, not an incremental plugin feature.                                                                                                                                                                                    |
+| **4**         | Old home → car → office; new feed delivers car and office late (`packages/core/test/runtime/reaction-floor-boundaries.test.ts:70`). Small A still repeats both: a known-limit control.                                                                                                                                                                                                                     | Cursor-backed feed rejects both old occurrences, preserving office; new home enters once. Repeat with equal host timestamps. Cursorless fallback keeps the control's repeat.                                                                                                 |
+| **5**         | Old DND=true and focus=false; candidate DND=false; after C focus on/off occurs before DND catches up (`reaction-push-limits.test.ts:33`). Small A still misses the visit; keep that counterexample explicit.                                                                                                                                                                                               | Copied DND makes quiet enter once on focus-on and idle once on focus-off; later equal DND adds none. Two new-only cursor-backed feed events during R–C must each enter even with `keep: 1`.                                                                                  |
+| **6**         | Done suppresses an active meeting, or Work → Home leaves its item (`packages/core/test/runtime/reaction-ui-reset-limit.test.ts:9`, `:43`). Small A still repeats for local UI/page. Separately keep the saved-dismissal push/restart assertions in §2; they already prevent the persistent Done repeat.                                                                                                    | Compatible local dismissal/page restores the picture with no repeated lights; clearing dismissal or explicitly returning to Work gives one new entry. Test distinct factory instances, closed container and unchanged expiry. A page-only variant proves only the page case. |
+| **Replug**    | Replug at :64 while the primary refresh remains pending; recover the auxiliary at :70. The key still shows **X**, but no X entry occurs: replug neither consumes the :60 floor nor redates cached :35 data. Answer the new primary fetch with V at :71: the floor is consumed, the key shows **V**, and no repeated V enters. A later Y report shows **Y** and enters Y once.                              | The stronger cursor/window assertions for B are separate below.                                                                                                                                                                                                              |
+| **Restart**   | Stop that build with its :60 floor still live. At :70 start a new worker with no history and serve primary X and usable auxiliary data. The key shows **X**; first data is learned with no X entry and no inherited floor. A later primary Y report shows **Y** and enters once.                                                                                                                           | Transferred B state is likewise not persisted; its UI/feed pictures are specified below.                                                                                                                                                                                     |
+| **Reinstall** | From the same retained-floor state, emulate a new installation at :70 with no token; serve primary X and usable auxiliary data. Initial UI/page and key **X** are learned without entry. No old floor is loaded; a later Y shows **Y** and enters once. Kept dismissal, if present, retains its separate data lifetime.                                                                                    | A B protocol-upgrade reinstall must also start without a transient transfer token.                                                                                                                                                                                           |
+
+The lifecycle outcomes follow `replugged` preserving the running source objects and
+only scheduling fresh I/O (`packages/core/src/runtime.ts:2332`), report times
+being captured independently of later reads (`:1957`), and no-history
+commit/first-report learning (`:1630`, `:1953`, `:1979`). Replug is therefore
+not a way to clear a retained floor; restart and reinstall establish new
+readings instead of carrying that evidence. The assertions are required tests,
+not results reported by this note.
+
+The chosen correction addresses the two traced target schedules while retaining
+limits 1, 4 and 5 and the page case. A kept dismissal covers Done as described
+in §2; local transient dismissal still has the lifetime distinction stated
+there. Worker emulation, bounded logging and the later-Y assertions remain
+requirements of a product implementation.
 
 ### Lifecycle pictures after B's stronger push
 
@@ -524,8 +557,9 @@ not silently widen the selected small A. Before choosing B, establish:
    to another page, push an unchanged deck, and record which page the app shows
    after the successor's appearance replay and any profile request. Record
    app version, revision and page/profile commands with the observed page.
-   This observation gates the page half of limit 6; emulation alone cannot
-   establish it. No hardware was used for this note. Retain the existing
+   This observation is still owed and gates a future page-continuity change
+   for limit 6; it does not gate small A. Emulation alone cannot establish it.
+   No hardware was used for this note. Retain the existing
    installed latency and sleep/wake questions in `reacting-to-data.md`'s Limits.
 
 Absent evidence that the remaining waits or repeats justify a broader change,
