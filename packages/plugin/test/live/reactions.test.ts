@@ -855,19 +855,25 @@ it.each(["confirmed", "unconfirmed"] as const)("retries an unconfirmed predecess
     expect(current.logs.some(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toBe(true);
     expect(current.logs).not.toContain("[info] COMMIT:candidate");
     if (outcome === "confirmed") ended.resolve(0);
-    vi.restoreAllMocks(); vi.useRealTimers();
     const failures = () => current.logs.filter(line => line.includes("predecessor termination could not be confirmed"));
     expect(failures()).toHaveLength(1);
     expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 })).code).toBe(0);
     if (outcome === "confirmed") {
+      vi.restoreAllMocks(); vi.useRealTimers();
       current.app.tap({ row: 0, column: 0 });
       await until(async () => { expect(await readFile(p.output, "utf8")).toContain("asked:candidate:0\n"); });
       expect(current.logs).toContain("[info] COMMIT:candidate");
       expect(current.logs).toContain("[warn] the reaction mode: starting fresh on push: the predecessor did not reply within its grace");
     } else {
-      await until(() => { expect(failures()).toHaveLength(2); });
       current.app.tap({ row: 0, column: 0 });
+      expect(current.logs).not.toContain("[info] INPUT:candidate");
+      // The stop-message wait uses native time; wait until its join deadline is scheduled.
+      await until(() => { expect(vi.getTimerCount()).toBeGreaterThan(0); });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await until(() => { expect(failures()).toHaveLength(2); });
       expect(current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toHaveLength(2);
+      current.app.tap({ row: 0, column: 0 });
+      expect(current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toHaveLength(3);
       expect(current.logs).not.toContain("[info] COMMIT:candidate");
       expect(current.logs).not.toContain("[info] INPUT:candidate");
     }

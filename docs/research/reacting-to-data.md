@@ -383,14 +383,15 @@ the stop-message wait (up to 250 ms), and the native join (up to ten seconds).
 If that join fails, automatic entries remain held and every waiting input is
 refused with `The queued <method> was not delivered because the reaction
 hand-over failed: <why>`. Later input to that build receives the same refusal
-immediately; it is not added to a queue. A later termination receipt does not
-revive those requests or release that build's reactions. Another push, including
-one for the same build, retries the retained native result. Once joined, the
-accepted build starts with its original hand-over reason and receives none of
-the refused input. If that older termination is still unconfirmed, the build
-uses the same bounded wait and refusal rule. The shell retains the worker for
-cleanup throughout. This prevents both unbounded input retention and automatic
-work under unconfirmed ownership.
+immediately until a push retries the hand-over. A later termination receipt does
+not revive those requests or release that build's reactions. A push of the same
+build rejoins that native result; once joined, the build starts with the hand-over
+chosen at its acknowledgement, and input received during that join waits under
+the same bound. A push of another build rejoins it before its own hand-over.
+Neither receives the refused input. If termination remains unconfirmed, the
+same refusal rule applies. The shell retains the worker for cleanup throughout.
+This prevents both unbounded input retention and automatic work under unconfirmed
+ownership.
 
 A late history reply is ignored and cannot change the chosen starting point or commit twice. The existing stop
 and termination bounds also govern this wait. They do not extend the reply
