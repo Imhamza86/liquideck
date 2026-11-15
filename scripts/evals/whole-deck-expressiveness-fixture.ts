@@ -1,6 +1,6 @@
 /** Synthetic consumers isolate mapping vocabulary; world bodies always throw if run. */
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { isRecord } from "../fixtures/scenario.ts";
@@ -57,6 +57,16 @@ export function composedId(citation: MappingCitation): Record<string, unknown> {
  */
 export async function expressivenessFixture(form: "default" | "composition" | "kept" | "combined") {
   const fixture = await createWholeDeckFixture();
+  try {
+    return await decorateFixture(fixture, form);
+  } catch (error) {
+    await rm(fixture.dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Populate a base fixture; its caller retains ownership until this succeeds. */
+async function decorateFixture(fixture: Awaited<ReturnType<typeof createWholeDeckFixture>>, form: "default" | "composition" | "kept" | "combined") {
   const raw = object(JSON.parse(await readFile(fixture.mappingFile, "utf8")));
   let sourceText = await readFile(join(fixture.project, "src/sources.ts"), "utf8");
   const sources = entries(raw);
