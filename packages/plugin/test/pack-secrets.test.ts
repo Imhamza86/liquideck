@@ -27,10 +27,14 @@ describe("pack, with the secret a source declares stored", () => {
   let home: string;
   let outDir: string;
   let result: PackDeckResult;
+  /** Only successfully created roots belong to this suite. */
+  const roots: string[] = [];
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), "liquideck-home-"));
+    roots.push(home);
     outDir = await mkdtemp(join(tmpdir(), "liquideck-pack-"));
+    roots.push(outDir);
     process.env["HOME"] = home;
     // Nothing may be stored unless the home folder is the temporary one.
     expect(homedir()).toBe(home);
@@ -41,8 +45,7 @@ describe("pack, with the secret a source declares stored", () => {
 
   afterAll(async () => {
     process.env["HOME"] = realHome;
-    await rm(home, { recursive: true, force: true });
-    await rm(outDir, { recursive: true, force: true });
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
   it("writes the value into no file it staged or wrote", async () => {
