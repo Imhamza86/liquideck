@@ -15,11 +15,12 @@
  *
  * @see ../../docs/fixtures.md for the scenario format and the four checks.
  */
+import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { CHECK_NAMES, checkDiffInScope, checkKeys, looksAsExpected } from "./checks.ts";
 import { loadDeck } from "./load-deck.ts";
@@ -28,6 +29,7 @@ import { applyScenarioChange, formatReport, prepareScenarioWorkdir, runScenario,
 import { isAllowedPath, readScenario } from "./scenario.ts";
 import type { ExpectedKey } from "./scenario.ts";
 import { applyChange, changedPaths, prepareWorkdir } from "./workdir.ts";
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const PATHS = { fixturesDir: join(ROOT, "fixtures"), tempDir: join(ROOT, "temp") };
@@ -333,6 +335,12 @@ describe("readScenario", () => {
 
 describe("runScenario", () => {
   let dir: string;
+  const workdirs = new TemporaryDirectories();
+  const bundles: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all([workdirs.removeAll(), ...bundles.splice(0).map((file) => rm(file, { force: true }))]);
+  });
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "liquideck-scenario-"));
@@ -351,12 +359,24 @@ describe("runScenario", () => {
     return scenarioDir;
   }
 
+  /** Claim the work copy and its adjacent bundle before the runner can write either. */
+  async function runOwnedScenario(scenarioDir: string) {
+    const suffix = `-${randomUUID()}`;
+    const workdir = workdirFor(PATHS, await readScenario(scenarioDir), suffix);
+    await mkdir(PATHS.tempDir, { recursive: true });
+    await workdirs.reserve(workdir);
+    const bundle = `${workdir}.deck.mjs`;
+    await writeFile(bundle, "", { flag: "wx" });
+    bundles.push(bundle);
+    return runScenario(PATHS, scenarioDir, suffix);
+  }
+
   it("lists the four checks in report order", () => {
     expect(CHECK_NAMES).toEqual(["diff-in-scope", "places", "keys", "tests"]);
   });
 
   it("fails the diff-in-scope check, and only that one, when the recorded change touches a path the scenario does not allow", async () => {
-    const report = await runScenario(PATHS, await tampered("add-toggle-out-of-scope", (raw) => ({ ...raw, allowedPaths: ["src/", "test/"] })), `-${String(process.pid)}`);
+    const report = await runOwnedScenario(await tampered("add-toggle-out-of-scope", (raw) => ({ ...raw, allowedPaths: ["src/", "test/"] })));
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", false],
@@ -366,12 +386,10 @@ describe("runScenario", () => {
     ]);
     expect(report.results[0]?.message).toBe('diff-in-scope: the change touched "README.md", outside the allowed paths "src/", "test/".');
     expect(formatReport(report)).toContain("  FAIL  diff-in-scope:");
-    await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 
   it("fails the keys check, and only that one, when the deck does not show what the scenario expects", async () => {
-    const report = await runScenario(
-      PATHS,
+    const report = await runOwnedScenario(
       await tampered("add-toggle-wrong-look", (raw) => {
         const keys = structuredClone(raw["keys"]) as { shows: { texts: string[] }[] }[];
         const toggle = keys[1]?.shows[1];
@@ -380,7 +398,6 @@ describe("runScenario", () => {
         }
         return { ...raw, keys };
       }),
-      `-${String(process.pid)}`,
     );
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
@@ -391,7 +408,6 @@ describe("runScenario", () => {
     ]);
     expect(report.results[2]?.message).toMatch(/^keys: slot 0,1 after event 1 \(\{"type":"tap"\}\) should show \{"texts":\["ON"\]\} but shows \{"texts":\["on"\]/);
     expect(formatReport(report)).toContain("  FAIL  keys: slot 0,1");
-    await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 
   it("fails the places check, and only that one, when the change writes an action in src/keys/", async () => {
@@ -400,7 +416,7 @@ describe("runScenario", () => {
       join(scenarioDir, "change", "src", "keys", "launch.ts"),
       'import { action, defineActions } from "@liquideck/core";\n\nexport const { launch } = defineActions({ launch: action(async () => {}) });\n',
     );
-    const report = await runScenario(PATHS, scenarioDir, `-${String(process.pid)}`);
+    const report = await runOwnedScenario(scenarioDir);
     expect(report.ok).toBe(false);
     expect(report.results.map((result) => [result.check, result.ok])).toEqual([
       ["diff-in-scope", true],
@@ -418,16 +434,14 @@ describe("runScenario", () => {
       ].join("\n"),
     );
     expect(formatReport(report)).toContain("  FAIL  places: 2 violation(s):");
-    await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 
   it("fails the keys check, saying the deck could not be loaded, when the change leaves no deck module", async () => {
-    const report = await runScenario(PATHS, await tampered("add-toggle-no-deck", (raw) => ({ ...raw, remove: ["src/deck.ts"] })), `-${String(process.pid)}`);
+    const report = await runOwnedScenario(await tampered("add-toggle-no-deck", (raw) => ({ ...raw, remove: ["src/deck.ts"] })));
     expect(report.results.find((result) => result.check === "keys")).toEqual({
       check: "keys",
       ok: false,
       message: "keys: the deck could not be loaded: the project has no src/deck.ts or src/deck.tsx to default-export its deck.",
     });
-    await rm(report.workdir, { recursive: true, force: true });
   }, 60_000);
 });

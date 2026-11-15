@@ -1,5 +1,5 @@
 /** Synthetic declaration edits retain exact citation bytes; fetch and action bodies remain forbidden. */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { entries, expressivenessFixture, object, witness } from "./whole-deck-expressiveness-fixture.ts";
@@ -56,6 +56,16 @@ export async function shorthandFixture(fixture: OptionalFixture, form: "default"
  */
 export async function optionalFieldFixture() {
   const base = await createWholeDeckFixture();
+  try {
+    return await decorateOptionalFixture(base);
+  } catch (error) {
+    await rm(base.dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Populate the base while its caller retains ownership of its directory. */
+async function decorateOptionalFixture(base: Awaited<ReturnType<typeof createWholeDeckFixture>>) {
   const fixture = { ...base, raw: object(JSON.parse(await readFile(base.mappingFile, "utf8"))) };
   const entry = entries(fixture.raw).find((entry) => entry["family"] === "music");
   if (entry === undefined) throw new Error("Synthetic optional source missing.");

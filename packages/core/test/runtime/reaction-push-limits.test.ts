@@ -1,4 +1,4 @@
-/** These outcomes record the remaining limits of a report floor at replacement. */
+/** Report-floor outcomes at replacement: the remaining limits and the cases a retained floor prevents. */
 import {expect,it} from "vitest";
 import {STREAM_DECK_PLUS_XL,action,defineActions,defineDeck,defineFeed,defineSource,mountDeck,page,reaction,state,type Connection,type View,type World} from "../../src/index.js";
 import {snapshotOf} from "../../src/reaction-history.js";
@@ -80,7 +80,7 @@ it.each([1,2,3])("limit: repeated switch content can hide a pending event (capac
 });
 
 
-it("limit: an early prepared third build can compare against an older forwarded time", async () => {
+it("preserves the inherited boundary across an early prepared third build", async () => {
   let now = T0;
   const s = defineSource({ name: "cal", shape: { v: "string" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ v: "V" }) });
   const wake = state({ initial: 0, on: { pulse: (n: number) => n + 1 } });
@@ -105,15 +105,17 @@ it("limit: an early prepared third build can compare against an older forwarded 
   now = T0 + 66_000; c.perform(wake.pulse()); await flush();
   now = T0 + 70_000; c.advanceTo(new Date(now)); cw.answer(s, { v: "V" }); await flush();
   expect(marks(aw)).toEqual(["A:X", "A:V"]);
-  expect(reports.map(r=>({name:r.name,at:r.at-T0}))).toEqual([{name:"cal",at:1_000}]);
-  expect(marks(bw)).toEqual([]);expect(marks(cw)).toEqual(["C:X","C:V"]);
-  expect(bl).toEqual(["the reaction cal: on push: cal used an earlier matching report"]);expect(cl).toEqual(["the reaction cal: on push: UI state or page may have restarted"]);
+  expect(reports.map(r=>({name:r.name,at:r.at-T0}))).toEqual([{name:"cal",at:60_000}]);
+  expect(marks(bw)).toEqual([]);expect(marks(cw)).toEqual([]);
+  now = T0 + 100_000; c.advanceTo(new Date(now)); cw.answer(s, { v: "Y" }); await flush();
+  expect(marks(cw)).toEqual(["C:Y"]);
+  expect(bl).toEqual(["the reaction cal: on push: cal used an earlier matching report"]);expect(cl).toEqual(["the reaction cal: waiting on push: cal has not caught up"]);
   a.stop(); b.stop(); c.stop();
 });
 
 
 
-it("limit: equal older data can release a floor before a complete comparison", async () => {
+it("retains the boundary when older equal data precedes cached differing data", async () => {
   let now = T0;
   const s = defineSource({ name: "primary", shape: { v: "string" }, cadenceMs: 30_000, fetch: () => Promise.resolve({ v: "V" }) });
   const t = defineSource({ name: "aux", shape: { ok: "boolean" }, cadenceMs: 10_000, fetch: () => Promise.resolve({ ok: true }) });
@@ -136,9 +138,11 @@ it("limit: equal older data can release a floor before a complete comparison", a
   bw.answer(t, { ok: true }); await flush();
   bw.answer(s, { v: "V" }); await flush();
   expect(marks(aw)).toEqual(["old:X", "old:V"]);
-  expect(marks(bw)).toEqual(["new:X","new:V"]);
+  expect(marks(bw)).toEqual([]);
+  now = T0 + 100_000; b.advanceTo(new Date(now)); bw.answer(s, { v: "Y" }); await flush();
+  expect(marks(bw)).toEqual(["new:Y"]);
   expect(logs.filter(line=>line.includes(": on push: "))).toEqual(["the reaction pair: on push: primary used an earlier matching report"]);
-  expect(logs.filter(line=>line.includes("waiting on push"))).toEqual([]);
+  expect(logs.filter(line=>line.includes("waiting on push"))).toEqual(["the reaction pair: waiting on push: primary has not caught up"]);
   a.stop(); b.stop();
 });
 

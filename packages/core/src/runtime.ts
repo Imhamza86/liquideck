@@ -164,7 +164,7 @@ export interface MountOptions {
    *   `the reaction <name>: entered again within one event; not performed`;
    * - a withheld replacement reading, once per reaction and source on a push:
    *   `the reaction <name>: waiting on push: <source> has not caught up`;
-   * - a source floor satisfied by earlier matching data, once per reaction/source:
+   * - an older matching report used for a comparison, once per reaction/source:
    *   `the reaction <name>: on push: <source> used an earlier matching report`;
    * - a feed satisfying the time floor with a different latest event:
    *   `the reaction <name>: on push: <source> met the report time but may still lag in events`;
@@ -708,6 +708,8 @@ interface ReactionEntry {
   frontier: Map<string, SourceReport> | undefined;
   /** One wait diagnostic per source and reaction for this push. */
   waiting: Set<string>;
+  /** Sources whose accepted replacement evidence has already been diagnosed. */
+  reported: Set<string>;
 }
 
 /** Successful report contents remain available to every observation that read them. */
@@ -1272,7 +1274,7 @@ class Running {
     this.committed = options.committed !== false;
     const listed = spec.reactions ?? [];
     if (new Set(listed).size !== listed.length) throw new Error("A reaction is listed twice. List each reaction once.");
-    this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, observed: undefined, completed: undefined, freshReason: undefined, last: undefined, inherited: undefined, frontier: undefined, waiting: new Set() }));
+    this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, observed: undefined, completed: undefined, freshReason: undefined, last: undefined, inherited: undefined, frontier: undefined, waiting: new Set(), reported: new Set() }));
     this.clock = options.at.getTime();
     this.world = options.world;
     const logger = options.log ?? ((line: string) => { console.error(line); });
@@ -1978,7 +1980,7 @@ class Running {
     return true;
   }
 
-  /** Clear each met floor; independent report times or equal data both prove catch-up. */
+  /** Allow matching data to compare, but retain the boundary until a recent report arrives. */
   private sourcesCaughtUp(entry: ReactionEntry, observed: CandidateReading): boolean {
     let ready = true;
     for (const source of observed.sources) {
@@ -1992,12 +1994,17 @@ class Running {
       const byTime = reportHasData && source.at !== undefined && source.at >= previous.at;
       const byData = !byTime && (source.digest === previous.digest || events?.includes(previous.digest) === true);
       if (byTime || byData) {
-        // Clearing this source's floor bounds its diagnostic to once per push.
-        if (byData) this.log(`the reaction ${entry.name}: on push: ${source.name} used an earlier matching report`);
-        else if (events !== undefined && source.digest !== previous.digest) {
-          this.log(`the reaction ${entry.name}: on push: ${source.name} met the report time but may still lag in events`);
+        // An older match permits comparison but must not discard the newer boundary.
+        if (!entry.reported.has(source.name)) {
+          if (byData) {
+            entry.reported.add(source.name);
+            this.log(`the reaction ${entry.name}: on push: ${source.name} used an earlier matching report`);
+          } else if (events !== undefined && source.digest !== previous.digest) {
+            entry.reported.add(source.name);
+            this.log(`the reaction ${entry.name}: on push: ${source.name} met the report time but may still lag in events`);
+          }
         }
-        entry.frontier?.delete(source.name);
+        if (byTime) entry.frontier?.delete(source.name);
       } else {
         ready = false;
         if (!entry.waiting.has(source.name)) {

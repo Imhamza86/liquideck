@@ -69,23 +69,29 @@ async function secretAt(origin: string, name: string): Promise<{ status: number;
 let home: string;
 let project: string;
 let running: Run | undefined;
+/** Only successfully created roots belong to this test. */
+const roots: string[] = [];
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "liquideck-home-"));
+  roots.push(home);
   const store = join(home, ".config", "liquideck", "secrets");
   await mkdir(store, { recursive: true });
   await writeFile(join(store, "mactsApiKey"), `${SENTINEL}\n`);
   await mkdir(join(store, "trapped"));
   project = await mkdtemp(join(tmpdir(), "liquideck-project-"));
+  roots.push(project);
   await writeFile(join(project, "deck.ts"), "export default { kind: \"deck\" };\n");
 });
 
 afterEach(async () => {
-  running?.stop();
-  await running?.exited;
-  running = undefined;
-  await rm(home, { recursive: true, force: true });
-  await rm(project, { recursive: true, force: true });
+  try {
+    running?.stop();
+    await running?.exited;
+  } finally {
+    running = undefined;
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  }
 });
 
 describe("liquideck-simulator --no-secrets", () => {

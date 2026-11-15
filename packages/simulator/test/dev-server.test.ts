@@ -25,6 +25,7 @@ import type { SecretStore } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
 import { startDevServer } from "../src/dev-server.js";
+import { withTemporaryProject } from "./temporary-project.js";
 
 /** A value no file can already hold. */
 const SENTINEL = `sentinel-${randomUUID()}`;
@@ -135,54 +136,54 @@ describe("the written-file secret check", () => {
 
 describe("the dev server", () => {
   it("listens on loopback only and writes no secret's value into anything it serves or stores", async () => {
-    const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
-    const deckModule = join(project, "deck.ts");
-    await writeFile(deckModule, "export default { kind: \"deck\" };\n");
-    const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
-    const served: string[] = [];
-    try {
-      const address = server.httpServer?.address() as AddressInfo;
-      expect(["127.0.0.1", "::1"]).toContain(address.address);
-      const origin = `http://localhost:${String(address.port)}`;
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+      const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
+      const served: string[] = [];
+      try {
+        const address = server.httpServer?.address() as AddressInfo;
+        expect(["127.0.0.1", "::1"]).toContain(address.address);
+        const origin = `http://localhost:${String(address.port)}`;
 
-      for (const path of ["/", "/main.js", "/@id/liquideck:deck"]) {
-        const response = await fetch(`${origin}${path}`);
-        expect(response.status, path).toBe(200);
-        served.push(await response.text());
+        for (const path of ["/", "/main.js", "/@id/liquideck:deck"]) {
+          const response = await fetch(`${origin}${path}`);
+          expect(response.status, path).toBe(200);
+          served.push(await response.text());
+        }
+        const secret = await fetch(`${origin}/__liquideck/secrets/mactsApiKey`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+        expect(await secret.text()).toBe(SENTINEL);
+      } finally {
+        await server.close();
       }
-      const secret = await fetch(`${origin}/__liquideck/secrets/mactsApiKey`, { headers: { "Sec-Fetch-Site": "same-origin" } });
-      expect(await secret.text()).toBe(SENTINEL);
-    } finally {
-      await server.close();
-    }
 
-    const written = [...(await filesUnder(project)), ...(await filesUnder(server.config.root)), ...(await filesUnder(server.config.cacheDir))];
-    const holding = await filesHoldingSentinel(written);
-    await rm(project, { recursive: true, force: true });
-    expect(served.join("\n")).not.toContain(SENTINEL);
-    expect(holding).toEqual([]);
+      const written = [...(await filesUnder(project)), ...(await filesUnder(server.config.root)), ...(await filesUnder(server.config.cacheDir))];
+      const holding = await filesHoldingSentinel(written);
+      expect(served.join("\n")).not.toContain(SENTINEL);
+      expect(holding).toEqual([]);
+    });
   });
 
   it("refuses a request for a secret from a page on another host name, though the browser marks it same-origin", async () => {
-    const project = await mkdtemp(join(tmpdir(), "liquideck-dev-"));
-    const deckModule = join(project, "deck.ts");
-    await writeFile(deckModule, "export default { kind: \"deck\" };\n");
-    const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
-    try {
-      const address = server.httpServer?.address() as AddressInfo;
-      const port = String(address.port);
-      const rebound = await getAs(address, "/__liquideck/secrets/mactsApiKey", {
-        Host: `attacker.example:${port}`,
-        "Sec-Fetch-Site": "same-origin",
-      });
-      expect(rebound.status).toBe(403);
-      expect(rebound.body).not.toContain(SENTINEL);
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+      const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
+      try {
+        const address = server.httpServer?.address() as AddressInfo;
+        const port = String(address.port);
+        const rebound = await getAs(address, "/__liquideck/secrets/mactsApiKey", {
+          Host: `attacker.example:${port}`,
+          "Sec-Fetch-Site": "same-origin",
+        });
+        expect(rebound.status).toBe(403);
+        expect(rebound.body).not.toContain(SENTINEL);
 
-      const page = await getAs(address, "/__liquideck/secrets/mactsApiKey", { Host: `localhost:${port}`, "Sec-Fetch-Site": "same-origin" });
-      expect(page).toEqual({ status: 200, body: SENTINEL });
-    } finally {
-      await server.close();
-      await rm(project, { recursive: true, force: true });
-    }
+        const page = await getAs(address, "/__liquideck/secrets/mactsApiKey", { Host: `localhost:${port}`, "Sec-Fetch-Site": "same-origin" });
+        expect(page).toEqual({ status: 200, body: SENTINEL });
+      } finally {
+        await server.close();
+      }
+    });
   });
 });

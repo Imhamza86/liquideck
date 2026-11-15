@@ -95,7 +95,12 @@ port.on("message", (message: ToWorker) => {
     hosted?.stop();
     void (kept?.release() ?? Promise.resolve()).then(() => { send({ type: "released", receipt: hosted?.retirement.receipt ?? "unknown" }); });
   }
-  else if (message.type === "stop") { hosted?.stop(); send({ type: "stopped" }); }
+  else if (message.type === "stop") {
+    hosted?.stop();
+    // A reply can arrive after stop; keep its surface failure handler alive
+    // until outstanding commands settle or the shell ends its bounded wait.
+    void Promise.allSettled([...pending.values()].map(entry => entry.promise)).then(() => { send({ type: "stopped" }); });
+  }
   else if (message.type === "replay" && listeners !== undefined) {
     const beforeReplay = scheduleVersion;
     for (const appearance of message.appearances) listeners.slotAppeared(appearance);

@@ -26,21 +26,20 @@ it("retains a bundled deck module's licence in the published live build", async 
 
 it("retains the shell's licence notice inside the installable plugin", async () => {
   const outDir = await mkdtemp(join(tmpdir(), "licence-pack-"));
-  const copy = await mkdtemp(join(tmpdir(), "licence-shell-"));
   try {
-    await cp(new URL("../dist/", import.meta.url), join(copy, "dist"), { recursive: true });
-    await cp(new URL("../package.json", import.meta.url), join(copy, "package.json"));
-    await symlink(new URL("../node_modules", import.meta.url).pathname, join(copy, "node_modules"));
-    const entry = join(copy, "dist/plugin.js");
-    await writeFile(entry, `/*! ${notice} */\n${await readFile(entry, "utf8")}`);
-    const imported = await import(/* @vite-ignore */ pathToFileURL(join(copy, "dist/pack/pack-deck.js")).href) as { packDeck: typeof PackDeck };
-    const packed = await imported.packDeck({ deckModule, outDir, profileName: "Notice" });
-    const zip = unzipSync(new Uint8Array(await readFile(packed.pluginFile)));
-    expect(strFromU8(zip["com.liquideck.plugin.sdPlugin/bin/plugin.js"] ?? new Uint8Array()).includes(notice)).toBe(true);
-  } finally {
-    await rm(copy, { recursive: true, force: true });
-    await rm(outDir, { recursive: true, force: true });
-  }
+    const copy = await mkdtemp(join(tmpdir(), "licence-shell-"));
+    try {
+      await cp(new URL("../dist/", import.meta.url), join(copy, "dist"), { recursive: true });
+      await cp(new URL("../package.json", import.meta.url), join(copy, "package.json"));
+      await symlink(new URL("../node_modules", import.meta.url).pathname, join(copy, "node_modules"));
+      const entry = join(copy, "dist/plugin.js");
+      await writeFile(entry, `/*! ${notice} */\n${await readFile(entry, "utf8")}`);
+      const imported = await import(/* @vite-ignore */ pathToFileURL(join(copy, "dist/pack/pack-deck.js")).href) as { packDeck: typeof PackDeck };
+      const packed = await imported.packDeck({ deckModule, outDir, profileName: "Notice" });
+      const zip = unzipSync(new Uint8Array(await readFile(packed.pluginFile)));
+      expect(strFromU8(zip["com.liquideck.plugin.sdPlugin/bin/plugin.js"] ?? new Uint8Array()).includes(notice)).toBe(true);
+    } finally { await rm(copy, { recursive: true, force: true }); }
+  } finally { await rm(outDir, { recursive: true, force: true }); }
 });
 
 it("retains the AFM copyright and licence paragraph in the live build", async () => {

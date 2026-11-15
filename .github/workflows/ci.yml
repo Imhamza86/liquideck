@@ -40,7 +40,7 @@ jobs:
       - name: Type-check workspace scripts
         run: pnpm run check:types
       - name: Test
-        run: pnpm run test
+        run: node scripts/temp-check/check.ts pnpm run test
       - name: Fixture scenarios
         run: pnpm run check:fixtures
       - name: Agent-driven scenarios
