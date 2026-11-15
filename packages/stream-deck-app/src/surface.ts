@@ -137,6 +137,8 @@ export interface HostedDeck {
   /**
    * Stop the deck and the frame timer.
    *
+   * Request the current deck page on devices before stopping, without drawing
+   * another frame or advancing the deck clock. Request failures are logged.
    * The app's later events are ignored. The app stays taken: host the next
    * deck on a new app.
    */
@@ -451,7 +453,12 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     deck: running,
     get openRuns() { return running.openRuns; },
     stop() {
+      if (stopped) return;
       stopped = true;
+      // A settled outcome may have changed the page while its draw is pending.
+      // Reconcile only that page; a new frame could exceed the image budget or
+      // advance work that has not settled.
+      showOnDevices();
       cancel?.();
       cancel = undefined;
       running.stop();

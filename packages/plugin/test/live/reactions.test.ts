@@ -80,6 +80,8 @@ interface SourceOptions {
   readonly invertDerived?: boolean;
   /** Explicitly requested run results may navigate only while their build still owns input. */
   readonly navigateAfterRun?: boolean;
+  /** Hold the surface wake-up after an accepted run produces navigation. */
+  readonly holdNavigationDraw?: boolean;
   /** Hold a refused command reply until stop reaches the worker. */
   readonly replyAfterStop?: boolean;
   /** Clock-derived state must not turn a stale cached report into a new observation. */
@@ -209,6 +211,7 @@ const { light, asked, finished } = defineActions({
     const running = tail.then(async () => {
       await appendFile(${JSON.stringify(output)}, "asked:" + ${JSON.stringify(label)} + ":" + id + "\\n");
       while (${JSON.stringify(options.finishUntil ?? "")} && !existsSync(${JSON.stringify(options.finishUntil ?? "")})) await new Promise(resolve => setTimeout(resolve, 5));
+      ${options.holdNavigationDraw === true ? 'globalThis.setTimeout = () => { console.info("DRAW-HELD"); return {}; };' : ""}
       return ${options.navigateAfterRun === true ? '[finished(id), showPage("away")]' : "finished(id)"};
     });
     tail = running.then(() => undefined);
@@ -572,6 +575,29 @@ it("logs and rejects navigation requested by serial results after their build re
   // failure path, rather than a successful reply for a request never sent.
   expect(current.logs.some(line => line.includes("Failed to ask the device") && line.includes("showDevicePage was not sent"))).toBe(true);
   vi.restoreAllMocks(); vi.useRealTimers();
+}, 60_000);
+
+it("reports navigation from a settled run before stopping its retired worker", async () => {
+  const p = await project();
+  const finish = join(p.root, "finish-navigation-held-draw");
+  await writeFile(p.deckModule, source("old", p.input, p.output, { presses: true, finishUntil: finish, navigateAfterRun: true, holdNavigationDraw: true }));
+  const current = await start(p);
+  current.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(current.logs).toContain("[info] QUEUED:0"); });
+  const pages: number[] = [];
+  current.onPage((_device, index) => { pages.push(index); return Promise.resolve(); });
+  await writeFile(p.deckModule, source("candidate", p.input, p.output, { navigation: true }));
+  current.barrier.hold = true;
+  const pushed = pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "reaction-deck", timeoutMs: 10_000 });
+  await until(() => { expect(current.barrier.entered).toBe(true); });
+  holdGrace();
+  current.barrier.hold = false; current.barrier.result.resolve(undefined);
+  expect((await pushed).code).toBe(0);
+  await writeFile(finish, "");
+  await until(() => { expect(current.logs).toContain("[info] DRAW-HELD"); });
+  await until(() => { expect(current.logs).toContain("[info] STOP:old"); });
+  expect(pages).toEqual([]);
+  expect(current.logs.some(line => line.includes("Failed to ask the device") && line.includes("showDevicePage was not sent"))).toBe(true);
 }, 60_000);
 
 it("reports a refused navigation before acknowledging worker stop", async () => {
