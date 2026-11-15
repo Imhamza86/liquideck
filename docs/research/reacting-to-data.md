@@ -47,7 +47,7 @@ The short answer:
 | --- | --- |
 | The model and its vocabulary | `BRIEF.md`, "The model"; `deck-kit/skills/the-model/SKILL.md`, “UI state, its owner and its lifetime” |
 | Meeting scenario background | `docs/research/delivery-misses-032.md`, proposal 6; historical context, not validation of this design |
-| The designs this sits beside | `docs/research/kept-sources.md` (§3 push hand-over, §4 writes, §7 test deck) and `docs/research/owed-work.md` (§4, §6, §9 question 5). Kept sources are available; due work remains a separate design |
+| The designs this sits beside | `docs/research/kept-sources.md` (§3 push hand-over, §4 writes, §7 test deck) and `docs/research/due-work.md` (§5 and its hand-over dependencies), the design for kept obligations at a moment. Due work has not landed |
 | What can start an action today | `packages/core/src/runtime.ts`, `MountedDeck.perform` and `Running.performAfterRun`; `packages/core/src/world.ts` (the World port contract) |
 | The closest existing shape | `packages/core/src/controls.ts`, `ContainerSpec.shows`; `packages/core/src/runtime.ts`, `Running.nextDue`, `fireDue`, `advanceTo` and `resolveContainers` |
 | Replug | `packages/core/src/runtime.ts`, `Running.replugged` (refetch while retaining data) |
@@ -95,7 +95,7 @@ entered a state. Three properties follow, and the design keeps all three:
 - **Nothing is owed afterwards.** The lights stay as set, and leaving does
   not put them back. If a deck needed the change undone later, that would be
   owed work, which the BRIEF's rule puts in the world as data: a kept source,
-  with [due work](owed-work.md) where the undoing falls at a moment.
+  with [due work](due-work.md) where the undoing falls at a moment.
 
 That last property is what keeps the BRIEF's rule intact. UI state still owes
 the world nothing. A reaction may read UI state and change the world, but what
@@ -477,8 +477,9 @@ completed comparison does not emit it. It cannot establish whether the reset,
 new data or an explicit preparation input caused the difference.
 
 The commitment and retire messages serve reactions here. Due work has not
-landed and has no caller on this path. It remains a separate design; shared
-press, scheduling and clock-walk behavior can be reused when that work is built.
+landed and has no caller on this path. Its
+[design](due-work.md#reactions-remain-ordinary-presses) reuses the reactions'
+event boundaries and ordinary press path.
 
 The cost of not surviving a restart is that an entry the deck did not see is
 lost. A meeting that starts while the plugin is down does not set the lights
@@ -577,8 +578,9 @@ the state in a kept source and give it `due`. If no, it is a reaction.
 **Dependencies.** Reactions use the existing source/load and press paths.
 A kept load is a first report; kept storage authority also constrains push
 history. Reactions do not wait for due work, and expose none of its proposed
-members. A later due-work design must check any shared scheduling or commitment
-assumptions against these contracts.
+members. The due-work design states how due work and reactions share an event
+([reactions remain ordinary presses](due-work.md#reactions-remain-ordinary-presses))
+and how [kept revisions qualify transferred reaction points](due-work.md#kept-revisions-qualify-transferred-reaction-points).
 
 The [due-work proposal](due-work.md#hand-over-dependencies) specifies
 retirement-time file release and a covering-save drain for that composition.
