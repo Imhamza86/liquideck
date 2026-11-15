@@ -4,16 +4,22 @@
  * Filenames are deliberately discovered from links rather than prescribed.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { Extractor, ExtractorConfig } from "@microsoft/api-extractor";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterAll(async () => { await temporary.removeAll(); });
 
 /** The checked-in docs command is the consumer boundary for every generation. */
 const root = resolve(import.meta.dirname, "../..");
-/** Retained output and fixture inputs make both failing and passing runs inspectable. */
-const receipts = mkdtempSync(join(root, "temp/docs-test-"));
+/** Output and fixture inputs remain available for the duration of this test file. */
+const receipts = temporary.makeSync(join(root, "temp/docs-test-"));
 /** Manifest fields consumed by the test; the command itself stays owned by package.json. */
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { "build:docs": string } };
 /** Generated pages, indexed by their actual on-disk filename. */

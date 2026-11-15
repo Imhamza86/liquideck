@@ -2,16 +2,22 @@
  * Tests for the build lock: holders run one at a time, a thrown action
  * releases it, and a lock left by a dead process is taken over.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { withLock } from "./build-lock.ts";
 
+import { TemporaryDirectories } from "./temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
+
 /** A fresh lock path in a temporary directory. */
 function lockPath(): string {
-  return join(mkdtempSync(join(tmpdir(), "liquideck-lock-")), "lock");
+  return join(temporary.makeSync(join(tmpdir(), "liquideck-lock-")), "lock");
 }
 
 describe("withLock", () => {

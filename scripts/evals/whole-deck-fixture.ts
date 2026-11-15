@@ -6,7 +6,7 @@
  * install, account discovery, source fetch or action-body execution.
  */
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -167,38 +167,43 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, start: (now) => now.get
 /** A standalone consumer has only the public packed-artifact layout, not workspace resolution. */
 export async function createWholeDeckFixture(): Promise<{ dir: string; project: string; mappingFile: string }> {
   const dir = await mkdtemp(join(tmpdir(), "liquideck-whole-deck-observer-"));
-  const project = join(dir, "project");
-  await mkdir(join(project, "src"), { recursive: true });
-  await mkdir(join(project, "test"), { recursive: true });
-  const root = new URL("../../", import.meta.url).pathname;
-  for (const name of ["core", "testing"]) {
-    const target = join(project, "node_modules", "@liquideck", name);
-    await mkdir(target, { recursive: true });
-    await cp(join(root, "packages", name, "dist"), join(target, "dist"), { recursive: true });
-    await cp(join(root, "packages", name, "package.json"), join(target, "package.json"));
+  try {
+    const project = join(dir, "project");
+    await mkdir(join(project, "src"), { recursive: true });
+    await mkdir(join(project, "test"), { recursive: true });
+    const root = new URL("../../", import.meta.url).pathname;
+    for (const name of ["core", "testing"]) {
+      const target = join(project, "node_modules", "@liquideck", name);
+      await mkdir(target, { recursive: true });
+      await cp(join(root, "packages", name, "dist"), join(target, "dist"), { recursive: true });
+      await cp(join(root, "packages", name, "package.json"), join(target, "package.json"));
+    }
+    await writeFile(join(project, "package.json"), JSON.stringify({ name: "synthetic-whole-deck-observer", private: true, type: "module" }));
+    await writeFile(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2024", module: "NodeNext" } }));
+    const declared = wholeDeckDeclaredReports();
+    const reports = Object.fromEntries(WHOLE_DECK_FAMILIES.map((family) => [family, Object.fromEntries(Object.entries(declared[family]).map(([variant, data]) => [variant, family === "audio" && isRecord(data) ? { ...data, connected: Array.isArray(data["connected"]) ? data["connected"].map((name: unknown) => ({ name })) : [] } : data]))]));
+    const sourceLines = ["/** Synthetic source declarations: bodies must stay unrun. */", 'import { defineSource } from "@liquideck/core";', ...WHOLE_DECK_FAMILIES.map((family) => `export const ${family} = defineSource({ name: "fixture-${family}", shape: ${JSON.stringify(shapeOf(Object.values(reports[family] ?? {})))}, cadenceMs: 60_000, fetch: () => { throw new Error("SYNTHETIC FETCH MUST NEVER RUN"); } });`)];
+    const sourceText = `${sourceLines.join("\n")}\n`;
+    const dataText = `/** Literal authored fixture reports, separate from observed picture expectations. */\nexport const reports = ${literal(reports)};\n`;
+    await writeFile(join(project, "src", "sources.ts"), sourceText);
+    await writeFile(join(project, "src", "deck.ts"), DECK_SOURCE);
+    await writeFile(join(project, "test", "data.ts"), dataText);
+    const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
+    const sources = WHOLE_DECK_FAMILIES.map((family, index) => ({
+      family, purpose: "app", name: `fixture-${family}`, shape: shapeOf(Object.values(reports[family] ?? {})), cadenceMs: 60_000, keep: null,
+      declaration: { file: "src/sources.ts", firstLine: index + 3, quote: sourceLines[index + 2], sha256: hash(sourceText) },
+      cadence: { file: "src/sources.ts", firstLine: index + 3, quote: sourceLines[index + 2], sha256: hash(sourceText) },
+      plan: { value: family === "audio" ? { op: "record", fields: { volume: { op: "read", path: ["volume"] }, muted: { op: "read", path: ["muted"] }, output: { op: "read", path: ["output"] }, micMuted: { op: "read", path: ["micMuted"] }, connected: { op: "list", path: ["connected"], filter: null, sort: [], item: { op: "record", fields: { name: { op: "read", path: [] } } } } } } : { op: "read", path: [] }, omitted: [], counts: [] },
+      variants: Object.fromEntries(Object.entries(declared[family]).map(([variant]) => [variant, { value: encodeValue(reports[family]?.[variant]), citations: [{ file: "test/data.ts", firstLine: 1, quote: dataText.trimEnd(), sha256: hash(dataText) }] }])),
+    }));
+    const mappingFile = join(dir, "observer-mapping.json");
+    await writeFile(mappingFile, `${JSON.stringify({ contract: WHOLE_DECK_CONTRACT, pages: { Work: "Work", Home: "Home" }, layout: { file: "src/deck.ts", firstLine: 1, quote: DECK_SOURCE.trimEnd(), sha256: hash(DECK_SOURCE) }, sources }, null, 2)}\n`);
+    // Reading through the normal filesystem also proves the synthetic mapping
+    // is a concrete artifact outside the project, not an observer-only export.
+    await readFile(mappingFile);
+    return { dir, project, mappingFile };
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
   }
-  await writeFile(join(project, "package.json"), JSON.stringify({ name: "synthetic-whole-deck-observer", private: true, type: "module" }));
-  await writeFile(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2024", module: "NodeNext" } }));
-  const declared = wholeDeckDeclaredReports();
-  const reports = Object.fromEntries(WHOLE_DECK_FAMILIES.map((family) => [family, Object.fromEntries(Object.entries(declared[family]).map(([variant, data]) => [variant, family === "audio" && isRecord(data) ? { ...data, connected: Array.isArray(data["connected"]) ? data["connected"].map((name: unknown) => ({ name })) : [] } : data]))]));
-  const sourceLines = ["/** Synthetic source declarations: bodies must stay unrun. */", 'import { defineSource } from "@liquideck/core";', ...WHOLE_DECK_FAMILIES.map((family) => `export const ${family} = defineSource({ name: "fixture-${family}", shape: ${JSON.stringify(shapeOf(Object.values(reports[family] ?? {})))}, cadenceMs: 60_000, fetch: () => { throw new Error("SYNTHETIC FETCH MUST NEVER RUN"); } });`)];
-  const sourceText = `${sourceLines.join("\n")}\n`;
-  const dataText = `/** Literal authored fixture reports, separate from observed picture expectations. */\nexport const reports = ${literal(reports)};\n`;
-  await writeFile(join(project, "src", "sources.ts"), sourceText);
-  await writeFile(join(project, "src", "deck.ts"), DECK_SOURCE);
-  await writeFile(join(project, "test", "data.ts"), dataText);
-  const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
-  const sources = WHOLE_DECK_FAMILIES.map((family, index) => ({
-    family, purpose: "app", name: `fixture-${family}`, shape: shapeOf(Object.values(reports[family] ?? {})), cadenceMs: 60_000, keep: null,
-    declaration: { file: "src/sources.ts", firstLine: index + 3, quote: sourceLines[index + 2], sha256: hash(sourceText) },
-    cadence: { file: "src/sources.ts", firstLine: index + 3, quote: sourceLines[index + 2], sha256: hash(sourceText) },
-    plan: { value: family === "audio" ? { op: "record", fields: { volume: { op: "read", path: ["volume"] }, muted: { op: "read", path: ["muted"] }, output: { op: "read", path: ["output"] }, micMuted: { op: "read", path: ["micMuted"] }, connected: { op: "list", path: ["connected"], filter: null, sort: [], item: { op: "record", fields: { name: { op: "read", path: [] } } } } } } : { op: "read", path: [] }, omitted: [], counts: [] },
-    variants: Object.fromEntries(Object.entries(declared[family]).map(([variant]) => [variant, { value: encodeValue(reports[family]?.[variant]), citations: [{ file: "test/data.ts", firstLine: 1, quote: dataText.trimEnd(), sha256: hash(dataText) }] }])),
-  }));
-  const mappingFile = join(dir, "observer-mapping.json");
-  await writeFile(mappingFile, `${JSON.stringify({ contract: WHOLE_DECK_CONTRACT, pages: { Work: "Work", Home: "Home" }, layout: { file: "src/deck.ts", firstLine: 1, quote: DECK_SOURCE.trimEnd(), sha256: hash(DECK_SOURCE) }, sources }, null, 2)}\n`);
-  // Reading through the normal filesystem also proves the synthetic mapping
-  // is a concrete artifact outside the project, not an observer-only export.
-  await readFile(mappingFile);
-  return { dir, project, mappingFile };
 }

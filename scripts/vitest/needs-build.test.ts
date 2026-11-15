@@ -2,12 +2,18 @@
  * Tests for the decision to build before testing: a package needs building
  * when its output is missing or older than an input, and not otherwise.
  */
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { needsBuild } from "./needs-build.ts";
+
+import { TemporaryDirectories } from "./temp-dirs.ts";
+
+/** Roots made by this test file and removed at teardown. */
+const temporary = new TemporaryDirectories();
+afterEach(async () => { await temporary.removeAll(); });
 
 /** A fixed instant; every file is given a time relative to it, never the real clock. */
 const T0 = new Date("2024-01-15T10:00:00.000Z").getTime() / 1000;
@@ -34,7 +40,7 @@ function pkg(name: string, outputOffset: number | undefined): string {
 }
 
 beforeEach(() => {
-  packages = mkdtempSync(join(tmpdir(), "liquideck-needs-build-"));
+  packages = temporary.makeSync(join(tmpdir(), "liquideck-needs-build-"));
 });
 
 describe("needsBuild", () => {
