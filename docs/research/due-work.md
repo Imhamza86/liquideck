@@ -1,9 +1,9 @@
 # Due work: reaching the moment without holding a press
 
-**Design, 2026-11-12; C1 API reviewed 2026-11-16.** This answers #359,
+**Design, 2026-11-12; C1 authoring API implemented.** This answers #359,
 including on-time performance: #353 closed unmerged, and `KeptSourceSpec.due`
 is absent at the frozen base `d4fa280`. C1 now uses the
-[reviewed authoring API](#8-public-api-and-later-write-contract) for discovery and admission.
+[authoring API](#8-public-api-and-later-write-contract) for discovery and admission.
 The remaining [implementation slices](#9-implementation-slices), especially
 body writes and complete external-change scopes, retain their stated boundaries.
 C1 proves software-path detach and final stop. Whether plugin restart or
@@ -1128,11 +1128,11 @@ period where public behaviour contradicts teaching deferred to another PR.
 
 ## 8. Public API and later write contract
 
-**C1 API review, 2026-11-16.** That review accepted the source-local
-`due(data)` returning `DueWork` and the deck's `dueSources` registration,
-with no alternate spellings or compatibility modes. That acceptance covers
-the discovery and admission surface below, not the later body-write contract.
-C1 refuses all due-body kept writes.
+**C1 authoring API.** C1 implements the source-local `due(data)` returning
+`DueWork` and the deck's `dueSources` registration, as recorded in
+[core's API report](../../packages/core/etc/core.api.md). This covers the
+discovery and admission surface below, not the later body-write contract. C1
+refuses all due-body kept writes.
 
 The core root also exports the supported registration check
 `assertDueSourceRegistration(deck, source)` for hosts that serve source data
@@ -1464,9 +1464,8 @@ reopen those contracts.
    discovery requires an explicit registration/restart test when due is added,
    including closed content. The single deck registration considered in §8
    removes the double declaration and unlisted-due refusal at the stated cost
-   to source-local teaching and reuse. C1 and its teaching wait on this API
-   choice. The C1 API review on 2026-11-16 accepts source-local `due` plus
-   `dueSources`: locality and reuse outweigh the two-edit cost. Registration
+   to source-local teaching and reuse. C1 uses source-local `due` plus `dueSources`: locality and reuse
+   outweigh the two-edit cost. Registration
    teaching and restart coverage remain required.
 3. **Past-at-load work / #361.** Recommend late admission from loaded records,
    not #361's log-and-skip outcome: skipping a promised undo leaves it undone.
@@ -1535,7 +1534,6 @@ Limits that remain:
   Initial late choices are testable on the test deck, but body and later-stage
   timing need helper tests. A read that never succeeds supplies no invented
   deadline. App quit has no promised final log or save completion.
-- This proposal uses fixed code and stated contracts. It claims no product
-  implementation, executed regression, real installation, hardware experiment
-  or external-service validation. Accepting the design does not approve its
-  public API or file the implementation tickets.
+- C1 implements the authoring API described in §8. The remaining slices and
+  their stated contracts are not established by that implementation; this note
+  does not claim real installation, hardware or external-service validation.

@@ -535,8 +535,8 @@ The model now teaches source-local due work and explicit deck registration,
 including invisible and closed-content sources. The focus example's start
 records its end and finishes; pure planning chooses late optional feedback,
 and the ending consumes a marker while preserving the elapsed display.
-Build-a-key teaches explicit start settlement on the recording test deck,
-late restart, selected-no-effects and unchanged-record restart checks.
+Build-a-key teaches start settlement, waiting and late ending on the recording
+test deck, a loaded past record, and guards for late reaction feedback.
 
 The curator distinguishes expectation-time consumption from post-success
 acknowledgement and names the current due-body write refusal. The designer

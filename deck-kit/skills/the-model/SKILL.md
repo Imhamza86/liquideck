@@ -566,7 +566,7 @@ The start records the moment and finishes. `due(data)` describes what the record
 owes, and `perform(now)` chooses its effects. Both callbacks are pure: planning
 may repeat while a group or another source is unavailable. Do not call an app,
 write data or change UI state from either callback. After the first part begins,
-the selected set is stable and its prefix is never replayed.
+the selected set is stable and the parts that have begun are never replayed.
 
 List every source with `due` in the deck's `dueSources`, including sources no
 control reads and sources read only inside closed content. Adding `due` requires
@@ -592,13 +592,15 @@ derived again after restart.
 
 #### Waiting and exclusive actions
 
-A waiting due plan reserves no place in input order. Ordinary presses and writes
-can overtake it. External exclusive executions, including aborted executions
-that have not settled, and waiting presses of that group delay admission. Loading
-expected data delays the entire initial set, including messages and pages. An
-unfinished external change conservatively holds the due check until its accepted
-runs and writes settle; intermediate writes do not cancel the moment. This can
-starve due work if an external writer never settles.
+A waiting due plan reserves no place in input order, so ordinary presses and
+writes can overtake it. An external action in the same exclusive group delays
+admission until it settles, even if it has been aborted. A waiting press in that group
+also delays admission.
+
+If expected data is still loading, the whole initial set waits, including
+messages and pages. An unfinished external change holds the due check until its
+accepted runs and writes settle; intermediate writes do not cancel the moment.
+If an external writer never settles, due work can wait indefinitely.
 
 Exclusive has one meaning: a later admitted action in the same group supersedes
 its earlier sibling, even in one due set. Use separate groups for overlap and
@@ -638,17 +640,18 @@ that source/moment's attempt in this mount. Waiting and an unreadable required
 source do not. After a required read recovers, fresh planning can admit the work
 late. The failed read has its own not-performed reason, not an invalid-effects
 refusal. Returning
-`undefined` or `[]` logs selected-no-effects once; it does not consume the stored
-record. Restarting from that unchanged record selects and logs again. To consume
+`undefined` or `[]` logs once that no effects were selected; it does not consume
+the stored record. Restarting from that unchanged record selects and logs again. To consume
 optional work durably, use a data-changing action, as `endFocus` marks `ended`
 while keeping the timestamp for the elapsed display.
 
 #### Choosing when to mark completion
 
 That expectation-time marker can lose optional feedback after abort, an unsaved
-failure take-back or a detached prefix whose chime follow-on never begins. It is
-not durable completion of required undo. Required idempotent undo should mark
-completion after all required external steps succeed; a failed acknowledgement
+failure take-back or a push after the end begins but before its chime follow-on begins. It is
+not durable completion of a required action that reverses an earlier change.
+Such an action, if safe to repeat, should mark completion after all required
+external steps succeed; a failed acknowledgement
 can replay the external work. Due action bodies cannot write kept
 data, so do not promise post-success kept acknowledgement from a due body.
 Do not present `whenWorked` acknowledgement as a substitute: a push can drop it.
@@ -676,19 +679,23 @@ accepted work has settled and its saves have finished, or their deadline has
 passed. The loaded record decides what the new build owes; remembering that
 an earlier build tried an action is not proof that it completed.
 
-Once the old build is detached, it starts no new due work or continuation.
-Work already dispatched may still finish during grace. At final stop, an open
-body's completion is unknown; its known follow-ons are reported as not
-performed. A future moment causes no missed-work line when the build detaches,
-even if the moment passes during grace. The new build can perform it late
+After the new build takes over, the old build starts no new due work or
+follow-on. Work it already started may finish while the old build is retiring.
+At final stop, an open body's completion is unknown; its known follow-ons are
+logged as not performed.
+
+A future moment produces no missed-work line when the old build is replaced,
+even if that moment passes while it retires. The new build can perform it late
 from its loaded record.
 
-A recovery of older saved data does not by itself enter a reaction. Ordinary
-input can proceed during recovery. A press can change data without a new
-reaction entry while that recovery completes; put work the press must perform
-in its own effects. Each reaction still needs its own late-feedback guard.
-If a save fails or misses the hand-over deadline, the new build can load older
-data: seeing a value restored on the old deck does
+When a new build loads an older saved record, that load alone does not enter a
+reaction. Ordinary input can proceed while the new build reconciles that data.
+A press can change data without a new reaction entry during that reconciliation;
+put work the press must perform in its own effects. Each reaction still needs
+its own late-feedback guard.
+
+If a save fails or does not finish before the old build must release its files,
+the new build can load older data. Seeing a value restored on the old deck does
 not prove it was saved. Check the kept-data diagnostics when persistence
 matters; `MountOptions.log` in `@liquideck/core` lists their meanings.
 
