@@ -24,6 +24,14 @@ const timelyEndedChime = reaction({
 
 // Clock and restart boundaries are repeated without wall-clock delays in the test.
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("focus obligation repetition %i", () => {
+  it("records the end after a settled start and selects a chime only after the end works", async () => {
+    const live = await startDeck(deck, { at: "2026-11-02T10:40" });
+    await live.key(0, 3).tap(); await live.workRun(startFocus);
+    await live.advance(25 * 60_000);
+    expect(live.fired.map(fired => fired.action)).toEqual(["startFocus", "endFocus"]);
+    await live.workRun(endFocus);
+    expect(live.fired.map(fired => fired.action)).toEqual(["startFocus", "endFocus", "chime"]);
+  });
   it("waits for the start to settle, then selects its end at the moment", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40" });
     await live.key(0, 3).tap(); await live.advance(25 * 60_000);
@@ -42,6 +50,10 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("focus obliga
   it("waits beyond the end for the start's outcome and then ends once without old feedback", async () => {
     const live = await startDeck(deck, { at: "2026-11-02T10:40" });
     await live.key(0, 3).tap(); await live.advance(45 * 60_000);
+    expect(live.fired.map(fired => fired.action)).toEqual(["startFocus"]);
+    // Waiting for the timer's exclusive group must leave an unrelated page press usable.
+    await live.key(3, 8).tap();
+    expect(live.page).toBe("tasks");
     expect(live.fired.map(fired => fired.action)).toEqual(["startFocus"]);
     await live.workRun(startFocus);
     expect(live.fired.map(fired => fired.action)).toEqual(["startFocus", "endFocus"]);

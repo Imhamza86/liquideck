@@ -15,13 +15,20 @@ export function assertListedDue(listed: readonly KeptSource<unknown>[], source: 
 }
 
 /**
- * Framework integration check that a source with a due obligation belongs to
- * the deck. Checks registration only; does not load or claim the source.
- * Deck authors register obligations with `DeckSpec.dueSources` instead.
+ * Check due-source registration before serving source data outside
+ * {@link mountDeck}. A host that supplies data itself, such as
+ * `@liquideck/testing`, calls this before installing initial or later data.
+ * A kept source with `due` must be the same source object listed in the
+ * deck's {@link DeckSpec.dueSources}; other sources need no registration.
+ * Checks membership only: does not load data, claim a source name or
+ * validate the rest of the list.
  *
- * @param deck - The deck whose framework adapter encounters the source.
- * @param source - The source being served, read or changed.
- * @throws Error when a due source is absent from the deck's dueSources.
+ * @param deck - The deck whose host is serving the data.
+ * @param source - The source whose data the host is about to serve.
+ * @throws Error naming the source and saying it has due work but is not
+ * listed in the deck's `dueSources`, when that registration is absent.
+ * @throws TypeError when the deck was not made by `defineDeck`, or the
+ * source was not made by `defineSource`, `defineFeed` or `defineKeptSource`.
  *
  * @public
  */

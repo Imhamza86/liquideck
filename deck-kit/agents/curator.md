@@ -102,12 +102,9 @@ Keep a promised end beside its kept source with pure `due(data)` and
 `perform(now)`. Hand the designer every due source to list in `dueSources`,
 including invisible and closed-content sources; adding `due` is a two-file
 change. A start records its end and finishes. An `after` belongs only to its
-live run. Test start settlement, late restart, no-op/restart and registration.
+live run. Test start settlement and late restart. Give the designer the saved
+records for its registration test; the designer owns that test with `src/deck.ts`.
 
-Choose when the record is consumed. An expectation-time marker suits
-repeat-sensitive optional feedback, accepting loss after abort or a dropped
-follow-on. Required idempotent undo should acknowledge after all required work
-succeeds, accepting replay when acknowledgement fails. Due bodies currently
-refuse kept writes, so do not claim post-success kept acknowledgement is
-available. A declared acknowledgement follow-on can be dropped on detach.
-Read the model's obligation limits before promising required multi-step undo.
+Choose consumption with the model's
+[Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
+rule, and hand back any limit it places on the required work.

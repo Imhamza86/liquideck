@@ -332,7 +332,8 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * Pure work owed by this data, or `undefined` for none. List this source
    * in {@link DeckSpec.dueSources}, including when no control reads it.
    * Loaded records may admit work late, after ordinary input and reactions.
-   * Busy groups and loading data wait without reserving input order;
+   * An unsettled run or waiting press in a selected action's exclusive group,
+   * or loading required data, delays admission without reserving input order.
    * `perform` is evaluated afresh when admission becomes possible.
    *
    * A source and scheduled millisecond identify one attempt in this mount.
@@ -340,18 +341,46 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * waiting or an unavailable required read does not. Recovery makes a fresh
    * admission check eligible. A new mount derives work only from its loaded record,
    * so unchanged owed work can run again. There is no automatic retry or
-   * exactly-once external completion. Due action bodies currently cannot
-   * write kept data. Expected changes may change this source or ordinary kept
+   * exactly-once external completion. A due action body's `write` rejects
+   * with an Error, `Due action bodies cannot write kept data in this build.`,
+   * and logs a dropped write without changing the data. An uncaught
+   * rejection fails the run. Expected changes may change this source or ordinary kept
    * data; targeting another source in `dueSources` refuses the entire set.
    * Ordinary failure take-back still works. Retiring or stopping discards
    * unstarted reached work, but future descriptions produce no missed-work
    * diagnostic; the next mount derives them from its loaded record.
+   *
+   * If `due` throws or returns a malformed description, the deck logs
+   * `<source>: what is due could not be worked out: <why>` once per data
+   * version and reason, and admits no work from that description. Later
+   * data can correct it. A throwing `perform` or refused effects instead
+   * logs a not-performed reason and consumes the source/moment's attempt.
+   * These failures do not throw to the caller of `mountDeck`.
    *
    * Annotate the return `DueWork | undefined` when its actions expect this
    * source, to break the source/action inference cycle.
    *
    * @param data - Current kept data, including expected changes.
    * @returns The current obligation, or no work.
+   *
+   * @example
+   * ```ts
+   * const reminder = defineKeptSource({
+   *   name: "reminder",
+   *   shape: { "at?": "date" },
+   *   initial: { at: undefined },
+   *   due: ({ at }) => at === undefined ? undefined : {
+   *     at,
+   *     perform: now => now.getTime() - at.getTime() <= 1000
+   *       ? showPage("rest") : undefined,
+   *   },
+   * });
+   * const deck = defineDeck({
+   *   device: STREAM_DECK_PLUS_XL,
+   *   pages: [page("home", []), page("rest", [])],
+   *   dueSources: [reminder],
+   * });
+   * ```
    */
   due?(data: DataOf<Shape>): DueWork | undefined;
 }
@@ -364,12 +393,20 @@ export interface KeptSourceSpec<Shape extends DataShape> {
  * @public
  */
 export interface DueWork {
-  /** A finite Date, snapped forward to the beat unless made with {@link exact}. */
+  /**
+   * The moment the work is owed: a valid Date, compared at the beat at or
+   * after it ({@link BEAT_MS}, 125 ms), unless made with {@link exact}.
+   * An invalid Date prevents admission from this description and logs
+   * `<source>: what is due could not be worked out: its moment is an invalid Date`
+   * once per data version and reason; it does not throw from `mountDeck`.
+   * Later data can supply a valid moment.
+   */
   readonly at: Date;
   /**
    * Purely select effects using the current deck beat, including the endpoint
    * of a clock jump. May be called repeatedly while waiting; no selected set
-   * is retained until its first admission. The method retains its receiver.
+   * is retained until its first admission. Returns effects without executing
+   * them; `this` is the `DueWork` object returned by `due`.
    * Once begun, parts run once, in order. Exclusive actions in that set
    * supersede their earlier siblings as ordinary actions do. A press may
    * supersede due work; due work waits for external exclusive executions.

@@ -3,9 +3,12 @@
 **Design, 2026-11-12; C1 API reviewed 2026-11-16.** This answers #359,
 including on-time performance: #353 closed unmerged, and `KeptSourceSpec.due`
 is absent at the frozen base `d4fa280`. C1 now uses the
-[reviewed authoring API](#8-proposed-public-api) for discovery and admission.
+[reviewed authoring API](#8-public-api-and-later-write-contract) for discovery and admission.
 The remaining [implementation slices](#9-implementation-slices), especially
 body writes and complete external-change scopes, retain their stated boundaries.
+C1 proves software-path detach and final stop. Whether plugin restart or
+reinstall requests final stop before process loss remains unobserved; no
+final-stop diagnostic is promised for those device events until D records it.
 
 **Due work may wait, but waiting owns no place in input order.** Descriptions,
 data waits, continuations and waiting due writes reserve no source, group or
@@ -566,7 +569,12 @@ moment before admission; cached observations keep their original read times.
 A never-begun due piece is a reached moment whose first effect has not been
 admitted. It logs `this build detached before it began` and consumes nothing.
 A future description is not a missed piece: detach or stop emits no not-performed
-line for it, and the successor derives that obligation from its loaded record. Parked writes reject before application and cannot awaken later. An
+line for it, and the successor derives that obligation from its loaded record.
+The retirement clock bounds that decision: a future moment passing during grace
+does not become missed work for the detached build at final stop. Without prior
+retirement, stop compares the moment with its own clock.
+
+Parked writes reject before application and cannot awaken later. An
 already-dispatched body may apply its write during grace only if it
 need not park, and no later than file release or the retirement deadline.
 Follow-ons and resolved effects never acquire authority from that exception.
@@ -968,6 +976,7 @@ substitute for an attributed own write and can make the piece stale.
 | False partial work / 11          | A begins, B is refused, A then fails: B's line predicts nothing about A's ownership; A later reports observed field restoration and persistence. Repeat with A already worked and B externally superseded.                                                                                                                                                                                                                                |
 | Logger / 12                      | Throw on due wait/read-ready/validation/failure/detach/deadline lines and fallback. Independent reads/writes settle, later sources admit, presses start and no unhandled rejection escapes.                                                                                                                                                                                                                                               |
 | Recurrence and scopes            | Own progression derives after settlement. Already-past next recurrence logs skip and never replays on later beats of this mount; restart may admit the same record once. External snooze cancels after its whole scope. Cross-source due removal/restoration is net-compared. Conservative cross-piece rejection is tested even for an acyclic wait and logs the conflict.                                                                |
+| Future at detach / stop          | Let T be 18:30; mount {endsAt: T, ended: false} at T-500 ms. Retire or stop before T: no action, marker write or not-performed line. A successor mounted before T wakes for one end at T. Also retire at T-500 ms, advance to T+500 ms during grace, repeat retirement and stop: still no missed-work line; a successor loading the record at T+500 ms performs one late end. Mounted-deck tests cover these boundaries.                  |
 | Validation and memory            | Null, invalid/non-Date, non-function and throwing due descriptions deduplicate and heal. Preserve `this`. Waiting plans do not consume attempts; terminal planning failures do. Late undefined/empty logs selected-no-effects once, later beats are quiet, each restart from unchanged data logs once again. No repeats after admitted failure take-back, replug or backward advance; distinct earlier unattempted moments stay eligible. |
 | Downstream reactions             | Open warmLights; due ends focus; ordinary cool-light reaction may supersede the press. Late restart then end is an entry, so an unconditional ended reaction may chime; the taught clock-guarded alternative does not.                                                                                                                                                                                                                    |
 
@@ -990,6 +999,10 @@ within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source
 | Replug while waiting / open          | At T, piece waits on an ordinary group run, or end already dispatched with E in memory       | Preserve wait/run; no repeated wait line. Resolve blocker for one end, or settle existing end with no second call.                                                                                                                                                        |
 | Plugin restart                       | Persist U at 18:29; no due admission                                                         | Restart shell through emulated app at 18:31 with same profile/files. After commit, ownership and load: one end, began-late at 18:31 in full ISO form. Persist E; second restart at 18:32 makes no call.                                                                   |
 | Reinstall                            | Persist U at 18:29; old runs gone                                                            | Replace bundle fixture, retain profile files and mount at 18:31: one late end. Starting from E instead: none. A renamed profile is a different storage identity.                                                                                                          |
+| Push: future description             | U loaded at T-500 ms; no run                                                                 | Detach at T-500 ms. No marker write or not-performed line. Stop at T+500 ms after T passed during grace: still no missed-work line. A successor loading U then admits one late end. C1 mounted-deck proof; D adds file-backed push evidence.                              |
+| Stop: future description             | U loaded at 18:29; T not reached; no run                                                     | Final stop at 18:29 emits no not-performed line and consumes no record. A new mount loading U before T wakes for one end at T; loading at 18:31 admits one late end instead. C1 mounted-deck proof; D adds file-backed stop evidence.                                     |
+| Restart: future description          | Persist U at 18:29; no due admission                                                         | D's emulated host test restarts before T and relaunches with the same files at 18:31. U stays unconsumed: one late end. Save E and restart: no call. Stop before T is quiet; abrupt loss promises no final line. Device notification remains unobserved.                  |
+| Reinstall: future description        | Persist U at 18:29; profile identity retained                                                | In D's bundle-replacement test, reinstall before T and load U at 18:31: one late end. Save E; another replacement makes no call. U is not consumed by teardown. A software stop before T is quiet; no device final-stop line is promised without observation.             |
 | Push: waiting piece                  | U at T; ordinary run prevents first admission                                                | Detach before commit at T+300 ms: log detached-before-begin and write no marker. Successor commits reaction history; its due reads wait for predecessor retirement and save drain, then admit from loaded U.                                                              |
 | Push: reaction newer read            | A none at :00; B meeting :20; detach/reply/commit :22                                        | Meeting starts :10. B compares :20 against :00 and enters once; A zero. Later :50 and 11:01:20 polls add nothing. No fresh warning; due waits for post-retirement kept reads.                                                                                             |
 | Push: reaction stale read            | B none at :25; A enters meeting :30; detach/reply then commit :32                            | Meeting begins :27. Ignore B's :25 against A's :30. B polls :55 and 11:01:25 with the same meeting: no entry. Total one, in A. Do not retimestamp B's cached item at commit.                                                                                              |
@@ -1113,20 +1126,23 @@ versioning or causal no-undo guarantee is added. Each implementation slice
 updates its own TSDoc/examples/teaching and dated instrument entry; there is no
 period where public behaviour contradicts teaching deferred to another PR.
 
-## 8. Proposed public API
+## 8. Public API and later write contract
 
-**C1 API reviewed, 2026-11-16.** The source-local callback and `dueSources`
-registration are accepted, with no alternate spellings or compatibility modes.
-The signatures below describe that authoring surface. C1 refuses all due-body
-kept writes; the later write contract remains a separate slice.
+**C1 API review, 2026-11-16.** That review accepted the source-local
+`due(data)` returning `DueWork` and the deck's `dueSources` registration,
+with no alternate spellings or compatibility modes. That acceptance covers
+the discovery and admission surface below, not the later body-write contract.
+C1 refuses all due-body kept writes.
 
-The core root exports the framework helper
-`assertDueSourceRegistration(deck, source)` for test serving, following the
-existing root-helper pattern rather than adding a published subpath. It checks private
-registration metadata without loading data or claiming a source name. Initial
-servings are all checked before the recording world changes; later serving is
-checked before healing failures or settling runs. It exposes no metadata map
-and adds no member to the deck-author or test-deck APIs.
+The core root also exports the supported registration check
+`assertDueSourceRegistration(deck, source)` for hosts that serve source data
+outside `mountDeck`, such as `@liquideck/testing`. A kept source with `due`
+must be the same source object listed in that deck's `dueSources`. A missing
+registration throws an Error naming the source and saying it has due work but
+is not listed in the deck's `dueSources`. The check neither loads data nor
+claims a source name. Initial servings are all checked before the recording
+world changes; later serving is checked before healing failures or settling
+runs. No metadata map or extra deck or test-deck object member is exposed.
 
 ```ts
 /** One kept source's obligation at one scheduled moment. */
@@ -1204,8 +1220,9 @@ The due API acceptance must cover:
 
 ## 9. Implementation slices
 
-Each row is one proposed slice with a public behavioural counterexample, after
-its stated acceptance. Do not file them before design acceptance. Every row
+Each row describes a slice with a public behavioural counterexample and its
+stated acceptance. C1 uses the API accepted by its 2026-11-16 review; later
+contracts still need their stated acceptance before implementation. Every row
 ships matching TSDoc, package changeset where needed, relevant examples and
 teaching; later teaching work is integration coverage, not permission to leave
 an intermediate contract undocumented. No hidden execution trigger is needed.
@@ -1483,8 +1500,10 @@ reopen those contracts.
    the C3-owned question above before accepting this limit. C3–E wait on it.
 
 The [hand-over contract](#hand-over-dependencies) fixes the composition for
-C1/C2 and the D/E integration evidence. It does not approve the proposed due
-public API.
+C1/C2 and the D/E integration evidence. C1's 2026-11-16 API review accepted
+the source-local `due(data)` / `DueWork` and `dueSources` discovery and admission
+surface in §8. That review does not settle the later body-write and complete
+external-change contracts; their acceptance remains with the owning slices.
 
 Limits that remain:
 

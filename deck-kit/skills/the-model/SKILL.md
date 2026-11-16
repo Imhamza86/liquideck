@@ -590,6 +590,8 @@ selects its optional chime only within a second of the scheduled end. `after`
 belongs to a live run and ends with it; a kept obligation belongs to data and is
 derived again after restart.
 
+#### Waiting and exclusive actions
+
 A waiting due plan reserves no place in input order. Ordinary presses and writes
 can overtake it. External exclusive executions, including aborted executions
 that have not settled, and waiting presses of that group delay admission. Loading
@@ -629,6 +631,8 @@ const timelyEndedChime = reaction({
 });
 ```
 
+#### Attempts and completion
+
 Admission, failure, refusal, a throwing plan and a valid empty plan each consume
 that source/moment's attempt in this mount. Waiting and an unreadable required
 source do not. After a required read recovers, fresh planning can admit the work
@@ -639,12 +643,14 @@ record. Restarting from that unchanged record selects and logs again. To consume
 optional work durably, use a data-changing action, as `endFocus` marks `ended`
 while keeping the timestamp for the elapsed display.
 
+#### Choosing when to mark completion
+
 That expectation-time marker can lose optional feedback after abort, an unsaved
 failure take-back or a detached prefix whose chime follow-on never begins. It is
 not durable completion of required undo. Required idempotent undo should mark
 completion after all required external steps succeed; a failed acknowledgement
-can replay the external work. Due action bodies currently cannot write kept
-data, so post-success kept acknowledgement needs the later write capability.
+can replay the external work. Due action bodies cannot write kept
+data, so do not promise post-success kept acknowledgement from a due body.
 Do not present `whenWorked` acknowledgement as a substitute: a push can drop it.
 Use separate obligations or externally recorded completion for independent
 required steps, and report this version's limit to the user.
@@ -654,13 +660,7 @@ An expected change to another listed due source is refused before any effect of
 that set runs. Each obligation keeps its own admission boundary. Due bodies
 still refuse all kept writes.
 
-Retirement drops reached work that has not begun and any already-waiting due
-continuations. Final stop names a continuation's predecessor and its stop,
-including each known declared follow-on of a due body still open at stop.
-Those drop lines appear once at stop; later body settlement adds no due lines.
-A moment still future at retirement emits no missed-work line even if it passes
-during grace. The successor derives it from its loaded record. Without prior
-retirement, stop uses its own clock to distinguish reached from future work.
+#### One current moment
 
 A source exposes one current moment, not a history of timers. If its own actions
 expose a next moment already reached when they settle, that recurrence is logged
@@ -669,14 +669,28 @@ not its old scheduled time; a long body can still outlast its next period. A new
 mount may attempt the skipped stored moment once. One source containing a list
 of elapsed reminders cannot promise each independent reminder in one mount.
 
-During a push, ordinary accepted work and covering saves retire before the new
-build reads kept files. Due attempts are not transferred: only the loaded record
-says what is still owed. Revision-qualified reactions may hold an older record
-through its first due check and synchronous replay; a waiting group or an open
-body does not extend that first check. The final fresh baseline can absorb a
-real press's reaction entry while its body and save still proceed. Save failure
-or the retirement deadline can leave an older record, so in-memory restoration
-and successful persistence are different evidence.
+#### Restart and push
+
+After a push, the new build waits to read kept files until the old build's
+accepted work has settled and its saves have finished, or their deadline has
+passed. The loaded record decides what the new build owes; remembering that
+an earlier build tried an action is not proof that it completed.
+
+Once the old build is detached, it starts no new due work or continuation.
+Work already dispatched may still finish during grace. At final stop, an open
+body's completion is unknown; its known follow-ons are reported as not
+performed. A future moment causes no missed-work line when the build detaches,
+even if the moment passes during grace. The new build can perform it late
+from its loaded record.
+
+A recovery of older saved data does not by itself enter a reaction. Ordinary
+input can proceed during recovery. A press can change data without a new
+reaction entry while that recovery completes; put work the press must perform
+in its own effects. Each reaction still needs its own late-feedback guard.
+If a save fails or misses the hand-over deadline, the new build can load older
+data: seeing a value restored on the old deck does
+not prove it was saved. Check the kept-data diagnostics when persistence
+matters; `MountOptions.log` in `@liquideck/core` lists their meanings.
 
 What may stay UI state is what costs nothing to lose: a mode the deck is
 in, which key is armed, which list is open, a length chosen before a start.

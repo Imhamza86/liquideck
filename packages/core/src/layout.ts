@@ -192,12 +192,17 @@ export interface DeckSpec {
   readonly reactions?: readonly Reaction[];
   /**
    * Every kept source with `due` belonging to this deck. All entries load at
-   * mount, including invisible sources and closed content. Duplicate objects
-   * or names, non-kept sources and entries without `due` are refused before
-   * any entry loads. Encountering an unlisted due source refuses that operation
-   * before changing data. An entirely unseen omission cannot be detected;
+   * mount, including invisible sources and closed content. `mountDeck` checks
+   * the whole list before loading any entry. A mounted read or change that
+   * encounters an unlisted due source throws an Error before changing data.
+   * An entirely unseen omission cannot be detected;
    * test registration and restart data when adding an obligation.
-   * Ordinary kept sources need no list and remain lazy. Left out, none.
+   * Defaults to no sources. Ordinary kept sources need no list and load lazily.
+   * See {@link KeptSourceSpec.due} for a source and its deck registration.
+   *
+   * @throws Error from `mountDeck` for duplicate source objects or names.
+   * @throws TypeError from `mountDeck` for an entry that is not a kept
+   * source with `due`.
    */
   readonly dueSources?: readonly KeptSource<unknown>[];
   /**

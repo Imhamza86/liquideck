@@ -87,14 +87,15 @@ What you built and in which files, with the push exit code and message for an in
 
 List every curator-provided due source in `src/deck.ts`'s `dueSources`, including
 sources hidden behind closed content or read by no control. Adding a due
-callback and listing its source are one change. Test restart data and the
-conditional container, dial and strip paths that could reveal an omission.
+callback and listing its source are one change. You own the registration test:
+use the curator's saved records to test restart data and the conditional
+container, dial and strip paths that could reveal an omission.
 
-Due work may wait without holding a press. Same-group actions in one admitted
-set still supersede their earlier siblings; use separate groups for overlap or
-`whenWorked` for sequencing. Due-caused reactions retain ordinary supersession
-and need their own late-feedback guard. A successful prefix cannot promise its
-follow-on across a push: detach drops new continuations. Explain that optional
-feedback may accept this loss; required undo needs completion recorded after
-all required steps, separate obligations or independent step markers. Due-body
-kept writes are currently refused, so report that capability limit explicitly.
+Due work may wait without holding a press. Give feedback reactions their own
+late-feedback guard; a source's guard does not restrict those reactions.
+When the design needs overlap or sequencing between actions, relay that need
+to the curator through the orchestrating agent; action groups and follow-ons
+belong to the curator. Read the model's
+[Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
+rule before promising required undo, and relay an unmet requirement rather
+than changing the curator's sources or actions.

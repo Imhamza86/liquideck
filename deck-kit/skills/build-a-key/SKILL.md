@@ -777,43 +777,32 @@ user is not told about them; the project is.
 For an owed end, the start writes its moment and finishes. Register its source
 in `dueSources` even when it is invisible or behind closed content. A restart
 with an old record must still select a late ending; guard optional feedback in
-pure `perform(now)` using the current beat, not the old time. The executable
-checks are in [focus-due.test.ts](../../examples/test/focus-due.test.ts).
+pure `perform(now)` using the current beat, not the old time.
 
-On the test deck, actions are recorded and no body runs. After tap/start, call
-`await live.workRun(startFocus)` before advancing to the end. Keep a separate
-case where the start stays open: due work waits for its exclusive group, while
-ordinary input can still proceed. At the end, inspect `fired`, work `endFocus`,
-then inspect its selected chime follow-on. Jump late and restart past the moment;
-the ending still appears, and working it must not reveal an old chime. These
-prove selection and declared follow-ons, not execution of the chime body.
+On the test deck, actions are recorded and no body runs. The focus start stays
+open until the test calls `await live.workRun(startFocus)`, even though its
+actual body returns immediately. These checks are all executable in
+[focus-due.test.ts](../../examples/test/focus-due.test.ts):
 
-Also test an empty late selection: one selected-no-effects line, no action and
-an unchanged record. Start a new test deck from that record and expect one line
-again. An expected data change can consume optional feedback at admission;
-due bodies cannot write kept data in this version. Required post-success
-acknowledgement and its body helper need separate coverage once available.
-An unstarted acknowledgement follow-on can be dropped across a push.
+- Settle the start with `workRun(startFocus)`, then `advance` to its end.
+  Inspect `fired` for `endFocus`, work that run, then expect its selected
+  `chime` follow-on. This proves selection and sequencing, not sound playback.
+- Leave the start open at the end and expect no ending yet. Work the start at
+  that moment; one end appears, with a chime only after the end works.
+- Leave the start open beyond its end and expect no ending. Tap the page key:
+  it must change page while the ending still waits. Work the start and expect
+  exactly one late end. Work that end and advance again: no old chime or
+  duplicate ending appears.
+- Start a test deck with `serving(focus, …)` containing a past `endsAt`.
+  Expect a late end immediately; working it must reveal no old chime.
+  This models the record loaded at restart, without restarting the plugin.
+- Compare the unconditional ended-marker reaction with the alternative that
+  checks its own clock. The source's late choice does not restrict an ordinary
+  reaction: the unconditional one chimes after a late end; the guarded one does
+  not.
 
-When another source loads slowly, snooze the obligation with ordinary input,
-settle the snooze and release the load. The old ending must not fire from a
-cached callback. Tests for conditional container, dial and strip reads catch
-registration omissions that a default page cannot encounter. For recurrence,
-derive the next time from the admission's `now`; test the already-past next
-moment's one-mount skip and its possible late attempt after restart.
-
-Keep a separate late-release case: leave `startFocus` open beyond its end,
-assert no ending, then work the start and expect exactly one late ending.
-Working that ending must reveal no old chime. Also compare an unconditional
-ended-marker reaction after a late end with a reaction whose read guards its
-own clock. The source's late feedback choice does not restrict an ordinary
-reaction; the executable comparison is in
-[focus-due.test.ts](../../examples/test/focus-due.test.ts).
-
-A failed required read leaves the attempt eligible for recovery. Test denial,
-replug and successful recovery, then one late action. Expected changes may
-change the obligation's own source or ordinary data, but another listed due
-source refuses the entire set. At retirement or stop, test a waiting reached
-piece separately from a future record; only the reached piece gets a
-not-performed diagnostic. A waiting continuation's final-stop line names its
-predecessor's stop, while retirement uses the detached-before-continuation line.
+For consumption choices and their limits, read
+[Choosing when to mark completion](../the-model/SKILL.md#choosing-when-to-mark-completion).
+The test deck cannot control kept-load delivery or denial, retire a build or
+stop it. Those lifecycle and storage checks belong to the framework's mounted
+deck and plugin tests; do not invent test-deck methods for them.
