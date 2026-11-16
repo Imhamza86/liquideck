@@ -515,7 +515,14 @@ From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
 
 ```ts
 /** The timer's record, kept by the deck. A stopped timer is where it starts. */
-export const focus = defineKeptSource({ name: "focus", shape: record, initial: { endsAt: undefined, pausedLeftMs: undefined } });
+export const focus = defineKeptSource({
+  name: "focus", shape: record, initial: { endsAt: undefined, pausedLeftMs: undefined, ended: undefined },
+  due: ({ endsAt, ended }): DueWork | undefined => endsAt === undefined || ended === true ? undefined : {
+    at: endsAt,
+    // The end is still meaningful late; the optional sound is not.
+    perform: now => endFocus().whenWorked(now.getTime() - endsAt.getTime() <= 1000 ? chime() : undefined),
+  },
+});
 ```
 
 The actions write it through their expected changes:
@@ -532,26 +539,165 @@ export const { chime } = defineActions({
   }),
 });
 
-export const { startFocus, pauseFocus, resetFocus } = defineActions(
+export const { startFocus, pauseFocus, resetFocus, endFocus } = defineActions(
   { exclusive: true },
   {
-    /** Start, or resume, until `endsAt`; at the end, chime. The press keeps the end time; the run only waits for it. */
-    startFocus: action(
-      async ({ endsAt }: { readonly endsAt: Date }, { now, after }) => {
-        await after(endsAt.getTime() - now.getTime());
-        return chime();
-      },
-      { expect: ({ endsAt }) => expectRecord({ endsAt, pausedLeftMs: undefined }) },
-    ),
+    /** Record a start and finish; the kept obligation, rather than this run, owns its end. */
+    startFocus: action((_timer: { readonly endsAt: Date }) => undefined, {
+      expect: ({ endsAt }) => expectRecord({ endsAt, pausedLeftMs: undefined, ended: undefined }),
+    }),
+    /** Consume optional feedback at dispatch while retaining the end for the elapsed display. */
+    endFocus: action(() => undefined, {
+      expect: () => focus.patch(timer => ({ ...timer, ended: true })),
+    }),
     pauseFocus: action((_left: number) => undefined, {
-      expect: (left) => expectRecord({ endsAt: undefined, pausedLeftMs: left }),
+      expect: (left) => expectRecord({ endsAt: undefined, pausedLeftMs: left, ended: undefined }),
     }),
     resetFocus: action(() => undefined, {
-      expect: () => expectRecord({ endsAt: undefined, pausedLeftMs: undefined }),
+      expect: () => expectRecord({ endsAt: undefined, pausedLeftMs: undefined, ended: undefined }),
     }),
   },
 );
 ```
+
+### Work owed by kept data
+
+The start records the moment and finishes. `due(data)` describes what the record
+owes, and `perform(now)` chooses its effects. Both callbacks are pure: planning
+may repeat while a group or another source is unavailable. Do not call an app,
+write data or change UI state from either callback. After the first part begins,
+the selected set is stable and the parts that have begun are never replayed.
+
+List every source with `due` in the deck's `dueSources`, including sources no
+control reads and sources read only inside closed content. Adding `due` requires
+adding the source to that list in the same change.
+
+From [`src/deck.ts`](../../examples/src/deck.ts):
+
+```ts
+  dueSources: [focus],
+```
+
+Every entry loads at mount. Ordinary kept sources stay lazy and need no list.
+An encountered unlisted due source is refused, but a wholly unseen omission
+cannot be detected. Exercise conditional reads, hidden pages, containers, dials
+and strip controls, and restart from saved data in the registration test.
+
+Future moments wake the deck. Equal or past moments become ready after the
+current event; a clock jump selects at its endpoint. A loaded old end runs late,
+logged, with the current beat as `now`. The example still ends that timer but
+selects its optional chime only within a second of the scheduled end. `after`
+belongs to a live run and ends with it; a kept obligation belongs to data and is
+derived again after restart.
+
+#### Waiting and exclusive actions
+
+A waiting due plan reserves no place in input order, so ordinary presses and
+writes can overtake it. An external action in the same exclusive group delays
+admission until it settles, even if it has been aborted. A waiting press in that group
+also delays admission.
+
+If expected data is still loading, the whole initial set waits, including
+messages and pages. An unfinished external change holds the due check until its
+accepted runs and writes settle; intermediate writes do not cancel the moment.
+If an external writer never settles, due work can wait indefinitely.
+
+Exclusive has one meaning: a later admitted action in the same group supersedes
+its earlier sibling, even in one due set. Use separate groups for overlap and
+`whenWorked` for sequencing. Due-caused reactions are ordinary input: a reaction
+can still supersede a press. Give feedback reactions their own late guard;
+a guard in `perform(now)` does not guard the reactions it causes.
+The executable comparison is in
+[focus-due.test.ts](../../examples/test/focus-due.test.ts). An unconditional
+completed-marker reaction chimes after a late end; the alternative reads the
+clock and the timer's own end before entering.
+
+From [`test/focus-due.test.ts`](../../examples/test/focus-due.test.ts):
+
+```ts
+/** A completed marker is an entry even when the source's due plan omitted old feedback. */
+const unconditionalEndedChime = reaction({
+  name: "ended chime",
+  read: view => view.data(focus).value?.ended === true ? "ended" : undefined,
+  enter: chime(),
+});
+
+/** Optional feedback guards its own entry with the same clock used by due selection. */
+const timelyEndedChime = reaction({
+  name: "timely ended chime",
+  read: view => {
+    const timer = view.data(focus).value;
+    return timer?.ended === true && timer.endsAt !== undefined && view.now.getTime() - timer.endsAt.getTime() <= 1000 ? "ended" : undefined;
+  },
+  enter: chime(),
+});
+```
+
+#### Attempts and completion
+
+Admission, failure, refusal, a throwing plan and a valid empty plan each consume
+that source/moment's attempt in this mount. Waiting and an unreadable required
+source do not. After a required read recovers, fresh planning can admit the work
+late. The failed read has its own not-performed reason, not an invalid-effects
+refusal. Returning
+`undefined` or `[]` logs once that no effects were selected; it does not consume
+the stored record. Restarting from that unchanged record selects and logs again. To consume
+optional work durably, use a data-changing action, as `endFocus` marks `ended`
+while keeping the timestamp for the elapsed display.
+
+#### Choosing when to mark completion
+
+That expectation-time marker can lose optional feedback after abort, an unsaved
+failure take-back or a push after the end begins but before its chime follow-on begins. It is
+not durable completion of a required action that reverses an earlier change.
+Such an action, if safe to repeat, should mark completion after all required
+external steps succeed; a failed acknowledgement
+can replay the external work. Due action bodies cannot write kept
+data, so do not promise post-success kept acknowledgement from a due body.
+Do not present `whenWorked` acknowledgement as a substitute: a push can drop it.
+Use separate obligations or externally recorded completion for independent
+required steps, and report this version's limit to the user.
+
+A due piece's expected changes may change its own source or ordinary kept data.
+An expected change to another listed due source is refused before any effect of
+that set runs. Each obligation keeps its own admission boundary. Due bodies
+still refuse all kept writes.
+
+#### One current moment
+
+A source exposes one current moment, not a history of timers. If its own actions
+expose a next moment already reached when they settle, that recurrence is logged
+and skipped for this mount. Derive future recurrence from the admission's `now`,
+not its old scheduled time; a long body can still outlast its next period. A new
+mount may attempt the skipped stored moment once. One source containing a list
+of elapsed reminders cannot promise each independent reminder in one mount.
+
+#### Restart and push
+
+After a push, the new build waits to read kept files until the old build's
+accepted work has settled and its saves have finished, or their deadline has
+passed. The loaded record decides what the new build owes; remembering that
+an earlier build tried an action is not proof that it completed.
+
+After the new build takes over, the old build starts no new due work or
+follow-on. Work it already started may finish while the old build is retiring.
+At final stop, an open body's completion is unknown; its known follow-ons are
+logged as not performed.
+
+A future moment produces no missed-work line when the old build is replaced,
+even if that moment passes while it retires. The new build can perform it late
+from its loaded record.
+
+When a new build loads an older saved record, that load alone does not enter a
+reaction. Ordinary input can proceed while the new build reconciles that data.
+A press can change data without a new reaction entry during that reconciliation;
+put work the press must perform in its own effects. Each reaction still needs
+its own late-feedback guard.
+
+If a save fails or does not finish before the old build must release its files,
+the new build can load older data. Seeing a value restored on the old deck does
+not prove it was saved. Check the kept-data diagnostics when persistence
+matters; `MountOptions.log` in `@liquideck/core` lists their meanings.
 
 What may stay UI state is what costs nothing to lose: a mode the deck is
 in, which key is armed, which list is open, a length chosen before a start.
@@ -611,7 +757,7 @@ replug, because it has no past to fetch. A shape names each field's kind;
 `oneOf(...)` is a closed set of strings, so a status read from the world is
 typed as its values and a table keyed by it needs no cast.
 
-**A kept source** is `defineKeptSource({ name, shape, initial })`, for world
+**A kept source** is `defineKeptSource({ name, shape, initial, due? })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
 secrets. The deck saves its data as JSON and reads it back, rebuilding
 Dates. Use plain object literals, lists of records, scalar values and Dates

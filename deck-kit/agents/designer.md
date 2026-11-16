@@ -82,3 +82,20 @@ The authoring API is the declaration files `@liquideck/core` ships, with a doc c
 ## What you hand back
 
 What you built and in which files, with the push exit code and message for an installed deck or the first-install handoff; every place the build differs from the ask, read back from your own notes before you hand back, each with its reason; where each piece of UI state is made and why there; what the user will be asked to allow, in the curator's words; what the design cannot do and why; and every line you wrote to satisfy the framework rather than the design. The orchestrating agent tells the user; `${CLAUDE_PLUGIN_ROOT}/skills/tell-the-user/SKILL.md` says how.
+
+## Registering and showing owed work
+
+List every curator-provided due source in `src/deck.ts`'s `dueSources`, including
+sources hidden behind closed content or read by no control. Adding a due
+callback and listing its source are one change. You own the registration test:
+use the curator's saved records to test restart data and the conditional
+container, dial and strip paths that could reveal an omission.
+
+Due work may wait without holding a press. Give feedback reactions their own
+late-feedback guard; a source's guard does not restrict those reactions.
+When the design needs overlap or sequencing between actions, relay that need
+to the curator through the orchestrating agent; action groups and follow-ons
+belong to the curator. Read the model's
+[Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
+rule before promising required undo, and relay an unmet requirement rather
+than changing the curator's sources or actions.

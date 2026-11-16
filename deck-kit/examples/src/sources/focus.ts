@@ -6,25 +6,33 @@
  * that show it read the same data, so they cannot disagree, and a restart
  * finds the timer where it was.
  *
- * The three actions are one exclusive group: a pause or a reset aborts the
- * start's wait for the end, so the chime comes only from a timer that ran
- * out. The wait is the run that started the timer, and a restart ends it,
- * so a timer started before one still shows its end and counts down, but
- * does not chime.
+ * Starting records the end and finishes. The source owes the ending,
+ * independently of that run. Its due plan chooses optional feedback only
+ * near the end; a timer loaded late is consumed without an old chime.
+ * Start, pause, reset and end share exclusivity so an admitted change
+ * supersedes another. The consumed marker is written at end admission:
+ * optional feedback can be lost across detach, not replayed as required undo.
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { action, defineActions, defineKeptSource, type DataOf } from "@liquideck/core";
+import { action, defineActions, defineKeptSource, type DataOf, type DueWork } from "@liquideck/core";
 
 const run = promisify(execFile);
 
-const record = { "endsAt?": "date", "pausedLeftMs?": "integer" } as const;
+const record = { "endsAt?": "date", "pausedLeftMs?": "integer", "ended?": "boolean" } as const;
 
 /** The timer's record: when a running timer ends, or how long a paused one has left. Neither is a stopped timer. */
 export type FocusRecord = DataOf<typeof record>;
 
 /** The timer's record, kept by the deck. A stopped timer is where it starts. */
-export const focus = defineKeptSource({ name: "focus", shape: record, initial: { endsAt: undefined, pausedLeftMs: undefined } });
+export const focus = defineKeptSource({
+  name: "focus", shape: record, initial: { endsAt: undefined, pausedLeftMs: undefined, ended: undefined },
+  due: ({ endsAt, ended }): DueWork | undefined => endsAt === undefined || ended === true ? undefined : {
+    at: endsAt,
+    // The end is still meaningful late; the optional sound is not.
+    perform: now => endFocus().whenWorked(now.getTime() - endsAt.getTime() <= 1000 ? chime() : undefined),
+  },
+});
 
 /** What the timer is doing at a moment. Done lasts 30 s after the end. */
 export type FocusStatus = "stopped" | "running" | "paused" | "done";
@@ -52,22 +60,22 @@ export const { chime } = defineActions({
   }),
 });
 
-export const { startFocus, pauseFocus, resetFocus } = defineActions(
+export const { startFocus, pauseFocus, resetFocus, endFocus } = defineActions(
   { exclusive: true },
   {
-    /** Start, or resume, until `endsAt`; at the end, chime. The press keeps the end time; the run only waits for it. */
-    startFocus: action(
-      async ({ endsAt }: { readonly endsAt: Date }, { now, after }) => {
-        await after(endsAt.getTime() - now.getTime());
-        return chime();
-      },
-      { expect: ({ endsAt }) => expectRecord({ endsAt, pausedLeftMs: undefined }) },
-    ),
+    /** Record a start and finish; the kept obligation, rather than this run, owns its end. */
+    startFocus: action((_timer: { readonly endsAt: Date }) => undefined, {
+      expect: ({ endsAt }) => expectRecord({ endsAt, pausedLeftMs: undefined, ended: undefined }),
+    }),
+    /** Consume optional feedback at dispatch while retaining the end for the elapsed display. */
+    endFocus: action(() => undefined, {
+      expect: () => focus.patch(timer => ({ ...timer, ended: true })),
+    }),
     pauseFocus: action((_left: number) => undefined, {
-      expect: (left) => expectRecord({ endsAt: undefined, pausedLeftMs: left }),
+      expect: (left) => expectRecord({ endsAt: undefined, pausedLeftMs: left, ended: undefined }),
     }),
     resetFocus: action(() => undefined, {
-      expect: () => expectRecord({ endsAt: undefined, pausedLeftMs: undefined }),
+      expect: () => expectRecord({ endsAt: undefined, pausedLeftMs: undefined, ended: undefined }),
     }),
   },
 );

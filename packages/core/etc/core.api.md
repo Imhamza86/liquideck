@@ -72,6 +72,9 @@ export interface Area {
 }
 
 // @public
+export function assertDueSourceRegistration(deck: Deck, source: Source<unknown>): void;
+
+// @public
 export function at(row: number, column: number, control: Key | Container): Placement;
 
 // @public
@@ -174,6 +177,7 @@ export interface DeckDescription {
 export interface DeckSpec {
     readonly device: typeof STREAM_DECK_PLUS_XL;
     readonly dials?: Partial<Record<DialNumber, Dial>>;
+    readonly dueSources?: readonly KeptSource<unknown>[];
     readonly pages: readonly Page[];
     readonly reactions?: readonly Reaction[];
     start?(now: Date): string;
@@ -260,6 +264,12 @@ export function dim(tree: Node, factor: number): Node;
 // @public
 export interface Do {
     readonly kind: "do";
+}
+
+// @public
+export interface DueWork {
+    readonly at: Date;
+    perform(now: Date): Effects;
 }
 
 // @public
@@ -428,6 +438,7 @@ export interface KeptSource<Data> extends Source<Data> {
 
 // @public
 export interface KeptSourceSpec<Shape extends DataShape> {
+    due?(data: DataOf<Shape>): DueWork | undefined;
     readonly initial: DataOf<Shape>;
     readonly name: string;
     readonly shape: Shape;

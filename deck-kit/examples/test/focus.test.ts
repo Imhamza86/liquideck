@@ -48,19 +48,19 @@ describe("the focus timer", () => {
     await live.replug();
     await live.advance(60_000);
     expect(live.key(0, 3).texts).toContain("24:00");
-    expect((await live.read(focus)).value).toEqual({ endsAt: new Date("2026-11-02T11:05"), pausedLeftMs: undefined });
+    expect((await live.read(focus)).value).toEqual({ endsAt: new Date("2026-11-02T11:05"), pausedLeftMs: undefined, ended: undefined });
   });
 
   test("keeps the end time of a timer that was running before a restart", async () => {
     const endsAt = new Date("2026-11-02T11:00");
-    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined, ended: undefined })] });
 
     expect(restarted.key(0, 3).texts).toContain("20:00");
     expect(restarted.dial(6).texts).toEqual(["focus 20:00"]);
   });
 
   test("keeps a paused timer's time left across a restart", async () => {
-    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt: undefined, pausedLeftMs: 600_000 })] });
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt: undefined, pausedLeftMs: 600_000, ended: undefined })] });
 
     expect(restarted.key(0, 3).texts).toContain("10:00");
   });
@@ -71,12 +71,12 @@ describe("the focus timer", () => {
   // expected change, and the test would not see it.
   test("resets a kept timer on a hold: the record clears and the key reads the set length", async () => {
     const endsAt = new Date("2026-11-02T11:00");
-    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined, ended: undefined })] });
     expect(restarted.key(0, 3).texts).toContain("20:00");
 
     await restarted.key(0, 3).hold();
     expect(restarted.fired).toEqual([{ action: "resetFocus" }]);
-    expect((await restarted.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect((await restarted.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined, ended: undefined });
     expect(restarted.key(0, 3).texts).toContain("25:00");
     expect(restarted.dial(6).texts).toEqual(["focus 25:00"]);
   });
@@ -84,7 +84,7 @@ describe("the focus timer", () => {
   test("starts stopped when nothing has been kept: a stopped timer is where it starts", async () => {
     const fresh = await startDeck(deck, { at: MORNING });
 
-    expect((await fresh.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect((await fresh.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined, ended: undefined });
     expect(fresh.key(0, 3).texts).toContain("25:00");
     expect(fresh.dial(6).texts).toEqual(["focus 25:00"]);
   });
@@ -93,7 +93,7 @@ describe("the focus timer", () => {
     await live.key(0, 3).tap();
     await live.failRun(startFocus, "the chime could not be scheduled");
 
-    expect((await live.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
+    expect((await live.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined, ended: undefined });
     expect(live.key(0, 3).texts).toContain("25:00");
   });
 

@@ -284,3 +284,13 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
   const source = await readFile(new URL("../../deck-kit/examples/test/account.test.tsx", import.meta.url), "utf8");
   expect(markdown).toContain(source.slice(source.indexOf('it("distinguishes waiting')).trim());
 });
+
+describe("kept obligations", () => {
+  it("teaches registration, fresh late selection, explicit start settlement and current body-write refusal", async () => {
+    const model = await prose("deck-kit/skills/the-model/SKILL.md");
+    const build = await prose("deck-kit/skills/build-a-key/SKILL.md");
+    expect(model).toContain("dueSources"); expect(model).toMatch(/perform\(now\).{0,300}pure/i);
+    expect(model).toMatch(/due.{0,80}bodies.{0,100}cannot write/i);
+    expect(build).toContain("workRun(startFocus)"); expect(build).toMatch(/restart.{0,180}late/i);
+  });
+});

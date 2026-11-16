@@ -361,6 +361,7 @@ import { nightKey } from "./keys/night.js";
 import { goTo } from "./keys/pages.js";
 import { ring } from "./keys/rings.js";
 import { toast } from "./keys/toast.js";
+import { focus } from "./sources/focus.js";
 import { style } from "./style.js";
 
 const work = page("work", [
@@ -374,6 +375,7 @@ const tasks = page("tasks", [perColumn, at(3, 8, goTo("work"))]);
 export default defineDeck({
   device: STREAM_DECK_PLUS_XL,
   pages: [work, tasks],
+  dueSources: [focus],
   dials: { 6: focusDial },
   strip: toast,
   style,
@@ -430,7 +432,7 @@ export const test = base.extend<{ live: TestDeck }>({
   // Vitest reads the fixtures a function wants from its first argument's pattern, so it must be a pattern, even an empty one.
   // eslint-disable-next-line no-empty-pattern
   live: async ({}, use) => {
-    await use(await startDeck(deck, { at: MORNING, data: [serving(omnifocus, LISTS), serving(focus, { endsAt: undefined, pausedLeftMs: undefined })] }));
+    await use(await startDeck(deck, { at: MORNING, data: [serving(omnifocus, LISTS), serving(focus, { endsAt: undefined, pausedLeftMs: undefined, ended: undefined })] }));
   },
 });
 ```
@@ -650,7 +652,7 @@ From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
 ```ts
   test("keeps the end time of a timer that was running before a restart", async () => {
     const endsAt = new Date("2026-11-02T11:00");
-    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined, ended: undefined })] });
 
     expect(restarted.key(0, 3).texts).toContain("20:00");
     expect(restarted.dial(6).texts).toEqual(["focus 20:00"]);
@@ -769,3 +771,38 @@ Every line that exists to satisfy the framework rather than to express the
 design, and would read the same in any deck, is written as short as the API
 allows and listed in the report. Those lines are LiquiDeck's findings. The
 user is not told about them; the project is.
+
+## Checking a kept obligation
+
+For an owed end, the start writes its moment and finishes. Register its source
+in `dueSources` even when it is invisible or behind closed content. A restart
+with an old record must still select a late ending; guard optional feedback in
+pure `perform(now)` using the current beat, not the old time.
+
+On the test deck, actions are recorded and no body runs. The focus start stays
+open until the test calls `await live.workRun(startFocus)`, even though its
+actual body returns immediately. These checks are all executable in
+[focus-due.test.ts](../../examples/test/focus-due.test.ts):
+
+- Settle the start with `workRun(startFocus)`, then `advance` to its end.
+  Inspect `fired` for `endFocus`, work that run, then expect its selected
+  `chime` follow-on. This proves selection and sequencing, not sound playback.
+- Leave the start open at the end and expect no ending yet. Work the start at
+  that moment; one end appears, with a chime only after the end works.
+- Leave the start open beyond its end and expect no ending. Tap the page key:
+  it must change page while the ending still waits. Work the start and expect
+  exactly one late end. Work that end and advance again: no old chime or
+  duplicate ending appears.
+- Start a test deck with `serving(focus, …)` containing a past `endsAt`.
+  Expect a late end immediately; working it must reveal no old chime.
+  This models the record loaded at restart, without restarting the plugin.
+- Compare the unconditional ended-marker reaction with the alternative that
+  checks its own clock. The source's late choice does not restrict an ordinary
+  reaction: the unconditional one chimes after a late end; the guarded one does
+  not.
+
+For consumption choices and their limits, read
+[Choosing when to mark completion](../the-model/SKILL.md#choosing-when-to-mark-completion).
+The test deck cannot control kept-load delivery or denial, retire a build or
+stop it. Those lifecycle and storage checks belong to the framework's mounted
+deck and plugin tests; do not invent test-deck methods for them.

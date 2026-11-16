@@ -69,10 +69,10 @@ describe("the actions, performed through the deck", () => {
   test("starts the focus timer: the record reads as the start expects, and a pause replaces it", async ({ live }) => {
     const endsAt = new Date("2026-11-02T11:05");
     await live.perform(startFocus({ endsAt }));
-    expect((await live.read(focus)).value).toEqual({ endsAt, pausedLeftMs: undefined });
+    expect((await live.read(focus)).value).toEqual({ endsAt, pausedLeftMs: undefined, ended: undefined });
 
     await live.perform(pauseFocus(60_000));
-    expect((await live.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: 60_000 });
+    expect((await live.read(focus)).value).toEqual({ endsAt: undefined, pausedLeftMs: 60_000, ended: undefined });
   });
 
   test("refuses a value that is not an effect, and performs none of the list before it", async ({ live }) => {
