@@ -13,7 +13,7 @@ import { STREAM_DECK_PLUS_XL, deviceFacts } from "./device.js";
 import { makeDo } from "./actions.js";
 import type { Container, Dial, Key, StripLayer } from "./controls.js";
 import type { Style } from "./draw/style.js";
-import type { Do } from "./types.js";
+import type { Do, KeptSource } from "./types.js";
 
 /** The Stream Deck + XL's facts: a 9 × 4 grid of 144-pixel keys, six dials and a strip of six 200 × 100 slices. */
 export const DEVICE = deviceFacts(STREAM_DECK_PLUS_XL);
@@ -190,6 +190,16 @@ export interface DeckSpec {
    * twice or its `read` throws as the deck mounts.
    */
   readonly reactions?: readonly Reaction[];
+  /**
+   * Every kept source with `due` belonging to this deck. All entries load at
+   * mount, including invisible sources and closed content. Duplicate objects
+   * or names, non-kept sources and entries without `due` are refused before
+   * any entry loads. Encountering an unlisted due source refuses that operation
+   * before changing data. An entirely unseen omission cannot be detected;
+   * test registration and restart data when adding an obligation.
+   * Ordinary kept sources need no list and remain lazy. Left out, none.
+   */
+  readonly dueSources?: readonly KeptSource<unknown>[];
   /**
    * The name of the page the deck starts on, from the deck clock when it
    * mounts. Left out, the first page. `mountDeck` throws for a name no page

@@ -45,6 +45,11 @@
  *   must be plain: a class initial value, patch or write is refused.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
+ * - **Due work.** Explicitly registered kept sources describe one owed
+ *   moment. Pure planning is refreshed at admission; unavailable prerequisites
+ *   reserve no input order. Selected actions share ordinary dispatch,
+ *   expected changes and exclusive supersession, but their bodies cannot
+ *   write kept data. Attempt memory belongs only to this mount.
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
  *   until changed, until it expires, or until its container closes.
@@ -71,6 +76,7 @@ import { styleFunctions, type StyleFunctions } from "./draw/style.js";
 import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
 import { textsOf } from "./draw/texts.js";
 import type { Node } from "./draw/tree.js";
+import { assertListedDue } from "./due-registration.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { reactionDefinition, type ReactionSpec } from "./reaction.js";
 import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
@@ -78,7 +84,7 @@ import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
 import { schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
-import { expectedChangeInternals, sourceInternals, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
+import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
@@ -110,7 +116,7 @@ export interface MountOptions {
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
   /**
-   * Whether reactions may enter from mount. Defaults to true. Set false
+   * Whether reactions and due work may enter from mount. Defaults to true. Set false
    * while preparing a replacement, then call {@link MountedDeck.commit}.
    *
    * An uncommitted deck fetches sources, connects feeds, moves its clock
@@ -224,6 +230,62 @@ export interface MountOptions {
    * - requested effects admitted before commitment:
    *   `the run of <action>: performing requested effects while the deck is uncommitted`,
    *   or the same message under `the follow-on of <action>`.
+   *
+   * - due work waiting, once per source, scheduled moment and reason:
+   *   `<source>: what was due at <at> is waiting: <why>`,
+   *   or `<source>: what was due at <at>: <part> is waiting: <why>`;
+   *   reasons identify a busy exclusive group, a waiting press of that group,
+   *   loading kept data, or an unsettled external change of a named source;
+   * - late dispatch, which does not claim successful completion:
+   *   `<source>: what was due at <at>: <action> began late, at <now>`;
+   * - terminal refusal or cancellation, naming a part when applicable:
+   *   `<source>: what was due at <at> was not performed: <why>`,
+   *   or `<source>: what was due at <at>: <part> was not performed: <why>`;
+   *   reasons include invalid effects, a throwing perform,
+   *   a moved or removed moment after an external change settles, detach,
+   *   stop, external supersession, already-attempted suppression and a
+   *   next recurring moment that is not in the future. A cross-source
+   *   expectation uses `its effects were refused: <name> is another listed due source`;
+   * - an unavailable required read, using the not-performed form without
+   *   consuming the attempt, once per piece/part and reason:
+   *   `<source>: what was due at <at> was not performed: <name> could not be read: <why>`,
+   *   or the part form above. Read recovery permits another admission check;
+   * - a known waiting continuation dropped at retirement:
+   *   `<source>: what was due at <at>: <part> was not performed: this build detached before the continuation began`;
+   *   final stop instead uses
+   *   `<source>: what was due at <at>: <part> was not performed: the remaining work was cancelled after <predecessor>'s stop`.
+   *   This stop line also names each known declared follow-on of a due body
+   *   still open at stop, once, without executing the body to discover results.
+   *   A never-begun piece receives the detached/stopped-before-begin reason
+   *   only if its moment was reached by retirement, or by stop when this
+   *   mount did not retire. Advancing through grace cannot make a formerly
+   *   future description missed work for the retired mount;
+   * - exclusive supersession within one selected set:
+   *   `<source>: what was due at <at>: <action> was superseded by <later action> in the same set`;
+   * - deliberate empty selection:
+   *   `<source>: what was due at <at> selected no effects; not repeated in this mount`;
+   * - a settled piece whose record still owes that moment:
+   *   `<source>: what was due at <at> is still due after its actions settled; not repeated in this mount`;
+   * - invalid or throwing obligation descriptions, once per data version and reason:
+   *   `<source>: what is due could not be worked out: <why>`;
+   * - due failure, alongside the ordinary failed-run line, with each expected
+   *   kept source's observed field restoration:
+   *   `<source>: what was due at <at>: <action> failed: <why>; take-back of <name>: <disposition>`;
+   *   dispositions are `all changed fields restored in memory`,
+   *   `some changed fields restored in memory`, `no changed fields restored in memory`,
+   *   or `no expected change` for the obligation's source;
+   * - a failed covering save for due take-back:
+   *   `<source>: what was due at <at>: take-back of <name> was not kept: <why>`;
+   *   restoration in memory is not a persistence-success report;
+   * - final stop with an open due execution, without automatic take-back:
+   *   `<source>: what was due at <at>: <action> was interrupted after dispatch because the deck stopped; completion is unknown`;
+   * - a throwing due logger, reported best-effort to the default error sink:
+   *   `<source>: due work reporting failed: <why>`.
+   *
+   * Due moments use scheduled ISO UTC milliseconds; part names are action
+   * names, `a message` or `showing <page>`. Lines contain no kept values.
+   * Due body writes use the ordinary dropped-write form with the reason
+   * `Due action bodies cannot write kept data in this build.`
    *
    * If the logger throws, the deck makes one best-effort report to the
    * console's error stream and continues. A failure of that stream is also
@@ -378,9 +440,13 @@ export interface MountedDeck {
    */
   commitWithoutHistory(cause: ReactionHistoryUnavailableCause): void;
   /**
-   * End automatic reaction entries permanently. Already requested runs, their
-   * returned effects and `whenWorked` follow-ons, and admitted presses keep
-   * settling until stop. Explicit input is still accepted,
+   * End automatic reaction entries and due admissions permanently. Reached
+   * due work that has not begun is cancelled; waiting due continuations are
+   * dropped with the detach reason. Obligations still future at retirement
+   * emit no missed-work line, even if grace advances beyond their moment;
+   * the successor derives them from its loaded record.
+   * Already requested ordinary runs, their returned effects and `whenWorked`
+   * follow-ons, and admitted presses keep settling until stop. Explicit input is still accepted,
    * so the surface must stop routing input here and call {@link MountedDeck.stop}
    * once {@link MountedDeck.retirement} reports no pending work or the host's
    * shared retirement/drain deadline passes. Zero `openRuns` alone excludes
@@ -613,6 +679,9 @@ export interface MountedDeck {
    * and a fetch or a reconnection at its exact moment. A moment not after
    * the clock leaves it where it is. Reactions read at the walk's endpoint,
    * after all of its steps, so a state crossed in full is never entered.
+   * Due work also plans at the endpoint, after ordinary input and reactions,
+   * rather than at intermediate clock steps. Equal or past loaded moments
+   * become ready at event end without requiring another clock move.
    *
    * @param moment - Where the clock moves to.
    * @throws RangeError for an invalid `Date`.
@@ -623,7 +692,9 @@ export interface MountedDeck {
    * while a container on the page showing reads the clock in its `shows`,
    * the next beat for a reaction that read the clock, a polled source's
    * next fetch (see `nextFetch`), a reconnection, or when an animation
-   * holding an end next travels or changes ends. Reaction beats wake a
+   * holding an end next travels or changes ends, or a registered kept
+   * obligation at a future moment. Asking this or `frame` never calls a
+   * due description's `perform`. Reaction beats wake a
    * surface without becoming steps of a clock walk. Every due moment stays
    * strictly after the clock. A periodic animation's remaining wait first
    * rounds up to a positive whole millisecond before it is added to the
@@ -671,6 +742,12 @@ export interface MountedDeck {
    * no effects: each throws. `pageShown`, `advanceTo` and `frame` go on
    * working.
    *
+   * Reached unstarted due work is cancelled. A waiting due continuation and
+   * each known declared follow-on of an open due body are dropped once with
+   * their predecessor's stop reason. Later body settlement adds no due lines.
+   * A moment still future at retirement emits no missed-work line after grace;
+   * without retirement, future means after this stop's clock. A later mount
+   * can derive those obligations from its loaded records.
    * Issued saves may finish after stop. Queued saves are refused and logged as
    * `<source>: could not be kept: the deck stopped before its queued save`;
    * an older issued save cannot report recovery for that refusal.
@@ -852,7 +929,21 @@ interface KeptHold {
   /** Whether a save is in flight; saves of one kept source go one at a time. */
   saving: boolean;
   /** The next save, asked for while one was in flight, and what waits for it to settle. */
-  queued: { readonly settled: Promise<void>; readonly settle: () => void } | undefined;
+  queued: KeptSave | undefined;
+}
+
+/** A covering save's observed result; fulfillment alone is not persistence evidence. */
+interface SaveOutcome {
+  readonly kept: boolean;
+  readonly why?: string;
+}
+
+/** One issued or coalesced physical save, with attribution to every change it covers. */
+interface KeptSave {
+  readonly settled: Promise<SaveOutcome>;
+  readonly observers: ((outcome: SaveOutcome) => void)[];
+  /** Final stop may report its known queued refusal; later physical outcomes only resolve waiters. */
+  settle(outcome: SaveOutcome, report: boolean): void;
 }
 
 /** A press's change to a kept source that may still be taken back: one per kept source the press changed, however many changes it made to it. */
@@ -879,6 +970,8 @@ interface WaitingPress {
   readonly expected: readonly ExpectedChangeInternals[];
   /** The kept sources its changes target, each once. */
   readonly kept: readonly SourceState[];
+  /** Kept admission remains in the accepted operation when its load is delayed. */
+  readonly operation: Operation;
 }
 
 /**
@@ -917,6 +1010,51 @@ interface Run {
   /** Where its finishing falls in the deck's order of events, for a run that worked. */
   finishedAt: number | undefined;
   readonly controller: AbortController;
+  /** The accepted set and its descendants share conservative external-change lifetime. */
+  readonly operation: Operation;
+}
+
+/** A complete accepted operation, excluded from ordinary input ordering. */
+interface Operation {
+  readonly sources: Set<Source<unknown>>;
+  /** Accepted runs, writes and the synchronous admission turn still outstanding. */
+  pending: number;
+  readonly due: DuePiece | undefined;
+}
+
+/** Mount-local identity and validation memory for one explicitly registered source. */
+interface DueEntry {
+  readonly source: KeptSource<unknown>;
+  readonly attempted: Set<number>;
+  /** Diagnostic suppression follows data versions, not clock ticks or frame queries. */
+  version: number;
+  failure: string | undefined;
+  description: { readonly at: number; readonly work: DueWork } | undefined;
+  piece: DuePiece | undefined;
+  /** First loaded-record check includes synchronous replay and its reactions, never body completion. */
+  checked: boolean;
+  /** External operations are compared only after their accepted work settles. */
+  dirtyExternal: boolean;
+  /** The moment before overlapping external work; absence means comparison is not yet established. */
+  externalMoment: { readonly at: number | undefined } | undefined;
+}
+
+/** Selected work has no queue position until admission; continuations retain only their own effects. */
+interface DuePiece {
+  readonly entry: DueEntry;
+  readonly at: number;
+  begun: boolean;
+  cancelled: string | undefined;
+  readonly waits: Set<string>;
+  readonly parts: DuePart[];
+  operation: Operation | undefined;
+}
+
+/** A returned set precedes its declared follow-on, with fresh readiness for each set. */
+interface DuePart {
+  readonly effects: readonly Do[];
+  readonly action: string;
+  readonly waits: Set<string>;
 }
 
 /** One expected change laid over a source's data. */
@@ -1167,6 +1305,19 @@ function restoreFields(before: Readonly<Record<string, unknown>>, written: Reado
   return changed ? restored : undefined;
 }
 
+/** Validate an obligation without consuming its attempt or losing its method receiver. */
+function dueWorkOf(given: unknown): { readonly at: number; readonly work: DueWork } | undefined {
+  if (given === undefined) return undefined;
+  if (given === null || typeof given !== "object") throw new Error(`it gave ${given === null ? "null" : typeof given}, not due work or undefined`);
+  const moment: unknown = "at" in given ? given.at : undefined;
+  const perform: unknown = "perform" in given ? given.perform : undefined;
+  if (!(moment instanceof Date)) throw new Error("its moment is not a Date");
+  if (typeof perform !== "function") throw new Error("its perform is not a function");
+  const at = snapToBeat(moment).getTime();
+  if (!Number.isFinite(at)) throw new Error("its moment is an invalid Date");
+  return { at, work: { at: moment, perform: now => Reflect.apply(perform, given, [now]) as Effects } };
+}
+
 const runnings = new WeakMap<MountedDeck, Running>();
 
 /**
@@ -1201,7 +1352,7 @@ export function heldRuns(deck: MountedDeck): number {
  * and the strip layer and their follow-ons; a press that is a function, or
  * a value in a container's content, is checked when it is pressed, as
  * {@link MountedDeck} lists), a reaction listed twice, a reaction whose
- * initial read throws, and UI state made while the first frame draws.
+ * initial read throws, invalid due-source registration, and UI state made while the first frame draws.
  *
  * @public
  */
@@ -1273,6 +1424,8 @@ class Running {
   private readonly hostNow: () => number;
   /** A retiring deck keeps requested work alive but never starts a new reaction. */
   private retired = false;
+  /** The retirement clock bounds owed moments even while grace advances the deck clock. */
+  private retiredAt: number | undefined;
   /** A mount is one owning build, in both browser and worker runtimes. */
   private readonly owner = globalThis.crypto.randomUUID();
   /** Explicit work may settle later, but the retire reply retains its frontier. */
@@ -1295,6 +1448,13 @@ class Running {
   private eventDepth = 0;
   /** Effects may change another reaction, so settling is iterative, never recursive. */
   private reacting = false;
+  /** Registration order breaks ties between independent scheduled moments. */
+  private readonly dueEntries = new Map<Source<unknown>, DueEntry>();
+  /** Conservative whole-operation waits never enter the ordinary press/write walk. */
+  private readonly operations = new Set<Operation>();
+  private operation: Operation | undefined;
+  /** Due checks may synchronously trigger reaction reads, but never recursively plan. */
+  private checkingDue = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
     this.hostNow = options.now ?? (() => this.clock);
@@ -1308,7 +1468,11 @@ class Running {
     const logger = options.log ?? ((line: string) => { console.error(line); });
     this.log = (line) => {
       try { logger(line); }
-      catch (error) { this.reportSettlementError(error); }
+      catch (error) {
+        if (line.includes(": what was due at ") || line.includes(": what is due could not be worked out: ")) {
+          try { console.error(`${line.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`); } catch { /* The default error sink is best effort. */ }
+        } else this.reportSettlementError(error);
+      }
     };
     this.changed = options.changed ?? (() => undefined);
     this.pageNames = this.checkPages();
@@ -1316,15 +1480,20 @@ class Running {
     if (startPage === undefined) throw new Error("A deck needs at least one page.");
     this.refuseUnknownPage(startPage, "The deck's start");
     this.page = startPage;
+    this.checkDueSources();
     this.checkPresses();
     this.mounted = this.face();
     try {
+      for (const source of this.dueEntries.keys()) this.sourceState(source);
       this.drawEverything();
       this.readReactions(true, true);
       this.fireDue();
       // A feed can report empty data synchronously as it connects. Finish
       // that starting point before a later input can enter a state.
       this.readReactions(false, true);
+      // Mount has no enclosing input event. Give a caller's immediate stop
+      // priority over equal/past work learned during the initial turn.
+      queueMicrotask(() => { this.settleStep(() => { this.checkDueWork(); }); });
     } catch (error) {
       // A refused mount has no returned handle to dispose its connections.
       this.stop();
@@ -1514,6 +1683,9 @@ class Running {
     if ((this.containers.get(this.page) ?? []).some((instance) => instance.shown?.deps.now === true)) consider(this.beat() + BEAT_MS);
     for (const entry of this.values.values()) consider(entry.expiresAt);
     for (const timer of this.timers) consider(timer.at);
+    if (reactionWake && this.committed && !this.retired && !this.stopped) {
+      for (const entry of this.dueEntries.values()) if (entry.piece?.begun !== true) consider(entry.description?.at);
+    }
     // A stopped deck fetches and connects nothing, so no fetch or reconnection of it is due.
     if (!this.stopped) {
       for (const state of this.sourceStates.values()) {
@@ -1592,7 +1764,10 @@ class Running {
     try { work(); }
     finally {
       this.eventDepth -= 1;
-      if (this.eventDepth === 0) this.readReactions(false, false, entered, input);
+      if (this.eventDepth === 0) {
+        this.readReactions(false, false, entered, input);
+        this.checkDueWork();
+      }
     }
   }
 
@@ -1609,7 +1784,10 @@ class Running {
   /** Async settlement carries retry authority only when a successful report was received. */
   private notify(): void {
     if (this.stopped) return;
-    if (this.eventDepth === 0) this.readReactions();
+    if (this.eventDepth === 0) {
+      this.readReactions();
+      this.checkDueWork();
+    }
     this.changed();
   }
 
@@ -1775,7 +1953,9 @@ class Running {
   /** Freeze both eligible points and the independent held/saved source report. */
   private retire(): ReactionHistory {
     if (this.retiredHistory !== undefined) return this.retiredHistory;
+    this.retiredAt = this.clock;
     this.retired = true;
+    this.cancelDueAdmissions("detach");
     this.retiredHistory = historyOf({
       reactions: this.reactions.map(({ name, reading }) => ({ name, reading })),
       readings: this.reactions.flatMap(({ last }) => last === undefined ? [] : [{ ...this.point(last),
@@ -2205,6 +2385,7 @@ class Running {
    * that was refused.
    */
   private refuseClashingName(source: Source<unknown>, pending?: Map<string, Source<unknown>>): void {
+    assertListedDue(this.spec.dueSources ?? [], source);
     const named = this.sourceNames.get(source.name) ?? pending?.get(source.name);
     if (named !== undefined && named !== source) {
       throw new Error(`Two sources or feeds are named ${JSON.stringify(source.name)}. Give each source and feed its own name.`);
@@ -2500,6 +2681,331 @@ class Running {
     this.fireDue();
   }
 
+  // ------------------------------------------------------------ due work
+
+  /** Validate the complete membership list before any registered source begins loading. */
+  private checkDueSources(): void {
+    const names = new Set<string>();
+    for (const source of this.spec.dueSources ?? []) {
+      if (this.dueEntries.has(source) || names.has(source.name)) throw new Error(`The deck's dueSources lists ${source.name} more than once or repeats its name.`);
+      const definition = sourceInternals(source);
+      if (definition.kind !== "kept" || definition.due === undefined) throw new TypeError(`${source.name} in dueSources must be a kept source with due work.`);
+      names.add(source.name);
+      this.dueEntries.set(source, { source, attempted: new Set(), version: -1, failure: undefined, description: undefined, piece: undefined, checked: false, dirtyExternal: false, externalMoment: undefined });
+    }
+  }
+
+  /** Accepted descendants share lifetime without becoming a due-owned input barrier. */
+  private inOperation(work: () => void, existing?: Operation): void {
+    const previous = this.operation;
+    const operation = existing ?? previous ?? { sources: new Set(), pending: 0, due: undefined };
+    this.operations.add(operation);
+    operation.pending += 1;
+    this.operation = operation;
+    try { work(); }
+    finally { this.operation = previous; this.endOperation(operation); }
+  }
+
+  /** Source membership is conservative until all accepted descendants and writes settle. */
+  private touchOperation(operation: Operation, source: Source<unknown>): void {
+    operation.sources.add(source);
+    const entry = this.dueEntries.get(source);
+    if (entry !== undefined && operation.due?.entry !== entry) {
+      if (!entry.dirtyExternal) {
+        const state = this.sourceStates.get(source);
+        try {
+          entry.externalMoment = state?.kept?.status === "loaded"
+            ? { at: dueWorkOf(state.kept.internals.due?.(state.value))?.at } : undefined;
+        } catch { entry.externalMoment = undefined; }
+      }
+      entry.dirtyExternal = true;
+    }
+  }
+
+  /** Settlement can release due waits, but never starts them from a stale read callback. */
+  private endOperation(operation: Operation): void {
+    operation.pending -= 1;
+    if (operation.pending !== 0) return;
+    this.operations.delete(operation);
+    if (operation.sources.size > 0 || operation.due !== undefined) queueMicrotask(() => {
+      this.settleStep(() => { this.notify(); });
+    });
+  }
+
+  /** Before complete-scope comparison is available, an unfinished external writer always wins. */
+  private externalChange(source: Source<unknown>, piece?: DuePiece): boolean {
+    return [...this.operations].some(operation => operation.pending > 0 && (piece === undefined || operation.due !== piece) && operation.sources.has(source));
+  }
+
+  /** A due line names the scheduled moment, never kept values or action payloads. */
+  private dueLog(piece: DuePiece, text: string, part = false): void {
+    this.log(`${piece.entry.source.name}: what was due at ${new Date(piece.at).toISOString()}${part ? ":" : ""} ${text}`);
+  }
+
+  /** Pure descriptions may heal on later data without marking any scheduling attempt. */
+  private describeDue(entry: DueEntry, state: SourceState): DueEntry["description"] {
+    try {
+      const description = dueWorkOf(state.kept?.internals.due?.(state.value));
+      entry.failure = undefined;
+      return description;
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      if (entry.version !== state.kept?.writes || entry.failure !== why) this.log(`${entry.source.name}: what is due could not be worked out: ${why}`);
+      entry.failure = why;
+      return undefined;
+    } finally { entry.version = state.kept?.writes ?? -1; }
+  }
+
+  /** Cancel pending authority without claiming any already-dispatched effect was undone. */
+  private cancelDue(piece: DuePiece, why: string, abort = true): void {
+    if (piece.cancelled !== undefined) return;
+    piece.cancelled = why;
+    this.dueLog(piece, `was not performed: ${why}`);
+    for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, why);
+    if (abort) for (const run of this.held) {
+      if (run.operation.due !== piece || run.status !== "open") continue;
+      this.supersede(run, why);
+    }
+  }
+
+  /** Lifecycle boundaries withdraw reached work; future descriptions belong to the next mount. */
+  private cancelDueAdmissions(cause: "detach" | "stop"): void {
+    const reachedAt = this.retiredAt ?? this.clock;
+    for (const entry of this.dueEntries.values()) {
+      const piece = entry.piece;
+      if (piece === undefined || piece.at > reachedAt) continue;
+      if (!piece.begun) this.cancelDue(piece, cause === "detach" ? "this build detached before it began" : "the deck stopped before it began", false);
+      else for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, cause === "detach"
+        ? "this build detached before the continuation began"
+        : `the remaining work was cancelled after ${part.action}'s stop`);
+    }
+  }
+
+  /** Name known pending parts without running a body to discover what it might return. */
+  private dropDueEffects(piece: DuePiece, effects: readonly Do[], why: string): void {
+    for (const effect of effects) this.dueLog(piece, `${this.duePartName(effect)} was not performed: ${why}`, true);
+  }
+
+  /** Human-readable effect identities share the vocabulary of ordinary presses. */
+  private duePartName(effect: Do): string {
+    const target = doTarget(effect);
+    return target.kind === "action" ? target.name : target.kind === "page" ? `showing ${target.page}` : "a message";
+  }
+
+  /** Waiting is a diagnostic subscription, never a reservation in an ordinary queue. */
+  private waitDue(piece: DuePiece, why: string, part?: DuePart): void {
+    const waits = part?.waits ?? piece.waits;
+    if (waits.has(why)) return;
+    waits.add(why);
+    if (part === undefined) this.dueLog(piece, `is waiting: ${why}`);
+    else {
+      const first = part.effects[0];
+      if (first !== undefined) this.dueLog(piece, `${this.duePartName(first)} is waiting: ${why}`, true);
+    }
+  }
+
+  /** Check current group/source readiness and simulate all kept expectations before any prefix runs. */
+  private dueReadiness(piece: DuePiece, admitted: readonly AdmittedEffect[]): string | { readonly unreadable: string } | undefined {
+    const required = new Set<Source<unknown>>([piece.entry.source]);
+    for (const { effect, expected } of admitted) {
+      const target = doTarget(effect);
+      if (target.kind === "action" && target.group.exclusive) {
+        if (this.waitingPresses.some(press => press.target.group === target.group)) return "a press of its exclusive group is waiting";
+        if ([...this.held].some(run => run.target.group === target.group && !run.settled && run.operation.due !== piece)) return "its exclusive group is busy";
+      }
+      for (const { source } of expected) {
+        // A separate obligation must decide its own work. Until changes can
+        // carry cross-piece authority, only this owner and ordinary data may change.
+        if (source !== piece.entry.source && this.dueEntries.has(source)) throw new Error(`${source.name} is another listed due source`);
+        required.add(source);
+      }
+    }
+    for (const source of required) {
+      const state = this.sourceState(source);
+      if (this.externalChange(source, piece)) return `an external change of ${source.name} has not settled`;
+      if (state.kept?.status === "loading") return `the kept data of ${source.name} is loading`;
+      if (state.kept?.status === "unreadable") return { unreadable: `${source.name} could not be read: ${state.kept.readFailure ?? "it has not loaded"}` };
+    }
+    const values = new Map<SourceState, unknown>();
+    const siblings = new Map<GroupInternals, readonly TakeBack[]>();
+    for (const { effect, expected } of admitted) {
+      const target = doTarget(effect);
+      if (target.kind !== "action") continue;
+      if (target.group.exclusive) {
+        // Simulate sibling take-back as well as any still-open predecessor
+        // from this piece, so validation sees dispatch's actual starting data.
+        const prior = siblings.get(target.group) ?? [...this.held].filter(run => run.target.group === target.group && run.status === "open").flatMap(run => run.takeBacks);
+        for (const takeBack of prior) {
+          const current = values.has(takeBack.state) ? values.get(takeBack.state) : takeBack.state.value;
+          if (isPlainRecord(takeBack.before) && isPlainRecord(takeBack.written) && isPlainRecord(current)) {
+            const restored = restoreFields(takeBack.before, takeBack.written, current);
+            if (restored !== undefined) values.set(takeBack.state, restored);
+          }
+        }
+      }
+      const changes = new Map<SourceState, { readonly before: unknown; written: unknown }>();
+      for (const { source, change } of expected) {
+        const state = this.sourceState(source);
+        if (state.kept === undefined) continue;
+        const value = values.has(state) ? values.get(state) : state.value;
+        const next = this.keptChange(state, value, change);
+        if ("refused" in next) throw new Error(`${source.name}: ${next.refused}`);
+        const existing = changes.get(state);
+        if (existing === undefined) changes.set(state, { before: value, written: next.value });
+        else existing.written = next.value;
+        values.set(state, next.value);
+      }
+      if (target.group.exclusive) siblings.set(target.group, [...changes].map(([state, value]) => ({ state, ...value })));
+    }
+    return undefined;
+  }
+
+  /** Planning refuses terminal errors once; unavailable prerequisites consume no attempt. */
+  private planDue(piece: DuePiece, effects: readonly Do[], part?: DuePart): readonly AdmittedEffect[] | undefined {
+    try {
+      const admitted = this.admit(effects, `what ${piece.entry.source.name} has due`, undefined, false);
+      const unavailable = this.dueReadiness(piece, admitted);
+      if (typeof unavailable === "string") { this.waitDue(piece, unavailable, part); return undefined; }
+      if (unavailable !== undefined) {
+        // A read failure is recoverable data unavailability, not an invalid
+        // plan. Keep its moment eligible while diagnosing each reason once.
+        const why = unavailable.unreadable;
+        const reported = part?.waits ?? piece.waits;
+        if (!reported.has(why)) {
+          reported.add(why);
+          if (part === undefined) this.dueLog(piece, `was not performed: ${why}`);
+          else this.dropDueEffects(piece, part.effects, why);
+        }
+        return undefined;
+      }
+      return admitted;
+    } catch (error) {
+      piece.entry.attempted.add(piece.at);
+      this.cancelDue(piece, `its effects were refused: ${error instanceof Error ? error.message : String(error)}`, false);
+      return undefined;
+    }
+  }
+
+  /** Only selected, fully ready effects can permanently claim action names. */
+  private dispatchDue(piece: DuePiece, admitted: readonly AdmittedEffect[]): void {
+    piece.entry.attempted.add(piece.at);
+    piece.begun = true;
+    const operation = piece.operation ?? { sources: new Set(), pending: 0, due: piece };
+    piece.operation = operation;
+    this.inOperation(() => {
+      // Validation already ran against the current data. Record the names
+      // without calling author planning/expect callbacks a second time.
+      const fresh = new Map<string, ClaimedAction>();
+      for (const { effect } of admitted) {
+        const target = doTarget(effect);
+        if (target.kind === "action") this.claimActionName(target, `what ${piece.entry.source.name} has due`, fresh);
+      }
+      for (const [name, claim] of fresh) this.actionsByName.set(name, claim);
+      for (let index = 0; index < admitted.length; index += 1) {
+        const item = admitted[index];
+        if (item === undefined) continue;
+        if (this.retired || this.stopped || piece.cancelled !== undefined) {
+          this.dropDueEffects(piece, admitted.slice(index).map(each => each.effect), this.retired ? "this build detached before the continuation began" : piece.cancelled ?? "the deck stopped before it began");
+          break;
+        }
+        try { this.performEffect(item.effect, item.expected); }
+        catch (error) {
+          this.dueLog(piece, `${this.duePartName(item.effect)} was not performed: ${error instanceof Error ? error.message : String(error)}`, true);
+          this.cancelDue(piece, `the remaining work was cancelled after ${this.duePartName(item.effect)}'s refusal`, false);
+        }
+      }
+    }, operation);
+  }
+
+  /** Event-end admission uses only current data and the clock walk's endpoint. */
+  private checkDueWork(): void {
+    if (this.checkingDue || this.eventDepth > 0 || !this.committed || this.retired || this.stopped || this.dueEntries.size === 0) return;
+    this.checkingDue = true;
+    try {
+      // Derive all descriptions first so independent pieces dispatch by time,
+      // then registration order, rather than by the order loads were requested.
+      for (const entry of this.dueEntries.values()) {
+        const state = this.sourceStates.get(entry.source);
+        if (state?.kept?.status !== "loaded") continue;
+        const piece = entry.piece;
+        if (!this.externalChange(entry.source, piece)) {
+          const finished = piece?.begun === true && (piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0;
+          if (piece?.begun !== true || entry.dirtyExternal || finished) {
+            // A piece may already have consumed its own marker. Compare an
+            // external change with its actual starting moment, not that piece's
+            // original identity. Unknown starting data waits conservatively.
+            if (piece?.begun === true && entry.dirtyExternal && entry.externalMoment === undefined && !finished) continue;
+            const next = this.describeDue(entry, state);
+            const moved = piece !== undefined && (piece.begun && entry.dirtyExternal ? entry.externalMoment?.at !== next?.at : next?.at !== piece.at);
+            if (piece?.begun === true && !finished && !moved && piece.cancelled === undefined) {
+              entry.dirtyExternal = false;
+              entry.externalMoment = undefined;
+              continue;
+            }
+            if (moved && !finished) this.cancelDue(piece, "a complete external change moved or removed its moment");
+            if (finished || moved || piece?.cancelled !== undefined) entry.piece = undefined;
+            if (finished && !entry.dirtyExternal && next !== undefined) {
+              if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
+              else if (next.at !== piece.at && next.at <= this.clock) {
+                entry.attempted.add(next.at);
+                this.dueLog({ ...piece, at: next.at }, "was not performed: the next recurring moment is not in the future");
+              }
+            }
+            if (next !== undefined && entry.attempted.has(next.at) && entry.description?.at !== next.at && !finished) {
+              this.dueLog({ entry, at: next.at, begun: false, cancelled: undefined, waits: new Set(), parts: [], operation: undefined }, "was not performed: this moment was already attempted in this mount");
+            }
+            entry.description = next;
+            entry.dirtyExternal = false;
+            entry.externalMoment = undefined;
+            if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = { entry, at: next.at, begun: false, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
+          }
+        }
+      }
+      const entries = [...this.dueEntries.values()].sort((one, other) => (one.piece?.at ?? Infinity) - (other.piece?.at ?? Infinity));
+      for (const entry of entries) {
+        const piece = entry.piece;
+        if (piece === undefined || piece.cancelled !== undefined || piece.at > this.clock) continue;
+        if (!piece.begun) {
+          if (this.externalChange(entry.source, piece)) { this.waitDue(piece, `an external change of ${entry.source.name} has not settled`); continue; }
+          let effects: readonly Do[];
+          try { effects = effectsOf(entry.description?.work.perform(this.now())); }
+          catch (error) {
+            entry.attempted.add(piece.at);
+            this.cancelDue(piece, `perform failed: ${error instanceof Error ? error.message : String(error)}`, false);
+            continue;
+          }
+          const admitted = this.planDue(piece, effects);
+          if (admitted === undefined) continue;
+          if (admitted.length === 0) {
+            entry.attempted.add(piece.at);
+            this.dueLog(piece, "selected no effects; not repeated in this mount");
+            entry.piece = undefined;
+          } else { this.dispatchDue(piece, admitted); this.readReactions(); }
+        }
+        while (piece.parts.length > 0) {
+          const part = piece.parts[0];
+          if (part === undefined) break;
+          const admitted = this.planDue(piece, part.effects, part);
+          if (admitted === undefined) break;
+          piece.parts.shift();
+          this.dispatchDue(piece, admitted);
+          this.readReactions();
+        }
+      }
+      // First-check completion is independent of whether a body remains open
+      // or a plan waits. Reactions observe immediate replay before rebasing.
+      this.readReactions();
+      for (const entry of this.dueEntries.values()) {
+        const state = this.sourceStates.get(entry.source);
+        if (state?.kept?.status !== "loaded" || entry.checked) continue;
+        entry.checked = true;
+        state.kept.recovering = false;
+        for (const reaction of this.reactions) if (reaction.inherited?.kept.some(dependency => dependency.name === entry.source.name) === true) reaction.tracked = undefined;
+      }
+      this.readReactions();
+    } finally { this.checkingDue = false; }
+  }
+
   // ------------------------------------------------------------ runs
 
   /**
@@ -2509,14 +3015,22 @@ class Running {
   private startRun(target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
     const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
     const arrivedAt = this.nextInOrder();
+    const operation = this.operation;
+    if (operation === undefined) throw new Error("An action requires an accepted operation.");
+    for (const { source } of expected) this.touchOperation(operation, source);
+    operation.pending += 1;
+    if (operation.due !== undefined) {
+      this.startLoadedRun(arrivedAt, target, effect, expected, operation);
+      return;
+    }
     if (kept.length === 0 && this.waitingPresses.length === 0 && this.heldWrites.length === 0) {
-      this.startLoadedRun(arrivedAt, target, effect, expected);
+      this.startLoadedRun(arrivedAt, target, effect, expected, operation);
       return;
     }
     // A press whose kept data has not loaded starts once it has, so a run
     // never reads kept data its own press has not written. A later press
     // that must follow it waits behind it, so presses keep input order.
-    this.waitingPresses.push({ arrivedAt, target, effect, expected, kept });
+    this.waitingPresses.push({ arrivedAt, target, effect, expected, kept, operation });
     for (const state of kept) {
       if (state.kept !== undefined) state.kept.pressesWaiting += 1;
       this.bumpSource(state);
@@ -2576,7 +3090,7 @@ class Running {
         if (state.kept !== undefined) state.kept.pressesWaiting -= 1;
         this.bumpSource(state);
       }
-      this.startLoadedRun(press.arrivedAt, press.target, press.effect, press.expected);
+      this.startLoadedRun(press.arrivedAt, press.target, press.effect, press.expected, press.operation);
       progress = true;
     }
     return progress;
@@ -2621,11 +3135,12 @@ class Running {
    * or falls outside its shape. Each change to a kept source is written
    * now, with what it would take back.
    */
-  private startLoadedRun(arrivedAt: number, target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[]): void {
-    if (this.stopped) return;
+  private startLoadedRun(arrivedAt: number, target: ActionTarget, effect: Do, expected: readonly ExpectedChangeInternals[], operation: Operation): void {
+    if (this.stopped) { this.endOperation(operation); return; }
     const unreadable = expected.map(({ source }) => this.sourceState(source)).find((state) => state.kept !== undefined && state.kept.status !== "loaded");
     if (unreadable !== undefined) {
       this.log(`${target.name} was not performed: ${unreadable.source.name} could not be read: ${unreadable.kept?.readFailure ?? "it has not loaded"}`);
+      this.endOperation(operation);
       return;
     }
     const { hasPayload, payload } = doPayload(effect);
@@ -2642,13 +3157,19 @@ class Running {
       const next = this.keptChange(state, value, change);
       if ("refused" in next) {
         this.log(`${target.name} was not performed: ${source.name}: ${next.refused}`);
+        this.endOperation(operation);
         return;
       }
       values.set(state, next.value);
     }
-    for (const each of superseded) this.supersede(each);
+    for (const each of superseded) {
+      const sameSet = operation.due !== undefined && each.operation.due === operation.due;
+      if (sameSet) this.dueLog(operation.due, `${each.action} was superseded by ${target.name} in the same set`, true);
+      else if (each.operation.due !== undefined) this.cancelDue(each.operation.due, `${each.action} was superseded by another run of its group.`, false);
+      this.supersede(each);
+    }
     if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
-    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), takeBacks: [], finishedAt: undefined, controller: new AbortController() };
+    const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), takeBacks: [], finishedAt: undefined, controller: new AbortController(), operation };
     for (const [state, next] of values) {
       const hold = state.kept;
       if (hold === undefined) continue;
@@ -2668,12 +3189,13 @@ class Running {
       this.sourceInput(this.sourceState(source));
     }
     this.held.add(run);
+    if (operation.due !== undefined && this.clock > operation.due.at) this.dueLog(operation.due, `${target.name} began late, at ${this.now().toISOString()}`, true);
     this.perform(run, payload, hasPayload);
   }
 
-  private supersede(run: Run): void {
+  private supersede(run: Run, why?: string): void {
     run.status = "superseded";
-    run.controller.abort(new Error(`${run.action} was superseded by another run of its group.`));
+    run.controller.abort(new Error(why ?? `${run.action} was superseded by another run of its group.`));
     this.takeBack(run);
     this.dropOverlays(run);
   }
@@ -2688,7 +3210,7 @@ class Running {
   private failRunWith(run: Run, message: string): void {
     run.status = "failed";
     this.log(`${run.action} failed: ${message}`);
-    this.takeBack(run);
+    this.takeBack(run, message);
     this.dropOverlays(run);
   }
 
@@ -2754,7 +3276,7 @@ class Running {
       try { this.settleStep(() => { this.notify(); }); }
       finally {
         if (succeeded) {
-          hold.recovering = false;
+          hold.recovering = this.dueEntries.get(state.source)?.checked === false;
           // A carried comparison still depends on this boundary even when its
           // latest branch no longer reads the source. Invalidate it once.
           for (const entry of this.reactions) {
@@ -2810,13 +3332,25 @@ class Running {
   }
 
   /** What a kept source holds, once loaded: a run's and a fetch's `read`. */
-  private readKept(source: Source<unknown>): Promise<unknown> {
+  private readKept(source: Source<unknown>, signal?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted === true) { reject(abortError(signal)); return; }
       const state = this.keptState(source);
-      this.whenLoaded(state, () => {
+      const forget = () => { signal?.removeEventListener("abort", aborted); };
+      const delivered = () => {
+        forget();
         if (state.kept?.status === "loaded") resolve(state.value);
         else reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
-      });
+      };
+      const aborted = () => {
+        forget();
+        const waiting = state.kept?.waiting;
+        const index = waiting?.indexOf(delivered) ?? -1;
+        if (waiting !== undefined && index >= 0) waiting.splice(index, 1);
+        if (signal !== undefined) reject(abortError(signal));
+      };
+      signal?.addEventListener("abort", aborted, { once: true });
+      this.whenLoaded(state, delivered);
     });
   }
 
@@ -2837,6 +3371,14 @@ class Running {
    * would end a deck worker.
    */
   private writeKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run): Promise<void> {
+    if (run.operation.due !== undefined) {
+      const error = new Error("Due action bodies cannot write kept data in this build.");
+      this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${error.message}`);
+      const refused: Promise<void> = Promise.reject(error);
+      void refused.catch(() => undefined);
+      return refused;
+    }
+    this.touchOperation(run.operation, source);
     const calledAt = this.nextInOrder();
     // `void` is a write's promised value: a write resolves to nothing.
     // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
@@ -2882,7 +3424,7 @@ class Running {
         return;
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
-      void this.keepValue(state, next.value).then(resolve);
+      void this.keepValue(state, next.value).then(() => { resolve(); });
       if (!this.stopped) this.notify();
     };
     const early = ended(false);
@@ -2895,11 +3437,14 @@ class Running {
       if (late === undefined && this.mustHold(run, state, calledAt)) this.heldWrites.push({ run, state, calledAt, apply: () => { apply(true); }, drop });
       else apply(false);
     });
-    return written;
+    run.operation.pending += 1;
+    const tracked = written.finally(() => { this.endOperation(run.operation); });
+    void tracked.catch(() => undefined);
+    return tracked;
   }
 
   /** Hold a kept source's new value and save it; a write. Resolves once the save that covers it has settled. */
-  private keepValue(state: SourceState, value: unknown): Promise<void> {
+  private keepValue(state: SourceState, value: unknown, observe?: (outcome: SaveOutcome) => void): Promise<SaveOutcome> {
     state.value = value;
     if (state.kept !== undefined) {
       const hold = state.kept;
@@ -2910,7 +3455,7 @@ class Running {
       if (!this.committed) hold.applied.push(hold.current);
     }
     this.sourceInput(state);
-    return this.save(state);
+    return this.save(state, observe);
   }
 
   /**
@@ -2919,14 +3464,18 @@ class Running {
    * goes, so the writes in between are never saved on their own. A failed
    * save leaves the value held and the kept source stale; it never rejects.
    */
-  private save(state: SourceState): Promise<void> {
+  private save(state: SourceState, observe?: (outcome: SaveOutcome) => void): Promise<SaveOutcome> {
     const hold = state.kept;
-    if (hold === undefined) return Promise.resolve();
+    if (hold === undefined) return Promise.resolve({ kept: true });
     if (hold.queued === undefined) {
-      let settle = (): void => undefined;
-      const settled = new Promise<void>((resolve) => { settle = resolve; });
-      hold.queued = { settled, settle };
+      const { promise: settled, resolve } = Promise.withResolvers<SaveOutcome>();
+      const observers: KeptSave["observers"] = [];
+      hold.queued = { settled, observers, settle: (outcome, report) => {
+        try { if (report) for (const observer of observers) this.settleStep(() => { observer(outcome); }); }
+        finally { resolve(outcome); }
+      } };
     }
+    if (observe !== undefined) hold.queued.observers.push(observe);
     const { settled } = hold.queued;
     if (!hold.saving) this.saveNext(state);
     return settled;
@@ -2950,10 +3499,10 @@ class Running {
     } catch (error) {
       saving = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    const finish = () => {
+    const finish = (outcome: SaveOutcome) => {
       hold.saving = false;
       this.bumpSource(state);
-      round.settle();
+      round.settle(outcome, !this.stopped);
       if (!this.stopped && hold.queued !== undefined) this.settleStep(() => { this.saveNext(state); });
       if (!this.stopped) this.settleStep(() => { this.notify(); });
     };
@@ -2969,7 +3518,7 @@ class Running {
             hold.saveFailure = undefined;
             if (hold.readFailure === undefined) this.logRecovery(state);
           });
-        } finally { finish(); }
+        } finally { finish({ kept: true }); }
       },
       (error: unknown) => {
         try {
@@ -2977,16 +3526,41 @@ class Running {
             hold.saveFailure = error instanceof Error ? error.message : String(error);
             this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
           });
-        } finally { finish(); }
+        } finally { finish({ kept: false, why: error instanceof Error ? error.message : String(error) }); }
       },
     );
   }
 
   /** A run failed or was superseded: restore only its changed fields that still equal what it wrote. */
-  private takeBack(run: Run): void {
+  private takeBack(run: Run, failure?: string): void {
     const writes = this.takeBackWrites([run]);
+    const piece = run.operation.due;
+    if (piece !== undefined && failure !== undefined) {
+      for (const takeBack of run.takeBacks) {
+        const { before, written, state } = takeBack;
+        let changed = 0;
+        let restored = 0;
+        if (isPlainRecord(before) && isPlainRecord(written) && isPlainRecord(state.value)) {
+          for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
+            if (sameValue(ownField(before, field), ownField(written, field))) continue;
+            changed += 1;
+            if (sameValue(ownField(state.value, field), ownField(written, field))) restored += 1;
+          }
+        }
+        const disposition = restored === 0 ? "no changed fields restored" : restored === changed ? "all changed fields restored" : "some changed fields restored";
+        this.dueLog(piece, `${run.action} failed: ${failure}; take-back of ${state.source.name}: ${disposition} in memory`, true);
+      }
+      if (!run.takeBacks.some(takeBack => takeBack.state.source === piece.entry.source)) {
+        this.dueLog(piece, `${run.action} failed: ${failure}; take-back of ${piece.entry.source.name}: no expected change`, true);
+      }
+    }
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
-    for (const { state, value } of writes) void this.keepValue(state, value);
+    for (const { state, value } of writes) {
+      const observe = piece === undefined || failure === undefined ? undefined : (outcome: SaveOutcome) => {
+        if (!outcome.kept) this.dueLog(piece, `take-back of ${state.source.name} was not kept: ${outcome.why ?? "the save did not complete"}`, true);
+      };
+      void this.keepValue(state, value, observe);
+    }
   }
 
   /**
@@ -3051,41 +3625,50 @@ class Running {
       now: this.now(),
       signal,
       after,
-      read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data>,
+      read: <Data>(source: KeptSource<Data>) => this.readKept(source, run.operation.due === undefined ? undefined : signal) as Promise<Data>,
       write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
     };
-    this.world
-      .perform({
-        action: run.action,
-        payload,
-        hasPayload,
-        secrets: run.target.group.secrets,
-        expects: [...run.overlays.map((overlay) => overlay.source), ...run.takeBacks.map((takeBack) => takeBack.state.source)],
-        run: run.target.run,
-        context,
-      })
-      .then(
-        (next) => {
-          run.settled = true;
-          this.release(run);
-          if (this.stopped) return;
-          if (run.status !== "open") { this.settleStep(() => { this.notify(); }); return; }
-          this.finishRun(run);
+    let execution: Promise<Effects | undefined>;
+    try {
+      execution = this.world.perform({ action: run.action, payload, hasPayload, secrets: run.target.group.secrets,
+        expects: [...run.overlays.map(overlay => overlay.source), ...run.takeBacks.map(takeBack => takeBack.state.source)], run: run.target.run, context });
+    } catch (error) { execution = Promise.reject(error instanceof Error ? error : new Error(String(error))); }
+    const settle = (next: Effects | undefined, error?: { readonly why: unknown }) => {
+      run.settled = true;
+      this.release(run);
+      try {
+        if (this.stopped) return;
+        const due = run.operation.due;
+        if (run.status !== "open") {
+          if (due !== undefined) this.dropDueEffects(due, [...(error === undefined ? effectsOf(next) : []), ...run.followOn], due.cancelled ?? `${run.action}'s supersession`);
+          return;
+        }
+        if (error !== undefined) {
+          this.failRunWith(run, error.why instanceof Error ? error.why.message : String(error.why));
+          if (due !== undefined) {
+            this.dropDueEffects(due, run.followOn, `the remaining work was cancelled after ${run.action}'s failure`);
+            this.cancelDue(due, `the remaining work was cancelled after ${run.action}'s failure`, false);
+          }
+          return;
+        }
+        this.finishRun(run);
+        if (due !== undefined) {
+          const sets = [effectsOf(next), run.followOn];
+          for (const effects of sets) {
+            if (effects.length === 0) continue;
+            if (this.retired || due.cancelled !== undefined) this.dropDueEffects(due, effects, this.retired ? "this build detached before the continuation began" : due.cancelled ?? "the remaining work was cancelled");
+            else due.parts.push({ effects, action: run.action, waits: new Set() });
+          }
+        } else this.inOperation(() => {
           this.performAfterRun(effectsOf(next), "what the run resolved to", `the run of ${run.action}`);
-          // Follow-ons belong to the work already admitted, just like its
-          // returned effects. Retirement gates new automatic entries only.
           this.performAfterRun(run.followOn, "an effect of the follow-on", `the follow-on of ${run.action}`);
-          this.settleStep(() => { this.notify(); });
-        },
-        (error: unknown) => {
-          run.settled = true;
-          this.release(run);
-          if (this.stopped) return;
-          if (run.status !== "open") { this.settleStep(() => { this.notify(); }); return; }
-          this.failRunWith(run, error instanceof Error ? error.message : String(error));
-          this.settleStep(() => { this.notify(); });
-        },
-      );
+        }, run.operation);
+      } finally {
+        this.endOperation(run.operation);
+        this.settleStep(() => { this.notify(); });
+      }
+    };
+    void execution.then(next => { this.settleStep(() => { settle(next); }); }, (why: unknown) => { this.settleStep(() => { settle(undefined, { why }); }); });
   }
 
   /**
@@ -3175,7 +3758,7 @@ class Running {
    * mount's `perform` both come here.
    */
   private performEffects(effects: readonly Do[], what: string): void {
-    this.performAdmitted(this.admit(effects, what));
+    this.inOperation(() => { this.performAdmitted(this.admit(effects, what)); });
   }
 
   /**
@@ -3206,7 +3789,7 @@ class Running {
    * performing the set does not call `expect` again.
    * @throws Error naming the refusal; what the author's `expect` threw, as it threw it.
    */
-  private admit(effects: readonly Do[], what: string, claimedAs: string = what): readonly AdmittedEffect[] {
+  private admit(effects: readonly Do[], what: string, claimedAs: string = what, claim = true): readonly AdmittedEffect[] {
     if (this.stopped) throw new Error(`The deck has stopped, so ${what} does nothing.`);
     const fresh = new Map<string, ClaimedAction>();
     const namedHere = new Map<string, Source<unknown>>();
@@ -3226,7 +3809,7 @@ class Running {
       return { effect, expected: changes };
     });
     this.checkFollowOns(effects.flatMap((effect) => doFollowOn(effect)), `a follow-on in ${what}`, new Map(fresh));
-    for (const [name, claim] of fresh) this.actionsByName.set(name, { ...claim, where: claimedAs });
+    if (claim) for (const [name, named] of fresh) this.actionsByName.set(name, { ...named, where: claimedAs });
     return admitted;
   }
 
@@ -3575,6 +4158,12 @@ class Running {
   // ------------------------------------------------------------ the face
 
   private stop(): void {
+    if (this.stopped) return;
+    this.cancelDueAdmissions("stop");
+    for (const run of this.held) if (run.status === "open" && run.operation.due !== undefined) {
+      this.dueLog(run.operation.due, `${run.action} was interrupted after dispatch because the deck stopped; completion is unknown`, true);
+      this.dropDueEffects(run.operation.due, run.followOn, `the remaining work was cancelled after ${run.action}'s stop`);
+    }
     this.stopped = true;
     for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
     for (const held of this.heldWrites.splice(0)) {
@@ -3588,7 +4177,7 @@ class Running {
       if (hold?.queued !== undefined) {
         const failure = "the deck stopped before its queued save";
         hold.saveFailure = failure;
-        hold.queued.settle();
+        hold.queued.settle({ kept: false, why: failure }, true);
         hold.queued = undefined;
         this.settleStep(() => { this.logFailure(state, `could not be kept: ${failure}`); });
       }
@@ -3600,8 +4189,8 @@ class Running {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the face's getters read the running deck
     const self = this;
     return {
-      commit: (history) => { self.commit(history); },
-      commitWithoutHistory: (cause) => { self.commitWithoutHistory(cause); },
+      commit: (history) => { self.commit(history); self.checkDueWork(); },
+      commitWithoutHistory: (cause) => { self.commitWithoutHistory(cause); self.checkDueWork(); },
       retire: () => self.retire(),
       receiveKeptReceipt: receipt => { self.receiveKeptReceipt(receipt); },
       invalidateKeptReceipt: () => { self.invalidateKeptReceipt(); },

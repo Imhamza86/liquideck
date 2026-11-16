@@ -11,6 +11,7 @@ import { nightKey } from "./keys/night.js";
 import { goTo } from "./keys/pages.js";
 import { ring } from "./keys/rings.js";
 import { toast } from "./keys/toast.js";
+import { focus } from "./sources/focus.js";
 import { style } from "./style.js";
 
 const work = page("work", [
@@ -24,6 +25,7 @@ const tasks = page("tasks", [perColumn, at(3, 8, goTo("work"))]);
 export default defineDeck({
   device: STREAM_DECK_PLUS_XL,
   pages: [work, tasks],
+  dueSources: [focus],
   dials: { 6: focusDial },
   strip: toast,
   style,

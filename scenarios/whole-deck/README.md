@@ -527,3 +527,36 @@ with a unique stable name and fixed module declarations, and the designer
 locates the model skill through the plugin root. Wake behavior is conditional
 on a surviving worker; device sleep remains an observation to make. Earlier
 instrument entries and study evidence retain their original bytes.
+
+
+### Instrument change: 2026-11-16 — obligations from kept data
+
+The model now teaches source-local due work and explicit deck registration,
+including invisible and closed-content sources. The focus example's start
+records its end and finishes; pure planning chooses late optional feedback,
+and the ending consumes a marker while preserving the elapsed display.
+Build-a-key teaches explicit start settlement on the recording test deck,
+late restart, selected-no-effects and unchanged-record restart checks.
+
+The curator distinguishes expectation-time consumption from post-success
+acknowledgement and names the current due-body write refusal. The designer
+owns registration and the separate late guard for due-caused reactions.
+Teaching retains same-set exclusive supersession, detach's dropped-follow-on
+limit and the difference between memory restoration and persistence. The test
+deck records bodies and does not execute them. Earlier instrument entries and
+study evidence retain their original bytes; this change applies to later runs.
+
+### Instrument change: 2026-11-16 — due readiness and feedback guards
+
+Obligation teaching distinguishes unavailable required data from a consumed
+attempt. It also names the refusal of an expected change to another listed
+due source. Future descriptions produce no missed-work line at retirement or
+stop; waiting reached work uses the appropriate lifecycle reason.
+
+The focus author checks now leave a start open beyond its end and then require
+one late ending without an old chime. Separate examples compare an unconditional
+completed-marker reaction with a reaction that guards its own clock. The model
+quotes those executable definitions. Framework serving checks import the
+registration helper from the core root instead of a separate published subpath.
+Earlier instrument entries and study evidence retain their original bytes;
+these instruction changes apply to later runs.

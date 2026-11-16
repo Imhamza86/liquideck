@@ -27,7 +27,7 @@ export interface RunContext<Secret extends string> {
   readonly secrets: Readonly<Record<Secret, string>>;
   /** The deck clock when the run started, on the beat. */
   readonly now: Date;
-  /** Aborted when the run is superseded in an exclusive group, or the deck stops. */
+  /** Aborted when the run is superseded in an exclusive group, its due piece is cancelled, or the deck stops. */
   readonly signal: AbortSignal;
   /**
    * Wait on the deck clock, snapped to the beat unless `exact`; rejects
@@ -43,6 +43,8 @@ export interface RunContext<Secret extends string> {
    * that is not a kept source, and with an Error for a kept source whose name
    * another source or feed of the deck already has, on every read or write of
    * it. A property, like `after`.
+   *
+   * A due run's aborted read releases its waiter without ending the shared load.
    *
    * @example
    * ```ts
@@ -100,6 +102,11 @@ export interface RunContext<Secret extends string> {
    * such as one the run fires and forgets or one from a callback it left
    * behind, is never reported as an unhandled rejection, so it cannot end
    * the deck.
+   *
+   * Due action bodies currently reject every write before evaluating `change`,
+   * with `Due action bodies cannot write kept data in this build.` and the
+   * ordinary dropped-write diagnostic. Their expected changes still apply
+   * at dispatch. Ordinary run writes retain the input ordering described above.
    *
    * @example
    * ```ts

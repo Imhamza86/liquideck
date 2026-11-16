@@ -82,3 +82,19 @@ The authoring API is the declaration files `@liquideck/core` ships, with a doc c
 ## What you hand back
 
 What you built and in which files, with the push exit code and message for an installed deck or the first-install handoff; every place the build differs from the ask, read back from your own notes before you hand back, each with its reason; where each piece of UI state is made and why there; what the user will be asked to allow, in the curator's words; what the design cannot do and why; and every line you wrote to satisfy the framework rather than the design. The orchestrating agent tells the user; `${CLAUDE_PLUGIN_ROOT}/skills/tell-the-user/SKILL.md` says how.
+
+## Registering and showing owed work
+
+List every curator-provided due source in `src/deck.ts`'s `dueSources`, including
+sources hidden behind closed content or read by no control. Adding a due
+callback and listing its source are one change. Test restart data and the
+conditional container, dial and strip paths that could reveal an omission.
+
+Due work may wait without holding a press. Same-group actions in one admitted
+set still supersede their earlier siblings; use separate groups for overlap or
+`whenWorked` for sequencing. Due-caused reactions retain ordinary supersession
+and need their own late-feedback guard. A successful prefix cannot promise its
+follow-on across a push: detach drops new continuations. Explain that optional
+feedback may accept this loss; required undo needs completion recorded after
+all required steps, separate obligations or independent step markers. Due-body
+kept writes are currently refused, so report that capability limit explicitly.

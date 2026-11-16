@@ -1,11 +1,11 @@
 # Due work: reaching the moment without holding a press
 
-**Proposal, 2026-11-12; design only.** This answers #359, including on-time
-performance: #353 closed unmerged, and `KeptSourceSpec.due` is absent at
-`d4fa280`. Due work below is not implemented; its authoring API remains proposed. The
-[proposed public API](#8-proposed-public-api) needs API review before construction;
-the [implementation slices](#9-implementation-slices) are proposed boundaries,
-not filed tickets.
+**Design, 2026-11-12; C1 API reviewed 2026-11-16.** This answers #359,
+including on-time performance: #353 closed unmerged, and `KeptSourceSpec.due`
+is absent at the frozen base `d4fa280`. C1 now uses the
+[reviewed authoring API](#8-proposed-public-api) for discovery and admission.
+The remaining [implementation slices](#9-implementation-slices), especially
+body writes and complete external-change scopes, retain their stated boundaries.
 
 **Due work may wait, but waiting owns no place in input order.** Descriptions,
 data waits, continuations and waiting due writes reserve no source, group or
@@ -563,8 +563,10 @@ explicit results in accepted order. After kept loading, drain ordinary effects
 and reaction processing before a due check. A deferred snooze must move the
 moment before admission; cached observations keep their original read times.
 
-A never-begun due piece logs `this build detached before it began` and consumes
-nothing. Parked writes reject before application and cannot awaken later. An
+A never-begun due piece is a reached moment whose first effect has not been
+admitted. It logs `this build detached before it began` and consumes nothing.
+A future description is not a missed piece: detach or stop emits no not-performed
+line for it, and the successor derives that obligation from its loaded record. Parked writes reject before application and cannot awaken later. An
 already-dispatched body may apply its write during grace only if it
 need not park, and no later than file release or the retirement deadline.
 Follow-ons and resolved effects never acquire authority from that exception.
@@ -1033,15 +1035,15 @@ File-backed proven-older rows require slice B's post-drain receipts. #301's
 older-revision comparator tests use constructed provenance; its own report
 covers matched or unknown binding before B.
 
-| Recovery order                                                                               | Expected outcome                                                                                                                                                                                  |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Disk full: dnd/r2 loads first; carried dnd/r3 and focus E/r1; focus provenance still pending | Keep carried idle, no fresh baseline/log yet. Load focus U/r0, process synchronous E replay while dnd is behind, then rebase once to idle. A idle once, B zero; one rollback line.                |
-| Dnd or focus read fails before later success                                                 | #301 retains a required unreadable source pending; prove its composition with the due check without an extra idle entry.                                                                          |
-| Post-success replay remains asynchronous                                                     | Once all carried dependencies resolve and the first check starts an open end, rebase to focusing with no entry and one rollback line. Later successful E write enters idle: A once, B once.       |
-| Failed carried dnd is dropped by the current branch; no rollback occurred                    | A quiet point used dnd/r3. Failed read is dropped by complete off. After holds, baseline off without its entry, with one unread-source line. Later meeting entry works.                           |
-| Candidate never reads a carried source                                                       | Do not load it for recovery. Only a complete observation may classify it unread; after any older holds, take the fresh baseline and unread-source log.                                            |
-| Ordinary start-focus press arrives while recovering                                          | Apply queued F at load before the first check. Press runs and saves; its end stays future. Rebase to focusing with no entry and the rollback line: a lost reaction entry.                         |
-| After slice B: forwarding before load or after failure                                       | Untouched pairs/receipts forward unchanged. The outstanding-load case holds; required unreadable sources remain pending under #301; prove the composed outcome A idle once, B/C zero.             |
+| Recovery order                                                                               | Expected outcome                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Disk full: dnd/r2 loads first; carried dnd/r3 and focus E/r1; focus provenance still pending | Keep carried idle, no fresh baseline/log yet. Load focus U/r0, process synchronous E replay while dnd is behind, then rebase once to idle. A idle once, B zero; one rollback line.          |
+| Dnd or focus read fails before later success                                                 | #301 retains a required unreadable source pending; prove its composition with the due check without an extra idle entry.                                                                    |
+| Post-success replay remains asynchronous                                                     | Once all carried dependencies resolve and the first check starts an open end, rebase to focusing with no entry and one rollback line. Later successful E write enters idle: A once, B once. |
+| Failed carried dnd is dropped by the current branch; no rollback occurred                    | A quiet point used dnd/r3. Failed read is dropped by complete off. After holds, baseline off without its entry, with one unread-source line. Later meeting entry works.                     |
+| Candidate never reads a carried source                                                       | Do not load it for recovery. Only a complete observation may classify it unread; after any older holds, take the fresh baseline and unread-source log.                                      |
+| Ordinary start-focus press arrives while recovering                                          | Apply queued F at load before the first check. Press runs and saves; its end stays future. Rebase to focusing with no entry and the rollback line: a lost reaction entry.                   |
+| After slice B: forwarding before load or after failure                                       | Untouched pairs/receipts forward unchanged. The outstanding-load case holds; required unreadable sources remain pending under #301; prove the composed outcome A idle once, B/C zero.       |
 
 | Branch and hold case                                       | Required observation and result                                                                                                                                                                                                                                            |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1113,8 +1115,18 @@ period where public behaviour contradicts teaching deferred to another PR.
 
 ## 8. Proposed public API
 
-**Proposed, not accepted.** No alternate spellings or compatibility modes.
-These are design signatures, not runnable declarations.
+**C1 API reviewed, 2026-11-16.** The source-local callback and `dueSources`
+registration are accepted, with no alternate spellings or compatibility modes.
+The signatures below describe that authoring surface. C1 refuses all due-body
+kept writes; the later write contract remains a separate slice.
+
+The core root exports the framework helper
+`assertDueSourceRegistration(deck, source)` for test serving, following the
+existing root-helper pattern rather than adding a published subpath. It checks private
+registration metadata without loading data or claiming a source name. Initial
+servings are all checked before the recording world changes; later serving is
+checked before healing failures or settling runs. It exposes no metadata map
+and adds no member to the deck-author or test-deck APIs.
 
 ```ts
 /** One kept source's obligation at one scheduled moment. */
@@ -1436,7 +1448,9 @@ reopen those contracts.
    including closed content. The single deck registration considered in §8
    removes the double declaration and unlisted-due refusal at the stated cost
    to source-local teaching and reuse. C1 and its teaching wait on this API
-   choice.
+   choice. The C1 API review on 2026-11-16 accepts source-local `due` plus
+   `dueSources`: locality and reuse outweigh the two-edit cost. Registration
+   teaching and restart coverage remain required.
 3. **Past-at-load work / #361.** Recommend late admission from loaded records,
    not #361's log-and-skip outcome: skipping a promised undo leaves it undone.
    Revise #361's past-record outcome and proving tests before it is picked up.

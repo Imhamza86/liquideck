@@ -361,6 +361,7 @@ import { nightKey } from "./keys/night.js";
 import { goTo } from "./keys/pages.js";
 import { ring } from "./keys/rings.js";
 import { toast } from "./keys/toast.js";
+import { focus } from "./sources/focus.js";
 import { style } from "./style.js";
 
 const work = page("work", [
@@ -374,6 +375,7 @@ const tasks = page("tasks", [perColumn, at(3, 8, goTo("work"))]);
 export default defineDeck({
   device: STREAM_DECK_PLUS_XL,
   pages: [work, tasks],
+  dueSources: [focus],
   dials: { 6: focusDial },
   strip: toast,
   style,
@@ -430,7 +432,7 @@ export const test = base.extend<{ live: TestDeck }>({
   // Vitest reads the fixtures a function wants from its first argument's pattern, so it must be a pattern, even an empty one.
   // eslint-disable-next-line no-empty-pattern
   live: async ({}, use) => {
-    await use(await startDeck(deck, { at: MORNING, data: [serving(omnifocus, LISTS), serving(focus, { endsAt: undefined, pausedLeftMs: undefined })] }));
+    await use(await startDeck(deck, { at: MORNING, data: [serving(omnifocus, LISTS), serving(focus, { endsAt: undefined, pausedLeftMs: undefined, ended: undefined })] }));
   },
 });
 ```
@@ -650,7 +652,7 @@ From [`test/focus.test.ts`](../../examples/test/focus.test.ts):
 ```ts
   test("keeps the end time of a timer that was running before a restart", async () => {
     const endsAt = new Date("2026-11-02T11:00");
-    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined })] });
+    const restarted = await startDeck(deck, { at: MORNING, data: [serving(focus, { endsAt, pausedLeftMs: undefined, ended: undefined })] });
 
     expect(restarted.key(0, 3).texts).toContain("20:00");
     expect(restarted.dial(6).texts).toEqual(["focus 20:00"]);
@@ -769,3 +771,49 @@ Every line that exists to satisfy the framework rather than to express the
 design, and would read the same in any deck, is written as short as the API
 allows and listed in the report. Those lines are LiquiDeck's findings. The
 user is not told about them; the project is.
+
+## Checking a kept obligation
+
+For an owed end, the start writes its moment and finishes. Register its source
+in `dueSources` even when it is invisible or behind closed content. A restart
+with an old record must still select a late ending; guard optional feedback in
+pure `perform(now)` using the current beat, not the old time. The executable
+checks are in [focus-due.test.ts](../../examples/test/focus-due.test.ts).
+
+On the test deck, actions are recorded and no body runs. After tap/start, call
+`await live.workRun(startFocus)` before advancing to the end. Keep a separate
+case where the start stays open: due work waits for its exclusive group, while
+ordinary input can still proceed. At the end, inspect `fired`, work `endFocus`,
+then inspect its selected chime follow-on. Jump late and restart past the moment;
+the ending still appears, and working it must not reveal an old chime. These
+prove selection and declared follow-ons, not execution of the chime body.
+
+Also test an empty late selection: one selected-no-effects line, no action and
+an unchanged record. Start a new test deck from that record and expect one line
+again. An expected data change can consume optional feedback at admission;
+due bodies cannot write kept data in this version. Required post-success
+acknowledgement and its body helper need separate coverage once available.
+An unstarted acknowledgement follow-on can be dropped across a push.
+
+When another source loads slowly, snooze the obligation with ordinary input,
+settle the snooze and release the load. The old ending must not fire from a
+cached callback. Tests for conditional container, dial and strip reads catch
+registration omissions that a default page cannot encounter. For recurrence,
+derive the next time from the admission's `now`; test the already-past next
+moment's one-mount skip and its possible late attempt after restart.
+
+Keep a separate late-release case: leave `startFocus` open beyond its end,
+assert no ending, then work the start and expect exactly one late ending.
+Working that ending must reveal no old chime. Also compare an unconditional
+ended-marker reaction after a late end with a reaction whose read guards its
+own clock. The source's late feedback choice does not restrict an ordinary
+reaction; the executable comparison is in
+[focus-due.test.ts](../../examples/test/focus-due.test.ts).
+
+A failed required read leaves the attempt eligible for recovery. Test denial,
+replug and successful recovery, then one late action. Expected changes may
+change the obligation's own source or ordinary data, but another listed due
+source refuses the entire set. At retirement or stop, test a waiting reached
+piece separately from a future record; only the reached piece gets a
+not-performed diagnostic. A waiting continuation's final-stop line names its
+predecessor's stop, while retirement uses the detached-before-continuation line.

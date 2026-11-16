@@ -231,6 +231,10 @@ declare const keptBrand: unique symbol;
  * What survives what: it survives a replug, a plugin restart, a push and a
  * reinstall, unlike a {@link Feed}'s kept events, which a push, a restart
  * or a reinstall loses. The runs that were writing it do not survive a restart.
+ * A source can describe what its data owes through `KeptSourceSpec.due`;
+ * `DeckSpec.dueSources` loads those sources at mount, even without a reader.
+ * A new mount can perform a loaded obligation late; attempt memory does not
+ * transfer between mounts.
  *
  * The plugin keeps each in
  * `~/.local/state/liquideck/<profile name>/<file name>.json`, where
@@ -246,9 +250,9 @@ declare const keptBrand: unique symbol;
  * in `~/.local/state/liquideck/-me-deck/focus.json`. The folder is keyed by
  * the deck's profile name, so a renamed profile starts again from
  * `initial`, and the old folder is left on disk. Other tools may read the
- * file. The deck reads it when the kept source is first read after the
- * plugin starts or a push is accepted, and again only while it could not be
- * read. It never watches the file, so once the data has loaded, the deck's
+ * file. The deck reads it at mount when listed in `dueSources`, otherwise
+ * when the kept source is first read after the plugin starts or a push is
+ * accepted, and again only while it could not be read. It never watches the file, so once the data has loaded, the deck's
  * next save overwrites an outside edit. At a push the new build reads the
  * file once the old build has let go of it, so a push shows loading
  * briefly: keys that read the kept source show no value yet, and a press

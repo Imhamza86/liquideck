@@ -71,6 +71,7 @@ import {
   HOLD_MS,
   MissingSecretError,
   action,
+  assertDueSourceRegistration,
   defineActions,
   mountDeck,
   type Action,
@@ -115,6 +116,9 @@ export interface Serving<Data> {
  * Pair a polled source with the data its fetches answer from the start, or
  * a kept source with what is kept when the deck starts, as after a restart
  * mid-timer. A kept source left out starts at its `initial`.
+ * A due source must belong to the deck's `dueSources`; `startDeck` validates
+ * every serving before preparing its recording world, without loading an
+ * otherwise unused ordinary source.
  * Served kept data must follow the same plain-data rule as `initial`;
  * invalid data starts that source at `initial` and logs the refusal when
  * the deck first reads it.
@@ -136,7 +140,7 @@ export function serving<Data>(source: Source<Data>, data: NoInfer<Data>): Servin
 }
 
 /**
- * An action a press, `perform` or a follow-on fired; the test deck records it and runs nothing.
+ * An action a press, `perform`, due work or a follow-on fired; the test deck records it and runs nothing.
  *
  * @public
  */
@@ -818,11 +822,14 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  * zone, with a `TypeError` when a feed is given data to serve, and with
  * the deck's refusals: overlaps, unknown pages, UI state made while
  * drawing, a stateful key placed twice, and two different actions with
- * one name.
+ * one name, and a served due source absent from `dueSources`.
+ * Due selections can record late actions during startup; recorded bodies never run.
  *
  * @public
  */
 export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<TestDeck> {
+  // Validate the whole supplied set before preparing even its first answer.
+  for (const { source } of options.data ?? []) assertDueSourceRegistration(deck, source);
   const world = new RecordingWorld(new Set(options.missingSecrets));
   for (const { source, data } of options.data ?? []) world.serve(source, data);
   const logged: string[] = [];
@@ -842,7 +849,7 @@ export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<
     throw new TypeError(`${feed.source.name} is a feed, so it has no data to serve; emit its events instead.`);
   }
   await settle(running, world);
-  return testDeck(running, world, logged);
+  return testDeck(deck, running, world, logged);
 }
 
 /**
@@ -861,7 +868,7 @@ async function settle(running: MountedDeck, world: RecordingWorld): Promise<void
 }
 
 /** The test face of a running deck on a recording world, with the lines it logged. */
-function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly string[]): TestDeck {
+function testDeck(definition: Deck, running: MountedDeck, world: RecordingWorld, logged: readonly string[]): TestDeck {
   /** A run the test may still settle: not settled, and not aborted by the deck (superseded, or the deck stopped). */
   const open = () => world.runs.filter((run) => !run.settled && !run.request.context.signal.aborted);
 
@@ -947,6 +954,9 @@ function testDeck(running: MountedDeck, world: RecordingWorld, logged: readonly 
       return [...logged];
     },
     serve: async (source, data) => {
+      // Encounter validation precedes healing and run settlement so a refused
+      // serving cannot alter the data or finish the work it was meant to serve.
+      assertDueSourceRegistration(definition, source);
       world.refuseFeed(source, "emit its events");
       if (!world.isKept(source)) {
         await settleExpecting(source);
