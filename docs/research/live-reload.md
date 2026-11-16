@@ -446,7 +446,8 @@ kept data: previous worker did not confirm release; handing over with unconfirme
 
 The outstanding native result remains owned across later pushes, and the
 profile's provenance stays unknown while that old writer may still replace a
-file. The successor does not sweep its temporary saves. Late confirmation
+file. The successor does not sweep the unconfirmed predecessor's temporary
+saves. Late confirmation
 invalidates possibly overwritten successor save evidence without resaving held
 values. Only a successful later save restores source evidence; overwritten
 newer values are not automatically repaired. Failure or shutdown cancels the grace immediately. The existing 250 ms

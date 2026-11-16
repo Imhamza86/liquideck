@@ -91,6 +91,10 @@ export interface HostOptions {
  * The handle on a deck hosted on the app's slots: commit it if mounted
  * uncommitted, then retire its reactions and observe accepted work and covering
  * saves through `retirement` before stopping it and handing over kept files.
+ * Deliver the predecessor's release receipt to the successor through
+ * {@link HostedDeck.receiveKeptReceipt} before its kept reads. If a predecessor
+ * whose ownership was unconfirmed is later confirmed released, notify the
+ * successor through {@link HostedDeck.invalidateKeptReceipt}.
  *
  * @public
  */

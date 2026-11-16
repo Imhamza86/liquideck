@@ -411,8 +411,10 @@ export interface MountedDeck {
   /**
    * Deliver predecessor storage evidence before permitting kept reads,
    * independently of reaction commitment. `"unknown"` explicitly supplies no
-   * saved evidence. Delivery replaces the predecessor receipt; it never
-   * invalidates a successful own save or silently discards a later receipt.
+   * predecessor saved evidence: pass it when ownership is unconfirmed or no
+   * trustworthy release receipt is available. Delivery replaces the
+   * predecessor receipt; it never invalidates a successful own save or silently
+   * discards a later receipt.
    * Untouched sources forward inherited evidence even when unread or unreadable.
    * An earlier {@link MountedDeck.invalidateKeptReceipt} also invalidates any
    * subsequently delivered predecessor evidence, while retaining its source names.
@@ -422,6 +424,13 @@ export interface MountedDeck {
    * contract, so the host cannot rely on it to correct those readings.
    *
    * @param receipt - The predecessor's release receipt, or explicit unknown provenance.
+   *
+   * @example
+   * After retiring and stopping the predecessor, the host's bounded wait for
+   * storage release ended without confirmation. Before permitting kept reads:
+   * ```ts
+   * successor.receiveKeptReceipt("unknown");
+   * ```
    */
   receiveKeptReceipt(receipt: KeptReceipt | "unknown"): void;
   /**

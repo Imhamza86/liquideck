@@ -47,9 +47,14 @@ export interface KeptReceipt {
 }
 
 /**
- * One ordered sample of accepted work and its covering saves. Hosts share a
- * bounded deadline with retirement; zero open runs alone does not mean settled:
- * queued presses, held writes and saves count too. A settled failure is no promise of durability.
+ * One ordered sample a host reads to decide when to stop a retiring deck and
+ * release its kept files. The host shares one second (1000 ms) from its first
+ * call to {@link MountedDeck.retire} between history waiting and this drain.
+ * Zero open runs alone does not mean settled: queued presses, held writes and
+ * saves count too. See {@link RetirementReport.pending} and
+ * {@link RetirementReport.saving} for the settlement conditions.
+ *
+ * A settled failure is no promise of durability.
  *
  * @public
  */

@@ -1379,8 +1379,30 @@ directions below are not additional settled recovery rules.
    A successful save after that boundary restores evidence for its source;
    a failed save cannot. This deliberately makes no promise to recover a newer
    F overwritten by old E: restarting before another ordinary save loads E.
-   Rewriting held memory automatically would choose a winner without accepted
-   ordering evidence. The ordinary file-backed lifecycle tests cover old E
+   The narrower resave alternative would write only sources whose saved
+   evidence was invalidated and whose held revision is newer than the last
+   file revision observed by the successor. If old E merely replaced the
+   successor's F, it restores F, including F's future owed end. Under the chosen
+   no-resave rule, restarting from E can permanently forget that end.
+
+   The guard does not establish the final file's meaning. For a source holding
+   `endsAt` and `note`, a successor can hold `{ endsAt: 40, note: 0 }` while an
+   accepted predecessor body finally saves `{ endsAt: 20, note: 7 }`. Replaying
+   the held source recovers the end at 40 but loses the accepted annotation;
+   replay could also undo a consumed marker written by a late end result.
+   A plain data file supplies neither field ownership nor a final revision to
+   resolve that choice. Limiting the replay to invalidated sources leaves
+   this conflict within each source, introduces another fallible save and
+   cannot recover held memory lost before confirmation.
+
+   Both choices can lose an accepted value. There is no measured overwrite
+   frequency on which to claim a lower expected loss. The deciding rule is
+   that storage confirmation changes evidence; admitted deck work, rather
+   than that notification, writes data. Keep stored JSON as the restart
+   boundary, accepting the lost-F end instead of silently replacing another
+   accepted value or reviving consumed work. A merge or replay policy would
+   need its own accepted contract; this comparison does not select one.
+   The ordinary file-backed lifecycle tests cover old E
    replacing successor F, forwarding uncertainty, late confirmation, restart,
    and later successful/failed saves. No due call or repair gate is added.
 

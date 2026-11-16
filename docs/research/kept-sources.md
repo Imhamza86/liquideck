@@ -224,12 +224,74 @@ save evidence that an old writer could have overwritten; a successful save
 after confirmation can establish trustworthy source evidence again. There is
 no automatic repair: an overwritten newer value stays lost on restart unless
 ordinary work saves it again. This choice avoids silently overwriting another
-accepted value with held memory. If confirmation never arrives, later pushes
-and restarts retain the physical overwrite exposure.
+accepted value with held memory. A narrower alternative would resave only a
+source whose saved evidence was invalidated and whose held revision is newer
+than its last observed file revision. In the isolated case where old E replaces
+successor F, that restores F and preserves a future end stored in F across a
+restart. The chosen rule leaves E on disk, so that end can be lost permanently
+if nothing saves F again.
+
+That guard still compares with the last observation, not necessarily the final
+file. Consider a source with `endsAt` and an independent `note`: the successor
+holds `{ endsAt: 40, note: 0 }`, while an already accepted predecessor body
+eventually saves `{ endsAt: 20, note: 7 }`. Resaving the successor's whole source
+recovers its end at 40 but discards the accepted annotation. The same replay
+could restore an obligation that a late predecessor result had marked consumed.
+Plain JSON files contain no revision or field ownership to decide that merge.
+Restricting repair to invalidated sources reduces its reach but cannot resolve
+which fields should win. The added save can fail too, and no replay can recover
+held memory already lost with the process before confirmation.
+
+Neither alternative preserves every accepted value. No overwrite frequency is
+established here, so rarity is not the deciding argument. The chosen boundary
+is that confirmation changes evidence, while only admitted deck work writes
+data. It accepts the lost-F end rather than silently replacing another accepted
+value or reviving consumed work through a storage-lifecycle notification.
+Changing that rule would require an explicit merge or replay contract. Within
+one shell, unconfirmed writers remain owned across pushes. A fresh shell loses
+that bookkeeping; it cannot prove that an older writer stopped merely by
+loading the file.
 
 A refused candidate never held the files, so it leaves the running deck's
 kept data alone. The holder and receipt agreement requires protocol 11 and a
 shell reinstall; changing the deck build cannot update an installed shell.
+
+**Retirement across lifetimes.** These cases concern the storage underlying
+an owed record, not execution of a due end. The restart tests use ordinary
+kept counts, actual temporary JSON files and real workers on the emulated app.
+Native termination is deliberately held to keep an issued rename observable;
+that does not establish that a real process restart leaves a writer alive.
+
+| Event                                  | Storage state                                                                                                 | Evidence                                                                                                                                                                                                |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Replug while ownership is unconfirmed  | The same shell and worker keep held values, unknown provenance and pending invalidation; no reload or resave. | Existing worker/slot path; the ordinary replug test proves no reload without uncertainty. No combined test is claimed.                                                                                  |
+| Restart while ownership is unconfirmed | A fresh shell has no prior uncertainty record or inherited receipt and permits sweeping old temporary saves.  | The conditional fresh-shell test below preserves a real old rename across failed shutdown; physical writer survival is unproven.                                                                        |
+| Restart mid-drain                      | Explicit stop refuses core-queued saves. Issued saves may finish; restart loads only what reached disk.       | The controlled restart test below proves the issued save survives while the queued save is refused. Abrupt process loss is not covered.                                                                 |
+| Shell reinstall                        | Kept JSON outlives the bundle, but uncertainty records and pending invalidation do not.                       | The existing take-back reinstall test below covers a settled failure. With an unconfirmed native join, safe sweeping and absence of later old writes remain unproven; no new reinstall test is claimed. |
+
+[Plugin kept-source tests](../../packages/plugin/test/live/kept-sources.test.ts)
+include `starts a fresh shell without the old ownership record after an
+unconfirmed shutdown`. Count starts at 0; old save 1 is held at rename. One
+second ends retirement, then the two-second release bound admits the successor
+with explicit unknown evidence. It loads 0 and saves 2. Both the first native
+join and the shutdown retry fail while the old temporary file remains live.
+A fresh shell shows `pushed 2` with a first-holder message that has no inherited
+receipt and permits sweeping that temporary file. Opening the old rename gate
+then fails with `ENOENT`; disk stays 2. Unknown provenance is not persisted
+across shell instances, and this sweep does not prove that the old writer died.
+
+The same file's `restarts during the retirement drain with only the issued
+save, refusing the core-queued save` starts with issued save 1 held at rename
+and count 3 core-queued. The pushed build shows loading while the one-second
+host budget is frozen at retirement. `shell.stop()` cancels that drain without
+spending another grace, stops core and logs the queued-save refusal. The test
+lets issued save 1 finish before joining the worker; restart shows `pushed 1`
+from disk, while 3 was refused. This is an explicit software stop: abrupt
+process loss before the issued save finishes promises no final save or log.
+Physical restart and reinstall callback order and completion of
+operating-system writes remain unobserved. If reinstall actually reclaims every
+old worker, the new shell loads stored JSON as a new local history and may sweep
+stranded temporary files. No durable fence records an unconfirmed join for it.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
@@ -1160,3 +1222,12 @@ clarifications. The owed-work question remains a separate proposal.
   `kept-provenance.test.ts` and `retirement.test.ts` prove queued and coalesced
   saves, source-bound receipts and bounded release under emulation. They do not
   establish physical app or operating-system release and overwrite timing.
+  The device observation that would settle those claims is a push over actual
+  kept files with a worker deliberately blocked during a save: timestamp the
+  retire request, stop acknowledgement, release reply and native join, inspect
+  the file and its temporary save at the 250 ms, two-second and ten-second
+  bounds, then unblock it and check for a later rename or overwrite. Repeat
+  with a loaded host to observe the one-second drain. These are proposed
+  observations, not runs or authorization to use the device. No later slice
+  relies on these unobserved physical bounds; software uses the timers to
+  bound waiting, not to prove that an old write stopped.
